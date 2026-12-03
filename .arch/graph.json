@@ -1,5 +1,5 @@
 {
-  "step": 76,
+  "step": 79,
   "topology": "pipeline",
   "nodes": [
     {
@@ -124,7 +124,7 @@
       "role": "exit",
       "impl": "built",
       "verify": {
-        "level": "api",
+        "level": "device",
         "date": "2026-12-03"
       }
     },
@@ -292,6 +292,26 @@
       "type": "port",
       "stage": "",
       "spec": "原生 import() 扫描 .dancoder/plugins/*.mjs，通过统一 setup(api) 暴露 registerTool/registerCommand/onPreTool/onPostTool 扩展点",
+      "file_path": "",
+      "last_tag": ""
+    },
+    {
+      "id": "eval_harness",
+      "label": "Agent Eval 自动化基准评测套件",
+      "status": "fog",
+      "type": "port",
+      "stage": "",
+      "spec": "基于 headless --json 模式运行固定编程任务基准集，自动统计任务成功率、平均 ReAct 步数与 Token 消耗，用于数据驱动优化 Prompt 与工具策略",
+      "file_path": "",
+      "last_tag": ""
+    },
+    {
+      "id": "lsp_diagnostics",
+      "label": "LSP 实时代码诊断器",
+      "status": "fog",
+      "type": "port",
+      "stage": "",
+      "spec": "对接 TypeScript/项目语言服务器，在 edit_file/write_file 后即时返回编译与类型错误诊断，减少模型盲跑构建的轮次",
       "file_path": "",
       "last_tag": ""
     }

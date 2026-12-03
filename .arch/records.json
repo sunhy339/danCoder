@@ -15,6 +15,18 @@
       "date": "2026-12-03",
       "supersedes": [],
       "detail": ""
+    },
+    {
+      "id": "GT-02",
+      "scope": [
+        "final_output"
+      ],
+      "text": "Windows 终端真机实测通过：修复了中文 ConPTY 环境下 Unicode borderStyle 折行重影与 PowerShell GBK 乱码，验证了流式输出、动态 Spinner、/model /mode /effort 选择器与 @文件/文件夹补全",
+      "constraint": "Windows 中文终端下 Ink UI 禁止使用 Unicode borderStyle 边框，必须使用纯 ASCII 分隔线与 safeWidth=columns-2 防止 CJK 宽字符折行漂移",
+      "source": "待办项 OI-01",
+      "date": "2026-12-03",
+      "supersedes": [],
+      "detail": ""
     }
   ],
   "graveyard": [],
@@ -28,10 +40,10 @@
       "kind": "device_test",
       "owner": "user",
       "blocking": false,
-      "status": "open",
-      "resolution": "",
+      "status": "resolved",
+      "resolution": "Windows 终端真机实测通过：修复了中文 ConPTY 环境下 Unicode borderStyle 折行重影与 PowerShell GBK 乱码，验证了流式输出、动态 Spinner、/model /mode /effort 选择器与 @文件/文件夹补全",
       "created": "2026-12-03",
-      "resolved_at": ""
+      "resolved_at": "2026-12-03"
     }
   ],
   "legacy": []
