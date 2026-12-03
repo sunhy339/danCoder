@@ -96,6 +96,9 @@ export class OpenAICompatProvider implements LLMProvider {
     if (payload.reasoningEffort && payload.reasoningEffort !== "none") {
       body.reasoning_effort = payload.reasoningEffort;
     }
+    if (payload.promptCacheKey) {
+      body.prompt_cache_key = payload.promptCacheKey;
+    }
     if (payload.tools.length > 0) {
       body.tools = payload.tools.map((t) => ({
         type: "function",

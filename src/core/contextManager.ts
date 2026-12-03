@@ -120,6 +120,7 @@ export class ContextManager {
       payload: {
         model: this.config.model,
         reasoningEffort: this.config.reasoningEffort,
+        promptCacheKey: session.sessionId,
         stablePrefix: this.stablePrefix,
         messages: normalized,
         tools,

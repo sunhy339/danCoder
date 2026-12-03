@@ -114,16 +114,18 @@ export class PlanTracker {
   }
 
   /**
-   * Builds trailing <system-reminder> guidance (never mutates stablePrefix so Prompt Cache stays hot).
+   * Builds trailing <system-reminder> ONLY in read-only plan mode.
+   * During execution, update_plan tool calls/results already live stably in message history,
+   * so avoiding a mutating ephemeral tail message preserves 100% KV-cache prefix stability.
    */
   buildDynamicReminder(permissionMode: PermissionMode): string | null {
-    const parts: string[] = [];
-
-    if (permissionMode === "plan") {
-      parts.push(
-        "PLAN MODE ACTIVE (read-only): Do NOT attempt to edit files, write files, or run shell commands. First inspect only relevant files, call update_plan(goal, steps) to create a clear, ordered, verifiable step-by-step plan, and then call exit_plan_mode so the user can approve the plan and immediately start execution.",
-      );
+    if (permissionMode !== "plan") {
+      return null;
     }
+
+    const parts: string[] = [
+      "PLAN MODE ACTIVE (read-only): Do NOT attempt to edit files, write files, or run shell commands. First inspect only relevant files, call update_plan(goal, steps) to create a clear, ordered, verifiable step-by-step plan, and then call exit_plan_mode so the user can approve the plan and immediately start execution.",
+    ];
 
     if (this.current && this.current.steps.length > 0) {
       const done = this.current.steps.filter((s) => s.status === "done").length;
@@ -131,11 +133,11 @@ export class PlanTracker {
         (s, i) => `  ${statusMark(s.status)} ${i + 1}. ${s.title}`,
       );
       parts.push(
-        `Current Plan (${done}/${this.current.steps.length} done) — Goal: ${this.current.goal}\n${summaryLines.join("\n")}\nKeep this checklist updated via update_plan as you start or finish each step.`,
+        `Current Plan (${done}/${this.current.steps.length} done) — Goal: ${this.current.goal}\n${summaryLines.join("\n")}`,
       );
     }
 
-    return parts.length > 0 ? parts.join("\n\n") : null;
+    return parts.join("\n\n");
   }
 
   /**

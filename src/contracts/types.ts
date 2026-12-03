@@ -148,6 +148,7 @@ export interface LLMToolSchema {
 export interface LLMRequestPayload {
   model: string;
   reasoningEffort?: ReasoningEffort;
+  promptCacheKey?: string;
   stablePrefix: string; // immutable system prompt + AGENTS.md for Prompt Caching
   messages: ChatMessage[];
   tools: LLMToolSchema[];
