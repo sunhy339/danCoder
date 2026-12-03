@@ -1136,12 +1136,16 @@ describe("extensions: skill_loader, memory_store, mcp_client", () => {
     const bridge = await startDesktopBridgeServer(ctrl, { port: 0 });
 
     try {
-      // 1. HTML UI served cleanly
+      // 1. Built React+Tailwind SPA (or fallback HTML) served cleanly
       const htmlRes = await fetch(bridge.url + "/");
       expect(htmlRes.status).toBe(200);
       const html = await htmlRes.text();
       expect(html).toContain("DanCoder Desktop");
-      expect(html).toContain("Harness Inspector");
+      expect(html.includes('id="root"') || html.includes("Harness Inspector")).toBe(true);
+
+      // 1b. Workspace file tree API
+      const filesRes = await fetch(bridge.url + "/api/files");
+      expect(filesRes.status).toBe(200);
 
       // 2. State endpoint returns full Harness snapshot
       const stateRes = await fetch(bridge.url + "/api/state");

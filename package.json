@@ -9,7 +9,8 @@
   "scripts": {
     "dev": "tsx src/cli.tsx",
     "start": "node dist/cli.js",
-    "build": "tsc",
+    "build": "tsc && npm --prefix web run build",
+    "build:web": "npm --prefix web run build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "eval": "tsx src/eval/evalRunner.ts"

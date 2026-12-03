@@ -1,7 +1,9 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
-import { spawn } from "node:child_process";
+import path from "node:path";
+import { execFileSync, spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import type {
   AgentEvent,
   ApprovalDecision,
@@ -12,7 +14,33 @@ import type {
 } from "../contracts/types.js";
 import type { AgentController } from "../input/agentController.js";
 import { estimateUsageCostUsd } from "../core/costEstimator.js";
+import { resolveSafePath } from "../tools/sandbox.js";
 import { renderDesktopHtml } from "./desktopHtml.js";
+
+const IGNORED_TREE_DIRS = new Set(["node_modules", ".git", "dist", ".arch", ".dancoder", "build", ".next"]);
+
+function getStaticUiDir(): string | null {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    path.resolve(here, "../desktop-ui"), // dist/desktop/bridgeServer.js -> dist/desktop-ui
+    path.resolve(here, "../../dist/desktop-ui"), // src/desktop/bridgeServer.ts -> dist/desktop-ui
+  ];
+  for (const dir of candidates) {
+    if (fs.existsSync(path.join(dir, "index.html"))) return dir;
+  }
+  return null;
+}
+
+function getMimeType(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === ".html") return "text/html; charset=utf-8";
+  if (ext === ".js" || ext === ".mjs") return "application/javascript; charset=utf-8";
+  if (ext === ".css") return "text/css; charset=utf-8";
+  if (ext === ".svg") return "image/svg+xml";
+  if (ext === ".png") return "image/png";
+  if (ext === ".json") return "application/json; charset=utf-8";
+  return "application/octet-stream";
+}
 
 export interface DesktopBridgeHandle {
   url: string;
@@ -100,6 +128,7 @@ export async function startDesktopBridgeServer(
       checkpoints: controller.checkpointManager.listCheckpoints(),
       sessions: controller.listSavedSessions(),
       recentMessages: controller.getRecentSessionMessages(20),
+      plugins: controller.pluginLoader.getLoadedPlugins(),
       pluginsSummary: controller.pluginLoader.getStatusSummary(),
       lspSummary: controller.persistentLsp.getStatusSummary(),
       mcpSummary: controller.mcpClient.getStatusSummary(),
@@ -143,15 +172,101 @@ export async function startDesktopBridgeServer(
   await controller.start();
 
   const html = renderDesktopHtml();
+  const staticUiDir = getStaticUiDir();
 
   const server = http.createServer(async (req, res) => {
     const method = req.method ?? "GET";
-    const pathname = (req.url ?? "/").split("?")[0];
+    const parsedUrl = new URL(req.url ?? "/", `http://${host}`);
+    const pathname = parsedUrl.pathname;
 
     try {
-      if (method === "GET" && pathname === "/") {
+      if (method === "GET" && (pathname === "/" || pathname === "/index.html")) {
+        if (staticUiDir) {
+          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+          res.end(fs.readFileSync(path.join(staticUiDir, "index.html"), "utf8"));
+          return;
+        }
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
         res.end(html);
+        return;
+      }
+
+      if (method === "GET" && staticUiDir && !pathname.startsWith("/api/")) {
+        const relAsset = pathname.replace(/^\/+/, "");
+        const absAsset = path.resolve(staticUiDir, relAsset);
+        if (absAsset.startsWith(staticUiDir) && fs.existsSync(absAsset) && fs.statSync(absAsset).isFile()) {
+          res.writeHead(200, { "Content-Type": getMimeType(absAsset) });
+          res.end(fs.readFileSync(absAsset));
+          return;
+        }
+      }
+
+      if (method === "GET" && pathname === "/api/files") {
+        const relDir = parsedUrl.searchParams.get("dir") ?? "";
+        const targetDir = relDir
+          ? resolveSafePath(controller.config.workspaceRoot, relDir)
+          : controller.config.workspaceRoot;
+        const entries = fs
+          .readdirSync(targetDir, { withFileTypes: true })
+          .filter((e) => !IGNORED_TREE_DIRS.has(e.name))
+          .sort((a, b) => (a.isDirectory() === b.isDirectory() ? a.name.localeCompare(b.name) : a.isDirectory() ? -1 : 1))
+          .slice(0, 200)
+          .map((e) => {
+            const full = path.join(targetDir, e.name);
+            const rel = path.relative(controller.config.workspaceRoot, full).replace(/\\/g, "/");
+            return { name: e.name, path: rel, isDir: e.isDirectory() };
+          });
+        sendJson(res, 200, { dir: relDir, entries });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/file") {
+        const relPath = parsedUrl.searchParams.get("path") ?? "";
+        if (!relPath) {
+          sendJson(res, 400, { error: "path required" });
+          return;
+        }
+        const abs = resolveSafePath(controller.config.workspaceRoot, relPath);
+        const content = fs.readFileSync(abs, "utf8").slice(0, 40_000);
+        sendJson(res, 200, { path: relPath, content });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/git-changes") {
+        try {
+          const out = execFileSync("git", ["status", "-s"], {
+            cwd: controller.config.workspaceRoot,
+            encoding: "utf8",
+            timeout: 4000,
+          });
+          const files = out
+            .split(/\r?\n/)
+            .filter(Boolean)
+            .map((ln) => ({
+              status: ln.slice(0, 2).trim() || "M",
+              path: ln.slice(3).trim(),
+            }));
+          sendJson(res, 200, { files });
+        } catch {
+          sendJson(res, 200, { files: [] });
+        }
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/git-diff") {
+        const relPath = parsedUrl.searchParams.get("path") ?? "";
+        try {
+          const args = relPath ? ["diff", "--", relPath] : ["diff"];
+          const diff = execFileSync("git", args, {
+            cwd: controller.config.workspaceRoot,
+            encoding: "utf8",
+            timeout: 4000,
+            maxBuffer: 1024 * 1024,
+          });
+          sendJson(res, 200, { path: relPath, diff });
+        } catch {
+          sendJson(res, 200, { path: relPath, diff: "" });
+        }
         return;
       }
 

@@ -1,5 +1,5 @@
 {
-  "step": 240,
+  "step": 242,
   "topology": "pipeline",
   "nodes": [
     {
@@ -539,14 +539,15 @@
       "stage": "",
       "spec": "Local 127.0.0.1 HTTP+SSE bridge wrapping AgentController + zero-dependency Codex-style 3-column Desktop UI (Sessions, Chat+Diff+Interactive Approval/Question Cards, Harness Inspector for Context/Cache/Cost/Plan/Rewind/Plugins/LSP/MCP) launched via dancoder --app (chromeless Edge/Chrome window) or --web.",
       "file_path": "src/desktop/bridgeServer.ts",
-      "last_tag": "node-desktop_app_bridge-s239",
+      "last_tag": "node-desktop_app_bridge-s241",
       "impl": "built",
       "verify": {
         "level": "unit",
         "date": "2026-12-03"
       },
       "refs": [
-        "src/desktop/desktopHtml.ts"
+        "src/desktop/desktopHtml.ts",
+        "web/src/App.tsx"
       ]
     }
   ],

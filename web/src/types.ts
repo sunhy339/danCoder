@@ -1,0 +1,137 @@
+export interface TokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  cachedTokens?: number;
+}
+
+export interface PlanStep {
+  id: string;
+  title: string;
+  status: "pending" | "in_progress" | "done" | "failed";
+}
+
+export interface PlanState {
+  goal: string;
+  steps: PlanStep[];
+  planFilePath: string;
+  updatedAt: number;
+}
+
+export interface CheckpointEntry {
+  id: string;
+  turnIndex: number;
+  promptPreview: string;
+  files: Record<string, unknown>;
+}
+
+export interface SessionSummary {
+  sessionId: string;
+  createdAt: number;
+  messageCount: number;
+  preview: string;
+}
+
+export interface LoadedPluginInfo {
+  name: string;
+  version?: string;
+  description?: string;
+  scope: "project" | "user";
+  enabled: boolean;
+  toolNames: string[];
+  commandNames: string[];
+  providedServices: string[];
+  toolCount: number;
+  commandCount: number;
+  error?: string;
+}
+
+export interface AppState {
+  workspaceRoot: string;
+  sessionId: string;
+  model: string;
+  baseUrl: string;
+  reasoningEffort: "none" | "low" | "medium" | "high";
+  permissionMode: "default" | "auto-edit" | "plan" | "bypass";
+  sandboxMode: "local" | "os-sandbox" | "docker";
+  maxContextTokens: number;
+  compactThresholdRatio: number;
+  contextTokens: number;
+  usage: TokenUsage;
+  cacheHitRate: number;
+  estimatedCostUsd: number;
+  plan: PlanState | null;
+  checkpoints: CheckpointEntry[];
+  sessions: SessionSummary[];
+  recentMessages: Array<{ role: "user" | "assistant"; content: string }>;
+  plugins: LoadedPluginInfo[];
+  pluginsSummary: string;
+  lspSummary: string;
+  mcpSummary: string;
+  tasksSummary: string;
+  subagentsSummary: string;
+}
+
+export interface FileEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+}
+
+export interface GitChange {
+  status: string;
+  path: string;
+}
+
+export interface ImageChip {
+  path: string;
+  mimeType: string;
+  dataUrl: string;
+}
+
+export type TimelineItem =
+  | { id: string; kind: "user"; text: string; imagesCount?: number }
+  | { id: string; kind: "assistant"; text: string }
+  | { id: string; kind: "thinking"; text: string; streaming?: boolean }
+  | {
+      id: string;
+      kind: "tool";
+      callId: string;
+      toolName: string;
+      args: Record<string, unknown>;
+      status: "running" | "ok" | "error";
+      output: string;
+      diff?: string;
+      durationMs?: number;
+    }
+  | { id: string; kind: "notice"; text: string; isError?: boolean }
+  | {
+      id: string;
+      kind: "approval";
+      resolved?: string;
+      request: {
+        callId: string;
+        toolName: string;
+        riskLevel: string;
+        summary: string;
+        scopeRule: string;
+      };
+    }
+  | {
+      id: string;
+      kind: "question";
+      questionId: string;
+      resolved?: string;
+      request: {
+        question: string;
+        options: Array<{ label: string; description?: string }>;
+        multiSelect?: boolean;
+      };
+    }
+  | {
+      id: string;
+      kind: "plan_approval";
+      planId: string;
+      resolved?: string;
+      plan: PlanState;
+    };

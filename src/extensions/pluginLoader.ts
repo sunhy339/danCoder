@@ -623,6 +623,10 @@ export function apply(ctx) {
     };
   }
 
+  getLoadedPlugins(): LoadedPluginInfo[] {
+    return [...this.scopes.values()].map((s) => s.info);
+  }
+
   getTools(): ToolDefinition<any>[] {
     return [...this.toolsByName.values()];
   }
