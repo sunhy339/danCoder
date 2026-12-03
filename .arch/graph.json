@@ -1,5 +1,5 @@
 {
-  "step": 100,
+  "step": 101,
   "topology": "pipeline",
   "nodes": [
     {
@@ -120,7 +120,7 @@
         "src/ui/headlessRunner.ts",
         "src/cli.tsx"
       ],
-      "last_tag": "node-final_output-s100",
+      "last_tag": "node-final_output-s101",
       "role": "exit",
       "impl": "built",
       "verify": {

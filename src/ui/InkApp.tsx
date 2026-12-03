@@ -56,8 +56,16 @@ interface ActivePicker {
 
 const SPINNER_FRAMES = ["|", "/", "-", "\\"];
 
-const DiffAwareBody: React.FC<{ body: string }> = ({ body }) => {
-  const lines = body.split(/\r?\n/);
+function formatCompactTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(n);
+}
+
+const DiffAwareBody: React.FC<{ body: string; maxLines?: number }> = ({ body, maxLines = 16 }) => {
+  const allLines = body.split(/\r?\n/);
+  const clipped = allLines.length > maxLines;
+  const lines = clipped ? allLines.slice(0, maxLines) : allLines;
   return (
     <Box flexDirection="column">
       {lines.map((line, i) => {
@@ -81,6 +89,9 @@ const DiffAwareBody: React.FC<{ body: string }> = ({ body }) => {
           </Text>
         );
       })}
+      {clipped && (
+        <Text dimColor>... ({allLines.length - maxLines} more lines omitted)</Text>
+      )}
     </Box>
   );
 };
@@ -382,6 +393,8 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
             streamTextRef.current = "";
             setStreamText("");
           }
+          streamThinkingRef.current = "";
+          setStreamThinking("");
           setActiveTool(`${ev.toolName}(${JSON.stringify(ev.args).slice(0, 90)})`);
           setActiveToolTail([]);
           break;
@@ -790,9 +803,14 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
 
       {/* Active streaming output & working spinner */}
       {streamThinking && (
-        <Box marginBottom={1} paddingLeft={1}>
-          <Text dimColor italic>
-            [thinking] {streamThinking.slice(-300)}
+        <Box marginBottom={1} paddingLeft={1} width={safeWidth}>
+          <Text dimColor italic wrap="truncate">
+            [thinking]{" "}
+            {streamThinking
+              .replace(/\*\*/g, "")
+              .replace(/\s+/g, " ")
+              .trim()
+              .slice(-Math.max(30, safeWidth - 16))}
           </Text>
         </Box>
       )}
@@ -1029,11 +1047,11 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
       )}
 
       {/* Compact Status Bar */}
-      <Box justifyContent="space-between" paddingX={1} width={safeWidth}>
-        <Text dimColor>
+      <Box justifyContent="space-between" gap={2} paddingX={1} width={safeWidth}>
+        <Text dimColor wrap="truncate">
           [{status.state}
-          {status.step > 0 ? ` · step ${status.step}` : ""}] {controller.config.model} (
-          {controller.config.reasoningEffort}) ·{" "}
+          {status.step > 0 ? ` s${status.step}` : ""}] {controller.config.model} (
+          {controller.config.reasoningEffort}) |{" "}
           <Text
             color={
               controller.permissionGate.getMode() === "plan"
@@ -1045,11 +1063,12 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
           >
             {controller.permissionGate.getMode()}
           </Text>{" "}
-          (Shift+Tab) · {controller.config.sandboxMode}
+          | {controller.config.sandboxMode}
         </Text>
-        <Text dimColor>
-          tokens: {status.usage.totalTokens} (cached: {status.usage.cachedTokens ?? 0})
-          {status.queueLength > 0 ? ` · queued: ${status.queueLength}` : ""}
+        <Text dimColor wrap="truncate">
+          tok: {formatCompactTokens(status.usage.totalTokens)} (cache:{" "}
+          {formatCompactTokens(status.usage.cachedTokens ?? 0)})
+          {status.queueLength > 0 ? ` | q:${status.queueLength}` : ""}
         </Text>
       </Box>
     </Box>
