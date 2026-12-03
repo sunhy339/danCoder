@@ -47,6 +47,8 @@ interface ActivePicker {
   selectedIdx: number;
 }
 
+const SPINNER_FRAMES = ["|", "/", "-", "\\"];
+
 /**
  * Node: final_output (Inline Ink TUI with <Static> scrollback)
  */
@@ -89,6 +91,9 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
   const [availableModels, setAvailableModels] = useState<string[]>(() => [controller.config.model]);
   const [activePicker, setActivePicker] = useState<ActivePicker | null>(null);
   const [, setConfigTick] = useState(0);
+  const [spinnerFrame, setSpinnerFrame] = useState(0);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const turnStartMsRef = useRef<number | null>(null);
 
   const autocomplete = useMemo<{
     mode: "slash" | "slash_arg" | "file" | "shell" | "none";
@@ -201,6 +206,25 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
     usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0 },
     contextTokens: 0,
   });
+
+  // Animate ASCII spinner and elapsed timer while agent is actively working
+  useEffect(() => {
+    if (status.state === "idle") {
+      turnStartMsRef.current = null;
+      setElapsedSec(0);
+      return;
+    }
+    if (!turnStartMsRef.current) {
+      turnStartMsRef.current = Date.now();
+    }
+    const timer = setInterval(() => {
+      setSpinnerFrame((f) => (f + 1) % SPINNER_FRAMES.length);
+      if (turnStartMsRef.current) {
+        setElapsedSec((Date.now() - turnStartMsRef.current) / 1000);
+      }
+    }, 150);
+    return () => clearInterval(timer);
+  }, [status.state]);
 
   const streamTextRef = useRef("");
   const streamThinkingRef = useRef("");
@@ -570,7 +594,7 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
         )}
       </Static>
 
-      {/* Active streaming output */}
+      {/* Active streaming output & working spinner */}
       {streamThinking && (
         <Box marginBottom={1} paddingLeft={1}>
           <Text dimColor italic>
@@ -583,9 +607,22 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
           <Text>{streamText}</Text>
         </Box>
       )}
-      {activeTool && (
-        <Box marginBottom={1} paddingLeft={2}>
-          <Text color="yellow">[running] {activeTool} ...</Text>
+      {status.state !== "idle" && !pendingApproval && !pendingContinue && (
+        <Box marginBottom={1} paddingLeft={1}>
+          <Text color={status.state === "tool_running" ? "yellow" : "cyan"}>
+            [{SPINNER_FRAMES[spinnerFrame]}]{" "}
+            {status.state === "tool_running" && activeTool
+              ? `Running ${activeTool}`
+              : status.state === "compacting"
+                ? "Compacting conversation context..."
+                : streamText
+                  ? "Streaming response..."
+                  : "Thinking..."}
+          </Text>
+          <Text dimColor>
+            {" "}
+            ({elapsedSec.toFixed(1)}s · step {Math.max(1, status.step)} · Esc to interrupt)
+          </Text>
         </Box>
       )}
 
