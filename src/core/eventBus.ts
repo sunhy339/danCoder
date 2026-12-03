@@ -6,6 +6,8 @@ import type {
   EventListener,
   PlanApprovalDecision,
   PlanState,
+  UserQuestionAnswer,
+  UserQuestionRequest,
 } from "../contracts/types.js";
 
 /**
@@ -107,6 +109,31 @@ export class AgentEventBus {
       }
       abortSignal?.addEventListener("abort", onAbort, { once: true });
       this.emit({ type: "ask_plan_approval", plan, resolve: done });
+    });
+  }
+
+  requestUserQuestion(
+    request: UserQuestionRequest,
+    abortSignal?: AbortSignal,
+  ): Promise<UserQuestionAnswer> {
+    if (this.listeners.size === 0) {
+      return Promise.resolve({ selected: [], cancelled: true });
+    }
+    return new Promise<UserQuestionAnswer>((resolve) => {
+      let settled = false;
+      const done = (answer: UserQuestionAnswer) => {
+        if (settled) return;
+        settled = true;
+        abortSignal?.removeEventListener("abort", onAbort);
+        resolve(answer);
+      };
+      const onAbort = () => done({ selected: [], cancelled: true });
+      if (abortSignal?.aborted) {
+        onAbort();
+        return;
+      }
+      abortSignal?.addEventListener("abort", onAbort, { once: true });
+      this.emit({ type: "ask_user_question", request, resolve: done });
     });
   }
 }

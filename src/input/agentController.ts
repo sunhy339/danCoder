@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { z } from "zod";
 import type {
   DanCoderConfig,
   InputEnvelope,
@@ -7,6 +9,7 @@ import type {
   ReasoningEffort,
   SandboxBackend,
   SandboxMode,
+  ToolDefinition,
 } from "../contracts/types.js";
 import { AgentEventBus } from "../core/eventBus.js";
 import { ContextManager } from "../core/contextManager.js";
@@ -32,7 +35,12 @@ import { DiagnosticsEngine } from "../extensions/lspDiagnostics.js";
 import { BackgroundTaskManager } from "../extensions/backgroundTaskManager.js";
 import { RepoMapEngine } from "../extensions/repoMap.js";
 import { resolveSafePath } from "../tools/sandbox.js";
-import { saveProjectSettings, saveUserProviderProfile, saveUserSettings } from "./configLoader.js";
+import {
+  saveProjectAllowRule,
+  saveProjectSettings,
+  saveUserProviderProfile,
+  saveUserSettings,
+} from "./configLoader.js";
 import { expandFileMentions } from "./mentionExpander.js";
 import { handleSlashCommand } from "./slashCommands.js";
 
@@ -80,7 +88,19 @@ export class AgentController {
     this.exitHandler = options?.onExit;
     this.eventBus = new AgentEventBus();
     this.hookEngine = new HookEngine(config.workspaceRoot, config.hooks);
-    this.permissionGate = new PermissionGate(config.permissionMode, this.eventBus, config.permissions);
+    this.permissionGate = new PermissionGate(
+      config.permissionMode,
+      this.eventBus,
+      config.permissions,
+      (rule: string) => {
+        const savedPath = saveProjectAllowRule(this.config.workspaceRoot, rule);
+        this.eventBus.emit({
+          type: "system_notice",
+          level: "info",
+          message: `Persisted allow rule "${rule}" to ${savedPath}.`,
+        });
+      },
+    );
     this.skillLoader = new SkillLoader(config.workspaceRoot);
     this.memoryStore = new MemoryStore(config.workspaceRoot);
     this.mcpClient = new McpClientManager(config.mcpServers);
@@ -178,6 +198,7 @@ export class AgentController {
       this.planTracker.createExitPlanTool(),
       ...this.subagentRunner.createTools(),
       ...this.backgroundTasks.createTools(),
+      this.createAskUserQuestionTool(),
       ...this.pluginLoader.getTools(),
       ...this.mcpClient.createToolDefinitions(),
     ];
@@ -287,6 +308,127 @@ export class AgentController {
     if (!key) return "(not set)";
     if (key.length <= 10) return "***";
     return `${key.slice(0, 6)}...${key.slice(-4)}`;
+  }
+
+  private createAskUserQuestionTool(): ToolDefinition {
+    const schema = z.object({
+      question: z.string().min(1),
+      options: z
+        .array(
+          z.object({
+            label: z.string().min(1),
+            description: z.string().optional(),
+          }),
+        )
+        .min(1)
+        .max(8),
+      multiSelect: z.boolean().optional(),
+    });
+
+    return {
+      name: "ask_user_question",
+      description:
+        "Ask the user a structured multiple-choice question in an interactive card when requirements are ambiguous or a design choice needs confirmation. Prefer putting the recommended option first.",
+      schema,
+      jsonSchema: {
+        type: "object",
+        properties: {
+          question: { type: "string", description: "Clear, concise question to ask the user." },
+          options: {
+            type: "array",
+            description: "2-6 concise choices (user can also enter custom 'Other' text).",
+            items: {
+              type: "object",
+              properties: {
+                label: { type: "string" },
+                description: { type: "string" },
+              },
+              required: ["label"],
+            },
+          },
+          multiSelect: { type: "boolean", description: "Allow selecting multiple options." },
+        },
+        required: ["question", "options"],
+      },
+      readOnly: true,
+      riskLevel: "safe",
+      execute: async (rawArgs, ctx) => {
+        const args = rawArgs as z.infer<typeof schema>;
+        const ans = await this.eventBus.requestUserQuestion(
+          {
+            question: args.question,
+            options: args.options,
+            multiSelect: Boolean(args.multiSelect),
+          },
+          ctx.abortSignal,
+        );
+        if (ans.cancelled) {
+          return {
+            output:
+              "User did not answer (cancelled or non-interactive headless mode). Proceed with your recommended option or ask in plain text.",
+          };
+        }
+        const parts: string[] = [];
+        if (ans.selected.length > 0) parts.push(`Selected: ${ans.selected.join(", ")}`);
+        if (ans.customText) parts.push(`Custom answer: ${ans.customText}`);
+        return {
+          output: parts.length > 0 ? parts.join("\n") : "User submitted an empty response.",
+        };
+      },
+    };
+  }
+
+  handleDiffCommand(arg: string): string {
+    const trimmed = arg.trim();
+    const gitArgs = ["diff"];
+    if (trimmed === "staged" || trimmed === "--staged" || trimmed === "--cached") {
+      gitArgs.push("--staged");
+    } else if (trimmed) {
+      gitArgs.push("--", trimmed);
+    }
+
+    try {
+      const statusOut = execFileSync("git", ["status", "-s"], {
+        cwd: this.config.workspaceRoot,
+        encoding: "utf8",
+        timeout: 5000,
+      }).trim();
+      const diffOut = execFileSync("git", gitArgs, {
+        cwd: this.config.workspaceRoot,
+        encoding: "utf8",
+        timeout: 5000,
+        maxBuffer: 2 * 1024 * 1024,
+      }).trim();
+
+      if (!diffOut && !statusOut) {
+        return "Working tree clean — no uncommitted changes.";
+      }
+      const sections: string[] = [];
+      if (statusOut) sections.push(`Git Status:\n${statusOut}`);
+      if (diffOut) {
+        sections.push(diffOut);
+      } else {
+        sections.push("(No diff for the selected scope. Try `/diff staged` for staged changes.)");
+      }
+      return sections.join("\n\n");
+    } catch (err) {
+      return `Unable to run git diff: ${(err as Error).message}`;
+    }
+  }
+
+  buildCommitPrompt(arg: string): string {
+    const hint = arg.trim();
+    const diffPreview = this.handleDiffCommand("").slice(0, 6000);
+    return [
+      "Review the current git changes below, draft a concise Conventional Commit message, stage the appropriate files, and run `git commit` (ask approval via run_shell).",
+      hint ? `User hint: ${hint}` : "",
+      "Current git status & diff:",
+      "```diff",
+      diffPreview,
+      "```",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
   }
 
   private parseShorthandInt(raw: string): number {
@@ -670,6 +812,8 @@ export class AgentController {
         handleTasksCommand: (arg: string) => this.backgroundTasks.getSummary(arg),
         handleRepoMapCommand: (arg: string) => this.repoMapEngine.buildRepoMap(arg || undefined),
         handleConfigCommand: (arg: string) => this.handleConfigCommand(arg),
+        handleDiffCommand: (arg: string) => this.handleDiffCommand(arg),
+        buildCommitPrompt: (arg: string) => this.buildCommitPrompt(arg),
         executePluginCommand: (name: string, arg: string) =>
           this.pluginLoader.executeCommand(name, arg),
         getPlanSummary: () => {

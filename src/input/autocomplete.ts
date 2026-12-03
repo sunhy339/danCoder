@@ -49,6 +49,8 @@ const BUILTIN_COMMANDS: SuggestionItem[] = [
   { value: "/subagents", label: "/subagents [id|cleanup]", description: "Inspect subagent traces or cleanup worktrees" },
   { value: "/tasks", label: "/tasks [id|stop <id>]", description: "Manage background daemon tasks & logs" },
   { value: "/repomap", label: "/repomap [dir]", description: "Show ranked structural RepoMap of workspace" },
+  { value: "/diff", label: "/diff [staged|path]", description: "Inspect colorized git diff of workspace changes" },
+  { value: "/commit", label: "/commit [hint]", description: "Draft commit message from git diff & commit" },
   { value: "/clear", label: "/clear", description: "Start a fresh session" },
   { value: "/help", label: "/help", description: "Show all slash commands" },
   { value: "/exit", label: "/exit", description: "Exit DanCoder" },

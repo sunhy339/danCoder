@@ -307,8 +307,25 @@ export interface ApprovalRequest {
 
 export interface ApprovalDecision {
   callId: string;
-  decision: "allow" | "allow_session" | "deny";
+  decision: "allow" | "allow_session" | "allow_always" | "deny";
   reason?: string;
+}
+
+export interface UserQuestionOption {
+  label: string;
+  description?: string;
+}
+
+export interface UserQuestionRequest {
+  question: string;
+  options: UserQuestionOption[];
+  multiSelect?: boolean;
+}
+
+export interface UserQuestionAnswer {
+  selected: string[];
+  customText?: string;
+  cancelled?: boolean;
 }
 
 export interface ContinueDecision {
@@ -372,6 +389,11 @@ export type AgentEvent =
       type: "ask_plan_approval";
       plan: PlanState;
       resolve: (decision: PlanApprovalDecision) => void;
+    }
+  | {
+      type: "ask_user_question";
+      request: UserQuestionRequest;
+      resolve: (answer: UserQuestionAnswer) => void;
     }
   | { type: "plan_update"; plan: PlanState | null }
   | { type: "system_notice"; level: "info" | "warn" | "error"; message: string }

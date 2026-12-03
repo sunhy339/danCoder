@@ -29,6 +29,8 @@ export interface SlashCommandContext {
   handleTasksCommand(arg: string): string;
   handleRepoMapCommand(arg: string): string;
   handleConfigCommand(arg: string): string;
+  handleDiffCommand(arg: string): string;
+  buildCommitPrompt(arg: string): string;
   executePluginCommand(name: string, arg: string): Promise<string | null>;
   getPlanSummary(): string | null;
   handleRewindCommand(arg: string): string;
@@ -66,6 +68,8 @@ const BUILTIN_HELP = [
   "  /subagents [id|cleanup]     List subagents, inspect readable trace, or cleanup git worktrees",
   "  /tasks [id|stop <id>]       List background daemon tasks, view logs, or stop a task",
   "  /repomap [dir]              Display reference-ranked structural RepoMap of workspace",
+  "  /diff [staged|path]         Show colorized git diff of workspace changes",
+  "  /commit [hint]              Generate a commit message from git diff and commit with approval",
   "  /resume [sessionId]         List recent sessions or resume one by ID",
   "  /rewind [checkpointId]      Rewind workspace files & conversation history to an earlier turn",
   "  /exit | /quit               Exit DanCoder",
@@ -222,6 +226,12 @@ export async function handleSlashCommand(
 
     case "repomap":
       return { handled: true, output: ctx.handleRepoMapCommand(arg) };
+
+    case "diff":
+      return { handled: true, output: ctx.handleDiffCommand(arg) };
+
+    case "commit":
+      return { handled: true, expandedPrompt: ctx.buildCommitPrompt(arg) };
 
     case "rewind":
       return { handled: true, output: ctx.handleRewindCommand(arg) };

@@ -65,6 +65,7 @@ export class PermissionGate {
     private mode: PermissionMode,
     private readonly eventBus: AgentEventBus,
     private readonly staticRules: PermissionRules = { allow: [], deny: [] },
+    private readonly onPersistAllowRule?: (rule: string) => void,
   ) {}
 
   getMode(): PermissionMode {
@@ -153,6 +154,12 @@ export class PermissionGate {
 
     if (decision.decision === "allow_session") {
       this.sessionAllowedRules.add(scopeRule);
+    } else if (decision.decision === "allow_always") {
+      this.sessionAllowedRules.add(scopeRule);
+      if (!this.staticRules.allow.includes(scopeRule)) {
+        this.staticRules.allow.push(scopeRule);
+      }
+      this.onPersistAllowRule?.(scopeRule);
     }
     return decision;
   }

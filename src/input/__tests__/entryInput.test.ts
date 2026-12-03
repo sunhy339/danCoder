@@ -131,4 +131,77 @@ describe("entry_input router, slash commands & mention expansion", () => {
     expect(saved.maxContextTokens).toBe(200000);
     expect(saved.compactThresholdRatio).toBe(0.75);
   });
+
+  it("supports ask_user_question interactive tool, allow_always rule persistence, and /diff", async () => {
+    const { execFileSync } = await import("node:child_process");
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-ux-"));
+    execFileSync("git", ["init"], { cwd: tmp });
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: tmp });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: tmp });
+    fs.writeFileSync(path.join(tmp, "demo.txt"), "line1\n", "utf8");
+    execFileSync("git", ["add", "."], { cwd: tmp });
+    execFileSync("git", ["commit", "-m", "init"], { cwd: tmp });
+    fs.writeFileSync(path.join(tmp, "demo.txt"), "line1\nline2\n", "utf8");
+
+    let step = 0;
+    const toolOutputs: string[] = [];
+    const mockProvider: LLMProvider = {
+      name: "mock",
+      async *stream(payload): AsyncIterable<StreamChunk> {
+        step += 1;
+        if (step === 1) {
+          yield {
+            type: "tool_call_delta",
+            index: 0,
+            id: "q1",
+            name: "ask_user_question",
+            argumentsDelta: JSON.stringify({
+              question: "Which DB?",
+              options: [{ label: "PostgreSQL" }, { label: "SQLite" }],
+            }),
+          };
+          yield { type: "done", finishReason: "tool_calls" };
+        } else if (step === 2) {
+          const toolMsg = payload.messages.find((m) => m.role === "tool");
+          if (toolMsg) toolOutputs.push(toolMsg.content);
+          yield {
+            type: "tool_call_delta",
+            index: 0,
+            id: "w1",
+            name: "write_file",
+            argumentsDelta: JSON.stringify({ path: "choice.txt", content: "SQLite" }),
+          };
+          yield { type: "done", finishReason: "tool_calls" };
+        } else {
+          yield { type: "text_delta", delta: "Configured SQLite." };
+          yield { type: "done", finishReason: "stop" };
+        }
+      },
+    };
+
+    const controller = new AgentController(makeConfig(tmp), { provider: mockProvider });
+    const notices: string[] = [];
+    controller.eventBus.subscribe((ev) => {
+      if (ev.type === "ask_user_question") {
+        ev.resolve({ selected: ["SQLite"], customText: "with WAL mode" });
+      } else if (ev.type === "ask_approval") {
+        ev.resolve({ callId: ev.request.callId, decision: "allow_always" });
+      } else if (ev.type === "system_notice") {
+        notices.push(ev.message);
+      }
+    });
+
+    await controller.submitInput("Pick a DB and save choice");
+    expect(toolOutputs[0]).toContain("Selected: SQLite");
+    expect(toolOutputs[0]).toContain("Custom answer: with WAL mode");
+    expect(fs.readFileSync(path.join(tmp, "choice.txt"), "utf8")).toBe("SQLite");
+
+    // Verify allow_always persisted to .dancoder/settings.json
+    const settings = JSON.parse(fs.readFileSync(path.join(tmp, ".dancoder", "settings.json"), "utf8"));
+    expect(settings.permissions?.allow).toContain("write_file:./*");
+
+    // Verify /diff returns unified git diff
+    await controller.submitInput("/diff");
+    expect(notices.some((n) => n.includes("diff --git") && n.includes("+line2"))).toBe(true);
+  });
 });

@@ -213,3 +213,24 @@ export function saveProjectSettings(workspaceRoot: string, patch: PartialSetting
   fs.writeFileSync(filePath, JSON.stringify(updated, null, 2) + "\n", "utf8");
   return filePath;
 }
+
+/**
+ * Appends a persistent permission allow rule into <workspace>/.dancoder/settings.json.
+ */
+export function saveProjectAllowRule(workspaceRoot: string, rule: string): string {
+  const dir = path.join(workspaceRoot, ".dancoder");
+  const filePath = path.join(dir, "settings.json");
+  fs.mkdirSync(dir, { recursive: true });
+  const existing = readJsonFile(filePath);
+  const allow = [...(existing.permissions?.allow ?? [])];
+  if (!allow.includes(rule)) allow.push(rule);
+  const updated: PartialSettingsFile = {
+    ...existing,
+    permissions: {
+      ...(existing.permissions ?? {}),
+      allow,
+    },
+  };
+  fs.writeFileSync(filePath, JSON.stringify(updated, null, 2) + "\n", "utf8");
+  return filePath;
+}

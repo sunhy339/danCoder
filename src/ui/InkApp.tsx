@@ -8,8 +8,11 @@ import type {
   PlanApprovalDecision,
   PlanState,
   TokenUsage,
+  UserQuestionAnswer,
+  UserQuestionRequest,
 } from "../contracts/types.js";
 import type { AgentController } from "../input/agentController.js";
+import { saveClipboardImage } from "../input/clipboardImage.js";
 import {
   EFFORT_OPTIONS,
   getFileMentionContext,
@@ -32,6 +35,17 @@ interface HistoryItem {
 interface PendingApproval {
   request: ApprovalRequest;
   resolve: (d: ApprovalDecision) => void;
+  denyReasonMode?: boolean;
+  denyReasonBuffer?: string;
+}
+
+interface PendingQuestion {
+  request: UserQuestionRequest;
+  resolve: (a: UserQuestionAnswer) => void;
+  cursorIdx: number;
+  selected: number[];
+  customMode: boolean;
+  customBuffer: string;
 }
 
 interface PendingContinue {
@@ -80,21 +94,59 @@ function formatDuration(ms: number): string {
   return `${mins}m ${remSec}s`;
 }
 
-const DiffAwareBody: React.FC<{ body: string; maxLines?: number }> = ({ body, maxLines = 16 }) => {
+function moveCursorVertical(text: string, pos: number, dir: -1 | 1): number | null {
+  if (!text.includes("\n")) return null;
+  const lines = text.split("\n");
+  let offset = 0;
+  let curLine = 0;
+  let curCol = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const end = offset + lines[i].length;
+    if (pos <= end) {
+      curLine = i;
+      curCol = pos - offset;
+      break;
+    }
+    offset = end + 1;
+  }
+  const targetLine = curLine + dir;
+  if (targetLine < 0 || targetLine >= lines.length) return null;
+  let targetStart = 0;
+  for (let i = 0; i < targetLine; i++) {
+    targetStart += lines[i].length + 1;
+  }
+  return targetStart + Math.min(curCol, lines[targetLine].length);
+}
+
+const DiffAwareBody: React.FC<{ body: string; maxLines?: number }> = ({ body, maxLines = 24 }) => {
   const allLines = body.split(/\r?\n/);
   const clipped = allLines.length > maxLines;
   const lines = clipped ? allLines.slice(0, maxLines) : allLines;
   return (
     <Box flexDirection="column">
       {lines.map((line, i) => {
-        if (line.startsWith("+ ") || line.startsWith("+++")) {
+        if (line.startsWith("diff --git ") || line.startsWith("index ")) {
+          return (
+            <Text key={i} bold color="cyan">
+              {line}
+            </Text>
+          );
+        }
+        if (line.startsWith("@@ ")) {
+          return (
+            <Text key={i} color="cyan">
+              {line}
+            </Text>
+          );
+        }
+        if (line.startsWith("+++") || line.startsWith("+")) {
           return (
             <Text key={i} color="green">
               {line}
             </Text>
           );
         }
-        if (line.startsWith("- ") || line.startsWith("---")) {
+        if (line.startsWith("---") || line.startsWith("-")) {
           return (
             <Text key={i} color="red">
               {line}
@@ -232,6 +284,9 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
 
   const [input, setInput] = useState("");
   const [cursorPos, setCursorPos] = useState(0);
+  const pastedBlocksRef = useRef<Map<string, string>>(new Map());
+  const pasteCounterRef = useRef(0);
+  const [pendingQuestion, setPendingQuestion] = useState<PendingQuestion | null>(null);
   const [inputHistory, setInputHistory] = useState<string[]>([]);
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
   const [suggestionIdx, setSuggestionIdx] = useState(0);
@@ -530,6 +585,17 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
           setPendingPlanApproval({ plan: ev.plan, resolve: ev.resolve });
           break;
 
+        case "ask_user_question":
+          setPendingQuestion({
+            request: ev.request,
+            resolve: ev.resolve,
+            cursorIdx: 0,
+            selected: [],
+            customMode: false,
+            customBuffer: "",
+          });
+          break;
+
         case "plan_update":
           setActivePlan(ev.plan);
           break;
@@ -579,8 +645,34 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
   }, [controller]);
 
   useInput((ch, key) => {
-    // 1. Inline Permission Approval intercept
+    // 1. Inline Permission Approval intercept (supports Allow Once / Session / Always Persist / Deny with Reason)
     if (pendingApproval) {
+      if (pendingApproval.denyReasonMode) {
+        if (key.escape) {
+          setPendingApproval((prev) => (prev ? { ...prev, denyReasonMode: false, denyReasonBuffer: "" } : null));
+          return;
+        }
+        if (key.return) {
+          const cur = pendingApproval;
+          const reason = cur.denyReasonBuffer?.trim() || "User declined in TUI.";
+          setPendingApproval(null);
+          cur.resolve({ callId: cur.request.callId, decision: "deny", reason });
+          return;
+        }
+        if (key.backspace || key.delete) {
+          setPendingApproval((prev) =>
+            prev ? { ...prev, denyReasonBuffer: (prev.denyReasonBuffer ?? "").slice(0, -1) } : null,
+          );
+          return;
+        }
+        if (!key.ctrl && !key.meta && ch) {
+          setPendingApproval((prev) =>
+            prev ? { ...prev, denyReasonBuffer: (prev.denyReasonBuffer ?? "") + ch } : null,
+          );
+        }
+        return;
+      }
+
       const lower = ch.toLowerCase();
       if (lower === "y" || key.return) {
         const cur = pendingApproval;
@@ -590,6 +682,12 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
         const cur = pendingApproval;
         setPendingApproval(null);
         cur.resolve({ callId: cur.request.callId, decision: "allow_session" });
+      } else if (lower === "p") {
+        const cur = pendingApproval;
+        setPendingApproval(null);
+        cur.resolve({ callId: cur.request.callId, decision: "allow_always" });
+      } else if (lower === "r") {
+        setPendingApproval((prev) => (prev ? { ...prev, denyReasonMode: true, denyReasonBuffer: "" } : null));
       } else if (lower === "n" || key.escape) {
         const cur = pendingApproval;
         setPendingApproval(null);
@@ -598,6 +696,83 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
           decision: "deny",
           reason: "User declined in TUI.",
         });
+      }
+      return;
+    }
+
+    // 1.5 Interactive User Question Card (ask_user_question)
+    if (pendingQuestion) {
+      const totalOpts = pendingQuestion.request.options.length + 1; // +1 for "Other"
+      const otherIdx = pendingQuestion.request.options.length;
+
+      if (pendingQuestion.customMode) {
+        if (key.escape) {
+          setPendingQuestion((prev) => (prev ? { ...prev, customMode: false, customBuffer: "" } : null));
+          return;
+        }
+        if (key.return) {
+          const cur = pendingQuestion;
+          const customText = cur.customBuffer.trim();
+          setPendingQuestion(null);
+          const selectedLabels = cur.selected.map((i) => cur.request.options[i]?.label).filter(Boolean);
+          cur.resolve({ selected: selectedLabels, customText: customText || undefined });
+          return;
+        }
+        if (key.backspace || key.delete) {
+          setPendingQuestion((prev) => (prev ? { ...prev, customBuffer: prev.customBuffer.slice(0, -1) } : null));
+          return;
+        }
+        if (!key.ctrl && !key.meta && ch) {
+          setPendingQuestion((prev) => (prev ? { ...prev, customBuffer: prev.customBuffer + ch } : null));
+        }
+        return;
+      }
+
+      if (key.escape) {
+        const cur = pendingQuestion;
+        setPendingQuestion(null);
+        cur.resolve({ selected: [], cancelled: true });
+        return;
+      }
+      if (key.upArrow) {
+        setPendingQuestion((prev) =>
+          prev ? { ...prev, cursorIdx: (prev.cursorIdx - 1 + totalOpts) % totalOpts } : null,
+        );
+        return;
+      }
+      if (key.downArrow) {
+        setPendingQuestion((prev) =>
+          prev ? { ...prev, cursorIdx: (prev.cursorIdx + 1) % totalOpts } : null,
+        );
+        return;
+      }
+      if (ch === " " && pendingQuestion.request.multiSelect && pendingQuestion.cursorIdx < otherIdx) {
+        setPendingQuestion((prev) => {
+          if (!prev) return null;
+          const exists = prev.selected.includes(prev.cursorIdx);
+          const nextSel = exists
+            ? prev.selected.filter((i) => i !== prev.cursorIdx)
+            : [...prev.selected, prev.cursorIdx];
+          return { ...prev, selected: nextSel };
+        });
+        return;
+      }
+      if (key.return) {
+        if (pendingQuestion.cursorIdx === otherIdx) {
+          setPendingQuestion((prev) => (prev ? { ...prev, customMode: true, customBuffer: "" } : null));
+          return;
+        }
+        const cur = pendingQuestion;
+        setPendingQuestion(null);
+        if (cur.request.multiSelect) {
+          const indices = cur.selected.length > 0 ? cur.selected : [cur.cursorIdx];
+          const labels = indices.map((i) => cur.request.options[i]?.label).filter(Boolean);
+          cur.resolve({ selected: labels });
+        } else {
+          const chosen = cur.request.options[cur.cursorIdx]?.label;
+          cur.resolve({ selected: chosen ? [chosen] : [] });
+        }
+        return;
       }
       return;
     }
@@ -800,7 +975,23 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
       }
     }
 
-    // 5. Input line editing (full-duplex + multiline via Ctrl+J or trailing backslash + Enter)
+    // 5. Input line editing (full-duplex + multiline via Ctrl+J / trailing \, Ctrl+V clipboard image, paste fold)
+    if (key.ctrl && ch === "v") {
+      const relImg = saveClipboardImage(controller.config.workspaceRoot);
+      if (relImg) {
+        const token = `@${relImg} `;
+        setInput((prev) => prev.slice(0, cursorPos) + token + prev.slice(cursorPos));
+        setCursorPos((pos) => pos + token.length);
+        pushHistory({ kind: "notice", body: `Attached clipboard image: ${relImg}` });
+      } else {
+        pushHistory({
+          kind: "notice",
+          body: "No image found in clipboard (copy a screenshot first, or attach via @path/to/image.png).",
+        });
+      }
+      return;
+    }
+
     if (key.ctrl && ch === "j") {
       setInput((prev) => prev.slice(0, cursorPos) + "\n" + prev.slice(cursorPos));
       setCursorPos((pos) => pos + 1);
@@ -831,6 +1022,17 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
       setHistoryCursor(-1);
       if (!submitted) return;
 
+      // Expand any folded large-paste tokens [Pasted #N · ...] back to full raw text for controller
+      const displaySubmitted = submitted;
+      if (pastedBlocksRef.current.size > 0) {
+        for (const [token, raw] of pastedBlocksRef.current.entries()) {
+          if (submitted.includes(token)) {
+            submitted = submitted.split(token).join(raw);
+          }
+        }
+        pastedBlocksRef.current.clear();
+      }
+
       // Open interactive inline picker when bare /model, /provider, /mode, /sandbox, /effort, or /rewind is entered
       if (
         submitted === "/model" ||
@@ -844,8 +1046,8 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
         return;
       }
 
-      setInputHistory((prev) => [submitted, ...prev.slice(0, 49)]);
-      pushHistory({ kind: "user", body: submitted });
+      setInputHistory((prev) => [displaySubmitted, ...prev.slice(0, 49)]);
+      pushHistory({ kind: "user", body: displaySubmitted });
       void controller.submitInput(submitted).then(() => setConfigTick((t) => t + 1));
       return;
     }
@@ -879,6 +1081,11 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
     }
 
     if (key.upArrow) {
+      const movedUp = moveCursorVertical(input, cursorPos, -1);
+      if (movedUp !== null) {
+        setCursorPos(movedUp);
+        return;
+      }
       if (inputHistory.length === 0) return;
       const nextIdx = Math.min(historyCursor + 1, inputHistory.length - 1);
       setHistoryCursor(nextIdx);
@@ -888,6 +1095,11 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
     }
 
     if (key.downArrow) {
+      const movedDown = moveCursorVertical(input, cursorPos, 1);
+      if (movedDown !== null) {
+        setCursorPos(movedDown);
+        return;
+      }
       if (historyCursor <= 0) {
         setHistoryCursor(-1);
         setInput("");
@@ -902,8 +1114,18 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
     }
 
     if (!key.ctrl && !key.meta && ch) {
-      setInput((prev) => prev.slice(0, cursorPos) + ch + prev.slice(cursorPos));
-      setCursorPos((pos) => pos + ch.length);
+      const normalizedPaste = ch.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+      const pasteLines = normalizedPaste.split("\n").length;
+      if (pasteLines >= 4 || normalizedPaste.length >= 250) {
+        const tagId = ++pasteCounterRef.current;
+        const token = `[Pasted #${tagId} · ${pasteLines}L/${normalizedPaste.length}c]`;
+        pastedBlocksRef.current.set(token, normalizedPaste);
+        setInput((prev) => prev.slice(0, cursorPos) + token + prev.slice(cursorPos));
+        setCursorPos((pos) => pos + token.length);
+      } else {
+        setInput((prev) => prev.slice(0, cursorPos) + normalizedPaste + prev.slice(cursorPos));
+        setCursorPos((pos) => pos + normalizedPaste.length);
+      }
     }
   });
 
@@ -950,7 +1172,9 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
               </Box>
             )}
             {item.kind === "notice" && (
-              <Text color={item.isError ? "red" : "blue"}>{item.body}</Text>
+              item.body.includes("diff --git ") || item.body.includes("\n@@ ")
+                ? <DiffAwareBody body={item.body} maxLines={48} />
+                : <Text color={item.isError ? "red" : "blue"}>{item.body}</Text>
             )}
             {item.kind === "error" && (
               <Text bold color="red">
@@ -1015,10 +1239,64 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
             [Permission Required · {pendingApproval.request.riskLevel}]
           </Text>
           <Text>{pendingApproval.request.summary}</Text>
-          <Text dimColor>
-            [Y / Enter] Allow once   [A] Allow "{pendingApproval.request.scopeRule}" for session   [N / Esc] Deny
-          </Text>
+          {pendingApproval.denyReasonMode ? (
+            <Text>
+              <Text bold color="red">Deny reason (Enter to send, Esc back): </Text>
+              <Text>{pendingApproval.denyReasonBuffer ?? ""}</Text>
+              <Text inverse> </Text>
+            </Text>
+          ) : (
+            <Text dimColor>
+              [Y/Enter] Allow once · [A] Session "{pendingApproval.request.scopeRule}" · [P] Always save · [R] Deny+reason · [N/Esc] Deny
+            </Text>
+          )}
           <Text color="yellow">{divider}</Text>
+        </Box>
+      )}
+
+      {/* Interactive User Question Card (ask_user_question) */}
+      {pendingQuestion && (
+        <Box flexDirection="column" marginBottom={1} width={safeWidth}>
+          <Text color="cyan">{divider}</Text>
+          <Text bold color="cyan">
+            [Question{pendingQuestion.request.multiSelect ? " · multi-select" : ""}] {pendingQuestion.request.question}
+          </Text>
+          {pendingQuestion.request.options.map((opt, idx) => {
+            const active = idx === pendingQuestion.cursorIdx && !pendingQuestion.customMode;
+            const checked = pendingQuestion.selected.includes(idx);
+            const marker = pendingQuestion.request.multiSelect
+              ? checked ? "[x] " : "[ ] "
+              : active ? "> " : "  ";
+            return (
+              <Text key={idx} color={active ? "cyan" : undefined} bold={active}>
+                {"  "}
+                {marker}
+                {idx + 1}. {opt.label}
+                {opt.description ? ` — ${opt.description}` : ""}
+              </Text>
+            );
+          })}
+          {(() => {
+            const otherIdx = pendingQuestion.request.options.length;
+            const active = pendingQuestion.cursorIdx === otherIdx || pendingQuestion.customMode;
+            return (
+              <Text color={active ? "cyan" : undefined} bold={active}>
+                {"  "}
+                {active ? "> " : "  "}
+                {otherIdx + 1}. Other (type custom answer)
+                {pendingQuestion.customMode ? `: ${pendingQuestion.customBuffer}` : ""}
+                {pendingQuestion.customMode && <Text inverse> </Text>}
+              </Text>
+            );
+          })()}
+          <Text dimColor>
+            {pendingQuestion.customMode
+              ? "  (Enter submit custom answer · Esc back)"
+              : pendingQuestion.request.multiSelect
+                ? "  (Up/Down move · Space toggle · Enter submit · Esc cancel)"
+                : "  (Up/Down move · Enter select · Esc cancel)"}
+          </Text>
+          <Text color="cyan">{divider}</Text>
         </Box>
       )}
 
