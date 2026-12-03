@@ -146,6 +146,24 @@ export class SessionStore {
     return out;
   }
 
+  getCumulativeUsage(): TokenUsage {
+    const total: TokenUsage = {
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      cachedTokens: 0,
+    };
+    for (const rec of this.records) {
+      if (rec.type === "message" && rec.usage) {
+        total.promptTokens += rec.usage.promptTokens ?? 0;
+        total.completionTokens += rec.usage.completionTokens ?? 0;
+        total.totalTokens += rec.usage.totalTokens ?? 0;
+        total.cachedTokens = (total.cachedTokens ?? 0) + (rec.usage.cachedTokens ?? 0);
+      }
+    }
+    return total;
+  }
+
   /**
    * Non-destructive view: starts from the latest summary_anchor (if any) + subsequent messages.
    */

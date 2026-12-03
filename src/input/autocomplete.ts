@@ -38,6 +38,7 @@ const BUILTIN_COMMANDS: SuggestionItem[] = [
   { value: "/context", label: "/context [set <n>]", description: "Show token budget or set max context" },
   { value: "/cost", label: "/cost", description: "Show estimated USD cost, tokens & cache hit rate" },
   { value: "/config", label: "/config [set <k> <v>]", description: "View or persist runtime settings (context, steps, timeout...)" },
+  { value: "/permissions", label: "/permissions [remove|clear]", description: "Inspect or revoke persisted/session allow rules" },
   { value: "/resume", label: "/resume [sessionId]", description: "List or resume saved sessions" },
   { value: "/rewind", label: "/rewind [checkpointId]", description: "Rewind files & conversation to a prior turn" },
   { value: "/tools", label: "/tools", description: "List registered tools" },

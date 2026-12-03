@@ -80,6 +80,27 @@ export class PermissionGate {
     return [...this.sessionAllowedRules];
   }
 
+  getStaticRules(): PermissionRules {
+    return {
+      allow: [...this.staticRules.allow],
+      deny: [...this.staticRules.deny],
+    };
+  }
+
+  removeAllowRule(rule: string): boolean {
+    const removedSession = this.sessionAllowedRules.delete(rule);
+    const idx = this.staticRules.allow.indexOf(rule);
+    if (idx >= 0) {
+      this.staticRules.allow.splice(idx, 1);
+      return true;
+    }
+    return removedSession;
+  }
+
+  clearSessionAllowed(): void {
+    this.sessionAllowedRules.clear();
+  }
+
   async authorize(
     call: ToolCall,
     tool: ToolDefinition,

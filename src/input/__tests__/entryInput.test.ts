@@ -201,6 +201,13 @@ describe("entry_input router, slash commands & mention expansion", () => {
     const settings = JSON.parse(fs.readFileSync(path.join(tmp, ".dancoder", "settings.json"), "utf8"));
     expect(settings.permissions?.allow).toContain("write_file:./*");
 
+    // Verify /permissions lists and revokes persisted rule
+    await controller.submitInput("/permissions");
+    expect(notices.some((n) => n.includes("write_file:./*"))).toBe(true);
+    await controller.submitInput("/permissions remove write_file:./*");
+    const settingsAfter = JSON.parse(fs.readFileSync(path.join(tmp, ".dancoder", "settings.json"), "utf8"));
+    expect(settingsAfter.permissions?.allow).not.toContain("write_file:./*");
+
     // Verify /diff returns unified git diff
     await controller.submitInput("/diff");
     expect(notices.some((n) => n.includes("diff --git") && n.includes("+line2"))).toBe(true);

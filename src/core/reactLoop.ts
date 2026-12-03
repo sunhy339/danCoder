@@ -47,6 +47,19 @@ export class ReActLoop {
     return { ...this.totalUsage };
   }
 
+  setCumulativeUsage(usage: TokenUsage): void {
+    this.totalUsage = {
+      promptTokens: usage.promptTokens ?? 0,
+      completionTokens: usage.completionTokens ?? 0,
+      totalTokens: usage.totalTokens ?? 0,
+      cachedTokens: usage.cachedTokens ?? 0,
+    };
+  }
+
+  resetUsage(): void {
+    this.totalUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0 };
+  }
+
   async runTurn(
     session: SessionStore,
     userText: string,

@@ -247,3 +247,24 @@ export function saveProjectAllowRule(workspaceRoot: string, rule: string): strin
   fs.writeFileSync(filePath, JSON.stringify(updated, null, 2) + "\n", "utf8");
   return filePath;
 }
+
+/**
+ * Removes a persistent permission allow rule from <workspace>/.dancoder/settings.json.
+ */
+export function removeProjectAllowRule(workspaceRoot: string, rule: string): boolean {
+  const filePath = path.join(workspaceRoot, ".dancoder", "settings.json");
+  if (!fs.existsSync(filePath)) return false;
+  const existing = readJsonFile(filePath);
+  const allow = existing.permissions?.allow ?? [];
+  const nextAllow = allow.filter((r) => r !== rule);
+  if (nextAllow.length === allow.length) return false;
+  const updated: PartialSettingsFile = {
+    ...existing,
+    permissions: {
+      ...(existing.permissions ?? {}),
+      allow: nextAllow,
+    },
+  };
+  fs.writeFileSync(filePath, JSON.stringify(updated, null, 2) + "\n", "utf8");
+  return true;
+}

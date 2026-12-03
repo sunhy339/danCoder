@@ -91,9 +91,22 @@ export class AnthropicNativeProvider implements LLMProvider {
       ...(idx === payload.tools.length - 1 ? { cache_control: { type: "ephemeral" } } : {}),
     }));
 
+    const thinkingBudgets: Record<string, number> = {
+      low: 2048,
+      medium: 6144,
+      high: 16384,
+    };
+    const thinkingBudget =
+      payload.reasoningEffort && payload.reasoningEffort !== "none"
+        ? thinkingBudgets[payload.reasoningEffort]
+        : undefined;
+
+    const baseMaxTokens = this.options.maxTokens ?? 8192;
+    const maxTokens = thinkingBudget ? Math.max(baseMaxTokens, thinkingBudget + 4096) : baseMaxTokens;
+
     const body: Record<string, unknown> = {
       model: payload.model,
-      max_tokens: this.options.maxTokens ?? 8192,
+      max_tokens: maxTokens,
       stream: true,
       system: [
         {
@@ -104,29 +117,14 @@ export class AnthropicNativeProvider implements LLMProvider {
       ],
       messages: toAnthropicMessages(payload.messages),
     };
+    if (thinkingBudget) {
+      body.thinking = { type: "enabled", budget_tokens: thinkingBudget };
+    }
     if (tools.length > 0) {
       body.tools = tools;
     }
 
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": this.options.apiKey,
-        "anthropic-version": "2023-06-01",
-      },
-      body: JSON.stringify(body),
-      signal: payload.abortSignal,
-    });
-
-    if (!res.ok) {
-      const errText = await res.text().catch(() => "");
-      if (res.status === 400 && /prompt is too long|context_length|maximum context/i.test(errText)) {
-        throw new ContextLengthExceededError(errText);
-      }
-      throw new ProviderHTTPError(res.status, errText.slice(0, 400));
-    }
-
+    const res = await this.fetchWithRetry(endpoint, body, payload.abortSignal);
     if (!res.body) throw new Error("Anthropic API returned an empty body.");
 
     const reader = res.body.getReader();
@@ -234,6 +232,71 @@ export class AnthropicNativeProvider implements LLMProvider {
       yield { type: "done", finishReason };
     } finally {
       reader.releaseLock();
+    }
+  }
+
+  private async fetchWithRetry(
+    endpoint: string,
+    body: Record<string, unknown>,
+    abortSignal?: AbortSignal,
+    maxRetries = 3,
+  ): Promise<Response> {
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (abortSignal?.aborted) throw new Error("Request aborted.");
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": this.options.apiKey,
+          "anthropic-version": "2023-06-01",
+        },
+        body: JSON.stringify(body),
+        signal: abortSignal,
+      });
+
+      if (res.ok) return res;
+
+      const errText = await res.text().catch(() => "");
+      if (res.status === 400 && /prompt is too long|context_length|maximum context/i.test(errText)) {
+        throw new ContextLengthExceededError(errText);
+      }
+
+      const retryable = res.status === 429 || res.status === 529 || res.status >= 500;
+      if (retryable && attempt < maxRetries) {
+        const delayMs = 600 * Math.pow(2, attempt);
+        await new Promise((r) => setTimeout(r, delayMs));
+        continue;
+      }
+      throw new ProviderHTTPError(res.status, errText.slice(0, 400));
+    }
+    throw new Error("Anthropic API request failed after retries.");
+  }
+
+  async listModels(): Promise<string[]> {
+    const fallback = [
+      "claude-sonnet-4-20250514",
+      "claude-opus-4-20250514",
+      "claude-3-7-sonnet-20250219",
+      "claude-3-5-haiku-20241022",
+    ];
+    try {
+      const base = (this.options.baseUrl ?? "https://api.anthropic.com").replace(/\/+$/, "");
+      const endpoint = base.endsWith("/v1") ? `${base}/models` : `${base}/v1/models`;
+      const res = await fetch(endpoint, {
+        headers: {
+          "x-api-key": this.options.apiKey,
+          "anthropic-version": "2023-06-01",
+        },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) return fallback;
+      const json = (await res.json()) as { data?: Array<{ id?: string }> };
+      const ids = (json.data ?? [])
+        .map((m) => m.id)
+        .filter((id): id is string => Boolean(id));
+      return ids.length > 0 ? ids : fallback;
+    } catch {
+      return fallback;
     }
   }
 }

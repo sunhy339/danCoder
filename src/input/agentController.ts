@@ -36,6 +36,7 @@ import { BackgroundTaskManager } from "../extensions/backgroundTaskManager.js";
 import { RepoMapEngine } from "../extensions/repoMap.js";
 import { resolveSafePath } from "../tools/sandbox.js";
 import {
+  removeProjectAllowRule,
   saveProjectAllowRule,
   saveProjectSettings,
   saveUserProviderProfile,
@@ -63,7 +64,7 @@ export class AgentController {
   readonly diagnosticsEngine: DiagnosticsEngine;
   readonly backgroundTasks: BackgroundTaskManager;
   readonly repoMapEngine: RepoMapEngine;
-  readonly contextManager: ContextManager;
+  contextManager: ContextManager;
   private sandbox: SandboxBackend;
   private toolPipeline: ToolPipeline;
   private provider: LLMProvider;
@@ -169,6 +170,7 @@ export class AgentController {
 
     this.toolPipeline = this.createPipeline();
     this.reactLoop = this.createLoop();
+    this.reactLoop.setCumulativeUsage(this.session.getCumulativeUsage());
   }
 
   private buildProvider(): LLMProvider {
@@ -390,6 +392,41 @@ export class AgentController {
         };
       },
     };
+  }
+
+  handlePermissionsCommand(arg: string): string {
+    const trimmed = arg.trim();
+    const spaceIdx = trimmed.indexOf(" ");
+    const sub = (spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx)).toLowerCase();
+    const rest = spaceIdx === -1 ? "" : trimmed.slice(spaceIdx + 1).trim();
+
+    if (sub === "clear") {
+      this.permissionGate.clearSessionAllowed();
+      return "Cleared all session-only allow rules.";
+    }
+
+    if ((sub === "remove" || sub === "revoke" || sub === "rm") && rest) {
+      const removedLive = this.permissionGate.removeAllowRule(rest);
+      const removedDisk = removeProjectAllowRule(this.config.workspaceRoot, rest);
+      if (!removedLive && !removedDisk) {
+        return `Permission rule "${rest}" not found. Run /permissions to list active rules.`;
+      }
+      return `Removed allow rule "${rest}"${removedDisk ? " (and updated .dancoder/settings.json)" : " (session)"}.`;
+    }
+
+    const staticRules = this.permissionGate.getStaticRules();
+    const sessionRules = this.permissionGate.getSessionAllowed();
+    return [
+      `Permission Mode: ${this.permissionGate.getMode()}`,
+      `Persisted Allow Rules (${staticRules.allow.length}):`,
+      staticRules.allow.length > 0 ? staticRules.allow.map((r) => `  + ${r}`).join("\n") : "  (none)",
+      `Session Allow Rules (${sessionRules.length}):`,
+      sessionRules.length > 0 ? sessionRules.map((r) => `  ~ ${r}`).join("\n") : "  (none)",
+      `Deny Rules (${staticRules.deny.length}):`,
+      staticRules.deny.length > 0 ? staticRules.deny.map((r) => `  - ${r}`).join("\n") : "  (none)",
+      "",
+      "Usage: /permissions [remove <rule> | clear]",
+    ].join("\n");
   }
 
   handleDiffCommand(arg: string): string {
@@ -742,6 +779,14 @@ export class AgentController {
           );
           this.planTracker.switchSessionDir(this.session.sessionDir);
           this.checkpointManager.switchSessionDir(this.session.sessionDir);
+          // Refresh ContextManager on explicit /clear so newly added skills & memories take effect
+          this.skillLoader.reload();
+          this.contextManager = new ContextManager(this.config, [
+            this.skillLoader.buildPromptSection(),
+            this.memoryStore.buildPromptSection(),
+          ]);
+          this.reactLoop = this.createLoop();
+          this.reactLoop.resetUsage();
         },
         resumeSession: (id: string) => {
           const targetId =
@@ -759,6 +804,7 @@ export class AgentController {
           );
           this.planTracker.switchSessionDir(this.session.sessionDir);
           this.checkpointManager.switchSessionDir(this.session.sessionDir);
+          this.reactLoop.setCumulativeUsage(this.session.getCumulativeUsage());
           return true;
         },
         compactSession: async (focus?: string) => {
@@ -831,6 +877,7 @@ export class AgentController {
         handleTasksCommand: (arg: string) => this.backgroundTasks.getSummary(arg),
         handleRepoMapCommand: (arg: string) => this.repoMapEngine.buildRepoMap(arg || undefined),
         handleConfigCommand: (arg: string) => this.handleConfigCommand(arg),
+        handlePermissionsCommand: (arg: string) => this.handlePermissionsCommand(arg),
         handleDiffCommand: (arg: string) => this.handleDiffCommand(arg),
         buildCommitPrompt: (arg: string) => this.buildCommitPrompt(arg),
         executePluginCommand: (name: string, arg: string) =>

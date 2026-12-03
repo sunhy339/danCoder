@@ -115,21 +115,49 @@ async function main() {
     (cli.continueLatest ? SessionStore.getLatestSessionId(config.sessionsDir) ?? undefined : undefined);
 
   let inkInstance: ReturnType<typeof render> | null = null;
+  let disposed = false;
   const controller = new AgentController(config, {
     resumeSessionId: resolvedResumeId,
     onExit: () => {
+      if (!disposed) {
+        disposed = true;
+        controller.dispose();
+      }
       inkInstance?.unmount();
       process.exit(0);
     },
   });
 
+  const cleanupAndExit = (code = 0) => {
+    if (!disposed) {
+      disposed = true;
+      controller.dispose();
+    }
+    inkInstance?.unmount();
+    process.exit(code);
+  };
+
+  process.on("SIGTERM", () => cleanupAndExit(0));
+
   if (cli.prompt) {
-    const res = await runHeadless(controller, cli.prompt, { json: cli.json });
-    process.exit(res.exitCode);
+    try {
+      const res = await runHeadless(controller, cli.prompt, { json: cli.json });
+      cleanupAndExit(res.exitCode);
+    } catch (err) {
+      if (!disposed) {
+        disposed = true;
+        controller.dispose();
+      }
+      throw err;
+    }
   }
 
   inkInstance = render(<InkApp controller={controller} />, { patchConsole: false });
   await inkInstance.waitUntilExit();
+  if (!disposed) {
+    disposed = true;
+    controller.dispose();
+  }
 }
 
 main().catch((err) => {

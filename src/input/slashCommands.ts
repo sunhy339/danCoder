@@ -29,6 +29,7 @@ export interface SlashCommandContext {
   handleTasksCommand(arg: string): string;
   handleRepoMapCommand(arg: string): string;
   handleConfigCommand(arg: string): string;
+  handlePermissionsCommand(arg: string): string;
   handleDiffCommand(arg: string): string;
   buildCommitPrompt(arg: string): string;
   executePluginCommand(name: string, arg: string): Promise<string | null>;
@@ -52,6 +53,7 @@ const BUILTIN_HELP = [
   "  /compact [focus]            Compact conversation history into a summary anchor",
   "  /context | /cost            Show context size, token usage & estimated USD cost (or /context set <tokens> [ratio])",
   "  /config [set <k> <v>]       View or update runtime settings (maxContextTokens, compactThresholdRatio, maxStepsPerTurn, toolTimeoutMs...)",
+  "  /permissions [remove|clear] View or revoke persisted/session tool allow rules",
   "  /model [name]               Pick or switch active LLM model",
   "  /provider [use|set|save]    View, pick, or hot-swap LLM provider (baseUrl / apiKey)",
   "  /effort [none|low|medium|high]  Pick or switch reasoning effort",
@@ -120,6 +122,9 @@ export async function handleSlashCommand(
 
     case "config":
       return { handled: true, output: ctx.handleConfigCommand(arg) };
+
+    case "permissions":
+      return { handled: true, output: ctx.handlePermissionsCommand(arg) };
 
     case "model":
       if (!arg) return { handled: true, output: `Current model: ${ctx.getModel()}` };
