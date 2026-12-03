@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentEvent, DanCoderConfig, LLMProvider, StreamChunk } from "../../contracts/types.js";
 import { expandFileMentions } from "../mentionExpander.js";
 import { AgentController } from "../agentController.js";
+import { SessionStore } from "../../core/sessionStore.js";
 
 function makeConfig(dir: string): DanCoderConfig {
   return {
@@ -203,5 +204,30 @@ describe("entry_input router, slash commands & mention expansion", () => {
     // Verify /diff returns unified git diff
     await controller.submitInput("/diff");
     expect(notices.some((n) => n.includes("diff --git") && n.includes("+line2"))).toBe(true);
+  });
+
+  it("lazily persists sessions only on first message and supports /resume last", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-lazy-sess-"));
+    const cfg = makeConfig(tmp);
+
+    // 1. Opening a controller without sending a message must NOT create any session files on disk
+    const emptyCtrl = new AgentController(cfg, { provider: new SimpleMockProvider() });
+    await emptyCtrl.submitInput("/help");
+    expect(fs.existsSync(cfg.sessionsDir)).toBe(false);
+    expect(SessionStore.getLatestSessionId(cfg.sessionsDir)).toBeNull();
+
+    // 2. Sending a real message lazily persists the session
+    await emptyCtrl.submitInput("Remember my lucky number 777");
+    expect(fs.existsSync(cfg.sessionsDir)).toBe(true);
+    const firstId = emptyCtrl.getSessionId();
+    expect(SessionStore.getLatestSessionId(cfg.sessionsDir)).toBe(firstId);
+
+    // 3. A fresh controller can resume via `/resume last` and replay messages
+    const freshCtrl = new AgentController(cfg, { provider: new SimpleMockProvider() });
+    expect(freshCtrl.getSessionId()).not.toBe(firstId);
+    await freshCtrl.submitInput("/resume last");
+    expect(freshCtrl.getSessionId()).toBe(firstId);
+    const recent = freshCtrl.getRecentSessionMessages(5);
+    expect(recent.some((m) => m.content.includes("777"))).toBe(true);
   });
 });

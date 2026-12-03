@@ -4,6 +4,7 @@ import { render } from "ink";
 import type { PermissionMode, ReasoningEffort, SandboxMode } from "./contracts/types.js";
 import { loadConfig } from "./input/configLoader.js";
 import { AgentController } from "./input/agentController.js";
+import { SessionStore } from "./core/sessionStore.js";
 import { InkApp } from "./ui/InkApp.js";
 import { runHeadless } from "./ui/headlessRunner.js";
 
@@ -14,6 +15,8 @@ Usage: dancoder [options]
 Options:
   -p, --prompt <text>         Run a single headless prompt and exit
   --json                      Output headless result as JSON
+  -c, --continue              Continue the most recent session in this workspace
+  --resume <sessionId>        Resume a specific previous session by ID
   --model <name>              Override active LLM model
   --effort <level>            Reasoning effort: none | low | medium | high
   --mode <mode>               Permission mode: default | auto-edit | plan | bypass
@@ -23,7 +26,6 @@ Options:
   --compact-ratio <ratio>     Auto-compaction ratio 0.3-0.95 (default: 0.8)
   --max-steps <n>             Max ReAct tool steps per turn (default: 25)
   --tool-timeout <ms>         Single tool timeout in ms (default: 30000)
-  --resume <sessionId>        Resume a previous session by ID
   -h, --help                  Show this help message
 `;
 
@@ -32,6 +34,7 @@ function parseArgs(argv: string[]) {
     help?: boolean;
     prompt?: string;
     json?: boolean;
+    continueLatest?: boolean;
     model?: string;
     effort?: ReasoningEffort;
     mode?: PermissionMode;
@@ -48,6 +51,8 @@ function parseArgs(argv: string[]) {
     const a = argv[i];
     if (a === "-h" || a === "--help") {
       args.help = true;
+    } else if (a === "-c" || a === "--continue") {
+      args.continueLatest = true;
     } else if ((a === "-p" || a === "--prompt") && argv[i + 1]) {
       args.prompt = argv[++i];
     } else if (a === "--json") {
@@ -105,9 +110,13 @@ async function main() {
     );
   }
 
+  const resolvedResumeId =
+    cli.resume ??
+    (cli.continueLatest ? SessionStore.getLatestSessionId(config.sessionsDir) ?? undefined : undefined);
+
   let inkInstance: ReturnType<typeof render> | null = null;
   const controller = new AgentController(config, {
-    resumeSessionId: cli.resume,
+    resumeSessionId: resolvedResumeId,
     onExit: () => {
       inkInstance?.unmount();
       process.exit(0);

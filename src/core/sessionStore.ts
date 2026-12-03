@@ -21,6 +21,7 @@ export class SessionStore {
   readonly outputsDir: string;
   private records: SessionRecord[] = [];
   private stepCounter = 0;
+  private persisted = false;
 
   constructor(
     private readonly sessionsRoot: string,
@@ -32,11 +33,12 @@ export class SessionStore {
     this.sessionDir = path.join(this.sessionsRoot, this.sessionId);
     this.jsonlPath = path.join(this.sessionDir, "session.jsonl");
     this.outputsDir = path.join(this.sessionDir, "outputs");
-    fs.mkdirSync(this.outputsDir, { recursive: true });
 
     if (existingSessionId && fs.existsSync(this.jsonlPath)) {
+      this.persisted = true;
       this.loadExisting();
     } else {
+      // Lazy persistence: keep meta in memory until the first real message/anchor is written
       const meta: SessionRecord = {
         type: "meta",
         sessionId: this.sessionId,
@@ -44,8 +46,20 @@ export class SessionStore {
         model: this.model,
         createdAt: Date.now(),
       };
-      this.appendRecord(meta);
+      this.records.push(meta);
     }
+  }
+
+  private ensurePersisted(): void {
+    if (this.persisted) return;
+    fs.mkdirSync(this.outputsDir, { recursive: true });
+    const initial = this.records.map((r) => JSON.stringify(r)).join("\n") + "\n";
+    fs.writeFileSync(this.jsonlPath, initial, "utf8");
+    this.persisted = true;
+  }
+
+  isPersisted(): boolean {
+    return this.persisted;
   }
 
   private generateId(): string {
@@ -72,6 +86,7 @@ export class SessionStore {
   }
 
   private appendRecord(record: SessionRecord): void {
+    this.ensurePersisted();
     this.records.push(record);
     fs.appendFileSync(this.jsonlPath, JSON.stringify(record) + "\n", "utf8");
   }
@@ -117,8 +132,10 @@ export class SessionStore {
         this.stepCounter = rec.step;
       }
     }
-    const content = this.records.map((r) => JSON.stringify(r)).join("\n") + "\n";
-    fs.writeFileSync(this.jsonlPath, content, "utf8");
+    if (this.persisted) {
+      const content = this.records.map((r) => JSON.stringify(r)).join("\n") + "\n";
+      fs.writeFileSync(this.jsonlPath, content, "utf8");
+    }
   }
 
   getAllMessages(): ChatMessage[] {
@@ -160,7 +177,7 @@ export class SessionStore {
     return active;
   }
 
-  static listSessions(sessionsRoot: string): SessionSummaryInfo[] {
+  static listSessions(sessionsRoot: string, includeEmpty = false): SessionSummaryInfo[] {
     if (!fs.existsSync(sessionsRoot)) return [];
     const entries = fs.readdirSync(sessionsRoot, { withFileTypes: true });
     const list: SessionSummaryInfo[] = [];
@@ -184,6 +201,7 @@ export class SessionStore {
             }
           }
         }
+        if (!includeEmpty && messageCount === 0) continue;
         list.push({
           sessionId: ent.name,
           filePath: jsonlPath,
@@ -196,5 +214,10 @@ export class SessionStore {
       }
     }
     return list.sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  static getLatestSessionId(sessionsRoot: string): string | null {
+    const list = SessionStore.listSessions(sessionsRoot, false);
+    return list[0]?.sessionId ?? null;
   }
 }

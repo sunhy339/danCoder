@@ -61,7 +61,7 @@ interface PendingPlanApproval {
 
 interface ActivePicker {
   title: string;
-  commandPrefix: "/model" | "/provider use" | "/mode" | "/sandbox" | "/effort" | "/rewind";
+  commandPrefix: "/model" | "/provider use" | "/mode" | "/sandbox" | "/effort" | "/rewind" | "/resume";
   currentValue: string;
   items: SuggestionItem[];
   filter: string;
@@ -267,20 +267,38 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
     };
   }, [stdout]);
 
-  const [history, setHistory] = useState<HistoryItem[]>(() => [
-    {
-      id: "banner_0",
-      kind: "banner",
-      title: "DanCoder · Terminal Coding Agent (TypeScript + Ink)",
-      body: [
-        `Workspace : ${controller.config.workspaceRoot}`,
-        `Model     : ${controller.config.model} (${controller.config.baseUrl})`,
-        `Mode      : ${controller.permissionGate.getMode()} | Sandbox: ${controller.config.sandboxMode}`,
-        `Session   : ${controller.getSessionId()}`,
-        `Tips      : Type /help for commands, Shift+Tab to cycle mode, !cmd for shell, @file/folder to attach, Esc to interrupt.`,
-      ].join("\n"),
-    },
-  ]);
+  const [history, setHistory] = useState<HistoryItem[]>(() => {
+    const initial: HistoryItem[] = [
+      {
+        id: "banner_0",
+        kind: "banner",
+        title: "DanCoder · Terminal Coding Agent (TypeScript + Ink)",
+        body: [
+          `Workspace : ${controller.config.workspaceRoot}`,
+          `Model     : ${controller.config.model} (${controller.config.baseUrl})`,
+          `Mode      : ${controller.permissionGate.getMode()} | Sandbox: ${controller.config.sandboxMode}`,
+          `Session   : ${controller.getSessionId()}`,
+          `Tips      : Type /help for commands, Shift+Tab to cycle mode, !cmd for shell, @file/folder to attach, Esc to interrupt.`,
+        ].join("\n"),
+      },
+    ];
+    const replayed = controller.getRecentSessionMessages(10);
+    if (replayed.length > 0) {
+      initial.push({
+        id: "resume_notice",
+        kind: "notice",
+        body: `Continued session ${controller.getSessionId()} (showing last ${replayed.length} message(s)):`,
+      });
+      replayed.forEach((m, idx) => {
+        initial.push({
+          id: `replay_${idx}`,
+          kind: m.role === "user" ? "user" : "assistant",
+          body: m.content,
+        });
+      });
+    }
+    return initial;
+  });
 
   const [input, setInput] = useState("");
   const [cursorPos, setCursorPos] = useState(0);
@@ -333,7 +351,34 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
     setSuggestionIdx(0);
   }, [input]);
 
-  const openPickerFor = async (cmd: "/model" | "/provider" | "/mode" | "/sandbox" | "/effort" | "/rewind") => {
+  const openPickerFor = async (
+    cmd: "/model" | "/provider" | "/mode" | "/sandbox" | "/effort" | "/rewind" | "/resume",
+  ) => {
+    if (cmd === "/resume") {
+      const sessions = controller.listSavedSessions();
+      if (sessions.length === 0) {
+        pushHistory({ kind: "notice", body: "No saved sessions with messages in this workspace yet." });
+        return;
+      }
+      const items: SuggestionItem[] = sessions.map((s) => {
+        const dt = s.createdAt ? new Date(s.createdAt).toLocaleString() : "";
+        return {
+          value: s.sessionId,
+          label: `${s.preview.slice(0, 46)}`,
+          description: `${s.messageCount} msgs · ${dt}`,
+        };
+      });
+      setActivePicker({
+        title: "Resume Previous Session (Enter to load & replay)",
+        commandPrefix: "/resume",
+        currentValue: controller.getSessionId(),
+        items,
+        filter: "",
+        selectedIdx: 0,
+      });
+      return;
+    }
+
     if (cmd === "/rewind") {
       const cps = controller.checkpointManager.listCheckpoints();
       if (cps.length === 0) {
@@ -909,7 +954,15 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
           }
           const fullCmd = `${cmd} ${chosen.value}`;
           pushHistory({ kind: "user", body: fullCmd });
-          void controller.submitInput(fullCmd).then(() => setConfigTick((t) => t + 1));
+          void controller.submitInput(fullCmd).then(() => {
+            if (cmd === "/resume") {
+              const replayed = controller.getRecentSessionMessages(8);
+              for (const m of replayed) {
+                pushHistory({ kind: m.role === "user" ? "user" : "assistant", body: m.content });
+              }
+            }
+            setConfigTick((t) => t + 1);
+          });
         }
         return;
       }
@@ -1033,14 +1086,15 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
         pastedBlocksRef.current.clear();
       }
 
-      // Open interactive inline picker when bare /model, /provider, /mode, /sandbox, /effort, or /rewind is entered
+      // Open interactive inline picker when bare /model, /provider, /mode, /sandbox, /effort, /rewind, or /resume is entered
       if (
         submitted === "/model" ||
         submitted === "/provider" ||
         submitted === "/mode" ||
         submitted === "/sandbox" ||
         submitted === "/effort" ||
-        submitted === "/rewind"
+        submitted === "/rewind" ||
+        submitted === "/resume"
       ) {
         void openPickerFor(submitted);
         return;

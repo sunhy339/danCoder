@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -64,6 +65,18 @@ export interface CliConfigOverrides {
   toolOutputMaxLines?: number;
   toolOutputMaxBytes?: number;
   toolTimeoutMs?: number;
+  sessionsDir?: string;
+}
+
+/**
+ * Computes a clean, collision-free per-workspace sessions directory under ~/.dancoder/projects/
+ * so opening dancoder in any git repo never pollutes the repository with untracked session files.
+ */
+export function getProjectSessionsDir(workspaceRoot: string): string {
+  const resolved = path.resolve(workspaceRoot);
+  const base = path.basename(resolved).replace(/[^a-zA-Z0-9._-]/g, "_") || "workspace";
+  const hash = crypto.createHash("sha1").update(resolved.toLowerCase()).digest("hex").slice(0, 8);
+  return path.join(os.homedir(), ".dancoder", "projects", `${base}_${hash}`, "sessions");
 }
 
 /**
@@ -167,7 +180,7 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
     mcpServers: mergedMcpServers,
     permissions: mergedPermissions,
     providers: [...providerMap.values()],
-    sessionsDir: path.join(workspaceRoot, ".dancoder", "sessions"),
+    sessionsDir: overrides.sessionsDir ?? getProjectSessionsDir(workspaceRoot),
   };
 }
 

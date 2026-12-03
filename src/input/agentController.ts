@@ -291,6 +291,20 @@ export class AgentController {
     return this.session.sessionId;
   }
 
+  listSavedSessions() {
+    return SessionStore.listSessions(this.config.sessionsDir, false);
+  }
+
+  getRecentSessionMessages(limit = 10): Array<{ role: "user" | "assistant"; content: string }> {
+    const out: Array<{ role: "user" | "assistant"; content: string }> = [];
+    for (const m of this.session.getAllMessages()) {
+      if ((m.role === "user" || m.role === "assistant") && m.content.trim()) {
+        out.push({ role: m.role, content: m.content });
+      }
+    }
+    return out.slice(-limit);
+  }
+
   getQueueLength(): number {
     return this.steerQueue.length + this.followUpQueue.length;
   }
@@ -730,13 +744,18 @@ export class AgentController {
           this.checkpointManager.switchSessionDir(this.session.sessionDir);
         },
         resumeSession: (id: string) => {
-          const all = SessionStore.listSessions(this.config.sessionsDir);
-          if (!all.some((s) => s.sessionId === id)) return false;
+          const targetId =
+            id.toLowerCase() === "last" || id.toLowerCase() === "latest"
+              ? SessionStore.getLatestSessionId(this.config.sessionsDir)
+              : id;
+          if (!targetId) return false;
+          const all = SessionStore.listSessions(this.config.sessionsDir, true);
+          if (!all.some((s) => s.sessionId === targetId)) return false;
           this.session = new SessionStore(
             this.config.sessionsDir,
             this.config.workspaceRoot,
             this.config.model,
-            id,
+            targetId,
           );
           this.planTracker.switchSessionDir(this.session.sessionDir);
           this.checkpointManager.switchSessionDir(this.session.sessionDir);
