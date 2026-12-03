@@ -258,8 +258,9 @@ export async function startDesktopBridgeServer(
     s.proc = child;
     if (isWin) {
       child.stdin.write(
-        "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; Write-Host \"`e[32mDanCoder Shell Ready`e[0m (`\"$(Get-Location)`\")\"`n",
+        "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8\r\n",
       );
+      emitTerm(id, `\x1b[32mDanCoder Shell Ready\x1b[0m (${controller.config.workspaceRoot})\r\n\x1b[34mPS ${controller.config.workspaceRoot}>\x1b[0m `);
     } else {
       emitTerm(id, `\x1b[32mDanCoder Shell Ready\x1b[0m (${controller.config.workspaceRoot})\r\n`);
     }
