@@ -1,5 +1,5 @@
 {
-  "step": 148,
+  "step": 151,
   "topology": "pipeline",
   "nodes": [
     {
@@ -41,7 +41,7 @@
             "src/core/contextManager.ts",
             "src/core/sessionStore.ts"
           ],
-          "last_tag": "node-core_transform_perceive-s122",
+          "last_tag": "node-core_transform_perceive-s150",
           "role": "entry",
           "impl": "built",
           "verify": {
@@ -120,7 +120,7 @@
         "src/ui/headlessRunner.ts",
         "src/cli.tsx"
       ],
-      "last_tag": "node-final_output-s124",
+      "last_tag": "node-final_output-s151",
       "role": "exit",
       "impl": "built",
       "verify": {
@@ -248,7 +248,7 @@
       "stage": "",
       "spec": "提供 delegate_subagent(role, task, read_only?) 工具：派生独立上下文窗口的子 SessionStore、ContextManager 与 ReActLoop（禁止递归委派防套娃，默认 read_only=true 只读调研，写入模式复用父级 PermissionGate 审批），通过父 EventBus 汇报起止进度，仅将精炼最终结论回传主代理，隔离调研噪音",
       "file_path": "src/extensions/subagentRunner.ts",
-      "last_tag": "node-subagent_runner-s128",
+      "last_tag": "node-subagent_runner-s149",
       "impl": "built",
       "verify": {
         "level": "unit",

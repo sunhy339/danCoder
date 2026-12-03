@@ -134,7 +134,7 @@ export class SubagentRunner {
         );
 
         const childContext = new ContextManager(childConfig, [
-          `Subagent Role: ${args.role}\nYou are running in an isolated subagent context (${readOnly ? "READ-ONLY" : "READ-WRITE"}). Focus strictly on the delegated task and return a concise, well-grounded final summary with exact file paths.`,
+          `Subagent Role: ${args.role}\nYou are running in an isolated subagent context (${readOnly ? "READ-ONLY" : "READ-WRITE"}). Focus strictly on the delegated task and return a concise, high-density structured summary (STRICTLY under 100 lines / 1500 words; use compact bullet points and exact file paths, avoid verbose essays so your report fits cleanly without truncation).`,
         ]);
 
         const childLoop = new ReActLoop(
