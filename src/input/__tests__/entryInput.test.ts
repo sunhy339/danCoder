@@ -25,6 +25,7 @@ function makeConfig(dir: string): DanCoderConfig {
     hooks: [],
     mcpServers: [],
     permissions: { allow: [], deny: [] },
+    providers: [{ name: "deepseek", baseUrl: "https://api.deepseek.com/v1", defaultModel: "deepseek-chat" }],
     sessionsDir: path.join(dir, ".dancoder", "sessions"),
   };
 }
@@ -88,5 +89,14 @@ describe("entry_input router, slash commands & mention expansion", () => {
     expect(
       events.some((e) => e.type === "turn_end" && e.finalText === "Mock response OK"),
     ).toBe(true);
+
+    await controller.submitInput("/provider use deepseek");
+    expect(controller.config.baseUrl).toBe("https://api.deepseek.com/v1");
+    expect(controller.config.model).toBe("deepseek-chat");
+
+    await controller.submitInput("/provider set https://custom.example/v1 sk-new-key custom-m");
+    expect(controller.config.baseUrl).toBe("https://custom.example/v1");
+    expect(controller.config.apiKey).toBe("sk-new-key");
+    expect(controller.config.model).toBe("custom-m");
   });
 });

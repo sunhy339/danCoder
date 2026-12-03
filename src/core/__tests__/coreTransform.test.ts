@@ -34,6 +34,7 @@ function makeTempConfig(dir: string): DanCoderConfig {
     hooks: [],
     mcpServers: [],
     permissions: { allow: [], deny: [] },
+    providers: [],
     sessionsDir: path.join(dir, ".dancoder", "sessions"),
   };
 }

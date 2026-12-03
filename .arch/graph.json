@@ -1,5 +1,5 @@
 {
-  "step": 94,
+  "step": 96,
   "topology": "pipeline",
   "nodes": [
     {
@@ -15,7 +15,7 @@
         "src/input/agentController.ts",
         "src/input/autocomplete.ts"
       ],
-      "last_tag": "node-entry_input-s93",
+      "last_tag": "node-entry_input-s95",
       "role": "entry",
       "impl": "built",
       "verify": {
@@ -120,7 +120,7 @@
         "src/ui/headlessRunner.ts",
         "src/cli.tsx"
       ],
-      "last_tag": "node-final_output-s94",
+      "last_tag": "node-final_output-s96",
       "role": "exit",
       "impl": "built",
       "verify": {

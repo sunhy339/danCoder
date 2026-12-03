@@ -28,6 +28,7 @@ export const EFFORT_OPTIONS: SuggestionItem[] = [
 
 const BUILTIN_COMMANDS: SuggestionItem[] = [
   { value: "/model", label: "/model [name]", description: "Pick or switch active LLM model" },
+  { value: "/provider", label: "/provider [use|set|save]", description: "Pick or hot-swap LLM provider & API key" },
   { value: "/effort", label: "/effort [none|low|medium|high]", description: "Pick or switch reasoning effort" },
   { value: "/mode", label: "/mode [default|auto-edit|plan|bypass]", description: "Pick or switch permission mode" },
   { value: "/plan", label: "/plan [task]", description: "Enter read-only Plan mode & decompose task" },

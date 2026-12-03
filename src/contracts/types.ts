@@ -36,6 +36,13 @@ export interface PermissionRules {
   deny: string[];
 }
 
+export interface ProviderProfile {
+  name: string;
+  baseUrl: string;
+  apiKey?: string;
+  defaultModel?: string;
+}
+
 export interface DanCoderConfig {
   workspaceRoot: string;
   apiKey: string;
@@ -54,6 +61,7 @@ export interface DanCoderConfig {
   hooks: HookCommandRule[];
   mcpServers: McpServerConfig[];
   permissions: PermissionRules;
+  providers: ProviderProfile[];
   sessionsDir: string;
 }
 

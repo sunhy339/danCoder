@@ -41,7 +41,7 @@ interface PendingContinue {
 
 interface ActivePicker {
   title: string;
-  commandPrefix: "/model" | "/mode" | "/sandbox" | "/effort";
+  commandPrefix: "/model" | "/provider use" | "/mode" | "/sandbox" | "/effort";
   currentValue: string;
   items: SuggestionItem[];
   filter: string;
@@ -195,7 +195,26 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
     setSuggestionIdx(0);
   }, [input]);
 
-  const openPickerFor = async (cmd: "/model" | "/mode" | "/sandbox" | "/effort") => {
+  const openPickerFor = async (cmd: "/model" | "/provider" | "/mode" | "/sandbox" | "/effort") => {
+    if (cmd === "/provider") {
+      const items: SuggestionItem[] = controller.config.providers.map((p) => ({
+        value: p.name,
+        label: p.name,
+        description: `${p.baseUrl}${p.defaultModel ? ` (${p.defaultModel})` : ""}`,
+      }));
+      const curMatch = controller.config.providers.find((p) => p.baseUrl === controller.config.baseUrl);
+      const cur = curMatch?.name ?? "";
+      const idx = Math.max(0, items.findIndex((i) => i.value === cur));
+      setActivePicker({
+        title: `Select LLM Provider (current: ${controller.config.baseUrl})`,
+        commandPrefix: "/provider use",
+        currentValue: cur,
+        items,
+        filter: "",
+        selectedIdx: idx,
+      });
+      return;
+    }
     if (cmd === "/mode") {
       const cur = controller.permissionGate.getMode();
       const idx = Math.max(0, MODE_OPTIONS.findIndex((i) => i.value === cur));
@@ -581,9 +600,10 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
       setHistoryCursor(-1);
       if (!submitted) return;
 
-      // Open interactive inline picker when bare /model, /mode, /sandbox, or /effort is entered
+      // Open interactive inline picker when bare /model, /provider, /mode, /sandbox, or /effort is entered
       if (
         submitted === "/model" ||
+        submitted === "/provider" ||
         submitted === "/mode" ||
         submitted === "/sandbox" ||
         submitted === "/effort"

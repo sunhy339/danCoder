@@ -22,6 +22,7 @@ import { SkillLoader } from "../extensions/skillLoader.js";
 import { MemoryStore } from "../extensions/memoryStore.js";
 import { McpClientManager } from "../extensions/mcpClient.js";
 import { PlanTracker } from "../extensions/planTracker.js";
+import { saveUserProviderProfile } from "./configLoader.js";
 import { expandFileMentions } from "./mentionExpander.js";
 import { handleSlashCommand } from "./slashCommands.js";
 
@@ -167,6 +168,24 @@ export class AgentController {
 
   getQueueLength(): number {
     return this.steerQueue.length + this.followUpQueue.length;
+  }
+
+  private maskKey(key: string): string {
+    if (!key) return "(not set)";
+    if (key.length <= 10) return "***";
+    return `${key.slice(0, 6)}...${key.slice(-4)}`;
+  }
+
+  updateProviderRuntime(opts: { baseUrl?: string; apiKey?: string; model?: string }): void {
+    if (opts.baseUrl) this.config.baseUrl = opts.baseUrl;
+    if (opts.apiKey !== undefined) this.config.apiKey = opts.apiKey;
+    if (opts.model) this.config.model = opts.model;
+    this.cachedModels = null;
+    this.provider = new OpenAICompatProvider({
+      apiKey: this.config.apiKey,
+      baseUrl: this.config.baseUrl,
+    });
+    this.reactLoop = this.createLoop();
   }
 
   async listAvailableModels(forceRefresh = false): Promise<string[]> {
@@ -336,6 +355,73 @@ export class AgentController {
         getPlanSummary: () => {
           const p = this.planTracker.getPlan();
           return p ? this.planTracker.renderMarkdown(p) : null;
+        },
+        handleProviderCommand: (arg: string) => {
+          const parts = arg.trim().split(/\s+/).filter(Boolean);
+          const sub = (parts[0] ?? "").toLowerCase();
+
+          if (!sub || sub === "list") {
+            const profiles = this.config.providers
+              .map((p) => `  ${p.name.padEnd(12)} ${p.baseUrl}${p.defaultModel ? ` (${p.defaultModel})` : ""}`)
+              .join("\n");
+            return [
+              `Active Provider:`,
+              `  baseUrl : ${this.config.baseUrl}`,
+              `  apiKey  : ${this.maskKey(this.config.apiKey)}`,
+              `  model   : ${this.config.model}`,
+              ``,
+              `Available Profiles (/provider use <name>):`,
+              profiles,
+              ``,
+              `Usage:`,
+              `  /provider use <name>`,
+              `  /provider set <baseUrl> [apiKey] [model]`,
+              `  /provider save <name>`,
+            ].join("\n");
+          }
+
+          if (sub === "use" && parts[1]) {
+            const name = parts[1].toLowerCase();
+            const found = this.config.providers.find((p) => p.name.toLowerCase() === name);
+            if (!found) {
+              return `Provider profile "${parts[1]}" not found. Run /provider to see available profiles.`;
+            }
+            this.updateProviderRuntime({
+              baseUrl: found.baseUrl,
+              apiKey: found.apiKey ?? this.config.apiKey,
+              model: found.defaultModel ?? this.config.model,
+            });
+            return `Switched provider to "${found.name}" (${this.config.baseUrl}, model=${this.config.model}). Run /model to pick models from this provider.`;
+          }
+
+          if (sub === "set" && parts[1]) {
+            const [, baseUrl, apiKey, model] = parts;
+            this.updateProviderRuntime({
+              baseUrl,
+              apiKey: apiKey ?? this.config.apiKey,
+              model: model ?? this.config.model,
+            });
+            return `Updated active provider:\n  baseUrl : ${this.config.baseUrl}\n  apiKey  : ${this.maskKey(this.config.apiKey)}\n  model   : ${this.config.model}`;
+          }
+
+          if (sub === "save" && parts[1]) {
+            const name = parts[1];
+            const profile = {
+              name,
+              baseUrl: this.config.baseUrl,
+              apiKey: this.config.apiKey || undefined,
+              defaultModel: this.config.model,
+            };
+            const savedTo = saveUserProviderProfile(profile);
+            const idx = this.config.providers.findIndex(
+              (p) => p.name.toLowerCase() === name.toLowerCase(),
+            );
+            if (idx >= 0) this.config.providers[idx] = profile;
+            else this.config.providers.push(profile);
+            return `Saved provider profile "${name}" to ${savedTo}.`;
+          }
+
+          return `Invalid /provider syntax. Use:\n  /provider\n  /provider use <name>\n  /provider set <baseUrl> [apiKey] [model]\n  /provider save <name>`;
         },
         requestExit: () => {
           this.dispose();

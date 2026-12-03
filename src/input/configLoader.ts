@@ -7,9 +7,17 @@ import type {
   HookCommandRule,
   McpServerConfig,
   PermissionMode,
+  ProviderProfile,
   ReasoningEffort,
   SandboxMode,
 } from "../contracts/types.js";
+
+export const BUILTIN_PROVIDER_PRESETS: ProviderProfile[] = [
+  { name: "openai", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-4o" },
+  { name: "deepseek", baseUrl: "https://api.deepseek.com/v1", defaultModel: "deepseek-chat" },
+  { name: "openrouter", baseUrl: "https://openrouter.ai/api/v1", defaultModel: "anthropic/claude-sonnet-4" },
+  { name: "ollama", baseUrl: "http://localhost:11434/v1", apiKey: "ollama", defaultModel: "qwen2.5-coder:14b" },
+];
 
 interface PartialSettingsFile {
   apiKey?: string;
@@ -28,6 +36,7 @@ interface PartialSettingsFile {
   hooks?: HookCommandRule[];
   mcpServers?: McpServerConfig[];
   permissions?: { allow?: string[]; deny?: string[] };
+  providers?: ProviderProfile[];
 }
 
 function readJsonFile(filePath: string): PartialSettingsFile {
@@ -76,6 +85,11 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
     allow: [...(userSettings.permissions?.allow ?? []), ...(projectSettings.permissions?.allow ?? [])],
     deny: [...(userSettings.permissions?.deny ?? []), ...(projectSettings.permissions?.deny ?? [])],
   };
+
+  const providerMap = new Map<string, ProviderProfile>();
+  for (const p of BUILTIN_PROVIDER_PRESETS) providerMap.set(p.name.toLowerCase(), p);
+  for (const p of userSettings.providers ?? []) providerMap.set(p.name.toLowerCase(), p);
+  for (const p of projectSettings.providers ?? []) providerMap.set(p.name.toLowerCase(), p);
 
   const envPerm = process.env.DANCODER_PERMISSION_MODE as PermissionMode | undefined;
   const envSandbox = process.env.DANCODER_SANDBOX_MODE as SandboxMode | undefined;
@@ -133,6 +147,24 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
     hooks: mergedHooks,
     mcpServers: mergedMcpServers,
     permissions: mergedPermissions,
+    providers: [...providerMap.values()],
     sessionsDir: path.join(workspaceRoot, ".dancoder", "sessions"),
   };
+}
+
+/**
+ * Persists a named provider profile into ~/.dancoder/settings.json (keeps project repo clean).
+ */
+export function saveUserProviderProfile(profile: ProviderProfile): string {
+  const dir = path.join(os.homedir(), ".dancoder");
+  const filePath = path.join(dir, "settings.json");
+  fs.mkdirSync(dir, { recursive: true });
+  const existing = readJsonFile(filePath);
+  const list = [...(existing.providers ?? [])].filter(
+    (p) => p.name.toLowerCase() !== profile.name.toLowerCase(),
+  );
+  list.push(profile);
+  const updated: PartialSettingsFile = { ...existing, providers: list };
+  fs.writeFileSync(filePath, JSON.stringify(updated, null, 2) + "\n", "utf8");
+  return filePath;
 }

@@ -25,6 +25,7 @@ export interface SlashCommandContext {
   handleMemoryCommand(arg: string): string;
   listMcpSummary(): string;
   getPlanSummary(): string | null;
+  handleProviderCommand(arg: string): string;
   requestExit(): void;
 }
 
@@ -42,6 +43,7 @@ const BUILTIN_HELP = [
   "  /compact [focus]            Compact conversation history into a summary anchor",
   "  /context | /cost            Show estimated context size & cumulative token usage",
   "  /model [name]               Pick or switch active LLM model",
+  "  /provider [use|set|save]    View, pick, or hot-swap LLM provider (baseUrl / apiKey)",
   "  /effort [none|low|medium|high]  Pick or switch reasoning effort",
   "  /mode [default|auto-edit|plan|bypass]  Pick or switch permission mode",
   "  /plan [task]                Enter read-only Plan mode (optionally decompose a task)",
@@ -90,6 +92,9 @@ export async function handleSlashCommand(
       if (!arg) return { handled: true, output: `Current model: ${ctx.getModel()}` };
       ctx.setModel(arg);
       return { handled: true, output: `Switched model to: ${arg}` };
+
+    case "provider":
+      return { handled: true, output: ctx.handleProviderCommand(arg) };
 
     case "effort": {
       if (!arg) return { handled: true, output: `Current reasoning effort: ${ctx.getReasoningEffort()}` };
