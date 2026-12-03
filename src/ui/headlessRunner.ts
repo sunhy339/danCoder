@@ -28,6 +28,10 @@ export async function runHeadless(
         ev.resolve({ continueRunning: false });
         return;
       }
+      if (ev.type === "ask_plan_approval") {
+        ev.resolve({ decision: "keep_planning", feedback: "Headless mode cannot interactively approve plans." });
+        return;
+      }
       process.stdout.write(JSON.stringify(ev) + "\n");
     } else {
       switch (ev.type) {
@@ -54,6 +58,9 @@ export async function runHeadless(
           break;
         case "ask_continue":
           ev.resolve({ continueRunning: false });
+          break;
+        case "ask_plan_approval":
+          ev.resolve({ decision: "keep_planning", feedback: "Headless mode cannot interactively approve plans." });
           break;
         case "system_notice":
           process.stderr.write(`[${ev.level}] ${ev.message}\n`);

@@ -297,6 +297,11 @@ export interface ContinueDecision {
   extraSteps?: number;
 }
 
+export interface PlanApprovalDecision {
+  decision: "approve_auto_edit" | "approve_default" | "keep_planning";
+  feedback?: string;
+}
+
 export type PlanStepStatus = "pending" | "in_progress" | "done" | "failed";
 
 export interface PlanStep {
@@ -343,6 +348,11 @@ export type AgentEvent =
       usage: TokenUsage;
       contextTokens: number;
       maxContextTokens: number;
+    }
+  | {
+      type: "ask_plan_approval";
+      plan: PlanState;
+      resolve: (decision: PlanApprovalDecision) => void;
     }
   | { type: "plan_update"; plan: PlanState | null }
   | { type: "system_notice"; level: "info" | "warn" | "error"; message: string }

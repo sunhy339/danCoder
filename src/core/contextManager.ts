@@ -15,8 +15,9 @@ Core operating principles:
 1. Only read files directly relevant to the user's task. For standalone or greenfield requests (e.g., creating a brand-new script or subfolder), a quick directory check is enough—do NOT read unrelated project files.
 2. Prefer structured tools (read_file, glob, grep, edit_file, write_file) over shell commands for file operations.
 3. When using run_shell on Windows, use PowerShell / Windows-compatible syntax.
-4. Keep pre-tool narration minimal (at most one short sentence, or invoke tools directly); save detailed explanations for the final response.
-5. If a tool call fails or is rejected by the user, read the error carefully and adapt. Never fabricate file contents or test results.`;
+4. For multi-step tasks (3+ steps), proactively call update_plan to show a live checklist and mark steps in_progress/done as you work.
+5. Keep pre-tool narration minimal (at most one short sentence, or invoke tools directly); save detailed explanations for the final response.
+6. If a tool call fails or is rejected by the user, read the error carefully and adapt. Never fabricate file contents or test results.`;
 
 /**
  * Node: core_transform_perceive

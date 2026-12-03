@@ -4,6 +4,8 @@ import type {
   ApprovalRequest,
   ContinueDecision,
   EventListener,
+  PlanApprovalDecision,
+  PlanState,
 } from "../contracts/types.js";
 
 /**
@@ -80,6 +82,31 @@ export class AgentEventBus {
       }
       abortSignal?.addEventListener("abort", onAbort, { once: true });
       this.emit({ type: "ask_continue", reason, step, resolve: done });
+    });
+  }
+
+  requestPlanApproval(
+    plan: PlanState,
+    abortSignal?: AbortSignal,
+  ): Promise<PlanApprovalDecision> {
+    if (this.listeners.size === 0) {
+      return Promise.resolve({ decision: "keep_planning" });
+    }
+    return new Promise<PlanApprovalDecision>((resolve) => {
+      let settled = false;
+      const done = (decision: PlanApprovalDecision) => {
+        if (settled) return;
+        settled = true;
+        abortSignal?.removeEventListener("abort", onAbort);
+        resolve(decision);
+      };
+      const onAbort = () => done({ decision: "keep_planning", feedback: "Interrupted by user." });
+      if (abortSignal?.aborted) {
+        onAbort();
+        return;
+      }
+      abortSignal?.addEventListener("abort", onAbort, { once: true });
+      this.emit({ type: "ask_plan_approval", plan, resolve: done });
     });
   }
 }

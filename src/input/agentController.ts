@@ -79,7 +79,15 @@ export class AgentController {
       config.model,
       options?.resumeSessionId,
     );
-    this.planTracker = new PlanTracker(this.session.sessionDir, this.eventBus);
+    this.planTracker = new PlanTracker(
+      this.session.sessionDir,
+      this.eventBus,
+      () => this.permissionGate.getMode(),
+      (mode: PermissionMode) => {
+        this.config.permissionMode = mode;
+        this.permissionGate.setMode(mode);
+      },
+    );
 
     this.provider =
       options?.provider ??
@@ -98,6 +106,7 @@ export class AgentController {
       this.skillLoader.createTool(),
       ...this.memoryStore.createTools(),
       this.planTracker.createTool(),
+      this.planTracker.createExitPlanTool(),
       ...this.mcpClient.createToolDefinitions(),
     ];
     return new ToolPipeline(
@@ -168,6 +177,15 @@ export class AgentController {
 
   getQueueLength(): number {
     return this.steerQueue.length + this.followUpQueue.length;
+  }
+
+  cyclePermissionMode(): PermissionMode {
+    const order: PermissionMode[] = ["default", "auto-edit", "plan"];
+    const cur = this.permissionGate.getMode();
+    const next = order[(order.indexOf(cur) + 1) % order.length];
+    this.config.permissionMode = next;
+    this.permissionGate.setMode(next);
+    return next;
   }
 
   private maskKey(key: string): string {

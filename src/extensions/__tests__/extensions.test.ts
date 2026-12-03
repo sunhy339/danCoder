@@ -158,5 +158,24 @@ describe("extensions: skill_loader, memory_store, mcp_client", () => {
     // Simulate /resume in a fresh PlanTracker instance
     const reloaded = new PlanTracker(tmp, bus);
     expect(reloaded.getPlan()?.steps).toHaveLength(3);
+
+    // Verify exit_plan_mode transitions permission mode seamlessly upon approval
+    let currentMode: "default" | "auto-edit" | "plan" | "bypass" = "plan";
+    const bus2 = new AgentEventBus();
+    bus2.subscribe((ev) => {
+      if (ev.type === "ask_plan_approval") {
+        ev.resolve({ decision: "approve_auto_edit" });
+      }
+    });
+    const tracker2 = new PlanTracker(tmp, bus2, () => currentMode, (m) => {
+      currentMode = m;
+    });
+    const exitTool = tracker2.createExitPlanTool();
+    const exitRes = await exitTool.execute(
+      {},
+      { workspaceRoot: tmp, sessionId: "s1", sandbox: new LocalGuardedSandbox() },
+    );
+    expect(exitRes.isError).toBeFalsy();
+    expect(currentMode).toBe("auto-edit");
   });
 });

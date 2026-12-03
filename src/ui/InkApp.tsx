@@ -5,6 +5,7 @@ import type {
   ApprovalDecision,
   ApprovalRequest,
   ContinueDecision,
+  PlanApprovalDecision,
   PlanState,
   TokenUsage,
 } from "../contracts/types.js";
@@ -37,6 +38,11 @@ interface PendingContinue {
   reason: string;
   step: number;
   resolve: (d: ContinueDecision) => void;
+}
+
+interface PendingPlanApproval {
+  plan: PlanState;
+  resolve: (d: PlanApprovalDecision) => void;
 }
 
 interface ActivePicker {
@@ -144,7 +150,7 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
         `Model     : ${controller.config.model} (${controller.config.baseUrl})`,
         `Mode      : ${controller.permissionGate.getMode()} | Sandbox: ${controller.config.sandboxMode}`,
         `Session   : ${controller.getSessionId()}`,
-        `Tips      : Type /help for commands, !cmd for shell, @file to attach, Esc to interrupt.`,
+        `Tips      : Type /help for commands, Shift+Tab to cycle mode, !cmd for shell, @file/folder to attach, Esc to interrupt.`,
       ].join("\n"),
     },
   ]);
@@ -282,6 +288,7 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
   const [activeToolTail, setActiveToolTail] = useState<string[]>([]);
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const [pendingContinue, setPendingContinue] = useState<PendingContinue | null>(null);
+  const [pendingPlanApproval, setPendingPlanApproval] = useState<PendingPlanApproval | null>(null);
   const [activePlan, setActivePlan] = useState<PlanState | null>(() => controller.planTracker.getPlan());
 
   const [status, setStatus] = useState<{
@@ -410,6 +417,10 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
           setPendingContinue({ reason: ev.reason, step: ev.step, resolve: ev.resolve });
           break;
 
+        case "ask_plan_approval":
+          setPendingPlanApproval({ plan: ev.plan, resolve: ev.resolve });
+          break;
+
         case "plan_update":
           setActivePlan(ev.plan);
           break;
@@ -497,6 +508,27 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
       return;
     }
 
+    // 2.2 Inline Plan Approval (exit_plan_mode) intercept
+    if (pendingPlanApproval) {
+      const lower = ch.toLowerCase();
+      if (lower === "1" || lower === "y" || key.return) {
+        const cur = pendingPlanApproval;
+        setPendingPlanApproval(null);
+        cur.resolve({ decision: "approve_auto_edit" });
+        setConfigTick((t) => t + 1);
+      } else if (lower === "2") {
+        const cur = pendingPlanApproval;
+        setPendingPlanApproval(null);
+        cur.resolve({ decision: "approve_default" });
+        setConfigTick((t) => t + 1);
+      } else if (lower === "3" || lower === "n" || key.escape) {
+        const cur = pendingPlanApproval;
+        setPendingPlanApproval(null);
+        cur.resolve({ decision: "keep_planning" });
+      }
+      return;
+    }
+
     // 2.5 Interactive Inline Picker (/model, /provider, /mode, /sandbox, /effort) with sliding scroll
     if (activePicker) {
       const filtered = activePicker.items.filter(
@@ -571,6 +603,17 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
 
     if (key.escape && controller.isRunning()) {
       controller.interrupt();
+      return;
+    }
+
+    // 3.5 Shift+Tab cycles permission mode (default -> auto-edit -> plan) like Claude Code
+    if (key.tab && key.shift) {
+      const next = controller.cyclePermissionMode();
+      setConfigTick((t) => t + 1);
+      pushHistory({
+        kind: "notice",
+        body: `Mode switched to "${next}" (Shift+Tab to cycle).`,
+      });
       return;
     }
 
@@ -814,6 +857,21 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
         </Box>
       )}
 
+      {/* Inline Plan Approval Card (exit_plan_mode) */}
+      {pendingPlanApproval && (
+        <Box flexDirection="column" marginBottom={1} width={safeWidth}>
+          <Text color="magenta">{divider}</Text>
+          <Text bold color="magenta">
+            [Plan Ready for Approval] {pendingPlanApproval.plan.goal}
+          </Text>
+          <Text dimColor>Saved to: {pendingPlanApproval.plan.planFilePath}</Text>
+          <Text color="green">  [1 / Enter] Approve &amp; execute (auto-edit)</Text>
+          <Text color="yellow">  [2]         Approve &amp; execute (default — ask before edits)</Text>
+          <Text dimColor>  [3 / Esc]   Keep planning (revise plan)</Text>
+          <Text color="magenta">{divider}</Text>
+        </Box>
+      )}
+
       {/* Interactive Inline Picker (/model, /provider, /mode, /sandbox, /effort) with sliding scroll */}
       {activePicker && (() => {
         const filtered = activePicker.items.filter(
@@ -975,8 +1033,19 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
         <Text dimColor>
           [{status.state}
           {status.step > 0 ? ` · step ${status.step}` : ""}] {controller.config.model} (
-          {controller.config.reasoningEffort}) · {controller.permissionGate.getMode()} ·{" "}
-          {controller.config.sandboxMode}
+          {controller.config.reasoningEffort}) ·{" "}
+          <Text
+            color={
+              controller.permissionGate.getMode() === "plan"
+                ? "magenta"
+                : controller.permissionGate.getMode() === "auto-edit"
+                  ? "green"
+                  : undefined
+            }
+          >
+            {controller.permissionGate.getMode()}
+          </Text>{" "}
+          (Shift+Tab) · {controller.config.sandboxMode}
         </Text>
         <Text dimColor>
           tokens: {status.usage.totalTokens} (cached: {status.usage.cachedTokens ?? 0})

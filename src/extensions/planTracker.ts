@@ -34,6 +34,8 @@ export class PlanTracker {
   constructor(
     sessionDir: string,
     private readonly eventBus: AgentEventBus,
+    private readonly getPermissionMode?: () => PermissionMode,
+    private readonly setPermissionMode?: (mode: PermissionMode) => void,
   ) {
     this.sessionDir = sessionDir;
     this.loadFromSessionDir();
@@ -119,7 +121,7 @@ export class PlanTracker {
 
     if (permissionMode === "plan") {
       parts.push(
-        "PLAN MODE ACTIVE (read-only): Do NOT attempt to edit files, write files, or run shell commands. First inspect only relevant files, then call update_plan(goal, steps) to create a clear, ordered, verifiable step-by-step plan, and present the plan concisely for user approval. Tell the user they can run /execute to start executing the plan.",
+        "PLAN MODE ACTIVE (read-only): Do NOT attempt to edit files, write files, or run shell commands. First inspect only relevant files, call update_plan(goal, steps) to create a clear, ordered, verifiable step-by-step plan, and then call exit_plan_mode so the user can approve the plan and immediately start execution.",
       );
     }
 
@@ -195,6 +197,60 @@ export class PlanTracker {
         const done = normalized.filter((s) => s.status === "done").length;
         return {
           output: `Plan updated (${done}/${normalized.length} done) and saved to ${saved.planFilePath}.`,
+        };
+      },
+    };
+  }
+
+  /**
+   * Claude Code-style ExitPlanMode tool: pauses to show an interactive approval card in TUI,
+   * and seamlessly switches to auto-edit or default mode on approval to continue executing in-turn.
+   */
+  createExitPlanTool(): ToolDefinition<{ summary?: string }> {
+    return {
+      name: "exit_plan_mode",
+      description:
+        "Call this in Plan mode once you have created the plan with update_plan and are ready to ask the user to approve and start executing it.",
+      readOnly: true,
+      riskLevel: "safe",
+      schema: z.object({
+        summary: z.string().optional(),
+      }),
+      jsonSchema: {
+        type: "object",
+        properties: {
+          summary: { type: "string", description: "Optional brief summary of the plan" },
+        },
+      },
+      execute: async (_args, ctx) => {
+        if (this.getPermissionMode && this.getPermissionMode() !== "plan") {
+          return { output: "Already in execution mode; proceed with implementation." };
+        }
+        if (!this.current || this.current.steps.length === 0) {
+          return {
+            output: "No plan has been created yet. Call update_plan(goal, steps) first before calling exit_plan_mode.",
+            isError: true,
+          };
+        }
+
+        const decision = await this.eventBus.requestPlanApproval(this.current, ctx.abortSignal);
+        if (decision.decision === "approve_auto_edit") {
+          this.setPermissionMode?.("auto-edit");
+          return {
+            output:
+              "User approved the plan and switched to auto-edit mode. Start executing step 1 immediately, updating step statuses via update_plan as you go.",
+          };
+        }
+        if (decision.decision === "approve_default") {
+          this.setPermissionMode?.("default");
+          return {
+            output:
+              "User approved the plan and switched to default mode (edits/shell will prompt for confirmation). Start executing step 1 immediately, updating step statuses via update_plan as you go.",
+          };
+        }
+        return {
+          output: `User chose to stay in Plan mode.${decision.feedback ? ` Feedback: ${decision.feedback}` : " Ask what they would like to adjust in the plan."}`,
+          isError: true,
         };
       },
     };
