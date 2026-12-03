@@ -24,6 +24,8 @@ export interface SlashCommandContext {
   resolveSkillPrompt(name: string, arg: string): string | null;
   handleMemoryCommand(arg: string): string;
   listMcpSummary(): string;
+  listPluginsSummary(): string;
+  executePluginCommand(name: string, arg: string): Promise<string | null>;
   getPlanSummary(): string | null;
   handleRewindCommand(arg: string): string;
   handleProviderCommand(arg: string): string;
@@ -55,6 +57,7 @@ const BUILTIN_HELP = [
   "  /skills                     List discovered SKILL.md skills (invoke via /<skill-name>)",
   "  /memory [add <topic> <note>] View or add persistent cross-session memories",
   "  /mcp                        Show connected MCP servers and external tools",
+  "  /plugins                    Show loaded .dancoder/plugins/*.mjs plugins",
   "  /resume [sessionId]         List recent sessions or resume one by ID",
   "  /rewind [checkpointId]      Rewind workspace files & conversation history to an earlier turn",
   "  /exit | /quit               Exit DanCoder",
@@ -184,6 +187,9 @@ export async function handleSlashCommand(
     case "mcp":
       return { handled: true, output: ctx.listMcpSummary() };
 
+    case "plugins":
+      return { handled: true, output: ctx.listPluginsSummary() };
+
     case "rewind":
       return { handled: true, output: ctx.handleRewindCommand(arg) };
 
@@ -218,6 +224,11 @@ export async function handleSlashCommand(
         const template = fs.readFileSync(templatePath, "utf8");
         const expanded = template.replace(/\$ARGUMENTS/g, arg);
         return { handled: true, expandedPrompt: expanded };
+      }
+      // Check plugin-registered slash commands
+      const pluginOut = await ctx.executePluginCommand(cmd, arg);
+      if (pluginOut !== null) {
+        return { handled: true, output: pluginOut };
       }
       // Check discovered SKILL.md skills (/<skill-name> [args])
       const skillPrompt = ctx.resolveSkillPrompt(cmd, arg);

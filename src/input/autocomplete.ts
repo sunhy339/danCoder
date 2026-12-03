@@ -43,6 +43,7 @@ const BUILTIN_COMMANDS: SuggestionItem[] = [
   { value: "/skills", label: "/skills", description: "List discovered SKILL.md skills" },
   { value: "/memory", label: "/memory", description: "View or record cross-session memory" },
   { value: "/mcp", label: "/mcp", description: "View connected MCP servers & tools" },
+  { value: "/plugins", label: "/plugins", description: "View loaded .dancoder/plugins/*.mjs plugins" },
   { value: "/clear", label: "/clear", description: "Start a fresh session" },
   { value: "/help", label: "/help", description: "Show all slash commands" },
   { value: "/exit", label: "/exit", description: "Exit DanCoder" },

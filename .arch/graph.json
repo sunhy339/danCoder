@@ -1,5 +1,5 @@
 {
-  "step": 132,
+  "step": 148,
   "topology": "pipeline",
   "nodes": [
     {
@@ -15,7 +15,7 @@
         "src/input/agentController.ts",
         "src/input/autocomplete.ts"
       ],
-      "last_tag": "node-entry_input-s130",
+      "last_tag": "node-entry_input-s148",
       "role": "entry",
       "impl": "built",
       "verify": {
@@ -306,32 +306,47 @@
     {
       "id": "plugin_loader",
       "label": "轻量插件系统 (.dancoder/plugins)",
-      "status": "fog",
+      "status": "solid",
       "type": "port",
       "stage": "",
-      "spec": "原生 import() 扫描 .dancoder/plugins/*.mjs，通过统一 setup(api) 暴露 registerTool/registerCommand/onPreTool/onPostTool 扩展点",
-      "file_path": "",
-      "last_tag": ""
+      "spec": "通过原生 ESM import() 扫描 .dancoder/plugins/*.mjs 与 ~/.dancoder/plugins/*.mjs，调用每个插件导出的 setup(api)，统一暴露 registerTool(默认支持 deferred)、registerCommand、onPreTool、onPostTool 扩展点；提供 /plugins 命令查看已加载插件及错误状态",
+      "file_path": "src/extensions/pluginLoader.ts",
+      "last_tag": "node-plugin_loader-s142",
+      "impl": "built",
+      "verify": {
+        "level": "unit",
+        "date": "2026-12-03"
+      }
     },
     {
       "id": "eval_harness",
       "label": "Agent Eval 自动化基准评测套件",
-      "status": "fog",
+      "status": "solid",
       "type": "port",
       "stage": "",
-      "spec": "基于 headless --json 模式运行固定编程任务基准集，自动统计任务成功率、平均 ReAct 步数与 Token 消耗，用于数据驱动优化 Prompt 与工具策略",
-      "file_path": "",
-      "last_tag": ""
+      "spec": "基于 AgentController + EventBus 在隔离临时工作区批量执行基准编程任务（支持实时 LLM 接口与 --mock 离线回归），自动校验文件断言并统计成功率、平均步数、工具调用数、Token 与缓存命中率，通过 npm run eval 输出评测成绩单",
+      "file_path": "src/eval/evalRunner.ts",
+      "last_tag": "node-eval_harness-s146",
+      "impl": "built",
+      "verify": {
+        "level": "unit",
+        "date": "2026-12-03"
+      }
     },
     {
       "id": "lsp_diagnostics",
-      "label": "LSP 实时代码诊断器",
-      "status": "fog",
+      "label": "LSP / 实时代码诊断器",
+      "status": "solid",
       "type": "port",
       "stage": "",
-      "spec": "对接 TypeScript/项目语言服务器，在 edit_file/write_file 后即时返回编译与类型错误诊断，减少模型盲跑构建的轮次",
-      "file_path": "",
-      "last_tag": ""
+      "spec": "通过 PostToolUse 中间件在每次 edit_file/write_file 成功后按文件类型执行即时诊断：JSON 内存解析校验、Python 调 py_compile 校验、TypeScript/TSX 调本地 tsc --noEmit 过滤目标文件报错；将诊断结果直接附在 tool_result 末尾让模型当场自纠",
+      "file_path": "src/extensions/lspDiagnostics.ts",
+      "last_tag": "node-lsp_diagnostics-s144",
+      "impl": "built",
+      "verify": {
+        "level": "unit",
+        "date": "2026-12-03"
+      }
     },
     {
       "id": "plan_tracker",
@@ -431,6 +446,21 @@
       "from": "subagent_runner",
       "to": "tool_pipeline",
       "contract": "SubagentTask & IsolatedSummaryResult"
+    },
+    {
+      "from": "plugin_loader",
+      "to": "tool_pipeline",
+      "contract": "PluginAPI(registerTool|registerCommand|onPreTool|onPostTool)"
+    },
+    {
+      "from": "lsp_diagnostics",
+      "to": "tool_pipeline",
+      "contract": "PostEditDiagnostics(file, errors[])"
+    },
+    {
+      "from": "final_output",
+      "to": "eval_harness",
+      "contract": "HeadlessEvalMetrics(passRate, avgSteps, tokens, cachedRatio)"
     }
   ]
 }

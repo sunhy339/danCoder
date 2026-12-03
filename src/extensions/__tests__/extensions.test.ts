@@ -8,6 +8,9 @@ import { McpClientManager } from "../mcpClient.js";
 import { PlanTracker } from "../planTracker.js";
 import { CheckpointManager } from "../checkpointManager.js";
 import { SubagentRunner } from "../subagentRunner.js";
+import { PluginLoader } from "../pluginLoader.js";
+import { DiagnosticsEngine } from "../lspDiagnostics.js";
+import { createDeterministicEvalMockProvider, runEvalSuite } from "../../eval/evalRunner.js";
 import { SessionStore } from "../../core/sessionStore.js";
 import { AgentEventBus } from "../../core/eventBus.js";
 import { HookEngine } from "../../tools/hookEngine.js";
@@ -302,5 +305,62 @@ describe("extensions: skill_loader, memory_store, mcp_client", () => {
     expect(seenToolNames[0]).toContain("read_file");
     expect(seenToolNames[0]).not.toContain("write_file");
     expect(seenToolNames[0]).not.toContain("delegate_subagent");
+  });
+
+  it("loads .dancoder/plugins/*.mjs and exposes plugin tools and slash commands", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-plugin-"));
+    const pluginDir = path.join(tmp, ".dancoder", "plugins");
+    fs.mkdirSync(pluginDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(pluginDir, "hello_plugin.mjs"),
+      `export function setup(api) {
+        api.registerTool({
+          name: "ping_tool",
+          description: "Returns pong",
+          readOnly: true,
+          execute: async () => "pong-from-plugin",
+        });
+        api.registerCommand("ping", "Ping plugin command", (arg) => "PONG:" + (arg || "ok"));
+      }`,
+      "utf8",
+    );
+
+    const loader = new PluginLoader(tmp, new HookEngine(tmp));
+    const loaded = await loader.loadAll();
+    expect(loaded).toHaveLength(1);
+    expect(loaded[0].error).toBeUndefined();
+    expect(loader.getTools()).toHaveLength(1);
+
+    const toolRes = await loader.getTools()[0].execute(
+      {},
+      { workspaceRoot: tmp, sessionId: "s1", sandbox: new LocalGuardedSandbox() },
+    );
+    expect(toolRes.output).toBe("pong-from-plugin");
+    expect(await loader.executeCommand("ping", "test")).toBe("PONG:test");
+  });
+
+  it("diagnoses broken JSON and Python files immediately after edits", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-diag-"));
+    fs.writeFileSync(path.join(tmp, "bad.json"), "{ invalid json }", "utf8");
+    fs.writeFileSync(path.join(tmp, "bad.py"), "def broken(:\n  pass\n", "utf8");
+
+    const diag = new DiagnosticsEngine(tmp);
+    const jsonNotes = await diag.diagnoseFile("bad.json");
+    expect(jsonNotes.length).toBe(1);
+    expect(jsonNotes[0]).toContain("[Diagnostics:JSON]");
+
+    const pyNotes = await diag.diagnoseFile("bad.py");
+    expect(pyNotes.length).toBe(1);
+    expect(pyNotes[0]).toContain("[Diagnostics:Python]");
+  });
+
+  it("runs the Eval Harness suite deterministically and computes pass rate & token metrics", async () => {
+    const report = await runEvalSuite(undefined, {
+      provider: createDeterministicEvalMockProvider(),
+    });
+    expect(report.total).toBe(3);
+    expect(report.passed).toBe(3);
+    expect(report.passRate).toBe(1);
+    expect(report.totalTokens).toBeGreaterThan(0);
   });
 });

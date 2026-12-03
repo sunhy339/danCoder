@@ -24,6 +24,8 @@ import { McpClientManager } from "../extensions/mcpClient.js";
 import { PlanTracker } from "../extensions/planTracker.js";
 import { CheckpointManager } from "../extensions/checkpointManager.js";
 import { SubagentRunner } from "../extensions/subagentRunner.js";
+import { PluginLoader } from "../extensions/pluginLoader.js";
+import { DiagnosticsEngine } from "../extensions/lspDiagnostics.js";
 import { resolveSafePath } from "../tools/sandbox.js";
 import { saveUserProviderProfile } from "./configLoader.js";
 import { expandFileMentions } from "./mentionExpander.js";
@@ -44,6 +46,8 @@ export class AgentController {
   readonly planTracker: PlanTracker;
   readonly checkpointManager: CheckpointManager;
   readonly subagentRunner: SubagentRunner;
+  readonly pluginLoader: PluginLoader;
+  readonly diagnosticsEngine: DiagnosticsEngine;
   readonly contextManager: ContextManager;
   private sandbox: SandboxBackend;
   private toolPipeline: ToolPipeline;
@@ -97,6 +101,8 @@ export class AgentController {
       config.workspaceRoot,
       this.session.sessionDir,
     );
+    this.pluginLoader = new PluginLoader(config.workspaceRoot, this.hookEngine);
+    this.diagnosticsEngine = new DiagnosticsEngine(config.workspaceRoot);
 
     // Copy-On-Write file snapshot before any write_file / edit_file executes
     this.hookEngine.registerPreTool(({ toolName, args }) => {
@@ -109,6 +115,15 @@ export class AgentController {
         }
       }
       return { action: "allow" };
+    });
+
+    // Immediate post-edit syntax/type diagnostics (JSON / Python / TypeScript)
+    this.hookEngine.registerPostTool(async ({ toolName, args, isError }) => {
+      if (isError) return;
+      if ((toolName === "write_file" || toolName === "edit_file") && typeof args.path === "string") {
+        const notes = await this.diagnosticsEngine.diagnoseFile(args.path);
+        if (notes.length > 0) return { extraNotes: notes };
+      }
     });
 
     this.provider =
@@ -140,6 +155,7 @@ export class AgentController {
       this.planTracker.createTool(),
       this.planTracker.createExitPlanTool(),
       this.subagentRunner.createTool(),
+      ...this.pluginLoader.getTools(),
       ...this.mcpClient.createToolDefinitions(),
     ];
     return new ToolPipeline(
@@ -171,6 +187,26 @@ export class AgentController {
   }
 
   async start(): Promise<void> {
+    const plugins = await this.pluginLoader.loadAll();
+    const loadedPlugins = plugins.filter((p) => !p.error);
+    if (this.pluginLoader.getTools().length > 0) {
+      this.toolPipeline.registerTools(this.pluginLoader.getTools());
+    }
+    if (loadedPlugins.length > 0) {
+      this.eventBus.emit({
+        type: "system_notice",
+        level: "info",
+        message: `Loaded ${loadedPlugins.length} plugin(s) (${this.pluginLoader.getTools().length} tool(s), ${this.pluginLoader.getCommands().length} command(s)).`,
+      });
+    }
+    for (const p of plugins.filter((x) => x.error)) {
+      this.eventBus.emit({
+        type: "system_notice",
+        level: "warn",
+        message: `Plugin "${p.name}" failed to load: ${p.error}`,
+      });
+    }
+
     if (this.config.mcpServers.length > 0) {
       const mcpRes = await this.mcpClient.connectAll();
       if (mcpRes.toolCount > 0) {
@@ -405,6 +441,9 @@ export class AgentController {
             : "No persistent memories yet. Use /memory add <topic> <note> or ask the agent to remember something.";
         },
         listMcpSummary: () => this.mcpClient.getStatusSummary(),
+        listPluginsSummary: () => this.pluginLoader.getStatusSummary(),
+        executePluginCommand: (name: string, arg: string) =>
+          this.pluginLoader.executeCommand(name, arg),
         getPlanSummary: () => {
           const p = this.planTracker.getPlan();
           return p ? this.planTracker.renderMarkdown(p) : null;
