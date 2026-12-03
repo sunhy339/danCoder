@@ -259,12 +259,23 @@ export const App: React.FC = () => {
     if (!overrideText) setImages([]);
 
     setActiveView("chat");
+    setAgentStatus({ state: "thinking", step: 1 });
     setTimeline((prev) => [...prev, { id: nextId(), kind: "user", text, imagesCount: imgs.length }]);
-    await fetch("/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: text || "Describe the attached image(s).", images: imgs }),
-    });
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: text || "Describe the attached image(s).", images: imgs }),
+      });
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        setAgentStatus({ state: "idle", step: 0 });
+        toast.error(errData.error || `请求失败 (HTTP ${res.status})`);
+      }
+    } catch (err) {
+      setAgentStatus({ state: "idle", step: 0 });
+      toast.error(`无法连接到本地 DanCoder 服务: ${(err as Error).message}`);
+    }
   };
 
   const handleOpenFileTab = async (relPath: string) => {
@@ -487,6 +498,7 @@ export const App: React.FC = () => {
                         models={models}
                         timeline={timeline}
                         busy={busy}
+                        agentStatus={agentStatus}
                         input={input}
                         setInput={setInput}
                         images={images}

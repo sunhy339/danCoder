@@ -29,6 +29,7 @@ interface ChatAreaProps {
   models: string[];
   timeline: TimelineItem[];
   busy: boolean;
+  agentStatus: { state: string; step: number };
   input: string;
   setInput: React.Dispatch<React.SetStateAction<string>>;
   images: ImageChip[];
@@ -305,6 +306,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   models,
   timeline,
   busy,
+  agentStatus,
   input,
   setInput,
   images,
@@ -322,6 +324,19 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [isNearBottom, setIsNearBottom] = useState(true);
   const [popoverIdx, setPopoverIdx] = useState(0);
   const [atFiles, setAtFiles] = useState<Array<{ path: string; isDir: boolean }>>([]);
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    if (!busy) {
+      setElapsedSec(0);
+      return;
+    }
+    const start = Date.now();
+    const timer = setInterval(() => {
+      setElapsedSec((Date.now() - start) / 1000);
+    }, 100);
+    return () => clearInterval(timer);
+  }, [busy]);
 
   const scrollBoxRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -636,6 +651,25 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 </div>
               );
             })
+          )}
+
+          {/* Live Thinking / Working Indicator so the user ALWAYS sees immediate feedback */}
+          {busy && (
+            <div className="flex items-center gap-2.5 py-1 text-[13px] text-zinc-500">
+              <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
+              <span className="font-medium text-zinc-700">
+                {agentStatus.state === "tool_running"
+                  ? "正在执行工具..."
+                  : agentStatus.state === "waiting_approval"
+                    ? "等待你的权限确认..."
+                    : agentStatus.state === "compacting"
+                      ? "正在压缩上下文..."
+                      : "DanCoder 正在思考与生成..."}
+              </span>
+              <span className="font-mono text-[11.5px] text-zinc-400">
+                {elapsedSec.toFixed(1)}s{agentStatus.step > 0 ? ` · step ${agentStatus.step}` : ""}
+              </span>
+            </div>
           )}
         </div>
       </div>

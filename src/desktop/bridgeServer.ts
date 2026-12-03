@@ -190,11 +190,17 @@ export async function startDesktopBridgeServer(
     try {
       if (method === "GET" && (pathname === "/" || pathname === "/index.html")) {
         if (staticUiDir) {
-          res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+          res.writeHead(200, {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+          });
           res.end(fs.readFileSync(path.join(staticUiDir, "index.html"), "utf8"));
           return;
         }
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        res.writeHead(200, {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store",
+        });
         res.end(html);
         return;
       }
@@ -419,7 +425,9 @@ export async function startDesktopBridgeServer(
           return;
         }
         // Fire-and-forget so HTTP returns immediately while events stream over SSE
-        void controller.submitInput(text, images);
+        void controller.submitInput(text, images).catch((err) => {
+          broadcast({ type: "error", message: (err as Error).message || String(err) });
+        });
         sendJson(res, 200, { ok: true });
         return;
       }
