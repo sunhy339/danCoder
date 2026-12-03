@@ -16,6 +16,7 @@ export const App: React.FC = () => {
   const [agentStatus, setAgentStatus] = useState<{ state: string; step: number }>({ state: "idle", step: 0 });
   const [input, setInput] = useState("");
   const [images, setImages] = useState<ImageChip[]>([]);
+  const [queuedSteers, setQueuedSteers] = useState<Array<{ id: string; text: string }>>([]);
   const [activeView, setActiveView] = useState<MainView>("chat");
   const [showLeft, setShowLeft] = useState(true);
   const [showRight, setShowRight] = useState(true);
@@ -183,9 +184,26 @@ export const App: React.FC = () => {
           break;
         }
         case "system_notice": {
+          const msg = String(ev.message ?? "");
+          // Suppress noisy internal steer notices — rendered cleanly as CC-Haha dashed queue pill instead!
+          if (msg.startsWith("Queued steering message")) {
+            break;
+          }
+          if (msg.startsWith("Injected & persisted") && msg.includes("steer message")) {
+            setQueuedSteers((prev) => {
+              if (prev.length > 0) {
+                setTimeline((tl) => [
+                  ...tl,
+                  ...prev.map((q) => ({ id: nextId(), kind: "user" as const, text: q.text })),
+                ]);
+              }
+              return [];
+            });
+            break;
+          }
           setTimeline((prev) => [
             ...prev,
-            { id: nextId(), kind: "notice", text: ev.message, isError: ev.level === "error" },
+            { id: nextId(), kind: "notice", text: msg, isError: ev.level === "error" },
           ]);
           break;
         }
@@ -196,6 +214,7 @@ export const App: React.FC = () => {
         case "turn_end": {
           activeAssistantId.current = null;
           activeThinkingId.current = null;
+          setQueuedSteers([]);
           void refreshState();
           break;
         }
@@ -259,8 +278,13 @@ export const App: React.FC = () => {
     if (!overrideText) setImages([]);
 
     setActiveView("chat");
-    setAgentStatus({ state: "thinking", step: 1 });
-    setTimeline((prev) => [...prev, { id: nextId(), kind: "user", text, imagesCount: imgs.length }]);
+    const isCurrentlyBusy = agentStatus.state !== "idle";
+    if (isCurrentlyBusy) {
+      setQueuedSteers((prev) => [...prev, { id: nextId(), text }]);
+    } else {
+      setAgentStatus({ state: "thinking", step: 1 });
+      setTimeline((prev) => [...prev, { id: nextId(), kind: "user", text, imagesCount: imgs.length }]);
+    }
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
@@ -499,6 +523,14 @@ export const App: React.FC = () => {
                         timeline={timeline}
                         busy={busy}
                         agentStatus={agentStatus}
+                        queuedSteers={queuedSteers}
+                        onEditQueuedSteer={(id, text) => {
+                          setQueuedSteers((prev) => prev.filter((q) => q.id !== id));
+                          setInput(text);
+                        }}
+                        onRemoveQueuedSteer={(id) => {
+                          setQueuedSteers((prev) => prev.filter((q) => q.id !== id));
+                        }}
                         input={input}
                         setInput={setInput}
                         images={images}

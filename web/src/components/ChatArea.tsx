@@ -6,17 +6,20 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  CornerDownRight,
   FileCode2,
   FileDiff,
   Folder,
   HelpCircle,
   Loader2,
   MessageSquare,
+  Pencil,
   Plus,
   RotateCcw,
   ShieldAlert,
   Sparkles,
   Square,
+  Trash2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -30,6 +33,9 @@ interface ChatAreaProps {
   timeline: TimelineItem[];
   busy: boolean;
   agentStatus: { state: string; step: number };
+  queuedSteers?: Array<{ id: string; text: string }>;
+  onEditQueuedSteer?: (id: string, text: string) => void;
+  onRemoveQueuedSteer?: (id: string) => void;
   input: string;
   setInput: React.Dispatch<React.SetStateAction<string>>;
   images: ImageChip[];
@@ -307,6 +313,9 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   timeline,
   busy,
   agentStatus,
+  queuedSteers = [],
+  onEditQueuedSteer,
+  onRemoveQueuedSteer,
   input,
   setInput,
   images,
@@ -691,6 +700,42 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       {/* CC-Haha Floating Rounded Composer */}
       <div className="px-8 pb-5 pt-2">
         <div className="relative mx-auto max-w-[780px]">
+          {/* CC-Haha Style Dashed Queued Steering Pills */}
+          {queuedSteers.length > 0 && (
+            <div className="mb-2 space-y-1.5">
+              {queuedSteers.map((q) => (
+                <div
+                  key={q.id}
+                  className="flex items-center justify-between gap-3 rounded-xl border border-dashed border-zinc-300 bg-[#FAFAFA] px-3.5 py-2 text-[13px]"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="shrink-0 text-[12px] text-zinc-400">已排队</span>
+                    <span className="truncate text-zinc-700">{q.text}</span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2 text-zinc-400">
+                    <span className="inline-flex items-center gap-1 text-[12px] text-zinc-500">
+                      <CornerDownRight className="h-3.5 w-3.5" /> 引导
+                    </span>
+                    <button
+                      onClick={() => onEditQueuedSteer?.(q.id, q.text)}
+                      title="重新编辑"
+                      className="rounded p-1 hover:bg-zinc-200/70 hover:text-zinc-700 cursor-pointer"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      onClick={() => onRemoveQueuedSteer?.(q.id)}
+                      title="隐藏提示"
+                      className="rounded p-1 hover:bg-zinc-200/70 hover:text-rose-500 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
           {/* Per-Turn Changes Summary Pill */}
           {editedFilesCount > 0 && latestCp && (
             <div className="mb-2 flex items-center justify-between rounded-xl border border-zinc-200 bg-[#FAFAFA] px-3.5 py-1.5 text-[12px]">
