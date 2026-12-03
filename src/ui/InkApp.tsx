@@ -544,6 +544,9 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
     }
   });
 
+  const divider = "-".repeat(safeWidth);
+  const bannerRule = "=".repeat(safeWidth);
+
   return (
     <Box flexDirection="column" width={safeWidth}>
       {/* Native terminal scrollback via <Static> */}
@@ -551,17 +554,14 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
         {(item) => (
           <Box key={item.id} flexDirection="column" marginBottom={1} width={safeWidth}>
             {item.kind === "banner" && (
-              <Box
-                borderStyle="round"
-                borderColor="cyan"
-                paddingX={1}
-                flexDirection="column"
-                width={safeWidth}
-              >
+              <Box flexDirection="column" width={safeWidth}>
+                <Text color="cyan">{bannerRule}</Text>
                 <Text bold color="cyan">
+                  {" "}
                   {item.title}
                 </Text>
                 <Text>{item.body}</Text>
+                <Text color="cyan">{bannerRule}</Text>
               </Box>
             )}
             {item.kind === "user" && (
@@ -632,37 +632,27 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
 
       {/* Inline Approval Prompt */}
       {pendingApproval && (
-        <Box
-          borderStyle="round"
-          borderColor="yellow"
-          paddingX={1}
-          flexDirection="column"
-          marginBottom={1}
-          width={safeWidth}
-        >
+        <Box flexDirection="column" marginBottom={1} width={safeWidth}>
+          <Text color="yellow">{divider}</Text>
           <Text bold color="yellow">
-            Permission Required [{pendingApproval.request.riskLevel}]
+            [Permission Required · {pendingApproval.request.riskLevel}]
           </Text>
           <Text>{pendingApproval.request.summary}</Text>
           <Text dimColor>[Y / Enter] Allow once   [A] Allow tool for session   [N / Esc] Deny</Text>
+          <Text color="yellow">{divider}</Text>
         </Box>
       )}
 
       {/* Inline Continue Prompt */}
       {pendingContinue && (
-        <Box
-          borderStyle="round"
-          borderColor="magenta"
-          paddingX={1}
-          flexDirection="column"
-          marginBottom={1}
-          width={safeWidth}
-        >
+        <Box flexDirection="column" marginBottom={1} width={safeWidth}>
+          <Text color="magenta">{divider}</Text>
           <Text bold color="magenta">
-            Loop Guard (Step {pendingContinue.step})
+            [Loop Guard · Step {pendingContinue.step}]
           </Text>
           <Text>{pendingContinue.reason}</Text>
           <Text dimColor>[Y / Enter] Continue (+10 steps)   [N / Esc] Stop</Text>
+          <Text color="magenta">{divider}</Text>
         </Box>
       )}
 
@@ -675,14 +665,8 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
         );
         const visible = filtered.slice(0, 12);
         return (
-          <Box
-            borderStyle="round"
-            borderColor="cyan"
-            paddingX={1}
-            flexDirection="column"
-            marginBottom={1}
-            width={safeWidth}
-          >
+          <Box flexDirection="column" marginBottom={1} width={safeWidth}>
+            <Text color="cyan">{divider}</Text>
             <Text bold color="cyan">
               {activePicker.title}
               {activePicker.filter ? ` [filter: ${activePicker.filter}]` : ""}
@@ -706,28 +690,51 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
               })
             )}
             <Text dimColor>  (Up/Down move · Type to filter · Enter select · Esc cancel)</Text>
+            <Text color="cyan">{divider}</Text>
           </Box>
         );
       })()}
 
-      {/* Full-duplex Input Box */}
-      <Box
-        borderStyle="single"
-        borderColor={
-          autocomplete.mode === "shell"
-            ? "yellow"
-            : status.state === "idle"
-              ? "gray"
-              : "cyan"
-        }
-        paddingX={1}
-        width={safeWidth}
-      >
-        <Text bold color={autocomplete.mode === "shell" ? "yellow" : status.state === "idle" ? "green" : "cyan"}>
-          {autocomplete.mode === "shell" ? "! " : status.state === "idle" ? "> " : "* "}
+      {/* Full-duplex Input Box (pure ASCII dividers to avoid Windows CJK box-drawing wrap) */}
+      <Box flexDirection="column" width={safeWidth}>
+        <Text
+          color={
+            autocomplete.mode === "shell"
+              ? "yellow"
+              : status.state === "idle"
+                ? "gray"
+                : "cyan"
+          }
+        >
+          {divider}
         </Text>
-        <Text>{input}</Text>
-        <Text dimColor>_</Text>
+        <Box paddingX={1} width={safeWidth}>
+          <Text
+            bold
+            color={
+              autocomplete.mode === "shell"
+                ? "yellow"
+                : status.state === "idle"
+                  ? "green"
+                  : "cyan"
+            }
+          >
+            {autocomplete.mode === "shell" ? "! " : status.state === "idle" ? "> " : "* "}
+          </Text>
+          <Text>{input}</Text>
+          <Text dimColor>_</Text>
+        </Box>
+        <Text
+          color={
+            autocomplete.mode === "shell"
+              ? "yellow"
+              : status.state === "idle"
+                ? "gray"
+                : "cyan"
+          }
+        >
+          {divider}
+        </Text>
       </Box>
 
       {/* Autocomplete Popup for /commands, @files, or !shell hint */}
