@@ -61,7 +61,7 @@ export class AgentController {
     this.exitHandler = options?.onExit;
     this.eventBus = new AgentEventBus();
     this.hookEngine = new HookEngine(config.workspaceRoot, config.hooks);
-    this.permissionGate = new PermissionGate(config.permissionMode, this.eventBus);
+    this.permissionGate = new PermissionGate(config.permissionMode, this.eventBus, config.permissions);
     this.skillLoader = new SkillLoader(config.workspaceRoot);
     this.memoryStore = new MemoryStore(config.workspaceRoot);
     this.mcpClient = new McpClientManager(config.mcpServers);

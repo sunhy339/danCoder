@@ -24,6 +24,7 @@ function makeConfig(dir: string): DanCoderConfig {
     toolTimeoutMs: 10000,
     hooks: [],
     mcpServers: [],
+    permissions: { allow: [], deny: [] },
     sessionsDir: path.join(dir, ".dancoder", "sessions"),
   };
 }

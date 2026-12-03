@@ -31,6 +31,11 @@ export interface McpServerConfig {
   timeoutMs?: number;
 }
 
+export interface PermissionRules {
+  allow: string[];
+  deny: string[];
+}
+
 export interface DanCoderConfig {
   workspaceRoot: string;
   apiKey: string;
@@ -48,6 +53,7 @@ export interface DanCoderConfig {
   toolTimeoutMs: number;
   hooks: HookCommandRule[];
   mcpServers: McpServerConfig[];
+  permissions: PermissionRules;
   sessionsDir: string;
 }
 
@@ -178,6 +184,7 @@ export interface ToolContext {
   sessionId: string;
   abortSignal?: AbortSignal;
   sandbox: SandboxBackend;
+  onOutput?: (chunk: string) => void;
 }
 
 export interface ToolExecutionResult {
@@ -243,6 +250,7 @@ export interface SandboxExecOptions {
   cwd: string;
   timeoutMs: number;
   abortSignal?: AbortSignal;
+  onOutput?: (chunk: string) => void;
 }
 
 export interface SandboxExecResult {
@@ -267,6 +275,7 @@ export interface ApprovalRequest {
   args: Record<string, unknown>;
   riskLevel: RiskLevel;
   summary: string;
+  scopeRule: string;
 }
 
 export interface ApprovalDecision {
@@ -285,6 +294,7 @@ export type AgentEvent =
   | { type: "thinking_delta"; delta: string }
   | { type: "text_delta"; delta: string }
   | { type: "tool_start"; callId: string; toolName: string; args: Record<string, unknown> }
+  | { type: "tool_output_delta"; callId: string; toolName: string; chunk: string }
   | {
       type: "tool_end";
       callId: string;

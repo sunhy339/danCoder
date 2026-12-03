@@ -79,10 +79,14 @@ function runSpawned(
     }
 
     child.stdout?.on("data", (d: Buffer) => {
-      stdout += d.toString("utf8");
+      const text = d.toString("utf8");
+      stdout += text;
+      options.onOutput?.(text);
     });
     child.stderr?.on("data", (d: Buffer) => {
-      stderr += d.toString("utf8");
+      const text = d.toString("utf8");
+      stderr += text;
+      options.onOutput?.(text);
     });
 
     const finish = (code: number) => {

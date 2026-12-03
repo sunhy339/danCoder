@@ -1,5 +1,5 @@
 {
-  "step": 79,
+  "step": 85,
   "topology": "pipeline",
   "nodes": [
     {
@@ -15,7 +15,7 @@
         "src/input/agentController.ts",
         "src/input/autocomplete.ts"
       ],
-      "last_tag": "node-entry_input-s70",
+      "last_tag": "node-entry_input-s84",
       "role": "entry",
       "impl": "built",
       "verify": {
@@ -41,7 +41,7 @@
             "src/core/contextManager.ts",
             "src/core/sessionStore.ts"
           ],
-          "last_tag": "node-core_transform_perceive-s71",
+          "last_tag": "node-core_transform_perceive-s80",
           "role": "entry",
           "impl": "built",
           "verify": {
@@ -73,7 +73,7 @@
             "src/core/reactLoop.ts",
             "src/core/eventBus.ts"
           ],
-          "last_tag": "node-core_transform_act-s34",
+          "last_tag": "node-core_transform_act-s81",
           "role": "exit",
           "impl": "built",
           "verify": {
@@ -120,7 +120,7 @@
         "src/ui/headlessRunner.ts",
         "src/cli.tsx"
       ],
-      "last_tag": "node-final_output-s76",
+      "last_tag": "node-final_output-s85",
       "role": "exit",
       "impl": "built",
       "verify": {
@@ -148,7 +148,7 @@
             "src/tools/permissionGate.ts",
             "src/tools/toolPipeline.ts"
           ],
-          "last_tag": "node-tool_pipeline_in-s72",
+          "last_tag": "node-tool_pipeline_in-s82",
           "role": "entry",
           "impl": "built",
           "verify": {
@@ -166,7 +166,7 @@
             "src/tools/builtinTools.ts",
             "src/tools/sandbox.ts"
           ],
-          "last_tag": "node-tool_pipeline_core-s45",
+          "last_tag": "node-tool_pipeline_core-s83",
           "impl": "built",
           "verify": {
             "level": "api",

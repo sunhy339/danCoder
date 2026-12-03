@@ -188,6 +188,13 @@ export class ToolPipeline implements ToolPipelineExecutor {
         sessionId: this.getSessionId(),
         abortSignal,
         sandbox: this.sandbox,
+        onOutput: (chunk) =>
+          this.eventBus.emit({
+            type: "tool_output_delta",
+            callId: call.id,
+            toolName: call.name,
+            chunk,
+          }),
       });
       rawOutput = outcome.output;
       isError = Boolean(outcome.isError);

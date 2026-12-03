@@ -90,17 +90,21 @@ export class ReActLoop {
         stepLimit += decision.extraSteps ?? 10;
       }
 
-      // 1. PERCEIVE: Drain mid-turn steering messages & build Cache-First payload
+      // 1. PERCEIVE: Drain mid-turn steering messages, persist to JSONL so Prompt Cache stays stable
       const steerNotes = this.drainSteerQueue();
       if (steerNotes.length > 0) {
+        session.appendMessage({
+          role: "user",
+          content: `<system-reminder>\nUser sent mid-turn steering update(s):\n${steerNotes.map((s) => `- ${s}`).join("\n")}\n</system-reminder>`,
+        });
         this.eventBus.emit({
           type: "system_notice",
           level: "info",
-          message: `Injected ${steerNotes.length} mid-turn steer message(s).`,
+          message: `Injected & persisted ${steerNotes.length} mid-turn steer message(s).`,
         });
       }
 
-      let built = this.contextManager.buildPayload(session, toolSchemas, steerNotes, abortSignal);
+      let built = this.contextManager.buildPayload(session, toolSchemas, [], abortSignal);
 
       // Auto-Compaction check before calling LLM
       if (this.contextManager.shouldCompact(built.estimatedTokens)) {

@@ -6,7 +6,7 @@ import type { DanCoderConfig } from "../../contracts/types.js";
 import { AgentEventBus } from "../../core/eventBus.js";
 import { createBuiltinTools } from "../builtinTools.js";
 import { HookEngine } from "../hookEngine.js";
-import { PermissionGate } from "../permissionGate.js";
+import { PermissionGate, deriveScopeRule } from "../permissionGate.js";
 import { LocalGuardedSandbox, resolveSafePath } from "../sandbox.js";
 import { ToolPipeline } from "../toolPipeline.js";
 import { guardToolOutput } from "../outputGuard.js";
@@ -29,6 +29,7 @@ function makeConfig(dir: string): DanCoderConfig {
     toolTimeoutMs: 10000,
     hooks: [],
     mcpServers: [],
+    permissions: { allow: [], deny: [] },
     sessionsDir: path.join(dir, ".dancoder", "sessions"),
   };
 }
@@ -128,5 +129,64 @@ describe("tool_pipeline subsystem", () => {
     expect(fs.existsSync(guarded.truncatedRef!)).toBe(true);
     expect(guarded.content).toContain("log line 1");
     expect(guarded.content).toContain("FINAL ERROR: build failed at line 100");
+  });
+
+  it("enforces fine-grained command-prefix session rules without blanket-allowing other commands", async () => {
+    expect(deriveScopeRule("run_shell", { command: "Set-Location 'd:\\py'; git status" })).toBe(
+      "run_shell:git status",
+    );
+    expect(deriveScopeRule("run_shell", { command: "winget install VideoLAN.VLC" })).toBe(
+      "run_shell:winget install",
+    );
+
+    const bus = new AgentEventBus();
+    const prompts: string[] = [];
+    bus.subscribe((ev) => {
+      if (ev.type === "ask_approval") {
+        prompts.push(ev.request.scopeRule);
+        // Allow python for session, deny winget
+        ev.resolve({
+          callId: ev.request.callId,
+          decision: ev.request.scopeRule === "run_shell:python" ? "allow_session" : "deny",
+        });
+      }
+    });
+
+    const gate = new PermissionGate("default", bus, {
+      allow: ["run_shell:git status"],
+      deny: ["run_shell:git push"],
+    });
+    const shellTool = createBuiltinTools().find((t) => t.name === "run_shell")!;
+
+    // Static allow
+    const r1 = await gate.authorize({ id: "1", name: "run_shell", arguments: {} }, shellTool, {
+      command: "git status",
+    });
+    expect(r1.decision).toBe("allow");
+
+    // Static deny
+    const r2 = await gate.authorize({ id: "2", name: "run_shell", arguments: {} }, shellTool, {
+      command: "git push origin main",
+    });
+    expect(r2.decision).toBe("deny");
+
+    // First python call prompts and grants run_shell:python for session
+    const r3 = await gate.authorize({ id: "3", name: "run_shell", arguments: {} }, shellTool, {
+      command: "python --version",
+    });
+    expect(r3.decision).toBe("allow_session");
+
+    // Second python call is auto-allowed without prompting again
+    const r4 = await gate.authorize({ id: "4", name: "run_shell", arguments: {} }, shellTool, {
+      command: "python app.py",
+    });
+    expect(r4.decision).toBe("allow");
+
+    // winget install STILL prompts and is denied!
+    const r5 = await gate.authorize({ id: "5", name: "run_shell", arguments: {} }, shellTool, {
+      command: "winget install VideoLAN.VLC",
+    });
+    expect(r5.decision).toBe("deny");
+    expect(prompts).toEqual(["run_shell:python", "run_shell:winget install"]);
   });
 });

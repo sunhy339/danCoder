@@ -49,6 +49,70 @@ interface ActivePicker {
 
 const SPINNER_FRAMES = ["|", "/", "-", "\\"];
 
+const DiffAwareBody: React.FC<{ body: string }> = ({ body }) => {
+  const lines = body.split(/\r?\n/);
+  return (
+    <Box flexDirection="column">
+      {lines.map((line, i) => {
+        if (line.startsWith("+ ") || line.startsWith("+++")) {
+          return (
+            <Text key={i} color="green">
+              {line}
+            </Text>
+          );
+        }
+        if (line.startsWith("- ") || line.startsWith("---")) {
+          return (
+            <Text key={i} color="red">
+              {line}
+            </Text>
+          );
+        }
+        return (
+          <Text key={i} dimColor>
+            {line}
+          </Text>
+        );
+      })}
+    </Box>
+  );
+};
+
+const MarkdownLite: React.FC<{ text: string }> = ({ text }) => {
+  const lines = text.split(/\r?\n/);
+  let inCode = false;
+  return (
+    <Box flexDirection="column">
+      {lines.map((line, i) => {
+        if (line.trim().startsWith("```")) {
+          inCode = !inCode;
+          return (
+            <Text key={i} dimColor>
+              {line}
+            </Text>
+          );
+        }
+        if (inCode) {
+          return (
+            <Text key={i} color="gray">
+              {"  "}
+              {line}
+            </Text>
+          );
+        }
+        if (/^#{1,4}\s+/.test(line)) {
+          return (
+            <Text key={i} bold color="cyan">
+              {line.replace(/^#{1,4}\s+/, "")}
+            </Text>
+          );
+        }
+        return <Text key={i}>{line}</Text>;
+      })}
+    </Box>
+  );
+};
+
 /**
  * Node: final_output (Inline Ink TUI with <Static> scrollback)
  */
@@ -194,6 +258,7 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
   const [streamText, setStreamText] = useState("");
   const [streamThinking, setStreamThinking] = useState("");
   const [activeTool, setActiveTool] = useState<string | null>(null);
+  const [activeToolTail, setActiveToolTail] = useState<string[]>([]);
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const [pendingContinue, setPendingContinue] = useState<PendingContinue | null>(null);
 
@@ -289,10 +354,23 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
             setStreamText("");
           }
           setActiveTool(`${ev.toolName}(${JSON.stringify(ev.args).slice(0, 90)})`);
+          setActiveToolTail([]);
           break;
+
+        case "tool_output_delta": {
+          const newLines = ev.chunk
+            .split(/\r?\n/)
+            .map((l) => l.trimEnd())
+            .filter(Boolean);
+          if (newLines.length > 0) {
+            setActiveToolTail((prev) => [...prev, ...newLines].slice(-4));
+          }
+          break;
+        }
 
         case "tool_end":
           setActiveTool(null);
+          setActiveToolTail([]);
           pushHistory({
             kind: "tool",
             title: `${ev.isError ? "✗" : "✓"} ${ev.toolName} (${ev.durationMs}ms)`,
@@ -574,7 +652,7 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
             )}
             {item.kind === "assistant" && (
               <Box flexDirection="column">
-                <Text>{item.body}</Text>
+                <MarkdownLite text={item.body} />
               </Box>
             )}
             {item.kind === "tool" && (
@@ -582,7 +660,7 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
                 <Text bold color={item.isError ? "red" : "yellow"}>
                   {item.title}
                 </Text>
-                <Text dimColor>{item.body}</Text>
+                <DiffAwareBody body={item.body} />
                 {item.meta && <Text dimColor>({item.meta})</Text>}
               </Box>
             )}
@@ -629,6 +707,15 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
           </Text>
         </Box>
       )}
+      {activeToolTail.length > 0 && status.state === "tool_running" && (
+        <Box flexDirection="column" marginBottom={1} paddingLeft={3} width={safeWidth}>
+          {activeToolTail.map((line, i) => (
+            <Text key={i} dimColor>
+              | {line.slice(0, Math.max(20, safeWidth - 6))}
+            </Text>
+          ))}
+        </Box>
+      )}
 
       {/* Inline Approval Prompt */}
       {pendingApproval && (
@@ -638,7 +725,9 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
             [Permission Required · {pendingApproval.request.riskLevel}]
           </Text>
           <Text>{pendingApproval.request.summary}</Text>
-          <Text dimColor>[Y / Enter] Allow once   [A] Allow tool for session   [N / Esc] Deny</Text>
+          <Text dimColor>
+            [Y / Enter] Allow once   [A] Allow "{pendingApproval.request.scopeRule}" for session   [N / Esc] Deny
+          </Text>
           <Text color="yellow">{divider}</Text>
         </Box>
       )}

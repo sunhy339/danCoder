@@ -293,6 +293,7 @@ export function createBuiltinTools(): ToolDefinition<any>[] {
         cwd: ctx.workspaceRoot,
         timeoutMs: args.timeout_ms ?? 30000,
         abortSignal: ctx.abortSignal,
+        onOutput: ctx.onOutput,
       });
       const combined = [
         res.stdout ? `STDOUT:\n${res.stdout.trimEnd()}` : "",

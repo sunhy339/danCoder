@@ -27,6 +27,7 @@ interface PartialSettingsFile {
   toolTimeoutMs?: number;
   hooks?: HookCommandRule[];
   mcpServers?: McpServerConfig[];
+  permissions?: { allow?: string[]; deny?: string[] };
 }
 
 function readJsonFile(filePath: string): PartialSettingsFile {
@@ -70,6 +71,11 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
     ...(userSettings.mcpServers ?? []),
     ...(projectSettings.mcpServers ?? []),
   ];
+
+  const mergedPermissions = {
+    allow: [...(userSettings.permissions?.allow ?? []), ...(projectSettings.permissions?.allow ?? [])],
+    deny: [...(userSettings.permissions?.deny ?? []), ...(projectSettings.permissions?.deny ?? [])],
+  };
 
   const envPerm = process.env.DANCODER_PERMISSION_MODE as PermissionMode | undefined;
   const envSandbox = process.env.DANCODER_SANDBOX_MODE as SandboxMode | undefined;
@@ -126,6 +132,7 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
     toolTimeoutMs: projectSettings.toolTimeoutMs ?? userSettings.toolTimeoutMs ?? 30000,
     hooks: mergedHooks,
     mcpServers: mergedMcpServers,
+    permissions: mergedPermissions,
     sessionsDir: path.join(workspaceRoot, ".dancoder", "sessions"),
   };
 }

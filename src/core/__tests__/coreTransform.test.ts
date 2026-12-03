@@ -33,6 +33,7 @@ function makeTempConfig(dir: string): DanCoderConfig {
     toolTimeoutMs: 15000,
     hooks: [],
     mcpServers: [],
+    permissions: { allow: [], deny: [] },
     sessionsDir: path.join(dir, ".dancoder", "sessions"),
   };
 }
@@ -142,9 +143,10 @@ describe("core_transform ring subsystem", () => {
     expect(res.finalText).toBe("All set!");
     expect(res.aborted).toBe(false);
     expect(res.usage.totalTokens).toBe(280);
-    // Second LLM call should contain the injected steer reminder
+    // Second LLM call should contain the injected steer reminder AND persist it in session.jsonl
     const secondCallMsgs = provider.calls[1].messages;
     expect(secondCallMsgs.some((m) => m.content.includes("Also check formatting"))).toBe(true);
+    expect(session.getAllMessages().some((m) => m.content.includes("Also check formatting"))).toBe(true);
   });
 
   it("synthesizes tool_result when aborted mid-tool-batch to keep history valid", async () => {
