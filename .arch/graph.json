@@ -1,5 +1,5 @@
 {
-  "step": 73,
+  "step": 75,
   "topology": "pipeline",
   "nodes": [
     {
@@ -274,6 +274,26 @@
         "level": "unit",
         "date": "2026-12-03"
       }
+    },
+    {
+      "id": "deferred_tool_search",
+      "label": "工具延迟加载与 tool_search",
+      "status": "fog",
+      "type": "port",
+      "stage": "",
+      "spec": "支持工具标记 deferred=true，默认不发送完整 JSON Schema，通过内置 tool_search 按需检索并激活进当前会话工具集",
+      "file_path": "",
+      "last_tag": ""
+    },
+    {
+      "id": "plugin_loader",
+      "label": "轻量插件系统 (.dancoder/plugins)",
+      "status": "fog",
+      "type": "port",
+      "stage": "",
+      "spec": "原生 import() 扫描 .dancoder/plugins/*.mjs，通过统一 setup(api) 暴露 registerTool/registerCommand/onPreTool/onPostTool 扩展点",
+      "file_path": "",
+      "last_tag": ""
     }
   ],
   "edges": [
