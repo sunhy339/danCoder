@@ -275,7 +275,7 @@ export class SubagentRunner {
         );
 
         const childContext = new ContextManager(childConfig, [
-          `Subagent Role: ${args.role}\nYou are running in an isolated subagent context (${readOnly ? "READ-ONLY" : "READ-WRITE"}${worktreePath ? `, isolated git worktree: ${worktreePath}` : ""}). Focus strictly on the delegated task and return a concise, high-density structured summary (STRICTLY under 100 lines / 1500 words; use compact bullet points and exact file paths).`,
+          `Subagent Role: ${args.role}\nYou are running in an isolated subagent context (${readOnly ? "READ-ONLY" : "READ-WRITE"}${worktreePath ? `, isolated git worktree: ${worktreePath}` : ""}). Only inspect local workspace files if the delegated task explicitly concerns the local codebase; for general industry/conceptual research, do NOT read unrelated local files. Focus strictly on the delegated task and return a concise, high-density structured summary (STRICTLY under 100 lines / 1500 words).`,
         ]);
 
         const childLoop = new ReActLoop(
