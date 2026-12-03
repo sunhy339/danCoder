@@ -7,9 +7,13 @@ import { MemoryStore } from "../memoryStore.js";
 import { McpClientManager } from "../mcpClient.js";
 import { PlanTracker } from "../planTracker.js";
 import { CheckpointManager } from "../checkpointManager.js";
+import { SubagentRunner } from "../subagentRunner.js";
 import { SessionStore } from "../../core/sessionStore.js";
 import { AgentEventBus } from "../../core/eventBus.js";
+import { HookEngine } from "../../tools/hookEngine.js";
+import { PermissionGate } from "../../tools/permissionGate.js";
 import { LocalGuardedSandbox } from "../../tools/sandbox.js";
+import type { DanCoderConfig, LLMProvider, LLMRequestPayload, StreamChunk } from "../../contracts/types.js";
 
 describe("extensions: skill_loader, memory_store, mcp_client", () => {
   it("discovers SKILL.md frontmatter and loads skill body on demand", async () => {
@@ -221,5 +225,82 @@ describe("extensions: skill_loader, memory_store, mcp_client", () => {
     expect(fs.readFileSync(existingFile, "utf8")).toBe("v0");
     expect(fs.existsSync(newFile)).toBe(false);
     expect(session.getAllMessages()).toHaveLength(0);
+  });
+
+  it("runs an isolated read-only subagent ReAct loop and returns concise report without recursion", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-sub-"));
+    fs.writeFileSync(path.join(tmp, "README.md"), "# Secret Project\nVersion 2.0", "utf8");
+
+    const seenToolNames: string[][] = [];
+    let callIdx = 0;
+    const mockProvider: LLMProvider = {
+      name: "mock",
+      async *stream(payload: LLMRequestPayload): AsyncIterable<StreamChunk> {
+        seenToolNames.push(payload.tools.map((t) => t.name));
+        callIdx += 1;
+        if (callIdx === 1) {
+          yield {
+            type: "tool_call_delta",
+            index: 0,
+            id: "sub_c1",
+            name: "read_file",
+            argumentsDelta: '{"path":"README.md"}',
+          };
+          yield { type: "usage", usage: { promptTokens: 50, completionTokens: 10, totalTokens: 60 } };
+          yield { type: "done", finishReason: "tool_calls" };
+        } else {
+          yield { type: "text_delta", delta: "Found Secret Project v2.0 in README.md." };
+          yield { type: "usage", usage: { promptTokens: 80, completionTokens: 12, totalTokens: 92 } };
+          yield { type: "done", finishReason: "stop" };
+        }
+      },
+    };
+
+    const parentBus = new AgentEventBus();
+    const cfg: DanCoderConfig = {
+      workspaceRoot: tmp,
+      apiKey: "test",
+      baseUrl: "http://localhost",
+      model: "mock",
+      reasoningEffort: "medium",
+      permissionMode: "default",
+      sandboxMode: "local",
+      dockerImage: "node:22-alpine",
+      maxContextTokens: 8000,
+      compactThresholdRatio: 0.8,
+      maxStepsPerTurn: 10,
+      toolOutputMaxLines: 200,
+      toolOutputMaxBytes: 20480,
+      toolTimeoutMs: 10000,
+      hooks: [],
+      mcpServers: [],
+      permissions: { allow: [], deny: [] },
+      providers: [],
+      sessionsDir: path.join(tmp, ".dancoder", "sessions"),
+    };
+
+    const runner = new SubagentRunner({
+      config: cfg,
+      getProvider: () => mockProvider,
+      getSandbox: () => new LocalGuardedSandbox(),
+      hookEngine: new HookEngine(tmp),
+      parentPermissionGate: new PermissionGate("default", parentBus),
+      parentEventBus: parentBus,
+      getParentSessionDir: () => path.join(tmp, ".dancoder", "sessions", "parent"),
+    });
+
+    const tool = runner.createTool();
+    const res = await tool.execute(
+      { role: "Codebase Researcher", task: "Check README.md version", read_only: true },
+      { workspaceRoot: tmp, sessionId: "parent", sandbox: new LocalGuardedSandbox() },
+    );
+
+    expect(res.isError).toBeFalsy();
+    expect(res.output).toContain("[Subagent Report · Codebase Researcher");
+    expect(res.output).toContain("Found Secret Project v2.0");
+    // Child read-only subagent must NOT have write_file or delegate_subagent
+    expect(seenToolNames[0]).toContain("read_file");
+    expect(seenToolNames[0]).not.toContain("write_file");
+    expect(seenToolNames[0]).not.toContain("delegate_subagent");
   });
 });

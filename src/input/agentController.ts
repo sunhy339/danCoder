@@ -23,6 +23,7 @@ import { MemoryStore } from "../extensions/memoryStore.js";
 import { McpClientManager } from "../extensions/mcpClient.js";
 import { PlanTracker } from "../extensions/planTracker.js";
 import { CheckpointManager } from "../extensions/checkpointManager.js";
+import { SubagentRunner } from "../extensions/subagentRunner.js";
 import { resolveSafePath } from "../tools/sandbox.js";
 import { saveUserProviderProfile } from "./configLoader.js";
 import { expandFileMentions } from "./mentionExpander.js";
@@ -42,6 +43,7 @@ export class AgentController {
   readonly mcpClient: McpClientManager;
   readonly planTracker: PlanTracker;
   readonly checkpointManager: CheckpointManager;
+  readonly subagentRunner: SubagentRunner;
   readonly contextManager: ContextManager;
   private sandbox: SandboxBackend;
   private toolPipeline: ToolPipeline;
@@ -116,6 +118,16 @@ export class AgentController {
         baseUrl: config.baseUrl,
       });
 
+    this.subagentRunner = new SubagentRunner({
+      config: this.config,
+      getProvider: () => this.provider,
+      getSandbox: () => this.sandbox,
+      hookEngine: this.hookEngine,
+      parentPermissionGate: this.permissionGate,
+      parentEventBus: this.eventBus,
+      getParentSessionDir: () => this.session.sessionDir,
+    });
+
     this.toolPipeline = this.createPipeline();
     this.reactLoop = this.createLoop();
   }
@@ -127,6 +139,7 @@ export class AgentController {
       ...this.memoryStore.createTools(),
       this.planTracker.createTool(),
       this.planTracker.createExitPlanTool(),
+      this.subagentRunner.createTool(),
       ...this.mcpClient.createToolDefinitions(),
     ];
     return new ToolPipeline(
