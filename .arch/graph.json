@@ -1,5 +1,5 @@
 {
-  "step": 226,
+  "step": 231,
   "topology": "pipeline",
   "nodes": [
     {
@@ -500,18 +500,26 @@
     },
     {
       "id": "headless_schema_watch",
-      "label": "? Headless Schema & Watch Mode",
-      "status": "hole",
+      "label": "Headless Schema & Watch Mode",
+      "status": "solid",
       "type": "port",
       "stage": "",
-      "spec": "JSON Schema constrained headless output (--output-schema) + file/test watch auto-fix loop",
-      "file_path": "",
-      "last_tag": ""
+      "spec": "Headless --output-schema <file.json> structured JSON extraction, validation, 1-shot self-repair retry & clean JSON stdout (exit 2 on schema failure); plus dancoder --watch <cmd> [--watch-dir <dir>] [--max-fixes <n>] debounced file-watch auto-fix loop with max-fix circuit breaker.",
+      "file_path": "src/ui/watchRunner.ts",
+      "last_tag": "node-headless_schema_watch-s229",
+      "impl": "built",
+      "verify": {
+        "level": "unit",
+        "date": "2026-12-03"
+      },
+      "refs": [
+        "src/ui/headlessRunner.ts"
+      ]
     },
     {
       "id": "native_os_light_sandbox",
-      "label": "Native OS Lightweight Sandbox",
-      "status": "fog",
+      "label": "? Native OS Lightweight Sandbox",
+      "status": "hole",
       "type": "port",
       "stage": "",
       "spec": "No-Docker OS-level process/env/fs isolation (Windows Job Object / Restricted execution)",
@@ -646,6 +654,11 @@
       "from": "final_output",
       "to": "headless_schema_watch",
       "contract": "Constrained JSON Schema output & file/test watch auto-fix loop"
+    },
+    {
+      "from": "tool_pipeline",
+      "to": "native_os_light_sandbox",
+      "contract": "No-Docker OS-level process/env/fs isolation"
     }
   ]
 }

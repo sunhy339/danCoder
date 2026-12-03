@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import fs from "node:fs";
 import React from "react";
 import { render } from "ink";
 import type { PermissionMode, ReasoningEffort, SandboxMode } from "./contracts/types.js";
@@ -7,6 +8,7 @@ import { AgentController } from "./input/agentController.js";
 import { SessionStore } from "./core/sessionStore.js";
 import { InkApp } from "./ui/InkApp.js";
 import { runHeadless } from "./ui/headlessRunner.js";
+import { runWatchLoop } from "./ui/watchRunner.js";
 
 const CLI_HELP = `DanCoder — Terminal Coding Agent Harness
 
@@ -15,6 +17,10 @@ Usage: dancoder [options]
 Options:
   -p, --prompt <text>         Run a single headless prompt and exit
   --json                      Output headless result as JSON
+  --output-schema <file>      Enforce JSON Schema file on headless stdout (exit 2 on mismatch)
+  --watch <command>           Watch workspace files and auto-fix when <command> fails
+  --watch-dir <dir>           Directory to watch (default: workspace root)
+  --max-fixes <n>             Max auto-fix attempts in --watch mode (default: 3)
   -c, --continue              Continue the most recent session in this workspace
   --resume <sessionId>        Resume a specific previous session by ID
   --model <name>              Override active LLM model
@@ -34,6 +40,10 @@ function parseArgs(argv: string[]) {
     help?: boolean;
     prompt?: string;
     json?: boolean;
+    outputSchemaPath?: string;
+    watchCmd?: string;
+    watchDir?: string;
+    maxFixes?: number;
     continueLatest?: boolean;
     model?: string;
     effort?: ReasoningEffort;
@@ -57,6 +67,15 @@ function parseArgs(argv: string[]) {
       args.prompt = argv[++i];
     } else if (a === "--json") {
       args.json = true;
+    } else if (a === "--output-schema" && argv[i + 1]) {
+      args.outputSchemaPath = argv[++i];
+    } else if (a === "--watch" && argv[i + 1]) {
+      args.watchCmd = argv[++i];
+    } else if (a === "--watch-dir" && argv[i + 1]) {
+      args.watchDir = argv[++i];
+    } else if (a === "--max-fixes" && argv[i + 1]) {
+      const n = Number(argv[++i]);
+      if (Number.isFinite(n) && n >= 0) args.maxFixes = Math.round(n);
     } else if (a === "--model" && argv[i + 1]) {
       args.model = argv[++i];
     } else if (a === "--effort" && argv[i + 1]) {
@@ -139,9 +158,33 @@ async function main() {
 
   process.on("SIGTERM", () => cleanupAndExit(0));
 
-  if (cli.prompt) {
+  if (cli.watchCmd) {
+    const watchAbort = new AbortController();
+    process.on("SIGINT", () => watchAbort.abort());
     try {
-      const res = await runHeadless(controller, cli.prompt, { json: cli.json });
+      await runWatchLoop(controller, {
+        command: cli.watchCmd,
+        watchDir: cli.watchDir,
+        maxFixes: cli.maxFixes,
+        abortSignal: watchAbort.signal,
+      });
+      cleanupAndExit(0);
+    } catch (err) {
+      if (!disposed) {
+        disposed = true;
+        controller.dispose();
+      }
+      throw err;
+    }
+  }
+
+  if (cli.prompt) {
+    let outputSchema: Record<string, unknown> | undefined;
+    if (cli.outputSchemaPath) {
+      outputSchema = JSON.parse(fs.readFileSync(cli.outputSchemaPath, "utf8")) as Record<string, unknown>;
+    }
+    try {
+      const res = await runHeadless(controller, cli.prompt, { json: cli.json, outputSchema });
       cleanupAndExit(res.exitCode);
     } catch (err) {
       if (!disposed) {

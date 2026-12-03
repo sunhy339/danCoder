@@ -15,6 +15,9 @@ import { BackgroundTaskManager } from "../backgroundTaskManager.js";
 import { RepoMapEngine } from "../repoMap.js";
 import { PersistentLspManager, StdioLspClient } from "../persistentLsp.js";
 import { createWebTools } from "../../tools/webTools.js";
+import { runHeadless } from "../../ui/headlessRunner.js";
+import { runWatchLoop } from "../../ui/watchRunner.js";
+import { AgentController } from "../../input/agentController.js";
 import { AnthropicNativeProvider } from "../../core/anthropicProvider.js";
 import { estimateUsageCostUsd } from "../../core/costEstimator.js";
 import { createDeterministicEvalMockProvider, runEvalSuite } from "../../eval/evalRunner.js";
@@ -931,5 +934,80 @@ describe("extensions: skill_loader, memory_store, mcp_client", () => {
     } finally {
       server.close();
     }
+  });
+
+  it("enforces --output-schema with 1-shot self-repair and runs --watch auto-fix with max-fixes fuse", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-schema-watch-"));
+    let turn = 0;
+    const mockProvider: LLMProvider = {
+      name: "mock",
+      async *stream(): AsyncIterable<StreamChunk> {
+        turn += 1;
+        if (turn === 1) {
+          // Invalid JSON missing required "score"
+          yield { type: "text_delta", delta: '{"status":"ok"}' };
+        } else {
+          // Repaired valid JSON inside markdown fence
+          yield { type: "text_delta", delta: '```json\n{"status":"ok","score":98}\n```' };
+        }
+        yield { type: "done", finishReason: "stop" };
+      },
+    };
+
+    const cfg: DanCoderConfig = {
+      workspaceRoot: tmp,
+      apiKey: "test",
+      baseUrl: "http://localhost",
+      model: "mock",
+      reasoningEffort: "medium",
+      permissionMode: "bypass",
+      sandboxMode: "local",
+      dockerImage: "node:22-alpine",
+      maxContextTokens: 8000,
+      compactThresholdRatio: 0.8,
+      maxStepsPerTurn: 10,
+      toolOutputMaxLines: 200,
+      toolOutputMaxBytes: 20480,
+      toolTimeoutMs: 10000,
+      hooks: [],
+      mcpServers: [],
+      permissions: { allow: [], deny: [] },
+      providers: [],
+      sessionsDir: path.join(tmp, ".dancoder", "sessions"),
+    };
+
+    const ctrl = new AgentController(cfg, { provider: mockProvider });
+    const schema = {
+      type: "object",
+      required: ["status", "score"],
+      properties: {
+        status: { type: "string", enum: ["ok", "fail"] },
+        score: { type: "integer" },
+      },
+    };
+
+    const headlessRes = await runHeadless(ctrl, "Evaluate build", { outputSchema: schema });
+    expect(headlessRes.exitCode).toBe(0);
+    expect(headlessRes.parsedJson).toEqual({ status: "ok", score: 98 });
+    expect(turn).toBe(2);
+
+    // Watch mode: run a failing command once, trigger 1 auto-fix, then abort cleanly
+    const watchCtrl = new AgentController(cfg, { provider: mockProvider });
+    const ac = new AbortController();
+    const logs: string[] = [];
+    const watchPromise = runWatchLoop(watchCtrl, {
+      command: "exit 1",
+      maxFixes: 1,
+      abortSignal: ac.signal,
+      onLog: (l) => {
+        logs.push(l);
+        if (l.includes("Watching")) ac.abort();
+      },
+    });
+    const watchRes = await watchPromise;
+    expect(watchRes.fixAttempts).toBe(1);
+    expect(logs.some((l) => l.includes("Triggering Agent auto-fix #1/1"))).toBe(true);
+    ctrl.dispose();
+    watchCtrl.dispose();
   });
 });
