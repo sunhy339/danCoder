@@ -27,6 +27,7 @@ export interface SlashCommandContext {
   listPluginsSummary(): string;
   handleSubagentsCommand(arg: string): string;
   handleTasksCommand(arg: string): string;
+  handleRepoMapCommand(arg: string): string;
   executePluginCommand(name: string, arg: string): Promise<string | null>;
   getPlanSummary(): string | null;
   handleRewindCommand(arg: string): string;
@@ -62,6 +63,7 @@ const BUILTIN_HELP = [
   "  /plugins                    Show loaded .dancoder/plugins/*.mjs plugins",
   "  /subagents [id|cleanup]     List subagents, inspect readable trace, or cleanup git worktrees",
   "  /tasks [id|stop <id>]       List background daemon tasks, view logs, or stop a task",
+  "  /repomap [dir]              Display reference-ranked structural RepoMap of workspace",
   "  /resume [sessionId]         List recent sessions or resume one by ID",
   "  /rewind [checkpointId]      Rewind workspace files & conversation history to an earlier turn",
   "  /exit | /quit               Exit DanCoder",
@@ -199,6 +201,9 @@ export async function handleSlashCommand(
 
     case "tasks":
       return { handled: true, output: ctx.handleTasksCommand(arg) };
+
+    case "repomap":
+      return { handled: true, output: ctx.handleRepoMapCommand(arg) };
 
     case "rewind":
       return { handled: true, output: ctx.handleRewindCommand(arg) };

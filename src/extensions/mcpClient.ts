@@ -15,10 +15,20 @@ interface McpToolDescriptor {
   inputSchema?: Record<string, unknown>;
 }
 
+interface McpConnection {
+  readonly config: McpServerConfig;
+  connected: boolean;
+  tools: McpToolDescriptor[];
+  lastError?: string;
+  connect(): Promise<void>;
+  callTool(name: string, args: Record<string, unknown>): Promise<{ output: string; isError: boolean }>;
+  close(): void;
+}
+
 /**
  * Lightweight zero-dependency MCP JSON-RPC 2.0 over Stdio client connection.
  */
-class StdioMcpConnection {
+class StdioMcpConnection implements McpConnection {
   private child: ChildProcess | null = null;
   private nextId = 1;
   private buffer = "";
@@ -33,6 +43,9 @@ class StdioMcpConnection {
   constructor(public readonly config: McpServerConfig) {}
 
   async connect(): Promise<void> {
+    if (!this.config.command) {
+      throw new Error(`Stdio MCP server "${this.config.name}" is missing "command".`);
+    }
     this.child = spawn(this.config.command, this.config.args ?? [], {
       stdio: ["pipe", "pipe", "pipe"],
       env: { ...process.env, ...(this.config.env ?? {}) },
@@ -149,11 +162,85 @@ class StdioMcpConnection {
 }
 
 /**
- * Node: mcp_client
- * Manages configured MCP servers and adapts discovered tools into DanCoder ToolDefinitions.
+ * Remote Streamable HTTP JSON-RPC 2.0 MCP client connection (supports remote cloud MCP servers).
+ */
+class HttpMcpConnection implements McpConnection {
+  private nextId = 1;
+  public connected = false;
+  public tools: McpToolDescriptor[] = [];
+  public lastError?: string;
+
+  constructor(public readonly config: McpServerConfig) {}
+
+  async connect(): Promise<void> {
+    if (!this.config.url) {
+      throw new Error(`HTTP MCP server "${this.config.name}" is missing "url".`);
+    }
+    await this.request("initialize", {
+      protocolVersion: "2024-11-05",
+      capabilities: {},
+      clientInfo: { name: "dancoder", version: "0.1.0" },
+    });
+    const listRes = await this.request("tools/list", {});
+    const rawTools = listRes.tools as McpToolDescriptor[] | undefined;
+    this.tools = Array.isArray(rawTools) ? rawTools : [];
+    this.connected = true;
+  }
+
+  async callTool(name: string, args: Record<string, unknown>): Promise<{ output: string; isError: boolean }> {
+    const res = await this.request("tools/call", { name, arguments: args });
+    const content = res.content as Array<{ type?: string; text?: string }> | undefined;
+    const text = Array.isArray(content)
+      ? content
+          .map((c) => (typeof c.text === "string" ? c.text : JSON.stringify(c)))
+          .join("\n")
+      : JSON.stringify(res);
+    return { output: text, isError: Boolean(res.isError) };
+  }
+
+  close(): void {
+    this.connected = false;
+  }
+
+  private async request(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const id = this.nextId++;
+    const res = await fetch(this.config.url!, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+        ...(this.config.headers ?? {}),
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+      signal: AbortSignal.timeout(this.config.timeoutMs ?? 15000),
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP MCP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 200)}`);
+    }
+    const text = await res.text();
+    // Handle either plain JSON response or SSE data: line
+    const jsonLine = text.includes("data:")
+      ? text
+          .split(/\r?\n/)
+          .find((l) => l.trim().startsWith("data:"))
+          ?.trim()
+          .slice(5)
+          .trim() ?? text
+      : text;
+    const parsed = JSON.parse(jsonLine) as JsonRpcResponse;
+    if (parsed.error) {
+      throw new Error(`MCP error ${parsed.error.code}: ${parsed.error.message}`);
+    }
+    return parsed.result ?? {};
+  }
+}
+
+/**
+ * Node: mcp_client + multi_protocol_remote_mcp
+ * Manages configured Stdio and Streamable HTTP MCP servers and adapts tools into DanCoder.
  */
 export class McpClientManager {
-  private connections: StdioMcpConnection[] = [];
+  private connections: McpConnection[] = [];
 
   constructor(private readonly serverConfigs: McpServerConfig[] = []) {}
 
@@ -163,7 +250,9 @@ export class McpClientManager {
     let toolCount = 0;
 
     for (const cfg of this.serverConfigs) {
-      const conn = new StdioMcpConnection(cfg);
+      const conn: McpConnection = cfg.url
+        ? new HttpMcpConnection(cfg)
+        : new StdioMcpConnection(cfg);
       this.connections.push(conn);
       try {
         await conn.connect();

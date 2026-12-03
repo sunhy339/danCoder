@@ -13,10 +13,11 @@ import type {
 } from "../contracts/types.js";
 
 export const BUILTIN_PROVIDER_PRESETS: ProviderProfile[] = [
-  { name: "openai", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-4o" },
-  { name: "deepseek", baseUrl: "https://api.deepseek.com/v1", defaultModel: "deepseek-chat" },
-  { name: "openrouter", baseUrl: "https://openrouter.ai/api/v1", defaultModel: "anthropic/claude-sonnet-4" },
-  { name: "ollama", baseUrl: "http://localhost:11434/v1", apiKey: "ollama", defaultModel: "qwen2.5-coder:14b" },
+  { name: "openai", protocol: "openai", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-4o" },
+  { name: "anthropic", protocol: "anthropic", baseUrl: "https://api.anthropic.com", defaultModel: "claude-sonnet-4-20250514" },
+  { name: "deepseek", protocol: "openai", baseUrl: "https://api.deepseek.com/v1", defaultModel: "deepseek-chat" },
+  { name: "openrouter", protocol: "openai", baseUrl: "https://openrouter.ai/api/v1", defaultModel: "anthropic/claude-sonnet-4" },
+  { name: "ollama", protocol: "openai", baseUrl: "http://localhost:11434/v1", apiKey: "ollama", defaultModel: "qwen2.5-coder:14b" },
 ];
 
 interface PartialSettingsFile {

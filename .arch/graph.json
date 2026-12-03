@@ -1,5 +1,5 @@
 {
-  "step": 184,
+  "step": 202,
   "topology": "pipeline",
   "nodes": [
     {
@@ -8,14 +8,8 @@
       "status": "solid",
       "type": "port",
       "spec": "启动时加载分层配置与项目规则(AGENTS.md)；运行时路由 / 斜杠命令、! 直通Shell、@ 文件展开；支持运行中异步消息入队(Steer步间注入/Follow-up)与中断取消，通过统一InputEnvelope送入内核",
-      "file_path": [
-        "src/input/configLoader.ts",
-        "src/input/mentionExpander.ts",
-        "src/input/slashCommands.ts",
-        "src/input/agentController.ts",
-        "src/input/autocomplete.ts"
-      ],
-      "last_tag": "node-entry_input-s182",
+      "file_path": "src/input/agentController.ts",
+      "last_tag": "node-entry_input-s201",
       "role": "entry",
       "impl": "built",
       "verify": {
@@ -115,12 +109,8 @@
       "status": "solid",
       "type": "port",
       "spec": "基于 TypeScript + Ink 的终端内联流式 UI：利用 <Static> 保留原生终端滚动与复制，实时渲染流式 Markdown、折叠工具卡片、内联权限审批交互、排队消息提示与底部状态栏(模型/Token/成本/模式)；回合结束时触发 Stop Hook、结算统计、刷新 JSONL 持久化并检查待消费消息队列；同时提供 Headless JSON/文本输出口便于测试",
-      "file_path": [
-        "src/ui/InkApp.tsx",
-        "src/ui/headlessRunner.ts",
-        "src/cli.tsx"
-      ],
-      "last_tag": "node-final_output-s151",
+      "file_path": "src/ui/InkApp.tsx",
+      "last_tag": "node-final_output-s202",
       "role": "exit",
       "impl": "built",
       "verify": {
@@ -219,7 +209,7 @@
       "stage": "",
       "spec": "零第三方重依赖实现 MCP JSON-RPC 2.0 over Stdio 客户端：读取 settings.json 中的 mcpServers 配置，完成 initialize/tools_list 握手并将外部工具封装为 mcp__<server>__<tool> 动态注册到 ToolPipeline；支持 /mcp 查看连接状态并在退出时优雅关闭子进程",
       "file_path": "src/extensions/mcpClient.ts",
-      "last_tag": "node-mcp_client-s115",
+      "last_tag": "node-mcp_client-s200",
       "impl": "built",
       "verify": {
         "level": "unit",
@@ -429,33 +419,54 @@
     },
     {
       "id": "multi_protocol_remote_mcp",
-      "label": "Anthropic 原生协议与远程 HTTP/SSE MCP",
-      "status": "fog",
+      "label": "Anthropic 原生协议与远程 HTTP MCP",
+      "status": "solid",
       "type": "port",
       "stage": "",
-      "spec": "补齐 Anthropic Messages 原生适配器（显式 cache_control 断点与 Thinking 签名），并扩展 MCP 客户端支持 Streamable HTTP / SSE 远程服务",
-      "file_path": "",
-      "last_tag": ""
+      "spec": "新增实现 LLMProvider 接口的 AnthropicNativeProvider（支持 /v1/messages SSE 流、thinking_delta/input_json_delta 与显式 cache_control:ephemeral 断点）；扩展 McpClientManager 同时支持 Stdio 子进程与 Streamable HTTP JSON-RPC 远程 MCP Server",
+      "file_path": "src/core/anthropicProvider.ts",
+      "last_tag": "node-multi_protocol_remote_mcp-s194",
+      "impl": "built",
+      "verify": {
+        "level": "unit",
+        "date": "2026-12-03"
+      },
+      "refs": [
+        "src/extensions/mcpClient.ts"
+      ]
     },
     {
       "id": "repomap_persistent_lsp",
-      "label": "Tree-sitter RepoMap 与常驻 LSP 引擎",
-      "status": "fog",
+      "label": "RepoMap 符号地图与语义检索",
+      "status": "solid",
       "type": "port",
       "stage": "",
-      "spec": "基于 AST 提取大仓库符号依赖图生成精炼 RepoMap，并维护常驻 LSP 连接提供毫秒级定义跳转、引用查询与增量诊断",
-      "file_path": "",
-      "last_tag": ""
+      "spec": "静态提取 TS/JS/Python/Go/Rust 导出符号（类/接口/函数）并按跨文件引用次数排序生成精炼 RepoMap；暴露 repo_map、find_symbol 只读工具与 /repomap 命令",
+      "file_path": "src/extensions/repoMap.ts",
+      "last_tag": "node-repomap_persistent_lsp-s196",
+      "impl": "built",
+      "verify": {
+        "level": "unit",
+        "date": "2026-12-03"
+      }
     },
     {
       "id": "native_os_sandbox_tui_pro",
-      "label": "OS 原生强沙箱与 TUI 进阶交互",
-      "status": "fog",
+      "label": "常驻 Docker 沙箱、美元计费与多行 TUI",
+      "status": "solid",
       "type": "port",
       "stage": "",
-      "spec": "升级会话级常驻 Docker 容器与 OS 级隔离（Restricted Token/Landlock/Seatbelt），并在 TUI 增加多行编辑、工具卡片折叠展开与模型费率精确计费",
-      "file_path": "",
-      "last_tag": ""
+      "spec": "DockerSandbox 升级为会话级常驻容器(docker run -d + docker exec 复用，退出时自动 rm -f 清理)；新增模型费率表在 /cost 中估算含缓存折扣的美元开销；Ink TUI 支持 Ctrl+J 或行尾反斜杠多行输入",
+      "file_path": "src/core/costEstimator.ts",
+      "last_tag": "node-native_os_sandbox_tui_pro-s198",
+      "impl": "built",
+      "verify": {
+        "level": "unit",
+        "date": "2026-12-03"
+      },
+      "refs": [
+        "src/tools/sandbox.ts"
+      ]
     }
   ],
   "edges": [
@@ -555,6 +566,21 @@
       "from": "background_pty_tasks",
       "to": "tool_pipeline",
       "contract": "BackgroundTaskHandle & RollingLogBuffer"
+    },
+    {
+      "from": "multi_protocol_remote_mcp",
+      "to": "core_transform",
+      "contract": "AnthropicNativeProvider & HttpMcpTransport"
+    },
+    {
+      "from": "repomap_persistent_lsp",
+      "to": "tool_pipeline",
+      "contract": "RepoMapDigest & SymbolLookupTools"
+    },
+    {
+      "from": "native_os_sandbox_tui_pro",
+      "to": "final_output",
+      "contract": "PersistentDockerSandbox & CostEstimator & MultilineTUI"
     }
   ]
 }

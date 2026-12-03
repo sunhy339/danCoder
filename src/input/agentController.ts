@@ -11,6 +11,8 @@ import type {
 import { AgentEventBus } from "../core/eventBus.js";
 import { ContextManager } from "../core/contextManager.js";
 import { OpenAICompatProvider } from "../core/llmProvider.js";
+import { AnthropicNativeProvider } from "../core/anthropicProvider.js";
+import { estimateUsageCostUsd } from "../core/costEstimator.js";
 import { ReActLoop } from "../core/reactLoop.js";
 import { SessionStore } from "../core/sessionStore.js";
 import { createBuiltinTools } from "../tools/builtinTools.js";
@@ -28,6 +30,7 @@ import { SubagentRunner } from "../extensions/subagentRunner.js";
 import { PluginLoader } from "../extensions/pluginLoader.js";
 import { DiagnosticsEngine } from "../extensions/lspDiagnostics.js";
 import { BackgroundTaskManager } from "../extensions/backgroundTaskManager.js";
+import { RepoMapEngine } from "../extensions/repoMap.js";
 import { resolveSafePath } from "../tools/sandbox.js";
 import { saveUserProviderProfile } from "./configLoader.js";
 import { expandFileMentions } from "./mentionExpander.js";
@@ -51,6 +54,7 @@ export class AgentController {
   readonly pluginLoader: PluginLoader;
   readonly diagnosticsEngine: DiagnosticsEngine;
   readonly backgroundTasks: BackgroundTaskManager;
+  readonly repoMapEngine: RepoMapEngine;
   readonly contextManager: ContextManager;
   private sandbox: SandboxBackend;
   private toolPipeline: ToolPipeline;
@@ -107,6 +111,7 @@ export class AgentController {
     this.pluginLoader = new PluginLoader(config.workspaceRoot, this.hookEngine);
     this.diagnosticsEngine = new DiagnosticsEngine(config.workspaceRoot);
     this.backgroundTasks = new BackgroundTaskManager(config.workspaceRoot);
+    this.repoMapEngine = new RepoMapEngine(config.workspaceRoot);
 
     // Copy-On-Write file snapshot before any write_file / edit_file executes
     this.hookEngine.registerPreTool(({ toolName, args }) => {
@@ -130,12 +135,7 @@ export class AgentController {
       }
     });
 
-    this.provider =
-      options?.provider ??
-      new OpenAICompatProvider({
-        apiKey: config.apiKey,
-        baseUrl: config.baseUrl,
-      });
+    this.provider = options?.provider ?? this.buildProvider();
 
     this.subagentRunner = new SubagentRunner({
       config: this.config,
@@ -151,10 +151,27 @@ export class AgentController {
     this.reactLoop = this.createLoop();
   }
 
+  private buildProvider(): LLMProvider {
+    const isAnthropic =
+      this.config.protocol === "anthropic" ||
+      this.config.baseUrl.toLowerCase().includes("anthropic.com");
+    if (isAnthropic) {
+      return new AnthropicNativeProvider({
+        apiKey: this.config.apiKey,
+        baseUrl: this.config.baseUrl,
+      });
+    }
+    return new OpenAICompatProvider({
+      apiKey: this.config.apiKey,
+      baseUrl: this.config.baseUrl,
+    });
+  }
+
   private createPipeline(): ToolPipeline {
     const tools = [
       ...createBuiltinTools(),
       ...createWebTools(),
+      ...this.repoMapEngine.createTools(),
       this.skillLoader.createTool(),
       ...this.memoryStore.createTools(),
       this.planTracker.createTool(),
@@ -241,6 +258,7 @@ export class AgentController {
     this.interrupt();
     this.subagentRunner.abortAll();
     this.backgroundTasks.stopAll();
+    this.sandbox.dispose?.();
     this.mcpClient.closeAll();
   }
 
@@ -271,15 +289,18 @@ export class AgentController {
     return `${key.slice(0, 6)}...${key.slice(-4)}`;
   }
 
-  updateProviderRuntime(opts: { baseUrl?: string; apiKey?: string; model?: string }): void {
+  updateProviderRuntime(opts: {
+    baseUrl?: string;
+    apiKey?: string;
+    model?: string;
+    protocol?: "openai" | "anthropic";
+  }): void {
     if (opts.baseUrl) this.config.baseUrl = opts.baseUrl;
     if (opts.apiKey !== undefined) this.config.apiKey = opts.apiKey;
     if (opts.model) this.config.model = opts.model;
+    if (opts.protocol) this.config.protocol = opts.protocol;
     this.cachedModels = null;
-    this.provider = new OpenAICompatProvider({
-      apiKey: this.config.apiKey,
-      baseUrl: this.config.baseUrl,
-    });
+    this.provider = this.buildProvider();
     this.reactLoop = this.createLoop();
   }
 
@@ -396,11 +417,13 @@ export class AgentController {
           );
           const u = this.reactLoop.getCumulativeUsage();
           const pct = Math.round((built.estimatedTokens / this.config.maxContextTokens) * 100);
+          const usd = estimateUsageCostUsd(this.config.model, u);
           return [
             `Session: ${this.session.sessionId}`,
-            `Model: ${this.config.model} (effort: ${this.config.reasoningEffort}) | Mode: ${this.permissionGate.getMode()} | Sandbox: ${this.config.sandboxMode}`,
+            `Model: ${this.config.model} (effort: ${this.config.reasoningEffort}, protocol: ${this.provider.name}) | Mode: ${this.permissionGate.getMode()} | Sandbox: ${this.config.sandboxMode}`,
             `Estimated Context: ~${built.estimatedTokens} / ${this.config.maxContextTokens} tokens (${pct}%)`,
             `Cumulative Usage: prompt=${u.promptTokens}, completion=${u.completionTokens}, cached=${u.cachedTokens ?? 0}, total=${u.totalTokens}`,
+            `Estimated Cost: ~$${usd.toFixed(4)} USD`,
           ].join("\n");
         },
         listToolsSummary: () => {
@@ -452,6 +475,7 @@ export class AgentController {
         listPluginsSummary: () => this.pluginLoader.getStatusSummary(),
         handleSubagentsCommand: (arg: string) => this.subagentRunner.getSummary(arg),
         handleTasksCommand: (arg: string) => this.backgroundTasks.getSummary(arg),
+        handleRepoMapCommand: (arg: string) => this.repoMapEngine.buildRepoMap(arg || undefined),
         executePluginCommand: (name: string, arg: string) =>
           this.pluginLoader.executeCommand(name, arg),
         getPlanSummary: () => {
@@ -516,6 +540,7 @@ export class AgentController {
               baseUrl: found.baseUrl,
               apiKey: found.apiKey ?? this.config.apiKey,
               model: found.defaultModel ?? this.config.model,
+              protocol: found.protocol ?? "openai",
             });
             return `Switched provider to "${found.name}" (${this.config.baseUrl}, model=${this.config.model}). Run /model to pick models from this provider.`;
           }

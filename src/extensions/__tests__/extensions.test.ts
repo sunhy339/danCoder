@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -11,6 +12,9 @@ import { SubagentRunner } from "../subagentRunner.js";
 import { PluginLoader } from "../pluginLoader.js";
 import { DiagnosticsEngine } from "../lspDiagnostics.js";
 import { BackgroundTaskManager } from "../backgroundTaskManager.js";
+import { RepoMapEngine } from "../repoMap.js";
+import { AnthropicNativeProvider } from "../../core/anthropicProvider.js";
+import { estimateUsageCostUsd } from "../../core/costEstimator.js";
 import { createDeterministicEvalMockProvider, runEvalSuite } from "../../eval/evalRunner.js";
 import { SessionStore } from "../../core/sessionStore.js";
 import { AgentEventBus } from "../../core/eventBus.js";
@@ -537,5 +541,231 @@ describe("extensions: skill_loader, memory_store, mcp_client", () => {
     const stopRes = await stopTool.execute({ task_id: taskId }, ctx);
     expect(stopRes.output).toContain("Stopped background task");
     mgr.stopAll();
+  });
+
+  it("streams Anthropic native Messages API with cache_control breakpoints, thinking, text, and tool_use", async () => {
+    let capturedHeaders: http.IncomingHttpHeaders = {};
+    let capturedBody = "";
+
+    const server = http.createServer((req, res) => {
+      capturedHeaders = req.headers;
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        capturedBody = Buffer.concat(chunks).toString("utf8");
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        const sse = [
+          `event: message_start\ndata: ${JSON.stringify({
+            type: "message_start",
+            message: { usage: { input_tokens: 120, cache_read_input_tokens: 1000, cache_creation_input_tokens: 200 } },
+          })}\n\n`,
+          `event: content_block_start\ndata: ${JSON.stringify({
+            type: "content_block_start",
+            index: 0,
+            content_block: { type: "thinking", thinking: "" },
+          })}\n\n`,
+          `event: content_block_delta\ndata: ${JSON.stringify({
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "thinking_delta", thinking: "Plan first." },
+          })}\n\n`,
+          `event: content_block_start\ndata: ${JSON.stringify({
+            type: "content_block_start",
+            index: 1,
+            content_block: { type: "text", text: "" },
+          })}\n\n`,
+          `event: content_block_delta\ndata: ${JSON.stringify({
+            type: "content_block_delta",
+            index: 1,
+            delta: { type: "text_delta", text: "Hello Claude!" },
+          })}\n\n`,
+          `event: content_block_start\ndata: ${JSON.stringify({
+            type: "content_block_start",
+            index: 2,
+            content_block: { type: "tool_use", id: "toolu_1", name: "read_file" },
+          })}\n\n`,
+          `event: content_block_delta\ndata: ${JSON.stringify({
+            type: "content_block_delta",
+            index: 2,
+            delta: { type: "input_json_delta", partial_json: '{"path":"README.md"}' },
+          })}\n\n`,
+          `event: message_delta\ndata: ${JSON.stringify({
+            type: "message_delta",
+            delta: { stop_reason: "tool_use" },
+            usage: { output_tokens: 45 },
+          })}\n\n`,
+          `event: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}\n\n`,
+        ].join("");
+        res.end(sse);
+      });
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const port = (server.address() as { port: number }).port;
+
+    try {
+      const provider = new AnthropicNativeProvider({
+        apiKey: "sk-ant-test",
+        baseUrl: `http://127.0.0.1:${port}`,
+      });
+
+      const collected: StreamChunk[] = [];
+      for await (const chunk of provider.stream({
+        model: "claude-sonnet-4-20250514",
+        stablePrefix: "You are helpful.",
+        messages: [
+          { role: "user", content: "Inspect README" },
+        ],
+        tools: [
+          {
+            name: "read_file",
+            description: "Read a file",
+            parameters: { type: "object", properties: { path: { type: "string" } } },
+          },
+        ],
+      })) {
+        collected.push(chunk);
+      }
+
+      expect(capturedHeaders["x-api-key"]).toBe("sk-ant-test");
+      expect(capturedHeaders["anthropic-version"]).toBe("2023-06-01");
+      const parsedReq = JSON.parse(capturedBody);
+      expect(parsedReq.system[0].cache_control).toEqual({ type: "ephemeral" });
+      expect(parsedReq.tools[0].cache_control).toEqual({ type: "ephemeral" });
+
+      expect(collected.some((c) => c.type === "thinking_delta" && c.delta === "Plan first.")).toBe(true);
+      expect(collected.some((c) => c.type === "text_delta" && c.delta === "Hello Claude!")).toBe(true);
+      expect(
+        collected.some((c) => c.type === "tool_call_delta" && c.id === "toolu_1" && c.name === "read_file"),
+      ).toBe(true);
+      const usageChunk = collected.find((c) => c.type === "usage");
+      expect(usageChunk?.type === "usage" && usageChunk.usage.cachedTokens).toBe(1000);
+      expect(usageChunk?.type === "usage" && usageChunk.usage.completionTokens).toBe(45);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("connects to a remote Streamable HTTP MCP server, discovers tools, and executes tools/call", async () => {
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", () => {
+        const rpc = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        if (rpc.method === "initialize") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: rpc.id,
+              result: { protocolVersion: "2024-11-05", capabilities: {}, serverInfo: { name: "http-mock", version: "1.0" } },
+            }),
+          );
+        } else if (rpc.method === "tools/list") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: rpc.id,
+              result: {
+                tools: [
+                  {
+                    name: "sum",
+                    description: "Add two numbers",
+                    inputSchema: { type: "object", properties: { a: { type: "number" }, b: { type: "number" } } },
+                  },
+                ],
+              },
+            }),
+          );
+        } else if (rpc.method === "tools/call") {
+          const sum = Number(rpc.params.arguments.a) + Number(rpc.params.arguments.b);
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: rpc.id,
+              result: { content: [{ type: "text", text: `SUM=${sum}` }], isError: false },
+            }),
+          );
+        } else {
+          res.writeHead(202);
+          res.end();
+        }
+      });
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const port = (server.address() as { port: number }).port;
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-http-mcp-"));
+
+    const mcp = new McpClientManager([
+      { name: "remote", url: `http://127.0.0.1:${port}/mcp` },
+    ]);
+
+    try {
+      const summary = await mcp.connectAll();
+      expect(summary.connectedCount).toBe(1);
+      expect(summary.toolCount).toBe(1);
+      const defs = mcp.createToolDefinitions();
+      expect(defs[0].name).toBe("mcp__remote__sum");
+
+      const callRes = await defs[0].execute(
+        { a: 19, b: 23 },
+        { workspaceRoot: tmp, sessionId: "s1", sandbox: new LocalGuardedSandbox() },
+      );
+      expect(callRes.isError).toBe(false);
+      expect(callRes.output).toBe("SUM=42");
+    } finally {
+      mcp.closeAll();
+      server.close();
+    }
+  });
+
+  it("builds a structural RepoMap ranked by centrality and locates symbol definitions & references", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-repomap-"));
+    fs.mkdirSync(path.join(tmp, "src"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, "src", "engine.ts"),
+      "export class PaymentEngine {\n  charge() { return true; }\n}\nexport function formatCents(n: number) { return String(n); }\n",
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(tmp, "src", "app.ts"),
+      "import { PaymentEngine, formatCents } from './engine';\nconst eng = new PaymentEngine();\nexport function runApp() { return formatCents(100) + String(eng.charge()); }\n",
+      "utf8",
+    );
+
+    const repoMap = new RepoMapEngine(tmp);
+    const mapText = repoMap.buildRepoMap("src", 10);
+    expect(mapText).toContain("src/engine.ts");
+    expect(mapText).toContain("class PaymentEngine");
+    expect(mapText).toContain("function formatCents");
+
+    const symText = repoMap.findSymbol("PaymentEngine");
+    expect(symText).toContain("Definitions");
+    expect(symText).toContain("src/engine.ts:1");
+    expect(symText).toContain("References");
+    expect(symText).toContain("src/app.ts");
+  });
+
+  it("estimates USD cost with prompt cache discount for Claude and GPT models", () => {
+    const claudeUsd = estimateUsageCostUsd("claude-sonnet-4-20250514", {
+      promptTokens: 1_000_000,
+      cachedTokens: 800_000,
+      completionTokens: 100_000,
+      totalTokens: 1_100_000,
+    });
+    // uncached 0.2M * $3 = $0.60, cached 0.8M * $0.30 = $0.24, output 0.1M * $15 = $1.50 => $2.34
+    expect(claudeUsd).toBeCloseTo(2.34, 4);
+
+    const uncachedClaudeUsd = estimateUsageCostUsd("claude-sonnet-4-20250514", {
+      promptTokens: 1_000_000,
+      cachedTokens: 0,
+      completionTokens: 100_000,
+      totalTokens: 1_100_000,
+    });
+    expect(uncachedClaudeUsd).toBeCloseTo(4.5, 4);
+    expect(uncachedClaudeUsd - claudeUsd).toBeCloseTo(2.16, 4);
   });
 });

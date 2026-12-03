@@ -25,9 +25,13 @@ export interface HookCommandRule {
 
 export interface McpServerConfig {
   name: string;
-  command: string;
+  /** Local Stdio MCP server command */
+  command?: string;
   args?: string[];
   env?: Record<string, string>;
+  /** Remote Streamable HTTP JSON-RPC MCP endpoint */
+  url?: string;
+  headers?: Record<string, string>;
   timeoutMs?: number;
 }
 
@@ -36,8 +40,11 @@ export interface PermissionRules {
   deny: string[];
 }
 
+export type ProviderProtocol = "openai" | "anthropic";
+
 export interface ProviderProfile {
   name: string;
+  protocol?: ProviderProtocol;
   baseUrl: string;
   apiKey?: string;
   defaultModel?: string;
@@ -47,6 +54,7 @@ export interface DanCoderConfig {
   workspaceRoot: string;
   apiKey: string;
   baseUrl: string;
+  protocol?: ProviderProtocol;
   model: string;
   reasoningEffort: ReasoningEffort;
   permissionMode: PermissionMode;
@@ -281,6 +289,7 @@ export interface SandboxExecResult {
 export interface SandboxBackend {
   readonly mode: SandboxMode;
   exec(command: string, options: SandboxExecOptions): Promise<SandboxExecResult>;
+  dispose?(): void;
 }
 
 // ============================================================

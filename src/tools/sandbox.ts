@@ -1,5 +1,5 @@
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import type {
   DanCoderConfig,
   SandboxBackend,
@@ -141,30 +141,73 @@ export class LocalGuardedSandbox implements SandboxBackend {
 }
 
 /**
- * Optional Docker container sandbox: mounts workspace at /workspace with --network none.
+ * Persistent session Docker container sandbox:
+ * Lazily starts ONE isolated container (`--network none`) and reuses it via `docker exec`
+ * across all tool calls in the session, then removes it cleanly on dispose().
  */
 export class DockerSandbox implements SandboxBackend {
   readonly mode = "docker" as const;
+  private containerId: string | null = null;
+  private mountedCwd: string | null = null;
 
   constructor(private readonly image: string) {}
 
+  private ensureContainer(cwd: string): string {
+    const absWorkspace = path.resolve(cwd);
+    if (this.containerId && this.mountedCwd === absWorkspace) {
+      return this.containerId;
+    }
+    this.dispose();
+    const out = execFileSync(
+      "docker",
+      [
+        "run",
+        "-d",
+        "--rm",
+        "--network",
+        "none",
+        "-v",
+        `${absWorkspace}:/workspace`,
+        "-w",
+        "/workspace",
+        this.image,
+        "sleep",
+        "infinity",
+      ],
+      { encoding: "utf8", windowsHide: true },
+    ).trim();
+    this.containerId = out.slice(0, 12);
+    this.mountedCwd = absWorkspace;
+    return this.containerId;
+  }
+
   async exec(command: string, options: SandboxExecOptions): Promise<SandboxExecResult> {
-    const absWorkspace = path.resolve(options.cwd);
-    const args = [
-      "run",
-      "--rm",
-      "--network",
-      "none",
-      "-v",
-      `${absWorkspace}:/workspace`,
-      "-w",
-      "/workspace",
-      this.image,
-      "sh",
-      "-c",
-      command,
-    ];
-    return runSpawned("docker", args, options);
+    let cid: string;
+    try {
+      cid = this.ensureContainer(options.cwd);
+    } catch (err) {
+      return {
+        stdout: "",
+        stderr: `Failed to start persistent Docker sandbox container: ${(err as Error).message}`,
+        exitCode: 1,
+        timedOut: false,
+      };
+    }
+    return runSpawned("docker", ["exec", "-w", "/workspace", cid, "sh", "-c", command], options);
+  }
+
+  dispose(): void {
+    if (!this.containerId) return;
+    try {
+      execFileSync("docker", ["rm", "-f", this.containerId], {
+        stdio: "ignore",
+        windowsHide: true,
+      });
+    } catch {
+      // ignore if container already exited
+    }
+    this.containerId = null;
+    this.mountedCwd = null;
   }
 }
 

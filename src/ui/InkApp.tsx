@@ -800,8 +800,19 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
       }
     }
 
-    // 5. Input line editing (full-duplex: works even while running to enqueue steer messages!)
+    // 5. Input line editing (full-duplex + multiline via Ctrl+J or trailing backslash + Enter)
+    if (key.ctrl && ch === "j") {
+      setInput((prev) => prev.slice(0, cursorPos) + "\n" + prev.slice(cursorPos));
+      setCursorPos((pos) => pos + 1);
+      return;
+    }
+
     if (key.return) {
+      // Trailing backslash + Enter inserts a newline for multi-line prompts
+      if (input.endsWith("\\") && cursorPos === input.length) {
+        setInput((prev) => prev.slice(0, -1) + "\n");
+        return;
+      }
       let submitted = input.trim();
       // If user typed a partial /cmd or /cmd arg and hit Enter with a highlighted suggestion, complete it
       if (autocomplete.mode === "slash" && autocomplete.items.length > 0) {
@@ -1175,22 +1186,48 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
         >
           {divider}
         </Text>
-        <Box paddingX={1} width={safeWidth}>
-          <Text
-            bold
-            color={
-              autocomplete.mode === "shell"
-                ? "yellow"
-                : status.state === "idle"
-                  ? "green"
-                  : "cyan"
-            }
-          >
-            {autocomplete.mode === "shell" ? "! " : status.state === "idle" ? "> " : "* "}
-          </Text>
-          <Text>{input.slice(0, cursorPos)}</Text>
-          <Text inverse>{input[cursorPos] ?? " "}</Text>
-          <Text>{input.slice(cursorPos + 1)}</Text>
+        <Box paddingX={1} width={safeWidth} flexDirection="column">
+          {(() => {
+            const before = input.slice(0, cursorPos);
+            const at = input[cursorPos] ?? " ";
+            const after = input.slice(cursorPos + 1);
+            const fullLines = `${before}\u0000${at}\u0001${after}`.split("\n");
+            return fullLines.map((ln, idx) => {
+              const markerIdx = ln.indexOf("\u0000");
+              const prefix =
+                idx === 0
+                  ? autocomplete.mode === "shell"
+                    ? "! "
+                    : status.state === "idle"
+                      ? "> "
+                      : "* "
+                  : "  ";
+              if (markerIdx === -1) {
+                return (
+                  <Text key={idx}>
+                    <Text bold color={autocomplete.mode === "shell" ? "yellow" : status.state === "idle" ? "green" : "cyan"}>
+                      {prefix}
+                    </Text>
+                    <Text>{ln}</Text>
+                  </Text>
+                );
+              }
+              const endIdx = ln.indexOf("\u0001", markerIdx + 1);
+              const pre = ln.slice(0, markerIdx);
+              const curChar = ln.slice(markerIdx + 1, endIdx);
+              const post = ln.slice(endIdx + 1);
+              return (
+                <Text key={idx}>
+                  <Text bold color={autocomplete.mode === "shell" ? "yellow" : status.state === "idle" ? "green" : "cyan"}>
+                    {prefix}
+                  </Text>
+                  <Text>{pre}</Text>
+                  <Text inverse>{curChar}</Text>
+                  <Text>{post}</Text>
+                </Text>
+              );
+            });
+          })()}
         </Box>
         <Text
           wrap="truncate"

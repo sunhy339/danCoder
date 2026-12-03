@@ -1,0 +1,239 @@
+import type {
+  ChatMessage,
+  LLMProvider,
+  LLMRequestPayload,
+  StreamChunk,
+} from "../contracts/types.js";
+import { ContextLengthExceededError, ProviderHTTPError } from "./llmProvider.js";
+
+interface AnthropicMessage {
+  role: "user" | "assistant";
+  content: Array<Record<string, unknown>>;
+}
+
+function toAnthropicMessages(messages: ChatMessage[]): AnthropicMessage[] {
+  const out: AnthropicMessage[] = [];
+
+  for (const m of messages) {
+    if (m.role === "system") continue;
+
+    if (m.role === "assistant") {
+      const blocks: Array<Record<string, unknown>> = [];
+      if (m.content) blocks.push({ type: "text", text: m.content });
+      for (const tc of m.toolCalls ?? []) {
+        blocks.push({
+          type: "tool_use",
+          id: tc.id,
+          name: tc.name,
+          input: tc.arguments,
+        });
+      }
+      if (blocks.length > 0) out.push({ role: "assistant", content: blocks });
+    } else if (m.role === "tool") {
+      const toolBlock = {
+        type: "tool_result",
+        tool_use_id: m.toolCallId ?? "unknown",
+        content: m.content,
+        is_error: Boolean(m.isError),
+      };
+      const prev = out[out.length - 1];
+      if (prev && prev.role === "user") {
+        prev.content.push(toolBlock);
+      } else {
+        out.push({ role: "user", content: [toolBlock] });
+      }
+    } else {
+      const blocks: Array<Record<string, unknown>> = [{ type: "text", text: m.content }];
+      for (const img of m.images ?? []) {
+        const commaIdx = img.dataUrl.indexOf(",");
+        const base64Data = commaIdx >= 0 ? img.dataUrl.slice(commaIdx + 1) : img.dataUrl;
+        blocks.push({
+          type: "image",
+          source: { type: "base64", media_type: img.mimeType, data: base64Data },
+        });
+      }
+      const prev = out[out.length - 1];
+      if (prev && prev.role === "user") {
+        prev.content.push(...blocks);
+      } else {
+        out.push({ role: "user", content: blocks });
+      }
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Node: multi_protocol_remote_mcp (Anthropic Native Messages API Provider)
+ * Supports explicit cache_control: { type: "ephemeral" } breakpoints on system prompt & tools,
+ * native thinking_delta / input_json_delta SSE streaming, and cache_read_input_tokens tracking.
+ */
+export class AnthropicNativeProvider implements LLMProvider {
+  readonly name = "anthropic";
+
+  constructor(
+    private readonly options: {
+      apiKey: string;
+      baseUrl?: string;
+      maxTokens?: number;
+    },
+  ) {}
+
+  async *stream(payload: LLMRequestPayload): AsyncIterable<StreamChunk> {
+    const base = (this.options.baseUrl ?? "https://api.anthropic.com").replace(/\/+$/, "");
+    const endpoint = base.endsWith("/v1") ? `${base}/messages` : `${base}/v1/messages`;
+
+    const tools = payload.tools.map((t, idx) => ({
+      name: t.name,
+      description: t.description,
+      input_schema: t.parameters,
+      ...(idx === payload.tools.length - 1 ? { cache_control: { type: "ephemeral" } } : {}),
+    }));
+
+    const body: Record<string, unknown> = {
+      model: payload.model,
+      max_tokens: this.options.maxTokens ?? 8192,
+      stream: true,
+      system: [
+        {
+          type: "text",
+          text: payload.stablePrefix,
+          cache_control: { type: "ephemeral" },
+        },
+      ],
+      messages: toAnthropicMessages(payload.messages),
+    };
+    if (tools.length > 0) {
+      body.tools = tools;
+    }
+
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": this.options.apiKey,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify(body),
+      signal: payload.abortSignal,
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      if (res.status === 400 && /prompt is too long|context_length|maximum context/i.test(errText)) {
+        throw new ContextLengthExceededError(errText);
+      }
+      throw new ProviderHTTPError(res.status, errText.slice(0, 400));
+    }
+
+    if (!res.body) throw new Error("Anthropic API returned an empty body.");
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+    let promptTokens = 0;
+    let completionTokens = 0;
+    let cachedTokens = 0;
+    let finishReason = "stop";
+    let toolCallIndex = -1;
+
+    try {
+      while (true) {
+        if (payload.abortSignal?.aborted) break;
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? "";
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data:")) continue;
+          const dataStr = trimmed.slice(5).trim();
+          if (!dataStr || dataStr === "[DONE]") continue;
+
+          let ev: Record<string, unknown>;
+          try {
+            ev = JSON.parse(dataStr) as Record<string, unknown>;
+          } catch {
+            continue;
+          }
+
+          if (ev.type === "message_start") {
+            const msg = ev.message as Record<string, unknown> | undefined;
+            const u = msg?.usage as Record<string, unknown> | undefined;
+            if (u) {
+              promptTokens =
+                Number(u.input_tokens ?? 0) +
+                Number(u.cache_creation_input_tokens ?? 0) +
+                Number(u.cache_read_input_tokens ?? 0);
+              cachedTokens = Number(u.cache_read_input_tokens ?? 0);
+            }
+          } else if (ev.type === "content_block_start") {
+            const block = ev.content_block as Record<string, unknown> | undefined;
+            if (block?.type === "tool_use") {
+              toolCallIndex += 1;
+              yield {
+                type: "tool_call_delta",
+                index: toolCallIndex,
+                id: String(block.id ?? `call_${toolCallIndex}`),
+                name: String(block.name ?? ""),
+              };
+            }
+          } else if (ev.type === "content_block_delta") {
+            const delta = ev.delta as Record<string, unknown> | undefined;
+            if (delta?.type === "text_delta" && typeof delta.text === "string") {
+              yield { type: "text_delta", delta: delta.text };
+            } else if (delta?.type === "thinking_delta" && typeof delta.thinking === "string") {
+              yield { type: "thinking_delta", delta: delta.thinking };
+            } else if (
+              delta?.type === "input_json_delta" &&
+              typeof delta.partial_json === "string"
+            ) {
+              yield {
+                type: "tool_call_delta",
+                index: Math.max(0, toolCallIndex),
+                argumentsDelta: delta.partial_json,
+              };
+            }
+          } else if (ev.type === "message_delta") {
+            const delta = ev.delta as Record<string, unknown> | undefined;
+            if (typeof delta?.stop_reason === "string") {
+              finishReason = delta.stop_reason === "tool_use" ? "tool_calls" : "stop";
+            }
+            const u = ev.usage as Record<string, unknown> | undefined;
+            if (u) {
+              completionTokens = Number(u.output_tokens ?? completionTokens);
+            }
+          } else if (ev.type === "message_stop") {
+            yield {
+              type: "usage",
+              usage: {
+                promptTokens,
+                completionTokens,
+                totalTokens: promptTokens + completionTokens,
+                cachedTokens,
+              },
+            };
+            yield { type: "done", finishReason };
+            return;
+          }
+        }
+      }
+      yield {
+        type: "usage",
+        usage: {
+          promptTokens,
+          completionTokens,
+          totalTokens: promptTokens + completionTokens,
+          cachedTokens,
+        },
+      };
+      yield { type: "done", finishReason };
+    } finally {
+      reader.releaseLock();
+    }
+  }
+}
