@@ -150,8 +150,8 @@ export const Inspector: React.FC<InspectorProps> = ({
 
   return (
     <aside className="flex h-full w-full flex-col bg-white">
-      {/* CC-Haha Style Multi-Tab Bar */}
-      <div className="flex h-10 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-[#EAEAEA] bg-[#FAFAFA] px-2">
+      {/* CC-Haha Style Multi-Tab Bar — exact h-11 alignment with top bar */}
+      <div className="flex h-11 shrink-0 items-center gap-1 overflow-x-auto border-b border-[#EAEAEA] bg-[#FAFAFA] px-2.5">
         {[
           { id: "harness", label: "Harness 透视" },
           { id: "files", label: "文件" },
@@ -206,7 +206,17 @@ export const Inspector: React.FC<InspectorProps> = ({
             <CodeFileView filePath={currentOpenTab.path} content={currentOpenTab.content} />
           )
         ) : activeTab === "files" ? (
-          <div>{renderTree("")}</div>
+          (treeMap[""] ?? []).length === 0 ? (
+            <div className="flex h-full flex-col items-center justify-center py-20 text-center text-zinc-400">
+              <Folder className="mb-2.5 h-8 w-8 stroke-[1.5] text-zinc-300" />
+              <div className="text-[13px] font-medium text-zinc-500">当前工作区暂无文件</div>
+              <div className="mt-1 text-[11.5px] text-zinc-400">
+                在左侧让 DanCoder 创建文件后会实时出现在这里
+              </div>
+            </div>
+          ) : (
+            <div>{renderTree("")}</div>
+          )
         ) : activeTab === "changes" ? (
           <div className="space-y-4">
             <div>

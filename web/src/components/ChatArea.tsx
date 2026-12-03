@@ -833,7 +833,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 <ContextRing pct={ctxPct} onClick={onOpenHarnessTab} />
 
                 <Dropdown
-                  pill
+                  ghost
                   direction="up"
                   align="right"
                   searchable
@@ -844,7 +844,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 />
 
                 <Dropdown
-                  pill
+                  ghost
                   direction="up"
                   align="right"
                   value={state.reasoningEffort}

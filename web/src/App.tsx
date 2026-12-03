@@ -369,10 +369,10 @@ export const App: React.FC = () => {
   return (
     <div className="h-screen w-screen overflow-hidden bg-white text-zinc-900">
       <Toaster position="bottom-right" richColors />
-      <PanelGroup direction="horizontal" autoSaveId="dancoder-layout-h">
+      <PanelGroup direction="horizontal" autoSaveId="dancoder-layout-h-v2">
         {showLeft && (
           <>
-            <Panel defaultSize={18} minSize={13} maxSize={30}>
+            <Panel defaultSize={13} minSize={10} maxSize={22}>
               <Sidebar
                 workspaceRoot={state.workspaceRoot}
                 activeSessionId={state.sessionId}
@@ -393,7 +393,7 @@ export const App: React.FC = () => {
           </>
         )}
 
-        <Panel defaultSize={showLeft && showRight ? 54 : 72} minSize={30}>
+        <Panel defaultSize={showLeft && showRight ? 61 : 78} minSize={35}>
           <div className="flex h-full flex-col overflow-hidden">
             {/* CC-Haha Top Multi-Tab Strip */}
             <header className="flex h-11 shrink-0 items-center justify-between border-b border-[#EAEAEA] bg-[#FAFAFA] px-3">
@@ -534,7 +534,7 @@ export const App: React.FC = () => {
         {showRight && (
           <>
             <PanelResizeHandle className="w-[1px] bg-[#EAEAEA]" />
-            <Panel defaultSize={28} minSize={18} maxSize={50}>
+            <Panel defaultSize={26} minSize={16} maxSize={45}>
               <Inspector
                 state={state}
                 activeTab={rightTab}

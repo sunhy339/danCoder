@@ -16,6 +16,7 @@ interface DropdownProps {
   align?: "left" | "right";
   searchable?: boolean;
   pill?: boolean;
+  ghost?: boolean;
   maxWidthClass?: string;
   triggerPrefix?: React.ReactNode;
 }
@@ -31,6 +32,7 @@ export const Dropdown: React.FC<DropdownProps> = ({
   align = "left",
   searchable = false,
   pill = false,
+  ghost = false,
   maxWidthClass = "max-w-[200px]",
   triggerPrefix,
 }) => {
@@ -73,9 +75,11 @@ export const Dropdown: React.FC<DropdownProps> = ({
           setQuery("");
         }}
         className={`inline-flex items-center gap-1.5 text-[12px] font-medium transition-colors cursor-pointer ${
-          pill
-            ? "rounded-full border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-2.5 py-1 text-[var(--dc-text)] hover:bg-[var(--dc-hover)]"
-            : "rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2.5 py-1.5 text-[var(--dc-text)] hover:bg-[var(--dc-hover)] w-full justify-between"
+          ghost
+            ? "rounded-full px-2 py-1 text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
+            : pill
+              ? "rounded-full border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-2.5 py-1 text-[var(--dc-text)] hover:bg-[var(--dc-hover)]"
+              : "rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2.5 py-1.5 text-[var(--dc-text)] hover:bg-[var(--dc-hover)] w-full justify-between"
         } ${maxWidthClass}`}
       >
         <span className="inline-flex min-w-0 items-center gap-1.5">
