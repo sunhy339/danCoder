@@ -9,12 +9,16 @@ import { SessionStore } from "./core/sessionStore.js";
 import { InkApp } from "./ui/InkApp.js";
 import { runHeadless } from "./ui/headlessRunner.js";
 import { runWatchLoop } from "./ui/watchRunner.js";
+import { launchDesktopWindow, startDesktopBridgeServer } from "./desktop/bridgeServer.js";
 
 const CLI_HELP = `DanCoder — Terminal Coding Agent Harness
 
 Usage: dancoder [options]
 
 Options:
+  --app                       Launch DanCoder Codex-style Desktop App window (Edge/Chrome --app)
+  --web                       Start local Web UI server and open in default browser
+  --port <n>                  Port for --app / --web server (default: 3847)
   -p, --prompt <text>         Run a single headless prompt and exit
   --json                      Output headless result as JSON
   --output-schema <file>      Enforce JSON Schema file on headless stdout (exit 2 on mismatch)
@@ -39,6 +43,9 @@ Options:
 function parseArgs(argv: string[]) {
   const args: {
     help?: boolean;
+    appMode?: boolean;
+    webMode?: boolean;
+    port?: number;
     prompt?: string;
     json?: boolean;
     outputSchemaPath?: string;
@@ -63,6 +70,13 @@ function parseArgs(argv: string[]) {
     const a = argv[i];
     if (a === "-h" || a === "--help") {
       args.help = true;
+    } else if (a === "--app") {
+      args.appMode = true;
+    } else if (a === "--web") {
+      args.webMode = true;
+    } else if (a === "--port" && argv[i + 1]) {
+      const n = Number(argv[++i]);
+      if (Number.isFinite(n) && n >= 0 && n <= 65535) args.port = Math.round(n);
     } else if (a === "-c" || a === "--continue") {
       args.continueLatest = true;
     } else if ((a === "-p" || a === "--prompt") && argv[i + 1]) {
@@ -162,6 +176,19 @@ async function main() {
   };
 
   process.on("SIGTERM", () => cleanupAndExit(0));
+
+  if (cli.appMode || cli.webMode) {
+    const bridge = await startDesktopBridgeServer(controller, { port: cli.port });
+    process.stdout.write(`DanCoder Desktop Bridge running at ${bridge.url} (Ctrl+C to stop)\n`);
+    launchDesktopWindow(bridge.url, Boolean(cli.appMode));
+    const shutdown = async () => {
+      await bridge.close();
+      cleanupAndExit(0);
+    };
+    process.on("SIGINT", () => void shutdown());
+    process.on("SIGTERM", () => void shutdown());
+    return;
+  }
 
   if (cli.watchCmd) {
     const watchAbort = new AbortController();

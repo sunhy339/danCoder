@@ -18,6 +18,7 @@ import { createWebTools } from "../../tools/webTools.js";
 import { runHeadless } from "../../ui/headlessRunner.js";
 import { runWatchLoop } from "../../ui/watchRunner.js";
 import { AgentController } from "../../input/agentController.js";
+import { startDesktopBridgeServer } from "../../desktop/bridgeServer.js";
 import { AnthropicNativeProvider } from "../../core/anthropicProvider.js";
 import { estimateUsageCostUsd } from "../../core/costEstimator.js";
 import { createDeterministicEvalMockProvider, runEvalSuite } from "../../eval/evalRunner.js";
@@ -1084,5 +1085,110 @@ describe("extensions: skill_loader, memory_store, mcp_client", () => {
     expect(await loader.executeCommand("demo-ext", "ping")).toContain("[demo-ext]");
 
     loader.disposeAll();
+  });
+
+  it("serves Codex Desktop UI, state snapshot, SSE stream & interactive /api/approval via Desktop Bridge", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-desktop-"));
+    let step = 0;
+    const mockProvider: LLMProvider = {
+      name: "mock",
+      async *stream(): AsyncIterable<StreamChunk> {
+        step += 1;
+        if (step === 1) {
+          yield {
+            type: "tool_call_delta",
+            index: 0,
+            id: "desk_w1",
+            name: "write_file",
+            argumentsDelta: JSON.stringify({ path: "hello.txt", content: "from desktop" }),
+          };
+          yield { type: "done", finishReason: "tool_calls" };
+        } else {
+          yield { type: "text_delta", delta: "Desktop write succeeded." };
+          yield { type: "done", finishReason: "stop" };
+        }
+      },
+    };
+
+    const cfg: DanCoderConfig = {
+      workspaceRoot: tmp,
+      apiKey: "test",
+      baseUrl: "http://localhost",
+      model: "mock-desktop",
+      reasoningEffort: "medium",
+      permissionMode: "default",
+      sandboxMode: "local",
+      dockerImage: "node:22-alpine",
+      maxContextTokens: 64000,
+      compactThresholdRatio: 0.8,
+      maxStepsPerTurn: 10,
+      toolOutputMaxLines: 200,
+      toolOutputMaxBytes: 20480,
+      toolTimeoutMs: 10000,
+      hooks: [],
+      mcpServers: [],
+      permissions: { allow: [], deny: [] },
+      providers: [],
+      sessionsDir: path.join(tmp, ".dancoder", "sessions"),
+    };
+
+    const ctrl = new AgentController(cfg, { provider: mockProvider });
+    const bridge = await startDesktopBridgeServer(ctrl, { port: 0 });
+
+    try {
+      // 1. HTML UI served cleanly
+      const htmlRes = await fetch(bridge.url + "/");
+      expect(htmlRes.status).toBe(200);
+      const html = await htmlRes.text();
+      expect(html).toContain("DanCoder Desktop");
+      expect(html).toContain("Harness Inspector");
+
+      // 2. State endpoint returns full Harness snapshot
+      const stateRes = await fetch(bridge.url + "/api/state");
+      const state = (await stateRes.json()) as { model: string; maxContextTokens: number };
+      expect(state.model).toBe("mock-desktop");
+      expect(state.maxContextTokens).toBe(64000);
+
+      // 3. Connect SSE, trigger chat -> approve write_file via POST /api/approval -> verify turn_end
+      const sseController = new AbortController();
+      const sseRes = await fetch(bridge.url + "/api/events", { signal: sseController.signal });
+      const reader = sseRes.body!.getReader();
+      const decoder = new TextDecoder();
+
+      await fetch(bridge.url + "/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "Write hello.txt" }),
+      });
+
+      let sawTurnEnd = false;
+      let buf = "";
+      while (!sawTurnEnd) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split("\n");
+        buf = lines.pop() ?? "";
+        for (const ln of lines) {
+          if (!ln.startsWith("data:")) continue;
+          const ev = JSON.parse(ln.slice(5).trim()) as { type: string; request?: { callId: string }; finalText?: string };
+          if (ev.type === "ask_approval" && ev.request) {
+            await fetch(bridge.url + "/api/approval", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ callId: ev.request.callId, decision: "allow" }),
+            });
+          } else if (ev.type === "turn_end") {
+            expect(ev.finalText).toContain("Desktop write succeeded.");
+            sawTurnEnd = true;
+          }
+        }
+      }
+      sseController.abort();
+      expect(fs.readFileSync(path.join(tmp, "hello.txt"), "utf8")).toBe("from desktop");
+    } finally {
+      await bridge.close();
+      ctrl.dispose();
+    }
   });
 });

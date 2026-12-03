@@ -1,5 +1,5 @@
 {
-  "step": 236,
+  "step": 240,
   "topology": "pipeline",
   "nodes": [
     {
@@ -530,6 +530,24 @@
         "level": "unit",
         "date": "2026-12-03"
       }
+    },
+    {
+      "id": "desktop_app_bridge",
+      "label": "Desktop App Bridge & Codex UI",
+      "status": "solid",
+      "type": "port",
+      "stage": "",
+      "spec": "Local 127.0.0.1 HTTP+SSE bridge wrapping AgentController + zero-dependency Codex-style 3-column Desktop UI (Sessions, Chat+Diff+Interactive Approval/Question Cards, Harness Inspector for Context/Cache/Cost/Plan/Rewind/Plugins/LSP/MCP) launched via dancoder --app (chromeless Edge/Chrome window) or --web.",
+      "file_path": "src/desktop/bridgeServer.ts",
+      "last_tag": "node-desktop_app_bridge-s239",
+      "impl": "built",
+      "verify": {
+        "level": "unit",
+        "date": "2026-12-03"
+      },
+      "refs": [
+        "src/desktop/desktopHtml.ts"
+      ]
     }
   ],
   "edges": [
@@ -664,6 +682,11 @@
       "from": "tool_pipeline",
       "to": "native_os_light_sandbox",
       "contract": "No-Docker OS-level process/env/fs isolation"
+    },
+    {
+      "from": "final_output",
+      "to": "desktop_app_bridge",
+      "contract": "HTTP REST + SSE AgentEventStream"
     }
   ]
 }

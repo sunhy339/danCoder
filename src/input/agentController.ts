@@ -3,12 +3,14 @@ import { execFileSync } from "node:child_process";
 import { z } from "zod";
 import type {
   DanCoderConfig,
+  ImageAttachment,
   InputEnvelope,
   LLMProvider,
   PermissionMode,
   ReasoningEffort,
   SandboxBackend,
   SandboxMode,
+  TokenUsage,
   ToolDefinition,
 } from "../contracts/types.js";
 import { AgentEventBus } from "../core/eventBus.js";
@@ -315,6 +317,10 @@ export class AgentController {
 
   getSessionId(): string {
     return this.session.sessionId;
+  }
+
+  getCumulativeUsage(): TokenUsage {
+    return this.reactLoop.getCumulativeUsage();
   }
 
   listSavedSessions() {
@@ -749,7 +755,7 @@ export class AgentController {
   /**
    * Main entry point for user input from Ink TUI or Headless CLI.
    */
-  async submitInput(rawInput: string): Promise<void> {
+  async submitInput(rawInput: string, extraImages?: ImageAttachment[]): Promise<void> {
     const trimmed = rawInput.trim();
     if (!trimmed) return;
 
@@ -1031,21 +1037,22 @@ export class AgentController {
     }
 
     // 3. Normal prompt (expand @file mentions)
-    await this.enqueueOrRunPrompt(trimmed);
+    await this.enqueueOrRunPrompt(trimmed, extraImages);
   }
 
-  private async enqueueOrRunPrompt(rawPrompt: string): Promise<void> {
+  private async enqueueOrRunPrompt(rawPrompt: string, extraImages?: ImageAttachment[]): Promise<void> {
     const { expandedText, attachments, images } = expandFileMentions(
       rawPrompt,
       this.config.workspaceRoot,
     );
+    const mergedImages = [...images, ...(extraImages ?? [])];
 
     const envelope: InputEnvelope = {
       id: `in_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
       kind: this.running ? "steer" : "prompt",
       content: expandedText,
       attachments,
-      images,
+      images: mergedImages.length > 0 ? mergedImages : undefined,
       sessionId: this.session.sessionId,
       timestamp: Date.now(),
     };
