@@ -1,5 +1,5 @@
 {
-  "step": 151,
+  "step": 164,
   "topology": "pipeline",
   "nodes": [
     {
@@ -15,7 +15,7 @@
         "src/input/agentController.ts",
         "src/input/autocomplete.ts"
       ],
-      "last_tag": "node-entry_input-s148",
+      "last_tag": "node-entry_input-s164",
       "role": "entry",
       "impl": "built",
       "verify": {
@@ -164,9 +164,10 @@
           "spec": "内置 6 个原子工具：只读类(read_file / glob / grep)、写入类(write_file / edit_file 精确片段替换并生成diff)、执行类(run_shell)；前5个基于 Node.js 原生实现并强制 workspace root 路径逃逸校验；run_shell 经统一 SandboxBackend 接口执行，默认本地护栏模式(Windows PowerShell/CMD 适配、超时强杀、高危命令识别、AbortSignal 取消)，可选一键切换 Docker 容器隔离模式(工作区卷挂载、网络限制)",
           "file_path": [
             "src/tools/builtinTools.ts",
-            "src/tools/sandbox.ts"
+            "src/tools/sandbox.ts",
+            "src/tools/webTools.ts"
           ],
-          "last_tag": "node-tool_pipeline_core-s114",
+          "last_tag": "node-tool_pipeline_core-s163",
           "impl": "built",
           "verify": {
             "level": "api",
@@ -248,7 +249,7 @@
       "stage": "",
       "spec": "提供 delegate_subagent(role, task, read_only?) 工具：派生独立上下文窗口的子 SessionStore、ContextManager 与 ReActLoop（禁止递归委派防套娃，默认 read_only=true 只读调研，写入模式复用父级 PermissionGate 审批），通过父 EventBus 汇报起止进度，仅将精炼最终结论回传主代理，隔离调研噪音",
       "file_path": "src/extensions/subagentRunner.ts",
-      "last_tag": "node-subagent_runner-s149",
+      "last_tag": "node-subagent_runner-s162",
       "impl": "built",
       "verify": {
         "level": "unit",
@@ -366,22 +367,32 @@
     {
       "id": "subagent_async_mailbox",
       "label": "异步后台子代理与消息邮箱",
-      "status": "fog",
+      "status": "solid",
       "type": "port",
       "stage": "",
-      "spec": "支持非阻塞后台派生子代理、agent_id 句柄、send_message 多轮追问与事件唤醒，以及 TUI 内 /subagents 实时查看子代理执行轨迹（替代手翻 jsonl）",
-      "file_path": "",
-      "last_tag": ""
+      "spec": "扩展 SubagentRunner 支持 background=true 非阻塞派生并返回 agent_id、send_subagent_message 多轮追问复用同一子会话、check_subagent 查询结果，以及 /subagents [id] 命令直接在 TUI 查看子代理可读步骤轨迹（替代手翻 jsonl）",
+      "file_path": "src/extensions/subagentRunner.ts",
+      "last_tag": "node-subagent_async_mailbox-s158",
+      "impl": "built",
+      "verify": {
+        "level": "unit",
+        "date": "2026-12-03"
+      }
     },
     {
       "id": "subagent_git_worktree",
       "label": "子代理 Git Worktree 物理隔离",
-      "status": "fog",
+      "status": "solid",
       "type": "port",
       "stage": "",
-      "spec": "为可写子代理自动创建独立 git worktree 隔离工作目录，支持多子代理并行改代码零文件冲突，完成后审阅并合回主工作区",
-      "file_path": "",
-      "last_tag": ""
+      "spec": "为可写子代理提供 use_worktree=true 选项：在 .dancoder/worktrees/<id> 创建独立分支与隔离工作区，子代理在物理隔离目录内读写改代码不与主工作区或兄弟子代理冲突，完成后返回分支名与变更文件列表，支持 /subagents cleanup 清理",
+      "file_path": "src/extensions/subagentRunner.ts",
+      "last_tag": "node-subagent_git_worktree-s160",
+      "impl": "built",
+      "verify": {
+        "level": "unit",
+        "date": "2026-12-03"
+      }
     }
   ],
   "edges": [
@@ -461,6 +472,16 @@
       "from": "final_output",
       "to": "eval_harness",
       "contract": "HeadlessEvalMetrics(passRate, avgSteps, tokens, cachedRatio)"
+    },
+    {
+      "from": "subagent_async_mailbox",
+      "to": "subagent_runner",
+      "contract": "AsyncSubagentHandle & MailboxFollowUp"
+    },
+    {
+      "from": "subagent_git_worktree",
+      "to": "subagent_runner",
+      "contract": "IsolatedWorktreePath & BranchDiffSummary"
     }
   ]
 }

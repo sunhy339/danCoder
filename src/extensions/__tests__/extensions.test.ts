@@ -363,4 +363,153 @@ describe("extensions: skill_loader, memory_store, mcp_client", () => {
     expect(report.passRate).toBe(1);
     expect(report.totalTokens).toBeGreaterThan(0);
   });
+
+  it("supports background async subagent, mailbox follow-up, and /subagents trace inspection", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-async-sub-"));
+    let turn = 0;
+    const mockProvider: LLMProvider = {
+      name: "mock",
+      async *stream(): AsyncIterable<StreamChunk> {
+        turn += 1;
+        yield {
+          type: "text_delta",
+          delta: turn === 1 ? "Initial async report ready." : "Follow-up answer from same context.",
+        };
+        yield { type: "usage", usage: { promptTokens: 40, completionTokens: 10, totalTokens: 50 } };
+        yield { type: "done", finishReason: "stop" };
+      },
+    };
+
+    const parentBus = new AgentEventBus();
+    const cfg: DanCoderConfig = {
+      workspaceRoot: tmp,
+      apiKey: "test",
+      baseUrl: "http://localhost",
+      model: "mock",
+      reasoningEffort: "medium",
+      permissionMode: "default",
+      sandboxMode: "local",
+      dockerImage: "node:22-alpine",
+      maxContextTokens: 8000,
+      compactThresholdRatio: 0.8,
+      maxStepsPerTurn: 10,
+      toolOutputMaxLines: 200,
+      toolOutputMaxBytes: 20480,
+      toolTimeoutMs: 10000,
+      hooks: [],
+      mcpServers: [],
+      permissions: { allow: [], deny: [] },
+      providers: [],
+      sessionsDir: path.join(tmp, ".dancoder", "sessions"),
+    };
+
+    const runner = new SubagentRunner({
+      config: cfg,
+      getProvider: () => mockProvider,
+      getSandbox: () => new LocalGuardedSandbox(),
+      hookEngine: new HookEngine(tmp),
+      parentPermissionGate: new PermissionGate("default", parentBus),
+      parentEventBus: parentBus,
+      getParentSessionDir: () => path.join(tmp, ".dancoder", "sessions", "parent"),
+    });
+
+    const [delegateTool, checkTool, sendTool] = runner.createTools();
+    const ctx = { workspaceRoot: tmp, sessionId: "parent", sandbox: new LocalGuardedSandbox() };
+
+    const spawnRes = await delegateTool.execute(
+      { role: "Async Analyst", task: "Analyze trends", background: true },
+      ctx,
+    );
+    expect(spawnRes.output).toContain("Spawned background subagent #sub_");
+    const idMatch = /#(sub_[a-f0-9]+)/.exec(spawnRes.output);
+    expect(idMatch).not.toBeNull();
+    const agentId = idMatch![1];
+
+    const checkRes = await checkTool.execute({ agent_id: agentId, wait: true }, ctx);
+    expect(checkRes.output).toContain("Initial async report ready.");
+
+    const followUp = await sendTool.execute({ agent_id: agentId, message: "Clarify point 2" }, ctx);
+    expect(followUp.output).toContain("Follow-up answer from same context.");
+    expect(runner.getSummary()).toContain(agentId);
+  });
+
+  it("isolates writable subagent edits in a dedicated git worktree and cleans it up", async () => {
+    const { execFileSync } = await import("node:child_process");
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-wt-"));
+    execFileSync("git", ["init"], { cwd: tmp });
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: tmp });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: tmp });
+    fs.writeFileSync(path.join(tmp, "base.txt"), "hello", "utf8");
+    execFileSync("git", ["add", "."], { cwd: tmp });
+    execFileSync("git", ["commit", "-m", "init"], { cwd: tmp });
+
+    let step = 0;
+    const mockProvider: LLMProvider = {
+      name: "mock",
+      async *stream(): AsyncIterable<StreamChunk> {
+        step += 1;
+        if (step === 1) {
+          yield {
+            type: "tool_call_delta",
+            index: 0,
+            id: "wt_1",
+            name: "write_file",
+            argumentsDelta: JSON.stringify({ path: "isolated.txt", content: "only in worktree" }),
+          };
+          yield { type: "done", finishReason: "tool_calls" };
+        } else {
+          yield { type: "text_delta", delta: "Wrote isolated.txt in worktree." };
+          yield { type: "done", finishReason: "stop" };
+        }
+      },
+    };
+
+    const parentBus = new AgentEventBus();
+    const cfg: DanCoderConfig = {
+      workspaceRoot: tmp,
+      apiKey: "test",
+      baseUrl: "http://localhost",
+      model: "mock",
+      reasoningEffort: "medium",
+      permissionMode: "bypass",
+      sandboxMode: "local",
+      dockerImage: "node:22-alpine",
+      maxContextTokens: 8000,
+      compactThresholdRatio: 0.8,
+      maxStepsPerTurn: 10,
+      toolOutputMaxLines: 200,
+      toolOutputMaxBytes: 20480,
+      toolTimeoutMs: 10000,
+      hooks: [],
+      mcpServers: [],
+      permissions: { allow: [], deny: [] },
+      providers: [],
+      sessionsDir: path.join(tmp, ".dancoder", "sessions"),
+    };
+
+    const runner = new SubagentRunner({
+      config: cfg,
+      getProvider: () => mockProvider,
+      getSandbox: () => new LocalGuardedSandbox(),
+      hookEngine: new HookEngine(tmp),
+      parentPermissionGate: new PermissionGate("bypass", parentBus),
+      parentEventBus: parentBus,
+      getParentSessionDir: () => path.join(tmp, ".dancoder", "sessions", "parent"),
+    });
+
+    const [delegateTool] = runner.createTools();
+    const res = await delegateTool.execute(
+      { role: "Isolated Coder", task: "Create isolated.txt", read_only: false, use_worktree: true },
+      { workspaceRoot: tmp, sessionId: "parent", sandbox: new LocalGuardedSandbox() },
+    );
+
+    expect(res.isError).toBeFalsy();
+    expect(res.output).toContain("Worktree Branch: dancoder-sub-");
+    expect(res.output).toContain("isolated.txt");
+    // Main workspace MUST remain completely untouched!
+    expect(fs.existsSync(path.join(tmp, "isolated.txt"))).toBe(false);
+
+    const cleanMsg = runner.cleanupWorktrees();
+    expect(cleanMsg).toContain("Cleaned up 1 subagent worktree");
+  });
 });

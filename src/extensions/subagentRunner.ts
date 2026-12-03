@@ -1,4 +1,7 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { z } from "zod";
 import type {
   DanCoderConfig,
@@ -25,24 +28,143 @@ export interface SubagentDependencies {
   getParentSessionDir: () => string;
 }
 
+export interface SubagentRecord {
+  id: string;
+  role: string;
+  readOnly: boolean;
+  status: "running" | "done" | "error" | "aborted";
+  worktreePath?: string;
+  branchName?: string;
+  startedAt: number;
+  finishedAt?: number;
+  tokens: number;
+  trace: string[];
+  lastOutput: string;
+  session: SessionStore;
+  loop: ReActLoop;
+  abortController: AbortController;
+  activePromise: Promise<string> | null;
+}
+
+function runGitSync(args: string[], cwd: string): { ok: boolean; out: string } {
+  try {
+    const out = execFileSync("git", args, {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    return { ok: true, out: out.trim() };
+  } catch (err) {
+    const stderr = (err as { stderr?: string }).stderr ?? (err as Error).message;
+    return { ok: false, out: String(stderr).trim() };
+  }
+}
+
 /**
- * Node: subagent_runner
- * Spawns an isolated child ReActLoop + SessionStore so noisy codebase research or focused subtasks
- * never bloat the parent agent's context window. Prevents recursive delegation.
+ * Nodes: subagent_runner + subagent_async_mailbox + subagent_git_worktree
+ * Supports synchronous & background async subagents, multi-turn mailbox follow-ups,
+ * live human-readable trace inspection (/subagents), and optional git worktree isolation.
  */
 export class SubagentRunner {
+  private agents = new Map<string, SubagentRecord>();
+
   constructor(private readonly deps: SubagentDependencies) {}
 
-  createTool(): ToolDefinition<{
-    role: string;
-    task: string;
-    read_only?: boolean;
-    max_steps?: number;
-  }> {
-    return {
+  private createWorktree(agentId: string): { worktreePath: string; branchName: string } | { error: string } {
+    const root = this.deps.config.workspaceRoot;
+    const check = runGitSync(["rev-parse", "--is-inside-work-tree"], root);
+    if (!check.ok) {
+      return { error: "Current workspace is not a Git repository; cannot create git worktree." };
+    }
+    const worktreesDir = path.join(root, ".dancoder", "worktrees");
+    fs.mkdirSync(worktreesDir, { recursive: true });
+    const worktreePath = path.join(worktreesDir, agentId);
+    const branchName = `dancoder-sub-${agentId}`;
+
+    const res = runGitSync(["worktree", "add", "-b", branchName, worktreePath], root);
+    if (!res.ok) {
+      return { error: `git worktree add failed: ${res.out}` };
+    }
+    return { worktreePath, branchName };
+  }
+
+  cleanupWorktrees(): string {
+    const removed: string[] = [];
+    for (const rec of this.agents.values()) {
+      if (rec.worktreePath && fs.existsSync(rec.worktreePath)) {
+        runGitSync(["worktree", "remove", "--force", rec.worktreePath], this.deps.config.workspaceRoot);
+        if (rec.branchName) {
+          runGitSync(["branch", "-D", rec.branchName], this.deps.config.workspaceRoot);
+        }
+        removed.push(`${rec.id} (${rec.branchName ?? rec.worktreePath})`);
+        rec.worktreePath = undefined;
+      }
+    }
+    return removed.length > 0
+      ? `Cleaned up ${removed.length} subagent worktree(s): ${removed.join(", ")}`
+      : "No active subagent git worktrees to clean up.";
+  }
+
+  abortAll(): void {
+    for (const rec of this.agents.values()) {
+      if (rec.status === "running") {
+        rec.abortController.abort();
+      }
+    }
+  }
+
+  getSummary(arg = ""): string {
+    const trimmed = arg.trim();
+    if (trimmed === "cleanup") {
+      return this.cleanupWorktrees();
+    }
+    if (trimmed) {
+      const rec = this.agents.get(trimmed);
+      if (!rec) return `Subagent "${trimmed}" not found. Run /subagents to list all.`;
+      const dur = ((rec.finishedAt ?? Date.now()) - rec.startedAt) / 1000;
+      const lines = [
+        `Subagent: ${rec.id} (${rec.role})`,
+        `Status  : ${rec.status} | ${rec.readOnly ? "read-only" : "read-write"} | ${dur.toFixed(1)}s | tokens: ${rec.tokens}`,
+        rec.worktreePath ? `Worktree: ${rec.worktreePath} (branch: ${rec.branchName})` : "",
+        `Session : ${rec.session.jsonlPath}`,
+        "",
+        "Execution Trace:",
+        ...(rec.trace.length > 0 ? rec.trace.slice(-20).map((t) => `  ${t}`) : ["  (no steps recorded yet)"]),
+        "",
+        "Latest Output Preview:",
+        rec.lastOutput ? rec.lastOutput.slice(0, 600) : "  (still running or empty)",
+      ].filter((l) => l !== "");
+      return lines.join("\n");
+    }
+
+    if (this.agents.size === 0) {
+      return "No subagents spawned in this session yet.";
+    }
+    const rows = [...this.agents.values()].map((r) => {
+      const dur = ((r.finishedAt ?? Date.now()) - r.startedAt) / 1000;
+      const wt = r.branchName ? ` | wt:${r.branchName}` : "";
+      return `  ${r.id}  [${r.status.padEnd(7)}] ${r.role} (${r.tokens} tok, ${dur.toFixed(1)}s, ${r.trace.length} events${wt})`;
+    });
+    return `Subagents (use /subagents <id> to inspect trace, /subagents cleanup to remove worktrees):\n${rows.join("\n")}`;
+  }
+
+  createTool(): ToolDefinition<any> {
+    return this.createTools()[0];
+  }
+
+  createTools(): ToolDefinition<any>[] {
+    const delegateTool: ToolDefinition<{
+      role: string;
+      task: string;
+      read_only?: boolean;
+      max_steps?: number;
+      background?: boolean;
+      use_worktree?: boolean;
+    }> = {
       name: "delegate_subagent",
       description:
-        "Delegate a self-contained research or coding subtask to an isolated subagent with its own fresh context window. Returns only the concise final report to keep the main context clean.",
+        "Delegate a self-contained research or coding subtask to an isolated subagent. Set background=true to run asynchronously and receive an agent_id immediately; set use_worktree=true (with read_only=false) to isolate edits in a dedicated git worktree.",
       readOnly: true,
       riskLevel: "safe",
       schema: z.object({
@@ -50,25 +172,23 @@ export class SubagentRunner {
         task: z.string().min(1),
         read_only: z.boolean().optional(),
         max_steps: z.number().int().positive().max(20).optional(),
+        background: z.boolean().optional(),
+        use_worktree: z.boolean().optional(),
       }),
       jsonSchema: {
         type: "object",
         properties: {
-          role: {
-            type: "string",
-            description: "Short role title for the subagent (e.g. 'Codebase Researcher', 'Test Reviewer')",
-          },
-          task: {
-            type: "string",
-            description: "Clear self-contained task description and what the subagent should return",
-          },
-          read_only: {
+          role: { type: "string", description: "Short role title (e.g. 'Codebase Researcher')" },
+          task: { type: "string", description: "Self-contained task description" },
+          read_only: { type: "boolean", description: "Defaults to true (read_file/glob/grep only)" },
+          max_steps: { type: "integer", description: "Max ReAct steps (default 10, max 20)" },
+          background: {
             type: "boolean",
-            description: "Defaults to true (read_file/glob/grep only). Set false to allow edits/shell under parent permissions.",
+            description: "If true, runs asynchronously in background and returns agent_id immediately",
           },
-          max_steps: {
-            type: "integer",
-            description: "Maximum ReAct steps for this subagent (default 10, max 20)",
+          use_worktree: {
+            type: "boolean",
+            description: "If true (requires read_only=false), creates an isolated git worktree branch",
           },
         },
         required: ["role", "task"],
@@ -76,23 +196,44 @@ export class SubagentRunner {
       execute: async (args, ctx) => {
         const readOnly = args.read_only ?? true;
         const maxSteps = Math.min(args.max_steps ?? 10, 20);
+        const agentId = `sub_${crypto.randomBytes(3).toString("hex")}`;
 
-        this.deps.parentEventBus.emit({
-          type: "system_notice",
-          level: "info",
-          message: `[subagent:${args.role}] started (${readOnly ? "read-only" : "read-write"}, max ${maxSteps} steps)...`,
-        });
+        let effectiveWorkspace = this.deps.config.workspaceRoot;
+        let worktreePath: string | undefined;
+        let branchName: string | undefined;
+
+        if (args.use_worktree) {
+          if (readOnly) {
+            return {
+              output: "use_worktree=true requires read_only=false.",
+              isError: true,
+            };
+          }
+          const wt = this.createWorktree(agentId);
+          if ("error" in wt) {
+            return { output: wt.error, isError: true };
+          }
+          effectiveWorkspace = wt.worktreePath;
+          worktreePath = wt.worktreePath;
+          branchName = wt.branchName;
+        }
 
         const childConfig: DanCoderConfig = {
           ...this.deps.config,
+          workspaceRoot: effectiveWorkspace,
           maxStepsPerTurn: maxSteps,
           permissionMode: readOnly ? "plan" : this.deps.parentPermissionGate.getMode(),
         };
 
         const childBus = new AgentEventBus();
-        // Forward any permission approval requests from a read-write subagent to the parent UI
+        const trace: string[] = [];
+
         childBus.subscribe((ev) => {
-          if (ev.type === "ask_approval") {
+          if (ev.type === "tool_start") {
+            trace.push(`[tool] ${ev.toolName}(${JSON.stringify(ev.args).slice(0, 70)})`);
+          } else if (ev.type === "tool_end") {
+            trace.push(`[${ev.isError ? "err" : "ok"} ${ev.durationMs}ms] ${ev.toolName}: ${ev.summary.slice(0, 70)}`);
+          } else if (ev.type === "ask_approval") {
             void this.deps.parentEventBus
               .requestApproval(
                 {
@@ -103,7 +244,6 @@ export class SubagentRunner {
               )
               .then(ev.resolve);
           } else if (ev.type === "ask_continue") {
-            // Subagents stop cleanly at their step budget instead of prompting
             ev.resolve({ continueRunning: false });
           }
         });
@@ -117,10 +257,11 @@ export class SubagentRunner {
 
         const allBuiltin = createBuiltinTools();
         const childTools = readOnly ? allBuiltin.filter((t) => t.readOnly) : allBuiltin;
-
-        const childGate = readOnly
-          ? new PermissionGate("plan", childBus, childConfig.permissions)
-          : new PermissionGate(childConfig.permissionMode, childBus, childConfig.permissions);
+        const childGate = new PermissionGate(
+          readOnly ? "plan" : childConfig.permissionMode,
+          childBus,
+          childConfig.permissions,
+        );
 
         const childPipeline = new ToolPipeline(
           childConfig,
@@ -134,7 +275,7 @@ export class SubagentRunner {
         );
 
         const childContext = new ContextManager(childConfig, [
-          `Subagent Role: ${args.role}\nYou are running in an isolated subagent context (${readOnly ? "READ-ONLY" : "READ-WRITE"}). Focus strictly on the delegated task and return a concise, high-density structured summary (STRICTLY under 100 lines / 1500 words; use compact bullet points and exact file paths, avoid verbose essays so your report fits cleanly without truncation).`,
+          `Subagent Role: ${args.role}\nYou are running in an isolated subagent context (${readOnly ? "READ-ONLY" : "READ-WRITE"}${worktreePath ? `, isolated git worktree: ${worktreePath}` : ""}). Focus strictly on the delegated task and return a concise, high-density structured summary (STRICTLY under 100 lines / 1500 words; use compact bullet points and exact file paths).`,
         ]);
 
         const childLoop = new ReActLoop(
@@ -148,26 +289,159 @@ export class SubagentRunner {
         );
 
         const ac = new AbortController();
-        const onParentAbort = () => ac.abort();
-        ctx.abortSignal?.addEventListener("abort", onParentAbort, { once: true });
+        const record: SubagentRecord = {
+          id: agentId,
+          role: args.role,
+          readOnly,
+          status: "running",
+          worktreePath,
+          branchName,
+          startedAt: Date.now(),
+          tokens: 0,
+          trace,
+          lastOutput: "",
+          session: childSession,
+          loop: childLoop,
+          abortController: ac,
+          activePromise: null,
+        };
+        this.agents.set(agentId, record);
+
+        this.deps.parentEventBus.emit({
+          type: "system_notice",
+          level: "info",
+          message: `[subagent:${args.role} #${agentId}] started (${readOnly ? "read-only" : "read-write"}${args.background ? ", background" : ""}${branchName ? `, wt:${branchName}` : ""})...`,
+        });
+
+        const runWork = async (): Promise<string> => {
+          const onParentAbort = () => ac.abort();
+          if (!args.background) {
+            ctx.abortSignal?.addEventListener("abort", onParentAbort, { once: true });
+          }
+          try {
+            const result = await childLoop.runTurn(childSession, args.task, ac.signal);
+            record.tokens = result.usage.totalTokens;
+            record.finishedAt = Date.now();
+            record.status = result.aborted ? "aborted" : "done";
+
+            let wtNote = "";
+            if (worktreePath) {
+              const st = runGitSync(["status", "--short"], worktreePath);
+              wtNote = `\n[Worktree Branch: ${branchName} | Path: ${worktreePath}]\nChanged files:\n${st.out || "(no changes)"}`;
+            }
+
+            const header = `[Subagent Report · ${args.role} (#${agentId}) | tokens: ${result.usage.totalTokens} | session: ${childSession.sessionId}]`;
+            record.lastOutput = `${header}\n\n${result.finalText || "(empty output)"}${wtNote}`;
+
+            this.deps.parentEventBus.emit({
+              type: "system_notice",
+              level: "info",
+              message: `[subagent:${args.role} #${agentId}] finished (${result.usage.totalTokens} tokens${result.aborted ? ", aborted" : ""}).`,
+            });
+            return record.lastOutput;
+          } catch (err) {
+            record.status = "error";
+            record.finishedAt = Date.now();
+            record.lastOutput = `Subagent failed: ${(err as Error).message}`;
+            this.deps.parentEventBus.emit({
+              type: "system_notice",
+              level: "error",
+              message: `[subagent:${args.role} #${agentId}] error: ${(err as Error).message}`,
+            });
+            return record.lastOutput;
+          } finally {
+            record.activePromise = null;
+            if (!args.background) {
+              ctx.abortSignal?.removeEventListener("abort", onParentAbort);
+            }
+          }
+        };
+
+        const promise = runWork();
+        record.activePromise = promise;
+
+        if (args.background) {
+          return {
+            output: `Spawned background subagent #${agentId} (${args.role}${branchName ? `, worktree branch: ${branchName}` : ""}). Use check_subagent("${agentId}") or send_subagent_message("${agentId}", ...) to inspect or follow up.`,
+          };
+        }
+
+        const report = await promise;
+        return { output: report, isError: record.status === "error" };
+      },
+    };
+
+    const checkTool: ToolDefinition<{ agent_id: string; wait?: boolean }> = {
+      name: "check_subagent",
+      description:
+        "Check status, trace, and output of a spawned subagent by agent_id. Set wait=true to wait until it finishes.",
+      readOnly: true,
+      riskLevel: "safe",
+      schema: z.object({
+        agent_id: z.string().min(1),
+        wait: z.boolean().optional(),
+      }),
+      jsonSchema: {
+        type: "object",
+        properties: {
+          agent_id: { type: "string", description: "Subagent ID (e.g. sub_a1b2c3)" },
+          wait: { type: "boolean", description: "If true, wait for the subagent to finish before returning" },
+        },
+        required: ["agent_id"],
+      },
+      execute: async (args) => {
+        const rec = this.agents.get(args.agent_id);
+        if (!rec) return { output: `Subagent "${args.agent_id}" not found.`, isError: true };
+        if (args.wait && rec.activePromise) {
+          await rec.activePromise;
+        }
+        return { output: this.getSummary(args.agent_id) };
+      },
+    };
+
+    const sendTool: ToolDefinition<{ agent_id: string; message: string }> = {
+      name: "send_subagent_message",
+      description:
+        "Send a follow-up message to an existing subagent (reusing its full conversation context) and return its reply.",
+      readOnly: true,
+      riskLevel: "safe",
+      schema: z.object({
+        agent_id: z.string().min(1),
+        message: z.string().min(1),
+      }),
+      jsonSchema: {
+        type: "object",
+        properties: {
+          agent_id: { type: "string", description: "Existing subagent ID" },
+          message: { type: "string", description: "Follow-up question or instruction" },
+        },
+        required: ["agent_id", "message"],
+      },
+      execute: async (args, ctx) => {
+        const rec = this.agents.get(args.agent_id);
+        if (!rec) return { output: `Subagent "${args.agent_id}" not found.`, isError: true };
+        if (rec.activePromise) {
+          await rec.activePromise;
+        }
+        rec.status = "running";
+        const ac = new AbortController();
+        rec.abortController = ac;
+        const onAbort = () => ac.abort();
+        ctx.abortSignal?.addEventListener("abort", onAbort, { once: true });
 
         try {
-          const result = await childLoop.runTurn(childSession, args.task, ac.signal);
-          this.deps.parentEventBus.emit({
-            type: "system_notice",
-            level: "info",
-            message: `[subagent:${args.role}] finished (${result.usage.totalTokens} tokens${result.aborted ? ", aborted" : ""}).`,
-          });
-
-          const header = `[Subagent Report · ${args.role} | tokens: ${result.usage.totalTokens} | session: ${childSession.sessionId}]`;
-          return {
-            output: `${header}\n\n${result.finalText || "(Subagent returned empty output)"}`,
-            isError: result.aborted && !result.finalText,
-          };
+          const res = await rec.loop.runTurn(rec.session, args.message, ac.signal);
+          rec.tokens = res.usage.totalTokens;
+          rec.finishedAt = Date.now();
+          rec.status = res.aborted ? "aborted" : "done";
+          rec.lastOutput = `[Subagent Follow-up · ${rec.role} (#${rec.id})]\n\n${res.finalText}`;
+          return { output: rec.lastOutput };
         } finally {
-          ctx.abortSignal?.removeEventListener("abort", onParentAbort);
+          ctx.abortSignal?.removeEventListener("abort", onAbort);
         }
       },
     };
+
+    return [delegateTool, checkTool, sendTool];
   }
 }

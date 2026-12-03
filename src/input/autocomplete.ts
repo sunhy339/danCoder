@@ -44,6 +44,7 @@ const BUILTIN_COMMANDS: SuggestionItem[] = [
   { value: "/memory", label: "/memory", description: "View or record cross-session memory" },
   { value: "/mcp", label: "/mcp", description: "View connected MCP servers & tools" },
   { value: "/plugins", label: "/plugins", description: "View loaded .dancoder/plugins/*.mjs plugins" },
+  { value: "/subagents", label: "/subagents [id|cleanup]", description: "Inspect subagent traces or cleanup worktrees" },
   { value: "/clear", label: "/clear", description: "Start a fresh session" },
   { value: "/help", label: "/help", description: "Show all slash commands" },
   { value: "/exit", label: "/exit", description: "Exit DanCoder" },

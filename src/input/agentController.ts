@@ -14,6 +14,7 @@ import { OpenAICompatProvider } from "../core/llmProvider.js";
 import { ReActLoop } from "../core/reactLoop.js";
 import { SessionStore } from "../core/sessionStore.js";
 import { createBuiltinTools } from "../tools/builtinTools.js";
+import { createWebTools } from "../tools/webTools.js";
 import { HookEngine } from "../tools/hookEngine.js";
 import { PermissionGate } from "../tools/permissionGate.js";
 import { createSandboxBackend } from "../tools/sandbox.js";
@@ -150,11 +151,12 @@ export class AgentController {
   private createPipeline(): ToolPipeline {
     const tools = [
       ...createBuiltinTools(),
+      ...createWebTools(),
       this.skillLoader.createTool(),
       ...this.memoryStore.createTools(),
       this.planTracker.createTool(),
       this.planTracker.createExitPlanTool(),
-      this.subagentRunner.createTool(),
+      ...this.subagentRunner.createTools(),
       ...this.pluginLoader.getTools(),
       ...this.mcpClient.createToolDefinitions(),
     ];
@@ -233,6 +235,7 @@ export class AgentController {
 
   dispose(): void {
     this.interrupt();
+    this.subagentRunner.abortAll();
     this.mcpClient.closeAll();
   }
 
@@ -442,6 +445,7 @@ export class AgentController {
         },
         listMcpSummary: () => this.mcpClient.getStatusSummary(),
         listPluginsSummary: () => this.pluginLoader.getStatusSummary(),
+        handleSubagentsCommand: (arg: string) => this.subagentRunner.getSummary(arg),
         executePluginCommand: (name: string, arg: string) =>
           this.pluginLoader.executeCommand(name, arg),
         getPlanSummary: () => {
