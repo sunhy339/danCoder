@@ -16,7 +16,13 @@ import {
   Wrench,
 } from "lucide-react";
 import type { TimelineItem } from "../types";
-import { DiffView } from "./MarkdownView";
+import { DiffView, MarkdownView } from "./MarkdownView";
+
+function formatThinkingMarkdown(raw: string): string {
+  if (!raw) return "(无推理正文)";
+  // Split concatenated bold reasoning headers like **Title A****Title B** into clean paragraphs
+  return raw.replace(/\*\*(\S[^\n*]*?)\*\*(?=\*\*)/g, "**$1**\n\n").trim();
+}
 
 export type ActivityTimelineItem =
   | Extract<TimelineItem, { kind: "thinking" }>
@@ -268,6 +274,33 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
 
   const durationText = fmtDuration(totalMs);
 
+  // Single standalone thinking item: render a clean single-level disclosure (no nested "思考 -> 已思考" wrapper!)
+  if (items.length === 1 && items[0].kind === "thinking") {
+    const only = items[0];
+    return (
+      <div className="my-1">
+        <button
+          onClick={toggleGroup}
+          className="group inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-[13px] text-zinc-500 hover:bg-zinc-100/80 hover:text-zinc-800 transition-colors cursor-pointer"
+        >
+          {only.streaming && <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />}
+          <span>{only.streaming ? "思考中..." : "已思考"}</span>
+          {durationText && <span className="font-mono text-[12px] text-zinc-400">{durationText}</span>}
+          {groupOpen ? (
+            <ChevronDown className="h-3.5 w-3.5 text-zinc-400 group-hover:text-zinc-600" />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5 text-zinc-400 group-hover:text-zinc-600" />
+          )}
+        </button>
+        {groupOpen && (
+          <div className="mt-1 ml-2 border-l-2 border-zinc-200/90 pl-3.5 text-[12.5px] leading-relaxed text-zinc-500">
+            <MarkdownView content={formatThinkingMarkdown(only.text)} />
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="my-1">
       {/* Summary Header — CC-Haha clean muted header */}
@@ -318,9 +351,9 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
                     ) : null}
                   </button>
                   {isRowOpen && (
-                    <pre className="mt-1 mb-1.5 ml-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-zinc-200/80 bg-[#FAFAFA] px-3 py-2 font-mono text-[12px] leading-relaxed text-zinc-500">
-                      {item.text || "(无推理正文)"}
-                    </pre>
+                    <div className="mt-1 mb-1.5 ml-2 border-l-2 border-zinc-200/90 pl-3 text-[12.5px] leading-relaxed text-zinc-500">
+                      <MarkdownView content={formatThinkingMarkdown(item.text)} />
+                    </div>
                   )}
                 </div>
               );
