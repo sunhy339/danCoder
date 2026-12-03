@@ -255,10 +255,11 @@ export const App: React.FC = () => {
             });
             break;
           }
-          setTimeline((prev) => [
-            ...prev,
-            { id: nextId(), kind: "notice", text: msg, isError: ev.level === "error" },
-          ]);
+          setTimeline((prev) => {
+            const last = prev[prev.length - 1];
+            if (last && last.kind === "notice" && last.text === msg) return prev;
+            return [...prev, { id: nextId(), kind: "notice", text: msg, isError: ev.level === "error" }];
+          });
           break;
         }
         case "error": {
@@ -292,14 +293,31 @@ export const App: React.FC = () => {
       body: JSON.stringify({ command }),
     });
     const data = (await res.json()) as { output?: string; state?: AppState };
+    const isRewind = command.trim().startsWith("/rewind");
+    const isSilentStateCmd = /^\/(mode|model|effort|sandbox|status|compact|rewind)\b/.test(command.trim());
+    if (data.state) {
+      setState(data.state);
+      if (isRewind) {
+        setTimeline(
+          data.state.recentMessages.map((m) =>
+            m.role === "user"
+              ? { id: nextId(), kind: "user", text: m.content, images: m.images, imagesCount: m.images?.length }
+              : { id: nextId(), kind: "assistant", text: m.content },
+          ),
+        );
+      }
+    }
     if (data.output) {
       const firstLine = data.output.split(/\r?\n/)[0]?.slice(0, 80) || "已执行";
       toast.success(firstLine);
-      if (activeView === "chat") {
-        setTimeline((prev) => [...prev, { id: nextId(), kind: "notice", text: data.output! }]);
+      if (activeView === "chat" && !isSilentStateCmd) {
+        setTimeline((prev) => {
+          const last = prev[prev.length - 1];
+          if (last && last.kind === "notice" && last.text === data.output) return prev;
+          return [...prev, { id: nextId(), kind: "notice", text: data.output! }];
+        });
       }
     }
-    if (data.state) setState(data.state);
   };
 
   const handleNewSession = async () => {
