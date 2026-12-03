@@ -11,7 +11,6 @@ import {
   Columns2,
   ExternalLink,
   FileCode2,
-  FileDiff,
   Folder,
   FolderOpen,
   GitBranch,
@@ -26,22 +25,27 @@ import {
   Rows2,
   Search,
   Terminal,
+  Wand2,
   X,
   Zap,
 } from "lucide-react";
+import { toast } from "sonner";
 import type { AppState, FileEntry, GitChange } from "../types";
 import { CodeFileView, DiffView, MarkdownView } from "./MarkdownView";
+import { Dropdown, type DropdownOption } from "./Dropdown";
+import { TerminalDrawer } from "./TerminalDrawer";
 
 export interface OpenWorkbenchTab {
   id: string;
   title: string;
-  kind: "file" | "diff" | "review" | "browser" | "side_chat";
+  kind: "files" | "harness" | "file" | "diff" | "review" | "browser" | "side_chat" | "terminal";
   path: string;
   content: string;
 }
 
 interface InspectorProps {
   state: AppState;
+  models: string[];
   activeTab: string;
   setActiveTab: (id: string) => void;
   openTabs: OpenWorkbenchTab[];
@@ -54,6 +58,13 @@ interface InspectorProps {
   onQuickCommand: (cmd: string) => void;
   onToggleTerminal?: () => void;
 }
+
+const SIDE_EFFORT_OPTIONS: DropdownOption[] = [
+  { value: "none", label: "无" },
+  { value: "low", label: "低" },
+  { value: "medium", label: "中" },
+  { value: "high", label: "高" },
+];
 
 function fmtK(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
@@ -104,17 +115,16 @@ function resolveBrowserTarget(raw: string): string {
 
 export const Inspector: React.FC<InspectorProps> = ({
   state,
+  models,
   activeTab,
   setActiveTab,
   openTabs,
   setOpenTabs,
   onOpenFileTab,
-  onOpenDiffTab,
   onCloseTab,
   onAttachFile,
   onRefresh,
   onQuickCommand,
-  onToggleTerminal,
 }) => {
   const [treeMap, setTreeMap] = useState<Record<string, FileEntry[]>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -135,10 +145,24 @@ export const Inspector: React.FC<InspectorProps> = ({
   const [browserHistIdx, setBrowserHistIdx] = useState(-1);
   const [browserRefreshKey, setBrowserRefreshKey] = useState(0);
 
-  // Ephemeral Side Chat states (cleared when tab closes)
+  // Ephemeral Side Chat states (independent model + effort, cleared when tab closes)
   const [sideMsgs, setSideMsgs] = useState<Array<{ role: "user" | "assistant"; content: string }>>([]);
   const [sideInput, setSideInput] = useState("");
   const [sideBusy, setSideBusy] = useState(false);
+  const [sidePolishing, setSidePolishing] = useState(false);
+  const [sideModel, setSideModel] = useState(state.model);
+  const [sideEffort, setSideEffort] = useState<"none" | "low" | "medium" | "high">("low");
+
+  const plusMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!sideModel) setSideModel(state.model);
+  }, [state.model, sideModel]);
+
+  const modelOptions: DropdownOption[] = useMemo(() => {
+    const list = models.includes(state.model) ? models : [state.model, ...models];
+    return list.map((m) => ({ value: m, label: m }));
+  }, [models, state.model]);
 
   const sendSideChat = async () => {
     const text = sideInput.trim();
@@ -154,7 +178,11 @@ export const Inspector: React.FC<InspectorProps> = ({
       const res = await fetch("/api/side-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: nextMsgs }),
+        body: JSON.stringify({
+          messages: nextMsgs,
+          model: sideModel || state.model,
+          reasoningEffort: sideEffort,
+        }),
       });
       const data = (await res.json()) as { reply?: string; error?: string };
       setSideMsgs((prev) => [
@@ -171,7 +199,29 @@ export const Inspector: React.FC<InspectorProps> = ({
     }
   };
 
-  const plusMenuRef = useRef<HTMLDivElement>(null);
+  const polishSidePrompt = async () => {
+    const raw = sideInput.trim();
+    if (!raw || sidePolishing || sideBusy) return;
+    setSidePolishing(true);
+    try {
+      const res = await fetch("/api/side-chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "polish",
+          model: sideModel || state.model,
+          messages: [{ role: "user", content: raw }],
+        }),
+      });
+      const data = (await res.json()) as { reply?: string; error?: string };
+      if (data.reply) {
+        setSideInput(data.reply);
+        toast.success("已润色侧边聊天提示词");
+      }
+    } finally {
+      setSidePolishing(false);
+    }
+  };
 
   const loadDir = async (dir: string) => {
     try {
@@ -241,7 +291,10 @@ export const Inspector: React.FC<InspectorProps> = ({
     return () => window.removeEventListener("mousedown", onDown);
   }, [showPlusMenu]);
 
-  const openSingletonTab = (kind: "review" | "browser" | "side_chat", title: string) => {
+  const openSingletonTab = (
+    kind: "files" | "harness" | "review" | "browser" | "side_chat" | "terminal",
+    title: string,
+  ) => {
     setOpenTabs((prev) =>
       prev.some((t) => t.id === kind) ? prev : [...prev, { id: kind, title, kind, path: "", content: "" }],
     );
@@ -345,52 +398,48 @@ export const Inspector: React.FC<InspectorProps> = ({
 
   const pct = Math.min(100, Math.round((state.contextTokens / Math.max(1, state.maxContextTokens)) * 100));
   const compactPct = Math.round((state.compactThresholdRatio || 0.8) * 100);
-  const currentOpenTab = openTabs.find((t) => t.id === activeTab);
+  const currentOpenTab = openTabs.find((t) => t.id === activeTab) ?? openTabs[0];
+
+  const renderTabIcon = (ot: OpenWorkbenchTab) => {
+    switch (ot.kind) {
+      case "files":
+        return <Folder className="h-3.5 w-3.5 text-zinc-500" />;
+      case "harness":
+        return <Activity className="h-3.5 w-3.5 text-blue-600" />;
+      case "browser":
+        return <Globe className="h-3.5 w-3.5 text-zinc-500" />;
+      case "review":
+        return <GitCompare className="h-3.5 w-3.5 text-emerald-600" />;
+      case "side_chat":
+        return <MessageSquare className="h-3.5 w-3.5 text-blue-600" />;
+      case "terminal":
+        return <Terminal className="h-3.5 w-3.5 text-zinc-500" />;
+      default: {
+        const badge = fileBadge(ot.path, ot.kind);
+        return <span className={`font-mono text-[10px] font-bold ${badge.colorClass}`}>{badge.label}</span>;
+      }
+    }
+  };
 
   return (
     <aside className="relative flex h-full w-full flex-col bg-white">
-      {/* CC-Haha Style Multi-Tab Bar — exact h-11 alignment with top bar */}
+      {/* Fully Dynamic Closeable Multi-Tab Bar — exact h-11 alignment */}
       <div className="flex h-11 shrink-0 items-center justify-between border-b border-[#EAEAEA] bg-[#FAFAFA] px-2">
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-1">
-          {[
-            { id: "files", label: "文件" },
-            { id: "harness", label: "Harness 透视" },
-          ].map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setActiveTab(t.id)}
-              className={`shrink-0 rounded-md px-2.5 py-1 text-[12px] transition-colors cursor-pointer ${
-                activeTab === t.id
-                  ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
-                  : "text-zinc-500 hover:text-zinc-800"
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-
           {openTabs.map((ot) => {
-            const badge = fileBadge(ot.path, ot.kind);
+            const isAct = currentOpenTab?.id === ot.id;
             return (
               <div
                 key={ot.id}
                 onClick={() => setActiveTab(ot.id)}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] cursor-pointer ${
-                  activeTab === ot.id
+                className={`group inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px] transition-colors cursor-pointer ${
+                  isAct
                     ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
-                    : "text-zinc-500 hover:text-zinc-800"
+                    : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
                 }`}
               >
-                {ot.kind === "browser" ? (
-                  <Globe className="h-3.5 w-3.5 text-zinc-500" />
-                ) : ot.kind === "review" ? (
-                  <GitCompare className="h-3.5 w-3.5 text-emerald-600" />
-                ) : ot.kind === "side_chat" ? (
-                  <MessageSquare className="h-3.5 w-3.5 text-blue-600" />
-                ) : (
-                  <span className={`font-mono text-[10px] font-bold ${badge.colorClass}`}>{badge.label}</span>
-                )}
-                <span className="max-w-[110px] truncate">{ot.title}</span>
+                {renderTabIcon(ot)}
+                <span className="max-w-[116px] truncate">{ot.title}</span>
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
@@ -400,7 +449,10 @@ export const Inspector: React.FC<InspectorProps> = ({
                     }
                     onCloseTab(ot.id);
                   }}
-                  className="rounded p-0.5 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 cursor-pointer"
+                  title="关闭标签页"
+                  className={`rounded p-0.5 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 cursor-pointer ${
+                    isAct ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                  }`}
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -462,7 +514,7 @@ export const Inspector: React.FC<InspectorProps> = ({
               <button
                 onClick={() => {
                   setShowPlusMenu(false);
-                  onToggleTerminal?.();
+                  openSingletonTab("terminal", "终端");
                 }}
                 className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-zinc-800 hover:bg-zinc-100 cursor-pointer"
               >
@@ -490,7 +542,7 @@ export const Inspector: React.FC<InspectorProps> = ({
               <button
                 onClick={() => {
                   setShowPlusMenu(false);
-                  setActiveTab("files");
+                  openSingletonTab("files", "文件");
                 }}
                 className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-zinc-800 hover:bg-zinc-100 cursor-pointer"
               >
@@ -506,7 +558,7 @@ export const Inspector: React.FC<InspectorProps> = ({
               <button
                 onClick={() => {
                   setShowPlusMenu(false);
-                  setActiveTab("harness");
+                  openSingletonTab("harness", "Harness 透视");
                 }}
                 className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
               >
@@ -522,15 +574,30 @@ export const Inspector: React.FC<InspectorProps> = ({
 
       {/* Tab Content */}
       <div className="flex-1 overflow-hidden">
-        {currentOpenTab?.kind === "side_chat" ? (
-          /* Ephemeral Side Chat Tab */
+        {!currentOpenTab ? (
+          <div className="flex h-full flex-col items-center justify-center p-6 text-center text-zinc-400">
+            <div className="text-[13px] text-zinc-500">右侧工作台已清空</div>
+            <button
+              onClick={() => openSingletonTab("files", "文件")}
+              className="mt-2 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[12px] text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+            >
+              打开文件树
+            </button>
+          </div>
+        ) : currentOpenTab.kind === "terminal" ? (
+          <TerminalDrawer
+            workspaceRoot={state.workspaceRoot}
+            onClose={() => onCloseTab(currentOpenTab.id)}
+          />
+        ) : currentOpenTab.kind === "side_chat" ? (
+          /* Ephemeral Side Chat Tab with Independent Model & Effort Composer */
           <div className="flex h-full flex-col bg-white">
             <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3.5">
               {sideMsgs.length === 0 ? (
                 <div className="flex h-full flex-col items-center justify-center text-center px-4">
-                  <div className="text-[14.5px] font-semibold text-zinc-800">侧边聊天</div>
-                  <div className="mt-1 text-[12px] text-zinc-400">
-                    此临时对话将在关闭标签页或退出应用后清空，不会污染主会话上下文。
+                  <div className="text-[15px] font-semibold text-zinc-800">侧边聊天</div>
+                  <div className="mt-1.5 text-[12.5px] text-zinc-400">
+                    此临时对话将在关闭标签页或退出应用后清空。
                   </div>
                 </div>
               ) : (
@@ -554,8 +621,9 @@ export const Inspector: React.FC<InspectorProps> = ({
                 </div>
               )}
             </div>
-            <div className="border-t border-[#EAEAEA] p-3">
-              <div className="flex items-end gap-2 rounded-2xl border border-zinc-200 bg-white px-3 py-2 focus-within:border-zinc-400">
+
+            <div className="p-3 pt-1">
+              <div className="rounded-2xl border border-[#E4E4E7] bg-white px-3.5 py-2.5 shadow-[0_2px_10px_rgba(0,0,0,0.03)] focus-within:border-zinc-400 transition-colors">
                 <textarea
                   value={sideInput}
                   onChange={(e) => setSideInput(e.target.value)}
@@ -566,20 +634,55 @@ export const Inspector: React.FC<InspectorProps> = ({
                     }
                   }}
                   rows={1}
-                  placeholder={`用 ${state.model} 随时提问...`}
-                  className="max-h-28 flex-1 resize-none bg-transparent text-[13px] text-zinc-900 placeholder-zinc-400 outline-none"
+                  placeholder="随时提问（独立临时上下文）..."
+                  className="max-h-28 w-full resize-none bg-transparent text-[13px] leading-relaxed text-zinc-900 placeholder-zinc-400 outline-none"
                 />
-                <button
-                  onClick={() => void sendSideChat()}
-                  disabled={!sideInput.trim() || sideBusy}
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 cursor-pointer"
-                >
-                  <ArrowUp className="h-3.5 w-3.5" />
-                </button>
+                <div className="mt-2 flex items-center justify-between gap-1.5">
+                  <span className="font-mono text-[10.5px] text-zinc-400">临时会话</span>
+                  <div className="flex items-center gap-1">
+                    <Dropdown
+                      ghost
+                      direction="up"
+                      align="right"
+                      searchable
+                      maxWidthClass="max-w-[140px]"
+                      value={sideModel || state.model}
+                      options={modelOptions}
+                      onChange={setSideModel}
+                    />
+                    <Dropdown
+                      ghost
+                      direction="up"
+                      align="right"
+                      value={sideEffort}
+                      options={SIDE_EFFORT_OPTIONS}
+                      onChange={(v) => setSideEffort(v as "none" | "low" | "medium" | "high")}
+                    />
+                    <button
+                      onClick={() => void polishSidePrompt()}
+                      disabled={!sideInput.trim() || sidePolishing || sideBusy}
+                      title="润色提示词"
+                      className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 disabled:opacity-35 cursor-pointer"
+                    >
+                      {sidePolishing ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Wand2 className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                    <button
+                      onClick={() => void sendSideChat()}
+                      disabled={!sideInput.trim() || sideBusy}
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 cursor-pointer"
+                    >
+                      <ArrowUp className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
-        ) : currentOpenTab?.kind === "browser" ? (
+        ) : currentOpenTab.kind === "browser" ? (
           /* Embedded Preview Browser */
           <div className="flex h-full flex-col bg-white">
             <div className="flex items-center gap-1.5 border-b border-[#EAEAEA] px-3 py-2">
@@ -659,7 +762,7 @@ export const Inspector: React.FC<InspectorProps> = ({
               </div>
             )}
           </div>
-        ) : currentOpenTab?.kind === "review" ? (
+        ) : currentOpenTab.kind === "review" ? (
           /* Independent Review Tab */
           <div className="flex h-full flex-col bg-white">
             <div className="flex items-center justify-between border-b border-[#EAEAEA] px-3 py-2 text-[12px]">
@@ -724,7 +827,7 @@ export const Inspector: React.FC<InspectorProps> = ({
               )}
             </div>
           </div>
-        ) : currentOpenTab ? (
+        ) : currentOpenTab.kind === "diff" || currentOpenTab.kind === "file" ? (
           <div className="h-full overflow-y-auto p-3.5">
             {currentOpenTab.kind === "diff" ? (
               <DiffView diff={currentOpenTab.content} filePath={currentOpenTab.path} maxLines={500} />
@@ -744,7 +847,7 @@ export const Inspector: React.FC<InspectorProps> = ({
               </div>
             )}
           </div>
-        ) : activeTab === "files" ? (
+        ) : currentOpenTab.kind === "files" ? (
           <div className="flex h-full flex-col">
             <div className="border-b border-[#F0F0F0] px-3 py-2">
               <div className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-[#FAFAFA] px-2.5 py-1">

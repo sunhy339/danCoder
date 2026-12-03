@@ -25,8 +25,21 @@ export const App: React.FC = () => {
   const [showTerminal, setShowTerminal] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
   const [rightTab, setRightTab] = useState("files");
-  const [openTabs, setOpenTabs] = useState<OpenWorkbenchTab[]>([]);
+  const [openTabs, setOpenTabs] = useState<OpenWorkbenchTab[]>([
+    { id: "files", title: "文件", kind: "files", path: "", content: "" },
+  ]);
   const [showPalette, setShowPalette] = useState(false);
+
+  const openWorkbenchSingleton = (
+    kind: "files" | "harness" | "review" | "browser" | "side_chat" | "terminal",
+    title: string,
+  ) => {
+    setOpenTabs((prev) =>
+      prev.some((t) => t.id === kind) ? prev : [...prev, { id: kind, title, kind, path: "", content: "" }],
+    );
+    setShowRight(true);
+    setRightTab(kind);
+  };
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", darkMode);
@@ -70,17 +83,10 @@ export const App: React.FC = () => {
         setShowTerminal((v) => !v);
       } else if (k === "t") {
         e.preventDefault();
-        setOpenTabs((prev) =>
-          prev.some((t) => t.id === "browser")
-            ? prev
-            : [...prev, { id: "browser", title: "新标签页", kind: "browser", path: "", content: "" }],
-        );
-        setShowRight(true);
-        setRightTab("browser");
+        openWorkbenchSingleton("browser", "新标签页");
       } else if (k === "p") {
         e.preventDefault();
-        setShowRight(true);
-        setRightTab("files");
+        openWorkbenchSingleton("files", "文件");
       }
     };
     window.addEventListener("keydown", onKey);
@@ -432,8 +438,16 @@ export const App: React.FC = () => {
   };
 
   const handleCloseTab = (id: string) => {
-    setOpenTabs((prev) => prev.filter((t) => t.id !== id));
-    if (rightTab === id) setRightTab("files");
+    setOpenTabs((prev) => {
+      const next = prev.filter((t) => t.id !== id);
+      if (next.length === 0) {
+        setShowRight(false);
+        setRightTab("");
+      } else if (rightTab === id) {
+        setRightTab(next[next.length - 1].id);
+      }
+      return next;
+    });
   };
 
   const handleResolveApproval = async (callId: string, decision: string, reason?: string) => {
@@ -512,10 +526,7 @@ export const App: React.FC = () => {
                 onResumeSession={(id) => void handleResumeSession(id)}
                 onOpenCommandPalette={() => setShowPalette(true)}
                 onCollapse={() => setShowLeft(false)}
-                onOpenFilesTab={() => {
-                  setShowRight(true);
-                  setRightTab("files");
-                }}
+                onOpenFilesTab={() => openWorkbenchSingleton("files", "文件")}
               />
             </Panel>
             <PanelResizeHandle className="w-[1px] bg-[#EAEAEA]" />
@@ -688,10 +699,8 @@ export const App: React.FC = () => {
                         onSend={(t) => void handleSend(t)}
                         onStop={() => void fetch("/api/interrupt", { method: "POST" })}
                         onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
-                        onOpenHarnessTab={() => {
-                          setShowRight(true);
-                          setRightTab("harness");
-                        }}
+                        onOpenHarnessTab={() => openWorkbenchSingleton("harness", "Harness 透视")}
+                        onOpenSideChat={() => openWorkbenchSingleton("side_chat", "侧边聊天")}
                         onOpenDiffTab={(p) => void handleOpenDiffTab(p)}
                         onOpenFileTab={(p) => void handleOpenFileTab(p)}
                         onResumeSession={(id) => void handleResumeSession(id)}
@@ -733,6 +742,7 @@ export const App: React.FC = () => {
             <Panel defaultSize={26} minSize={16} maxSize={45}>
               <Inspector
                 state={state}
+                models={models}
                 activeTab={rightTab}
                 setActiveTab={setRightTab}
                 openTabs={openTabs}

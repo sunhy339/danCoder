@@ -604,6 +604,61 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      if (method === "GET" && pathname === "/api/git-branches") {
+        try {
+          const out = execFileSync("git", ["branch", "--format=%(refname:short)"], {
+            cwd: controller.config.workspaceRoot,
+            encoding: "utf8",
+            timeout: 2500,
+          });
+          const branches = out
+            .split(/\r?\n/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+          sendJson(res, 200, { branches });
+        } catch {
+          sendJson(res, 200, { branches: [] });
+        }
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/git-checkout") {
+        const body = await readJsonBody(req);
+        const branch = String(body.branch ?? "").trim();
+        if (!branch || !/^[a-zA-Z0-9._/-]+$/.test(branch)) {
+          sendJson(res, 400, { error: "Invalid branch name" });
+          return;
+        }
+        try {
+          execFileSync("git", ["checkout", branch], {
+            cwd: controller.config.workspaceRoot,
+            encoding: "utf8",
+            timeout: 5000,
+          });
+          sendJson(res, 200, { ok: true, state: buildStateSnapshot() });
+        } catch (err) {
+          sendJson(res, 500, { error: (err as Error).message });
+        }
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/open-explorer") {
+        const target = controller.config.workspaceRoot;
+        try {
+          if (process.platform === "win32") {
+            spawn("explorer.exe", [target], { detached: true, stdio: "ignore" }).unref();
+          } else if (process.platform === "darwin") {
+            spawn("open", [target], { detached: true, stdio: "ignore" }).unref();
+          } else {
+            spawn("xdg-open", [target], { detached: true, stdio: "ignore" }).unref();
+          }
+          sendJson(res, 200, { ok: true });
+        } catch (err) {
+          sendJson(res, 500, { error: (err as Error).message });
+        }
+        return;
+      }
+
       if (method === "POST" && pathname === "/api/side-chat") {
         const body = await readJsonBody(req);
         const rawMsgs = Array.isArray(body.messages) ? body.messages : [];
@@ -618,12 +673,18 @@ export async function startDesktopBridgeServer(
           return;
         }
         const mode = typeof body.mode === "string" ? body.mode : "chat";
+        const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : undefined;
+        const effortRaw = typeof body.reasoningEffort === "string" ? body.reasoningEffort : undefined;
+        const reasoningEffort =
+          effortRaw === "none" || effortRaw === "low" || effortRaw === "medium" || effortRaw === "high"
+            ? effortRaw
+            : undefined;
         const systemPrompt =
           mode === "polish"
             ? "You are a prompt refinement assistant for a coding agent. Rewrite the user's rough draft into a clear, concise, actionable engineering prompt in the same language. Output ONLY the improved prompt without explanations or quotes."
             : undefined;
         try {
-          const reply = await controller.runEphemeralChat(messages, systemPrompt);
+          const reply = await controller.runEphemeralChat(messages, { systemPrompt, model, reasoningEffort });
           sendJson(res, 200, { reply });
         } catch (err) {
           sendJson(res, 500, { error: (err as Error).message });

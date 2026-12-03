@@ -350,15 +350,19 @@ export class AgentController {
 
   async runEphemeralChat(
     messages: Array<{ role: "user" | "assistant"; content: string }>,
-    systemPrompt?: string,
+    options?: {
+      systemPrompt?: string;
+      model?: string;
+      reasoningEffort?: "none" | "low" | "medium" | "high";
+    },
   ): Promise<string> {
     const stablePrefix =
-      systemPrompt ??
+      options?.systemPrompt ??
       `You are DanCoder's lightweight Side Chat assistant. Workspace: ${this.config.workspaceRoot}. Be concise, practical, and reply in the user's language.`;
     let out = "";
     for await (const chunk of this.provider.stream({
-      model: this.config.model,
-      reasoningEffort: "low",
+      model: options?.model || this.config.model,
+      reasoningEffort: options?.reasoningEffort || "low",
       stablePrefix,
       messages: messages.map((m) => ({ role: m.role, content: m.content })),
       tools: [],

@@ -14,6 +14,7 @@ import {
   GitBranch,
   HelpCircle,
   Loader2,
+  MessageCircleQuestion,
   MessageSquare,
   MoreHorizontal,
   Pencil,
@@ -49,6 +50,7 @@ interface ChatAreaProps {
   onStop: () => void;
   onQuickCommand: (cmd: string) => void;
   onOpenHarnessTab: () => void;
+  onOpenSideChat?: () => void;
   onOpenDiffTab?: (relPath: string) => void;
   onOpenFileTab?: (relPath: string) => void;
   onResumeSession?: (id: string) => void;
@@ -400,6 +402,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   onStop,
   onQuickCommand,
   onOpenHarnessTab,
+  onOpenSideChat,
   onOpenDiffTab,
   onOpenFileTab,
   onResumeSession,
@@ -415,7 +418,44 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [showHelpPopover, setShowHelpPopover] = useState(false);
   const [polishing, setPolishing] = useState(false);
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
+  const [branches, setBranches] = useState<string[]>([]);
+  const [showBranchMenu, setShowBranchMenu] = useState(false);
   const userMsgRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  const openBranchPicker = async () => {
+    const next = !showBranchMenu;
+    setShowBranchMenu(next);
+    if (next) {
+      try {
+        const res = await fetch("/api/git-branches");
+        const data = (await res.json()) as { branches?: string[] };
+        setBranches(data.branches ?? []);
+      } catch {
+        setBranches([]);
+      }
+    }
+  };
+
+  const checkoutBranch = async (branch: string) => {
+    setShowBranchMenu(false);
+    if (branch === state.gitBranch) return;
+    try {
+      const res = await fetch("/api/git-checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ branch }),
+      });
+      if (res.ok) {
+        toast.success(`已切换分支到 ${branch}`);
+        onQuickCommand("/status");
+      } else {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        toast.error(d.error || "切换分支失败");
+      }
+    } catch (err) {
+      toast.error(`切换分支失败: ${(err as Error).message}`);
+    }
+  };
 
   const userTurns = useMemo(
     () => timeline.filter((it): it is Extract<TimelineItem, { kind: "user" }> => it.kind === "user"),
@@ -641,7 +681,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           </div>
         </div>
 
-        {/* 对话 | 轨迹 Segmented Pill + ? Help Popover */}
+        {/* 对话 | 轨迹 Segmented Pill + Quick Side Chat Trigger */}
         <div className="relative flex shrink-0 items-center gap-1.5">
           <div className="inline-flex rounded-lg border border-zinc-200 bg-[#F4F4F5] p-0.5 text-[12px]">
             <button
@@ -666,44 +706,12 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             </button>
           </div>
           <button
-            onClick={() => setShowHelpPopover((v) => !v)}
-            title="快捷键与命令速查"
-            className={`rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer ${
-              showHelpPopover ? "bg-zinc-100 text-zinc-800" : ""
-            }`}
+            onClick={() => (onOpenSideChat ? onOpenSideChat() : setShowHelpPopover((v) => !v))}
+            title="打开右侧临时侧边聊天（不污染主会话）"
+            className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
           >
-            <HelpCircle className="h-4 w-4" />
+            <MessageCircleQuestion className="h-4 w-4" />
           </button>
-          {showHelpPopover && (
-            <div className="absolute right-0 top-10 z-40 w-72 rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-xl text-[12px]">
-              <div className="mb-2 flex items-center justify-between font-semibold text-zinc-800">
-                <span>快捷键与常用能力</span>
-                <button
-                  onClick={() => setShowHelpPopover(false)}
-                  className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              <div className="space-y-1.5 text-zinc-600">
-                {[
-                  ["Ctrl + K", "全局命令面板 / 搜索会话"],
-                  ["Ctrl + `", "切换底部 xterm 交互终端"],
-                  ["Ctrl + T", "打开右侧内置浏览器预览"],
-                  ["Ctrl + P", "定位工作区文件树"],
-                  ["@文件 / /命令", "引用代码或触发内置指令"],
-                  ["Ctrl + V", "直接粘贴剪贴板截图"],
-                ].map(([k, desc]) => (
-                  <div key={k} className="flex items-center justify-between gap-2">
-                    <span className="text-zinc-500">{desc}</span>
-                    <span className="shrink-0 rounded border border-zinc-200 bg-[#FAFAFA] px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-700">
-                      {k}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
       </div>
 
@@ -725,7 +733,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           }
           if (current !== activeTurnId) setActiveTurnId(current);
         }}
-        className="flex-1 overflow-y-auto px-8 py-6"
+        className={timeline.length === 0 ? "flex-none px-8 pt-16 pb-3" : "flex-1 overflow-y-auto px-8 py-6"}
       >
         <div className="mx-auto max-w-[780px] space-y-5">
           {viewMode === "trace" && (() => {
@@ -757,7 +765,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           })()}
 
           {timeline.length === 0 ? (
-            <div className="py-12 text-center">
+            <div className="text-center">
               <div className="mx-auto mb-3.5 flex h-11 w-11 items-center justify-center rounded-2xl border border-zinc-200 bg-[#F7F7F8]">
                 <Sparkles className="h-5 w-5 text-blue-600" />
               </div>
@@ -767,51 +775,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               <p className="mt-1.5 text-[13px] text-zinc-500">
                 DanCoder 可以读取项目、修改代码并运行命令。
               </p>
-
-              {/* Single-row CC-Haha quick pills */}
-              <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
-                {[
-                  { label: "解释这个仓库的结构", prompt: "用 repo_map 梳理当前项目的核心模块与架构关系" },
-                  { label: "修复失败的测试", prompt: "运行当前项目的测试套件，如果失败请定位原因并修复" },
-                  { label: "审查未提交的改动", prompt: "/diff" },
-                  { label: "写一个新功能", prompt: "帮我设计并实现一个新功能，请先询问需求细节" },
-                ].map((pill) => (
-                  <button
-                    key={pill.label}
-                    onClick={() => onSend(pill.prompt)}
-                    className="rounded-full border border-zinc-200 bg-white px-3.5 py-1.5 text-[12.5px] text-zinc-600 hover:border-zinc-300 hover:bg-[#FAFAFA] hover:text-zinc-900 transition-colors cursor-pointer"
-                  >
-                    {pill.label}
-                  </button>
-                ))}
-              </div>
-
-              {/* Recent Sessions list */}
-              {state.sessions.length > 0 && onResumeSession && (
-                <div className="mx-auto mt-10 max-w-[560px] text-left">
-                  <div className="mb-2 flex items-center gap-2 px-1 text-[12px] text-zinc-400">
-                    <span className="font-medium text-zinc-500">最近会话</span>
-                    <span>{wsName}</span>
-                  </div>
-                  <div className="space-y-1">
-                    {state.sessions.slice(0, 5).map((s) => (
-                      <button
-                        key={s.sessionId}
-                        onClick={() => onResumeSession(s.sessionId)}
-                        className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-[13px] text-zinc-700 hover:bg-[#F5F5F5] transition-colors cursor-pointer"
-                      >
-                        <span className="inline-flex min-w-0 items-center gap-2">
-                          <MessageSquare className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                          <span className="truncate">{s.preview}</span>
-                        </span>
-                        <span className="shrink-0 text-[11.5px] text-zinc-400">
-                          {new Date(s.createdAt).toLocaleDateString()}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
           ) : (
             groupedTimeline.map((entry) => {
@@ -1306,8 +1269,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             </div>
           </div>
 
-          {/* Subtle Workspace & Git Branch Bar under Composer */}
-          <div className="mt-2 flex items-center justify-between px-1.5 text-[11.5px] text-zinc-400">
+          {/* Subtle Workspace & Interactive Git Branch Bar under Composer */}
+          <div className="relative mt-2 flex items-center justify-between px-1.5 text-[11.5px] text-zinc-400">
             <div className="flex items-center gap-2 min-w-0">
               <span className="inline-flex items-center gap-1 truncate">
                 <Folder className="h-3 w-3 shrink-0" />
@@ -1316,10 +1279,39 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               {state.gitBranch && (
                 <>
                   <span>/</span>
-                  <span className="inline-flex items-center gap-1 font-mono text-zinc-500">
-                    <GitBranch className="h-3 w-3 shrink-0" />
-                    <span>{state.gitBranch}</span>
-                  </span>
+                  <div className="relative">
+                    <button
+                      onClick={() => void openBranchPicker()}
+                      title="点击切换本地 Git 分支"
+                      className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-mono text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 cursor-pointer"
+                    >
+                      <GitBranch className="h-3 w-3 shrink-0" />
+                      <span>{state.gitBranch}</span>
+                      <ChevronDown className="h-3 w-3 text-zinc-400" />
+                    </button>
+                    {showBranchMenu && (
+                      <div className="absolute bottom-7 left-0 z-40 max-h-48 w-44 overflow-y-auto rounded-xl border border-zinc-200 bg-white p-1 shadow-xl text-[12px]">
+                        {branches.length === 0 ? (
+                          <div className="px-2.5 py-1.5 text-zinc-400">暂无其他分支</div>
+                        ) : (
+                          branches.map((b) => (
+                            <button
+                              key={b}
+                              onClick={() => void checkoutBranch(b)}
+                              className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left font-mono cursor-pointer ${
+                                b === state.gitBranch
+                                  ? "bg-zinc-100 font-semibold text-zinc-900"
+                                  : "text-zinc-600 hover:bg-zinc-50"
+                              }`}
+                            >
+                              <span className="truncate">{b}</span>
+                              {b === state.gitBranch && <Check className="h-3 w-3 text-blue-600" />}
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </>
               )}
             </div>
@@ -1332,6 +1324,54 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               </span>
             </div>
           </div>
+
+          {/* Empty-state Quick Pills & Recent Sessions directly below Centered Composer */}
+          {timeline.length === 0 && (
+            <div className="mt-6">
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {[
+                  { label: "解释这个仓库的结构", prompt: "用 repo_map 梳理当前项目的核心模块与架构关系" },
+                  { label: "修复失败的测试", prompt: "运行当前项目的测试套件，如果失败请定位原因并修复" },
+                  { label: "审查未提交的改动", prompt: "/diff" },
+                  { label: "写一个新功能", prompt: "帮我设计并实现一个新功能，请先询问需求细节" },
+                ].map((pill) => (
+                  <button
+                    key={pill.label}
+                    onClick={() => onSend(pill.prompt)}
+                    className="rounded-full border border-zinc-200 bg-white px-3.5 py-1.5 text-[12.5px] text-zinc-600 hover:border-zinc-300 hover:bg-[#FAFAFA] hover:text-zinc-900 transition-colors cursor-pointer"
+                  >
+                    {pill.label}
+                  </button>
+                ))}
+              </div>
+
+              {state.sessions.length > 0 && onResumeSession && (
+                <div className="mx-auto mt-8 max-w-[580px] text-left">
+                  <div className="mb-2 flex items-center gap-2 px-1 text-[12px] text-zinc-400">
+                    <span className="font-medium text-zinc-500">最近会话</span>
+                    <span>{wsName}</span>
+                  </div>
+                  <div className="space-y-1">
+                    {state.sessions.slice(0, 5).map((s) => (
+                      <button
+                        key={s.sessionId}
+                        onClick={() => onResumeSession(s.sessionId)}
+                        className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-[13px] text-zinc-700 hover:bg-[#F5F5F5] transition-colors cursor-pointer"
+                      >
+                        <span className="inline-flex min-w-0 items-center gap-2">
+                          <MessageSquare className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                          <span className="truncate">{s.preview}</span>
+                        </span>
+                        <span className="shrink-0 text-[11.5px] text-zinc-400">
+                          {new Date(s.createdAt).toLocaleDateString()}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </main>

@@ -1,14 +1,19 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Blocks,
   ChevronLeft,
+  Copy,
   Folder,
+  FolderOpen,
   GitBranch,
+  MoreHorizontal,
   Plus,
   Search,
   Settings,
+  SquarePen,
   Store,
 } from "lucide-react";
+import { toast } from "sonner";
 import type { SessionSummary } from "../types";
 
 export type MainView = "chat" | "connectors" | "settings";
@@ -49,6 +54,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenFilesTab,
 }) => {
   const wsName = workspaceRoot.split(/[\\/]/).filter(Boolean).pop() || workspaceRoot;
+  const [showProjMenu, setShowProjMenu] = useState(false);
+  const projMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showProjMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (projMenuRef.current && !projMenuRef.current.contains(e.target as Node)) {
+        setShowProjMenu(false);
+      }
+    };
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [showProjMenu]);
+
+  const openInExplorer = async () => {
+    setShowProjMenu(false);
+    try {
+      await fetch("/api/open-explorer", { method: "POST" });
+    } catch {
+      toast.error("打开资源管理器失败");
+    }
+  };
 
   return (
     <aside className="flex h-full w-full flex-col bg-[#F7F7F8] select-none">
@@ -118,14 +145,63 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="flex-1 overflow-y-auto px-2">
         <div className="px-2.5 pb-1.5 text-[11px] font-medium text-zinc-400">项目</div>
 
-        <div className="mb-1 flex items-center justify-between px-2.5 py-1 text-[12.5px] font-medium text-zinc-700">
+        <div className="group relative mb-1 flex items-center justify-between px-2.5 py-1 text-[12.5px] font-medium text-zinc-700">
           <span className="inline-flex min-w-0 items-center gap-1.5">
             <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
             <span className="truncate" title={workspaceRoot}>
               {wsName}
             </span>
           </span>
-          <span className="font-mono text-[11px] text-zinc-400">{sessions.length}</span>
+          <div className="flex shrink-0 items-center gap-0.5" ref={projMenuRef}>
+            <span className="font-mono text-[11px] text-zinc-400 group-hover:hidden">{sessions.length}</span>
+            <button
+              onClick={() => setShowProjMenu((v) => !v)}
+              title="项目更多操作"
+              className="hidden rounded p-0.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-800 group-hover:inline-flex cursor-pointer"
+            >
+              <MoreHorizontal className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={onNewSession}
+              title="在此项目新建对话"
+              className="hidden rounded p-0.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-800 group-hover:inline-flex cursor-pointer"
+            >
+              <SquarePen className="h-3.5 w-3.5" />
+            </button>
+
+            {showProjMenu && (
+              <div className="absolute right-0 top-7 z-40 w-52 rounded-2xl border border-zinc-200/90 bg-white p-1.5 shadow-xl text-[12.5px] font-normal">
+                <button
+                  onClick={() => {
+                    setShowProjMenu(false);
+                    onNewSession();
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                >
+                  <SquarePen className="h-3.5 w-3.5 text-zinc-500" />
+                  <span>新建对话</span>
+                </button>
+                <button
+                  onClick={() => void openInExplorer()}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                >
+                  <FolderOpen className="h-3.5 w-3.5 text-zinc-500" />
+                  <span>在文件资源管理器中打开</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setShowProjMenu(false);
+                    navigator.clipboard?.writeText(workspaceRoot);
+                    toast.success("已复制工作区路径");
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                >
+                  <Copy className="h-3.5 w-3.5 text-zinc-500" />
+                  <span>复制项目路径</span>
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="space-y-0.5">
