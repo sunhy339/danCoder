@@ -344,6 +344,93 @@ export class AgentController {
     return out.slice(-limit);
   }
 
+  getSessionTimeline(limit = 120): Array<Record<string, unknown>> {
+    const sanitizeUser = (raw: string): string => {
+      const steerMatch = raw.match(
+        /<system-reminder>\s*User sent mid-turn steering update\(s\):\s*([\s\S]*?)\s*<\/system-reminder>/i,
+      );
+      if (steerMatch) {
+        return steerMatch[1]
+          .split(/\r?\n/)
+          .map((ln) => ln.replace(/^\s*-\s+/, "").trim())
+          .filter(Boolean)
+          .join("\n");
+      }
+      return raw.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "").trim();
+    };
+
+    const items: Array<Record<string, unknown>> = [];
+    const toolMap = new Map<string, Record<string, unknown>>();
+    let seq = 0;
+
+    for (const m of this.session.getAllMessages()) {
+      if (m.role === "user") {
+        const text = sanitizeUser(m.content || "");
+        const imgs = m.images?.map((img) => img.dataUrl).filter(Boolean);
+        if (!text && (!imgs || imgs.length === 0)) continue;
+        items.push({
+          id: `hist_${++seq}`,
+          kind: "user",
+          text,
+          images: imgs && imgs.length > 0 ? imgs : undefined,
+          imagesCount: imgs?.length || 0,
+        });
+      } else if (m.role === "assistant") {
+        if (m.thinking && m.thinking.trim()) {
+          items.push({
+            id: `hist_${++seq}`,
+            kind: "thinking",
+            text: m.thinking.trim(),
+            streaming: false,
+          });
+        }
+        if (m.content && m.content.trim()) {
+          items.push({
+            id: `hist_${++seq}`,
+            kind: "assistant",
+            text: m.content,
+          });
+        }
+        if (m.toolCalls && m.toolCalls.length > 0) {
+          for (const tc of m.toolCalls) {
+            let parsedArgs: Record<string, unknown> = {};
+            if (typeof tc.arguments === "string") {
+              try {
+                parsedArgs = JSON.parse(tc.arguments) as Record<string, unknown>;
+              } catch {
+                parsedArgs = {};
+              }
+            } else if (tc.arguments && typeof tc.arguments === "object") {
+              parsedArgs = tc.arguments as Record<string, unknown>;
+            }
+            const toolItem: Record<string, unknown> = {
+              id: `hist_${++seq}`,
+              kind: "tool",
+              callId: tc.id,
+              toolName: tc.name,
+              args: parsedArgs,
+              status: "ok",
+              output: "",
+            };
+            toolMap.set(tc.id, toolItem);
+            items.push(toolItem);
+          }
+        }
+      } else if (m.role === "tool" && m.toolCallId) {
+        const target = toolMap.get(m.toolCallId);
+        if (target) {
+          target.status = m.isError ? "error" : "ok";
+          target.output = m.content || "";
+          const diffIdx = (m.content || "").indexOf("--- ");
+          if (diffIdx >= 0 && (m.content || "").includes("\n+++ ")) {
+            target.diff = (m.content || "").slice(diffIdx);
+          }
+        }
+      }
+    }
+    return items.slice(-limit);
+  }
+
   getQueueLength(): number {
     return this.steerQueue.length + this.followUpQueue.length;
   }

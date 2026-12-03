@@ -284,9 +284,11 @@ interface ChangedFileSummary {
 
 const TurnChangedFilesCard: React.FC<{
   files: ChangedFileSummary[];
+  rewindCheckpointId?: string;
+  onRewind?: (cpId: string) => void;
   onOpenDiffTab?: (relPath: string) => void;
   onOpenFileTab?: (relPath: string) => void;
-}> = ({ files, onOpenDiffTab, onOpenFileTab }) => {
+}> = ({ files, rewindCheckpointId, onRewind, onOpenDiffTab, onOpenFileTab }) => {
   const [open, setOpen] = useState(true);
   const [menuPath, setMenuPath] = useState<string | null>(null);
   if (files.length === 0) return null;
@@ -296,7 +298,7 @@ const TurnChangedFilesCard: React.FC<{
 
   return (
     <div className="rounded-2xl border border-zinc-200/90 bg-white shadow-2xs">
-      <button
+      <div
         onClick={() => setOpen((o) => !o)}
         className="flex w-full items-center justify-between px-4 py-2.5 text-left text-[13px] hover:bg-[#FAFAFA] rounded-2xl cursor-pointer"
       >
@@ -310,8 +312,21 @@ const TurnChangedFilesCard: React.FC<{
             </span>
           )}
         </div>
-        {open ? <ChevronDown className="h-4 w-4 text-zinc-400" /> : <ChevronRight className="h-4 w-4 text-zinc-400" />}
-      </button>
+        <div className="flex items-center gap-2.5">
+          {rewindCheckpointId && onRewind && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onRewind(rewindCheckpointId);
+              }}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-medium text-zinc-500 hover:bg-amber-50 hover:text-amber-700 cursor-pointer"
+            >
+              <RotateCcw className="h-3 w-3" /> 撤销本轮
+            </button>
+          )}
+          {open ? <ChevronDown className="h-4 w-4 text-zinc-400" /> : <ChevronRight className="h-4 w-4 text-zinc-400" />}
+        </div>
+      </div>
 
       {open && (
         <div className="border-t border-zinc-100 px-2 py-1.5 space-y-0.5">
@@ -733,7 +748,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           }
           if (current !== activeTurnId) setActiveTurnId(current);
         }}
-        className={timeline.length === 0 ? "flex-none px-8 pt-16 pb-3" : "flex-1 overflow-y-auto px-8 py-6"}
+        className={
+          timeline.length === 0
+            ? "flex-1 flex flex-col justify-end px-8 pb-4"
+            : "flex-1 overflow-y-auto px-8 py-6"
+        }
       >
         <div className="mx-auto max-w-[780px] space-y-5">
           {viewMode === "trace" && (() => {
@@ -930,6 +949,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           {!busy && latestTurnFiles.length > 0 && (
             <TurnChangedFilesCard
               files={latestTurnFiles}
+              rewindCheckpointId={latestCp?.id}
+              onRewind={(cpId) => onQuickCommand(`/rewind ${cpId}`)}
               onOpenDiffTab={onOpenDiffTab}
               onOpenFileTab={onOpenFileTab}
             />
@@ -1005,7 +1026,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       )}
 
       {/* CC-Haha Floating Rounded Composer */}
-      <div className="px-8 pb-5 pt-2">
+      <div className={timeline.length === 0 ? "flex-1 px-8 pt-2 pb-10 overflow-y-auto" : "px-8 pb-5 pt-2"}>
         <div className="relative mx-auto max-w-[780px]">
           {/* CC-Haha Style Dashed Queued Steering Pills */}
           {queuedSteers.length > 0 && (
@@ -1040,30 +1061,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   </div>
                 </div>
               ))}
-            </div>
-          )}
-
-          {/* Per-Turn Changes Summary Pill */}
-          {editedFilesCount > 0 && latestCp && (
-            <div className="mb-2 flex items-center justify-between rounded-xl border border-zinc-200 bg-[#FAFAFA] px-3.5 py-1.5 text-[12px]">
-              <span className="inline-flex items-center gap-1.5 text-zinc-700">
-                <FileDiff className="h-3.5 w-3.5 text-emerald-600" />
-                最近一轮改动了 <strong>{editedFilesCount}</strong> 个文件
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => (onOpenDiffTab ? onOpenDiffTab("") : onQuickCommand("/diff"))}
-                  className="font-medium text-blue-600 hover:underline cursor-pointer"
-                >
-                  审查 Diff
-                </button>
-                <button
-                  onClick={() => onQuickCommand(`/rewind ${latestCp.id}`)}
-                  className="inline-flex items-center gap-1 font-medium text-amber-700 hover:underline cursor-pointer"
-                >
-                  <RotateCcw className="h-3 w-3" /> 撤销本轮
-                </button>
-              </div>
             </div>
           )}
 

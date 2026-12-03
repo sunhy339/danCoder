@@ -587,6 +587,7 @@ export const Inspector: React.FC<InspectorProps> = ({
         ) : currentOpenTab.kind === "terminal" ? (
           <TerminalDrawer
             workspaceRoot={state.workspaceRoot}
+            termId="workbench"
             onClose={() => onCloseTab(currentOpenTab.id)}
           />
         ) : currentOpenTab.kind === "side_chat" ? (

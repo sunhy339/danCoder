@@ -132,13 +132,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <Store className="h-4 w-4 text-zinc-500" />
           <span>技能 · 连接器 · 插件</span>
         </button>
-        <button
-          onClick={onOpenFilesTab}
-          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900 transition-colors cursor-pointer"
-        >
-          <Blocks className="h-4 w-4 text-zinc-500" />
-          <span>工作区文件与 Diff</span>
-        </button>
       </div>
 
       {/* Projects & Sessions */}

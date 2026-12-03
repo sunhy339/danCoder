@@ -72,6 +72,7 @@ export interface AppState {
   checkpoints: CheckpointEntry[];
   sessions: SessionSummary[];
   recentMessages: Array<{ role: "user" | "assistant"; content: string; images?: string[] }>;
+  timeline?: TimelineItem[];
   plugins: LoadedPluginInfo[];
   pluginsSummary: string;
   lspSummary: string;

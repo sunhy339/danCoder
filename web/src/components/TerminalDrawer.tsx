@@ -6,19 +6,30 @@ import "@xterm/xterm/css/xterm.css";
 
 interface TerminalDrawerProps {
   workspaceRoot: string;
+  termId?: string;
   onClose: () => void;
 }
 
-export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, onClose }) => {
+export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, termId = "bottom", onClose }) => {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const lineBufRef = useRef("");
+  const cursorIdxRef = useRef(0);
   const histRef = useRef<string[]>([]);
   const histIdxRef = useRef(-1);
 
   const writePrompt = (term: Terminal) => {
     term.write("\r\n\x1b[34m$\x1b[0m ");
+  };
+
+  const redrawLine = (term: Terminal, prevLen: number, prevCursor: number, nextBuf: string, nextCursor: number) => {
+    if (prevCursor > 0) term.write(`\x1b[${prevCursor}D`);
+    term.write(" ".repeat(prevLen));
+    if (prevLen > 0) term.write(`\x1b[${prevLen}D`);
+    term.write(nextBuf);
+    const back = nextBuf.length - nextCursor;
+    if (back > 0) term.write(`\x1b[${back}D`);
   };
 
   const sendLine = async (cmd: string) => {
@@ -30,18 +41,27 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, o
     await fetch("/api/term/input", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ data: `${cmd}\n` }),
+      body: JSON.stringify({ id: termId, data: `${cmd}\n` }),
     });
   };
 
   const interruptShell = async () => {
-    await fetch("/api/term/interrupt", { method: "POST" });
+    await fetch("/api/term/interrupt", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: termId }),
+    });
   };
 
   const resetShell = async () => {
     lineBufRef.current = "";
+    cursorIdxRef.current = 0;
     termRef.current?.clear();
-    await fetch("/api/term/reset", { method: "POST" });
+    await fetch("/api/term/reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: termId }),
+    });
   };
 
   useEffect(() => {
@@ -90,7 +110,7 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, o
     termRef.current = term;
     fitRef.current = fit;
 
-    const es = new EventSource("/api/term/stream");
+    const es = new EventSource(`/api/term/stream?id=${encodeURIComponent(termId)}`);
     es.onmessage = (e) => {
       try {
         const msg = JSON.parse(e.data) as { type?: string; chunk?: string };
@@ -106,6 +126,7 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, o
       // Ctrl+C -> interrupt running command
       if (data === "\x03") {
         lineBufRef.current = "";
+        cursorIdxRef.current = 0;
         term.write("^C\r\n");
         void interruptShell();
         return;
@@ -120,6 +141,7 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, o
       if (data === "\r") {
         const cmd = lineBufRef.current;
         lineBufRef.current = "";
+        cursorIdxRef.current = 0;
         term.write("\r\n");
         if (cmd.trim() === "clear" || cmd.trim() === "cls") {
           term.clear();
@@ -129,11 +151,31 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, o
         void sendLine(cmd);
         return;
       }
+      // Left arrow
+      if (data === "\x1b[D") {
+        if (cursorIdxRef.current > 0) {
+          cursorIdxRef.current -= 1;
+          term.write("\x1b[D");
+        }
+        return;
+      }
+      // Right arrow
+      if (data === "\x1b[C") {
+        if (cursorIdxRef.current < lineBufRef.current.length) {
+          cursorIdxRef.current += 1;
+          term.write("\x1b[C");
+        }
+        return;
+      }
       // Backspace
       if (data === "\x7f" || data === "\b") {
-        if (lineBufRef.current.length > 0) {
-          lineBufRef.current = lineBufRef.current.slice(0, -1);
-          term.write("\b \b");
+        const cur = cursorIdxRef.current;
+        if (cur > 0) {
+          const prev = lineBufRef.current;
+          const next = prev.slice(0, cur - 1) + prev.slice(cur);
+          lineBufRef.current = next;
+          cursorIdxRef.current = cur - 1;
+          redrawLine(term, prev.length, cur, next, cur - 1);
         }
         return;
       }
@@ -143,31 +185,44 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, o
         if (list.length === 0) return;
         const nextIdx = Math.min(histIdxRef.current + 1, list.length - 1);
         histIdxRef.current = nextIdx;
-        const prevLen = lineBufRef.current.length;
-        if (prevLen > 0) term.write("\b \b".repeat(prevLen));
-        lineBufRef.current = list[nextIdx];
-        term.write(lineBufRef.current);
+        const prev = lineBufRef.current;
+        const prevCur = cursorIdxRef.current;
+        const next = list[nextIdx];
+        lineBufRef.current = next;
+        cursorIdxRef.current = next.length;
+        redrawLine(term, prev.length, prevCur, next, next.length);
         return;
       }
       // Down arrow (history next)
       if (data === "\x1b[B") {
-        const prevLen = lineBufRef.current.length;
-        if (prevLen > 0) term.write("\b \b".repeat(prevLen));
+        const prev = lineBufRef.current;
+        const prevCur = cursorIdxRef.current;
+        let next = "";
         if (histIdxRef.current <= 0) {
           histIdxRef.current = -1;
-          lineBufRef.current = "";
+          next = "";
         } else {
           histIdxRef.current -= 1;
-          lineBufRef.current = histRef.current[histIdxRef.current];
-          term.write(lineBufRef.current);
+          next = histRef.current[histIdxRef.current];
         }
+        lineBufRef.current = next;
+        cursorIdxRef.current = next.length;
+        redrawLine(term, prev.length, prevCur, next, next.length);
         return;
       }
-      // Printable / pasted text
+      // Printable / pasted text (supports mid-line insert)
       if (!data.startsWith("\x1b")) {
         const clean = data.replace(/\r?\n/g, " ");
-        lineBufRef.current += clean;
-        term.write(clean);
+        const prev = lineBufRef.current;
+        const cur = cursorIdxRef.current;
+        const next = prev.slice(0, cur) + clean + prev.slice(cur);
+        lineBufRef.current = next;
+        cursorIdxRef.current = cur + clean.length;
+        if (cur === prev.length) {
+          term.write(clean);
+        } else {
+          redrawLine(term, prev.length, cur, next, cur + clean.length);
+        }
       }
     });
 

@@ -12,7 +12,35 @@ import { TerminalDrawer } from "./components/TerminalDrawer";
 export const App: React.FC = () => {
   const [state, setState] = useState<AppState | null>(null);
   const [models, setModels] = useState<string[]>([]);
-  const [timeline, setTimeline] = useState<TimelineItem[]>([]);
+  const [timelinesBySession, setTimelinesBySession] = useState<Record<string, TimelineItem[]>>({});
+  const activeSessionIdRef = useRef<string>("");
+  const timeline = state ? (timelinesBySession[state.sessionId] ?? []) : [];
+
+  const setSessionTimeline = (
+    sid: string,
+    updater: TimelineItem[] | ((prev: TimelineItem[]) => TimelineItem[]),
+  ) => {
+    if (!sid) return;
+    setTimelinesBySession((prev) => {
+      const cur = prev[sid] ?? [];
+      const next = typeof updater === "function" ? updater(cur) : updater;
+      return { ...prev, [sid]: next };
+    });
+  };
+
+  const setTimeline = (updater: TimelineItem[] | ((prev: TimelineItem[]) => TimelineItem[])) => {
+    const sid = activeSessionIdRef.current;
+    if (sid) setSessionTimeline(sid, updater);
+  };
+
+  const hydrateFromState = (s: AppState): TimelineItem[] => {
+    if (s.timeline && s.timeline.length > 0) return s.timeline;
+    return s.recentMessages.map((m) =>
+      m.role === "user"
+        ? { id: nextId(), kind: "user" as const, text: m.content, images: m.images, imagesCount: m.images?.length }
+        : { id: nextId(), kind: "assistant" as const, text: m.content },
+    );
+  };
   const [agentStatus, setAgentStatus] = useState<{ state: string; step: number }>({ state: "idle", step: 0 });
   const [input, setInput] = useState("");
   const [images, setImages] = useState<ImageChip[]>([]);
@@ -64,6 +92,7 @@ export const App: React.FC = () => {
   const refreshState = async () => {
     const res = await fetch("/api/state");
     const data = (await res.json()) as AppState;
+    activeSessionIdRef.current = data.sessionId;
     setState(data);
     const cur = data.sessions.find((s) => s.sessionId === data.sessionId);
     upsertSessionTab(data.sessionId, cur?.preview || "新对话");
@@ -95,14 +124,9 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     void refreshState().then((s) => {
-      if (s.recentMessages.length > 0) {
-        setTimeline(
-          s.recentMessages.map((m) =>
-            m.role === "user"
-              ? { id: nextId(), kind: "user", text: m.content, images: m.images, imagesCount: m.images?.length }
-              : { id: nextId(), kind: "assistant", text: m.content },
-          ),
-        );
+      const hydrated = hydrateFromState(s);
+      if (hydrated.length > 0) {
+        setSessionTimeline(s.sessionId, hydrated);
       }
     });
     void fetch("/api/models")
@@ -115,18 +139,22 @@ export const App: React.FC = () => {
     const es = new EventSource("/api/events");
     es.onmessage = (e) => {
       const ev = JSON.parse(e.data);
+      const evSid: string = typeof ev.sessionId === "string" && ev.sessionId ? ev.sessionId : activeSessionIdRef.current;
+      const updateTarget = (updater: (prev: TimelineItem[]) => TimelineItem[]) => {
+        if (evSid) setSessionTimeline(evSid, updater);
+      };
       switch (ev.type) {
         case "thinking_delta": {
           const curId = activeThinkingId.current;
           if (!curId) {
             const id = nextId();
             activeThinkingId.current = id;
-            setTimeline((prev) => [
+            updateTarget((prev) => [
               ...prev,
               { id, kind: "thinking", text: ev.delta, streaming: true, startedAt: Date.now() },
             ]);
           } else {
-            setTimeline((prev) =>
+            updateTarget((prev) =>
               prev.map((it) => (it.id === curId && it.kind === "thinking" ? { ...it, text: it.text + ev.delta } : it)),
             );
           }
@@ -137,7 +165,7 @@ export const App: React.FC = () => {
             const tid = activeThinkingId.current;
             activeThinkingId.current = null;
             const now = Date.now();
-            setTimeline((prev) =>
+            updateTarget((prev) =>
               prev.map((it) =>
                 it.id === tid && it.kind === "thinking"
                   ? { ...it, streaming: false, durationMs: it.startedAt ? now - it.startedAt : it.durationMs }
@@ -149,9 +177,9 @@ export const App: React.FC = () => {
           if (!curId) {
             const id = nextId();
             activeAssistantId.current = id;
-            setTimeline((prev) => [...prev, { id, kind: "assistant", text: ev.delta }]);
+            updateTarget((prev) => [...prev, { id, kind: "assistant", text: ev.delta }]);
           } else {
-            setTimeline((prev) =>
+            updateTarget((prev) =>
               prev.map((it) => (it.id === curId && it.kind === "assistant" ? { ...it, text: it.text + ev.delta } : it)),
             );
           }
@@ -162,7 +190,7 @@ export const App: React.FC = () => {
           const tid = activeThinkingId.current;
           activeThinkingId.current = null;
           const now = Date.now();
-          setTimeline((prev) => [
+          updateTarget((prev) => [
             ...prev.map((it) =>
               (tid && it.id === tid && it.kind === "thinking") || (it.kind === "thinking" && it.streaming)
                 ? { ...it, streaming: false, durationMs: it.startedAt ? now - it.startedAt : it.durationMs }
@@ -181,7 +209,7 @@ export const App: React.FC = () => {
           break;
         }
         case "tool_output_delta": {
-          setTimeline((prev) =>
+          updateTarget((prev) =>
             prev.map((it) =>
               it.kind === "tool" && it.callId === ev.callId ? { ...it, output: it.output + ev.chunk } : it,
             ),
@@ -189,7 +217,7 @@ export const App: React.FC = () => {
           break;
         }
         case "tool_end": {
-          setTimeline((prev) =>
+          updateTarget((prev) =>
             prev.map((it) =>
               it.kind === "tool" && it.callId === ev.callId
                 ? {
@@ -206,25 +234,27 @@ export const App: React.FC = () => {
           break;
         }
         case "ask_approval": {
-          setTimeline((prev) => [...prev, { id: nextId(), kind: "approval", request: ev.request }]);
+          updateTarget((prev) => [...prev, { id: nextId(), kind: "approval", request: ev.request }]);
           break;
         }
         case "ask_user_question": {
-          setTimeline((prev) => [
+          updateTarget((prev) => [
             ...prev,
             { id: nextId(), kind: "question", questionId: ev.id, request: ev.request },
           ]);
           break;
         }
         case "ask_plan_approval": {
-          setTimeline((prev) => [
+          updateTarget((prev) => [
             ...prev,
             { id: nextId(), kind: "plan_approval", planId: ev.id, plan: ev.plan },
           ]);
           break;
         }
         case "status_update": {
-          setAgentStatus({ state: ev.state, step: ev.step });
+          if (!evSid || evSid === activeSessionIdRef.current) {
+            setAgentStatus({ state: ev.state, step: ev.step });
+          }
           setState((prev) =>
             prev
               ? {
@@ -239,14 +269,13 @@ export const App: React.FC = () => {
         }
         case "system_notice": {
           const msg = String(ev.message ?? "");
-          // Suppress noisy internal steer notices — rendered cleanly as CC-Haha dashed queue pill instead!
           if (msg.startsWith("Queued steering message")) {
             break;
           }
           if (msg.startsWith("Injected & persisted") && msg.includes("steer message")) {
             setQueuedSteers((prev) => {
               if (prev.length > 0) {
-                setTimeline((tl) => [
+                updateTarget((tl) => [
                   ...tl,
                   ...prev.map((q) => ({ id: nextId(), kind: "user" as const, text: q.text })),
                 ]);
@@ -255,7 +284,7 @@ export const App: React.FC = () => {
             });
             break;
           }
-          setTimeline((prev) => {
+          updateTarget((prev) => {
             const last = prev[prev.length - 1];
             if (last && last.kind === "notice" && last.text === msg) return prev;
             return [...prev, { id: nextId(), kind: "notice", text: msg, isError: ev.level === "error" }];
@@ -263,14 +292,14 @@ export const App: React.FC = () => {
           break;
         }
         case "error": {
-          setTimeline((prev) => [...prev, { id: nextId(), kind: "notice", text: ev.message, isError: true }]);
+          updateTarget((prev) => [...prev, { id: nextId(), kind: "notice", text: ev.message, isError: true }]);
           break;
         }
         case "turn_end": {
           activeAssistantId.current = null;
           activeThinkingId.current = null;
           const now = Date.now();
-          setTimeline((prev) =>
+          updateTarget((prev) =>
             prev.map((it) =>
               it.kind === "thinking" && it.streaming
                 ? { ...it, streaming: false, durationMs: it.startedAt ? now - it.startedAt : it.durationMs }
@@ -296,15 +325,10 @@ export const App: React.FC = () => {
     const isRewind = command.trim().startsWith("/rewind");
     const isSilentStateCmd = /^\/(mode|model|effort|sandbox|status|compact|rewind)\b/.test(command.trim());
     if (data.state) {
+      activeSessionIdRef.current = data.state.sessionId;
       setState(data.state);
       if (isRewind) {
-        setTimeline(
-          data.state.recentMessages.map((m) =>
-            m.role === "user"
-              ? { id: nextId(), kind: "user", text: m.content, images: m.images, imagesCount: m.images?.length }
-              : { id: nextId(), kind: "assistant", text: m.content },
-          ),
-        );
+        setSessionTimeline(data.state.sessionId, hydrateFromState(data.state));
       }
     }
     if (data.output) {
@@ -332,7 +356,9 @@ export const App: React.FC = () => {
     activeAssistantId.current = null;
     activeThinkingId.current = null;
     if (data.state) {
+      activeSessionIdRef.current = data.state.sessionId;
       setState(data.state);
+      setSessionTimeline(data.state.sessionId, []);
       upsertSessionTab(data.state.sessionId, "新对话");
     }
   };
@@ -349,16 +375,11 @@ export const App: React.FC = () => {
     activeAssistantId.current = null;
     activeThinkingId.current = null;
     if (data.state) {
+      activeSessionIdRef.current = data.state.sessionId;
       setState(data.state);
       const sess = data.state.sessions.find((s) => s.sessionId === data.state!.sessionId);
       upsertSessionTab(data.state.sessionId, sess?.preview || "会话");
-      setTimeline(
-        data.state.recentMessages.map((m) =>
-          m.role === "user"
-            ? { id: nextId(), kind: "user", text: m.content, images: m.images, imagesCount: m.images?.length }
-            : { id: nextId(), kind: "assistant", text: m.content },
-        ),
-      );
+      setSessionTimeline(data.state.sessionId, hydrateFromState(data.state));
     }
   };
 

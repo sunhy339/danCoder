@@ -95,7 +95,8 @@ export async function startDesktopBridgeServer(
   let lastContextTokens = 0;
 
   const broadcast = (payload: Record<string, unknown>) => {
-    const line = `data: ${JSON.stringify(payload)}\n\n`;
+    const enriched = payload.sessionId ? payload : { ...payload, sessionId: controller.getSessionId() };
+    const line = `data: ${JSON.stringify(enriched)}\n\n`;
     for (const res of sseClients) {
       try {
         res.write(line);
@@ -165,6 +166,7 @@ export async function startDesktopBridgeServer(
       checkpoints: controller.checkpointManager.listCheckpoints(),
       sessions: controller.listSavedSessions(),
       recentMessages,
+      timeline: controller.getSessionTimeline(120),
       plugins: controller.pluginLoader.getLoadedPlugins(),
       pluginsSummary: controller.pluginLoader.getStatusSummary(),
       lspSummary: controller.persistentLsp.getStatusSummary(),
@@ -211,27 +213,41 @@ export async function startDesktopBridgeServer(
   const html = renderDesktopHtml();
   const staticUiDir = getStaticUiDir();
 
-  // Persistent interactive shell session for xterm.js terminal
-  let termProc: ChildProcessWithoutNullStreams | null = null;
-  const termClients = new Set<http.ServerResponse>();
-  const termBuffer: string[] = [];
+  // Multi-instance persistent interactive shell sessions (isolated by termId)
+  interface TermSession {
+    proc: ChildProcessWithoutNullStreams | null;
+    clients: Set<http.ServerResponse>;
+    buffer: string[];
+  }
+  const termSessions = new Map<string, TermSession>();
 
-  const emitTerm = (raw: string) => {
+  const getTermSession = (id: string): TermSession => {
+    let s = termSessions.get(id);
+    if (!s) {
+      s = { proc: null, clients: new Set(), buffer: [] };
+      termSessions.set(id, s);
+    }
+    return s;
+  };
+
+  const emitTerm = (id: string, raw: string) => {
+    const s = getTermSession(id);
     const chunk = raw.replace(/\r?\n/g, "\r\n");
-    termBuffer.push(chunk);
-    if (termBuffer.length > 250) termBuffer.shift();
+    s.buffer.push(chunk);
+    if (s.buffer.length > 250) s.buffer.shift();
     const payload = `data: ${JSON.stringify({ type: "data", chunk })}\n\n`;
-    for (const c of termClients) {
+    for (const c of s.clients) {
       try {
         c.write(payload);
       } catch {
-        termClients.delete(c);
+        s.clients.delete(c);
       }
     }
   };
 
-  const ensureTerminal = () => {
-    if (termProc && !termProc.killed && termProc.exitCode === null) return termProc;
+  const ensureTerminal = (id: string) => {
+    const s = getTermSession(id);
+    if (s.proc && !s.proc.killed && s.proc.exitCode === null) return s.proc;
     const isWin = process.platform === "win32";
     const shellCmd = isWin ? "powershell.exe" : process.env.SHELL || "/bin/bash";
     const shellArgs = isWin ? ["-NoLogo", "-NoExit", "-Command", "-"] : ["-i"];
@@ -239,20 +255,20 @@ export async function startDesktopBridgeServer(
       cwd: controller.config.workspaceRoot,
       env: { ...process.env, TERM: "xterm-256color", FORCE_COLOR: "1" },
     });
-    termProc = child;
+    s.proc = child;
     if (isWin) {
       child.stdin.write(
         "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; Write-Host \"`e[32mDanCoder Shell Ready`e[0m (`\"$(Get-Location)`\")\"`n",
       );
     } else {
-      emitTerm(`\x1b[32mDanCoder Shell Ready\x1b[0m (${controller.config.workspaceRoot})\r\n`);
+      emitTerm(id, `\x1b[32mDanCoder Shell Ready\x1b[0m (${controller.config.workspaceRoot})\r\n`);
     }
-    child.stdout.on("data", (buf: Buffer) => emitTerm(buf.toString("utf8")));
-    child.stderr.on("data", (buf: Buffer) => emitTerm(`\x1b[31m${buf.toString("utf8")}\x1b[0m`));
+    child.stdout.on("data", (buf: Buffer) => emitTerm(id, buf.toString("utf8")));
+    child.stderr.on("data", (buf: Buffer) => emitTerm(id, `\x1b[31m${buf.toString("utf8")}\x1b[0m`));
     child.on("close", (code) => {
-      if (termProc === child) {
-        emitTerm(`\r\n\x1b[90m[shell exited with code ${code ?? 0}]\x1b[0m\r\n`);
-        termProc = null;
+      if (s.proc === child) {
+        emitTerm(id, `\r\n\x1b[90m[shell exited with code ${code ?? 0}]\x1b[0m\r\n`);
+        s.proc = null;
       }
     });
     return child;
@@ -517,25 +533,28 @@ export async function startDesktopBridgeServer(
       }
 
       if (method === "GET" && pathname === "/api/term/stream") {
+        const termId = parsedUrl.searchParams.get("id") || "bottom";
         res.writeHead(200, {
           "Content-Type": "text/event-stream; charset=utf-8",
           "Cache-Control": "no-cache",
           Connection: "keep-alive",
         });
         res.write(`: connected\n\n`);
-        ensureTerminal();
-        for (const chunk of termBuffer) {
+        ensureTerminal(termId);
+        const s = getTermSession(termId);
+        for (const chunk of s.buffer) {
           res.write(`data: ${JSON.stringify({ type: "data", chunk })}\n\n`);
         }
-        termClients.add(res);
-        req.on("close", () => termClients.delete(res));
+        s.clients.add(res);
+        req.on("close", () => s.clients.delete(res));
         return;
       }
 
       if (method === "POST" && pathname === "/api/term/input") {
         const body = await readJsonBody(req);
+        const termId = String(body.id ?? "bottom");
         const data = String(body.data ?? "");
-        const proc = ensureTerminal();
+        const proc = ensureTerminal(termId);
         if (data) {
           proc.stdin.write(data.replace(/\r/g, "\n"));
         }
@@ -544,18 +563,21 @@ export async function startDesktopBridgeServer(
       }
 
       if (method === "POST" && pathname === "/api/term/interrupt") {
-        if (termProc && !termProc.killed) {
-          if (process.platform === "win32" && termProc.pid) {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const termId = String((body as Record<string, unknown>).id ?? "bottom");
+        const s = getTermSession(termId);
+        if (s.proc && !s.proc.killed) {
+          if (process.platform === "win32" && s.proc.pid) {
             try {
-              execFileSync("taskkill", ["/PID", String(termProc.pid), "/T", "/F"], { stdio: "ignore" });
+              execFileSync("taskkill", ["/PID", String(s.proc.pid), "/T", "/F"], { stdio: "ignore" });
             } catch {
-              termProc.kill();
+              s.proc.kill();
             }
-            termProc = null;
-            emitTerm("\r\n\x1b[33m^C [已中断并重置 Shell]\x1b[0m\r\n");
-            ensureTerminal();
+            s.proc = null;
+            emitTerm(termId, "\r\n\x1b[33m^C [已中断并重置 Shell]\x1b[0m\r\n");
+            ensureTerminal(termId);
           } else {
-            termProc.kill("SIGINT");
+            s.proc.kill("SIGINT");
           }
         }
         sendJson(res, 200, { ok: true });
@@ -563,20 +585,23 @@ export async function startDesktopBridgeServer(
       }
 
       if (method === "POST" && pathname === "/api/term/reset") {
-        if (termProc && !termProc.killed) {
-          if (process.platform === "win32" && termProc.pid) {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const termId = String((body as Record<string, unknown>).id ?? "bottom");
+        const s = getTermSession(termId);
+        if (s.proc && !s.proc.killed) {
+          if (process.platform === "win32" && s.proc.pid) {
             try {
-              execFileSync("taskkill", ["/PID", String(termProc.pid), "/T", "/F"], { stdio: "ignore" });
+              execFileSync("taskkill", ["/PID", String(s.proc.pid), "/T", "/F"], { stdio: "ignore" });
             } catch {
-              termProc.kill();
+              s.proc.kill();
             }
           } else {
-            termProc.kill();
+            s.proc.kill();
           }
-          termProc = null;
+          s.proc = null;
         }
-        termBuffer.length = 0;
-        ensureTerminal();
+        s.buffer.length = 0;
+        ensureTerminal(termId);
         sendJson(res, 200, { ok: true });
         return;
       }
