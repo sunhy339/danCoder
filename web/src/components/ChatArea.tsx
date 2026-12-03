@@ -1026,7 +1026,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       )}
 
       {/* CC-Haha Floating Rounded Composer */}
-      <div className={timeline.length === 0 ? "flex-1 px-8 pt-2 pb-10 overflow-y-auto" : "px-8 pb-5 pt-2"}>
+      <div className={timeline.length === 0 ? "flex-1 px-8 pt-2 pb-10" : "px-8 pb-5 pt-2"}>
         <div className="relative mx-auto max-w-[780px]">
           {/* CC-Haha Style Dashed Queued Steering Pills */}
           {queuedSteers.length > 0 && (
@@ -1207,7 +1207,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               <div className="flex flex-wrap items-center gap-1.5">
                 <Dropdown
                   pill
-                  direction="up"
+                  direction={timeline.length === 0 ? "down" : "up"}
                   value={state.permissionMode}
                   options={MODE_OPTIONS}
                   onChange={(v) => onQuickCommand(`/mode ${v}`)}
@@ -1217,7 +1217,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
                 <Dropdown
                   ghost
-                  direction="up"
+                  direction={timeline.length === 0 ? "down" : "up"}
                   align="right"
                   searchable
                   maxWidthClass="max-w-[180px]"
@@ -1228,7 +1228,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
                 <Dropdown
                   ghost
-                  direction="up"
+                  direction={timeline.length === 0 ? "down" : "up"}
                   align="right"
                   value={state.reasoningEffort}
                   options={EFFORT_OPTIONS}
