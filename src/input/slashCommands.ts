@@ -28,6 +28,7 @@ export interface SlashCommandContext {
   handleSubagentsCommand(arg: string): string;
   handleTasksCommand(arg: string): string;
   handleRepoMapCommand(arg: string): string;
+  handleConfigCommand(arg: string): string;
   executePluginCommand(name: string, arg: string): Promise<string | null>;
   getPlanSummary(): string | null;
   handleRewindCommand(arg: string): string;
@@ -47,7 +48,8 @@ const BUILTIN_HELP = [
   "  /help                       Show this help message",
   "  /clear                      Clear current conversation and start a new session",
   "  /compact [focus]            Compact conversation history into a summary anchor",
-  "  /context | /cost            Show estimated context size & cumulative token usage",
+  "  /context | /cost            Show context size, token usage & estimated USD cost (or /context set <tokens> [ratio])",
+  "  /config [set <k> <v>]       View or update runtime settings (maxContextTokens, compactThresholdRatio, maxStepsPerTurn, toolTimeoutMs...)",
   "  /model [name]               Pick or switch active LLM model",
   "  /provider [use|set|save]    View, pick, or hot-swap LLM provider (baseUrl / apiKey)",
   "  /effort [none|low|medium|high]  Pick or switch reasoning effort",
@@ -95,9 +97,25 @@ export async function handleSlashCommand(
       return { handled: true, output: `Compacted session:\n${summary}` };
     }
 
-    case "context":
+    case "context": {
+      const parts = arg.trim().split(/\s+/).filter(Boolean);
+      if (parts[0]?.toLowerCase() === "set" && parts[1]) {
+        const flags = parts.filter((p) => p.startsWith("--")).join(" ");
+        const pos = parts.slice(1).filter((p) => !p.startsWith("--"));
+        const lines = [ctx.handleConfigCommand(`set maxContextTokens ${pos[0]} ${flags}`.trim())];
+        if (pos[1]) {
+          lines.push(ctx.handleConfigCommand(`set compactThresholdRatio ${pos[1]} ${flags}`.trim()));
+        }
+        return { handled: true, output: lines.join("\n") };
+      }
+      return { handled: true, output: ctx.getContextSummary() };
+    }
+
     case "cost":
       return { handled: true, output: ctx.getContextSummary() };
+
+    case "config":
+      return { handled: true, output: ctx.handleConfigCommand(arg) };
 
     case "model":
       if (!arg) return { handled: true, output: `Current model: ${ctx.getModel()}` };

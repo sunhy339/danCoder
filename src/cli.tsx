@@ -1,34 +1,79 @@
 #!/usr/bin/env node
 import React from "react";
 import { render } from "ink";
-import type { PermissionMode, SandboxMode } from "./contracts/types.js";
+import type { PermissionMode, ReasoningEffort, SandboxMode } from "./contracts/types.js";
 import { loadConfig } from "./input/configLoader.js";
 import { AgentController } from "./input/agentController.js";
 import { InkApp } from "./ui/InkApp.js";
 import { runHeadless } from "./ui/headlessRunner.js";
 
+const CLI_HELP = `DanCoder — Terminal Coding Agent Harness
+
+Usage: dancoder [options]
+
+Options:
+  -p, --prompt <text>         Run a single headless prompt and exit
+  --json                      Output headless result as JSON
+  --model <name>              Override active LLM model
+  --effort <level>            Reasoning effort: none | low | medium | high
+  --mode <mode>               Permission mode: default | auto-edit | plan | bypass
+  --sandbox <backend>         Sandbox backend: local | docker
+  --docker-image <image>      Docker image for docker sandbox (default: node:22-alpine)
+  --max-context <tokens>      Context window budget in tokens (e.g. 128000)
+  --compact-ratio <ratio>     Auto-compaction ratio 0.3-0.95 (default: 0.8)
+  --max-steps <n>             Max ReAct tool steps per turn (default: 25)
+  --tool-timeout <ms>         Single tool timeout in ms (default: 30000)
+  --resume <sessionId>        Resume a previous session by ID
+  -h, --help                  Show this help message
+`;
+
 function parseArgs(argv: string[]) {
   const args: {
+    help?: boolean;
     prompt?: string;
     json?: boolean;
     model?: string;
+    effort?: ReasoningEffort;
     mode?: PermissionMode;
     sandbox?: SandboxMode;
+    dockerImage?: string;
+    maxContextTokens?: number;
+    compactThresholdRatio?: number;
+    maxStepsPerTurn?: number;
+    toolTimeoutMs?: number;
     resume?: string;
   } = {};
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if ((a === "-p" || a === "--prompt") && argv[i + 1]) {
+    if (a === "-h" || a === "--help") {
+      args.help = true;
+    } else if ((a === "-p" || a === "--prompt") && argv[i + 1]) {
       args.prompt = argv[++i];
     } else if (a === "--json") {
       args.json = true;
     } else if (a === "--model" && argv[i + 1]) {
       args.model = argv[++i];
+    } else if (a === "--effort" && argv[i + 1]) {
+      args.effort = argv[++i] as ReasoningEffort;
     } else if (a === "--mode" && argv[i + 1]) {
       args.mode = argv[++i] as PermissionMode;
     } else if (a === "--sandbox" && argv[i + 1]) {
       args.sandbox = argv[++i] as SandboxMode;
+    } else if (a === "--docker-image" && argv[i + 1]) {
+      args.dockerImage = argv[++i];
+    } else if (a === "--max-context" && argv[i + 1]) {
+      const n = Number(argv[++i]);
+      if (Number.isFinite(n) && n >= 4000) args.maxContextTokens = Math.round(n);
+    } else if (a === "--compact-ratio" && argv[i + 1]) {
+      const n = Number(argv[++i]);
+      if (Number.isFinite(n) && n >= 0.3 && n <= 0.95) args.compactThresholdRatio = n;
+    } else if (a === "--max-steps" && argv[i + 1]) {
+      const n = Number(argv[++i]);
+      if (Number.isFinite(n) && n >= 1) args.maxStepsPerTurn = Math.round(n);
+    } else if (a === "--tool-timeout" && argv[i + 1]) {
+      const n = Number(argv[++i]);
+      if (Number.isFinite(n) && n >= 1000) args.toolTimeoutMs = Math.round(n);
     } else if (a === "--resume" && argv[i + 1]) {
       args.resume = argv[++i];
     }
@@ -38,10 +83,20 @@ function parseArgs(argv: string[]) {
 
 async function main() {
   const cli = parseArgs(process.argv.slice(2));
+  if (cli.help) {
+    process.stdout.write(CLI_HELP);
+    process.exit(0);
+  }
   const config = loadConfig({
     model: cli.model,
+    reasoningEffort: cli.effort,
     permissionMode: cli.mode,
     sandboxMode: cli.sandbox,
+    dockerImage: cli.dockerImage,
+    maxContextTokens: cli.maxContextTokens,
+    compactThresholdRatio: cli.compactThresholdRatio,
+    maxStepsPerTurn: cli.maxStepsPerTurn,
+    toolTimeoutMs: cli.toolTimeoutMs,
   });
 
   if (!config.apiKey) {

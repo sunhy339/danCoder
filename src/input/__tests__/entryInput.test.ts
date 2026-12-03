@@ -103,4 +103,32 @@ describe("entry_input router, slash commands & mention expansion", () => {
     expect(controller.config.apiKey).toBe("sk-new-key");
     expect(controller.config.model).toBe("custom-m");
   });
+
+  it("updates and persists runtime settings via /config and /context set", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-config-"));
+    const controller = new AgentController(makeConfig(tmp), {
+      provider: new SimpleMockProvider(),
+    });
+
+    await controller.submitInput("/config set maxContextTokens 128k --project");
+    expect(controller.config.maxContextTokens).toBe(128000);
+
+    await controller.submitInput("/config set compactThresholdRatio 85% --project");
+    expect(controller.config.compactThresholdRatio).toBe(0.85);
+
+    await controller.submitInput("/config set toolTimeoutMs 60s --session");
+    expect(controller.config.toolTimeoutMs).toBe(60000);
+
+    await controller.submitInput("/config set maxStepsPerTurn 40 --session");
+    expect(controller.config.maxStepsPerTurn).toBe(40);
+
+    await controller.submitInput("/context set 200k 75% --project");
+    expect(controller.config.maxContextTokens).toBe(200000);
+    expect(controller.config.compactThresholdRatio).toBe(0.75);
+
+    // Verify project settings file was persisted cleanly
+    const saved = JSON.parse(fs.readFileSync(path.join(tmp, ".dancoder", "settings.json"), "utf8"));
+    expect(saved.maxContextTokens).toBe(200000);
+    expect(saved.compactThresholdRatio).toBe(0.75);
+  });
 });

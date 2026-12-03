@@ -57,6 +57,13 @@ export interface CliConfigOverrides {
   apiKey?: string;
   permissionMode?: PermissionMode;
   sandboxMode?: SandboxMode;
+  dockerImage?: string;
+  maxContextTokens?: number;
+  compactThresholdRatio?: number;
+  maxStepsPerTurn?: number;
+  toolOutputMaxLines?: number;
+  toolOutputMaxBytes?: number;
+  toolTimeoutMs?: number;
 }
 
 /**
@@ -136,15 +143,26 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
       projectSettings.sandboxMode ??
       userSettings.sandboxMode ??
       "local",
-    dockerImage: projectSettings.dockerImage ?? userSettings.dockerImage ?? "node:22-alpine",
-    maxContextTokens: projectSettings.maxContextTokens ?? userSettings.maxContextTokens ?? 64000,
+    dockerImage:
+      overrides.dockerImage ?? projectSettings.dockerImage ?? userSettings.dockerImage ?? "node:22-alpine",
+    maxContextTokens:
+      overrides.maxContextTokens ?? projectSettings.maxContextTokens ?? userSettings.maxContextTokens ?? 64000,
     compactThresholdRatio:
-      projectSettings.compactThresholdRatio ?? userSettings.compactThresholdRatio ?? 0.8,
-    maxStepsPerTurn: projectSettings.maxStepsPerTurn ?? userSettings.maxStepsPerTurn ?? 25,
-    toolOutputMaxLines: projectSettings.toolOutputMaxLines ?? userSettings.toolOutputMaxLines ?? 200,
+      overrides.compactThresholdRatio ??
+      projectSettings.compactThresholdRatio ??
+      userSettings.compactThresholdRatio ??
+      0.8,
+    maxStepsPerTurn:
+      overrides.maxStepsPerTurn ?? projectSettings.maxStepsPerTurn ?? userSettings.maxStepsPerTurn ?? 25,
+    toolOutputMaxLines:
+      overrides.toolOutputMaxLines ?? projectSettings.toolOutputMaxLines ?? userSettings.toolOutputMaxLines ?? 200,
     toolOutputMaxBytes:
-      projectSettings.toolOutputMaxBytes ?? userSettings.toolOutputMaxBytes ?? 20480,
-    toolTimeoutMs: projectSettings.toolTimeoutMs ?? userSettings.toolTimeoutMs ?? 30000,
+      overrides.toolOutputMaxBytes ??
+      projectSettings.toolOutputMaxBytes ??
+      userSettings.toolOutputMaxBytes ??
+      20480,
+    toolTimeoutMs:
+      overrides.toolTimeoutMs ?? projectSettings.toolTimeoutMs ?? userSettings.toolTimeoutMs ?? 30000,
     hooks: mergedHooks,
     mcpServers: mergedMcpServers,
     permissions: mergedPermissions,
@@ -166,6 +184,32 @@ export function saveUserProviderProfile(profile: ProviderProfile): string {
   );
   list.push(profile);
   const updated: PartialSettingsFile = { ...existing, providers: list };
+  fs.writeFileSync(filePath, JSON.stringify(updated, null, 2) + "\n", "utf8");
+  return filePath;
+}
+
+/**
+ * Merges and persists settings into ~/.dancoder/settings.json (global user defaults).
+ */
+export function saveUserSettings(patch: PartialSettingsFile): string {
+  const dir = path.join(os.homedir(), ".dancoder");
+  const filePath = path.join(dir, "settings.json");
+  fs.mkdirSync(dir, { recursive: true });
+  const existing = readJsonFile(filePath);
+  const updated: PartialSettingsFile = { ...existing, ...patch };
+  fs.writeFileSync(filePath, JSON.stringify(updated, null, 2) + "\n", "utf8");
+  return filePath;
+}
+
+/**
+ * Merges and persists settings into <workspace>/.dancoder/settings.json (project overrides).
+ */
+export function saveProjectSettings(workspaceRoot: string, patch: PartialSettingsFile): string {
+  const dir = path.join(workspaceRoot, ".dancoder");
+  const filePath = path.join(dir, "settings.json");
+  fs.mkdirSync(dir, { recursive: true });
+  const existing = readJsonFile(filePath);
+  const updated: PartialSettingsFile = { ...existing, ...patch };
   fs.writeFileSync(filePath, JSON.stringify(updated, null, 2) + "\n", "utf8");
   return filePath;
 }

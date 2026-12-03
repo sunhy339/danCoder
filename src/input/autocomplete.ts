@@ -35,8 +35,9 @@ const BUILTIN_COMMANDS: SuggestionItem[] = [
   { value: "/execute", label: "/execute", description: "Approve plan & execute step-by-step" },
   { value: "/sandbox", label: "/sandbox [local|docker]", description: "Pick or switch sandbox backend" },
   { value: "/compact", label: "/compact [focus]", description: "Compact context into summary anchor" },
-  { value: "/context", label: "/context", description: "Show token budget, cache & usage" },
+  { value: "/context", label: "/context [set <n>]", description: "Show token budget or set max context" },
   { value: "/cost", label: "/cost", description: "Show estimated USD cost, tokens & cache hit rate" },
+  { value: "/config", label: "/config [set <k> <v>]", description: "View or persist runtime settings (context, steps, timeout...)" },
   { value: "/resume", label: "/resume [sessionId]", description: "List or resume saved sessions" },
   { value: "/rewind", label: "/rewind [checkpointId]", description: "Rewind files & conversation to a prior turn" },
   { value: "/tools", label: "/tools", description: "List registered tools" },
@@ -131,8 +132,18 @@ export function getSlashSuggestions(
   return all.filter((item) => item.value.toLowerCase().includes(query));
 }
 
+const CONFIG_KEY_OPTIONS: SuggestionItem[] = [
+  { value: "set maxContextTokens ", label: "maxContextTokens", description: "Context window budget (e.g. 128k, 200k)" },
+  { value: "set compactThresholdRatio ", label: "compactThresholdRatio", description: "Auto-compact ratio (e.g. 0.8 or 80%)" },
+  { value: "set maxStepsPerTurn ", label: "maxStepsPerTurn", description: "Max ReAct steps per turn (default 25)" },
+  { value: "set toolTimeoutMs ", label: "toolTimeoutMs", description: "Single tool timeout (e.g. 30s, 60s)" },
+  { value: "set toolOutputMaxLines ", label: "toolOutputMaxLines", description: "Tool output max lines (default 200)" },
+  { value: "set toolOutputMaxBytes ", label: "toolOutputMaxBytes", description: "Tool output max bytes (e.g. 20k, 32k)" },
+  { value: "set dockerImage ", label: "dockerImage", description: "Docker sandbox image (e.g. node:22-alpine)" },
+];
+
 /**
- * Provides argument autocomplete when user types "/mode ", "/sandbox ", "/effort ", or "/model ".
+ * Provides argument autocomplete when user types "/mode ", "/sandbox ", "/effort ", "/model ", or "/config ".
  */
 export function getSlashArgSuggestions(
   input: string,
@@ -153,6 +164,8 @@ export function getSlashArgSuggestions(
     pool = SANDBOX_OPTIONS;
   } else if (cmd === "effort") {
     pool = EFFORT_OPTIONS;
+  } else if (cmd === "config") {
+    pool = CONFIG_KEY_OPTIONS;
   } else if (cmd === "model") {
     pool = availableModels.map((m) => ({
       value: m,

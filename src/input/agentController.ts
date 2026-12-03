@@ -32,7 +32,7 @@ import { DiagnosticsEngine } from "../extensions/lspDiagnostics.js";
 import { BackgroundTaskManager } from "../extensions/backgroundTaskManager.js";
 import { RepoMapEngine } from "../extensions/repoMap.js";
 import { resolveSafePath } from "../tools/sandbox.js";
-import { saveUserProviderProfile } from "./configLoader.js";
+import { saveProjectSettings, saveUserProviderProfile, saveUserSettings } from "./configLoader.js";
 import { expandFileMentions } from "./mentionExpander.js";
 import { handleSlashCommand } from "./slashCommands.js";
 
@@ -289,6 +289,199 @@ export class AgentController {
     return `${key.slice(0, 6)}...${key.slice(-4)}`;
   }
 
+  private parseShorthandInt(raw: string): number {
+    const s = raw.trim().toLowerCase();
+    if (/^\d+(?:\.\d+)?k$/.test(s)) return Math.round(parseFloat(s.slice(0, -1)) * 1000);
+    if (/^\d+(?:\.\d+)?m$/.test(s)) return Math.round(parseFloat(s.slice(0, -1)) * 1_000_000);
+    if (/^\d+(?:\.\d+)?s$/.test(s)) return Math.round(parseFloat(s.slice(0, -1)) * 1000);
+    if (/^\d+(?:\.\d+)?ms$/.test(s)) return Math.round(parseFloat(s.slice(0, -2)));
+    return Math.round(Number(s));
+  }
+
+  private parseShorthandRatio(raw: string): number {
+    const s = raw.trim();
+    if (s.endsWith("%")) return Number(s.slice(0, -1)) / 100;
+    const n = Number(s);
+    return n > 1 && n <= 100 ? n / 100 : n;
+  }
+
+  handleConfigCommand(arg: string): string {
+    const tokens = arg.trim().split(/\s+/).filter(Boolean);
+    const sub = (tokens[0] ?? "").toLowerCase();
+
+    if (!sub || sub === "list" || sub === "show") {
+      const microTokens = Math.round(this.config.maxContextTokens * 0.65);
+      const fullTokens = Math.round(this.config.maxContextTokens * this.config.compactThresholdRatio);
+      return [
+        "Current Runtime Settings:",
+        `  maxContextTokens      : ${this.config.maxContextTokens.toLocaleString()}  (micro-compact @ 65% = ${microTokens.toLocaleString()}, full-compact @ ${Math.round(this.config.compactThresholdRatio * 100)}% = ${fullTokens.toLocaleString()})`,
+        `  compactThresholdRatio : ${this.config.compactThresholdRatio} (${Math.round(this.config.compactThresholdRatio * 100)}%)`,
+        `  maxStepsPerTurn       : ${this.config.maxStepsPerTurn}`,
+        `  toolTimeoutMs         : ${this.config.toolTimeoutMs}ms (${(this.config.toolTimeoutMs / 1000).toFixed(1)}s)`,
+        `  toolOutputMaxLines    : ${this.config.toolOutputMaxLines}`,
+        `  toolOutputMaxBytes    : ${this.config.toolOutputMaxBytes} bytes`,
+        `  dockerImage           : ${this.config.dockerImage}`,
+        `  model / effort        : ${this.config.model} / ${this.config.reasoningEffort}`,
+        `  mode / sandbox        : ${this.permissionGate.getMode()} / ${this.config.sandboxMode}`,
+        "",
+        "Usage:",
+        "  /config set <key> <value> [--project|--session]",
+        "Examples:",
+        "  /config set maxContextTokens 128k",
+        "  /config set compactThresholdRatio 85%",
+        "  /config set maxStepsPerTurn 50",
+        "  /config set toolTimeoutMs 60s",
+        "  /config set dockerImage python:3.12-slim",
+        "(Defaults to saving globally in ~/.dancoder/settings.json; add --project for workspace or --session for memory only.)",
+      ].join("\n");
+    }
+
+    if (sub === "set") {
+      const flagSet = new Set(tokens.slice(1).filter((t) => t.startsWith("--")));
+      const positional = tokens.slice(1).filter((t) => !t.startsWith("--"));
+      if (positional.length < 2) {
+        return "Usage: /config set <key> <value> [--project|--session]";
+      }
+      const rawKey = positional[0].toLowerCase();
+      const rawVal = positional[1];
+      const scope = flagSet.has("--session") ? "session" : flagSet.has("--project") ? "project" : "user";
+
+      const keyAliases: Record<string, string> = {
+        maxcontexttokens: "maxContextTokens",
+        context: "maxContextTokens",
+        max_context: "maxContextTokens",
+        compactthresholdratio: "compactThresholdRatio",
+        compact: "compactThresholdRatio",
+        compact_ratio: "compactThresholdRatio",
+        maxstepsperturn: "maxStepsPerTurn",
+        steps: "maxStepsPerTurn",
+        max_steps: "maxStepsPerTurn",
+        tooltimeoutms: "toolTimeoutMs",
+        timeout: "toolTimeoutMs",
+        tool_timeout: "toolTimeoutMs",
+        tooloutputmaxlines: "toolOutputMaxLines",
+        max_lines: "toolOutputMaxLines",
+        tooloutputmaxbytes: "toolOutputMaxBytes",
+        max_bytes: "toolOutputMaxBytes",
+        dockerimage: "dockerImage",
+        docker_image: "dockerImage",
+        model: "model",
+        effort: "reasoningEffort",
+        reasoningeffort: "reasoningEffort",
+        mode: "permissionMode",
+        permissionmode: "permissionMode",
+        sandbox: "sandboxMode",
+        sandboxmode: "sandboxMode",
+      };
+
+      const canonical = keyAliases[rawKey];
+      if (!canonical) {
+        return `Unknown config key "${positional[0]}". Run /config to see supported keys.`;
+      }
+
+      const patch: Record<string, unknown> = {};
+      let displayVal = rawVal;
+
+      if (canonical === "maxContextTokens") {
+        const n = this.parseShorthandInt(rawVal);
+        if (!Number.isFinite(n) || n < 4000 || n > 2_000_000) {
+          return `Invalid maxContextTokens "${rawVal}". Must be between 4000 and 2000000 (e.g. 128k).`;
+        }
+        this.config.maxContextTokens = n;
+        patch.maxContextTokens = n;
+        displayVal = `${n.toLocaleString()} tokens`;
+      } else if (canonical === "compactThresholdRatio") {
+        const r = this.parseShorthandRatio(rawVal);
+        if (!Number.isFinite(r) || r < 0.3 || r > 0.95) {
+          return `Invalid compactThresholdRatio "${rawVal}". Must be between 0.3 and 0.95 (or 30%..95%).`;
+        }
+        const rounded = Math.round(r * 1000) / 1000;
+        this.config.compactThresholdRatio = rounded;
+        patch.compactThresholdRatio = rounded;
+        displayVal = `${rounded} (${Math.round(rounded * 100)}%)`;
+      } else if (canonical === "maxStepsPerTurn") {
+        const n = Math.round(Number(rawVal));
+        if (!Number.isFinite(n) || n < 1 || n > 200) {
+          return `Invalid maxStepsPerTurn "${rawVal}". Must be between 1 and 200.`;
+        }
+        this.config.maxStepsPerTurn = n;
+        patch.maxStepsPerTurn = n;
+        displayVal = String(n);
+      } else if (canonical === "toolTimeoutMs") {
+        const n = this.parseShorthandInt(rawVal);
+        if (!Number.isFinite(n) || n < 1000 || n > 600_000) {
+          return `Invalid toolTimeoutMs "${rawVal}". Must be between 1000 and 600000 ms (e.g. 60s).`;
+        }
+        this.config.toolTimeoutMs = n;
+        patch.toolTimeoutMs = n;
+        displayVal = `${n}ms`;
+      } else if (canonical === "toolOutputMaxLines") {
+        const n = Math.round(Number(rawVal));
+        if (!Number.isFinite(n) || n < 20 || n > 5000) {
+          return `Invalid toolOutputMaxLines "${rawVal}". Must be between 20 and 5000.`;
+        }
+        this.config.toolOutputMaxLines = n;
+        patch.toolOutputMaxLines = n;
+        displayVal = String(n);
+      } else if (canonical === "toolOutputMaxBytes") {
+        const n = this.parseShorthandInt(rawVal);
+        if (!Number.isFinite(n) || n < 2048 || n > 524_288) {
+          return `Invalid toolOutputMaxBytes "${rawVal}". Must be between 2048 and 524288 bytes (e.g. 32k).`;
+        }
+        this.config.toolOutputMaxBytes = n;
+        patch.toolOutputMaxBytes = n;
+        displayVal = `${n} bytes`;
+      } else if (canonical === "dockerImage") {
+        this.config.dockerImage = rawVal;
+        patch.dockerImage = rawVal;
+        if (this.config.sandboxMode === "docker") {
+          this.sandbox.dispose?.();
+          this.sandbox = createSandboxBackend(this.config);
+          this.toolPipeline = this.createPipeline();
+          this.reactLoop = this.createLoop();
+        }
+      } else if (canonical === "model") {
+        this.config.model = rawVal;
+        patch.model = rawVal;
+      } else if (canonical === "reasoningEffort") {
+        if (!["none", "low", "medium", "high"].includes(rawVal)) {
+          return `Invalid reasoningEffort "${rawVal}". Use: none | low | medium | high.`;
+        }
+        this.config.reasoningEffort = rawVal as ReasoningEffort;
+        patch.reasoningEffort = rawVal;
+      } else if (canonical === "permissionMode") {
+        if (!["default", "auto-edit", "plan", "bypass"].includes(rawVal)) {
+          return `Invalid permissionMode "${rawVal}". Use: default | auto-edit | plan | bypass.`;
+        }
+        this.config.permissionMode = rawVal as PermissionMode;
+        this.permissionGate.setMode(rawVal as PermissionMode);
+        patch.permissionMode = rawVal;
+      } else if (canonical === "sandboxMode") {
+        if (!["local", "docker"].includes(rawVal)) {
+          return `Invalid sandboxMode "${rawVal}". Use: local | docker.`;
+        }
+        this.config.sandboxMode = rawVal as SandboxMode;
+        this.sandbox.dispose?.();
+        this.sandbox = createSandboxBackend(this.config);
+        this.toolPipeline = this.createPipeline();
+        this.reactLoop = this.createLoop();
+        patch.sandboxMode = rawVal;
+      }
+
+      if (scope === "user") {
+        const savedPath = saveUserSettings(patch);
+        return `Updated ${canonical} = ${displayVal} (saved globally to ${savedPath}).`;
+      }
+      if (scope === "project") {
+        const savedPath = saveProjectSettings(this.config.workspaceRoot, patch);
+        return `Updated ${canonical} = ${displayVal} (saved to project ${savedPath}).`;
+      }
+      return `Updated ${canonical} = ${displayVal} (current session only).`;
+    }
+
+    return "Usage: /config [list | set <key> <value> [--project|--session]]";
+  }
+
   updateProviderRuntime(opts: {
     baseUrl?: string;
     apiKey?: string;
@@ -476,6 +669,7 @@ export class AgentController {
         handleSubagentsCommand: (arg: string) => this.subagentRunner.getSummary(arg),
         handleTasksCommand: (arg: string) => this.backgroundTasks.getSummary(arg),
         handleRepoMapCommand: (arg: string) => this.repoMapEngine.buildRepoMap(arg || undefined),
+        handleConfigCommand: (arg: string) => this.handleConfigCommand(arg),
         executePluginCommand: (name: string, arg: string) =>
           this.pluginLoader.executeCommand(name, arg),
         getPlanSummary: () => {
