@@ -1,24 +1,18 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  Activity,
   ArrowUp,
-  Brain,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
-  FileCode2,
-  GitBranch,
-  Globe,
+  Folder,
   HelpCircle,
-  Image as ImageIcon,
   Loader2,
-  Puzzle,
-  Search,
+  MessageSquare,
+  Plus,
   ShieldAlert,
   Sparkles,
   Square,
-  Terminal,
   X,
-  XCircle,
 } from "lucide-react";
 import type { AppState, ImageChip, TimelineItem } from "../types";
 import { DiffView, MarkdownView } from "./MarkdownView";
@@ -35,85 +29,108 @@ interface ChatAreaProps {
   onSend: (text?: string) => void;
   onStop: () => void;
   onQuickCommand: (cmd: string) => void;
+  onOpenHarnessTab: () => void;
   onResolveApproval: (callId: string, decision: string, reason?: string) => void;
   onResolveQuestion: (id: string, selected: string[], customText?: string, cancelled?: boolean) => void;
   onResolvePlan: (id: string, decision: string) => void;
 }
 
 const SLASH_HINTS = [
-  { cmd: "/plan", desc: "Enter read-only Plan mode & decompose task" },
-  { cmd: "/diff", desc: "Inspect colorized workspace git diff" },
-  { cmd: "/commit", desc: "Draft commit message & commit changes" },
-  { cmd: "/repomap", desc: "Show centrality-ranked structural RepoMap" },
-  { cmd: "/compact", desc: "Compact conversation into summary anchor" },
-  { cmd: "/cost", desc: "Show token budget, cache hit & USD cost" },
-  { cmd: "/config", desc: "View or update runtime settings" },
-  { cmd: "/plugins reload", desc: "Hot-reload all Mini-Cordis plugins" },
-  { cmd: "/lsp", desc: "Inspect persistent LSP & TS engine status" },
+  { cmd: "/plan", desc: "进入只读规划模式并拆解任务" },
+  { cmd: "/diff", desc: "查看工作区彩色 Git Diff" },
+  { cmd: "/commit", desc: "根据 Diff 生成规范提交信息并提交" },
+  { cmd: "/repomap", desc: "生成按中心度排序的代码结构图" },
+  { cmd: "/compact", desc: "立即压缩上下文生成摘要锚点" },
+  { cmd: "/cost", desc: "查看 Token 预算、缓存命中率与美元费用" },
+  { cmd: "/plugins reload", desc: "热重载全部 Mini-Cordis 插件" },
+  { cmd: "/lsp", desc: "查看常驻 LSP 与 TS 引擎状态" },
 ];
 
-function getToolIcon(name: string) {
-  if (name.includes("shell") || name.includes("task")) return <Terminal className="h-3.5 w-3.5 text-amber-400" />;
-  if (name.includes("web")) return <Globe className="h-3.5 w-3.5 text-sky-400" />;
-  if (name.includes("grep") || name.includes("glob") || name.includes("search") || name.includes("lsp"))
-    return <Search className="h-3.5 w-3.5 text-purple-400" />;
-  if (name.includes("plugin")) return <Puzzle className="h-3.5 w-3.5 text-pink-400" />;
-  if (name.includes("subagent")) return <GitBranch className="h-3.5 w-3.5 text-emerald-400" />;
-  return <FileCode2 className="h-3.5 w-3.5 text-sky-400" />;
+function fmtK(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(n || 0);
 }
 
-const ToolCard: React.FC<{ item: Extract<TimelineItem, { kind: "tool" }> }> = ({ item }) => {
-  const [open, setOpen] = useState(Boolean(item.diff));
-  useEffect(() => {
-    if (item.diff) setOpen(true);
-  }, [item.diff]);
+const ContextRing: React.FC<{ pct: number; onClick: () => void }> = ({ pct, onClick }) => {
+  const r = 6.5;
+  const c = 2 * Math.PI * r;
+  const clamped = Math.min(100, Math.max(0, pct));
+  const offset = c - (clamped / 100) * c;
+  const stroke = clamped >= 80 ? "#e11d48" : clamped >= 65 ? "#d97706" : "#52525b";
+  return (
+    <button
+      onClick={onClick}
+      title="点击查看 Context / Cache / 压缩透视"
+      className="inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100 transition-colors cursor-pointer"
+    >
+      <svg className="h-4 w-4 -rotate-90" viewBox="0 0 18 18">
+        <circle cx="9" cy="9" r={r} fill="none" stroke="#e4e4e7" strokeWidth="2" />
+        <circle
+          cx="9"
+          cy="9"
+          r={r}
+          fill="none"
+          stroke={stroke}
+          strokeWidth="2"
+          strokeDasharray={c}
+          strokeDashoffset={offset}
+          strokeLinecap="round"
+        />
+      </svg>
+      <span className="font-mono text-[11.5px]">{clamped}%</span>
+    </button>
+  );
+};
 
-  const argPreview = Object.entries(item.args || {})
+const ToolRow: React.FC<{
+  item: Extract<TimelineItem, { kind: "tool" }>;
+  defaultExpanded?: boolean;
+}> = ({ item, defaultExpanded = false }) => {
+  const [open, setOpen] = useState(defaultExpanded || Boolean(item.diff));
+  useEffect(() => {
+    if (defaultExpanded || item.diff) setOpen(true);
+  }, [defaultExpanded, item.diff]);
+
+  const argSummary = Object.entries(item.args || {})
     .slice(0, 2)
-    .map(([k, v]) => `${k}=${typeof v === "string" ? v.slice(0, 48) : JSON.stringify(v).slice(0, 40)}`)
+    .map(([k, v]) => `${k}=${typeof v === "string" ? v.slice(0, 42) : JSON.stringify(v).slice(0, 32)}`)
     .join(" ");
 
   return (
-    <div className="overflow-hidden rounded-xl border border-zinc-800/90 bg-zinc-900/60">
+    <div className="py-0.5">
       <button
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-zinc-800/50 transition-colors cursor-pointer"
+        className="group inline-flex max-w-full items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-[12.5px] text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 transition-colors cursor-pointer"
       >
-        <div className="flex min-w-0 items-center gap-2">
-          {open ? (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-          )}
-          {getToolIcon(item.toolName)}
-          <span className="font-mono text-[12.5px] font-semibold text-zinc-100">{item.toolName}</span>
-          {argPreview && (
-            <span className="truncate font-mono text-[11.5px] text-zinc-500">{argPreview}</span>
-          )}
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5 font-mono text-[11px]">
-          {item.status === "running" ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2 py-0.5 text-sky-300">
-              <Loader2 className="h-3 w-3 animate-spin" /> running
-            </span>
-          ) : item.status === "error" ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2 py-0.5 text-rose-300">
-              <XCircle className="h-3 w-3" /> ERR {item.durationMs ?? 0}ms
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-emerald-300">
-              <CheckCircle2 className="h-3 w-3" /> {item.durationMs ?? 0}ms
-            </span>
-          )}
-        </div>
+        {item.status === "running" ? (
+          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-600" />
+        ) : open ? (
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+        ) : (
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+        )}
+        <span className="font-medium text-zinc-700">DanCoder: {item.toolName}</span>
+        {argSummary && <span className="truncate font-mono text-[11.5px] text-zinc-400">{argSummary}</span>}
+        <span
+          className={`shrink-0 font-mono text-[11px] ${
+            item.status === "error"
+              ? "text-rose-600"
+              : item.status === "running"
+                ? "text-blue-600"
+                : "text-zinc-400"
+          }`}
+        >
+          {item.status === "running" ? "运行中" : `${item.durationMs ?? 0}ms`}
+        </span>
       </button>
       {open && (
-        <div className="border-t border-zinc-800/80 p-3 space-y-2">
+        <div className="mt-1.5 ml-5">
           {item.diff ? (
             <DiffView diff={item.diff} />
           ) : (
-            <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] text-zinc-300">
-              {item.output || "(waiting for output...)"}
+            <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-zinc-200 bg-[#FAFAFA] p-3 font-mono text-[12px] text-zinc-700">
+              {item.output || "(等待输出...)"}
             </pre>
           )}
         </div>
@@ -130,51 +147,51 @@ const ApprovalCard: React.FC<{
   const done = Boolean(item.resolved);
   return (
     <div
-      className={`rounded-xl border border-amber-500/50 bg-amber-500/5 p-3.5 space-y-3 ${
+      className={`rounded-2xl border border-amber-300 bg-amber-50/70 p-4 space-y-3 ${
         done ? "opacity-60" : ""
       }`}
     >
       <div className="flex items-center justify-between">
-        <div className="inline-flex items-center gap-2 text-[13px] font-semibold text-amber-300">
-          <ShieldAlert className="h-4 w-4" />
-          Permission Required · {item.request.riskLevel}
+        <div className="inline-flex items-center gap-2 text-[13px] font-semibold text-amber-800">
+          <ShieldAlert className="h-4 w-4 text-amber-600" />
+          需要权限确认 · {item.request.riskLevel}
         </div>
-        {done && <span className="font-mono text-[11px] text-zinc-400">[{item.resolved}]</span>}
+        {done && <span className="font-mono text-[11px] text-zinc-500">[{item.resolved}]</span>}
       </div>
-      <div className="rounded-lg bg-zinc-950/80 px-3 py-2 font-mono text-[12px] text-zinc-200">
+      <div className="rounded-xl border border-amber-200/80 bg-white px-3 py-2 font-mono text-[12px] text-zinc-800">
         {item.request.summary}
       </div>
       {!done && (
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => onResolve(item.request.callId, "allow")}
-            className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-emerald-500 cursor-pointer"
+            className="rounded-lg bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
           >
-            Allow Once
+            允许一次
           </button>
           <button
             onClick={() => onResolve(item.request.callId, "allow_session")}
-            className="rounded-lg bg-sky-600 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-sky-500 cursor-pointer"
+            className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-[12px] font-medium text-zinc-800 hover:bg-zinc-50 cursor-pointer"
           >
-            Allow Session ({item.request.scopeRule})
+            本会话放行 ({item.request.scopeRule})
           </button>
           <button
             onClick={() => onResolve(item.request.callId, "allow_always")}
-            className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-[12px] font-medium text-amber-200 hover:bg-amber-500/25 cursor-pointer"
+            className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-[12px] font-medium text-amber-800 hover:bg-amber-50 cursor-pointer"
           >
-            Always Save
+            永久保存规则
           </button>
           <input
             value={reason}
             onChange={(e) => setReason(e.target.value)}
-            placeholder="Optional deny reason..."
-            className="min-w-[160px] flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-[12px] text-zinc-200 outline-none focus:border-rose-400"
+            placeholder="拒绝理由（可选，会反馈给模型）"
+            className="min-w-[160px] flex-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-[12px] text-zinc-800 outline-none focus:border-zinc-500"
           />
           <button
             onClick={() => onResolve(item.request.callId, "deny", reason.trim() || undefined)}
-            className="rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-[12px] font-medium text-rose-300 hover:bg-rose-500/25 cursor-pointer"
+            className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-[12px] font-medium text-rose-600 hover:bg-rose-50 cursor-pointer"
           >
-            Deny
+            拒绝
           </button>
         </div>
       )}
@@ -200,16 +217,16 @@ const QuestionCard: React.FC<{
 
   return (
     <div
-      className={`rounded-xl border border-sky-500/50 bg-sky-500/5 p-3.5 space-y-2.5 ${
+      className={`rounded-2xl border border-blue-200 bg-blue-50/50 p-4 space-y-2.5 ${
         done ? "opacity-60" : ""
       }`}
     >
       <div className="flex items-center justify-between">
-        <div className="inline-flex items-center gap-2 text-[13px] font-semibold text-sky-300">
-          <HelpCircle className="h-4 w-4" />
+        <div className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-zinc-900">
+          <HelpCircle className="h-4 w-4 text-blue-600" />
           {item.request.question}
         </div>
-        {done && <span className="font-mono text-[11px] text-zinc-400">[{item.resolved}]</span>}
+        {done && <span className="font-mono text-[11px] text-zinc-500">[{item.resolved}]</span>}
       </div>
       {!done && (
         <>
@@ -220,16 +237,16 @@ const QuestionCard: React.FC<{
                 <button
                   key={o.label}
                   onClick={() => toggle(o.label)}
-                  className={`rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer ${
+                  className={`rounded-xl border px-3.5 py-2 text-left transition-colors cursor-pointer ${
                     active
-                      ? "border-sky-400 bg-sky-500/20 text-zinc-50"
-                      : "border-zinc-800 bg-zinc-900/80 text-zinc-200 hover:border-zinc-700"
+                      ? "border-blue-500 bg-blue-50 text-zinc-900"
+                      : "border-zinc-200 bg-white text-zinc-800 hover:border-zinc-300"
                   }`}
                 >
-                  <div className="text-[12.5px] font-medium">
+                  <div className="text-[13px] font-medium">
                     {idx + 1}. {o.label}
                   </div>
-                  {o.description && <div className="text-[11.5px] text-zinc-400">{o.description}</div>}
+                  {o.description && <div className="text-[12px] text-zinc-500">{o.description}</div>}
                 </button>
               );
             })}
@@ -238,20 +255,20 @@ const QuestionCard: React.FC<{
             <input
               value={custom}
               onChange={(e) => setCustom(e.target.value)}
-              placeholder="Or enter custom answer..."
-              className="flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-2.5 py-1.5 text-[12px] text-zinc-200 outline-none focus:border-sky-400"
+              placeholder="或输入自定义回复..."
+              className="flex-1 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-[12.5px] text-zinc-800 outline-none focus:border-blue-500"
             />
             <button
               onClick={() => onResolve(item.questionId, selected, custom.trim() || undefined, false)}
-              className="rounded-lg bg-sky-600 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-sky-500 cursor-pointer"
+              className="rounded-lg bg-zinc-900 px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
             >
-              Submit
+              提交
             </button>
             <button
               onClick={() => onResolve(item.questionId, [], undefined, true)}
-              className="rounded-lg border border-zinc-700 px-3 py-1.5 text-[12px] text-zinc-400 hover:text-zinc-200 cursor-pointer"
+              className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-[12px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
             >
-              Cancel
+              取消
             </button>
           </div>
         </>
@@ -272,10 +289,12 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   onSend,
   onStop,
   onQuickCommand,
+  onOpenHarnessTab,
   onResolveApproval,
   onResolveQuestion,
   onResolvePlan,
 }) => {
+  const [viewMode, setViewMode] = useState<"chat" | "trace">("chat");
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -303,33 +322,95 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     });
   };
 
+  const wsName = state.workspaceRoot.split(/[\\/]/).filter(Boolean).pop() || state.workspaceRoot;
+  const currentSess = state.sessions.find((s) => s.sessionId === state.sessionId);
+  const sessionTitle = currentSess?.preview || "新对话 · DanCoder 工作台";
+  const ctxPct = Math.min(100, Math.round((state.contextTokens / Math.max(1, state.maxContextTokens)) * 100));
+
+  const modeDotColor =
+    state.permissionMode === "bypass"
+      ? "bg-rose-500"
+      : state.permissionMode === "auto-edit"
+        ? "bg-emerald-500"
+        : state.permissionMode === "plan"
+          ? "bg-purple-500"
+          : "bg-blue-500";
+
   return (
-    <main className="flex flex-1 flex-col overflow-hidden bg-zinc-950">
-      {/* Scrollable Timeline */}
-      <div className="flex-1 overflow-y-auto px-6 py-5">
-        <div className="mx-auto max-w-3xl space-y-4">
+    <main className="flex flex-1 flex-col overflow-hidden bg-white">
+      {/* CC-Haha Conversation Header */}
+      <div className="flex shrink-0 items-center justify-between border-b border-[#EFEFEF] px-8 py-3">
+        <div className="min-w-0 pr-4">
+          <div className="truncate text-[14.5px] font-semibold text-zinc-900">{sessionTitle}</div>
+          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12px] text-zinc-500">
+            <span className="inline-flex items-center gap-1">
+              <Folder className="h-3.5 w-3.5 text-zinc-400" /> {wsName}
+            </span>
+            <span>·</span>
+            <span className={busy ? "text-blue-600 font-medium" : "text-emerald-600"}>
+              {busy ? "会话活跃中" : "就绪"}
+            </span>
+            <span>·</span>
+            <span className="font-mono text-[11.5px]">
+              {fmtK(state.usage.totalTokens)} tokens (缓存 {state.cacheHitRate}%)
+            </span>
+            <span>·</span>
+            <span className="font-mono text-[11.5px]">${state.estimatedCostUsd.toFixed(4)}</span>
+          </div>
+        </div>
+
+        {/* 对话 | 轨迹 Segmented Pill */}
+        <div className="inline-flex shrink-0 rounded-lg border border-zinc-200 bg-[#F4F4F5] p-0.5 text-[12px]">
+          <button
+            onClick={() => setViewMode("chat")}
+            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-all cursor-pointer ${
+              viewMode === "chat"
+                ? "bg-white font-medium text-zinc-900 shadow-2xs"
+                : "text-zinc-500 hover:text-zinc-800"
+            }`}
+          >
+            <MessageSquare className="h-3.5 w-3.5" /> 对话
+          </button>
+          <button
+            onClick={() => setViewMode("trace")}
+            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-all cursor-pointer ${
+              viewMode === "trace"
+                ? "bg-white font-medium text-zinc-900 shadow-2xs"
+                : "text-zinc-500 hover:text-zinc-800"
+            }`}
+          >
+            <Activity className="h-3.5 w-3.5" /> 轨迹
+          </button>
+        </div>
+      </div>
+
+      {/* Airy Scrollable Stream */}
+      <div className="flex-1 overflow-y-auto px-8 py-6">
+        <div className="mx-auto max-w-[780px] space-y-5">
           {timeline.length === 0 ? (
             <div className="py-16 text-center">
-              <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-sky-500/30 bg-sky-500/10">
-                <Sparkles className="h-6 w-6 text-sky-400" />
+              <div className="mx-auto mb-4 flex h-11 w-11 items-center justify-center rounded-2xl border border-zinc-200 bg-[#F7F7F8]">
+                <Sparkles className="h-5 w-5 text-blue-600" />
               </div>
-              <h1 className="text-xl font-semibold text-zinc-100">DanCoder Desktop Workspace</h1>
-              <p className="mt-1.5 text-[13px] text-zinc-400">
-                30-node Agent Harness · Persistent LSP · Mini-Cordis Hot Plugins · Time-Machine Rewind
+              <h1 className="text-[20px] font-semibold tracking-tight text-zinc-900">
+                今天想让 DanCoder 帮你做什么？
+              </h1>
+              <p className="mt-1.5 text-[13px] text-zinc-500">
+                30 节点 Agent Harness · 常驻 LSP · Mini-Cordis 热插拔插件 · 时光机回退
               </p>
               <div className="mt-8 grid grid-cols-2 gap-3 text-left">
                 {[
-                  { title: "Analyze architecture", prompt: "用 repo_map 梳理当前项目的核心模块与架构关系" },
-                  { title: "Run tests & diagnose", prompt: "运行当前项目的测试套件，如果失败请定位原因并修复" },
-                  { title: "Review uncommitted diff", prompt: "/diff" },
-                  { title: "Scaffold a live plugin", prompt: "用 manage_plugins 帮我创建一个热加载插件脚手架并演示运行" },
+                  { title: "梳理项目架构", prompt: "用 repo_map 梳理当前项目的核心模块与架构关系" },
+                  { title: "运行测试并排错", prompt: "运行当前项目的测试套件，如果失败请定位原因并修复" },
+                  { title: "审查当前代码改动", prompt: "/diff" },
+                  { title: "创建一个热加载插件", prompt: "用 manage_plugins 帮我创建一个热加载插件脚手架并演示运行" },
                 ].map((card) => (
                   <button
                     key={card.title}
                     onClick={() => onSend(card.prompt)}
-                    className="rounded-xl border border-zinc-800/90 bg-zinc-900/50 p-3.5 hover:border-sky-500/40 hover:bg-zinc-900 transition-colors cursor-pointer"
+                    className="rounded-xl border border-zinc-200 bg-white p-3.5 hover:border-zinc-300 hover:bg-[#FAFAFA] transition-colors cursor-pointer"
                   >
-                    <div className="text-[13px] font-medium text-zinc-100">{card.title}</div>
+                    <div className="text-[13.5px] font-medium text-zinc-900">{card.title}</div>
                     <div className="mt-1 truncate text-[12px] text-zinc-500">{card.prompt}</div>
                   </button>
                 ))}
@@ -340,11 +421,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               if (item.kind === "user") {
                 return (
                   <div key={item.id} className="flex justify-end">
-                    <div className="max-w-[85%] rounded-2xl rounded-tr-sm border border-sky-500/25 bg-sky-500/10 px-4 py-2.5 text-[13.5px] leading-relaxed text-zinc-100 whitespace-pre-wrap">
+                    <div className="max-w-[82%] rounded-2xl bg-[#F4F4F5] px-4 py-2.5 text-[14.5px] leading-relaxed text-zinc-900 whitespace-pre-wrap">
                       {item.text}
                       {item.imagesCount ? (
-                        <div className="mt-1.5 font-mono text-[11px] text-sky-300">
-                          [{item.imagesCount} attached image(s)]
+                        <div className="mt-1 font-mono text-[11px] text-zinc-500">
+                          [已附加 {item.imagesCount} 张图片]
                         </div>
                       ) : null}
                     </div>
@@ -353,15 +434,12 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               }
               if (item.kind === "thinking") {
                 return (
-                  <details
-                    key={item.id}
-                    className="rounded-xl border border-purple-500/25 bg-purple-500/5 px-3.5 py-2"
-                  >
-                    <summary className="inline-flex cursor-pointer items-center gap-1.5 text-[12px] font-medium text-purple-300">
-                      <Brain className="h-3.5 w-3.5" />
-                      {item.streaming ? "Thinking..." : "Thought process"}
+                  <details key={item.id} open={viewMode === "trace"} className="group">
+                    <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[12.5px] text-zinc-400 hover:text-zinc-700">
+                      <span>{item.streaming ? "思考中..." : "已思考"}</span>
+                      <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
                     </summary>
-                    <pre className="mt-2 whitespace-pre-wrap font-mono text-[12px] leading-relaxed text-zinc-400">
+                    <pre className="mt-1.5 border-l-2 border-zinc-200 pl-3 whitespace-pre-wrap font-mono text-[12px] leading-relaxed text-zinc-500">
                       {item.text}
                     </pre>
                   </details>
@@ -369,13 +447,13 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               }
               if (item.kind === "assistant") {
                 return (
-                  <div key={item.id} className="px-1">
+                  <div key={item.id}>
                     <MarkdownView content={item.text} />
                   </div>
                 );
               }
               if (item.kind === "tool") {
-                return <ToolCard key={item.id} item={item} />;
+                return <ToolRow key={item.id} item={item} defaultExpanded={viewMode === "trace"} />;
               }
               if (item.kind === "approval") {
                 return <ApprovalCard key={item.id} item={item} onResolve={onResolveApproval} />;
@@ -388,47 +466,46 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 return (
                   <div
                     key={item.id}
-                    className={`rounded-xl border border-purple-500/50 bg-purple-500/5 p-3.5 space-y-2.5 ${
+                    className={`rounded-2xl border border-purple-200 bg-purple-50/60 p-4 space-y-2.5 ${
                       done ? "opacity-60" : ""
                     }`}
                   >
-                    <div className="text-[13px] font-semibold text-purple-300">
-                      Plan Ready: {item.plan.goal}
+                    <div className="text-[13.5px] font-semibold text-purple-900">
+                      计划已就绪：{item.plan.goal}
                     </div>
                     {!done && (
                       <div className="flex flex-wrap gap-2">
                         <button
                           onClick={() => onResolvePlan(item.planId, "approve_auto_edit")}
-                          className="rounded-lg bg-emerald-600 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-emerald-500 cursor-pointer"
+                          className="rounded-lg bg-zinc-900 px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
                         >
-                          Approve &amp; Execute (auto-edit)
+                          批准并自动编辑执行
                         </button>
                         <button
                           onClick={() => onResolvePlan(item.planId, "approve_default")}
-                          className="rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-[12px] text-amber-200 cursor-pointer"
+                          className="rounded-lg border border-zinc-300 bg-white px-3.5 py-1.5 text-[12px] text-zinc-800 hover:bg-zinc-50 cursor-pointer"
                         >
-                          Approve (default)
+                          批准（逐步审批）
                         </button>
                         <button
                           onClick={() => onResolvePlan(item.planId, "keep_planning")}
-                          className="rounded-lg border border-zinc-700 px-3 py-1.5 text-[12px] text-zinc-300 cursor-pointer"
+                          className="rounded-lg border border-zinc-200 bg-white px-3.5 py-1.5 text-[12px] text-zinc-500 cursor-pointer"
                         >
-                          Keep Planning
+                          继续完善计划
                         </button>
                       </div>
                     )}
                   </div>
                 );
               }
-              // notice
               const isDiff = item.text.includes("diff --git ") || item.text.includes("\n@@ ");
               return (
                 <div
                   key={item.id}
-                  className={`rounded-xl border px-3.5 py-2.5 text-[12px] ${
+                  className={`rounded-xl border px-3.5 py-2.5 text-[12.5px] ${
                     item.isError
-                      ? "border-rose-500/35 bg-rose-500/10 text-rose-300"
-                      : "border-zinc-800 bg-zinc-900/70 text-zinc-300"
+                      ? "border-rose-200 bg-rose-50 text-rose-700"
+                      : "border-zinc-200 bg-[#FAFAFA] text-zinc-600"
                   }`}
                 >
                   {isDiff ? (
@@ -444,39 +521,37 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         </div>
       </div>
 
-      {/* Floating Codex/CC-Haha Composer */}
-      <div className="border-t border-zinc-800/80 bg-zinc-950/95 px-6 py-3.5">
-        <div className="relative mx-auto max-w-3xl">
-          {/* Slash Command Popover */}
+      {/* CC-Haha Floating Rounded Composer */}
+      <div className="px-8 pb-5 pt-2">
+        <div className="relative mx-auto max-w-[780px]">
           {slashMatches.length > 0 && (
-            <div className="absolute bottom-full left-0 right-0 mb-2 overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 shadow-2xl">
+            <div className="absolute bottom-full left-0 right-0 mb-2 overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-lg">
               {slashMatches.map((h) => (
                 <button
                   key={h.cmd}
                   onClick={() => setInput(h.cmd + " ")}
-                  className="flex w-full items-center justify-between px-3.5 py-2 text-left text-[12.5px] hover:bg-zinc-800 cursor-pointer"
+                  className="flex w-full items-center justify-between px-4 py-2 text-left text-[12.5px] hover:bg-zinc-50 cursor-pointer"
                 >
-                  <span className="font-mono font-semibold text-sky-400">{h.cmd}</span>
-                  <span className="text-zinc-400">{h.desc}</span>
+                  <span className="font-mono font-semibold text-blue-600">{h.cmd}</span>
+                  <span className="text-zinc-500">{h.desc}</span>
                 </button>
               ))}
             </div>
           )}
 
-          <div className="rounded-2xl border border-zinc-700/80 bg-zinc-900/90 p-3 shadow-lg focus-within:border-sky-500/60 transition-colors">
-            {/* Image preview chips */}
+          <div className="rounded-2xl border border-[#E4E4E7] bg-white px-4 py-3 shadow-[0_2px_14px_rgba(0,0,0,0.04)] focus-within:border-zinc-400 transition-colors">
             {images.length > 0 && (
               <div className="mb-2 flex flex-wrap gap-2">
                 {images.map((img, i) => (
                   <div
                     key={i}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-950 px-2 py-1 text-[11.5px] font-mono text-zinc-300"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11.5px] font-mono text-zinc-600"
                   >
                     <img src={img.dataUrl} alt="" className="h-5 w-5 rounded object-cover" />
                     <span className="max-w-[140px] truncate">{img.path}</span>
                     <button
                       onClick={() => setImages((prev) => prev.filter((_, idx) => idx !== i))}
-                      className="text-zinc-500 hover:text-rose-400 cursor-pointer"
+                      className="text-zinc-400 hover:text-rose-500 cursor-pointer"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -513,13 +588,13 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 }
               }}
               rows={2}
-              placeholder="Ask DanCoder anything, type /command, !shell, @file, or Ctrl+V screenshot..."
-              className="w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-zinc-100 placeholder-zinc-500 outline-none"
+              placeholder="让 DanCoder 编辑、调试或解释代码..."
+              className="w-full resize-none bg-transparent text-[14px] leading-relaxed text-zinc-900 placeholder-zinc-400 outline-none"
             />
 
-            {/* Bottom Controls inside Composer Pill */}
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800/80 pt-2">
-              <div className="flex flex-wrap items-center gap-1.5">
+            {/* Bottom Controls — CC-Haha Style */}
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1">
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -530,15 +605,37 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 />
                 <button
                   onClick={() => fileInputRef.current?.click()}
-                  title="Attach image"
-                  className="rounded-lg border border-zinc-800 bg-zinc-950/70 p-1.5 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200 cursor-pointer"
+                  title="附加图片 (也可直接 Ctrl+V 粘贴截图)"
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
                 >
-                  <ImageIcon className="h-3.5 w-3.5" />
+                  <Plus className="h-4 w-4" />
                 </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {/* Mode pill with status dot */}
+                <label className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[12px] text-zinc-700 hover:bg-zinc-100 cursor-pointer">
+                  <span className={`h-2 w-2 rounded-full ${modeDotColor}`} />
+                  <select
+                    value={state.permissionMode}
+                    onChange={(e) => onQuickCommand(`/mode ${e.target.value}`)}
+                    className="bg-transparent font-medium outline-none cursor-pointer"
+                  >
+                    <option value="default">Default</option>
+                    <option value="auto-edit">Auto-Edit</option>
+                    <option value="plan">Plan</option>
+                    <option value="bypass">Turbo</option>
+                  </select>
+                </label>
+
+                {/* Circular Context Ring */}
+                <ContextRing pct={ctxPct} onClick={onOpenHarnessTab} />
+
+                {/* Model dropdown */}
                 <select
                   value={state.model}
                   onChange={(e) => onQuickCommand(`/model ${e.target.value}`)}
-                  className="max-w-[165px] truncate rounded-lg border border-zinc-800 bg-zinc-950/80 px-2 py-1 text-[11.5px] text-zinc-300 outline-none hover:border-zinc-700 cursor-pointer"
+                  className="max-w-[165px] truncate rounded-full px-2 py-1 text-[12px] font-medium text-zinc-600 hover:bg-zinc-100 outline-none cursor-pointer"
                 >
                   {(models.includes(state.model) ? models : [state.model, ...models]).map((m) => (
                     <option key={m} value={m}>
@@ -546,53 +643,38 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     </option>
                   ))}
                 </select>
+
+                {/* Effort */}
                 <select
                   value={state.reasoningEffort}
                   onChange={(e) => onQuickCommand(`/effort ${e.target.value}`)}
-                  className="rounded-lg border border-zinc-800 bg-zinc-950/80 px-2 py-1 text-[11.5px] text-zinc-300 outline-none hover:border-zinc-700 cursor-pointer"
+                  className="rounded-full px-1.5 py-1 text-[12px] text-zinc-500 hover:bg-zinc-100 outline-none cursor-pointer"
                 >
-                  <option value="none">effort: none</option>
-                  <option value="low">effort: low</option>
-                  <option value="medium">effort: medium</option>
-                  <option value="high">effort: high</option>
+                  <option value="none">无推理</option>
+                  <option value="low">低</option>
+                  <option value="medium">中</option>
+                  <option value="high">高</option>
                 </select>
-                <select
-                  value={state.permissionMode}
-                  onChange={(e) => onQuickCommand(`/mode ${e.target.value}`)}
-                  className="rounded-lg border border-zinc-800 bg-zinc-950/80 px-2 py-1 text-[11.5px] text-zinc-300 outline-none hover:border-zinc-700 cursor-pointer"
-                >
-                  <option value="default">mode: default</option>
-                  <option value="auto-edit">mode: auto-edit</option>
-                  <option value="plan">mode: plan</option>
-                  <option value="bypass">mode: bypass</option>
-                </select>
-                <select
-                  value={state.sandboxMode}
-                  onChange={(e) => onQuickCommand(`/sandbox ${e.target.value}`)}
-                  className="rounded-lg border border-zinc-800 bg-zinc-950/80 px-2 py-1 text-[11.5px] text-zinc-300 outline-none hover:border-zinc-700 cursor-pointer"
-                >
-                  <option value="local">local</option>
-                  <option value="os-sandbox">os-sandbox</option>
-                  <option value="docker">docker</option>
-                </select>
-              </div>
 
-              <div className="flex items-center gap-1.5">
-                {busy && (
+                {/* Send / Stop button (solid black rounded square like CC-Haha!) */}
+                {busy ? (
                   <button
                     onClick={onStop}
-                    className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-[12px] font-medium text-white hover:bg-rose-500 cursor-pointer"
+                    title="停止生成"
+                    className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
                   >
-                    <Square className="h-3 w-3 fill-current" /> Stop
+                    <Square className="h-3 w-3 fill-current" />
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => onSend()}
+                    disabled={!input.trim() && images.length === 0}
+                    title="发送 (Enter)"
+                    className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 cursor-pointer"
+                  >
+                    <ArrowUp className="h-4 w-4" />
                   </button>
                 )}
-                <button
-                  onClick={() => onSend()}
-                  disabled={!input.trim() && images.length === 0}
-                  className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-sky-500 disabled:opacity-40 cursor-pointer"
-                >
-                  <ArrowUp className="h-3.5 w-3.5" /> {busy ? "Steer" : "Send"}
-                </button>
               </div>
             </div>
           </div>

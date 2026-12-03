@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
-import { PanelLeft, PanelRight, TerminalSquare, X } from "lucide-react";
+import { PanelLeft, PanelRight, Settings, Store } from "lucide-react";
 import type { AppState, ImageChip, TimelineItem } from "./types";
-import { Sidebar } from "./components/Sidebar";
+import { Sidebar, type MainView } from "./components/Sidebar";
 import { ChatArea } from "./components/ChatArea";
-import { Inspector } from "./components/Inspector";
-import { DiffView } from "./components/MarkdownView";
+import { Inspector, type OpenWorkbenchTab } from "./components/Inspector";
+import { CommandPalette, ConnectorsView, SettingsView } from "./components/StudioViews";
 
 export const App: React.FC = () => {
   const [state, setState] = useState<AppState | null>(null);
@@ -13,9 +13,12 @@ export const App: React.FC = () => {
   const [agentStatus, setAgentStatus] = useState<{ state: string; step: number }>({ state: "idle", step: 0 });
   const [input, setInput] = useState("");
   const [images, setImages] = useState<ImageChip[]>([]);
+  const [activeView, setActiveView] = useState<MainView>("chat");
   const [showLeft, setShowLeft] = useState(true);
   const [showRight, setShowRight] = useState(true);
-  const [modal, setModal] = useState<{ title: string; content: string; isDiff?: boolean } | null>(null);
+  const [rightTab, setRightTab] = useState("harness");
+  const [openTabs, setOpenTabs] = useState<OpenWorkbenchTab[]>([]);
+  const [showPalette, setShowPalette] = useState(false);
 
   const idSeq = useRef(0);
   const nextId = () => `t_${++idSeq.current}`;
@@ -28,6 +31,17 @@ export const App: React.FC = () => {
     setState(data);
     return data;
   };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setShowPalette((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   useEffect(() => {
     void refreshState().then((s) => {
@@ -188,7 +202,7 @@ export const App: React.FC = () => {
       body: JSON.stringify({ command }),
     });
     const data = (await res.json()) as { output?: string; state?: AppState };
-    if (data.output) {
+    if (data.output && activeView === "chat") {
       setTimeline((prev) => [...prev, { id: nextId(), kind: "notice", text: data.output! }]);
     }
     if (data.state) setState(data.state);
@@ -197,6 +211,7 @@ export const App: React.FC = () => {
   const handleNewSession = async () => {
     await handleQuickCommand("/clear");
     setTimeline([]);
+    setActiveView("chat");
     activeAssistantId.current = null;
     activeThinkingId.current = null;
   };
@@ -208,6 +223,7 @@ export const App: React.FC = () => {
       body: JSON.stringify({ command: `/resume ${id}` }),
     });
     const data = (await res.json()) as { state?: AppState };
+    setActiveView("chat");
     activeAssistantId.current = null;
     activeThinkingId.current = null;
     if (data.state) {
@@ -229,12 +245,58 @@ export const App: React.FC = () => {
     const imgs = overrideText ? [] : [...images];
     if (!overrideText) setImages([]);
 
+    setActiveView("chat");
     setTimeline((prev) => [...prev, { id: nextId(), kind: "user", text, imagesCount: imgs.length }]);
     await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text: text || "Describe the attached image(s).", images: imgs }),
     });
+  };
+
+  const handleOpenFileTab = async (relPath: string) => {
+    const tabId = `file:${relPath}`;
+    const res = await fetch(`/api/file?path=${encodeURIComponent(relPath)}`);
+    const data = (await res.json()) as { content?: string; error?: string };
+    const title = relPath.split("/").pop() || relPath;
+    setOpenTabs((prev) => {
+      const exists = prev.some((t) => t.id === tabId);
+      const nextTab: OpenWorkbenchTab = {
+        id: tabId,
+        title,
+        kind: "file",
+        path: relPath,
+        content: data.content ?? data.error ?? "(empty)",
+      };
+      return exists ? prev.map((t) => (t.id === tabId ? nextTab : t)) : [...prev, nextTab];
+    });
+    setShowRight(true);
+    setRightTab(tabId);
+  };
+
+  const handleOpenDiffTab = async (relPath: string) => {
+    const tabId = `diff:${relPath || "all"}`;
+    const res = await fetch(`/api/git-diff?path=${encodeURIComponent(relPath)}`);
+    const data = (await res.json()) as { diff?: string };
+    const title = relPath ? relPath.split("/").pop() || relPath : "All Diff";
+    setOpenTabs((prev) => {
+      const exists = prev.some((t) => t.id === tabId);
+      const nextTab: OpenWorkbenchTab = {
+        id: tabId,
+        title,
+        kind: "diff",
+        path: relPath,
+        content: data.diff?.trim() || "(暂无未暂存改动)",
+      };
+      return exists ? prev.map((t) => (t.id === tabId ? nextTab : t)) : [...prev, nextTab];
+    });
+    setShowRight(true);
+    setRightTab(tabId);
+  };
+
+  const handleCloseTab = (id: string) => {
+    setOpenTabs((prev) => prev.filter((t) => t.id !== id));
+    if (rightTab === id) setRightTab("harness");
   };
 
   const handleResolveApproval = async (callId: string, decision: string, reason?: string) => {
@@ -257,7 +319,7 @@ export const App: React.FC = () => {
     setTimeline((prev) =>
       prev.map((it) =>
         it.kind === "question" && it.questionId === id
-          ? { ...it, resolved: cancelled ? "cancelled" : [...selected, customText].filter(Boolean).join(", ") }
+          ? { ...it, resolved: cancelled ? "已取消" : [...selected, customText].filter(Boolean).join(", ") }
           : it,
       ),
     );
@@ -280,149 +342,159 @@ export const App: React.FC = () => {
     void refreshState();
   };
 
-  const handlePreviewFile = async (relPath: string) => {
-    const res = await fetch(`/api/file?path=${encodeURIComponent(relPath)}`);
-    const data = (await res.json()) as { content?: string; error?: string };
-    setModal({ title: relPath, content: data.content ?? data.error ?? "(empty)" });
-  };
-
-  const handleInspectDiff = async (relPath: string) => {
-    const res = await fetch(`/api/git-diff?path=${encodeURIComponent(relPath)}`);
-    const data = (await res.json()) as { diff?: string };
-    setModal({
-      title: relPath ? `Diff · ${relPath}` : "Workspace Git Diff",
-      content: data.diff?.trim() || "(No unstaged diff for this path)",
-      isDiff: Boolean(data.diff?.trim()),
-    });
-  };
-
   if (!state) {
     return (
-      <div className="flex h-screen items-center justify-center bg-zinc-950 text-sm text-zinc-400">
-        Connecting to DanCoder Harness...
+      <div className="flex h-screen items-center justify-center bg-white text-sm text-zinc-400">
+        正在连接 DanCoder Harness...
       </div>
     );
   }
 
   const busy = agentStatus.state !== "idle";
+  const currentSess = state.sessions.find((s) => s.sessionId === state.sessionId);
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-zinc-950 text-zinc-100">
-      {/* Slim IDE Topbar */}
-      <header className="flex h-11 shrink-0 items-center justify-between border-b border-zinc-800/80 bg-zinc-950 px-3">
-        <div className="flex items-center gap-2.5">
-          <button
-            onClick={() => setShowLeft((v) => !v)}
-            className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 cursor-pointer"
-            title="Toggle Sidebar"
-          >
-            <PanelLeft className="h-4 w-4" />
-          </button>
-          <div className="flex items-center gap-2 font-semibold tracking-tight text-zinc-100">
-            <TerminalSquare className="h-4 w-4 text-sky-400" />
-            <span>DanCoder</span>
-          </div>
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-mono text-[11px] ${
-              busy
-                ? "bg-sky-500/15 text-sky-300"
-                : "bg-emerald-500/10 text-emerald-400"
-            }`}
-          >
-            <span className={`h-1.5 w-1.5 rounded-full ${busy ? "animate-pulse bg-sky-400" : "bg-emerald-400"}`} />
-            {agentStatus.state}
-            {agentStatus.step > 0 ? ` · s${agentStatus.step}` : ""}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2 font-mono text-[11.5px] text-zinc-400">
-          <span className="hidden sm:inline">{state.model}</span>
-          <span className="text-zinc-700">|</span>
-          <span className="text-emerald-400">cache {state.cacheHitRate}%</span>
-          <span className="text-zinc-700">|</span>
-          <span className="text-sky-400">${state.estimatedCostUsd.toFixed(4)}</span>
-          <button
-            onClick={() => setShowRight((v) => !v)}
-            className="ml-1 rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 cursor-pointer"
-            title="Toggle Inspector"
-          >
-            <PanelRight className="h-4 w-4" />
-          </button>
-        </div>
-      </header>
-
-      {/* 3-Column Workspace */}
-      <div className="flex flex-1 overflow-hidden">
-        {showLeft && (
-          <Sidebar
-            workspaceRoot={state.workspaceRoot}
-            activeSessionId={state.sessionId}
-            sessions={state.sessions}
-            onNewSession={() => void handleNewSession()}
-            onResumeSession={(id) => void handleResumeSession(id)}
-            onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
-            onPreviewFile={(p) => void handlePreviewFile(p)}
-            onAttachFile={(p) => setInput((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@${p} `)}
-          />
-        )}
-
-        <ChatArea
-          state={state}
-          models={models}
-          timeline={timeline}
-          busy={busy}
-          input={input}
-          setInput={setInput}
-          images={images}
-          setImages={setImages}
-          onSend={(t) => void handleSend(t)}
-          onStop={() => void fetch("/api/interrupt", { method: "POST" })}
-          onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
-          onResolveApproval={(c, d, r) => void handleResolveApproval(c, d, r)}
-          onResolveQuestion={(id, s, c, x) => void handleResolveQuestion(id, s, c, x)}
-          onResolvePlan={(id, d) => void handleResolvePlan(id, d)}
+    <div className="flex h-screen overflow-hidden bg-white text-zinc-900">
+      {/* Left Sidebar (CC-Haha #F7F7F8) */}
+      {showLeft && (
+        <Sidebar
+          workspaceRoot={state.workspaceRoot}
+          activeSessionId={state.sessionId}
+          sessions={state.sessions}
+          activeView={activeView}
+          onSelectView={setActiveView}
+          onNewSession={() => void handleNewSession()}
+          onResumeSession={(id) => void handleResumeSession(id)}
+          onOpenCommandPalette={() => setShowPalette(true)}
+          onCollapse={() => setShowLeft(false)}
+          onOpenFilesTab={() => {
+            setShowRight(true);
+            setRightTab("files");
+          }}
         />
+      )}
 
-        {showRight && (
-          <Inspector
-            state={state}
-            onRefresh={() => void refreshState()}
-            onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
-            onInspectDiff={(p) => void handleInspectDiff(p)}
-          />
-        )}
+      {/* Right Main Area: Top Tab Strip + Split Content */}
+      <div className="flex flex-1 flex-col overflow-hidden">
+        {/* CC-Haha Top Multi-Tab Strip */}
+        <header className="flex h-11 shrink-0 items-center justify-between border-b border-[#EAEAEA] bg-[#FAFAFA] px-3">
+          <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
+            {!showLeft && (
+              <button
+                onClick={() => setShowLeft(true)}
+                className="mr-1 rounded-md p-1.5 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900 cursor-pointer"
+                title="展开侧边栏"
+              >
+                <PanelLeft className="h-4 w-4" />
+              </button>
+            )}
+
+            <button
+              onClick={() => setActiveView("chat")}
+              className={`inline-flex max-w-[240px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
+                activeView === "chat"
+                  ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
+                  : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
+              }`}
+            >
+              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${busy ? "animate-pulse bg-blue-600" : "bg-emerald-500"}`} />
+              <span className="truncate">{currentSess?.preview || "当前对话"}</span>
+            </button>
+
+            <button
+              onClick={() => setActiveView("connectors")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
+                activeView === "connectors"
+                  ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
+                  : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
+              }`}
+            >
+              <Store className="h-3.5 w-3.5" /> 技能·插件
+            </button>
+
+            <button
+              onClick={() => setActiveView("settings")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
+                activeView === "settings"
+                  ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
+                  : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
+              }`}
+            >
+              <Settings className="h-3.5 w-3.5" /> 设置
+            </button>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              onClick={() => setShowRight((v) => !v)}
+              className={`rounded-md p-1.5 transition-colors cursor-pointer ${
+                showRight ? "bg-zinc-200/80 text-zinc-900" : "text-zinc-500 hover:bg-zinc-200/60"
+              }`}
+              title="切换右侧工作区面板"
+            >
+              <PanelRight className="h-4 w-4" />
+            </button>
+          </div>
+        </header>
+
+        {/* Workspace Body */}
+        <div className="flex flex-1 overflow-hidden">
+          {activeView === "chat" ? (
+            <ChatArea
+              state={state}
+              models={models}
+              timeline={timeline}
+              busy={busy}
+              input={input}
+              setInput={setInput}
+              images={images}
+              setImages={setImages}
+              onSend={(t) => void handleSend(t)}
+              onStop={() => void fetch("/api/interrupt", { method: "POST" })}
+              onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
+              onOpenHarnessTab={() => {
+                setShowRight(true);
+                setRightTab("harness");
+              }}
+              onResolveApproval={(c, d, r) => void handleResolveApproval(c, d, r)}
+              onResolveQuestion={(id, s, c, x) => void handleResolveQuestion(id, s, c, x)}
+              onResolvePlan={(id, d) => void handleResolvePlan(id, d)}
+            />
+          ) : activeView === "connectors" ? (
+            <ConnectorsView state={state} onQuickCommand={(cmd) => void handleQuickCommand(cmd)} />
+          ) : (
+            <SettingsView state={state} models={models} onQuickCommand={(cmd) => void handleQuickCommand(cmd)} />
+          )}
+
+          {showRight && (
+            <Inspector
+              state={state}
+              activeTab={rightTab}
+              setActiveTab={setRightTab}
+              openTabs={openTabs}
+              onOpenFileTab={(p) => void handleOpenFileTab(p)}
+              onOpenDiffTab={(p) => void handleOpenDiffTab(p)}
+              onCloseTab={handleCloseTab}
+              onAttachFile={(p) => {
+                setActiveView("chat");
+                setInput((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@${p} `);
+              }}
+              onRefresh={() => void refreshState()}
+              onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
+            />
+          )}
+        </div>
       </div>
 
-      {/* File / Diff Preview Modal */}
-      {modal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6 backdrop-blur-xs"
-          onClick={() => setModal(null)}
-        >
-          <div
-            className="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-zinc-700 bg-zinc-900 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-3">
-              <span className="font-mono text-[13px] font-semibold text-zinc-100">{modal.title}</span>
-              <button
-                onClick={() => setModal(null)}
-                className="rounded p-1 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="flex-1 overflow-auto p-4">
-              {modal.isDiff ? (
-                <DiffView diff={modal.content} maxLines={400} />
-              ) : (
-                <pre className="whitespace-pre-wrap font-mono text-[12px] leading-relaxed text-zinc-200">
-                  {modal.content}
-                </pre>
-              )}
-            </div>
-          </div>
-        </div>
+      {/* Ctrl+K Command Palette */}
+      {showPalette && (
+        <CommandPalette
+          sessions={state.sessions}
+          onClose={() => setShowPalette(false)}
+          onResumeSession={(id) => void handleResumeSession(id)}
+          onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
+          onNavigate={setActiveView}
+        />
       )}
     </div>
   );

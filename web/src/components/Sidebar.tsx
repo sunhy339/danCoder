@@ -1,244 +1,179 @@
-import React, { useEffect, useState } from "react";
+import React from "react";
 import {
-  ChevronDown,
-  ChevronRight,
-  FileCode2,
+  Blocks,
+  ChevronLeft,
   Folder,
-  FolderOpen,
-  GitCompare,
-  Map as MapIcon,
-  MessageSquare,
+  GitBranch,
   Plus,
   Search,
-  Shield,
-  Sparkles,
+  Settings,
+  Store,
 } from "lucide-react";
-import type { FileEntry, SessionSummary } from "../types";
+import type { SessionSummary } from "../types";
+
+export type MainView = "chat" | "connectors" | "settings";
 
 interface SidebarProps {
   workspaceRoot: string;
   activeSessionId: string;
   sessions: SessionSummary[];
+  activeView: MainView;
+  onSelectView: (v: MainView) => void;
   onNewSession: () => void;
   onResumeSession: (id: string) => void;
-  onQuickCommand: (cmd: string) => void;
-  onPreviewFile: (relPath: string) => void;
-  onAttachFile: (relPath: string) => void;
+  onOpenCommandPalette: () => void;
+  onCollapse: () => void;
+  onOpenFilesTab: () => void;
+}
+
+function formatRelTime(ts: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return "刚刚";
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}分钟前`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}小时前`;
+  return `${Math.floor(hrs / 24)}天前`;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
   workspaceRoot,
   activeSessionId,
   sessions,
+  activeView,
+  onSelectView,
   onNewSession,
   onResumeSession,
-  onQuickCommand,
-  onPreviewFile,
-  onAttachFile,
+  onOpenCommandPalette,
+  onCollapse,
+  onOpenFilesTab,
 }) => {
-  const [tab, setTab] = useState<"sessions" | "files">("sessions");
-  const [search, setSearch] = useState("");
-  const [treeMap, setTreeMap] = useState<Record<string, FileEntry[]>>({});
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-
-  const loadDir = async (dir: string) => {
-    try {
-      const res = await fetch(`/api/files?dir=${encodeURIComponent(dir)}`);
-      const data = (await res.json()) as { entries?: FileEntry[] };
-      setTreeMap((prev) => ({ ...prev, [dir]: data.entries ?? [] }));
-    } catch {
-      // ignore
-    }
-  };
-
-  useEffect(() => {
-    if (tab === "files" && !treeMap[""]) {
-      void loadDir("");
-    }
-  }, [tab]);
-
-  const toggleDir = (relPath: string) => {
-    const next = !expanded[relPath];
-    setExpanded((prev) => ({ ...prev, [relPath]: next }));
-    if (next && !treeMap[relPath]) {
-      void loadDir(relPath);
-    }
-  };
-
-  const renderTree = (dir: string, depth = 0): React.ReactNode => {
-    const entries = treeMap[dir] ?? [];
-    return entries.map((ent) => {
-      const isOpen = Boolean(expanded[ent.path]);
-      return (
-        <div key={ent.path}>
-          <div
-            style={{ paddingLeft: `${8 + depth * 14}px` }}
-            className="group flex items-center justify-between rounded-md py-1 pr-1.5 text-[12.5px] text-zinc-300 hover:bg-zinc-800/70 cursor-pointer"
-            onClick={() => (ent.isDir ? toggleDir(ent.path) : onPreviewFile(ent.path))}
-          >
-            <div className="flex min-w-0 items-center gap-1.5">
-              {ent.isDir ? (
-                <>
-                  {isOpen ? (
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                  ) : (
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                  )}
-                  {isOpen ? (
-                    <FolderOpen className="h-3.5 w-3.5 shrink-0 text-sky-400" />
-                  ) : (
-                    <Folder className="h-3.5 w-3.5 shrink-0 text-sky-400/80" />
-                  )}
-                </>
-              ) : (
-                <>
-                  <span className="w-3.5 shrink-0" />
-                  <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                </>
-              )}
-              <span className="truncate">{ent.name}</span>
-            </div>
-            <button
-              title={`Attach @${ent.path}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                onAttachFile(ent.isDir ? `${ent.path}/` : ent.path);
-              }}
-              className="hidden rounded bg-zinc-700/80 px-1.5 py-0.5 font-mono text-[10px] text-sky-300 hover:bg-sky-600 hover:text-white group-hover:inline-block cursor-pointer"
-            >
-              @
-            </button>
-          </div>
-          {ent.isDir && isOpen && renderTree(ent.path, depth + 1)}
-        </div>
-      );
-    });
-  };
-
-  const filteredSessions = sessions.filter(
-    (s) => !search.trim() || s.preview.toLowerCase().includes(search.toLowerCase()),
-  );
-
   const wsName = workspaceRoot.split(/[\\/]/).filter(Boolean).pop() || workspaceRoot;
 
   return (
-    <aside className="flex h-full w-64 shrink-0 flex-col border-r border-zinc-800/80 bg-zinc-950/90">
-      {/* Workspace header */}
-      <div className="flex items-center justify-between border-b border-zinc-800/80 px-3 py-2.5">
-        <div className="min-w-0">
-          <div className="truncate text-[12.5px] font-semibold text-zinc-100" title={workspaceRoot}>
-            {wsName}
-          </div>
-          <div className="truncate font-mono text-[10.5px] text-zinc-500" title={workspaceRoot}>
-            {workspaceRoot}
-          </div>
-        </div>
+    <aside className="flex h-full w-[252px] shrink-0 flex-col border-r border-[#EAEAEA] bg-[#F7F7F8] select-none">
+      {/* Brand Row */}
+      <div className="flex h-11 items-center justify-between px-3.5">
+        <button
+          onClick={() => onSelectView("chat")}
+          className="text-[15px] font-bold tracking-tight text-blue-600 cursor-pointer"
+        >
+          dancoder
+        </button>
+        <button
+          onClick={onCollapse}
+          className="rounded-md p-1 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700 cursor-pointer"
+          title="收起侧边栏"
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* Search + New Chat */}
+      <div className="flex items-center gap-1.5 px-3 pb-2.5">
+        <button
+          onClick={onOpenCommandPalette}
+          className="flex flex-1 items-center justify-between rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1.5 text-[12.5px] text-zinc-400 hover:border-zinc-300 transition-colors cursor-pointer"
+        >
+          <span className="inline-flex items-center gap-1.5">
+            <Search className="h-3.5 w-3.5" />
+            <span>搜索聊天</span>
+          </span>
+          <span className="rounded border border-zinc-200 bg-zinc-50 px-1 py-0.5 font-mono text-[10px] text-zinc-400">
+            Ctrl+K
+          </span>
+        </button>
         <button
           onClick={onNewSession}
-          title="New Session"
-          className="inline-flex items-center gap-1 rounded-md bg-sky-600 px-2 py-1 text-[11.5px] font-medium text-white hover:bg-sky-500 transition-colors cursor-pointer"
+          title="新建对话"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-200/90 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-900 transition-colors cursor-pointer"
         >
-          <Plus className="h-3.5 w-3.5" /> New
+          <Plus className="h-4 w-4" />
         </button>
       </div>
 
-      {/* Tab switcher */}
-      <div className="grid grid-cols-2 gap-1 border-b border-zinc-800/80 p-2">
+      {/* Primary Nav */}
+      <div className="space-y-0.5 px-2 pb-3">
         <button
-          onClick={() => setTab("sessions")}
-          className={`inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 text-[12px] font-medium transition-colors cursor-pointer ${
-            tab === "sessions"
-              ? "bg-zinc-800 text-zinc-100 shadow-sm"
-              : "text-zinc-400 hover:text-zinc-200"
+          onClick={() => onSelectView("connectors")}
+          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors cursor-pointer ${
+            activeView === "connectors"
+              ? "bg-zinc-200/80 font-medium text-zinc-900"
+              : "text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900"
           }`}
         >
-          <MessageSquare className="h-3.5 w-3.5" /> Sessions
+          <Store className="h-4 w-4 text-zinc-500" />
+          <span>技能 · 连接器 · 插件</span>
         </button>
         <button
-          onClick={() => setTab("files")}
-          className={`inline-flex items-center justify-center gap-1.5 rounded-md py-1.5 text-[12px] font-medium transition-colors cursor-pointer ${
-            tab === "files"
-              ? "bg-zinc-800 text-zinc-100 shadow-sm"
-              : "text-zinc-400 hover:text-zinc-200"
-          }`}
+          onClick={onOpenFilesTab}
+          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900 transition-colors cursor-pointer"
         >
-          <Folder className="h-3.5 w-3.5" /> Files
+          <Blocks className="h-4 w-4 text-zinc-500" />
+          <span>工作区文件与 Diff</span>
         </button>
       </div>
 
-      {/* Body */}
-      {tab === "sessions" ? (
-        <div className="flex flex-1 flex-col overflow-hidden">
-          <div className="p-2">
-            <div className="flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/70 px-2 py-1">
-              <Search className="h-3.5 w-3.5 text-zinc-500" />
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search sessions..."
-                className="w-full bg-transparent text-[12px] text-zinc-200 placeholder-zinc-500 outline-none"
-              />
-            </div>
-          </div>
-          <div className="flex-1 overflow-y-auto px-2 pb-2 space-y-1">
-            {filteredSessions.length === 0 ? (
-              <div className="px-2 py-6 text-center text-[12px] text-zinc-500">
-                No saved sessions yet
-              </div>
-            ) : (
-              filteredSessions.map((s) => {
-                const active = s.sessionId === activeSessionId;
-                return (
-                  <button
-                    key={s.sessionId}
-                    onClick={() => onResumeSession(s.sessionId)}
-                    className={`w-full rounded-lg border px-2.5 py-2 text-left transition-colors cursor-pointer ${
-                      active
-                        ? "border-sky-500/40 bg-sky-500/10 text-zinc-100"
-                        : "border-transparent hover:border-zinc-800 hover:bg-zinc-900/70 text-zinc-300"
-                    }`}
-                  >
-                    <div className="truncate text-[12.5px] font-medium">{s.preview}</div>
-                    <div className="mt-1 flex items-center justify-between font-mono text-[10.5px] text-zinc-500">
-                      <span>{s.messageCount} msgs</span>
-                      <span>{new Date(s.createdAt).toLocaleTimeString()}</span>
-                    </div>
-                  </button>
-                );
-              })
-            )}
-          </div>
+      {/* Projects & Sessions */}
+      <div className="flex-1 overflow-y-auto px-2">
+        <div className="px-2.5 pb-1.5 text-[11px] font-medium text-zinc-400">项目</div>
+
+        <div className="mb-1 flex items-center justify-between px-2.5 py-1 text-[12.5px] font-medium text-zinc-700">
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+            <span className="truncate" title={workspaceRoot}>
+              {wsName}
+            </span>
+          </span>
+          <span className="font-mono text-[11px] text-zinc-400">{sessions.length}</span>
         </div>
-      ) : (
-        <div className="flex-1 overflow-y-auto p-1.5">{renderTree("")}</div>
-      )}
 
-      {/* Quick tools footer */}
-      <div className="grid grid-cols-2 gap-1.5 border-t border-zinc-800/80 p-2.5">
+        <div className="space-y-0.5">
+          {sessions.length === 0 ? (
+            <div className="px-3 py-3 text-[12px] text-zinc-400">暂无历史会话，开始新对话吧</div>
+          ) : (
+            sessions.map((s) => {
+              const isActive = activeView === "chat" && s.sessionId === activeSessionId;
+              return (
+                <button
+                  key={s.sessionId}
+                  onClick={() => onResumeSession(s.sessionId)}
+                  className={`group relative flex w-full items-center justify-between gap-2 rounded-lg py-1.5 pl-3 pr-2.5 text-left transition-colors cursor-pointer ${
+                    isActive
+                      ? "bg-zinc-200/75 text-zinc-900 font-medium"
+                      : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900"
+                  }`}
+                >
+                  {isActive && (
+                    <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-blue-600" />
+                  )}
+                  <span className="truncate text-[12.5px]">{s.preview}</span>
+                  <span className="shrink-0 text-[11px] text-zinc-400">
+                    {formatRelTime(s.createdAt)}
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
+
+      {/* Footer Settings */}
+      <div className="flex items-center justify-between border-t border-[#EAEAEA] px-3 py-2.5">
         <button
-          onClick={() => onQuickCommand("/diff")}
-          className="inline-flex items-center justify-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/80 py-1.5 text-[11.5px] text-zinc-300 hover:border-zinc-700 hover:text-zinc-100 cursor-pointer"
+          onClick={() => onSelectView("settings")}
+          className={`inline-flex items-center gap-2 rounded-lg px-2 py-1 text-[13px] transition-colors cursor-pointer ${
+            activeView === "settings"
+              ? "bg-zinc-200/80 font-medium text-zinc-900"
+              : "text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900"
+          }`}
         >
-          <GitCompare className="h-3.5 w-3.5 text-emerald-400" /> Git Diff
+          <Settings className="h-4 w-4 text-zinc-500" />
+          <span>设置</span>
         </button>
-        <button
-          onClick={() => onQuickCommand("/repomap")}
-          className="inline-flex items-center justify-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/80 py-1.5 text-[11.5px] text-zinc-300 hover:border-zinc-700 hover:text-zinc-100 cursor-pointer"
-        >
-          <MapIcon className="h-3.5 w-3.5 text-sky-400" /> RepoMap
-        </button>
-        <button
-          onClick={() => onQuickCommand("/compact")}
-          className="inline-flex items-center justify-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/80 py-1.5 text-[11.5px] text-zinc-300 hover:border-zinc-700 hover:text-zinc-100 cursor-pointer"
-        >
-          <Sparkles className="h-3.5 w-3.5 text-amber-400" /> Compact
-        </button>
-        <button
-          onClick={() => onQuickCommand("/permissions")}
-          className="inline-flex items-center justify-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900/80 py-1.5 text-[11.5px] text-zinc-300 hover:border-zinc-700 hover:text-zinc-100 cursor-pointer"
-        >
-          <Shield className="h-3.5 w-3.5 text-purple-400" /> Perms
-        </button>
+        <span className="inline-flex items-center gap-1 font-mono text-[11px] text-zinc-400">
+          <GitBranch className="h-3 w-3" /> v0.1.0
+        </span>
       </div>
     </aside>
   );
