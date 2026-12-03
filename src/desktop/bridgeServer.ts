@@ -2,8 +2,9 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { WebSocket, WebSocketServer } from "ws";
 import type {
   AgentEvent,
   ApprovalDecision,
@@ -17,6 +18,8 @@ import { estimateUsageCostUsd } from "../core/costEstimator.js";
 import { resolveSafePath } from "../tools/sandbox.js";
 import { saveProjectSettings, saveUserProviderProfile } from "../input/configLoader.js";
 import { renderDesktopHtml } from "./desktopHtml.js";
+import { PtyManager } from "./ptyManager.js";
+import { SchedulerEngine } from "./schedulerEngine.js";
 
 const IGNORED_TREE_DIRS = new Set(["node_modules", ".git", "dist", ".arch", ".dancoder", "build", ".next"]);
 
@@ -213,67 +216,17 @@ export async function startDesktopBridgeServer(
   const html = renderDesktopHtml();
   const staticUiDir = getStaticUiDir();
 
-  // Multi-instance persistent interactive shell sessions (isolated by termId)
-  interface TermSession {
-    proc: ChildProcessWithoutNullStreams | null;
-    clients: Set<http.ServerResponse>;
-    buffer: string[];
-  }
-  const termSessions = new Map<string, TermSession>();
+  // Multi-instance native ConPTY / PTY terminal manager with graceful pipe fallback
+  const ptyManager = new PtyManager({ cwd: controller.config.workspaceRoot });
 
-  const getTermSession = (id: string): TermSession => {
-    let s = termSessions.get(id);
-    if (!s) {
-      s = { proc: null, clients: new Set(), buffer: [] };
-      termSessions.set(id, s);
-    }
-    return s;
-  };
-
-  const emitTerm = (id: string, raw: string) => {
-    const s = getTermSession(id);
-    const chunk = raw.replace(/\r?\n/g, "\r\n");
-    s.buffer.push(chunk);
-    if (s.buffer.length > 250) s.buffer.shift();
-    const payload = `data: ${JSON.stringify({ type: "data", chunk })}\n\n`;
-    for (const c of s.clients) {
-      try {
-        c.write(payload);
-      } catch {
-        s.clients.delete(c);
-      }
-    }
-  };
-
-  const ensureTerminal = (id: string) => {
-    const s = getTermSession(id);
-    if (s.proc && !s.proc.killed && s.proc.exitCode === null) return s.proc;
-    const isWin = process.platform === "win32";
-    const shellCmd = isWin ? "powershell.exe" : process.env.SHELL || "/bin/bash";
-    const shellArgs = isWin ? ["-NoLogo", "-NoExit", "-Command", "-"] : ["-i"];
-    const child = spawn(shellCmd, shellArgs, {
-      cwd: controller.config.workspaceRoot,
-      env: { ...process.env, TERM: "xterm-256color", FORCE_COLOR: "1" },
-    });
-    s.proc = child;
-    if (isWin) {
-      child.stdin.write(
-        "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8\r\n",
-      );
-      emitTerm(id, `\x1b[32mDanCoder Shell Ready\x1b[0m (${controller.config.workspaceRoot})\r\n\x1b[34mPS ${controller.config.workspaceRoot}>\x1b[0m `);
-    } else {
-      emitTerm(id, `\x1b[32mDanCoder Shell Ready\x1b[0m (${controller.config.workspaceRoot})\r\n`);
-    }
-    child.stdout.on("data", (buf: Buffer) => emitTerm(id, buf.toString("utf8")));
-    child.stderr.on("data", (buf: Buffer) => emitTerm(id, `\x1b[31m${buf.toString("utf8")}\x1b[0m`));
-    child.on("close", (code) => {
-      if (s.proc === child) {
-        emitTerm(id, `\r\n\x1b[90m[shell exited with code ${code ?? 0}]\x1b[0m\r\n`);
-        s.proc = null;
-      }
-    });
-    return child;
-  };
+  // Zero-dependency scheduled tasks & notification engine
+  const schedulerEngine = new SchedulerEngine({
+    runPrompt: (prompt) => controller.runEphemeralChat([{ role: "user", content: prompt }]),
+    onNotification: (notification) => {
+      broadcast({ type: "notification", notification });
+    },
+  });
+  schedulerEngine.start();
 
   const server = http.createServer(async (req, res) => {
     const method = req.method ?? "GET";
@@ -541,13 +494,19 @@ export async function startDesktopBridgeServer(
           Connection: "keep-alive",
         });
         res.write(`: connected\n\n`);
-        ensureTerminal(termId);
-        const s = getTermSession(termId);
-        for (const chunk of s.buffer) {
+        const attached = ptyManager.attach(termId, {
+          onData: (chunk) => {
+            try {
+              res.write(`data: ${JSON.stringify({ type: "data", chunk })}\n\n`);
+            } catch {
+              attached.unsubscribe();
+            }
+          },
+        });
+        for (const chunk of attached.scrollback) {
           res.write(`data: ${JSON.stringify({ type: "data", chunk })}\n\n`);
         }
-        s.clients.add(res);
-        req.on("close", () => s.clients.delete(res));
+        req.on("close", () => attached.unsubscribe());
         return;
       }
 
@@ -555,9 +514,8 @@ export async function startDesktopBridgeServer(
         const body = await readJsonBody(req);
         const termId = String(body.id ?? "bottom");
         const data = String(body.data ?? "");
-        const proc = ensureTerminal(termId);
         if (data) {
-          proc.stdin.write(data.replace(/\r/g, "\n"));
+          ptyManager.write(termId, data);
         }
         sendJson(res, 200, { ok: true });
         return;
@@ -566,21 +524,7 @@ export async function startDesktopBridgeServer(
       if (method === "POST" && pathname === "/api/term/interrupt") {
         const body = await readJsonBody(req).catch(() => ({}));
         const termId = String((body as Record<string, unknown>).id ?? "bottom");
-        const s = getTermSession(termId);
-        if (s.proc && !s.proc.killed) {
-          if (process.platform === "win32" && s.proc.pid) {
-            try {
-              execFileSync("taskkill", ["/PID", String(s.proc.pid), "/T", "/F"], { stdio: "ignore" });
-            } catch {
-              s.proc.kill();
-            }
-            s.proc = null;
-            emitTerm(termId, "\r\n\x1b[33m^C [已中断并重置 Shell]\x1b[0m\r\n");
-            ensureTerminal(termId);
-          } else {
-            s.proc.kill("SIGINT");
-          }
-        }
+        ptyManager.interrupt(termId);
         sendJson(res, 200, { ok: true });
         return;
       }
@@ -588,21 +532,92 @@ export async function startDesktopBridgeServer(
       if (method === "POST" && pathname === "/api/term/reset") {
         const body = await readJsonBody(req).catch(() => ({}));
         const termId = String((body as Record<string, unknown>).id ?? "bottom");
-        const s = getTermSession(termId);
-        if (s.proc && !s.proc.killed) {
-          if (process.platform === "win32" && s.proc.pid) {
-            try {
-              execFileSync("taskkill", ["/PID", String(s.proc.pid), "/T", "/F"], { stdio: "ignore" });
-            } catch {
-              s.proc.kill();
-            }
-          } else {
-            s.proc.kill();
-          }
-          s.proc = null;
+        ptyManager.reset(termId);
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      // Scheduled tasks & notification center endpoints
+      if (method === "GET" && pathname === "/api/schedules") {
+        sendJson(res, 200, {
+          tasks: schedulerEngine.listTasks(),
+          notifications: schedulerEngine.listNotifications(),
+        });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/schedules") {
+        const body = await readJsonBody(req);
+        const name = String(body.name ?? "").trim();
+        const prompt = String(body.prompt ?? "").trim();
+        const scheduleType = body.scheduleType === "cron" ? "cron" : "interval";
+        const intervalMinutes =
+          typeof body.intervalMinutes === "number" ? body.intervalMinutes : Number(body.intervalMinutes);
+        const cronExpr = typeof body.cronExpr === "string" ? body.cronExpr : undefined;
+        const enabled = body.enabled !== undefined ? Boolean(body.enabled) : true;
+        if (!prompt) {
+          sendJson(res, 400, { error: "prompt is required" });
+          return;
         }
-        s.buffer.length = 0;
-        ensureTerminal(termId);
+        const task = schedulerEngine.createTask({
+          name: name || "定时任务",
+          prompt,
+          scheduleType,
+          intervalMinutes: Number.isFinite(intervalMinutes) ? intervalMinutes : undefined,
+          cronExpr,
+          enabled,
+        });
+        sendJson(res, 200, { ok: true, task });
+        return;
+      }
+
+      const scheduleRunMatch = pathname.match(/^\/api\/schedules\/([^/]+)\/run$/);
+      if (method === "POST" && scheduleRunMatch) {
+        const taskId = decodeURIComponent(scheduleRunMatch[1]);
+        const result = await schedulerEngine.runNow(taskId);
+        if (!result) {
+          sendJson(res, 404, { error: "Scheduled task not found" });
+          return;
+        }
+        sendJson(res, 200, { ok: true, task: result.task, notification: result.notification });
+        return;
+      }
+
+      const scheduleItemMatch = pathname.match(/^\/api\/schedules\/([^/]+)$/);
+      if (scheduleItemMatch) {
+        const taskId = decodeURIComponent(scheduleItemMatch[1]);
+        if (method === "PATCH") {
+          const body = await readJsonBody(req);
+          const patch: Record<string, unknown> = {};
+          if (typeof body.name === "string") patch.name = body.name;
+          if (typeof body.prompt === "string") patch.prompt = body.prompt;
+          if (body.scheduleType === "interval" || body.scheduleType === "cron") {
+            patch.scheduleType = body.scheduleType;
+          }
+          if (body.intervalMinutes !== undefined) patch.intervalMinutes = Number(body.intervalMinutes);
+          if (typeof body.cronExpr === "string") patch.cronExpr = body.cronExpr;
+          if (body.enabled !== undefined) patch.enabled = Boolean(body.enabled);
+          const task = schedulerEngine.updateTask(taskId, patch);
+          if (!task) {
+            sendJson(res, 404, { error: "Scheduled task not found" });
+            return;
+          }
+          sendJson(res, 200, { ok: true, task });
+          return;
+        }
+        if (method === "DELETE") {
+          const ok = schedulerEngine.deleteTask(taskId);
+          if (!ok) {
+            sendJson(res, 404, { error: "Scheduled task not found" });
+            return;
+          }
+          sendJson(res, 200, { ok: true });
+          return;
+        }
+      }
+
+      if (method === "POST" && pathname === "/api/notifications/read-all") {
+        schedulerEngine.markAllRead();
         sendJson(res, 200, { ok: true });
         return;
       }
@@ -836,6 +851,71 @@ export async function startDesktopBridgeServer(
     }
   });
 
+  const wss = new WebSocketServer({ noServer: true });
+
+  server.on("upgrade", (req, socket, head) => {
+    const parsedUrl = new URL(req.url ?? "/", `http://${host}`);
+    if (parsedUrl.pathname !== "/api/term/ws") {
+      socket.destroy();
+      return;
+    }
+    const termId = parsedUrl.searchParams.get("id") || "bottom";
+    const cols = Number(parsedUrl.searchParams.get("cols")) || 80;
+    const rows = Number(parsedUrl.searchParams.get("rows")) || 24;
+
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      const sendFrame = (payload: Record<string, unknown>) => {
+        if (ws.readyState === WebSocket.OPEN) {
+          try {
+            ws.send(JSON.stringify(payload));
+          } catch {
+            // ignore broken socket
+          }
+        }
+      };
+
+      const attached = ptyManager.attach(
+        termId,
+        {
+          onData: (data) => sendFrame({ type: "data", data }),
+          onExit: (code) => sendFrame({ type: "exit", code }),
+        },
+        cols,
+        rows,
+      );
+
+      sendFrame({ type: "hello", mode: attached.mode });
+      for (const chunk of attached.scrollback) {
+        sendFrame({ type: "data", data: chunk });
+      }
+
+      ws.on("message", (raw) => {
+        try {
+          const msg = JSON.parse(raw.toString("utf8")) as {
+            type?: string;
+            data?: string;
+            cols?: number;
+            rows?: number;
+          };
+          if (msg.type === "input" && typeof msg.data === "string") {
+            ptyManager.write(termId, msg.data);
+          } else if (msg.type === "resize" && typeof msg.cols === "number" && typeof msg.rows === "number") {
+            ptyManager.resize(termId, msg.cols, msg.rows);
+          } else if (msg.type === "reset") {
+            const nextMode = ptyManager.reset(termId, cols, rows);
+            sendFrame({ type: "hello", mode: nextMode });
+          }
+        } catch {
+          // ignore malformed client frame
+        }
+      });
+
+      ws.on("close", () => {
+        attached.unsubscribe();
+      });
+    });
+  });
+
   await new Promise<void>((resolve, reject) => {
     server.once("error", (err: NodeJS.ErrnoException) => {
       if (err.code === "EADDRINUSE" && desiredPort !== 0) {
@@ -855,6 +935,16 @@ export async function startDesktopBridgeServer(
     port: addr.port,
     close: async () => {
       unsubscribe();
+      schedulerEngine.stop();
+      ptyManager.disposeAll();
+      for (const client of wss.clients) {
+        try {
+          client.terminate();
+        } catch {
+          // ignore
+        }
+      }
+      wss.close();
       for (const res of sseClients) {
         try {
           res.end();

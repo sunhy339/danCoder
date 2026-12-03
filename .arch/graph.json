@@ -1,5 +1,5 @@
 {
-  "step": 242,
+  "step": 257,
   "topology": "pipeline",
   "nodes": [
     {
@@ -549,6 +549,72 @@
         "src/desktop/desktopHtml.ts",
         "web/src/App.tsx"
       ]
+    },
+    {
+      "id": "native_conpty_terminal",
+      "label": "真 PTY 伪终端 (WebSocket + ConPTY)",
+      "status": "solid",
+      "type": "port",
+      "stage": "",
+      "spec": "WebSocket (ws) full-duplex PTY gateway mounted on bridgeServer + dynamic node-pty (Windows ConPTY / POSIX PTY) supporting native PS> prompt, Tab completion, single-command Ctrl+C, cols/rows resize sync, and multi-instance termId isolation, with graceful fallback to child_process pipe when native prebuild is unavailable.",
+      "file_path": [
+        "src/desktop/ptyManager.ts",
+        "web/src/components/TerminalDrawer.tsx"
+      ],
+      "last_tag": "node-native_conpty_terminal-s254",
+      "impl": "built",
+      "verify": {
+        "level": "unit",
+        "date": "2026-12-03"
+      }
+    },
+    {
+      "id": "scheduled_tasks_notifications",
+      "label": "定时任务与通知中心 (Cron + Notification)",
+      "status": "solid",
+      "type": "port",
+      "stage": "",
+      "spec": "Zero-dependency local Cron/interval scheduler persisted in ~/.dancoder/schedules.json; executes due prompts silently in isolated ephemeral headless runs without polluting main chat sessions, stores run history reports, supports Run-Now testing, and pushes real-time notifications over SSE to the left-sidebar Bell Notification Center and Scheduled Tasks management view.",
+      "file_path": [
+        "src/desktop/schedulerEngine.ts",
+        "web/src/components/SchedulesView.tsx"
+      ],
+      "last_tag": "node-scheduled_tasks_notifications-s256",
+      "impl": "built",
+      "verify": {
+        "level": "unit",
+        "date": "2026-12-03"
+      }
+    },
+    {
+      "id": "electron_desktop_shell",
+      "label": "Electron 原生桌面壳与多项目",
+      "status": "fog",
+      "type": "port",
+      "stage": "",
+      "spec": "Electron 薄壳封装本地 bridgeServer，提供原生融合标题栏、多项目文件夹切换与无跨域限制 webview 浏览器",
+      "file_path": "",
+      "last_tag": ""
+    },
+    {
+      "id": "mobile_remote_gateway",
+      "label": "手机连接与远程审批网关",
+      "status": "fog",
+      "type": "port",
+      "stage": "",
+      "spec": "Bearer Token 鉴权 + 局域网/隧道扫码配对 + 移动端 H5 实时看流与远程权限审批",
+      "file_path": "",
+      "last_tag": ""
+    },
+    {
+      "id": "browser_cdp_automation",
+      "label": "浏览器操控 (CDP/Playwright)",
+      "status": "fog",
+      "type": "port",
+      "stage": "",
+      "spec": "可开关的浏览器自动化工具集，开启时注入点击/输入/截图能力，关闭时零 Token 消耗",
+      "file_path": "",
+      "last_tag": ""
     }
   ],
   "edges": [
@@ -688,6 +754,16 @@
       "from": "final_output",
       "to": "desktop_app_bridge",
       "contract": "HTTP REST + SSE AgentEventStream"
+    },
+    {
+      "from": "desktop_app_bridge",
+      "to": "native_conpty_terminal",
+      "contract": "PTY Byte Stream + Resize Control"
+    },
+    {
+      "from": "desktop_app_bridge",
+      "to": "scheduled_tasks_notifications",
+      "contract": "Schedule CRUD REST + Notification SSE"
     }
   ]
 }

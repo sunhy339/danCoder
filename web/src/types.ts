@@ -144,3 +144,35 @@ export type TimelineItem =
       resolved?: string;
       plan: PlanState;
     };
+
+export interface TaskRunRecord {
+  ranAt: number;
+  status: "ok" | "error";
+  durationMs: number;
+  summary: string;
+}
+
+export interface ScheduledTask {
+  id: string;
+  name: string;
+  prompt: string;
+  scheduleType: "interval" | "cron";
+  intervalMinutes?: number;
+  cronExpr?: string;
+  enabled: boolean;
+  createdAt: number;
+  lastRunAt?: number;
+  lastStatus?: "ok" | "error";
+  lastOutput?: string;
+  runHistory: TaskRunRecord[];
+}
+
+export interface AppNotification {
+  id: string;
+  title: string;
+  body: string;
+  level: "info" | "success" | "error";
+  createdAt: number;
+  read: boolean;
+  taskId?: string;
+}

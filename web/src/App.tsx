@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { Toaster, toast } from "sonner";
-import { Moon, PanelLeft, PanelRight, Settings, Store, Sun, Terminal, X } from "lucide-react";
-import type { AppState, ImageChip, TimelineItem } from "./types";
+import { CalendarClock, Moon, PanelLeft, PanelRight, Settings, Store, Sun, Terminal, X } from "lucide-react";
+import type { AppNotification, AppState, ImageChip, TimelineItem } from "./types";
 import { Sidebar, type MainView } from "./components/Sidebar";
 import { ChatArea } from "./components/ChatArea";
 import { Inspector, type OpenWorkbenchTab } from "./components/Inspector";
 import { CommandPalette, ConnectorsView, SettingsView } from "./components/StudioViews";
+import { SchedulesView } from "./components/SchedulesView";
 import { TerminalDrawer } from "./components/TerminalDrawer";
 
 export const App: React.FC = () => {
@@ -46,7 +47,8 @@ export const App: React.FC = () => {
   const [images, setImages] = useState<ImageChip[]>([]);
   const [queuedSteers, setQueuedSteers] = useState<Array<{ id: string; text: string }>>([]);
   const [activeView, setActiveView] = useState<MainView>("chat");
-  const [openCenterTabs, setOpenCenterTabs] = useState<Array<"connectors" | "settings">>([]);
+  const [openCenterTabs, setOpenCenterTabs] = useState<Array<"schedules" | "connectors" | "settings">>([]);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [openSessionTabs, setOpenSessionTabs] = useState<Array<{ sessionId: string; title: string }>>([]);
   const [showLeft, setShowLeft] = useState(true);
   const [showRight, setShowRight] = useState(true);
@@ -133,6 +135,12 @@ export const App: React.FC = () => {
       .then((r) => r.json())
       .then((d: { models?: string[] }) => {
         if (d.models) setModels(d.models);
+      })
+      .catch(() => {});
+    void fetch("/api/schedules")
+      .then((r) => r.json())
+      .then((d: { notifications?: AppNotification[] }) => {
+        if (Array.isArray(d.notifications)) setNotifications(d.notifications);
       })
       .catch(() => {});
 
@@ -267,8 +275,19 @@ export const App: React.FC = () => {
           );
           break;
         }
+        case "notification": {
+          if (ev.notification) {
+            const notif = ev.notification as AppNotification;
+            setNotifications((prev) => [notif, ...prev.filter((n) => n.id !== notif.id)].slice(0, 50));
+            toast.info(notif.title);
+          }
+          break;
+        }
         case "system_notice": {
           const msg = String(ev.message ?? "");
+          if (/^Switched (permission mode|model|reasoning effort|sandbox)/i.test(msg)) {
+            break;
+          }
           if (msg.startsWith("Queued steering message")) {
             break;
           }
@@ -536,6 +555,15 @@ export const App: React.FC = () => {
     void refreshState();
   };
 
+  const handleMarkAllRead = async () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    try {
+      await fetch("/api/notifications/read-all", { method: "POST" });
+    } catch {
+      // ignore
+    }
+  };
+
   if (!state) {
     return (
       <div className="flex h-screen items-center justify-center bg-white text-sm text-zinc-400">
@@ -558,9 +586,10 @@ export const App: React.FC = () => {
                 workspaceRoot={state.workspaceRoot}
                 activeSessionId={state.sessionId}
                 sessions={state.sessions}
+                notifications={notifications}
                 activeView={activeView}
                 onSelectView={(v) => {
-                  if (v === "connectors" || v === "settings") {
+                  if (v === "schedules" || v === "connectors" || v === "settings") {
                     setOpenCenterTabs((prev) => (prev.includes(v) ? prev : [...prev, v]));
                   }
                   setActiveView(v);
@@ -568,6 +597,7 @@ export const App: React.FC = () => {
                 onNewSession={() => void handleNewSession()}
                 onResumeSession={(id) => void handleResumeSession(id)}
                 onOpenCommandPalette={() => setShowPalette(true)}
+                onMarkAllRead={() => void handleMarkAllRead()}
                 onCollapse={() => setShowLeft(false)}
                 onOpenFilesTab={() => openWorkbenchSingleton("files", "文件")}
               />
@@ -634,6 +664,31 @@ export const App: React.FC = () => {
                     </div>
                   );
                 })}
+
+                {openCenterTabs.includes("schedules") && (
+                  <div
+                    onClick={() => setActiveView("schedules")}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
+                      activeView === "schedules"
+                        ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
+                        : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
+                    }`}
+                  >
+                    <CalendarClock className="h-3.5 w-3.5" />
+                    <span>定时任务</span>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setOpenCenterTabs((prev) => prev.filter((t) => t !== "schedules"));
+                        if (activeView === "schedules") setActiveView("chat");
+                      }}
+                      title="关闭标签页"
+                      className="rounded p-0.5 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                )}
 
                 {openCenterTabs.includes("connectors") && (
                   <div
@@ -751,6 +806,8 @@ export const App: React.FC = () => {
                         onResolveQuestion={(id, s, c, x) => void handleResolveQuestion(id, s, c, x)}
                         onResolvePlan={(id, d) => void handleResolvePlan(id, d)}
                       />
+                    ) : activeView === "schedules" ? (
+                      <SchedulesView onNotificationsSync={setNotifications} />
                     ) : activeView === "connectors" ? (
                       <ConnectorsView state={state} onQuickCommand={(cmd) => void handleQuickCommand(cmd)} />
                     ) : (

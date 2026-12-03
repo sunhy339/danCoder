@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
-  Blocks,
+  Bell,
+  CalendarClock,
+  CheckCheck,
   ChevronLeft,
   Copy,
   Folder,
@@ -14,19 +16,21 @@ import {
   Store,
 } from "lucide-react";
 import { toast } from "sonner";
-import type { SessionSummary } from "../types";
+import type { AppNotification, SessionSummary } from "../types";
 
-export type MainView = "chat" | "connectors" | "settings";
+export type MainView = "chat" | "schedules" | "connectors" | "settings";
 
 interface SidebarProps {
   workspaceRoot: string;
   activeSessionId: string;
   sessions: SessionSummary[];
+  notifications: AppNotification[];
   activeView: MainView;
   onSelectView: (v: MainView) => void;
   onNewSession: () => void;
   onResumeSession: (id: string) => void;
   onOpenCommandPalette: () => void;
+  onMarkAllRead: () => void;
   onCollapse: () => void;
   onOpenFilesTab: () => void;
 }
@@ -45,28 +49,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
   workspaceRoot,
   activeSessionId,
   sessions,
+  notifications,
   activeView,
   onSelectView,
   onNewSession,
   onResumeSession,
   onOpenCommandPalette,
+  onMarkAllRead,
   onCollapse,
   onOpenFilesTab,
 }) => {
   const wsName = workspaceRoot.split(/[\\/]/).filter(Boolean).pop() || workspaceRoot;
   const [showProjMenu, setShowProjMenu] = useState(false);
+  const [showNotifPopover, setShowNotifPopover] = useState(false);
   const projMenuRef = useRef<HTMLDivElement>(null);
+  const notifRef = useRef<HTMLDivElement>(null);
+  const unreadCount = notifications.filter((n) => !n.read).length;
 
   useEffect(() => {
-    if (!showProjMenu) return;
+    if (!showProjMenu && !showNotifPopover) return;
     const onDown = (e: MouseEvent) => {
-      if (projMenuRef.current && !projMenuRef.current.contains(e.target as Node)) {
+      if (showProjMenu && projMenuRef.current && !projMenuRef.current.contains(e.target as Node)) {
         setShowProjMenu(false);
+      }
+      if (showNotifPopover && notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setShowNotifPopover(false);
       }
     };
     window.addEventListener("mousedown", onDown);
     return () => window.removeEventListener("mousedown", onDown);
-  }, [showProjMenu]);
+  }, [showProjMenu, showNotifPopover]);
 
   const openInExplorer = async () => {
     setShowProjMenu(false);
@@ -96,20 +108,102 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
       </div>
 
-      {/* Search + New Chat */}
+      {/* Search + Notifications + New Chat */}
       <div className="flex items-center gap-1.5 px-3 pb-2.5">
         <button
           onClick={onOpenCommandPalette}
-          className="flex flex-1 items-center justify-between rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1.5 text-[12.5px] text-zinc-400 hover:border-zinc-300 transition-colors cursor-pointer"
+          className="flex min-w-0 flex-1 items-center justify-between rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1.5 text-[12.5px] text-zinc-400 hover:border-zinc-300 transition-colors cursor-pointer"
         >
-          <span className="inline-flex items-center gap-1.5">
-            <Search className="h-3.5 w-3.5" />
-            <span>搜索聊天</span>
+          <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+            <Search className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">搜索聊天</span>
           </span>
-          <span className="rounded border border-zinc-200 bg-zinc-50 px-1 py-0.5 font-mono text-[10px] text-zinc-400">
+          <span className="ml-1 shrink-0 rounded border border-zinc-200 bg-zinc-50 px-1 py-0.5 font-mono text-[10px] text-zinc-400">
             Ctrl+K
           </span>
         </button>
+
+        <div className="relative shrink-0" ref={notifRef}>
+          <button
+            onClick={() => setShowNotifPopover((v) => !v)}
+            title="通知中心"
+            className={`relative flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200/90 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-900 transition-colors cursor-pointer ${
+              showNotifPopover ? "border-zinc-300 text-zinc-900" : ""
+            }`}
+          >
+            <Bell className="h-3.5 w-3.5" />
+            {unreadCount > 0 && (
+              <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-blue-600 ring-2 ring-white" />
+            )}
+          </button>
+
+          {showNotifPopover && (
+            <div className="absolute left-0 top-10 z-50 w-76 rounded-2xl border border-zinc-200/90 bg-white shadow-xl">
+              <div className="flex items-center justify-between border-b border-zinc-100 px-3.5 py-2.5">
+                <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-zinc-900">
+                  <span>通知</span>
+                  {unreadCount > 0 && (
+                    <span className="rounded-full bg-blue-50 px-1.5 py-0.5 text-[10.5px] font-medium text-blue-600">
+                      {unreadCount}
+                    </span>
+                  )}
+                </div>
+                <button
+                  onClick={() => {
+                    onMarkAllRead();
+                  }}
+                  disabled={unreadCount === 0}
+                  className="inline-flex items-center gap-1 text-[11.5px] text-blue-600 hover:text-blue-700 disabled:text-zinc-300 cursor-pointer"
+                >
+                  <CheckCheck className="h-3.5 w-3.5" />
+                  <span>全部已读</span>
+                </button>
+              </div>
+              <div className="max-h-72 overflow-y-auto p-1.5">
+                {notifications.length === 0 ? (
+                  <div className="px-3 py-6 text-center text-[12px] text-zinc-400">暂无通知</div>
+                ) : (
+                  notifications.map((n) => (
+                    <div
+                      key={n.id}
+                      onClick={() => {
+                        if (n.taskId) {
+                          setShowNotifPopover(false);
+                          onSelectView("schedules");
+                        }
+                      }}
+                      className={`rounded-xl px-3 py-2 text-left transition-colors ${
+                        n.taskId ? "cursor-pointer hover:bg-zinc-50" : ""
+                      } ${!n.read ? "bg-blue-50/40" : ""}`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span
+                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                              n.level === "error"
+                                ? "bg-rose-500"
+                                : n.level === "success"
+                                  ? "bg-emerald-500"
+                                  : "bg-blue-500"
+                            }`}
+                          />
+                          <span className="truncate text-[12px] font-medium text-zinc-800">{n.title}</span>
+                        </div>
+                        <span className="shrink-0 text-[10.5px] text-zinc-400">
+                          {formatRelTime(n.createdAt)}
+                        </span>
+                      </div>
+                      {n.body && (
+                        <div className="mt-0.5 pl-3 text-[11.5px] text-zinc-500 line-clamp-2">{n.body}</div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
         <button
           onClick={onNewSession}
           title="新建对话"
@@ -121,6 +215,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Primary Nav */}
       <div className="space-y-0.5 px-2 pb-3">
+        <button
+          onClick={() => onSelectView("schedules")}
+          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors cursor-pointer ${
+            activeView === "schedules"
+              ? "bg-zinc-200/80 font-medium text-zinc-900"
+              : "text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900"
+          }`}
+        >
+          <CalendarClock className="h-4 w-4 text-zinc-500" />
+          <span>定时任务</span>
+        </button>
         <button
           onClick={() => onSelectView("connectors")}
           className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors cursor-pointer ${

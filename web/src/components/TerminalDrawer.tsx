@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { RotateCcw, Square, Terminal as TerminalIcon, Trash2, X } from "lucide-react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -10,14 +10,28 @@ interface TerminalDrawerProps {
   onClose: () => void;
 }
 
+type TermMode = "connecting" | "pty" | "pipe";
+
 export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, termId = "bottom", onClose }) => {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const modeRef = useRef<TermMode>("connecting");
+  const [mode, setMode] = useState<TermMode>("connecting");
+
+  // Local line buffer state — ONLY used when mode === "pipe"
   const lineBufRef = useRef("");
   const cursorIdxRef = useRef(0);
   const histRef = useRef<string[]>([]);
   const histIdxRef = useRef(-1);
+
+  const sendWs = (payload: Record<string, unknown>) => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(payload));
+    }
+  };
 
   const writePrompt = (term: Terminal) => {
     term.write("\r\n\x1b[34m$\x1b[0m ");
@@ -32,20 +46,20 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, t
     if (back > 0) term.write(`\x1b[${back}D`);
   };
 
-  const sendLine = async (cmd: string) => {
+  const sendPipeLine = (cmd: string) => {
     const trimmed = cmd.trim();
     if (trimmed) {
       histRef.current = [trimmed, ...histRef.current.slice(0, 49)];
       histIdxRef.current = -1;
     }
-    await fetch("/api/term/input", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: termId, data: `${cmd}\n` }),
-    });
+    sendWs({ type: "input", data: `${cmd}\n` });
   };
 
   const interruptShell = async () => {
+    if (modeRef.current === "pty") {
+      sendWs({ type: "input", data: "\x03" });
+      return;
+    }
     await fetch("/api/term/interrupt", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -53,15 +67,11 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, t
     });
   };
 
-  const resetShell = async () => {
+  const resetShell = () => {
     lineBufRef.current = "";
     cursorIdxRef.current = 0;
     termRef.current?.clear();
-    await fetch("/api/term/reset", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: termId }),
-    });
+    sendWs({ type: "reset" });
   };
 
   useEffect(() => {
@@ -99,31 +109,75 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, t
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(el);
-    setTimeout(() => {
-      try {
-        fit.fit();
-      } catch {
-        // ignore initial zero-size fit
-      }
-    }, 20);
+    try {
+      fit.fit();
+    } catch {
+      // ignore initial zero-size fit
+    }
 
     termRef.current = term;
     fitRef.current = fit;
 
-    const es = new EventSource(`/api/term/stream?id=${encodeURIComponent(termId)}`);
-    es.onmessage = (e) => {
+    const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const initialCols = Math.max(20, term.cols || 80);
+    const initialRows = Math.max(5, term.rows || 24);
+    const wsUrl = `${wsProto}//${window.location.host}/api/term/ws?id=${encodeURIComponent(termId)}&cols=${initialCols}&rows=${initialRows}`;
+    const ws = new WebSocket(wsUrl);
+    wsRef.current = ws;
+
+    ws.onopen = () => {
       try {
-        const msg = JSON.parse(e.data) as { type?: string; chunk?: string };
-        if (msg.type === "data" && msg.chunk) {
-          term.write(msg.chunk);
-        }
+        fit.fit();
       } catch {
         // ignore
       }
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+      }
     };
 
+    ws.onmessage = (e) => {
+      try {
+        const msg = JSON.parse(String(e.data)) as {
+          type?: string;
+          mode?: "pty" | "pipe";
+          data?: string;
+          code?: number;
+        };
+        if (msg.type === "hello" && (msg.mode === "pty" || msg.mode === "pipe")) {
+          modeRef.current = msg.mode;
+          setMode(msg.mode);
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+          }
+        } else if (msg.type === "data" && typeof msg.data === "string") {
+          term.write(msg.data);
+        } else if (msg.type === "exit") {
+          term.write(`\r\n\x1b[90m[shell exited with code ${msg.code ?? 0}]\x1b[0m\r\n`);
+        }
+      } catch {
+        // ignore malformed frames
+      }
+    };
+
+    ws.onerror = () => {
+      term.write("\r\n\x1b[31m[终端 WebSocket 连接错误]\x1b[0m\r\n");
+    };
+
+    const onResizeDisposable = term.onResize(({ cols, rows }) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "resize", cols, rows }));
+      }
+    });
+
     const onDataDisposable = term.onData((data) => {
-      // Ctrl+C -> interrupt running command
+      // Native PTY / ConPTY mode: stream every raw byte straight to the PTY
+      if (modeRef.current === "pty") {
+        sendWs({ type: "input", data });
+        return;
+      }
+
+      // Fallback pipe mode: local line buffer
       if (data === "\x03") {
         lineBufRef.current = "";
         cursorIdxRef.current = 0;
@@ -131,13 +185,11 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, t
         void interruptShell();
         return;
       }
-      // Ctrl+L -> clear screen
       if (data === "\x0c") {
         term.clear();
         writePrompt(term);
         return;
       }
-      // Enter -> submit line
       if (data === "\r") {
         const cmd = lineBufRef.current;
         lineBufRef.current = "";
@@ -148,10 +200,9 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, t
           writePrompt(term);
           return;
         }
-        void sendLine(cmd);
+        sendPipeLine(cmd);
         return;
       }
-      // Left arrow
       if (data === "\x1b[D") {
         if (cursorIdxRef.current > 0) {
           cursorIdxRef.current -= 1;
@@ -159,7 +210,6 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, t
         }
         return;
       }
-      // Right arrow
       if (data === "\x1b[C") {
         if (cursorIdxRef.current < lineBufRef.current.length) {
           cursorIdxRef.current += 1;
@@ -167,7 +217,6 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, t
         }
         return;
       }
-      // Backspace
       if (data === "\x7f" || data === "\b") {
         const cur = cursorIdxRef.current;
         if (cur > 0) {
@@ -179,7 +228,6 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, t
         }
         return;
       }
-      // Up arrow (history previous)
       if (data === "\x1b[A") {
         const list = histRef.current;
         if (list.length === 0) return;
@@ -193,7 +241,6 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, t
         redrawLine(term, prev.length, prevCur, next, next.length);
         return;
       }
-      // Down arrow (history next)
       if (data === "\x1b[B") {
         const prev = lineBufRef.current;
         const prevCur = cursorIdxRef.current;
@@ -210,7 +257,6 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, t
         redrawLine(term, prev.length, prevCur, next, next.length);
         return;
       }
-      // Printable / pasted text (supports mid-line insert)
       if (!data.startsWith("\x1b")) {
         const clean = data.replace(/\r?\n/g, " ");
         const prev = lineBufRef.current;
@@ -235,21 +281,37 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, t
     });
     ro.observe(el);
 
+    const fitTimer = setTimeout(() => {
+      try {
+        fit.fit();
+      } catch {
+        // ignore
+      }
+    }, 30);
+
     return () => {
+      clearTimeout(fitTimer);
       ro.disconnect();
+      onResizeDisposable.dispose();
       onDataDisposable.dispose();
-      es.close();
+      ws.close();
+      wsRef.current = null;
       term.dispose();
     };
-  }, []);
+  }, [termId]);
 
   const runQuick = (cmd: string) => {
     const term = termRef.current;
+    if (modeRef.current === "pty") {
+      sendWs({ type: "input", data: `${cmd}\r` });
+      term?.focus();
+      return;
+    }
     if (term) {
       term.write(`\r\n\x1b[34m$\x1b[0m ${cmd}\r\n`);
       term.focus();
     }
-    void sendLine(cmd);
+    sendPipeLine(cmd);
   };
 
   return (
@@ -257,7 +319,16 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, t
       <div className="flex h-9 shrink-0 items-center justify-between border-b border-[#EAEAEA] bg-[#FAFAFA] px-3">
         <div className="flex min-w-0 items-center gap-2 text-[12px] font-medium text-zinc-700">
           <TerminalIcon className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-          <span className="shrink-0">交互终端 (xterm)</span>
+          <span className="shrink-0">交互终端</span>
+          {mode === "pty" ? (
+            <span className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-700">
+              ConPTY
+            </span>
+          ) : (
+            <span className="shrink-0 rounded-full border border-zinc-200 bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-600">
+              {mode === "pipe" ? "Pipe" : "..."}
+            </span>
+          )}
           <span className="truncate font-mono text-[11px] text-zinc-400">{workspaceRoot}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -285,7 +356,7 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, t
             <Trash2 className="h-3.5 w-3.5" />
           </button>
           <button
-            onClick={() => void resetShell()}
+            onClick={resetShell}
             title="重启 Shell 会话"
             className="rounded p-1 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700 cursor-pointer"
           >
