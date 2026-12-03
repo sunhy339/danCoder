@@ -1,5 +1,5 @@
 {
-  "step": 169,
+  "step": 182,
   "topology": "pipeline",
   "nodes": [
     {
@@ -15,7 +15,7 @@
         "src/input/agentController.ts",
         "src/input/autocomplete.ts"
       ],
-      "last_tag": "node-entry_input-s164",
+      "last_tag": "node-entry_input-s182",
       "role": "entry",
       "impl": "built",
       "verify": {
@@ -56,7 +56,7 @@
           "type": "port",
           "spec": "定义统一 LLMProvider 接口(输出 thinking_delta|text_delta|tool_call_delta|usage|done)，默认实现 OpenAI 兼容协议适配器(通吃 OpenAI/DeepSeek/OpenRouter/Ollama)并预留 Anthropic 原生适配器；原生处理 SSE 流式 tool_call 分片拼接、AbortSignal 取消、429/5xx 指数退避重试，遇到 400 context_length_exceeded 上抛溢出信号触发紧急 Compaction；因严格遵守进出契约，后续如需切换 Vercel AI SDK 可单节点热替换",
           "file_path": "src/core/llmProvider.ts",
-          "last_tag": "node-core_transform_decide-s104",
+          "last_tag": "node-core_transform_decide-s180",
           "impl": "built",
           "verify": {
             "level": "api",
@@ -73,7 +73,7 @@
             "src/core/reactLoop.ts",
             "src/core/eventBus.ts"
           ],
-          "last_tag": "node-core_transform_act-s112",
+          "last_tag": "node-core_transform_act-s181",
           "role": "exit",
           "impl": "built",
           "verify": {
@@ -397,22 +397,35 @@
     {
       "id": "multimodal_vision",
       "label": "多模态图片输入与视觉块",
-      "status": "fog",
+      "status": "solid",
       "type": "port",
       "stage": "",
-      "spec": "扩展 ChatMessage 支持多模态 ContentBlock（文本+Base64/URL 图片），支持 @image.png 与终端粘贴截图发送给视觉模型排错",
-      "file_path": "",
-      "last_tag": ""
+      "spec": "在 mentionExpander 中识别 @*.png/jpg/jpeg/webp/gif 自动编码为 Base64 DataURL 存入 ChatMessage.images（不再误按 UTF-8 文本解码）；在 OpenAICompatProvider 中将含图片的 user 消息序列化为标准多模态 content 数组(text + image_url)",
+      "file_path": [
+        "src/input/mentionExpander.ts",
+        "src/core/llmProvider.ts"
+      ],
+      "last_tag": "node-multimodal_vision-s176",
+      "impl": "built",
+      "verify": {
+        "level": "unit",
+        "date": "2026-12-03"
+      }
     },
     {
       "id": "background_pty_tasks",
-      "label": "后台常驻进程与 PTY 管理器",
-      "status": "fog",
+      "label": "后台常驻进程管理器 (/tasks)",
+      "status": "solid",
       "type": "port",
       "stage": "",
-      "spec": "支持启动 dev server/watcher 等后台守护进程、实时拉取日志、交互式 PTY 输入与进程终止管理",
-      "file_path": "",
-      "last_tag": ""
+      "spec": "提供 start_background_task(立即返回 task_id 与 pid)、read_task_output(查看实时滚动日志尾部)、stop_background_task 三个工具及 /tasks 命令；维护每进程 500 行环形日志缓冲，退出时自动清理所有后台守护进程",
+      "file_path": "src/extensions/backgroundTaskManager.ts",
+      "last_tag": "node-background_pty_tasks-s178",
+      "impl": "built",
+      "verify": {
+        "level": "unit",
+        "date": "2026-12-03"
+      }
     },
     {
       "id": "multi_protocol_remote_mcp",
@@ -532,6 +545,16 @@
       "from": "subagent_git_worktree",
       "to": "subagent_runner",
       "contract": "IsolatedWorktreePath & BranchDiffSummary"
+    },
+    {
+      "from": "multimodal_vision",
+      "to": "entry_input",
+      "contract": "ImageAttachment(mimeType, dataUrl) & MultimodalUserMessage"
+    },
+    {
+      "from": "background_pty_tasks",
+      "to": "tool_pipeline",
+      "contract": "BackgroundTaskHandle & RollingLogBuffer"
     }
   ]
 }

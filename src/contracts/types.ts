@@ -77,11 +77,18 @@ export interface FileAttachment {
   truncated?: boolean;
 }
 
+export interface ImageAttachment {
+  path: string;
+  mimeType: string;
+  dataUrl: string;
+}
+
 export interface InputEnvelope {
   id: string;
   kind: InputKind;
   content: string;
   attachments: FileAttachment[];
+  images?: ImageAttachment[];
   sessionId: string;
   timestamp: number;
 }
@@ -100,6 +107,7 @@ export interface ToolCall {
 export interface ChatMessage {
   role: "system" | "user" | "assistant" | "tool";
   content: string;
+  images?: ImageAttachment[];
   thinking?: string;
   toolCalls?: ToolCall[];
   toolCallId?: string;

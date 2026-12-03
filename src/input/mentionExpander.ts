@@ -1,10 +1,18 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { FileAttachment } from "../contracts/types.js";
+import type { FileAttachment, ImageAttachment } from "../contracts/types.js";
 import { resolveSafePath } from "../tools/sandbox.js";
 
 const MENTION_REGEX = /(?:^|\s)@([A-Za-z0-9_./\\-]+)/g;
 const IGNORED_DIRS = new Set(["node_modules", ".git", "dist", ".arch", ".dancoder"]);
+
+const IMAGE_MIME_MAP: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+};
 
 function listDirectoryTree(dirAbs: string, baseRel: string, limit = 120): string[] {
   const lines: string[] = [];
@@ -34,14 +42,15 @@ function listDirectoryTree(dirAbs: string, baseRel: string, limit = 120): string
 }
 
 /**
- * Expands @path/to/file and @path/to/folder references in user input safely.
+ * Expands @path/to/file, @path/to/folder, and @path/to/image.png references safely.
  */
 export function expandFileMentions(
   input: string,
   workspaceRoot: string,
   maxBytesPerFile = 16384,
-): { expandedText: string; attachments: FileAttachment[] } {
+): { expandedText: string; attachments: FileAttachment[]; images: ImageAttachment[] } {
   const attachments: FileAttachment[] = [];
+  const images: ImageAttachment[] = [];
   const seen = new Set<string>();
 
   let match: RegExpExecArray | null;
@@ -63,6 +72,20 @@ export function expandFileMentions(
           tree.length > 0 ? tree.join("\n") : "(empty directory)";
         attachments.push({ path: rawRel.endsWith("/") ? rawRel : `${rawRel}/`, content });
       } else if (stat.isFile()) {
+        const ext = path.extname(abs).toLowerCase();
+        const mimeType = IMAGE_MIME_MAP[ext];
+        if (mimeType) {
+          // Multimodal image attachment (up to 8MB)
+          if (stat.size <= 8 * 1024 * 1024) {
+            const b64 = fs.readFileSync(abs).toString("base64");
+            images.push({
+              path: rawRel,
+              mimeType,
+              dataUrl: `data:${mimeType};base64,${b64}`,
+            });
+          }
+          continue;
+        }
         const buf = fs.readFileSync(abs);
         const truncated = buf.byteLength > maxBytesPerFile;
         const content = truncated
@@ -76,7 +99,7 @@ export function expandFileMentions(
   }
 
   if (attachments.length === 0) {
-    return { expandedText: input, attachments };
+    return { expandedText: input, attachments, images };
   }
 
   const blocks = attachments
@@ -89,5 +112,6 @@ export function expandFileMentions(
   return {
     expandedText: `${input}\n\n${blocks}`,
     attachments,
+    images,
   };
 }

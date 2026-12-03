@@ -25,9 +25,13 @@ export class ProviderHTTPError extends Error {
   }
 }
 
+type OpenAIContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } };
+
 interface OpenAIMessage {
   role: "system" | "user" | "assistant" | "tool";
-  content: string | null;
+  content: string | OpenAIContentPart[] | null;
   tool_calls?: Array<{
     id: string;
     type: "function";
@@ -61,6 +65,12 @@ function toOpenAIMessages(stablePrefix: string, messages: ChatMessage[]): OpenAI
         tool_call_id: m.toolCallId ?? "unknown",
         content: m.content,
       });
+    } else if (m.role === "user" && m.images && m.images.length > 0) {
+      const parts: OpenAIContentPart[] = [{ type: "text", text: m.content }];
+      for (const img of m.images) {
+        parts.push({ type: "image_url", image_url: { url: img.dataUrl } });
+      }
+      out.push({ role: "user", content: parts });
     } else {
       out.push({ role: m.role, content: m.content });
     }

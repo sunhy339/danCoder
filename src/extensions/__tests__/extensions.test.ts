@@ -10,6 +10,7 @@ import { CheckpointManager } from "../checkpointManager.js";
 import { SubagentRunner } from "../subagentRunner.js";
 import { PluginLoader } from "../pluginLoader.js";
 import { DiagnosticsEngine } from "../lspDiagnostics.js";
+import { BackgroundTaskManager } from "../backgroundTaskManager.js";
 import { createDeterministicEvalMockProvider, runEvalSuite } from "../../eval/evalRunner.js";
 import { SessionStore } from "../../core/sessionStore.js";
 import { AgentEventBus } from "../../core/eventBus.js";
@@ -511,5 +512,30 @@ describe("extensions: skill_loader, memory_store, mcp_client", () => {
 
     const cleanMsg = runner.cleanupWorktrees();
     expect(cleanMsg).toContain("Cleaned up 1 subagent worktree");
+  });
+
+  it("starts, reads logs from, and stops a background daemon task", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-bg-"));
+    const mgr = new BackgroundTaskManager(tmp);
+    const [startTool, readTool, stopTool] = mgr.createTools();
+    const ctx = { workspaceRoot: tmp, sessionId: "s1", sandbox: new LocalGuardedSandbox() };
+
+    const startRes = await startTool.execute(
+      { command: "echo BG_READY; Start-Sleep -Seconds 5", label: "demo daemon" },
+      ctx,
+    );
+    expect(startRes.isError).toBeFalsy();
+    const match = /(bg_[a-f0-9]+)/.exec(startRes.output);
+    expect(match).not.toBeNull();
+    const taskId = match![1];
+
+    // Wait briefly for stdout to flush
+    await new Promise((r) => setTimeout(r, 600));
+    const readRes = await readTool.execute({ task_id: taskId }, ctx);
+    expect(readRes.output).toContain("BG_READY");
+
+    const stopRes = await stopTool.execute({ task_id: taskId }, ctx);
+    expect(stopRes.output).toContain("Stopped background task");
+    mgr.stopAll();
   });
 });

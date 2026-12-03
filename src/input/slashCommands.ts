@@ -26,6 +26,7 @@ export interface SlashCommandContext {
   listMcpSummary(): string;
   listPluginsSummary(): string;
   handleSubagentsCommand(arg: string): string;
+  handleTasksCommand(arg: string): string;
   executePluginCommand(name: string, arg: string): Promise<string | null>;
   getPlanSummary(): string | null;
   handleRewindCommand(arg: string): string;
@@ -60,6 +61,7 @@ const BUILTIN_HELP = [
   "  /mcp                        Show connected MCP servers and external tools",
   "  /plugins                    Show loaded .dancoder/plugins/*.mjs plugins",
   "  /subagents [id|cleanup]     List subagents, inspect readable trace, or cleanup git worktrees",
+  "  /tasks [id|stop <id>]       List background daemon tasks, view logs, or stop a task",
   "  /resume [sessionId]         List recent sessions or resume one by ID",
   "  /rewind [checkpointId]      Rewind workspace files & conversation history to an earlier turn",
   "  /exit | /quit               Exit DanCoder",
@@ -194,6 +196,9 @@ export async function handleSlashCommand(
 
     case "subagents":
       return { handled: true, output: ctx.handleSubagentsCommand(arg) };
+
+    case "tasks":
+      return { handled: true, output: ctx.handleTasksCommand(arg) };
 
     case "rewind":
       return { handled: true, output: ctx.handleRewindCommand(arg) };

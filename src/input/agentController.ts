@@ -27,6 +27,7 @@ import { CheckpointManager } from "../extensions/checkpointManager.js";
 import { SubagentRunner } from "../extensions/subagentRunner.js";
 import { PluginLoader } from "../extensions/pluginLoader.js";
 import { DiagnosticsEngine } from "../extensions/lspDiagnostics.js";
+import { BackgroundTaskManager } from "../extensions/backgroundTaskManager.js";
 import { resolveSafePath } from "../tools/sandbox.js";
 import { saveUserProviderProfile } from "./configLoader.js";
 import { expandFileMentions } from "./mentionExpander.js";
@@ -49,6 +50,7 @@ export class AgentController {
   readonly subagentRunner: SubagentRunner;
   readonly pluginLoader: PluginLoader;
   readonly diagnosticsEngine: DiagnosticsEngine;
+  readonly backgroundTasks: BackgroundTaskManager;
   readonly contextManager: ContextManager;
   private sandbox: SandboxBackend;
   private toolPipeline: ToolPipeline;
@@ -104,6 +106,7 @@ export class AgentController {
     );
     this.pluginLoader = new PluginLoader(config.workspaceRoot, this.hookEngine);
     this.diagnosticsEngine = new DiagnosticsEngine(config.workspaceRoot);
+    this.backgroundTasks = new BackgroundTaskManager(config.workspaceRoot);
 
     // Copy-On-Write file snapshot before any write_file / edit_file executes
     this.hookEngine.registerPreTool(({ toolName, args }) => {
@@ -157,6 +160,7 @@ export class AgentController {
       this.planTracker.createTool(),
       this.planTracker.createExitPlanTool(),
       ...this.subagentRunner.createTools(),
+      ...this.backgroundTasks.createTools(),
       ...this.pluginLoader.getTools(),
       ...this.mcpClient.createToolDefinitions(),
     ];
@@ -236,6 +240,7 @@ export class AgentController {
   dispose(): void {
     this.interrupt();
     this.subagentRunner.abortAll();
+    this.backgroundTasks.stopAll();
     this.mcpClient.closeAll();
   }
 
@@ -446,6 +451,7 @@ export class AgentController {
         listMcpSummary: () => this.mcpClient.getStatusSummary(),
         listPluginsSummary: () => this.pluginLoader.getStatusSummary(),
         handleSubagentsCommand: (arg: string) => this.subagentRunner.getSummary(arg),
+        handleTasksCommand: (arg: string) => this.backgroundTasks.getSummary(arg),
         executePluginCommand: (name: string, arg: string) =>
           this.pluginLoader.executeCommand(name, arg),
         getPlanSummary: () => {
@@ -563,13 +569,17 @@ export class AgentController {
   }
 
   private async enqueueOrRunPrompt(rawPrompt: string): Promise<void> {
-    const { expandedText, attachments } = expandFileMentions(rawPrompt, this.config.workspaceRoot);
+    const { expandedText, attachments, images } = expandFileMentions(
+      rawPrompt,
+      this.config.workspaceRoot,
+    );
 
     const envelope: InputEnvelope = {
       id: `in_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
       kind: this.running ? "steer" : "prompt",
       content: expandedText,
       attachments,
+      images,
       sessionId: this.session.sessionId,
       timestamp: Date.now(),
     };
@@ -607,6 +617,7 @@ export class AgentController {
         this.session,
         finalPrompt,
         this.activeAbort.signal,
+        envelope.images,
       );
 
       // Run Stop Hook if not aborted

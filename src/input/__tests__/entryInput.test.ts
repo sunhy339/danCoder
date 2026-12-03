@@ -39,16 +39,20 @@ class SimpleMockProvider implements LLMProvider {
 }
 
 describe("entry_input router, slash commands & mention expansion", () => {
-  it("expands @file and @folder mentions safely and ignores path escapes", () => {
+  it("expands @file, @folder, and @image.png mentions safely and ignores path escapes", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-mention-"));
     fs.writeFileSync(path.join(tmp, "note.txt"), "secret note content", "utf8");
     fs.mkdirSync(path.join(tmp, "subdir"), { recursive: true });
     fs.writeFileSync(path.join(tmp, "subdir", "child.ts"), "export const x = 1;", "utf8");
+    fs.writeFileSync(path.join(tmp, "shot.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
 
-    const res = expandFileMentions("Please read @note.txt and @subdir/ and @../escape.txt", tmp);
+    const res = expandFileMentions("Please read @note.txt @subdir/ @shot.png and @../escape.txt", tmp);
     expect(res.attachments).toHaveLength(2);
     expect(res.attachments[0].path).toBe("note.txt");
     expect(res.attachments[1].path).toBe("subdir/");
+    expect(res.images).toHaveLength(1);
+    expect(res.images[0].mimeType).toBe("image/png");
+    expect(res.images[0].dataUrl.startsWith("data:image/png;base64,")).toBe(true);
     expect(res.expandedText).toContain("secret note content");
     expect(res.expandedText).toContain("subdir/child.ts");
   });

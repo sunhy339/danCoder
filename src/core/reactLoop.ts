@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import type {
   DanCoderConfig,
+  ImageAttachment,
   LLMProvider,
   LLMToolSchema,
   TokenUsage,
@@ -50,11 +51,16 @@ export class ReActLoop {
     session: SessionStore,
     userText: string,
     abortSignal: AbortSignal,
+    images?: ImageAttachment[],
   ): Promise<{ finalText: string; aborted: boolean; usage: TokenUsage }> {
     const turnId = `turn_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`;
     this.eventBus.emit({ type: "turn_start", turnId, userText });
 
-    session.appendMessage({ role: "user", content: userText });
+    session.appendMessage({
+      role: "user",
+      content: userText,
+      images: images && images.length > 0 ? images : undefined,
+    });
 
     let step = 0;
     let stepLimit = this.config.maxStepsPerTurn;
