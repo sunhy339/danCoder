@@ -22,6 +22,8 @@ import { SkillLoader } from "../extensions/skillLoader.js";
 import { MemoryStore } from "../extensions/memoryStore.js";
 import { McpClientManager } from "../extensions/mcpClient.js";
 import { PlanTracker } from "../extensions/planTracker.js";
+import { CheckpointManager } from "../extensions/checkpointManager.js";
+import { resolveSafePath } from "../tools/sandbox.js";
 import { saveUserProviderProfile } from "./configLoader.js";
 import { expandFileMentions } from "./mentionExpander.js";
 import { handleSlashCommand } from "./slashCommands.js";
@@ -39,6 +41,7 @@ export class AgentController {
   readonly memoryStore: MemoryStore;
   readonly mcpClient: McpClientManager;
   readonly planTracker: PlanTracker;
+  readonly checkpointManager: CheckpointManager;
   readonly contextManager: ContextManager;
   private sandbox: SandboxBackend;
   private toolPipeline: ToolPipeline;
@@ -88,6 +91,23 @@ export class AgentController {
         this.permissionGate.setMode(mode);
       },
     );
+    this.checkpointManager = new CheckpointManager(
+      config.workspaceRoot,
+      this.session.sessionDir,
+    );
+
+    // Copy-On-Write file snapshot before any write_file / edit_file executes
+    this.hookEngine.registerPreTool(({ toolName, args }) => {
+      if ((toolName === "write_file" || toolName === "edit_file") && typeof args.path === "string") {
+        try {
+          const abs = resolveSafePath(this.config.workspaceRoot, args.path);
+          this.checkpointManager.snapshotFileBeforeMutation(abs);
+        } catch {
+          // Path escape will be caught and rejected by the tool itself
+        }
+      }
+      return { action: "allow" };
+    });
 
     this.provider =
       options?.provider ??
@@ -294,6 +314,7 @@ export class AgentController {
             this.config.model,
           );
           this.planTracker.switchSessionDir(this.session.sessionDir);
+          this.checkpointManager.switchSessionDir(this.session.sessionDir);
         },
         resumeSession: (id: string) => {
           const all = SessionStore.listSessions(this.config.sessionsDir);
@@ -305,6 +326,7 @@ export class AgentController {
             id,
           );
           this.planTracker.switchSessionDir(this.session.sessionDir);
+          this.checkpointManager.switchSessionDir(this.session.sessionDir);
           return true;
         },
         compactSession: async (focus?: string) => {
@@ -373,6 +395,30 @@ export class AgentController {
         getPlanSummary: () => {
           const p = this.planTracker.getPlan();
           return p ? this.planTracker.renderMarkdown(p) : null;
+        },
+        handleRewindCommand: (arg: string) => {
+          const id = arg.trim();
+          const list = this.checkpointManager.listCheckpoints();
+          if (!id || id === "list") {
+            if (list.length === 0) return "No checkpoints recorded in this session yet.";
+            const lines = list.map((cp) => {
+              const fileCount = Object.keys(cp.files).length;
+              return `  ${cp.id}  [Turn ${cp.turnIndex}, ${fileCount} file(s)]  ${cp.promptPreview}`;
+            });
+            return `Available Checkpoints (use /rewind <id>):\n${lines.join("\n")}`;
+          }
+          const res = this.checkpointManager.rewindTo(id);
+          if (!res) return `Checkpoint "${id}" not found. Run /rewind to list available checkpoints.`;
+          this.session.truncateToRecordCount(res.targetRecordCount);
+          const parts = [
+            `Rewound to before Turn "${res.promptPreview}" (${res.checkpointId}).`,
+            res.restoredFiles.length > 0 ? `  Restored files: ${res.restoredFiles.join(", ")}` : "",
+            res.deletedFiles.length > 0 ? `  Deleted newly created files: ${res.deletedFiles.join(", ")}` : "",
+            res.restoredFiles.length === 0 && res.deletedFiles.length === 0
+              ? "  (Conversation history rewound; no files were modified in those turns.)"
+              : "",
+          ].filter(Boolean);
+          return parts.join("\n");
         },
         handleProviderCommand: (arg: string) => {
           const parts = arg.trim().split(/\s+/).filter(Boolean);
@@ -489,6 +535,7 @@ export class AgentController {
   private async executeEnvelope(envelope: InputEnvelope): Promise<void> {
     this.running = true;
     this.activeAbort = new AbortController();
+    this.checkpointManager.beginTurn(envelope.content, this.session.getRecordCount());
 
     try {
       const hookNotes = await this.hookEngine.runSimpleEvent("UserPromptSubmit", {

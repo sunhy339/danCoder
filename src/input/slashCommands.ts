@@ -25,6 +25,7 @@ export interface SlashCommandContext {
   handleMemoryCommand(arg: string): string;
   listMcpSummary(): string;
   getPlanSummary(): string | null;
+  handleRewindCommand(arg: string): string;
   handleProviderCommand(arg: string): string;
   requestExit(): void;
 }
@@ -55,6 +56,7 @@ const BUILTIN_HELP = [
   "  /memory [add <topic> <note>] View or add persistent cross-session memories",
   "  /mcp                        Show connected MCP servers and external tools",
   "  /resume [sessionId]         List recent sessions or resume one by ID",
+  "  /rewind [checkpointId]      Rewind workspace files & conversation history to an earlier turn",
   "  /exit | /quit               Exit DanCoder",
   "  !<shell command>            Execute a shell command directly without calling LLM",
   "  @path/to/file               Attach file content to your prompt",
@@ -181,6 +183,9 @@ export async function handleSlashCommand(
 
     case "mcp":
       return { handled: true, output: ctx.listMcpSummary() };
+
+    case "rewind":
+      return { handled: true, output: ctx.handleRewindCommand(arg) };
 
     case "resume": {
       const sessions = SessionStore.listSessions(ctx.sessionsDir);

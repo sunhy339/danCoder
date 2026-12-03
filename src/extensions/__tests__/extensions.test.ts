@@ -6,6 +6,8 @@ import { SkillLoader } from "../skillLoader.js";
 import { MemoryStore } from "../memoryStore.js";
 import { McpClientManager } from "../mcpClient.js";
 import { PlanTracker } from "../planTracker.js";
+import { CheckpointManager } from "../checkpointManager.js";
+import { SessionStore } from "../../core/sessionStore.js";
 import { AgentEventBus } from "../../core/eventBus.js";
 import { LocalGuardedSandbox } from "../../tools/sandbox.js";
 
@@ -177,5 +179,47 @@ describe("extensions: skill_loader, memory_store, mcp_client", () => {
     );
     expect(exitRes.isError).toBeFalsy();
     expect(currentMode).toBe("auto-edit");
+  });
+
+  it("snapshots files before mutation and rewinds both workspace files and session.jsonl", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-rewind-"));
+    const sessionsRoot = path.join(tmp, ".dancoder", "sessions");
+    const session = new SessionStore(sessionsRoot, tmp, "mock");
+    const cpMgr = new CheckpointManager(tmp, session.sessionDir);
+
+    const existingFile = path.join(tmp, "main.ts");
+    const newFile = path.join(tmp, "extra.ts");
+    fs.writeFileSync(existingFile, "v0", "utf8");
+
+    // Turn 1: modify main.ts
+    const cp1 = cpMgr.beginTurn("Edit main.ts to v1", session.getRecordCount());
+    session.appendMessage({ role: "user", content: "Edit main.ts to v1" });
+    cpMgr.snapshotFileBeforeMutation(existingFile);
+    fs.writeFileSync(existingFile, "v1", "utf8");
+    session.appendMessage({ role: "assistant", content: "Done v1" });
+
+    // Turn 2: modify main.ts again and create extra.ts
+    cpMgr.beginTurn("Create extra.ts and bump v2", session.getRecordCount());
+    session.appendMessage({ role: "user", content: "Create extra.ts" });
+    cpMgr.snapshotFileBeforeMutation(existingFile);
+    fs.writeFileSync(existingFile, "v2", "utf8");
+    cpMgr.snapshotFileBeforeMutation(newFile);
+    fs.writeFileSync(newFile, "brand new", "utf8");
+    session.appendMessage({ role: "assistant", content: "Done v2" });
+
+    expect(session.getAllMessages()).toHaveLength(4);
+    expect(fs.readFileSync(existingFile, "utf8")).toBe("v2");
+    expect(fs.existsSync(newFile)).toBe(true);
+
+    // Rewind to before Turn 1
+    const res = cpMgr.rewindTo(cp1.id);
+    expect(res).not.toBeNull();
+    expect(res?.restoredFiles).toEqual(["main.ts"]);
+    expect(res?.deletedFiles).toEqual(["extra.ts"]);
+
+    session.truncateToRecordCount(res!.targetRecordCount);
+    expect(fs.readFileSync(existingFile, "utf8")).toBe("v0");
+    expect(fs.existsSync(newFile)).toBe(false);
+    expect(session.getAllMessages()).toHaveLength(0);
   });
 });

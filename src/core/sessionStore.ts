@@ -101,6 +101,26 @@ export class SessionStore {
     return this.records;
   }
 
+  getRecordCount(): number {
+    return this.records.length;
+  }
+
+  /**
+   * Truncates session.jsonl cleanly to the first `count` records (used by /rewind).
+   */
+  truncateToRecordCount(count: number): void {
+    const safeCount = Math.max(1, Math.min(count, this.records.length));
+    this.records = this.records.slice(0, safeCount);
+    this.stepCounter = 0;
+    for (const rec of this.records) {
+      if (rec.type === "message" && rec.step > this.stepCounter) {
+        this.stepCounter = rec.step;
+      }
+    }
+    const content = this.records.map((r) => JSON.stringify(r)).join("\n") + "\n";
+    fs.writeFileSync(this.jsonlPath, content, "utf8");
+  }
+
   getAllMessages(): ChatMessage[] {
     const out: ChatMessage[] = [];
     for (const rec of this.records) {

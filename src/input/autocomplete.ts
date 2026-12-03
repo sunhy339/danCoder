@@ -37,6 +37,7 @@ const BUILTIN_COMMANDS: SuggestionItem[] = [
   { value: "/compact", label: "/compact [focus]", description: "Compact context into summary anchor" },
   { value: "/context", label: "/context", description: "Show token budget & usage" },
   { value: "/resume", label: "/resume [sessionId]", description: "List or resume saved sessions" },
+  { value: "/rewind", label: "/rewind [checkpointId]", description: "Rewind files & conversation to a prior turn" },
   { value: "/tools", label: "/tools", description: "List registered tools" },
   { value: "/hooks", label: "/hooks", description: "List configured external hooks" },
   { value: "/skills", label: "/skills", description: "List discovered SKILL.md skills" },

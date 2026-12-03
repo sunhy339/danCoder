@@ -1,5 +1,5 @@
 {
-  "step": 116,
+  "step": 124,
   "topology": "pipeline",
   "nodes": [
     {
@@ -15,7 +15,7 @@
         "src/input/agentController.ts",
         "src/input/autocomplete.ts"
       ],
-      "last_tag": "node-entry_input-s99",
+      "last_tag": "node-entry_input-s123",
       "role": "entry",
       "impl": "built",
       "verify": {
@@ -41,7 +41,7 @@
             "src/core/contextManager.ts",
             "src/core/sessionStore.ts"
           ],
-          "last_tag": "node-core_transform_perceive-s111",
+          "last_tag": "node-core_transform_perceive-s122",
           "role": "entry",
           "impl": "built",
           "verify": {
@@ -120,7 +120,7 @@
         "src/ui/headlessRunner.ts",
         "src/cli.tsx"
       ],
-      "last_tag": "node-final_output-s116",
+      "last_tag": "node-final_output-s124",
       "role": "exit",
       "impl": "built",
       "verify": {
@@ -227,13 +227,18 @@
     },
     {
       "id": "checkpoint_rewind",
-      "label": "Checkpoint 与 /rewind 回滚",
-      "status": "fog",
+      "label": "Checkpoint 增量快照与 /rewind 回滚器",
+      "status": "solid",
       "type": "port",
       "stage": "",
-      "spec": "在写文件前记录轻量快照，支持按 Turn 回退对话历史与工作区文件变更",
-      "file_path": "",
-      "last_tag": ""
+      "spec": "通过 PreToolUse 中间件在每次 write_file/edit_file 前执行 Copy-On-Write 增量文件快照（记录原内容或新建标记，零污染项目 .git）；按 Turn 持久化检查点至 .dancoder/sessions/<id>/checkpoints.json 并绑定 session.jsonl 记录偏移；支持 /rewind 内联选择器一键同步回滚工作区文件变更与对话历史",
+      "file_path": "src/extensions/checkpointManager.ts",
+      "last_tag": "node-checkpoint_rewind-s120",
+      "impl": "built",
+      "verify": {
+        "level": "unit",
+        "date": "2026-12-03"
+      }
     },
     {
       "id": "subagent_runner",
@@ -391,6 +396,11 @@
       "from": "deferred_tool_search",
       "to": "tool_pipeline",
       "contract": "DeferredToolCatalog & ToolSearchActivation"
+    },
+    {
+      "from": "checkpoint_rewind",
+      "to": "tool_pipeline",
+      "contract": "TurnCheckpoint & FileSnapshotRollback"
     }
   ]
 }

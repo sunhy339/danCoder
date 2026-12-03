@@ -47,7 +47,7 @@ interface PendingPlanApproval {
 
 interface ActivePicker {
   title: string;
-  commandPrefix: "/model" | "/provider use" | "/mode" | "/sandbox" | "/effort";
+  commandPrefix: "/model" | "/provider use" | "/mode" | "/sandbox" | "/effort" | "/rewind";
   currentValue: string;
   items: SuggestionItem[];
   filter: string;
@@ -223,7 +223,31 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
     setSuggestionIdx(0);
   }, [input]);
 
-  const openPickerFor = async (cmd: "/model" | "/provider" | "/mode" | "/sandbox" | "/effort") => {
+  const openPickerFor = async (cmd: "/model" | "/provider" | "/mode" | "/sandbox" | "/effort" | "/rewind") => {
+    if (cmd === "/rewind") {
+      const cps = controller.checkpointManager.listCheckpoints();
+      if (cps.length === 0) {
+        pushHistory({ kind: "notice", body: "No checkpoints recorded in this session yet." });
+        return;
+      }
+      const items: SuggestionItem[] = cps.map((cp) => {
+        const fc = Object.keys(cp.files).length;
+        return {
+          value: cp.id,
+          label: `Turn ${cp.turnIndex}: ${cp.promptPreview}`,
+          description: `${fc} file${fc === 1 ? "" : "s"} changed`,
+        };
+      });
+      setActivePicker({
+        title: "Rewind Workspace Files & Conversation Before Turn",
+        commandPrefix: "/rewind",
+        currentValue: "",
+        items,
+        filter: "",
+        selectedIdx: 0,
+      });
+      return;
+    }
     if (cmd === "/provider") {
       const items: SuggestionItem[] = [
         ...controller.config.providers.map((p) => ({
@@ -741,13 +765,14 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
       setHistoryCursor(-1);
       if (!submitted) return;
 
-      // Open interactive inline picker when bare /model, /provider, /mode, /sandbox, or /effort is entered
+      // Open interactive inline picker when bare /model, /provider, /mode, /sandbox, /effort, or /rewind is entered
       if (
         submitted === "/model" ||
         submitted === "/provider" ||
         submitted === "/mode" ||
         submitted === "/sandbox" ||
-        submitted === "/effort"
+        submitted === "/effort" ||
+        submitted === "/rewind"
       ) {
         void openPickerFor(submitted);
         return;
