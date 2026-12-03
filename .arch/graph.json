@@ -1,5 +1,5 @@
 {
-  "step": 164,
+  "step": 169,
   "topology": "pipeline",
   "nodes": [
     {
@@ -393,6 +393,56 @@
         "level": "unit",
         "date": "2026-12-03"
       }
+    },
+    {
+      "id": "multimodal_vision",
+      "label": "多模态图片输入与视觉块",
+      "status": "fog",
+      "type": "port",
+      "stage": "",
+      "spec": "扩展 ChatMessage 支持多模态 ContentBlock（文本+Base64/URL 图片），支持 @image.png 与终端粘贴截图发送给视觉模型排错",
+      "file_path": "",
+      "last_tag": ""
+    },
+    {
+      "id": "background_pty_tasks",
+      "label": "后台常驻进程与 PTY 管理器",
+      "status": "fog",
+      "type": "port",
+      "stage": "",
+      "spec": "支持启动 dev server/watcher 等后台守护进程、实时拉取日志、交互式 PTY 输入与进程终止管理",
+      "file_path": "",
+      "last_tag": ""
+    },
+    {
+      "id": "multi_protocol_remote_mcp",
+      "label": "Anthropic 原生协议与远程 HTTP/SSE MCP",
+      "status": "fog",
+      "type": "port",
+      "stage": "",
+      "spec": "补齐 Anthropic Messages 原生适配器（显式 cache_control 断点与 Thinking 签名），并扩展 MCP 客户端支持 Streamable HTTP / SSE 远程服务",
+      "file_path": "",
+      "last_tag": ""
+    },
+    {
+      "id": "repomap_persistent_lsp",
+      "label": "Tree-sitter RepoMap 与常驻 LSP 引擎",
+      "status": "fog",
+      "type": "port",
+      "stage": "",
+      "spec": "基于 AST 提取大仓库符号依赖图生成精炼 RepoMap，并维护常驻 LSP 连接提供毫秒级定义跳转、引用查询与增量诊断",
+      "file_path": "",
+      "last_tag": ""
+    },
+    {
+      "id": "native_os_sandbox_tui_pro",
+      "label": "OS 原生强沙箱与 TUI 进阶交互",
+      "status": "fog",
+      "type": "port",
+      "stage": "",
+      "spec": "升级会话级常驻 Docker 容器与 OS 级隔离（Restricted Token/Landlock/Seatbelt），并在 TUI 增加多行编辑、工具卡片折叠展开与模型费率精确计费",
+      "file_path": "",
+      "last_tag": ""
     }
   ],
   "edges": [
