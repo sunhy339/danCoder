@@ -1,8 +1,9 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   ArrowDown,
   ArrowUp,
+  Check,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -13,6 +14,7 @@ import {
   HelpCircle,
   Loader2,
   MessageSquare,
+  MoreHorizontal,
   Pencil,
   Plus,
   RotateCcw,
@@ -26,6 +28,7 @@ import { toast } from "sonner";
 import type { AppState, ImageChip, TimelineItem } from "../types";
 import { DiffView, MarkdownView } from "./MarkdownView";
 import { Dropdown, type DropdownOption } from "./Dropdown";
+import { ActivityGroup, type ActivityTimelineItem } from "./ActivityGroup";
 
 interface ChatAreaProps {
   state: AppState;
@@ -45,6 +48,7 @@ interface ChatAreaProps {
   onQuickCommand: (cmd: string) => void;
   onOpenHarnessTab: () => void;
   onOpenDiffTab?: (relPath: string) => void;
+  onOpenFileTab?: (relPath: string) => void;
   onResolveApproval: (callId: string, decision: string, reason?: string) => void;
   onResolveQuestion: (id: string, selected: string[], customText?: string, cancelled?: boolean) => void;
   onResolvePlan: (id: string, decision: string) => void;
@@ -113,118 +117,77 @@ const ContextRing: React.FC<{ pct: number; onClick: () => void }> = ({ pct, onCl
   );
 };
 
-const ToolRow: React.FC<{
-  item: Extract<TimelineItem, { kind: "tool" }>;
-  defaultExpanded?: boolean;
-}> = ({ item, defaultExpanded = false }) => {
-  const [open, setOpen] = useState(defaultExpanded || Boolean(item.diff));
-  useEffect(() => {
-    if (defaultExpanded || item.diff) setOpen(true);
-  }, [defaultExpanded, item.diff]);
-
-  const argSummary = Object.entries(item.args || {})
-    .slice(0, 2)
-    .map(([k, v]) => `${k}=${typeof v === "string" ? v.slice(0, 42) : JSON.stringify(v).slice(0, 32)}`)
-    .join(" ");
-
-  return (
-    <div className="py-0.5">
-      <button
-        onClick={() => setOpen((o) => !o)}
-        className="group inline-flex max-w-full items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-[12.5px] text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 transition-colors cursor-pointer"
-      >
-        {item.status === "running" ? (
-          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-600" />
-        ) : open ? (
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-        ) : (
-          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-        )}
-        <span className="font-medium text-zinc-700">DanCoder: {item.toolName}</span>
-        {argSummary && <span className="truncate font-mono text-[11.5px] text-zinc-400">{argSummary}</span>}
-        <span
-          className={`shrink-0 font-mono text-[11px] ${
-            item.status === "error"
-              ? "text-rose-600"
-              : item.status === "running"
-                ? "text-blue-600"
-                : "text-zinc-400"
-          }`}
-        >
-          {item.status === "running" ? "运行中" : `${item.durationMs ?? 0}ms`}
-        </span>
-      </button>
-      {open && (
-        <div className="mt-1.5 ml-5">
-          {item.diff ? (
-            <DiffView diff={item.diff} />
-          ) : (
-            <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-zinc-200 bg-[#FAFAFA] p-3 font-mono text-[12px] text-zinc-700">
-              {item.output || "(等待输出...)"}
-            </pre>
-          )}
-        </div>
-      )}
-    </div>
-  );
-};
-
 const ApprovalCard: React.FC<{
   item: Extract<TimelineItem, { kind: "approval" }>;
   onResolve: (callId: string, decision: string, reason?: string) => void;
 }> = ({ item, onResolve }) => {
   const [reason, setReason] = useState("");
   const done = Boolean(item.resolved);
+
+  if (done) {
+    const labelMap: Record<string, string> = {
+      allow: "允许一次",
+      allow_session: "本会话放行",
+      allow_always: "永久放行",
+      deny: "已拒绝",
+    };
+    const isDenied = item.resolved === "deny";
+    return (
+      <div className="inline-flex max-w-full items-center gap-2 rounded-lg px-2 py-1 text-[12px] text-zinc-400">
+        {isDenied ? (
+          <X className="h-3.5 w-3.5 shrink-0 text-rose-500" />
+        ) : (
+          <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+        )}
+        <span className="shrink-0">{labelMap[item.resolved!] || item.resolved}</span>
+        <span className="truncate font-mono text-[11.5px] text-zinc-400">{item.request.summary}</span>
+      </div>
+    );
+  }
+
   return (
-    <div
-      className={`rounded-2xl border border-amber-300/80 bg-amber-50/70 p-4 space-y-3 ${
-        done ? "opacity-60" : ""
-      }`}
-    >
+    <div className="rounded-2xl border border-amber-300/80 bg-amber-50/70 p-4 space-y-3">
       <div className="flex items-center justify-between">
         <div className="inline-flex items-center gap-2 text-[13px] font-semibold text-amber-700">
           <ShieldAlert className="h-4 w-4 text-amber-600" />
           需要权限确认 · {item.request.riskLevel}
         </div>
-        {done && <span className="font-mono text-[11px] text-zinc-500">[{item.resolved}]</span>}
       </div>
       <div className="rounded-xl border border-zinc-200 bg-white px-3 py-2 font-mono text-[12px] text-zinc-800">
         {item.request.summary}
       </div>
-      {!done && (
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => onResolve(item.request.callId, "allow")}
-            className="rounded-lg bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
-          >
-            允许一次
-          </button>
-          <button
-            onClick={() => onResolve(item.request.callId, "allow_session")}
-            className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-[12px] font-medium text-zinc-800 hover:bg-zinc-50 cursor-pointer"
-          >
-            本会话放行 ({item.request.scopeRule})
-          </button>
-          <button
-            onClick={() => onResolve(item.request.callId, "allow_always")}
-            className="rounded-lg border border-amber-400/70 bg-white px-3 py-1.5 text-[12px] font-medium text-amber-700 hover:bg-amber-50 cursor-pointer"
-          >
-            永久保存规则
-          </button>
-          <input
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            placeholder="拒绝理由（可选，会反馈给模型）"
-            className="min-w-[160px] flex-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-[12px] text-zinc-800 outline-none focus:border-zinc-500"
-          />
-          <button
-            onClick={() => onResolve(item.request.callId, "deny", reason.trim() || undefined)}
-            className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-[12px] font-medium text-rose-600 hover:bg-rose-50 cursor-pointer"
-          >
-            拒绝
-          </button>
-        </div>
-      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          onClick={() => onResolve(item.request.callId, "allow")}
+          className="rounded-lg bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+        >
+          允许一次
+        </button>
+        <button
+          onClick={() => onResolve(item.request.callId, "allow_session")}
+          className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-[12px] font-medium text-zinc-800 hover:bg-zinc-50 cursor-pointer"
+        >
+          本会话放行 ({item.request.scopeRule})
+        </button>
+        <button
+          onClick={() => onResolve(item.request.callId, "allow_always")}
+          className="rounded-lg border border-amber-400/70 bg-white px-3 py-1.5 text-[12px] font-medium text-amber-700 hover:bg-amber-50 cursor-pointer"
+        >
+          永久保存规则
+        </button>
+        <input
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          placeholder="拒绝理由（可选，会反馈给模型）"
+          className="min-w-[160px] flex-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-[12px] text-zinc-800 outline-none focus:border-zinc-500"
+        />
+        <button
+          onClick={() => onResolve(item.request.callId, "deny", reason.trim() || undefined)}
+          className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-[12px] font-medium text-rose-600 hover:bg-rose-50 cursor-pointer"
+        >
+          拒绝
+        </button>
+      </div>
     </div>
   );
 };
@@ -237,6 +200,16 @@ const QuestionCard: React.FC<{
   const [custom, setCustom] = useState("");
   const done = Boolean(item.resolved);
 
+  if (done) {
+    return (
+      <div className="inline-flex max-w-full items-center gap-2 rounded-lg px-2 py-1 text-[12px] text-zinc-400">
+        <Check className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+        <span className="truncate">{item.request.question}</span>
+        <span className="shrink-0 font-mono text-[11px]">[{item.resolved}]</span>
+      </div>
+    );
+  }
+
   const toggle = (label: string) => {
     if (!item.request.multiSelect) {
       onResolve(item.questionId, [label]);
@@ -246,62 +219,162 @@ const QuestionCard: React.FC<{
   };
 
   return (
-    <div
-      className={`rounded-2xl border border-blue-200 bg-blue-50/50 p-4 space-y-2.5 ${
-        done ? "opacity-60" : ""
-      }`}
-    >
+    <div className="rounded-2xl border border-blue-200 bg-blue-50/50 p-4 space-y-2.5">
       <div className="flex items-center justify-between">
         <div className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-zinc-900">
           <HelpCircle className="h-4 w-4 text-blue-600" />
           {item.request.question}
         </div>
-        {done && <span className="font-mono text-[11px] text-zinc-500">[{item.resolved}]</span>}
       </div>
-      {!done && (
-        <>
-          <div className="grid gap-1.5">
-            {item.request.options.map((o, idx) => {
-              const active = selected.includes(o.label);
-              return (
-                <button
-                  key={o.label}
-                  onClick={() => toggle(o.label)}
-                  className={`rounded-xl border px-3.5 py-2 text-left transition-colors cursor-pointer ${
-                    active
-                      ? "border-blue-500 bg-blue-50 text-zinc-900"
-                      : "border-zinc-200 bg-white text-zinc-800 hover:border-zinc-300"
-                  }`}
-                >
-                  <div className="text-[13px] font-medium">
-                    {idx + 1}. {o.label}
+      <div className="grid gap-1.5">
+        {item.request.options.map((o, idx) => {
+          const active = selected.includes(o.label);
+          return (
+            <button
+              key={o.label}
+              onClick={() => toggle(o.label)}
+              className={`rounded-xl border px-3.5 py-2 text-left transition-colors cursor-pointer ${
+                active
+                  ? "border-blue-500 bg-blue-50 text-zinc-900"
+                  : "border-zinc-200 bg-white text-zinc-800 hover:border-zinc-300"
+              }`}
+            >
+              <div className="text-[13px] font-medium">
+                {idx + 1}. {o.label}
+              </div>
+              {o.description && <div className="text-[12px] text-zinc-500">{o.description}</div>}
+            </button>
+          );
+        })}
+      </div>
+      <div className="flex gap-2">
+        <input
+          value={custom}
+          onChange={(e) => setCustom(e.target.value)}
+          placeholder="或输入自定义回复..."
+          className="flex-1 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-[12.5px] text-zinc-800 outline-none focus:border-blue-500"
+        />
+        <button
+          onClick={() => onResolve(item.questionId, selected, custom.trim() || undefined, false)}
+          className="rounded-lg bg-zinc-900 px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+        >
+          提交
+        </button>
+        <button
+          onClick={() => onResolve(item.questionId, [], undefined, true)}
+          className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-[12px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+        >
+          取消
+        </button>
+      </div>
+    </div>
+  );
+};
+
+interface ChangedFileSummary {
+  path: string;
+  added: number;
+  removed: number;
+}
+
+const TurnChangedFilesCard: React.FC<{
+  files: ChangedFileSummary[];
+  onOpenDiffTab?: (relPath: string) => void;
+  onOpenFileTab?: (relPath: string) => void;
+}> = ({ files, onOpenDiffTab, onOpenFileTab }) => {
+  const [open, setOpen] = useState(true);
+  const [menuPath, setMenuPath] = useState<string | null>(null);
+  if (files.length === 0) return null;
+
+  const totalAdd = files.reduce((s, f) => s + f.added, 0);
+  const totalRem = files.reduce((s, f) => s + f.removed, 0);
+
+  return (
+    <div className="rounded-2xl border border-zinc-200/90 bg-white shadow-2xs">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full items-center justify-between px-4 py-2.5 text-left text-[13px] hover:bg-[#FAFAFA] rounded-2xl cursor-pointer"
+      >
+        <div className="flex items-center gap-2.5">
+          <FileDiff className="h-4 w-4 text-zinc-500" />
+          <span className="font-medium text-zinc-800">{files.length} 个文件已更改</span>
+          {(totalAdd > 0 || totalRem > 0) && (
+            <span className="inline-flex items-center gap-1.5 font-mono text-[12px] tabular-nums">
+              <span className="text-emerald-600">+{totalAdd}</span>
+              <span className="text-rose-600">-{totalRem}</span>
+            </span>
+          )}
+        </div>
+        {open ? <ChevronDown className="h-4 w-4 text-zinc-400" /> : <ChevronRight className="h-4 w-4 text-zinc-400" />}
+      </button>
+
+      {open && (
+        <div className="border-t border-zinc-100 px-2 py-1.5 space-y-0.5">
+          {files.map((f) => {
+            const ext = (f.path.split(".").pop() || "FILE").toUpperCase();
+            return (
+              <div
+                key={f.path}
+                onClick={() => onOpenDiffTab?.(f.path)}
+                className="relative group flex items-center justify-between gap-3 rounded-xl px-2.5 py-1.5 text-[12.5px] hover:bg-[#F5F5F5] cursor-pointer"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <FileCode2 className="h-4 w-4 shrink-0 text-indigo-500" />
+                  <span className="truncate font-mono text-zinc-700">{f.path}</span>
+                </div>
+                <div className="flex shrink-0 items-center gap-2 text-[11.5px] text-zinc-400">
+                  <span className="font-mono font-medium text-zinc-500">{ext}</span>
+                  <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setMenuPath((cur) => (cur === f.path ? null : f.path));
+                    }}
+                    className="rounded p-1 hover:bg-zinc-200/70 hover:text-zinc-700 cursor-pointer"
+                  >
+                    <MoreHorizontal className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {menuPath === f.path && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="absolute right-2 top-9 z-20 w-36 rounded-xl border border-zinc-200 bg-white p-1 shadow-lg text-[12px]"
+                  >
+                    <button
+                      onClick={() => {
+                        setMenuPath(null);
+                        onOpenDiffTab?.(f.path);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                    >
+                      查看 Diff
+                    </button>
+                    <button
+                      onClick={() => {
+                        setMenuPath(null);
+                        onOpenFileTab?.(f.path);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                    >
+                      打开源码
+                    </button>
+                    <button
+                      onClick={() => {
+                        setMenuPath(null);
+                        navigator.clipboard?.writeText(f.path);
+                        toast.success(`已复制 ${f.path}`);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                    >
+                      复制路径
+                    </button>
                   </div>
-                  {o.description && <div className="text-[12px] text-zinc-500">{o.description}</div>}
-                </button>
-              );
-            })}
-          </div>
-          <div className="flex gap-2">
-            <input
-              value={custom}
-              onChange={(e) => setCustom(e.target.value)}
-              placeholder="或输入自定义回复..."
-              className="flex-1 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-[12.5px] text-zinc-800 outline-none focus:border-blue-500"
-            />
-            <button
-              onClick={() => onResolve(item.questionId, selected, custom.trim() || undefined, false)}
-              className="rounded-lg bg-zinc-900 px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
-            >
-              提交
-            </button>
-            <button
-              onClick={() => onResolve(item.questionId, [], undefined, true)}
-              className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-[12px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
-            >
-              取消
-            </button>
-          </div>
-        </>
+                )}
+              </div>
+            );
+          })}
+        </div>
       )}
     </div>
   );
@@ -325,6 +398,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   onQuickCommand,
   onOpenHarnessTab,
   onOpenDiffTab,
+  onOpenFileTab,
   onResolveApproval,
   onResolveQuestion,
   onResolvePlan,
@@ -439,6 +513,67 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const latestCp = state.checkpoints[state.checkpoints.length - 1];
   const editedFilesCount = latestCp ? Object.keys(latestCp.files || {}).length : 0;
 
+  type GroupedEntry =
+    | { kind: "activity_group"; id: string; items: ActivityTimelineItem[] }
+    | { kind: "single"; item: TimelineItem };
+
+  const groupedTimeline = useMemo<GroupedEntry[]>(() => {
+    const out: GroupedEntry[] = [];
+    let buf: ActivityTimelineItem[] = [];
+    const flush = () => {
+      if (buf.length === 0) return;
+      out.push({ kind: "activity_group", id: `grp-${buf[0].id}`, items: buf });
+      buf = [];
+    };
+    for (const item of timeline) {
+      if (item.kind === "thinking" || item.kind === "tool") {
+        buf.push(item);
+      } else {
+        flush();
+        out.push({ kind: "single", item });
+      }
+    }
+    flush();
+    return out;
+  }, [timeline]);
+
+  const latestTurnFiles = useMemo<ChangedFileSummary[]>(() => {
+    let lastUserIdx = -1;
+    for (let i = timeline.length - 1; i >= 0; i--) {
+      if (timeline[i].kind === "user") {
+        lastUserIdx = i;
+        break;
+      }
+    }
+    const slice = lastUserIdx >= 0 ? timeline.slice(lastUserIdx + 1) : timeline;
+    const map = new Map<string, { added: number; removed: number }>();
+    for (const item of slice) {
+      if (item.kind !== "tool") continue;
+      const n = item.toolName.toLowerCase();
+      if (!n.includes("edit") && !n.includes("write") && !n.includes("patch") && !n.includes("create_file")) {
+        continue;
+      }
+      const args = item.args || {};
+      const rawPath =
+        (typeof args.path === "string" && args.path) ||
+        (typeof args.file_path === "string" && args.file_path) ||
+        (typeof args.filePath === "string" && args.filePath) ||
+        "";
+      if (!rawPath) continue;
+      let added = 0;
+      let removed = 0;
+      if (item.diff) {
+        for (const ln of item.diff.split(/\r?\n/)) {
+          if (ln.startsWith("+") && !ln.startsWith("+++")) added++;
+          else if (ln.startsWith("-") && !ln.startsWith("---")) removed++;
+        }
+      }
+      const prev = map.get(rawPath) || { added: 0, removed: 0 };
+      map.set(rawPath, { added: prev.added + added, removed: prev.removed + removed });
+    }
+    return Array.from(map.entries()).map(([path, stats]) => ({ path, ...stats }));
+  }, [timeline]);
+
   const modelOptions: DropdownOption[] = (
     models.includes(state.model) ? models : [state.model, ...models]
   ).map((m) => ({ value: m, label: m }));
@@ -533,7 +668,19 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               </div>
             </div>
           ) : (
-            timeline.map((item) => {
+            groupedTimeline.map((entry) => {
+              if (entry.kind === "activity_group") {
+                return (
+                  <ActivityGroup
+                    key={entry.id}
+                    items={entry.items}
+                    defaultExpanded={viewMode === "trace"}
+                    onOpenDiffTab={onOpenDiffTab}
+                    onOpenFileTab={onOpenFileTab}
+                  />
+                );
+              }
+              const item = entry.item;
               if (item.kind === "user") {
                 return (
                   <div key={item.id} className="group flex flex-col items-end gap-1">
@@ -565,19 +712,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   </div>
                 );
               }
-              if (item.kind === "thinking") {
-                return (
-                  <details key={item.id} open={viewMode === "trace"} className="group">
-                    <summary className="inline-flex cursor-pointer list-none items-center gap-1 text-[12.5px] text-zinc-400 hover:text-zinc-700">
-                      <span>{item.streaming ? "思考中..." : "已思考"}</span>
-                      <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
-                    </summary>
-                    <pre className="mt-1.5 border-l-2 border-zinc-200 pl-3 whitespace-pre-wrap font-mono text-[12px] leading-relaxed text-zinc-500">
-                      {item.text}
-                    </pre>
-                  </details>
-                );
-              }
               if (item.kind === "assistant") {
                 return (
                   <div key={item.id} className="group">
@@ -596,9 +730,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   </div>
                 );
               }
-              if (item.kind === "tool") {
-                return <ToolRow key={item.id} item={item} defaultExpanded={viewMode === "trace"} />;
-              }
               if (item.kind === "approval") {
                 return <ApprovalCard key={item.id} item={item} onResolve={onResolveApproval} />;
               }
@@ -607,38 +738,46 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               }
               if (item.kind === "plan_approval") {
                 const done = Boolean(item.resolved);
+                if (done) {
+                  return (
+                    <div
+                      key={item.id}
+                      className="inline-flex max-w-full items-center gap-2 rounded-lg px-2 py-1 text-[12px] text-zinc-400"
+                    >
+                      <Check className="h-3.5 w-3.5 shrink-0 text-purple-600" />
+                      <span className="truncate">计划已处理 · {item.plan.goal}</span>
+                      <span className="shrink-0 font-mono text-[11px]">[{item.resolved}]</span>
+                    </div>
+                  );
+                }
                 return (
                   <div
                     key={item.id}
-                    className={`rounded-2xl border border-purple-200 bg-purple-50/60 p-4 space-y-2.5 ${
-                      done ? "opacity-60" : ""
-                    }`}
+                    className="rounded-2xl border border-purple-200 bg-purple-50/60 p-4 space-y-2.5"
                   >
                     <div className="text-[13.5px] font-semibold text-purple-900">
                       计划已就绪：{item.plan.goal}
                     </div>
-                    {!done && (
-                      <div className="flex flex-wrap gap-2">
-                        <button
-                          onClick={() => onResolvePlan(item.planId, "approve_auto_edit")}
-                          className="rounded-lg bg-zinc-900 px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
-                        >
-                          批准并自动编辑执行
-                        </button>
-                        <button
-                          onClick={() => onResolvePlan(item.planId, "approve_default")}
-                          className="rounded-lg border border-zinc-300 bg-white px-3.5 py-1.5 text-[12px] text-zinc-800 hover:bg-zinc-50 cursor-pointer"
-                        >
-                          批准（逐步审批）
-                        </button>
-                        <button
-                          onClick={() => onResolvePlan(item.planId, "keep_planning")}
-                          className="rounded-lg border border-zinc-200 bg-white px-3.5 py-1.5 text-[12px] text-zinc-500 cursor-pointer"
-                        >
-                          继续完善计划
-                        </button>
-                      </div>
-                    )}
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        onClick={() => onResolvePlan(item.planId, "approve_auto_edit")}
+                        className="rounded-lg bg-zinc-900 px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+                      >
+                        批准并自动编辑执行
+                      </button>
+                      <button
+                        onClick={() => onResolvePlan(item.planId, "approve_default")}
+                        className="rounded-lg border border-zinc-300 bg-white px-3.5 py-1.5 text-[12px] text-zinc-800 hover:bg-zinc-50 cursor-pointer"
+                      >
+                        批准（逐步审批）
+                      </button>
+                      <button
+                        onClick={() => onResolvePlan(item.planId, "keep_planning")}
+                        className="rounded-lg border border-zinc-200 bg-white px-3.5 py-1.5 text-[12px] text-zinc-500 cursor-pointer"
+                      >
+                        继续完善计划
+                      </button>
+                    </div>
                   </div>
                 );
               }
@@ -660,6 +799,14 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 </div>
               );
             })
+          )}
+
+          {!busy && latestTurnFiles.length > 0 && (
+            <TurnChangedFilesCard
+              files={latestTurnFiles}
+              onOpenDiffTab={onOpenDiffTab}
+              onOpenFileTab={onOpenFileTab}
+            />
           )}
 
           {/* Live Thinking / Working Indicator so the user ALWAYS sees immediate feedback */}

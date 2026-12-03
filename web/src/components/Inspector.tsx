@@ -1,19 +1,29 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
+  ArrowLeft,
+  ArrowRight,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Circle,
+  Columns2,
+  ExternalLink,
   FileCode2,
   FileDiff,
   Folder,
   FolderOpen,
   GitBranch,
+  GitCompare,
+  Globe,
   History,
   Loader2,
+  Plus,
   RefreshCw,
   RotateCcw,
+  Rows2,
+  Search,
+  Terminal,
   X,
   Zap,
 } from "lucide-react";
@@ -23,7 +33,7 @@ import { CodeFileView, DiffView } from "./MarkdownView";
 export interface OpenWorkbenchTab {
   id: string;
   title: string;
-  kind: "file" | "diff";
+  kind: "file" | "diff" | "review" | "browser";
   path: string;
   content: string;
 }
@@ -33,12 +43,14 @@ interface InspectorProps {
   activeTab: string;
   setActiveTab: (id: string) => void;
   openTabs: OpenWorkbenchTab[];
+  setOpenTabs: React.Dispatch<React.SetStateAction<OpenWorkbenchTab[]>>;
   onOpenFileTab: (relPath: string) => void;
   onOpenDiffTab: (relPath: string) => void;
   onCloseTab: (id: string) => void;
   onAttachFile: (relPath: string) => void;
   onRefresh: () => void;
   onQuickCommand: (cmd: string) => void;
+  onToggleTerminal?: () => void;
 }
 
 function fmtK(n: number): string {
@@ -47,21 +59,81 @@ function fmtK(n: number): string {
   return String(n || 0);
 }
 
+function fileBadge(filePath: string, kind: OpenWorkbenchTab["kind"]): { label: string; colorClass: string } {
+  if (kind === "diff") return { label: "DIFF", colorClass: "text-emerald-600" };
+  const ext = filePath.split(".").pop()?.toLowerCase() ?? "";
+  switch (ext) {
+    case "ts":
+      return { label: "TS", colorClass: "text-blue-600" };
+    case "tsx":
+      return { label: "TSX", colorClass: "text-indigo-600" };
+    case "js":
+    case "jsx":
+    case "mjs":
+      return { label: "JS", colorClass: "text-amber-600" };
+    case "html":
+    case "htm":
+      return { label: "HTML", colorClass: "text-orange-600" };
+    case "css":
+      return { label: "CSS", colorClass: "text-sky-600" };
+    case "json":
+      return { label: "JSON", colorClass: "text-yellow-600" };
+    case "md":
+      return { label: "MD", colorClass: "text-zinc-500" };
+    case "py":
+      return { label: "PY", colorClass: "text-emerald-600" };
+    default:
+      return { label: ext ? ext.toUpperCase().slice(0, 4) : "FILE", colorClass: "text-zinc-500" };
+  }
+}
+
+function resolveBrowserTarget(raw: string): string {
+  const s = raw.trim();
+  if (!s) return "";
+  if (s.startsWith("/api/preview/")) return s;
+  if (/^https?:\/\//i.test(s)) return s;
+  if (/^(localhost|127\.0\.0\.1)(:\d+)?(\/.*)?$/i.test(s)) return `http://${s}`;
+  if (/^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(s) && !s.endsWith(".html") && !s.endsWith(".htm")) {
+    return `https://${s}`;
+  }
+  const clean = s.replace(/^\/+/, "");
+  return `/api/preview/${clean}`;
+}
+
 export const Inspector: React.FC<InspectorProps> = ({
   state,
   activeTab,
   setActiveTab,
   openTabs,
+  setOpenTabs,
   onOpenFileTab,
   onOpenDiffTab,
   onCloseTab,
   onAttachFile,
   onRefresh,
   onQuickCommand,
+  onToggleTerminal,
 }) => {
   const [treeMap, setTreeMap] = useState<Record<string, FileEntry[]>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [fileFilter, setFileFilter] = useState("");
   const [gitChanges, setGitChanges] = useState<GitChange[]>([]);
+  const [isGitRepo, setIsGitRepo] = useState(true);
+  const [showPlusMenu, setShowPlusMenu] = useState(false);
+
+  // Review tab states
+  const [reviewLayout, setReviewLayout] = useState<"inline" | "split">("inline");
+  const [reviewDiffs, setReviewDiffs] = useState<Array<{ path: string; status: string; diff: string }>>([]);
+  const [reviewLoading, setReviewLoading] = useState(false);
+
+  // Browser tab states
+  const [browserInput, setBrowserInput] = useState("");
+  const [browserUrl, setBrowserUrl] = useState("");
+  const [browserHistory, setBrowserHistory] = useState<string[]>([]);
+  const [browserHistIdx, setBrowserHistIdx] = useState(-1);
+  const [browserRefreshKey, setBrowserRefreshKey] = useState(0);
+
+  const plusMenuRef = useRef<HTMLDivElement>(null);
 
   const loadDir = async (dir: string) => {
     try {
@@ -76,10 +148,36 @@ export const Inspector: React.FC<InspectorProps> = ({
   const loadGitChanges = async () => {
     try {
       const res = await fetch("/api/git-changes");
-      const data = (await res.json()) as { files?: GitChange[] };
+      const data = (await res.json()) as { isGitRepo?: boolean; files?: GitChange[] };
+      setIsGitRepo(data.isGitRepo !== false);
       setGitChanges(data.files ?? []);
     } catch {
       // ignore
+    }
+  };
+
+  const loadReviewDiffs = async () => {
+    setReviewLoading(true);
+    try {
+      const res = await fetch("/api/git-changes");
+      const data = (await res.json()) as { isGitRepo?: boolean; files?: GitChange[] };
+      setIsGitRepo(data.isGitRepo !== false);
+      const list = data.files ?? [];
+      setGitChanges(list);
+      const results = await Promise.all(
+        list.slice(0, 20).map(async (f) => {
+          try {
+            const dRes = await fetch(`/api/git-diff?path=${encodeURIComponent(f.path)}`);
+            const dData = (await dRes.json()) as { diff?: string };
+            return { path: f.path, status: f.status, diff: dData.diff?.trim() || "(新文件或无可展示的文本 Diff)" };
+          } catch {
+            return { path: f.path, status: f.status, diff: "(读取 Diff 失败)" };
+          }
+        }),
+      );
+      setReviewDiffs(results);
+    } finally {
+      setReviewLoading(false);
     }
   };
 
@@ -88,14 +186,63 @@ export const Inspector: React.FC<InspectorProps> = ({
     void loadGitChanges();
   }, [state.checkpoints.length, state.usage.totalTokens]);
 
+  useEffect(() => {
+    if (activeTab === "review") {
+      void loadReviewDiffs();
+    }
+  }, [activeTab]);
+
+  useEffect(() => {
+    if (!showPlusMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (plusMenuRef.current && !plusMenuRef.current.contains(e.target as Node)) {
+        setShowPlusMenu(false);
+      }
+    };
+    window.addEventListener("mousedown", onDown);
+    return () => window.removeEventListener("mousedown", onDown);
+  }, [showPlusMenu]);
+
+  const openSingletonTab = (kind: "review" | "browser", title: string) => {
+    setOpenTabs((prev) =>
+      prev.some((t) => t.id === kind) ? prev : [...prev, { id: kind, title, kind, path: "", content: "" }],
+    );
+    setActiveTab(kind);
+  };
+
+  const navigateBrowser = (rawTarget: string) => {
+    const resolved = resolveBrowserTarget(rawTarget);
+    if (!resolved) return;
+    setBrowserInput(rawTarget);
+    setBrowserUrl(resolved);
+    setBrowserHistory((prev) => {
+      const next = [...prev.slice(0, browserHistIdx + 1), resolved];
+      setBrowserHistIdx(next.length - 1);
+      return next;
+    });
+  };
+
+  const openPreviewInBrowser = (relPath: string) => {
+    const target = `/api/preview/${relPath.replace(/^\/+/, "")}`;
+    openSingletonTab("browser", relPath.split("/").pop() || "预览");
+    navigateBrowser(target);
+  };
+
   const toggleDir = (relPath: string) => {
     const next = !expanded[relPath];
     setExpanded((prev) => ({ ...prev, [relPath]: next }));
     if (next && !treeMap[relPath]) void loadDir(relPath);
   };
 
+  const filteredRootEntries = useMemo(() => {
+    const list = treeMap[""] ?? [];
+    const q = fileFilter.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((e) => e.name.toLowerCase().includes(q) || e.path.toLowerCase().includes(q));
+  }, [treeMap, fileFilter]);
+
   const renderTree = (dir: string, depth = 0): React.ReactNode => {
-    const entries = treeMap[dir] ?? [];
+    const entries = dir === "" ? filteredRootEntries : treeMap[dir] ?? [];
     return entries.map((ent) => {
       const isOpen = Boolean(expanded[ent.path]);
       return (
@@ -127,16 +274,30 @@ export const Inspector: React.FC<InspectorProps> = ({
               )}
               <span className="truncate">{ent.name}</span>
             </div>
-            <button
-              title={`引用 @${ent.path}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                onAttachFile(ent.isDir ? `${ent.path}/` : ent.path);
-              }}
-              className="hidden rounded border border-zinc-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-blue-600 hover:bg-blue-600 hover:text-white group-hover:inline-block cursor-pointer"
-            >
-              @
-            </button>
+            <div className="flex shrink-0 items-center gap-1">
+              {!ent.isDir && /\.(html?|htm)$/i.test(ent.name) && (
+                <button
+                  title="在内置浏览器预览"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openPreviewInBrowser(ent.path);
+                  }}
+                  className="hidden rounded border border-zinc-200 bg-white px-1.5 py-0.5 text-[10px] text-orange-600 hover:bg-orange-50 group-hover:inline-block cursor-pointer"
+                >
+                  预览
+                </button>
+              )}
+              <button
+                title={`引用 @${ent.path}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onAttachFile(ent.isDir ? `${ent.path}/` : ent.path);
+                }}
+                className="hidden rounded border border-zinc-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-blue-600 hover:bg-blue-600 hover:text-white group-hover:inline-block cursor-pointer"
+              >
+                @
+              </button>
+            </div>
           </div>
           {ent.isDir && isOpen && renderTree(ent.path, depth + 1)}
         </div>
@@ -149,155 +310,356 @@ export const Inspector: React.FC<InspectorProps> = ({
   const currentOpenTab = openTabs.find((t) => t.id === activeTab);
 
   return (
-    <aside className="flex h-full w-full flex-col bg-white">
+    <aside className="relative flex h-full w-full flex-col bg-white">
       {/* CC-Haha Style Multi-Tab Bar — exact h-11 alignment with top bar */}
-      <div className="flex h-11 shrink-0 items-center gap-1 overflow-x-auto border-b border-[#EAEAEA] bg-[#FAFAFA] px-2.5">
-        {[
-          { id: "harness", label: "Harness 透视" },
-          { id: "files", label: "文件" },
-          { id: "changes", label: `变更 (${gitChanges.length})` },
-        ].map((t) => (
-          <button
-            key={t.id}
-            onClick={() => setActiveTab(t.id)}
-            className={`shrink-0 rounded-md px-2.5 py-1 text-[12px] transition-colors cursor-pointer ${
-              activeTab === t.id
-                ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
-                : "text-zinc-500 hover:text-zinc-800"
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-
-        {openTabs.map((ot) => (
-          <div
-            key={ot.id}
-            onClick={() => setActiveTab(ot.id)}
-            className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] cursor-pointer ${
-              activeTab === ot.id
-                ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
-                : "text-zinc-500 hover:text-zinc-800"
-            }`}
-          >
-            <span className="font-mono text-[10px] font-bold text-blue-600">
-              {ot.kind === "diff" ? "DIFF" : "TS"}
-            </span>
-            <span className="max-w-[110px] truncate">{ot.title}</span>
+      <div className="flex h-11 shrink-0 items-center justify-between border-b border-[#EAEAEA] bg-[#FAFAFA] px-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-1">
+          {[
+            { id: "files", label: "文件" },
+            { id: "harness", label: "Harness 透视" },
+          ].map((t) => (
             <button
-              onClick={(e) => {
-                e.stopPropagation();
-                onCloseTab(ot.id);
-              }}
-              className="rounded p-0.5 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 cursor-pointer"
+              key={t.id}
+              onClick={() => setActiveTab(t.id)}
+              className={`shrink-0 rounded-md px-2.5 py-1 text-[12px] transition-colors cursor-pointer ${
+                activeTab === t.id
+                  ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
+                  : "text-zinc-500 hover:text-zinc-800"
+              }`}
             >
-              <X className="h-3 w-3" />
+              {t.label}
             </button>
-          </div>
-        ))}
+          ))}
+
+          {openTabs.map((ot) => {
+            const badge = fileBadge(ot.path, ot.kind);
+            return (
+              <div
+                key={ot.id}
+                onClick={() => setActiveTab(ot.id)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[12px] cursor-pointer ${
+                  activeTab === ot.id
+                    ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
+                    : "text-zinc-500 hover:text-zinc-800"
+                }`}
+              >
+                {ot.kind === "browser" ? (
+                  <Globe className="h-3.5 w-3.5 text-zinc-500" />
+                ) : ot.kind === "review" ? (
+                  <GitCompare className="h-3.5 w-3.5 text-emerald-600" />
+                ) : (
+                  <span className={`font-mono text-[10px] font-bold ${badge.colorClass}`}>{badge.label}</span>
+                )}
+                <span className="max-w-[110px] truncate">{ot.title}</span>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onCloseTab(ot.id);
+                  }}
+                  className="rounded p-0.5 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* + Action Menu Button */}
+        <div className="relative shrink-0" ref={plusMenuRef}>
+          <button
+            onClick={() => setShowPlusMenu((v) => !v)}
+            title="新建工作台标签页"
+            className={`rounded-md p-1.5 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900 cursor-pointer ${
+              showPlusMenu ? "bg-zinc-200/70 text-zinc-900" : ""
+            }`}
+          >
+            <Plus className="h-4 w-4" />
+          </button>
+
+          {showPlusMenu && (
+            <div className="absolute right-0 top-9 z-40 w-56 rounded-2xl border border-zinc-200/90 bg-white p-1.5 shadow-xl text-[13px]">
+              <button
+                disabled={!isGitRepo}
+                onClick={() => {
+                  setShowPlusMenu(false);
+                  openSingletonTab("review", "审查");
+                }}
+                className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left transition-colors ${
+                  isGitRepo
+                    ? "text-zinc-800 hover:bg-zinc-100 cursor-pointer"
+                    : "text-zinc-300 cursor-not-allowed"
+                }`}
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <GitCompare className="h-4 w-4" />
+                  <span>审查</span>
+                </span>
+                {!isGitRepo ? (
+                  <span className="text-[11.5px] text-zinc-300">不是 Git 仓库</span>
+                ) : (
+                  <span className="font-mono text-[11px] text-zinc-400">{gitChanges.length}</span>
+                )}
+              </button>
+
+              <button
+                onClick={() => {
+                  setShowPlusMenu(false);
+                  onToggleTerminal?.();
+                }}
+                className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-zinc-800 hover:bg-zinc-100 cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <Terminal className="h-4 w-4 text-zinc-500" />
+                  <span>终端</span>
+                </span>
+                <span className="font-mono text-[11.5px] text-zinc-400">Ctrl+`</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  setShowPlusMenu(false);
+                  openSingletonTab("browser", "新标签页");
+                }}
+                className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-zinc-800 hover:bg-zinc-100 cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <Globe className="h-4 w-4 text-zinc-500" />
+                  <span>浏览器</span>
+                </span>
+                <span className="font-mono text-[11.5px] text-zinc-400">Ctrl+T</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  setShowPlusMenu(false);
+                  setActiveTab("files");
+                }}
+                className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-zinc-800 hover:bg-zinc-100 cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <Folder className="h-4 w-4 text-zinc-500" />
+                  <span>文件</span>
+                </span>
+                <span className="font-mono text-[11.5px] text-zinc-400">Ctrl+P</span>
+              </button>
+
+              <div className="my-1 h-[1px] bg-zinc-100" />
+
+              <button
+                onClick={() => {
+                  setShowPlusMenu(false);
+                  setActiveTab("harness");
+                }}
+                className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <Activity className="h-4 w-4 text-blue-600" />
+                  <span>Harness 透视</span>
+                </span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Tab Content */}
-      <div className="flex-1 overflow-y-auto p-3.5">
-        {currentOpenTab ? (
-          currentOpenTab.kind === "diff" ? (
-            <DiffView diff={currentOpenTab.content} maxLines={500} />
-          ) : (
-            <CodeFileView filePath={currentOpenTab.path} content={currentOpenTab.content} />
-          )
-        ) : activeTab === "files" ? (
-          (treeMap[""] ?? []).length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center py-20 text-center text-zinc-400">
-              <Folder className="mb-2.5 h-8 w-8 stroke-[1.5] text-zinc-300" />
-              <div className="text-[13px] font-medium text-zinc-500">当前工作区暂无文件</div>
-              <div className="mt-1 text-[11.5px] text-zinc-400">
-                在左侧让 DanCoder 创建文件后会实时出现在这里
+      <div className="flex-1 overflow-hidden">
+        {currentOpenTab?.kind === "browser" ? (
+          /* Embedded Preview Browser */
+          <div className="flex h-full flex-col bg-white">
+            <div className="flex items-center gap-1.5 border-b border-[#EAEAEA] px-3 py-2">
+              <button
+                disabled={browserHistIdx <= 0}
+                onClick={() => {
+                  if (browserHistIdx <= 0) return;
+                  const idx = browserHistIdx - 1;
+                  setBrowserHistIdx(idx);
+                  setBrowserUrl(browserHistory[idx]);
+                  setBrowserInput(browserHistory[idx]);
+                }}
+                className="rounded-md p-1 text-zinc-500 hover:bg-zinc-100 disabled:opacity-30 cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+              </button>
+              <button
+                disabled={browserHistIdx >= browserHistory.length - 1}
+                onClick={() => {
+                  if (browserHistIdx >= browserHistory.length - 1) return;
+                  const idx = browserHistIdx + 1;
+                  setBrowserHistIdx(idx);
+                  setBrowserUrl(browserHistory[idx]);
+                  setBrowserInput(browserHistory[idx]);
+                }}
+                className="rounded-md p-1 text-zinc-500 hover:bg-zinc-100 disabled:opacity-30 cursor-pointer"
+              >
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+              <button
+                onClick={() => setBrowserRefreshKey((k) => k + 1)}
+                className="rounded-md p-1 text-zinc-500 hover:bg-zinc-100 cursor-pointer"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+              </button>
+              <div className="flex flex-1 items-center gap-2 rounded-full border border-zinc-200 bg-[#F7F7F8] px-3 py-1">
+                <Globe className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                <input
+                  value={browserInput}
+                  onChange={(e) => setBrowserInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") navigateBrowser(browserInput);
+                  }}
+                  placeholder="搜索或输入网址 / 工作区路径 (如 gomoku/index.html)"
+                  className="w-full bg-transparent text-[12.5px] text-zinc-800 outline-none placeholder:text-zinc-400"
+                />
               </div>
-            </div>
-          ) : (
-            <div>{renderTree("")}</div>
-          )
-        ) : activeTab === "changes" ? (
-          <div className="space-y-4">
-            <div>
-              <div className="mb-2 flex items-center justify-between text-[12px] font-semibold text-zinc-700">
-                <span className="inline-flex items-center gap-1.5">
-                  <GitBranch className="h-3.5 w-3.5 text-emerald-600" /> 工作区未提交改动
-                </span>
-                <button
-                  onClick={() => onOpenDiffTab("")}
-                  className="text-[11.5px] font-medium text-blue-600 hover:underline cursor-pointer"
+              {browserUrl && (
+                <a
+                  href={browserUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  title="在系统浏览器中打开"
+                  className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800"
                 >
-                  全部 Diff
-                </button>
-              </div>
-              {gitChanges.length === 0 ? (
-                <div className="rounded-xl border border-zinc-200 bg-[#FAFAFA] p-4 text-center text-[12px] text-zinc-400">
-                  工作区干净，暂无未提交改动
-                </div>
-              ) : (
-                <div className="space-y-1">
-                  {gitChanges.map((f) => (
-                    <button
-                      key={f.path}
-                      onClick={() => onOpenDiffTab(f.path)}
-                      className="flex w-full items-center justify-between rounded-lg border border-zinc-200/80 bg-white px-2.5 py-1.5 text-left text-[12px] hover:border-blue-300 hover:bg-blue-50/30 cursor-pointer"
-                    >
-                      <span className="inline-flex min-w-0 items-center gap-1.5">
-                        <FileDiff className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                        <span className="truncate font-mono text-zinc-800">{f.path}</span>
-                      </span>
-                      <span className="ml-2 rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-zinc-600">
-                        {f.status}
-                      </span>
-                    </button>
-                  ))}
-                </div>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
               )}
             </div>
 
-            {/* Rewind Time Machine */}
-            <div>
-              <div className="mb-2 flex items-center justify-between text-[12px] font-semibold text-zinc-700">
-                <span className="inline-flex items-center gap-1.5">
-                  <History className="h-3.5 w-3.5 text-amber-600" /> 时光机检查点 (/rewind)
-                </span>
-                <span className="font-mono text-[11px] text-zinc-400">{state.checkpoints.length}</span>
+            {browserUrl ? (
+              <iframe
+                key={`${browserUrl}:${browserRefreshKey}`}
+                src={browserUrl}
+                title="DanCoder Preview Browser"
+                className="h-full w-full flex-1 border-0 bg-white"
+              />
+            ) : (
+              <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
+                <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F4F4F5] text-zinc-500">
+                  <Globe className="h-6 w-6" />
+                </div>
+                <div className="text-[15px] font-medium text-zinc-800">开始浏览</div>
+                <div className="mt-1 text-[12.5px] text-zinc-400">
+                  输入 URL（如 localhost:5173）或工作区 HTML 路径（如 gomoku/index.html）实时预览
+                </div>
               </div>
-              {state.checkpoints.length === 0 ? (
-                <div className="rounded-xl border border-zinc-200 bg-[#FAFAFA] p-3 text-[12px] text-zinc-400">
-                  每轮对话修改文件前会自动留存无污染快照
+            )}
+          </div>
+        ) : currentOpenTab?.kind === "review" ? (
+          /* Independent Review Tab */
+          <div className="flex h-full flex-col bg-white">
+            <div className="flex items-center justify-between border-b border-[#EAEAEA] px-3 py-2 text-[12px]">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 font-medium text-zinc-700">
+                  <GitBranch className="h-3.5 w-3.5 text-emerald-600" />
+                  未提交改动 ({gitChanges.length})
+                </span>
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => setReviewLayout("inline")}
+                  title="行内视图"
+                  className={`rounded-md p-1.5 cursor-pointer ${
+                    reviewLayout === "inline" ? "bg-zinc-200/70 text-zinc-900" : "text-zinc-400 hover:bg-zinc-100"
+                  }`}
+                >
+                  <Rows2 className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  onClick={() => setReviewLayout("split")}
+                  title="分栏对比视图"
+                  className={`rounded-md p-1.5 cursor-pointer ${
+                    reviewLayout === "split" ? "bg-zinc-200/70 text-zinc-900" : "text-zinc-400 hover:bg-zinc-100"
+                  }`}
+                >
+                  <Columns2 className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  onClick={() => void loadReviewDiffs()}
+                  title="刷新改动"
+                  className="rounded-md p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 cursor-pointer"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${reviewLoading ? "animate-spin" : ""}`} />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
+              {reviewLoading ? (
+                <div className="flex items-center justify-center py-20 text-zinc-400">
+                  <Loader2 className="h-5 w-5 animate-spin" />
+                </div>
+              ) : !isGitRepo ? (
+                <div className="rounded-xl border border-zinc-200 bg-[#FAFAFA] p-6 text-center text-[12.5px] text-zinc-500">
+                  当前工作区不是 Git 仓库
+                </div>
+              ) : reviewDiffs.length === 0 ? (
+                <div className="rounded-xl border border-zinc-200 bg-[#FAFAFA] p-6 text-center text-[12.5px] text-zinc-500">
+                  工作区干净，暂无未提交改动
                 </div>
               ) : (
-                <div className="space-y-1.5">
-                  {[...state.checkpoints].reverse().slice(0, 10).map((cp) => (
-                    <div
-                      key={cp.id}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-2"
+                reviewDiffs.map((item) => (
+                  <DiffView
+                    key={item.path}
+                    diff={item.diff}
+                    filePath={item.path}
+                    maxLines={400}
+                    viewMode={reviewLayout}
+                  />
+                ))
+              )}
+            </div>
+          </div>
+        ) : currentOpenTab ? (
+          <div className="h-full overflow-y-auto p-3.5">
+            {currentOpenTab.kind === "diff" ? (
+              <DiffView diff={currentOpenTab.content} filePath={currentOpenTab.path} maxLines={500} />
+            ) : (
+              <div className="space-y-2">
+                {/\.(html?|htm)$/i.test(currentOpenTab.path) && (
+                  <div className="flex justify-end">
+                    <button
+                      onClick={() => openPreviewInBrowser(currentOpenTab.path)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1 text-[12px] font-medium text-orange-700 hover:bg-orange-100 cursor-pointer"
                     >
-                      <div className="min-w-0">
-                        <div className="truncate text-[12px] text-zinc-800">
-                          <span className="font-mono text-zinc-400">T{cp.turnIndex}</span> {cp.promptPreview}
-                        </div>
-                        <div className="font-mono text-[10.5px] text-zinc-400">
-                          {Object.keys(cp.files || {}).length} 个文件快照
-                        </div>
-                      </div>
-                      <button
-                        onClick={() => onQuickCommand(`/rewind ${cp.id}`)}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 cursor-pointer"
-                      >
-                        <RotateCcw className="h-3 w-3" /> 回退
-                      </button>
-                    </div>
-                  ))}
+                      <Globe className="h-3.5 w-3.5" /> 在内置浏览器中预览运行
+                    </button>
+                  </div>
+                )}
+                <CodeFileView filePath={currentOpenTab.path} content={currentOpenTab.content} />
+              </div>
+            )}
+          </div>
+        ) : activeTab === "files" ? (
+          <div className="flex h-full flex-col">
+            <div className="border-b border-[#F0F0F0] px-3 py-2">
+              <div className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-[#FAFAFA] px-2.5 py-1">
+                <Search className="h-3.5 w-3.5 text-zinc-400" />
+                <input
+                  value={fileFilter}
+                  onChange={(e) => setFileFilter(e.target.value)}
+                  placeholder="过滤工作区文件..."
+                  className="w-full bg-transparent text-[12px] text-zinc-800 outline-none placeholder:text-zinc-400"
+                />
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto p-2.5">
+              {(treeMap[""] ?? []).length === 0 ? (
+                <div className="flex h-full flex-col items-center justify-center py-20 text-center text-zinc-400">
+                  <Folder className="mb-2.5 h-8 w-8 stroke-[1.5] text-zinc-300" />
+                  <div className="text-[13px] font-medium text-zinc-500">当前工作区暂无文件</div>
+                  <div className="mt-1 text-[11.5px] text-zinc-400">
+                    在左侧让 DanCoder 创建文件后会实时出现在这里
+                  </div>
                 </div>
+              ) : (
+                <div>{renderTree("")}</div>
               )}
             </div>
           </div>
         ) : (
-          /* Harness Telemetry Tab */
-          <div className="space-y-3.5">
+          /* Harness Telemetry + Time Machine Tab */
+          <div className="h-full overflow-y-auto p-3.5 space-y-3.5">
             <div className="rounded-xl border border-zinc-200 bg-[#FAFAFA] p-3.5">
               <div className="mb-2 flex items-center justify-between text-[12.5px]">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-800">
@@ -324,7 +686,9 @@ export const Inspector: React.FC<InspectorProps> = ({
                 <div className="absolute top-0 bottom-0 w-0.5 bg-amber-600" style={{ left: `${compactPct}%` }} />
               </div>
               <div className="mt-1.5 flex justify-between font-mono text-[10.5px] text-zinc-500">
-                <span>{fmtK(state.contextTokens)} ({pct}%)</span>
+                <span>
+                  {fmtK(state.contextTokens)} ({pct}%)
+                </span>
                 <span>65%微压缩 · {compactPct}%摘要</span>
                 <span>{fmtK(state.maxContextTokens)}</span>
               </div>
@@ -335,7 +699,9 @@ export const Inspector: React.FC<InspectorProps> = ({
                 </div>
                 <div className="rounded-lg border border-zinc-200/80 bg-white p-2">
                   <div className="text-[10.5px] text-zinc-400">预估会话花费</div>
-                  <div className="font-mono text-[14px] font-bold text-zinc-900">${state.estimatedCostUsd.toFixed(4)}</div>
+                  <div className="font-mono text-[14px] font-bold text-zinc-900">
+                    ${state.estimatedCostUsd.toFixed(4)}
+                  </div>
                 </div>
               </div>
               <button
@@ -369,6 +735,43 @@ export const Inspector: React.FC<InspectorProps> = ({
                 </div>
               ) : (
                 <div className="text-[12px] text-zinc-400">暂无活动计划，可输入 /plan 启动只读规划</div>
+              )}
+            </div>
+
+            {/* Rewind Time Machine */}
+            <div className="rounded-xl border border-zinc-200 bg-[#FAFAFA] p-3.5">
+              <div className="mb-2 flex items-center justify-between text-[12.5px] font-semibold text-zinc-800">
+                <span className="inline-flex items-center gap-1.5">
+                  <History className="h-3.5 w-3.5 text-amber-600" /> 时光机检查点 (/rewind)
+                </span>
+                <span className="font-mono text-[11px] text-zinc-400">{state.checkpoints.length}</span>
+              </div>
+              {state.checkpoints.length === 0 ? (
+                <div className="text-[12px] text-zinc-400">每轮对话修改文件前会自动留存无污染快照</div>
+              ) : (
+                <div className="space-y-1.5">
+                  {[...state.checkpoints].reverse().slice(0, 8).map((cp) => (
+                    <div
+                      key={cp.id}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-[12px] text-zinc-800">
+                          <span className="font-mono text-zinc-400">T{cp.turnIndex}</span> {cp.promptPreview}
+                        </div>
+                        <div className="font-mono text-[10.5px] text-zinc-400">
+                          {Object.keys(cp.files || {}).length} 个文件快照
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => onQuickCommand(`/rewind ${cp.id}`)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                      >
+                        <RotateCcw className="h-3 w-3" /> 回退
+                      </button>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
 

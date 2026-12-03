@@ -216,10 +216,27 @@ export function createBuiltinTools(): ToolDefinition<any>[] {
     },
     async execute(args, ctx) {
       const abs = resolveSafePath(ctx.workspaceRoot, args.path);
+      const existed = fs.existsSync(abs);
+      let prevContent = "";
+      if (existed) {
+        try {
+          const stat = fs.statSync(abs);
+          if (stat.size <= 120_000) prevContent = fs.readFileSync(abs, "utf8");
+        } catch {
+          prevContent = "";
+        }
+      }
       fs.mkdirSync(path.dirname(abs), { recursive: true });
       fs.writeFileSync(abs, args.content, "utf8");
       const lines = args.content.split(/\r?\n/).length;
-      return { output: `Wrote ${args.path} (${lines} lines, ${Buffer.byteLength(args.content)} bytes).` };
+      const diff =
+        args.content.length <= 120_000
+          ? buildSimpleDiff(args.path, prevContent, args.content)
+          : undefined;
+      return {
+        output: `Wrote ${args.path} (${lines} lines, ${Buffer.byteLength(args.content)} bytes).`,
+        diff,
+      };
     },
   };
 

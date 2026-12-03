@@ -14,6 +14,12 @@ import type {
 import type { AgentController } from "../input/agentController.js";
 import { saveClipboardImage } from "../input/clipboardImage.js";
 import {
+  countDiffLines,
+  describeToolCall,
+  formatCompactDuration,
+  isNoisySteerNotice,
+} from "./activityFormat.js";
+import {
   EFFORT_OPTIONS,
   getFileMentionContext,
   getSlashArgSuggestions,
@@ -30,6 +36,8 @@ interface HistoryItem {
   body: string;
   meta?: string;
   isError?: boolean;
+  compact?: boolean;
+  diffStats?: { added: number; removed: number } | null;
 }
 
 interface PendingApproval {
@@ -498,6 +506,10 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
   const [pendingContinue, setPendingContinue] = useState<PendingContinue | null>(null);
   const [pendingPlanApproval, setPendingPlanApproval] = useState<PendingPlanApproval | null>(null);
   const [activePlan, setActivePlan] = useState<PlanState | null>(() => controller.planTracker.getPlan());
+  const [queuedSteers, setQueuedSteers] = useState<string[]>([]);
+  const [verboseMode, setVerboseMode] = useState(false);
+  const verboseModeRef = useRef(false);
+  const activeToolArgsRef = useRef(new Map<string, Record<string, unknown>>());
 
   const [status, setStatus] = useState<{
     state: string;
@@ -582,7 +594,7 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
           scheduleStreamFlush();
           break;
 
-        case "tool_start":
+        case "tool_start": {
           clearStreamFlush();
           // Flush any accumulated assistant text before tool card for clean chronological order
           if (streamTextRef.current.trim()) {
@@ -590,11 +602,24 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
             streamTextRef.current = "";
             setStreamText("");
           }
+          if (streamThinkingRef.current.trim()) {
+            pushHistory({
+              kind: "notice",
+              body: verboseModeRef.current
+                ? `~ 已思考:\n${streamThinkingRef.current.trim()}`
+                : "~ 已思考",
+              compact: !verboseModeRef.current,
+            });
+          }
           streamThinkingRef.current = "";
           setStreamThinking("");
-          setActiveTool(`${ev.toolName}(${JSON.stringify(ev.args).slice(0, 90)})`);
+          const args = (ev.args ?? {}) as Record<string, unknown>;
+          activeToolArgsRef.current.set(ev.callId, args);
+          const desc = describeToolCall(ev.toolName, args);
+          setActiveTool(desc.label);
           setActiveToolTail([]);
           break;
+        }
 
         case "tool_output_delta": {
           const newLines = ev.chunk
@@ -607,17 +632,26 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
           break;
         }
 
-        case "tool_end":
+        case "tool_end": {
           setActiveTool(null);
           setActiveToolTail([]);
+          const args = activeToolArgsRef.current.get(ev.callId) ?? {};
+          activeToolArgsRef.current.delete(ev.callId);
+          const desc = describeToolCall(ev.toolName, args, ev.summary);
+          const diffStats = countDiffLines(ev.diff);
+          const dur = formatCompactDuration(ev.durationMs);
+          const rightParts = [desc.metaRight, dur ? `(${dur})` : ""].filter(Boolean).join("  ");
           pushHistory({
             kind: "tool",
-            title: `${ev.isError ? "✗" : "✓"} ${ev.toolName} (${formatDuration(ev.durationMs)})`,
+            title: `${ev.isError ? "x" : "+"} ${desc.label}`,
             body: ev.diff ? `${ev.summary}\n${ev.diff}` : ev.summary,
-            meta: ev.truncatedRef ? `full output: ${ev.truncatedRef}` : undefined,
+            meta: rightParts || undefined,
             isError: ev.isError,
+            compact: !ev.isError && !verboseModeRef.current,
+            diffStats,
           });
           break;
+        }
 
         case "ask_approval":
           setPendingApproval({ request: ev.request, resolve: ev.resolve });
@@ -657,6 +691,21 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
           break;
 
         case "system_notice":
+          if (ev.message.startsWith("Queued steering message")) {
+            break;
+          }
+          if (ev.message.startsWith("Injected & persisted") && ev.message.includes("steer message")) {
+            setQueuedSteers((prev) => {
+              if (prev.length > 0) {
+                for (const q of prev) {
+                  pushHistory({ kind: "user", body: q });
+                }
+              }
+              return [];
+            });
+            break;
+          }
+          if (isNoisySteerNotice(ev.message)) break;
           pushHistory({
             kind: "notice",
             body: ev.message,
@@ -679,6 +728,7 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
           setStreamText("");
           setStreamThinking("");
           setActiveTool(null);
+          setQueuedSteers([]);
           break;
         }
       }
@@ -723,20 +773,24 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
       if (lower === "y" || key.return) {
         const cur = pendingApproval;
         setPendingApproval(null);
+        pushHistory({ kind: "notice", body: `  [放行: 允许一次] ${cur.request.summary}`, compact: true });
         cur.resolve({ callId: cur.request.callId, decision: "allow" });
       } else if (lower === "a") {
         const cur = pendingApproval;
         setPendingApproval(null);
+        pushHistory({ kind: "notice", body: `  [放行: 本会话] ${cur.request.summary}`, compact: true });
         cur.resolve({ callId: cur.request.callId, decision: "allow_session" });
       } else if (lower === "p") {
         const cur = pendingApproval;
         setPendingApproval(null);
+        pushHistory({ kind: "notice", body: `  [放行: 永久规则] ${cur.request.summary}`, compact: true });
         cur.resolve({ callId: cur.request.callId, decision: "allow_always" });
       } else if (lower === "r") {
         setPendingApproval((prev) => (prev ? { ...prev, denyReasonMode: true, denyReasonBuffer: "" } : null));
       } else if (lower === "n" || key.escape) {
         const cur = pendingApproval;
         setPendingApproval(null);
+        pushHistory({ kind: "notice", body: `  [已拒绝] ${cur.request.summary}`, compact: true });
         cur.resolve({
           callId: cur.request.callId,
           decision: "deny",
@@ -1007,6 +1061,19 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
       return;
     }
 
+    // 3.6 Ctrl+O toggles compact vs verbose tool output mode
+    if (key.ctrl && ch === "o") {
+      const next = !verboseModeRef.current;
+      verboseModeRef.current = next;
+      setVerboseMode(next);
+      pushHistory({
+        kind: "notice",
+        body: `  [输出模式] ${next ? "详细展开 (显示全部工具输出与 Diff)" : "极简单行 (按 Ctrl+O 展开详情)"}`,
+        compact: true,
+      });
+      return;
+    }
+
     // 4. Autocomplete navigation (Tab to accept, Up/Down to select)
     if (autocomplete.items.length > 0) {
       if (key.tab) {
@@ -1102,7 +1169,11 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
       }
 
       setInputHistory((prev) => [displaySubmitted, ...prev.slice(0, 49)]);
-      pushHistory({ kind: "user", body: displaySubmitted });
+      if (controller.isRunning() && !submitted.startsWith("/") && !submitted.startsWith("!")) {
+        setQueuedSteers((prev) => [...prev, displaySubmitted]);
+      } else {
+        pushHistory({ kind: "user", body: displaySubmitted });
+      }
       void controller.submitInput(submitted).then(() => setConfigTick((t) => t + 1));
       return;
     }
@@ -1219,17 +1290,30 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
             )}
             {item.kind === "tool" && (
               <Box flexDirection="column" paddingLeft={2}>
-                <Text bold color={item.isError ? "red" : "yellow"}>
-                  {item.title}
+                <Text>
+                  <Text bold color={item.isError ? "red" : "green"}>
+                    {item.title}
+                  </Text>
+                  {item.diffStats ? (
+                    <Text>
+                      {"  "}
+                      <Text color="green">+{item.diffStats.added}</Text>{" "}
+                      <Text color="red">-{item.diffStats.removed}</Text>
+                    </Text>
+                  ) : null}
+                  {item.meta ? <Text dimColor>{"  "}{item.meta}</Text> : null}
                 </Text>
-                <DiffAwareBody body={item.body} />
-                {item.meta && <Text dimColor>({item.meta})</Text>}
+                {!item.compact && <DiffAwareBody body={item.body} />}
               </Box>
             )}
             {item.kind === "notice" && (
-              item.body.includes("diff --git ") || item.body.includes("\n@@ ")
-                ? <DiffAwareBody body={item.body} maxLines={48} />
-                : <Text color={item.isError ? "red" : "blue"}>{item.body}</Text>
+              item.compact ? (
+                <Text dimColor>{item.body}</Text>
+              ) : item.body.includes("diff --git ") || item.body.includes("\n@@ ") ? (
+                <DiffAwareBody body={item.body} maxLines={48} />
+              ) : (
+                <Text color={item.isError ? "red" : "blue"}>{item.body}</Text>
+              )
             )}
             {item.kind === "error" && (
               <Text bold color="red">
@@ -1505,6 +1589,17 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
         );
       })()}
 
+      {/* Queued Mid-Turn Steering Bar (ASCII only per GT-02) */}
+      {queuedSteers.length > 0 && (
+        <Box flexDirection="column" paddingX={1} marginBottom={0} width={safeWidth}>
+          {queuedSteers.map((q, idx) => (
+            <Text key={idx} dimColor wrap="truncate">
+              {"  "}[排队引导] {q} (等待下一步注入)
+            </Text>
+          ))}
+        </Box>
+      )}
+
       {/* Full-duplex Input Box (pure ASCII dividers to avoid Windows CJK box-drawing wrap) */}
       <Box flexDirection="column" width={safeWidth}>
         <Text
@@ -1630,7 +1725,7 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
           >
             {controller.permissionGate.getMode()}
           </Text>{" "}
-          | {controller.config.sandboxMode}
+          | {controller.config.sandboxMode} | {verboseMode ? "verbose" : "compact"} (Ctrl+O)
         </Text>
         <Text dimColor wrap="truncate">
           tok: {formatCompactTokens(status.usage.totalTokens)} | cache:{" "}

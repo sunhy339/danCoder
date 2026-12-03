@@ -1,0 +1,416 @@
+import React, { useEffect, useState } from "react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Circle,
+  Columns2,
+  FileCode2,
+  FilePenLine,
+  FileText,
+  FolderSearch,
+  Globe,
+  ListChecks,
+  Loader2,
+  Search,
+  Terminal,
+  Wrench,
+} from "lucide-react";
+import type { TimelineItem } from "../types";
+import { DiffView } from "./MarkdownView";
+
+export type ActivityTimelineItem =
+  | Extract<TimelineItem, { kind: "thinking" }>
+  | Extract<TimelineItem, { kind: "tool" }>;
+
+interface ActivityGroupProps {
+  items: ActivityTimelineItem[];
+  defaultExpanded?: boolean;
+  onOpenDiffTab?: (relPath: string) => void;
+  onOpenFileTab?: (relPath: string) => void;
+}
+
+function fmtDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const sec = ms / 1000;
+  if (sec < 60) return `${sec >= 10 ? Math.round(sec) : sec.toFixed(1)}s`;
+  const mins = Math.floor(sec / 60);
+  const remSec = Math.round(sec % 60);
+  return remSec > 0 ? `${mins}m${remSec}s` : `${mins}m`;
+}
+
+function baseName(p: unknown): string {
+  if (typeof p !== "string" || !p.trim()) return "";
+  const clean = p.replace(/\\/g, "/").replace(/\/+$/, "");
+  const parts = clean.split("/");
+  return parts[parts.length - 1] || clean;
+}
+
+function countDiffLines(diff?: string): { added: number; removed: number } | null {
+  if (!diff) return null;
+  let added = 0;
+  let removed = 0;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("+") && !line.startsWith("+++")) added++;
+    else if (line.startsWith("-") && !line.startsWith("---")) removed++;
+  }
+  if (added === 0 && removed === 0) return null;
+  return { added, removed };
+}
+
+function countOutputLines(output?: string): number {
+  if (!output) return 0;
+  const trimmed = output.trim();
+  if (!trimmed) return 0;
+  return trimmed.split("\n").length;
+}
+
+type ToolCategory = "edit" | "shell" | "read" | "search" | "plan" | "web" | "other";
+
+function classifyTool(toolName: string): ToolCategory {
+  const n = toolName.toLowerCase();
+  if (n.includes("edit") || n.includes("write") || n.includes("patch") || n.includes("create_file")) return "edit";
+  if (n.includes("shell") || n.includes("bash") || n.includes("exec") || n.includes("command")) return "shell";
+  if (n.includes("read") || n.includes("list_dir") || n.includes("ls") || n.includes("repomap") || n.includes("repo_map")) {
+    return "read";
+  }
+  if (n.includes("grep") || n.includes("glob") || n.includes("find") || n.includes("search")) return "search";
+  if (n.includes("plan")) return "plan";
+  if (n.includes("web") || n.includes("fetch")) return "web";
+  return "other";
+}
+
+function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
+  category: ToolCategory;
+  label: string;
+  filePath?: string;
+  metaRight?: string;
+} {
+  const cat = classifyTool(item.toolName);
+  const args = item.args || {};
+  const rawPath =
+    (typeof args.path === "string" && args.path) ||
+    (typeof args.file_path === "string" && args.file_path) ||
+    (typeof args.filePath === "string" && args.filePath) ||
+    (typeof args.target_file === "string" && args.target_file) ||
+    "";
+  const file = baseName(rawPath);
+
+  if (cat === "edit") {
+    const verb = item.toolName.toLowerCase().includes("write") ? "写入" : "编辑";
+    return { category: cat, label: file ? `${verb} ${file}` : `${verb}文件`, filePath: rawPath || undefined };
+  }
+  if (cat === "shell") {
+    const cmd =
+      (typeof args.command === "string" && args.command) ||
+      (typeof args.cmd === "string" && args.cmd) ||
+      item.toolName;
+    const shortCmd = cmd.trim().replace(/\s+/g, " ");
+    const lines = countOutputLines(item.output);
+    return {
+      category: cat,
+      label: shortCmd.length > 68 ? `${shortCmd.slice(0, 68)}…` : shortCmd,
+      metaRight: lines > 0 ? `${lines} 行输出` : undefined,
+    };
+  }
+  if (cat === "read") {
+    if (item.toolName.toLowerCase().includes("repo")) {
+      return { category: cat, label: "扫描项目代码结构图" };
+    }
+    if (item.toolName.toLowerCase().includes("list")) {
+      const dir = (typeof args.dir === "string" && args.dir) || rawPath || ".";
+      return { category: cat, label: `浏览目录 ${dir}` };
+    }
+    return { category: cat, label: file ? `读取 ${file}` : `读取文件`, filePath: rawPath || undefined };
+  }
+  if (cat === "search") {
+    const q =
+      (typeof args.pattern === "string" && args.pattern) ||
+      (typeof args.query === "string" && args.query) ||
+      (typeof args.glob === "string" && args.glob) ||
+      "";
+    return { category: cat, label: q ? `搜索 ${q.slice(0, 48)}` : `检索代码` };
+  }
+  if (cat === "plan") {
+    const goal = typeof args.goal === "string" ? args.goal : "";
+    return { category: cat, label: goal ? `更新计划 · ${goal.slice(0, 40)}` : "更新任务计划" };
+  }
+  if (cat === "web") {
+    const q = (typeof args.query === "string" && args.query) || (typeof args.url === "string" && args.url) || "";
+    return { category: cat, label: q ? `网页检索 ${q.slice(0, 44)}` : "网页检索" };
+  }
+  return { category: cat, label: item.toolName };
+}
+
+function buildGroupSummary(items: ActivityTimelineItem[]): { title: string; totalMs: number; running: boolean } {
+  let edits = 0;
+  let shells = 0;
+  let reads = 0;
+  let searches = 0;
+  let plans = 0;
+  let webs = 0;
+  let others = 0;
+  let hasThinking = false;
+  let totalMs = 0;
+  let running = false;
+
+  const editedFiles = new Set<string>();
+
+  for (const it of items) {
+    if (it.kind === "thinking") {
+      hasThinking = true;
+      if (it.streaming) running = true;
+      if (it.durationMs) totalMs += it.durationMs;
+      continue;
+    }
+    if (it.status === "running") running = true;
+    if (it.durationMs) totalMs += it.durationMs;
+
+    const info = describeTool(it);
+    if (info.category === "edit") {
+      edits++;
+      if (info.filePath) editedFiles.add(info.filePath);
+    } else if (info.category === "shell") {
+      shells++;
+    } else if (info.category === "read") {
+      reads++;
+    } else if (info.category === "search") {
+      searches++;
+    } else if (info.category === "plan") {
+      plans++;
+    } else if (info.category === "web") {
+      webs++;
+    } else {
+      others++;
+    }
+  }
+
+  const parts: string[] = [];
+  if (edits > 0) parts.push(`编辑 ${editedFiles.size || edits} 个文件`);
+  if (hasThinking) parts.push("思考");
+  if (shells > 0) parts.push(`运行 ${shells} 条命令`);
+  if (reads > 0) parts.push(`查看 ${reads} 项代码`);
+  if (searches > 0) parts.push(`搜索 ${searches} 次`);
+  if (webs > 0) parts.push(`网页检索 ${webs} 次`);
+  if (plans > 0) parts.push(`更新计划`);
+  if (others > 0) parts.push(`调用 ${others} 个工具`);
+
+  return {
+    title: parts.length > 0 ? parts.join("、") : "执行步骤",
+    totalMs,
+    running,
+  };
+}
+
+const CategoryIcon: React.FC<{ category: ToolCategory; running?: boolean }> = ({ category, running }) => {
+  if (running) return <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-600" />;
+  const cls = "h-3.5 w-3.5 shrink-0 text-zinc-400";
+  switch (category) {
+    case "edit":
+      return <FilePenLine className={cls} />;
+    case "shell":
+      return <Terminal className={cls} />;
+    case "read":
+      return <FileText className={cls} />;
+    case "search":
+      return <Search className={cls} />;
+    case "plan":
+      return <ListChecks className={cls} />;
+    case "web":
+      return <Globe className={cls} />;
+    default:
+      return <Wrench className={cls} />;
+  }
+};
+
+export const ActivityGroup: React.FC<ActivityGroupProps> = ({
+  items,
+  defaultExpanded = false,
+  onOpenDiffTab,
+  onOpenFileTab,
+}) => {
+  const { title, totalMs, running } = buildGroupSummary(items);
+  const [groupOpen, setGroupOpen] = useState(defaultExpanded || running);
+  const [openRowIds, setOpenRowIds] = useState<Record<string, boolean>>({});
+  const wasRunningRef = React.useRef(running);
+  const userToggledRef = React.useRef(false);
+
+  useEffect(() => {
+    if (defaultExpanded) {
+      setGroupOpen(true);
+    }
+  }, [defaultExpanded]);
+
+  useEffect(() => {
+    if (running) {
+      wasRunningRef.current = true;
+      if (!userToggledRef.current) setGroupOpen(true);
+    } else if (wasRunningRef.current && !defaultExpanded) {
+      wasRunningRef.current = false;
+      if (!userToggledRef.current) setGroupOpen(false);
+    }
+  }, [running, defaultExpanded]);
+
+  const toggleGroup = () => {
+    userToggledRef.current = true;
+    setGroupOpen((o) => !o);
+  };
+
+  const toggleRow = (id: string) => {
+    setOpenRowIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const durationText = fmtDuration(totalMs);
+
+  return (
+    <div className="my-1">
+      {/* Summary Header — CC-Haha clean muted header */}
+      <button
+        onClick={toggleGroup}
+        className="group inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-[13px] text-zinc-500 hover:bg-zinc-100/80 hover:text-zinc-800 transition-colors cursor-pointer"
+      >
+        {running && <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />}
+        <span>{title}</span>
+        {durationText && <span className="font-mono text-[12px] text-zinc-400">{durationText}</span>}
+        {groupOpen ? (
+          <ChevronDown className="h-3.5 w-3.5 text-zinc-400 group-hover:text-zinc-600" />
+        ) : (
+          <ChevronRight className="h-3.5 w-3.5 text-zinc-400 group-hover:text-zinc-600" />
+        )}
+      </button>
+
+      {/* Expanded Step List with Subtle Vertical Guide Line */}
+      {groupOpen && (
+        <div className="relative mt-1 ml-2 space-y-0.5 pl-4 before:absolute before:left-[6px] before:top-2.5 before:bottom-2.5 before:w-[1px] before:bg-zinc-200/80">
+          {items.map((item) => {
+            const isRowOpen = Boolean(openRowIds[item.id]);
+
+            if (item.kind === "thinking") {
+              return (
+                <div key={item.id} className="relative">
+                  <button
+                    onClick={() => toggleRow(item.id)}
+                    className="group flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] text-zinc-500 hover:bg-[#F5F5F5] hover:text-zinc-800 transition-colors cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2.5 min-w-0">
+                      <span className="-ml-[17px] flex h-3.5 w-3.5 shrink-0 items-center justify-center bg-white">
+                        {item.streaming ? (
+                          <Loader2 className="h-3 w-3 animate-spin text-blue-600" />
+                        ) : (
+                          <Circle className="h-2.5 w-2.5 text-zinc-300 fill-white" />
+                        )}
+                      </span>
+                      <span className="text-zinc-500">{item.streaming ? "思考中..." : "已思考"}</span>
+                      <ChevronRight
+                        className={`h-3.5 w-3.5 text-zinc-400 transition-transform ${isRowOpen ? "rotate-90" : ""}`}
+                      />
+                    </span>
+                    {item.durationMs ? (
+                      <span className="shrink-0 font-mono text-[11.5px] text-zinc-400">
+                        {fmtDuration(item.durationMs)}
+                      </span>
+                    ) : null}
+                  </button>
+                  {isRowOpen && (
+                    <pre className="mt-1 mb-1.5 ml-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-zinc-200/80 bg-[#FAFAFA] px-3 py-2 font-mono text-[12px] leading-relaxed text-zinc-500">
+                      {item.text || "(无推理正文)"}
+                    </pre>
+                  )}
+                </div>
+              );
+            }
+
+            // Tool item
+            const info = describeTool(item);
+            const diffStats = countDiffLines(item.diff);
+            const dur = item.status === "running" ? "运行中" : fmtDuration(item.durationMs ?? 0);
+
+            return (
+              <div key={item.id} className="relative">
+                <div
+                  onClick={() => toggleRow(item.id)}
+                  className="group flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-[13px] text-zinc-700 hover:bg-[#F5F5F5] transition-colors cursor-pointer"
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <span className="-ml-[17px] flex h-4 w-4 shrink-0 items-center justify-center bg-white">
+                      <CategoryIcon category={info.category} running={item.status === "running"} />
+                    </span>
+                    <span
+                      className={`truncate ${
+                        item.status === "error" ? "text-rose-600 font-medium" : "text-zinc-800"
+                      }`}
+                    >
+                      {info.label}
+                    </span>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2 text-[12px]">
+                    {diffStats && (
+                      <span className="inline-flex min-w-[78px] justify-end gap-1.5 font-mono text-[12px] tabular-nums">
+                        <span className="text-emerald-600">+{diffStats.added}</span>
+                        <span className="text-rose-600">-{diffStats.removed}</span>
+                      </span>
+                    )}
+                    {info.filePath && info.category === "edit" && onOpenDiffTab && (
+                      <button
+                        title="在右侧工作台查看 Diff"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenDiffTab(info.filePath!);
+                        }}
+                        className="rounded p-0.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700 cursor-pointer"
+                      >
+                        <Columns2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    {info.filePath && info.category === "read" && onOpenFileTab && (
+                      <button
+                        title="在右侧工作台打开文件"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onOpenFileTab(info.filePath!);
+                        }}
+                        className="rounded p-0.5 text-zinc-400 opacity-0 group-hover:opacity-100 hover:bg-zinc-200/70 hover:text-zinc-700 cursor-pointer"
+                      >
+                        <FileCode2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    {info.metaRight && <span className="min-w-[60px] text-right text-zinc-400">{info.metaRight}</span>}
+                    {dur && (
+                      <span
+                        className={`min-w-[44px] text-right font-mono text-[11.5px] tabular-nums ${
+                          item.status === "error"
+                            ? "text-rose-600"
+                            : item.status === "running"
+                              ? "text-blue-600"
+                              : "text-zinc-400"
+                        }`}
+                      >
+                        {dur}
+                      </span>
+                    )}
+                    <ChevronRight
+                      className={`h-3.5 w-3.5 text-zinc-400 transition-transform ${isRowOpen ? "rotate-90" : ""}`}
+                    />
+                  </div>
+                </div>
+
+                {isRowOpen && (
+                  <div className="mt-1 mb-2 ml-2">
+                    {item.diff ? (
+                      <DiffView diff={item.diff} filePath={info.filePath} />
+                    ) : (
+                      <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-zinc-200 bg-[#FAFAFA] p-3 font-mono text-[12px] leading-relaxed text-zinc-700">
+                        {item.output || "(无输出)"}
+                      </pre>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};

@@ -154,34 +154,197 @@ export const CodeFileView: React.FC<{ filePath: string; content: string }> = ({ 
   );
 };
 
-export const DiffView: React.FC<{ diff: string; maxLines?: number }> = ({ diff, maxLines = 180 }) => {
+export const DiffView: React.FC<{
+  diff: string;
+  filePath?: string;
+  maxLines?: number;
+  viewMode?: "inline" | "split";
+}> = ({ diff, filePath, maxLines = 220, viewMode = "inline" }) => {
+  const [copied, setCopied] = useState(false);
   const all = diff.split(/\r?\n/);
   const lines = all.slice(0, maxLines);
+
+  let added = 0;
+  let removed = 0;
+  for (const l of all) {
+    if (l.startsWith("+") && !l.startsWith("+++")) added++;
+    else if (l.startsWith("-") && !l.startsWith("---")) removed++;
+  }
+
+  const parsed = useMemo(() => {
+    let oldLn = 0;
+    let newLn = 0;
+    return lines.map((ln) => {
+      const hunkMatch = ln.match(/^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/);
+      if (hunkMatch) {
+        oldLn = Number(hunkMatch[1]);
+        newLn = Number(hunkMatch[2]);
+        return { kind: "hunk" as const, raw: ln, oldNo: "", newNo: "", text: ln };
+      }
+      if (ln.startsWith("diff --git ") || ln.startsWith("--- ") || ln.startsWith("+++ ") || ln.startsWith("index ")) {
+        return { kind: "meta" as const, raw: ln, oldNo: "", newNo: "", text: ln };
+      }
+      if (ln.startsWith("+")) {
+        const cur = newLn > 0 ? String(newLn++) : "";
+        return { kind: "add" as const, raw: ln, oldNo: "", newNo: cur, text: ln.slice(1) };
+      }
+      if (ln.startsWith("-")) {
+        const cur = oldLn > 0 ? String(oldLn++) : "";
+        return { kind: "del" as const, raw: ln, oldNo: cur, newNo: "", text: ln.slice(1) };
+      }
+      const o = oldLn > 0 ? String(oldLn++) : "";
+      const n = newLn > 0 ? String(newLn++) : "";
+      return {
+        kind: "ctx" as const,
+        raw: ln,
+        oldNo: o,
+        newNo: n,
+        text: ln.startsWith(" ") ? ln.slice(1) : ln,
+      };
+    });
+  }, [lines]);
+
+  const splitRows = useMemo(() => {
+    if (viewMode !== "split") return [];
+    const rows: Array<{
+      left?: (typeof parsed)[number];
+      right?: (typeof parsed)[number];
+      hunk?: string;
+    }> = [];
+    let dels: Array<(typeof parsed)[number]> = [];
+    let adds: Array<(typeof parsed)[number]> = [];
+    const flush = () => {
+      const max = Math.max(dels.length, adds.length);
+      for (let i = 0; i < max; i++) {
+        rows.push({ left: dels[i], right: adds[i] });
+      }
+      dels = [];
+      adds = [];
+    };
+    for (const row of parsed) {
+      if (row.kind === "meta") continue;
+      if (row.kind === "hunk") {
+        flush();
+        rows.push({ hunk: row.text });
+      } else if (row.kind === "del") {
+        dels.push(row);
+      } else if (row.kind === "add") {
+        adds.push(row);
+      } else {
+        flush();
+        rows.push({ left: row, right: row });
+      }
+    }
+    flush();
+    return rows;
+  }, [parsed, viewMode]);
+
+  const onCopyPath = () => {
+    if (!filePath) return;
+    navigator.clipboard?.writeText(filePath);
+    setCopied(true);
+    toast.success(`已复制路径 ${filePath}`);
+    setTimeout(() => setCopied(false), 1500);
+  };
+
   return (
-    <div className="overflow-x-auto rounded-xl border border-zinc-200 bg-white font-mono text-[12px] leading-5">
-      {lines.map((ln, idx) => {
-        const isHunk = ln.startsWith("@@ ") || ln.startsWith("diff --git ");
-        const isAdd = ln.startsWith("+") && !ln.startsWith("+++");
-        const isDel = ln.startsWith("-") && !ln.startsWith("---");
-        const cls = isHunk
-          ? "bg-blue-50 text-blue-700 font-semibold"
-          : isAdd
-            ? "bg-emerald-50 text-emerald-800"
-            : isDel
-              ? "bg-rose-50 text-rose-800"
-              : "text-zinc-600";
-        return (
-          <div key={idx} className={`flex px-3 ${cls}`}>
-            <span className="mr-3 w-7 shrink-0 select-none text-right text-[11px] text-zinc-400">
-              {idx + 1}
-            </span>
-            <span className="whitespace-pre">{ln || " "}</span>
+    <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white">
+      {filePath && (
+        <div className="flex items-center justify-between border-b border-zinc-200 bg-[#FAFAFA] px-3 py-1.5 text-[12px]">
+          <div className="flex min-w-0 items-center gap-2 font-mono">
+            <span className="truncate text-zinc-700">{filePath}</span>
+            {(added > 0 || removed > 0) && (
+              <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] tabular-nums">
+                <span className="text-emerald-600">+{added}</span>
+                <span className="text-rose-600">-{removed}</span>
+              </span>
+            )}
           </div>
-        );
-      })}
-      {all.length > maxLines && (
-        <div className="border-t border-zinc-200 bg-zinc-50 px-3 py-1.5 text-[11px] text-zinc-500">
-          ... 省略其余 {all.length - maxLines} 行
+          <button
+            onClick={onCopyPath}
+            className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11.5px] text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900 cursor-pointer"
+          >
+            {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+            {copied ? "已复制" : "复制路径"}
+          </button>
+        </div>
+      )}
+
+      {viewMode === "split" ? (
+        <div className="max-h-96 overflow-auto font-mono text-[12px] leading-5">
+          {splitRows.map((r, idx) =>
+            r.hunk ? (
+              <div key={idx} className="bg-blue-50/70 px-3 py-0.5 text-[11.5px] font-semibold text-blue-700">
+                {r.hunk}
+              </div>
+            ) : (
+              <div key={idx} className="grid grid-cols-2 divide-x divide-zinc-200/80">
+                <div
+                  className={`flex px-2.5 ${
+                    r.left?.kind === "del" ? "bg-rose-50/80 text-rose-900" : "text-zinc-600"
+                  }`}
+                >
+                  <span className="mr-2 w-8 shrink-0 select-none text-right text-[11px] text-zinc-400">
+                    {r.left?.oldNo || ""}
+                  </span>
+                  <span className="mr-1.5 w-3 shrink-0 select-none text-rose-500">
+                    {r.left?.kind === "del" ? "-" : " "}
+                  </span>
+                  <span className="whitespace-pre-wrap break-all">{r.left?.text ?? ""}</span>
+                </div>
+                <div
+                  className={`flex px-2.5 ${
+                    r.right?.kind === "add" ? "bg-emerald-50/80 text-emerald-900" : "text-zinc-600"
+                  }`}
+                >
+                  <span className="mr-2 w-8 shrink-0 select-none text-right text-[11px] text-zinc-400">
+                    {r.right?.newNo || ""}
+                  </span>
+                  <span className="mr-1.5 w-3 shrink-0 select-none text-emerald-600">
+                    {r.right?.kind === "add" ? "+" : " "}
+                  </span>
+                  <span className="whitespace-pre-wrap break-all">{r.right?.text ?? ""}</span>
+                </div>
+              </div>
+            ),
+          )}
+        </div>
+      ) : (
+        <div className="max-h-96 overflow-auto font-mono text-[12px] leading-5">
+          {parsed.map((row, idx) => {
+            if (row.kind === "meta") {
+              return (
+                <div key={idx} className="bg-zinc-50 px-3 py-0.5 text-[11px] text-zinc-400">
+                  {row.raw}
+                </div>
+              );
+            }
+            const cls =
+              row.kind === "hunk"
+                ? "bg-blue-50/70 text-blue-700 font-semibold"
+                : row.kind === "add"
+                  ? "bg-emerald-50/80 text-emerald-900"
+                  : row.kind === "del"
+                    ? "bg-rose-50/80 text-rose-900"
+                    : "text-zinc-600";
+            const sign = row.kind === "add" ? "+" : row.kind === "del" ? "-" : " ";
+            const signCls =
+              row.kind === "add" ? "text-emerald-600" : row.kind === "del" ? "text-rose-500" : "text-zinc-300";
+            return (
+              <div key={idx} className={`flex px-3 ${cls}`}>
+                <span className="mr-2 w-8 shrink-0 select-none text-right text-[11px] text-zinc-400 tabular-nums">
+                  {row.newNo || row.oldNo || idx + 1}
+                </span>
+                <span className={`mr-2 w-3 shrink-0 select-none ${signCls}`}>{sign}</span>
+                <span className="whitespace-pre">{row.text || " "}</span>
+              </div>
+            );
+          })}
+          {all.length > maxLines && (
+            <div className="border-t border-zinc-200 bg-zinc-50 px-3 py-1.5 text-[11px] text-zinc-500">
+              ... 省略其余 {all.length - maxLines} 行，点击右侧工作台「审查」查看完整 Diff
+            </div>
+          )}
         </div>
       )}
     </div>

@@ -22,7 +22,7 @@ export const App: React.FC = () => {
   const [showRight, setShowRight] = useState(true);
   const [showTerminal, setShowTerminal] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
-  const [rightTab, setRightTab] = useState("harness");
+  const [rightTab, setRightTab] = useState("files");
   const [openTabs, setOpenTabs] = useState<OpenWorkbenchTab[]>([]);
   const [showPalette, setShowPalette] = useState(false);
 
@@ -44,9 +44,28 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      const mod = e.ctrlKey || e.metaKey;
+      if (!mod) return;
+      const k = e.key.toLowerCase();
+      if (k === "k") {
         e.preventDefault();
         setShowPalette((v) => !v);
+      } else if (e.key === "`") {
+        e.preventDefault();
+        setShowTerminal((v) => !v);
+      } else if (k === "t") {
+        e.preventDefault();
+        setOpenTabs((prev) =>
+          prev.some((t) => t.id === "browser")
+            ? prev
+            : [...prev, { id: "browser", title: "新标签页", kind: "browser", path: "", content: "" }],
+        );
+        setShowRight(true);
+        setRightTab("browser");
+      } else if (k === "p") {
+        e.preventDefault();
+        setShowRight(true);
+        setRightTab("files");
       }
     };
     window.addEventListener("keydown", onKey);
@@ -81,7 +100,10 @@ export const App: React.FC = () => {
           if (!curId) {
             const id = nextId();
             activeThinkingId.current = id;
-            setTimeline((prev) => [...prev, { id, kind: "thinking", text: ev.delta, streaming: true }]);
+            setTimeline((prev) => [
+              ...prev,
+              { id, kind: "thinking", text: ev.delta, streaming: true, startedAt: Date.now() },
+            ]);
           } else {
             setTimeline((prev) =>
               prev.map((it) => (it.id === curId && it.kind === "thinking" ? { ...it, text: it.text + ev.delta } : it)),
@@ -93,8 +115,13 @@ export const App: React.FC = () => {
           if (activeThinkingId.current) {
             const tid = activeThinkingId.current;
             activeThinkingId.current = null;
+            const now = Date.now();
             setTimeline((prev) =>
-              prev.map((it) => (it.id === tid && it.kind === "thinking" ? { ...it, streaming: false } : it)),
+              prev.map((it) =>
+                it.id === tid && it.kind === "thinking"
+                  ? { ...it, streaming: false, durationMs: it.startedAt ? now - it.startedAt : it.durationMs }
+                  : it,
+              ),
             );
           }
           const curId = activeAssistantId.current;
@@ -111,9 +138,15 @@ export const App: React.FC = () => {
         }
         case "tool_start": {
           activeAssistantId.current = null;
+          const tid = activeThinkingId.current;
           activeThinkingId.current = null;
+          const now = Date.now();
           setTimeline((prev) => [
-            ...prev,
+            ...prev.map((it) =>
+              (tid && it.id === tid && it.kind === "thinking") || (it.kind === "thinking" && it.streaming)
+                ? { ...it, streaming: false, durationMs: it.startedAt ? now - it.startedAt : it.durationMs }
+                : it,
+            ),
             {
               id: nextId(),
               kind: "tool",
@@ -214,6 +247,14 @@ export const App: React.FC = () => {
         case "turn_end": {
           activeAssistantId.current = null;
           activeThinkingId.current = null;
+          const now = Date.now();
+          setTimeline((prev) =>
+            prev.map((it) =>
+              it.kind === "thinking" && it.streaming
+                ? { ...it, streaming: false, durationMs: it.startedAt ? now - it.startedAt : it.durationMs }
+                : it,
+            ),
+          );
           setQueuedSteers([]);
           void refreshState();
           break;
@@ -344,7 +385,7 @@ export const App: React.FC = () => {
 
   const handleCloseTab = (id: string) => {
     setOpenTabs((prev) => prev.filter((t) => t.id !== id));
-    if (rightTab === id) setRightTab("harness");
+    if (rightTab === id) setRightTab("files");
   };
 
   const handleResolveApproval = async (callId: string, decision: string, reason?: string) => {
@@ -543,6 +584,7 @@ export const App: React.FC = () => {
                           setRightTab("harness");
                         }}
                         onOpenDiffTab={(p) => void handleOpenDiffTab(p)}
+                        onOpenFileTab={(p) => void handleOpenFileTab(p)}
                         onResolveApproval={(c, d, r) => void handleResolveApproval(c, d, r)}
                         onResolveQuestion={(id, s, c, x) => void handleResolveQuestion(id, s, c, x)}
                         onResolvePlan={(id, d) => void handleResolvePlan(id, d)}
@@ -584,6 +626,7 @@ export const App: React.FC = () => {
                 activeTab={rightTab}
                 setActiveTab={setRightTab}
                 openTabs={openTabs}
+                setOpenTabs={setOpenTabs}
                 onOpenFileTab={(p) => void handleOpenFileTab(p)}
                 onOpenDiffTab={(p) => void handleOpenDiffTab(p)}
                 onCloseTab={handleCloseTab}
@@ -593,6 +636,7 @@ export const App: React.FC = () => {
                 }}
                 onRefresh={() => void refreshState()}
                 onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
+                onToggleTerminal={() => setShowTerminal((v) => !v)}
               />
             </Panel>
           </>

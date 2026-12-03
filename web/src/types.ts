@@ -99,7 +99,7 @@ export interface ImageChip {
 export type TimelineItem =
   | { id: string; kind: "user"; text: string; imagesCount?: number }
   | { id: string; kind: "assistant"; text: string }
-  | { id: string; kind: "thinking"; text: string; streaming?: boolean }
+  | { id: string; kind: "thinking"; text: string; streaming?: boolean; startedAt?: number; durationMs?: number }
   | {
       id: string;
       kind: "tool";

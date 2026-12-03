@@ -357,6 +357,11 @@ export async function startDesktopBridgeServer(
 
       if (method === "GET" && pathname === "/api/git-changes") {
         try {
+          execFileSync("git", ["rev-parse", "--is-inside-work-tree"], {
+            cwd: controller.config.workspaceRoot,
+            encoding: "utf8",
+            timeout: 2000,
+          });
           const out = execFileSync("git", ["status", "-s"], {
             cwd: controller.config.workspaceRoot,
             encoding: "utf8",
@@ -369,9 +374,51 @@ export async function startDesktopBridgeServer(
               status: ln.slice(0, 2).trim() || "M",
               path: ln.slice(3).trim(),
             }));
-          sendJson(res, 200, { files });
+          sendJson(res, 200, { isGitRepo: true, files });
         } catch {
-          sendJson(res, 200, { files: [] });
+          sendJson(res, 200, { isGitRepo: false, files: [] });
+        }
+        return;
+      }
+
+      if (method === "GET" && pathname.startsWith("/api/preview")) {
+        try {
+          let rel = decodeURIComponent(pathname.slice("/api/preview".length)).replace(/^\/+/, "");
+          if (!rel) rel = "index.html";
+          let abs = resolveSafePath(controller.config.workspaceRoot, rel);
+          if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) {
+            abs = path.join(abs, "index.html");
+          }
+          if (!fs.existsSync(abs) || fs.statSync(abs).isDirectory()) {
+            res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+            res.end(`Preview file not found: ${rel}`);
+            return;
+          }
+          const ext = path.extname(abs).toLowerCase();
+          const mimeMap: Record<string, string> = {
+            ".html": "text/html; charset=utf-8",
+            ".htm": "text/html; charset=utf-8",
+            ".js": "application/javascript; charset=utf-8",
+            ".mjs": "application/javascript; charset=utf-8",
+            ".css": "text/css; charset=utf-8",
+            ".json": "application/json; charset=utf-8",
+            ".svg": "image/svg+xml",
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".gif": "image/gif",
+            ".webp": "image/webp",
+            ".ico": "image/x-icon",
+            ".txt": "text/plain; charset=utf-8",
+          };
+          res.writeHead(200, {
+            "Content-Type": mimeMap[ext] ?? "application/octet-stream",
+            "Cache-Control": "no-store",
+          });
+          fs.createReadStream(abs).pipe(res);
+        } catch (err) {
+          res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end((err as Error).message);
         }
         return;
       }
