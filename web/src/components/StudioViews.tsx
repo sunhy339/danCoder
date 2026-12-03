@@ -1,6 +1,16 @@
-import React, { useState } from "react";
-import { Cpu, Plus, Puzzle, RefreshCw, Search, Shield, Sliders, X } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { BookOpen, Cpu, KeyRound, Plus, Puzzle, RefreshCw, Search, Shield, Sliders, X } from "lucide-react";
+import { toast } from "sonner";
 import type { AppState, SessionSummary } from "../types";
+import { Dropdown } from "./Dropdown";
+
+interface SkillEntry {
+  name: string;
+  description: string;
+  scope: string;
+  filePath: string;
+  body: string;
+}
 
 export const ConnectorsView: React.FC<{
   state: AppState;
@@ -9,6 +19,31 @@ export const ConnectorsView: React.FC<{
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
 
+  // Skills state
+  const [skills, setSkills] = useState<SkillEntry[]>([]);
+  const [skillName, setSkillName] = useState("");
+  const [skillDesc, setSkillDesc] = useState("");
+  const [skillBody, setSkillBody] = useState("");
+  const [expandedSkill, setExpandedSkill] = useState<string | null>(null);
+
+  // MCP Add form
+  const [mcpName, setMcpName] = useState("");
+  const [mcpTarget, setMcpTarget] = useState("");
+
+  const loadSkills = async () => {
+    try {
+      const res = await fetch("/api/skills");
+      const data = (await res.json()) as { skills?: SkillEntry[] };
+      setSkills(data.skills ?? []);
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    void loadSkills();
+  }, []);
+
   const handleScaffold = () => {
     if (!newName.trim()) return;
     onQuickCommand(`/plugins scaffold ${newName.trim()} ${newDesc.trim()}`);
@@ -16,15 +51,117 @@ export const ConnectorsView: React.FC<{
     setNewDesc("");
   };
 
+  const handleCreateSkill = async () => {
+    if (!skillName.trim()) return;
+    const res = await fetch("/api/skills", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: skillName.trim(),
+        description: skillDesc.trim() || "Custom workflow skill",
+        content: skillBody.trim() || "# Steps\n1. Inspect target files.\n2. Execute carefully and verify.",
+      }),
+    });
+    if (res.ok) {
+      toast.success(`已保存 Skill: /${skillName.trim()}`);
+      setSkillName("");
+      setSkillDesc("");
+      setSkillBody("");
+      void loadSkills();
+    }
+  };
+
+  const handleAddMcp = async () => {
+    if (!mcpName.trim() || !mcpTarget.trim()) return;
+    const isUrl = /^https?:\/\//i.test(mcpTarget.trim());
+    const parts = mcpTarget.trim().split(/\s+/);
+    const body = isUrl
+      ? { name: mcpName.trim(), url: mcpTarget.trim() }
+      : { name: mcpName.trim(), command: parts[0], args: parts.slice(1) };
+    const res = await fetch("/api/mcp-add", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = (await res.json()) as { message?: string; error?: string };
+    if (res.ok) {
+      toast.success(data.message || `已保存 MCP: ${mcpName}`);
+      setMcpName("");
+      setMcpTarget("");
+    } else {
+      toast.error(data.error || "添加 MCP 失败");
+    }
+  };
+
   return (
     <div className="flex-1 overflow-y-auto bg-white px-10 py-8">
-      <div className="mx-auto max-w-4xl space-y-8">
+      <div className="mx-auto max-w-4xl space-y-7">
         <div>
           <h1 className="text-[20px] font-semibold text-zinc-900">技能 · 连接器 · 插件中心</h1>
           <p className="mt-1 text-[13px] text-zinc-500">
-            可视化管理 Mini-Cordis 热插拔插件、常驻 LSP 引擎与 MCP 服务器（无需重启会话）
+            图形化管理 SKILL.md 技能、Mini-Cordis 热插拔插件、常驻 LSP 引擎与 MCP 服务器
           </p>
         </div>
+
+        {/* Skills Manager */}
+        <section className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-4">
+          <div className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-zinc-900">
+            <BookOpen className="h-4 w-4 text-emerald-600" /> 技能库 (SKILL.md · {skills.length})
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <input
+              value={skillName}
+              onChange={(e) => setSkillName(e.target.value)}
+              placeholder="技能名称（如 code-review）"
+              className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[12.5px] text-zinc-800 outline-none focus:border-blue-500"
+            />
+            <input
+              value={skillDesc}
+              onChange={(e) => setSkillDesc(e.target.value)}
+              placeholder="简短描述..."
+              className="sm:col-span-2 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[12.5px] text-zinc-800 outline-none focus:border-blue-500"
+            />
+          </div>
+          <div className="flex gap-2">
+            <textarea
+              rows={2}
+              value={skillBody}
+              onChange={(e) => setSkillBody(e.target.value)}
+              placeholder="技能执行步骤（Markdown）..."
+              className="flex-1 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[12.5px] text-zinc-800 outline-none focus:border-blue-500"
+            />
+            <button
+              onClick={() => void handleCreateSkill()}
+              className="self-end rounded-lg bg-zinc-900 px-3.5 py-2 text-[12.5px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+            >
+              + 保存 Skill
+            </button>
+          </div>
+
+          {skills.length > 0 && (
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+              {skills.map((s) => (
+                <div key={s.name} className="rounded-xl border border-zinc-200 bg-white p-3.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-[13px] font-semibold text-blue-600">/{s.name}</span>
+                    <button
+                      onClick={() => setExpandedSkill(expandedSkill === s.name ? null : s.name)}
+                      className="text-[11.5px] text-zinc-500 hover:text-zinc-800 cursor-pointer"
+                    >
+                      {expandedSkill === s.name ? "收起" : "查看正文"}
+                    </button>
+                  </div>
+                  <div className="mt-1 text-[12px] text-zinc-500">{s.description}</div>
+                  {expandedSkill === s.name && (
+                    <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap rounded-lg bg-[#FAFAFA] p-2.5 font-mono text-[11.5px] text-zinc-600">
+                      {s.body}
+                    </pre>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
 
         {/* Mini-Cordis Plugins Section */}
         <section className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-4">
@@ -51,7 +188,7 @@ export const ConnectorsView: React.FC<{
               value={newDesc}
               onChange={(e) => setNewDesc(e.target.value)}
               placeholder="一句话描述插件用途..."
-              className="flex-1 min-w-[200px] rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[12.5px] text-zinc-800 outline-none focus:border-blue-500"
+              className="min-w-[200px] flex-1 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[12.5px] text-zinc-800 outline-none focus:border-blue-500"
             />
             <button
               onClick={handleScaffold}
@@ -62,7 +199,7 @@ export const ConnectorsView: React.FC<{
           </div>
 
           {state.plugins.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-zinc-300 bg-white p-6 text-center text-[13px] text-zinc-400">
+            <div className="rounded-xl border border-dashed border-zinc-300 bg-white p-5 text-center text-[13px] text-zinc-400">
               当前暂无插件。上方输入名称即可一键生成 .dancoder/plugins/&lt;name&gt;/index.mjs 并热加载。
             </div>
           ) : (
@@ -118,22 +255,42 @@ export const ConnectorsView: React.FC<{
           )}
         </section>
 
-        {/* LSP & MCP Status */}
+        {/* MCP & LSP */}
         <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-3">
+            <div className="inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
+              <Shield className="h-4 w-4 text-emerald-600" /> MCP 连接器 (Stdio &amp; HTTP)
+            </div>
+            <div className="flex gap-1.5">
+              <input
+                value={mcpName}
+                onChange={(e) => setMcpName(e.target.value)}
+                placeholder="名称"
+                className="w-24 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[12px] outline-none"
+              />
+              <input
+                value={mcpTarget}
+                onChange={(e) => setMcpTarget(e.target.value)}
+                placeholder="https://... 或 npx -y @mcp/..."
+                className="flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[12px] outline-none"
+              />
+              <button
+                onClick={() => void handleAddMcp()}
+                className="rounded-lg bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+              >
+                添加
+              </button>
+            </div>
+            <pre className="whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-zinc-600">
+              {state.mcpSummary}
+            </pre>
+          </div>
           <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5">
             <div className="mb-2 inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
               <Cpu className="h-4 w-4 text-blue-600" /> 常驻 LSP 语言服务
             </div>
             <pre className="whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-zinc-600">
               {state.lspSummary}
-            </pre>
-          </div>
-          <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5">
-            <div className="mb-2 inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
-              <Shield className="h-4 w-4 text-emerald-600" /> MCP 连接器 (Stdio &amp; HTTP)
-            </div>
-            <pre className="whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-zinc-600">
-              {state.mcpSummary}
             </pre>
           </div>
         </section>
@@ -146,9 +303,43 @@ export const SettingsView: React.FC<{
   state: AppState;
   models: string[];
   onQuickCommand: (cmd: string) => void;
-}> = ({ state, models, onQuickCommand }) => {
+  onRefreshState?: () => void;
+}> = ({ state, models, onQuickCommand, onRefreshState }) => {
   const [maxCtx, setMaxCtx] = useState(String(state.maxContextTokens));
   const [ratio, setRatio] = useState(String(Math.round(state.compactThresholdRatio * 100)));
+
+  const [provName, setProvName] = useState("custom");
+  const [provProtocol, setProvProtocol] = useState<"openai" | "anthropic">(state.protocol ?? "openai");
+  const [provUrl, setProvUrl] = useState(state.baseUrl);
+  const [provKey, setProvKey] = useState("");
+  const [provModel, setProvModel] = useState(state.model);
+
+  const handleSaveProvider = async () => {
+    const res = await fetch("/api/provider", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: provName.trim() || "custom",
+        protocol: provProtocol,
+        baseUrl: provUrl.trim(),
+        apiKey: provKey.trim() || undefined,
+        model: provModel.trim() || state.model,
+      }),
+    });
+    const data = (await res.json()) as { ok?: boolean; error?: string };
+    if (res.ok) {
+      toast.success(`Provider "${provName}" 已热切换并保存`);
+      setProvKey("");
+      onRefreshState?.();
+    } else {
+      toast.error(data.error || "保存失败");
+    }
+  };
+
+  const modelOpts = (models.includes(state.model) ? models : [state.model, ...models]).map((m) => ({
+    value: m,
+    label: m,
+  }));
 
   return (
     <div className="flex-1 overflow-y-auto bg-white px-10 py-8">
@@ -160,63 +351,141 @@ export const SettingsView: React.FC<{
           </p>
         </div>
 
+        {/* Provider & API Key GUI */}
+        <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-4">
+          <div className="inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
+            <KeyRound className="h-4 w-4 text-blue-600" /> 模型供应商与 API Key
+          </div>
+          {state.providers && state.providers.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {state.providers.map((p) => (
+                <button
+                  key={p.name}
+                  onClick={() => {
+                    setProvName(p.name);
+                    setProvProtocol(p.protocol);
+                    setProvUrl(p.baseUrl);
+                    if (p.defaultModel) setProvModel(p.defaultModel);
+                  }}
+                  className="rounded-full border border-zinc-200 bg-white px-3 py-1 text-[12px] text-zinc-700 hover:border-blue-400 hover:text-blue-600 cursor-pointer"
+                >
+                  {p.name} ({p.protocol})
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-[12px] font-medium text-zinc-600">配置名称</label>
+              <input
+                value={provName}
+                onChange={(e) => setProvName(e.target.value)}
+                className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[13px] outline-none focus:border-blue-500"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[12px] font-medium text-zinc-600">通信协议</label>
+              <Dropdown
+                value={provProtocol}
+                options={[
+                  { value: "openai", label: "OpenAI 兼容协议 (/v1/chat/completions)" },
+                  { value: "anthropic", label: "Anthropic 原生协议 (/v1/messages + Cache)" },
+                ]}
+                onChange={(v) => setProvProtocol(v as "openai" | "anthropic")}
+                maxWidthClass="max-w-none"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="mb-1 block text-[12px] font-medium text-zinc-600">Base URL</label>
+              <input
+                value={provUrl}
+                onChange={(e) => setProvUrl(e.target.value)}
+                className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12.5px] outline-none focus:border-blue-500"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[12px] font-medium text-zinc-600">API Key（留空保持当前）</label>
+              <input
+                type="password"
+                value={provKey}
+                onChange={(e) => setProvKey(e.target.value)}
+                placeholder="sk-..."
+                className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12.5px] outline-none focus:border-blue-500"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[12px] font-medium text-zinc-600">默认模型</label>
+              <input
+                value={provModel}
+                onChange={(e) => setProvModel(e.target.value)}
+                className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12.5px] outline-none focus:border-blue-500"
+              />
+            </div>
+          </div>
+          <button
+            onClick={() => void handleSaveProvider()}
+            className="rounded-lg bg-zinc-900 px-4 py-1.5 text-[12.5px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+          >
+            热切换并保存 Provider
+          </button>
+        </div>
+
         {/* Model & Execution */}
         <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-4">
           <div className="inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
-            <Sliders className="h-4 w-4 text-blue-600" /> 模型与执行策略
+            <Sliders className="h-4 w-4 text-blue-600" /> 执行与安全策略
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label className="mb-1 block text-[12px] font-medium text-zinc-600">当前模型</label>
-              <select
+              <Dropdown
+                searchable
                 value={state.model}
-                onChange={(e) => onQuickCommand(`/config set model ${e.target.value}`)}
-                className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-[13px] text-zinc-800 outline-none"
-              >
-                {(models.includes(state.model) ? models : [state.model, ...models]).map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
+                options={modelOpts}
+                onChange={(v) => onQuickCommand(`/config set model ${v}`)}
+                maxWidthClass="max-w-none"
+              />
             </div>
             <div>
-              <label className="mb-1 block text-[12px] font-medium text-zinc-600">推理强度 (Reasoning Effort)</label>
-              <select
+              <label className="mb-1 block text-[12px] font-medium text-zinc-600">推理强度</label>
+              <Dropdown
                 value={state.reasoningEffort}
-                onChange={(e) => onQuickCommand(`/config set effort ${e.target.value}`)}
-                className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-[13px] text-zinc-800 outline-none"
-              >
-                <option value="none">none (关闭)</option>
-                <option value="low">low (快速)</option>
-                <option value="medium">medium (均衡)</option>
-                <option value="high">high (深度推理)</option>
-              </select>
+                options={[
+                  { value: "none", label: "none (关闭)" },
+                  { value: "low", label: "low (快速)" },
+                  { value: "medium", label: "medium (均衡)" },
+                  { value: "high", label: "high (深度推理)" },
+                ]}
+                onChange={(v) => onQuickCommand(`/config set effort ${v}`)}
+                maxWidthClass="max-w-none"
+              />
             </div>
             <div>
               <label className="mb-1 block text-[12px] font-medium text-zinc-600">权限模式</label>
-              <select
+              <Dropdown
                 value={state.permissionMode}
-                onChange={(e) => onQuickCommand(`/config set mode ${e.target.value}`)}
-                className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-[13px] text-zinc-800 outline-none"
-              >
-                <option value="default">default (读写均需确认)</option>
-                <option value="auto-edit">auto-edit (自动改文件，Shell 需确认)</option>
-                <option value="plan">plan (纯只读规划)</option>
-                <option value="bypass">bypass / Turbo (自动放行非高危操作)</option>
-              </select>
+                options={[
+                  { value: "default", label: "Default", description: "读写与 Shell 均需确认", dotClass: "bg-blue-500" },
+                  { value: "auto-edit", label: "Auto-Edit", description: "自动改文件，Shell 需确认", dotClass: "bg-emerald-500" },
+                  { value: "plan", label: "Plan", description: "纯只读规划模式", dotClass: "bg-purple-500" },
+                  { value: "bypass", label: "Turbo (Bypass)", description: "自动放行所有非高危操作", dotClass: "bg-rose-500" },
+                ]}
+                onChange={(v) => onQuickCommand(`/config set mode ${v}`)}
+                maxWidthClass="max-w-none"
+              />
             </div>
             <div>
               <label className="mb-1 block text-[12px] font-medium text-zinc-600">命令沙箱后端</label>
-              <select
+              <Dropdown
                 value={state.sandboxMode}
-                onChange={(e) => onQuickCommand(`/config set sandbox ${e.target.value}`)}
-                className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-[13px] text-zinc-800 outline-none"
-              >
-                <option value="local">local (本地路径与高危命令护栏)</option>
-                <option value="os-sandbox">os-sandbox (无 Docker 环境变量脱敏+整树强杀)</option>
-                <option value="docker">docker (会话级持久隔离容器 --network none)</option>
-              </select>
+                options={[
+                  { value: "local", label: "local", description: "本地路径与高危命令护栏" },
+                  { value: "os-sandbox", label: "os-sandbox", description: "无 Docker 环境变量脱敏+整树强杀" },
+                  { value: "docker", label: "docker", description: "会话级持久隔离容器 (--network none)" },
+                ]}
+                onChange={(v) => onQuickCommand(`/config set sandbox ${v}`)}
+                maxWidthClass="max-w-none"
+              />
             </div>
           </div>
         </div>
@@ -226,14 +495,12 @@ export const SettingsView: React.FC<{
           <div className="text-[14px] font-semibold text-zinc-900">上下文窗口与自动压缩</div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-[12px] font-medium text-zinc-600">
-                最大上下文预算 (tokens)
-              </label>
+              <label className="mb-1 block text-[12px] font-medium text-zinc-600">最大上下文预算 (tokens)</label>
               <div className="flex gap-2">
                 <input
                   value={maxCtx}
                   onChange={(e) => setMaxCtx(e.target.value)}
-                  className="flex-1 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[13px] text-zinc-800 outline-none focus:border-blue-500"
+                  className="flex-1 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[13px] outline-none focus:border-blue-500"
                 />
                 <button
                   onClick={() => onQuickCommand(`/config set maxContextTokens ${maxCtx}`)}
@@ -244,14 +511,12 @@ export const SettingsView: React.FC<{
               </div>
             </div>
             <div>
-              <label className="mb-1 block text-[12px] font-medium text-zinc-600">
-                自动摘要压缩阈值 (%)
-              </label>
+              <label className="mb-1 block text-[12px] font-medium text-zinc-600">自动摘要压缩阈值 (%)</label>
               <div className="flex gap-2">
                 <input
                   value={ratio}
                   onChange={(e) => setRatio(e.target.value)}
-                  className="flex-1 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[13px] text-zinc-800 outline-none focus:border-blue-500"
+                  className="flex-1 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[13px] outline-none focus:border-blue-500"
                 />
                 <button
                   onClick={() => onQuickCommand(`/config set compactThresholdRatio ${ratio}%`)}
@@ -261,9 +526,6 @@ export const SettingsView: React.FC<{
                 </button>
               </div>
             </div>
-          </div>
-          <div className="font-mono text-[11.5px] text-zinc-500">
-            API Endpoint: {state.baseUrl} · Workspace: {state.workspaceRoot}
           </div>
         </div>
       </div>
@@ -282,8 +544,8 @@ export const CommandPalette: React.FC<{
   const q = query.toLowerCase();
 
   const actions = [
-    { label: "打开设置中心", sub: "模型、上下文、沙箱与权限", run: () => onNavigate("settings") },
-    { label: "打开技能 · 连接器 · 插件中心", sub: "Mini-Cordis 热插拔插件 / LSP / MCP", run: () => onNavigate("connectors") },
+    { label: "打开设置中心", sub: "Provider、API Key、上下文、沙箱与权限", run: () => onNavigate("settings") },
+    { label: "打开技能 · 连接器 · 插件中心", sub: "SKILL.md / Mini-Cordis / LSP / MCP", run: () => onNavigate("connectors") },
     { label: "立即压缩上下文 (/compact)", sub: "写入非破坏性摘要锚点", run: () => onQuickCommand("/compact") },
     { label: "查看工作区 Git Diff (/diff)", sub: "彩色行级改动审查", run: () => onQuickCommand("/diff") },
     { label: "生成代码库 RepoMap (/repomap)", sub: "跨文件引用中心度索引", run: () => onQuickCommand("/repomap") },

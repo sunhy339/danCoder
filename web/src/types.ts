@@ -51,6 +51,13 @@ export interface AppState {
   sessionId: string;
   model: string;
   baseUrl: string;
+  protocol?: "openai" | "anthropic";
+  providers?: Array<{
+    name: string;
+    protocol: "openai" | "anthropic";
+    baseUrl: string;
+    defaultModel?: string;
+  }>;
   reasoningEffort: "none" | "low" | "medium" | "high";
   permissionMode: "default" | "auto-edit" | "plan" | "bypass";
   sandboxMode: "local" | "os-sandbox" | "docker";

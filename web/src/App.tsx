@@ -498,6 +498,7 @@ export const App: React.FC = () => {
                           setShowRight(true);
                           setRightTab("harness");
                         }}
+                        onOpenDiffTab={(p) => void handleOpenDiffTab(p)}
                         onResolveApproval={(c, d, r) => void handleResolveApproval(c, d, r)}
                         onResolveQuestion={(id, s, c, x) => void handleResolveQuestion(id, s, c, x)}
                         onResolvePlan={(id, d) => void handleResolvePlan(id, d)}
@@ -505,7 +506,12 @@ export const App: React.FC = () => {
                     ) : activeView === "connectors" ? (
                       <ConnectorsView state={state} onQuickCommand={(cmd) => void handleQuickCommand(cmd)} />
                     ) : (
-                      <SettingsView state={state} models={models} onQuickCommand={(cmd) => void handleQuickCommand(cmd)} />
+                      <SettingsView
+                        state={state}
+                        models={models}
+                        onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
+                        onRefreshState={() => void refreshState()}
+                      />
                     )}
                   </div>
                 </Panel>

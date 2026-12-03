@@ -1,21 +1,28 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   Activity,
+  ArrowDown,
   ArrowUp,
   ChevronDown,
   ChevronRight,
+  Copy,
+  FileCode2,
+  FileDiff,
   Folder,
   HelpCircle,
   Loader2,
   MessageSquare,
   Plus,
+  RotateCcw,
   ShieldAlert,
   Sparkles,
   Square,
   X,
 } from "lucide-react";
+import { toast } from "sonner";
 import type { AppState, ImageChip, TimelineItem } from "../types";
 import { DiffView, MarkdownView } from "./MarkdownView";
+import { Dropdown, type DropdownOption } from "./Dropdown";
 
 interface ChatAreaProps {
   state: AppState;
@@ -30,6 +37,7 @@ interface ChatAreaProps {
   onStop: () => void;
   onQuickCommand: (cmd: string) => void;
   onOpenHarnessTab: () => void;
+  onOpenDiffTab?: (relPath: string) => void;
   onResolveApproval: (callId: string, decision: string, reason?: string) => void;
   onResolveQuestion: (id: string, selected: string[], customText?: string, cancelled?: boolean) => void;
   onResolvePlan: (id: string, decision: string) => void;
@@ -44,6 +52,21 @@ const SLASH_HINTS = [
   { cmd: "/cost", desc: "查看 Token 预算、缓存命中率与美元费用" },
   { cmd: "/plugins reload", desc: "热重载全部 Mini-Cordis 插件" },
   { cmd: "/lsp", desc: "查看常驻 LSP 与 TS 引擎状态" },
+  { cmd: "/permissions", desc: "查看或撤销已放行的工具权限规则" },
+];
+
+const MODE_OPTIONS: DropdownOption[] = [
+  { value: "default", label: "Default", description: "读写与 Shell 均需确认", dotClass: "bg-blue-500" },
+  { value: "auto-edit", label: "Auto-Edit", description: "自动改文件，Shell 需确认", dotClass: "bg-emerald-500" },
+  { value: "plan", label: "Plan", description: "只读规划模式", dotClass: "bg-purple-500" },
+  { value: "bypass", label: "Turbo", description: "自动放行所有非高危工具", dotClass: "bg-rose-500" },
+];
+
+const EFFORT_OPTIONS: DropdownOption[] = [
+  { value: "none", label: "无推理", description: "关闭显式 reasoning_effort" },
+  { value: "low", label: "低", description: "快速响应" },
+  { value: "medium", label: "中", description: "速度与深度均衡（推荐）" },
+  { value: "high", label: "高", description: "深度思考复杂架构/排错" },
 ];
 
 function fmtK(n: number): string {
@@ -65,7 +88,7 @@ const ContextRing: React.FC<{ pct: number; onClick: () => void }> = ({ pct, onCl
       className="inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100 transition-colors cursor-pointer"
     >
       <svg className="h-4 w-4 -rotate-90" viewBox="0 0 18 18">
-        <circle cx="9" cy="9" r={r} fill="none" stroke="#e4e4e7" strokeWidth="2" />
+        <circle cx="9" cy="9" r={r} fill="none" stroke="currentColor" strokeOpacity="0.2" strokeWidth="2" />
         <circle
           cx="9"
           cy="9"
@@ -147,18 +170,18 @@ const ApprovalCard: React.FC<{
   const done = Boolean(item.resolved);
   return (
     <div
-      className={`rounded-2xl border border-amber-300 bg-amber-50/70 p-4 space-y-3 ${
+      className={`rounded-2xl border border-amber-300/80 bg-amber-50/70 p-4 space-y-3 ${
         done ? "opacity-60" : ""
       }`}
     >
       <div className="flex items-center justify-between">
-        <div className="inline-flex items-center gap-2 text-[13px] font-semibold text-amber-800">
+        <div className="inline-flex items-center gap-2 text-[13px] font-semibold text-amber-700">
           <ShieldAlert className="h-4 w-4 text-amber-600" />
           需要权限确认 · {item.request.riskLevel}
         </div>
         {done && <span className="font-mono text-[11px] text-zinc-500">[{item.resolved}]</span>}
       </div>
-      <div className="rounded-xl border border-amber-200/80 bg-white px-3 py-2 font-mono text-[12px] text-zinc-800">
+      <div className="rounded-xl border border-zinc-200 bg-white px-3 py-2 font-mono text-[12px] text-zinc-800">
         {item.request.summary}
       </div>
       {!done && (
@@ -177,7 +200,7 @@ const ApprovalCard: React.FC<{
           </button>
           <button
             onClick={() => onResolve(item.request.callId, "allow_always")}
-            className="rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-[12px] font-medium text-amber-800 hover:bg-amber-50 cursor-pointer"
+            className="rounded-lg border border-amber-400/70 bg-white px-3 py-1.5 text-[12px] font-medium text-amber-700 hover:bg-amber-50 cursor-pointer"
           >
             永久保存规则
           </button>
@@ -290,22 +313,84 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   onStop,
   onQuickCommand,
   onOpenHarnessTab,
+  onOpenDiffTab,
   onResolveApproval,
   onResolveQuestion,
   onResolvePlan,
 }) => {
   const [viewMode, setViewMode] = useState<"chat" | "trace">("chat");
-  const bottomRef = useRef<HTMLDivElement>(null);
+  const [isNearBottom, setIsNearBottom] = useState(true);
+  const [popoverIdx, setPopoverIdx] = useState(0);
+  const [atFiles, setAtFiles] = useState<Array<{ path: string; isDir: boolean }>>([]);
+
+  const scrollBoxRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Smart auto-scroll: only follow new tokens if user hasn't scrolled up to read history!
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [timeline.length, timeline[timeline.length - 1]]);
+    const el = scrollBoxRef.current;
+    if (!el || !isNearBottom) return;
+    el.scrollTop = el.scrollHeight;
+  }, [timeline, isNearBottom]);
+
+  // Auto-grow textarea height smoothly
+  useEffect(() => {
+    const ta = textareaRef.current;
+    if (!ta) return;
+    ta.style.height = "auto";
+    ta.style.height = `${Math.min(200, Math.max(44, ta.scrollHeight))}px`;
+  }, [input]);
+
+  // Detect @file mention token at end of input & query backend
+  const atMatch = /(?:^|\s)@([^\s]*)$/.exec(input);
+  const atQuery = atMatch ? atMatch[1] : null;
+
+  useEffect(() => {
+    if (atQuery === null) {
+      setAtFiles([]);
+      return;
+    }
+    let cancelled = false;
+    fetch(`/api/search-files?q=${encodeURIComponent(atQuery)}`)
+      .then((r) => r.json())
+      .then((d: { items?: Array<{ path: string; isDir: boolean }> }) => {
+        if (!cancelled) {
+          setAtFiles(d.items ?? []);
+          setPopoverIdx(0);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [atQuery]);
 
   const slashMatches =
     input.startsWith("/") && !input.includes(" ")
       ? SLASH_HINTS.filter((h) => h.cmd.startsWith(input.toLowerCase()))
       : [];
+
+  useEffect(() => {
+    setPopoverIdx(0);
+  }, [input]);
+
+  const activePopoverMode: "at" | "slash" | null =
+    atQuery !== null && atFiles.length > 0
+      ? "at"
+      : slashMatches.length > 0
+        ? "slash"
+        : null;
+
+  const acceptPopoverItem = (idx: number) => {
+    if (activePopoverMode === "at" && atFiles[idx]) {
+      const chosen = atFiles[idx].path;
+      setInput((prev) => prev.replace(/@[^\s]*$/, `@${chosen} `));
+      setAtFiles([]);
+    } else if (activePopoverMode === "slash" && slashMatches[idx]) {
+      setInput(slashMatches[idx].cmd + " ");
+    }
+  };
 
   const handleImageFiles = (files: FileList | null) => {
     if (!files) return;
@@ -327,17 +412,15 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const sessionTitle = currentSess?.preview || "新对话 · DanCoder 工作台";
   const ctxPct = Math.min(100, Math.round((state.contextTokens / Math.max(1, state.maxContextTokens)) * 100));
 
-  const modeDotColor =
-    state.permissionMode === "bypass"
-      ? "bg-rose-500"
-      : state.permissionMode === "auto-edit"
-        ? "bg-emerald-500"
-        : state.permissionMode === "plan"
-          ? "bg-purple-500"
-          : "bg-blue-500";
+  const latestCp = state.checkpoints[state.checkpoints.length - 1];
+  const editedFilesCount = latestCp ? Object.keys(latestCp.files || {}).length : 0;
+
+  const modelOptions: DropdownOption[] = (
+    models.includes(state.model) ? models : [state.model, ...models]
+  ).map((m) => ({ value: m, label: m }));
 
   return (
-    <main className="flex flex-1 flex-col overflow-hidden bg-white">
+    <main className="relative flex flex-1 flex-col overflow-hidden bg-white">
       {/* CC-Haha Conversation Header */}
       <div className="flex shrink-0 items-center justify-between border-b border-[#EFEFEF] px-8 py-3">
         <div className="min-w-0 pr-4">
@@ -347,7 +430,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               <Folder className="h-3.5 w-3.5 text-zinc-400" /> {wsName}
             </span>
             <span>·</span>
-            <span className={busy ? "text-blue-600 font-medium" : "text-emerald-600"}>
+            <span className={busy ? "font-medium text-blue-600" : "text-emerald-600"}>
               {busy ? "会话活跃中" : "就绪"}
             </span>
             <span>·</span>
@@ -384,8 +467,17 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         </div>
       </div>
 
-      {/* Airy Scrollable Stream */}
-      <div className="flex-1 overflow-y-auto px-8 py-6">
+      {/* Airy Scrollable Stream with Smart Auto-Scroll */}
+      <div
+        ref={scrollBoxRef}
+        onScroll={() => {
+          const el = scrollBoxRef.current;
+          if (!el) return;
+          const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+          setIsNearBottom(dist < 90);
+        }}
+        className="flex-1 overflow-y-auto px-8 py-6"
+      >
         <div className="mx-auto max-w-[780px] space-y-5">
           {timeline.length === 0 ? (
             <div className="py-16 text-center">
@@ -420,7 +512,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             timeline.map((item) => {
               if (item.kind === "user") {
                 return (
-                  <div key={item.id} className="flex justify-end">
+                  <div key={item.id} className="group flex flex-col items-end gap-1">
                     <div className="max-w-[82%] rounded-2xl bg-[#F4F4F5] px-4 py-2.5 text-[14.5px] leading-relaxed text-zinc-900 whitespace-pre-wrap">
                       {item.text}
                       {item.imagesCount ? (
@@ -428,6 +520,23 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                           [已附加 {item.imagesCount} 张图片]
                         </div>
                       ) : null}
+                    </div>
+                    <div className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                      <button
+                        onClick={() => {
+                          navigator.clipboard?.writeText(item.text);
+                          toast.success("已复制消息");
+                        }}
+                        className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
+                      >
+                        复制
+                      </button>
+                      <button
+                        onClick={() => setInput(item.text)}
+                        className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
+                      >
+                        重新编辑
+                      </button>
                     </div>
                   </div>
                 );
@@ -447,8 +556,19 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               }
               if (item.kind === "assistant") {
                 return (
-                  <div key={item.id}>
+                  <div key={item.id} className="group">
                     <MarkdownView content={item.text} />
+                    <div className="mt-1 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                      <button
+                        onClick={() => {
+                          navigator.clipboard?.writeText(item.text);
+                          toast.success("已复制回复全文");
+                        }}
+                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
+                      >
+                        <Copy className="h-3 w-3" /> 复制全文
+                      </button>
+                    </div>
                   </div>
                 );
               }
@@ -517,25 +637,90 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               );
             })
           )}
-          <div ref={bottomRef} />
         </div>
       </div>
+
+      {/* Floating Jump-to-Bottom Pill when scrolled up */}
+      {!isNearBottom && (
+        <button
+          onClick={() => {
+            const el = scrollBoxRef.current;
+            if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+            setIsNearBottom(true);
+          }}
+          className="absolute bottom-36 left-1/2 -translate-x-1/2 inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-3 py-1 text-[12px] font-medium text-zinc-700 shadow-md hover:bg-zinc-50 cursor-pointer"
+        >
+          <ArrowDown className="h-3.5 w-3.5" /> 回到底部
+        </button>
+      )}
 
       {/* CC-Haha Floating Rounded Composer */}
       <div className="px-8 pb-5 pt-2">
         <div className="relative mx-auto max-w-[780px]">
-          {slashMatches.length > 0 && (
-            <div className="absolute bottom-full left-0 right-0 mb-2 overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-lg">
-              {slashMatches.map((h) => (
+          {/* Per-Turn Changes Summary Pill */}
+          {editedFilesCount > 0 && latestCp && (
+            <div className="mb-2 flex items-center justify-between rounded-xl border border-zinc-200 bg-[#FAFAFA] px-3.5 py-1.5 text-[12px]">
+              <span className="inline-flex items-center gap-1.5 text-zinc-700">
+                <FileDiff className="h-3.5 w-3.5 text-emerald-600" />
+                最近一轮改动了 <strong>{editedFilesCount}</strong> 个文件
+              </span>
+              <div className="flex items-center gap-2">
                 <button
-                  key={h.cmd}
-                  onClick={() => setInput(h.cmd + " ")}
-                  className="flex w-full items-center justify-between px-4 py-2 text-left text-[12.5px] hover:bg-zinc-50 cursor-pointer"
+                  onClick={() => (onOpenDiffTab ? onOpenDiffTab("") : onQuickCommand("/diff"))}
+                  className="font-medium text-blue-600 hover:underline cursor-pointer"
                 >
-                  <span className="font-mono font-semibold text-blue-600">{h.cmd}</span>
-                  <span className="text-zinc-500">{h.desc}</span>
+                  审查 Diff
                 </button>
-              ))}
+                <button
+                  onClick={() => onQuickCommand(`/rewind ${latestCp.id}`)}
+                  className="inline-flex items-center gap-1 font-medium text-amber-700 hover:underline cursor-pointer"
+                >
+                  <RotateCcw className="h-3 w-3" /> 撤销本轮
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Keyboard-First Popover for @files or /commands */}
+          {activePopoverMode && (
+            <div className="absolute bottom-full left-0 right-0 z-40 mb-2 overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-xl">
+              <div className="max-h-60 overflow-y-auto p-1">
+                {activePopoverMode === "at"
+                  ? atFiles.map((f, idx) => (
+                      <button
+                        key={f.path}
+                        onClick={() => acceptPopoverItem(idx)}
+                        className={`flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-left text-[12.5px] cursor-pointer ${
+                          idx === popoverIdx ? "bg-zinc-100 text-zinc-900 font-medium" : "text-zinc-600 hover:bg-zinc-50"
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2 truncate font-mono">
+                          {f.isDir ? (
+                            <Folder className="h-3.5 w-3.5 text-blue-500" />
+                          ) : (
+                            <FileCode2 className="h-3.5 w-3.5 text-zinc-400" />
+                          )}
+                          {f.path}
+                        </span>
+                        <span className="text-[11px] text-zinc-400">{f.isDir ? "folder" : "file"}</span>
+                      </button>
+                    ))
+                  : slashMatches.map((h, idx) => (
+                      <button
+                        key={h.cmd}
+                        onClick={() => acceptPopoverItem(idx)}
+                        className={`flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-left text-[12.5px] cursor-pointer ${
+                          idx === popoverIdx ? "bg-zinc-100 text-zinc-900 font-medium" : "text-zinc-600 hover:bg-zinc-50"
+                        }`}
+                      >
+                        <span className="font-mono font-semibold text-blue-600">{h.cmd}</span>
+                        <span className="text-zinc-500">{h.desc}</span>
+                      </button>
+                    ))}
+              </div>
+              <div className="border-t border-zinc-200 bg-[#FAFAFA] px-3 py-1 text-[11px] text-zinc-400">
+                ↑/↓ 选择 · Tab / Enter 确认 · Esc 关闭
+              </div>
             </div>
           )}
 
@@ -561,9 +746,33 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             )}
 
             <textarea
+              ref={textareaRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
+                if (activePopoverMode) {
+                  const len = activePopoverMode === "at" ? atFiles.length : slashMatches.length;
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setPopoverIdx((i) => (i + 1) % len);
+                    return;
+                  }
+                  if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setPopoverIdx((i) => (i - 1 + len) % len);
+                    return;
+                  }
+                  if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+                    e.preventDefault();
+                    acceptPopoverItem(popoverIdx);
+                    return;
+                  }
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setAtFiles([]);
+                    return;
+                  }
+                }
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   onSend();
@@ -587,12 +796,12 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   }
                 }
               }}
-              rows={2}
-              placeholder="让 DanCoder 编辑、调试或解释代码..."
+              rows={1}
+              placeholder="让 DanCoder 编辑、调试或解释代码...（支持 @文件、/命令、Ctrl+V 贴图）"
               className="w-full resize-none bg-transparent text-[14px] leading-relaxed text-zinc-900 placeholder-zinc-400 outline-none"
             />
 
-            {/* Bottom Controls — CC-Haha Style */}
+            {/* Bottom Controls — 100% Custom Popovers (Zero native <select>!) */}
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1">
                 <input
@@ -613,50 +822,36 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                {/* Mode pill with status dot */}
-                <label className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[12px] text-zinc-700 hover:bg-zinc-100 cursor-pointer">
-                  <span className={`h-2 w-2 rounded-full ${modeDotColor}`} />
-                  <select
-                    value={state.permissionMode}
-                    onChange={(e) => onQuickCommand(`/mode ${e.target.value}`)}
-                    className="bg-transparent font-medium outline-none cursor-pointer"
-                  >
-                    <option value="default">Default</option>
-                    <option value="auto-edit">Auto-Edit</option>
-                    <option value="plan">Plan</option>
-                    <option value="bypass">Turbo</option>
-                  </select>
-                </label>
+                <Dropdown
+                  pill
+                  direction="up"
+                  value={state.permissionMode}
+                  options={MODE_OPTIONS}
+                  onChange={(v) => onQuickCommand(`/mode ${v}`)}
+                />
 
-                {/* Circular Context Ring */}
                 <ContextRing pct={ctxPct} onClick={onOpenHarnessTab} />
 
-                {/* Model dropdown */}
-                <select
+                <Dropdown
+                  pill
+                  direction="up"
+                  align="right"
+                  searchable
+                  maxWidthClass="max-w-[180px]"
                   value={state.model}
-                  onChange={(e) => onQuickCommand(`/model ${e.target.value}`)}
-                  className="max-w-[165px] truncate rounded-full px-2 py-1 text-[12px] font-medium text-zinc-600 hover:bg-zinc-100 outline-none cursor-pointer"
-                >
-                  {(models.includes(state.model) ? models : [state.model, ...models]).map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
+                  options={modelOptions}
+                  onChange={(v) => onQuickCommand(`/model ${v}`)}
+                />
 
-                {/* Effort */}
-                <select
+                <Dropdown
+                  pill
+                  direction="up"
+                  align="right"
                   value={state.reasoningEffort}
-                  onChange={(e) => onQuickCommand(`/effort ${e.target.value}`)}
-                  className="rounded-full px-1.5 py-1 text-[12px] text-zinc-500 hover:bg-zinc-100 outline-none cursor-pointer"
-                >
-                  <option value="none">无推理</option>
-                  <option value="low">低</option>
-                  <option value="medium">中</option>
-                  <option value="high">高</option>
-                </select>
+                  options={EFFORT_OPTIONS}
+                  onChange={(v) => onQuickCommand(`/effort ${v}`)}
+                />
 
-                {/* Send / Stop button (solid black rounded square like CC-Haha!) */}
                 {busy ? (
                   <button
                     onClick={onStop}

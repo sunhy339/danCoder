@@ -15,6 +15,7 @@ import type {
 import type { AgentController } from "../input/agentController.js";
 import { estimateUsageCostUsd } from "../core/costEstimator.js";
 import { resolveSafePath } from "../tools/sandbox.js";
+import { saveProjectSettings, saveUserProviderProfile } from "../input/configLoader.js";
 import { renderDesktopHtml } from "./desktopHtml.js";
 
 const IGNORED_TREE_DIRS = new Set(["node_modules", ".git", "dist", ".arch", ".dancoder", "build", ".next"]);
@@ -115,6 +116,13 @@ export async function startDesktopBridgeServer(
       sessionId: controller.getSessionId(),
       model: controller.config.model,
       baseUrl: controller.config.baseUrl,
+      protocol: controller.config.protocol ?? "openai",
+      providers: controller.config.providers.map((p) => ({
+        name: p.name,
+        protocol: p.protocol ?? "openai",
+        baseUrl: p.baseUrl,
+        defaultModel: p.defaultModel,
+      })),
       reasoningEffort: controller.config.reasoningEffort,
       permissionMode: controller.permissionGate.getMode(),
       sandboxMode: controller.config.sandboxMode,
@@ -217,6 +225,115 @@ export async function startDesktopBridgeServer(
             return { name: e.name, path: rel, isDir: e.isDirectory() };
           });
         sendJson(res, 200, { dir: relDir, entries });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/search-files") {
+        const q = (parsedUrl.searchParams.get("q") ?? "").toLowerCase();
+        const matches: Array<{ path: string; isDir: boolean }> = [];
+        const walk = (dir: string) => {
+          if (matches.length >= 30) return;
+          let ents: fs.Dirent[];
+          try {
+            ents = fs.readdirSync(dir, { withFileTypes: true });
+          } catch {
+            return;
+          }
+          for (const e of ents) {
+            if (matches.length >= 30) break;
+            if (e.isDirectory() && IGNORED_TREE_DIRS.has(e.name)) continue;
+            const full = path.join(dir, e.name);
+            const rel = path.relative(controller.config.workspaceRoot, full).replace(/\\/g, "/");
+            const display = e.isDirectory() ? `${rel}/` : rel;
+            if (!q || display.toLowerCase().includes(q)) {
+              matches.push({ path: display, isDir: e.isDirectory() });
+            }
+            if (e.isDirectory()) walk(full);
+          }
+        };
+        walk(controller.config.workspaceRoot);
+        sendJson(res, 200, { items: matches });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/skills") {
+        controller.skillLoader.reload();
+        const skills = controller.skillLoader.listSkills().map((s) => ({
+          name: s.name,
+          description: s.description,
+          scope: s.scope,
+          filePath: s.filePath,
+          body: controller.skillLoader.readSkillBody(s.name) ?? "",
+        }));
+        sendJson(res, 200, { skills });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/skills") {
+        const body = await readJsonBody(req);
+        const rawName = String(body.name ?? "").trim().replace(/[^a-zA-Z0-9_-]/g, "-").toLowerCase();
+        const description = String(body.description ?? "Custom DanCoder skill").trim();
+        const content = String(body.content ?? "# Instructions\n1. Follow project conventions.\n").trim();
+        if (!rawName) {
+          sendJson(res, 400, { error: "Skill name is required" });
+          return;
+        }
+        const skillDir = path.join(controller.config.workspaceRoot, ".dancoder", "skills", rawName);
+        fs.mkdirSync(skillDir, { recursive: true });
+        const md = `---\nname: ${rawName}\ndescription: ${description}\n---\n\n${content}\n`;
+        fs.writeFileSync(path.join(skillDir, "SKILL.md"), md, "utf8");
+        controller.skillLoader.reload();
+        sendJson(res, 200, { ok: true, name: rawName });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/provider") {
+        const body = await readJsonBody(req);
+        const name = String(body.name ?? "custom").trim();
+        const baseUrl = String(body.baseUrl ?? "").trim();
+        const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
+        const model = String(body.model ?? "").trim();
+        const protocol = body.protocol === "anthropic" ? "anthropic" : "openai";
+        if (!baseUrl) {
+          sendJson(res, 400, { error: "baseUrl is required" });
+          return;
+        }
+        controller.updateProviderRuntime({
+          baseUrl,
+          apiKey: apiKey || controller.config.apiKey,
+          model: model || controller.config.model,
+          protocol,
+        });
+        saveUserProviderProfile({
+          name,
+          protocol,
+          baseUrl,
+          apiKey: apiKey || controller.config.apiKey,
+          defaultModel: model || controller.config.model,
+        });
+        sendJson(res, 200, { ok: true, state: buildStateSnapshot() });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/mcp-add") {
+        const body = await readJsonBody(req);
+        const name = String(body.name ?? "").trim();
+        const url = typeof body.url === "string" ? body.url.trim() : "";
+        const command = typeof body.command === "string" ? body.command.trim() : "";
+        const args = Array.isArray(body.args)
+          ? body.args.map(String)
+          : typeof body.args === "string" && body.args.trim()
+            ? body.args.trim().split(/\s+/)
+            : [];
+        if (!name || (!url && !command)) {
+          sendJson(res, 400, { error: "name and either url or command are required" });
+          return;
+        }
+        const entry = url ? { name, url } : { name, command, args };
+        const nextList = [...controller.config.mcpServers.filter((m) => m.name !== name), entry];
+        controller.config.mcpServers = nextList;
+        saveProjectSettings(controller.config.workspaceRoot, { mcpServers: nextList });
+        sendJson(res, 200, { ok: true, message: `Saved MCP server "${name}" to .dancoder/settings.json (restart session to connect).`, state: buildStateSnapshot() });
         return;
       }
 
