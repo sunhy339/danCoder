@@ -1,5 +1,5 @@
 {
-  "step": 130,
+  "step": 132,
   "topology": "pipeline",
   "nodes": [
     {
@@ -347,6 +347,26 @@
         "level": "unit",
         "date": "2026-12-03"
       }
+    },
+    {
+      "id": "subagent_async_mailbox",
+      "label": "异步后台子代理与消息邮箱",
+      "status": "fog",
+      "type": "port",
+      "stage": "",
+      "spec": "支持非阻塞后台派生子代理、agent_id 句柄、send_message 多轮追问与事件唤醒，以及 TUI 内 /subagents 实时查看子代理执行轨迹（替代手翻 jsonl）",
+      "file_path": "",
+      "last_tag": ""
+    },
+    {
+      "id": "subagent_git_worktree",
+      "label": "子代理 Git Worktree 物理隔离",
+      "status": "fog",
+      "type": "port",
+      "stage": "",
+      "spec": "为可写子代理自动创建独立 git worktree 隔离工作目录，支持多子代理并行改代码零文件冲突，完成后审阅并合回主工作区",
+      "file_path": "",
+      "last_tag": ""
     }
   ],
   "edges": [
