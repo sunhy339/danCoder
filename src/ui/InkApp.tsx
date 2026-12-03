@@ -54,6 +54,15 @@ interface ActivePicker {
   selectedIdx: number;
 }
 
+interface CustomProviderWizard {
+  step: "name" | "baseUrl" | "apiKey" | "model";
+  name: string;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  buffer: string;
+}
+
 const SPINNER_FRAMES = ["|", "/", "-", "\\"];
 
 function formatCompactTokens(n: number): string {
@@ -173,6 +182,7 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
   const [suggestionIdx, setSuggestionIdx] = useState(0);
   const [availableModels, setAvailableModels] = useState<string[]>(() => [controller.config.model]);
   const [activePicker, setActivePicker] = useState<ActivePicker | null>(null);
+  const [providerWizard, setProviderWizard] = useState<CustomProviderWizard | null>(null);
   const [, setConfigTick] = useState(0);
   const [spinnerFrame, setSpinnerFrame] = useState(0);
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -183,7 +193,7 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
     items: SuggestionItem[];
     replaceStart: number;
   }>(() => {
-    if (!input || activePicker) return { mode: "none", items: [], replaceStart: 0 };
+    if (!input || activePicker || providerWizard) return { mode: "none", items: [], replaceStart: 0 };
     if (input.startsWith("!")) {
       return { mode: "shell", items: [], replaceStart: 0 };
     }
@@ -215,11 +225,18 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
 
   const openPickerFor = async (cmd: "/model" | "/provider" | "/mode" | "/sandbox" | "/effort") => {
     if (cmd === "/provider") {
-      const items: SuggestionItem[] = controller.config.providers.map((p) => ({
-        value: p.name,
-        label: p.name,
-        description: `${p.baseUrl}${p.defaultModel ? ` (${p.defaultModel})` : ""}`,
-      }));
+      const items: SuggestionItem[] = [
+        ...controller.config.providers.map((p) => ({
+          value: p.name,
+          label: p.name,
+          description: `${p.baseUrl}${p.defaultModel ? ` (${p.defaultModel})` : ""}`,
+        })),
+        {
+          value: "__custom__",
+          label: "+ custom",
+          description: "Add & save a custom provider (baseUrl / apiKey / model)",
+        },
+      ];
       const curMatch = controller.config.providers.find((p) => p.baseUrl === controller.config.baseUrl);
       const cur = curMatch?.name ?? "";
       const idx = Math.max(0, items.findIndex((i) => i.value === cur));
@@ -542,6 +559,47 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
       return;
     }
 
+    // 2.4 Custom Provider Inline Wizard
+    if (providerWizard) {
+      if (key.escape) {
+        setProviderWizard(null);
+        return;
+      }
+      if (key.backspace || key.delete) {
+        setProviderWizard((prev) => (prev ? { ...prev, buffer: prev.buffer.slice(0, -1) } : null));
+        return;
+      }
+      if (key.return) {
+        const val = providerWizard.buffer.trim();
+        if (providerWizard.step === "name") {
+          const name = val || "custom";
+          setProviderWizard({ ...providerWizard, name, step: "baseUrl", buffer: "" });
+        } else if (providerWizard.step === "baseUrl") {
+          if (!val) return; // baseUrl is required
+          setProviderWizard({ ...providerWizard, baseUrl: val, step: "apiKey", buffer: "" });
+        } else if (providerWizard.step === "apiKey") {
+          setProviderWizard({ ...providerWizard, apiKey: val, step: "model", buffer: "" });
+        } else if (providerWizard.step === "model") {
+          const finalName = providerWizard.name;
+          const finalUrl = providerWizard.baseUrl;
+          const finalKey = providerWizard.apiKey || controller.config.apiKey;
+          const finalModel = val || controller.config.model;
+          setProviderWizard(null);
+          const setCmd = `/provider set ${finalUrl} ${finalKey} ${finalModel}`;
+          const saveCmd = `/provider save ${finalName}`;
+          void controller
+            .submitInput(setCmd)
+            .then(() => controller.submitInput(saveCmd))
+            .then(() => setConfigTick((t) => t + 1));
+        }
+        return;
+      }
+      if (!key.ctrl && !key.meta && ch) {
+        setProviderWizard((prev) => (prev ? { ...prev, buffer: prev.buffer + ch } : null));
+      }
+      return;
+    }
+
     // 2.5 Interactive Inline Picker (/model, /provider, /mode, /sandbox, /effort) with sliding scroll
     if (activePicker) {
       const filtered = activePicker.items.filter(
@@ -584,6 +642,17 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
         const cmd = activePicker.commandPrefix;
         setActivePicker(null);
         if (chosen) {
+          if (chosen.value === "__custom__") {
+            setProviderWizard({
+              step: "name",
+              name: "",
+              baseUrl: "",
+              apiKey: "",
+              model: "",
+              buffer: "",
+            });
+            return;
+          }
           const fullCmd = `${cmd} ${chosen.value}`;
           pushHistory({ kind: "user", body: fullCmd });
           void controller.submitInput(fullCmd).then(() => setConfigTick((t) => t + 1));
@@ -887,6 +956,41 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
           <Text color="yellow">  [2]         Approve &amp; execute (default — ask before edits)</Text>
           <Text dimColor>  [3 / Esc]   Keep planning (revise plan)</Text>
           <Text color="magenta">{divider}</Text>
+        </Box>
+      )}
+
+      {/* Custom Provider Inline Wizard */}
+      {providerWizard && (
+        <Box flexDirection="column" marginBottom={1} width={safeWidth}>
+          <Text color="cyan">{divider}</Text>
+          <Text bold color="cyan">
+            [Add Custom LLM Provider] (Enter next · Esc cancel)
+          </Text>
+          {providerWizard.name && <Text dimColor>  Name    : {providerWizard.name}</Text>}
+          {providerWizard.baseUrl && <Text dimColor>  BaseURL : {providerWizard.baseUrl}</Text>}
+          {providerWizard.step === "model" && (
+            <Text dimColor>
+              {"  "}API Key : {providerWizard.apiKey ? "******" : "(keep current)"}
+            </Text>
+          )}
+          <Text>
+            <Text bold color="green">
+              {providerWizard.step === "name"
+                ? "  Profile Name (e.g. my-relay): "
+                : providerWizard.step === "baseUrl"
+                  ? "  Base URL (e.g. https://api.xxx.com/v1): "
+                  : providerWizard.step === "apiKey"
+                    ? "  API Key (leave empty to keep current): "
+                    : "  Default Model (leave empty to keep current): "}
+            </Text>
+            <Text>
+              {providerWizard.step === "apiKey"
+                ? "*".repeat(providerWizard.buffer.length)
+                : providerWizard.buffer}
+            </Text>
+            <Text inverse> </Text>
+          </Text>
+          <Text color="cyan">{divider}</Text>
         </Box>
       )}
 
