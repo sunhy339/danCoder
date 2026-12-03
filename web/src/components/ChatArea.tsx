@@ -638,6 +638,34 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         className="flex-1 overflow-y-auto px-8 py-6"
       >
         <div className="mx-auto max-w-[780px] space-y-5">
+          {viewMode === "trace" && (() => {
+            const tools = timeline.filter((it): it is Extract<TimelineItem, { kind: "tool" }> => it.kind === "tool");
+            const thinks = timeline.filter((it) => it.kind === "thinking");
+            const totalToolMs = tools.reduce((s, t) => s + (t.durationMs ?? 0), 0);
+            const errCount = tools.filter((t) => t.status === "error").length;
+            return (
+              <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] px-4 py-3 text-[12.5px]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-2 font-medium text-zinc-800">
+                    <Activity className="h-4 w-4 text-blue-600" />
+                    <span>执行轨迹视图（已展开全部推理与工具详情）</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 font-mono text-[11.5px] text-zinc-500">
+                    <span>思考 {thinks.length}</span>
+                    <span>工具 {tools.length}{errCount > 0 ? ` (${errCount} 失败)` : ""}</span>
+                    <span>总耗时 {(totalToolMs / 1000).toFixed(2)}s</span>
+                    <span>缓存命中 {state.cacheHitRate}%</span>
+                  </div>
+                </div>
+                {tools.length === 0 && thinks.length === 0 && (
+                  <div className="mt-1.5 text-[12px] text-zinc-400">
+                    当前会话尚无工具调用或推理轨迹；发送任意任务后，每一步思考、工具参数与输出都会实时展开在这里。
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           {timeline.length === 0 ? (
             <div className="py-16 text-center">
               <div className="mx-auto mb-4 flex h-11 w-11 items-center justify-center rounded-2xl border border-zinc-200 bg-[#F7F7F8]">

@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type {
   AgentEvent,
@@ -181,6 +181,53 @@ export async function startDesktopBridgeServer(
 
   const html = renderDesktopHtml();
   const staticUiDir = getStaticUiDir();
+
+  // Persistent interactive shell session for xterm.js terminal
+  let termProc: ChildProcessWithoutNullStreams | null = null;
+  const termClients = new Set<http.ServerResponse>();
+  const termBuffer: string[] = [];
+
+  const emitTerm = (raw: string) => {
+    const chunk = raw.replace(/\r?\n/g, "\r\n");
+    termBuffer.push(chunk);
+    if (termBuffer.length > 250) termBuffer.shift();
+    const payload = `data: ${JSON.stringify({ type: "data", chunk })}\n\n`;
+    for (const c of termClients) {
+      try {
+        c.write(payload);
+      } catch {
+        termClients.delete(c);
+      }
+    }
+  };
+
+  const ensureTerminal = () => {
+    if (termProc && !termProc.killed && termProc.exitCode === null) return termProc;
+    const isWin = process.platform === "win32";
+    const shellCmd = isWin ? "powershell.exe" : process.env.SHELL || "/bin/bash";
+    const shellArgs = isWin ? ["-NoLogo", "-NoExit", "-Command", "-"] : ["-i"];
+    const child = spawn(shellCmd, shellArgs, {
+      cwd: controller.config.workspaceRoot,
+      env: { ...process.env, TERM: "xterm-256color", FORCE_COLOR: "1" },
+    });
+    termProc = child;
+    if (isWin) {
+      child.stdin.write(
+        "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; Write-Host \"`e[32mDanCoder Shell Ready`e[0m (`\"$(Get-Location)`\")\"`n",
+      );
+    } else {
+      emitTerm(`\x1b[32mDanCoder Shell Ready\x1b[0m (${controller.config.workspaceRoot})\r\n`);
+    }
+    child.stdout.on("data", (buf: Buffer) => emitTerm(buf.toString("utf8")));
+    child.stderr.on("data", (buf: Buffer) => emitTerm(`\x1b[31m${buf.toString("utf8")}\x1b[0m`));
+    child.on("close", (code) => {
+      if (termProc === child) {
+        emitTerm(`\r\n\x1b[90m[shell exited with code ${code ?? 0}]\x1b[0m\r\n`);
+        termProc = null;
+      }
+    });
+    return child;
+  };
 
   const server = http.createServer(async (req, res) => {
     const method = req.method ?? "GET";
@@ -437,6 +484,71 @@ export async function startDesktopBridgeServer(
         } catch {
           sendJson(res, 200, { path: relPath, diff: "" });
         }
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/term/stream") {
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache",
+          Connection: "keep-alive",
+        });
+        res.write(`: connected\n\n`);
+        ensureTerminal();
+        for (const chunk of termBuffer) {
+          res.write(`data: ${JSON.stringify({ type: "data", chunk })}\n\n`);
+        }
+        termClients.add(res);
+        req.on("close", () => termClients.delete(res));
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/term/input") {
+        const body = await readJsonBody(req);
+        const data = String(body.data ?? "");
+        const proc = ensureTerminal();
+        if (data) {
+          proc.stdin.write(data.replace(/\r/g, "\n"));
+        }
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/term/interrupt") {
+        if (termProc && !termProc.killed) {
+          if (process.platform === "win32" && termProc.pid) {
+            try {
+              execFileSync("taskkill", ["/PID", String(termProc.pid), "/T", "/F"], { stdio: "ignore" });
+            } catch {
+              termProc.kill();
+            }
+            termProc = null;
+            emitTerm("\r\n\x1b[33m^C [已中断并重置 Shell]\x1b[0m\r\n");
+            ensureTerminal();
+          } else {
+            termProc.kill("SIGINT");
+          }
+        }
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/term/reset") {
+        if (termProc && !termProc.killed) {
+          if (process.platform === "win32" && termProc.pid) {
+            try {
+              execFileSync("taskkill", ["/PID", String(termProc.pid), "/T", "/F"], { stdio: "ignore" });
+            } catch {
+              termProc.kill();
+            }
+          } else {
+            termProc.kill();
+          }
+          termProc = null;
+        }
+        termBuffer.length = 0;
+        ensureTerminal();
+        sendJson(res, 200, { ok: true });
         return;
       }
 

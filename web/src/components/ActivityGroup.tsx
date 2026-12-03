@@ -238,8 +238,14 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
   useEffect(() => {
     if (defaultExpanded) {
       setGroupOpen(true);
+      const allOpen: Record<string, boolean> = {};
+      for (const it of items) allOpen[it.id] = true;
+      setOpenRowIds(allOpen);
+    } else if (!running && !userToggledRef.current) {
+      setOpenRowIds({});
+      setGroupOpen(false);
     }
-  }, [defaultExpanded]);
+  }, [defaultExpanded, items.length]);
 
   useEffect(() => {
     if (running) {
