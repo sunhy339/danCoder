@@ -50,6 +50,7 @@ const BUILTIN_COMMANDS: SuggestionItem[] = [
   { value: "/subagents", label: "/subagents [id|cleanup]", description: "Inspect subagent traces or cleanup worktrees" },
   { value: "/tasks", label: "/tasks [id|stop <id>]", description: "Manage background daemon tasks & logs" },
   { value: "/repomap", label: "/repomap [dir]", description: "Show ranked structural RepoMap of workspace" },
+  { value: "/lsp", label: "/lsp", description: "Show Persistent LSP servers & TS engine status" },
   { value: "/diff", label: "/diff [staged|path]", description: "Inspect colorized git diff of workspace changes" },
   { value: "/commit", label: "/commit [hint]", description: "Draft commit message from git diff & commit" },
   { value: "/clear", label: "/clear", description: "Start a fresh session" },

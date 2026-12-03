@@ -13,6 +13,7 @@ import { PluginLoader } from "../pluginLoader.js";
 import { DiagnosticsEngine } from "../lspDiagnostics.js";
 import { BackgroundTaskManager } from "../backgroundTaskManager.js";
 import { RepoMapEngine } from "../repoMap.js";
+import { PersistentLspManager, StdioLspClient } from "../persistentLsp.js";
 import { AnthropicNativeProvider } from "../../core/anthropicProvider.js";
 import { estimateUsageCostUsd } from "../../core/costEstimator.js";
 import { createDeterministicEvalMockProvider, runEvalSuite } from "../../eval/evalRunner.js";
@@ -767,5 +768,123 @@ describe("extensions: skill_loader, memory_store, mcp_client", () => {
     });
     expect(uncachedClaudeUsd).toBeCloseTo(4.5, 4);
     expect(uncachedClaudeUsd - claudeUsd).toBeCloseTo(2.16, 4);
+  });
+
+  it("communicates with a real Content-Length JSON-RPC 2.0 Stdio LSP server (definition, hover, diagnostics)", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-lsp-stdio-"));
+    const samplePy = path.join(tmp, "hello.py");
+    fs.writeFileSync(samplePy, "def greet():\n    return 'hi'\n", "utf8");
+
+    const mockServer = path.join(tmp, "mock_lsp.mjs");
+    fs.writeFileSync(
+      mockServer,
+      `
+      let buf = Buffer.alloc(0);
+      function send(obj) {
+        const json = JSON.stringify(obj);
+        process.stdout.write("Content-Length: " + Buffer.byteLength(json, "utf8") + "\\r\\n\\r\\n" + json);
+      }
+      process.stdin.on("data", (chunk) => {
+        buf = Buffer.concat([buf, chunk]);
+        while (true) {
+          const end = buf.indexOf("\\r\\n\\r\\n");
+          if (end === -1) break;
+          const m = /Content-Length:\\s*(\\d+)/i.exec(buf.subarray(0, end).toString("ascii"));
+          if (!m) { buf = buf.subarray(end + 4); continue; }
+          const len = Number(m[1]);
+          if (buf.length < end + 4 + len) break;
+          const msg = JSON.parse(buf.subarray(end + 4, end + 4 + len).toString("utf8"));
+          buf = buf.subarray(end + 4 + len);
+          if (msg.method === "initialize") {
+            send({ jsonrpc: "2.0", id: msg.id, result: { capabilities: { definitionProvider: true, hoverProvider: true } } });
+          } else if (msg.method === "textDocument/didOpen") {
+            send({
+              jsonrpc: "2.0",
+              method: "textDocument/publishDiagnostics",
+              params: {
+                uri: msg.params.textDocument.uri,
+                diagnostics: [{ range: { start: { line: 0, character: 4 } }, severity: 1, message: "Mock lint error" }]
+              }
+            });
+          } else if (msg.method === "textDocument/definition") {
+            send({
+              jsonrpc: "2.0",
+              id: msg.id,
+              result: [{ uri: msg.params.textDocument.uri, range: { start: { line: 0, character: 4 }, end: { line: 0, character: 9 } } }]
+            });
+          } else if (msg.method === "textDocument/hover") {
+            send({ jsonrpc: "2.0", id: msg.id, result: { contents: { kind: "markdown", value: "def greet() -> str" } } });
+          }
+        }
+      });
+      `,
+      "utf8",
+    );
+
+    const client = new StdioLspClient(
+      { languageId: "python", extensions: [".py"], command: process.execPath, args: [mockServer] },
+      tmp,
+    );
+    try {
+      expect(await client.ensureStarted()).toBe(true);
+      const defs = await client.definition(samplePy, 1, 5);
+      expect(defs).toHaveLength(1);
+      expect(defs[0].file).toBe("hello.py");
+      expect(defs[0].line).toBe(1);
+
+      const hover = await client.hover(samplePy, 1, 5);
+      expect(hover).toContain("def greet() -> str");
+
+      await new Promise((r) => setTimeout(r, 80));
+      const diags = client.getDiagnostics(samplePy);
+      expect(diags).toHaveLength(1);
+      expect(diags[0].message).toBe("Mock lint error");
+    } finally {
+      client.dispose();
+    }
+  });
+
+  it("falls back to in-process TypeScript LanguageService for definition, references, hover & semantic diagnostics", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-lsp-ts-"));
+    fs.writeFileSync(
+      path.join(tmp, "math.ts"),
+      "export function addNumbers(a: number, b: number): number {\n  return a + b;\n}\n",
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(tmp, "index.ts"),
+      "import { addNumbers } from './math';\nexport const total = addNumbers(10, 20);\n",
+      "utf8",
+    );
+
+    // Force external TS LSP to a non-existent binary so in-process TS LanguageService fallback is exercised
+    const mgr = new PersistentLspManager(tmp, [
+      { languageId: "typescript", extensions: [".ts"], command: "__nonexistent_lsp_bin__" },
+    ]);
+    try {
+      // Position on `addNumbers` in index.ts line 2 col 24
+      const def = await mgr.definition("index.ts", 2, 24);
+      expect(def.engine).toBe("ts-language-service");
+      expect(def.locations.some((l) => l.file === "math.ts" && l.line === 1)).toBe(true);
+
+      const refs = await mgr.references("math.ts", 1, 18);
+      expect(refs.locations.some((l) => l.file === "index.ts")).toBe(true);
+
+      const hover = await mgr.hover("index.ts", 2, 24);
+      expect(hover.info).toContain("addNumbers");
+      expect(hover.info).toContain("number");
+
+      // Introduce a type error and verify live semantic diagnostic
+      fs.writeFileSync(
+        path.join(tmp, "index.ts"),
+        "import { addNumbers } from './math';\nexport const total: string = addNumbers(10, 20);\n",
+        "utf8",
+      );
+      const diags = await mgr.diagnoseFile("index.ts");
+      expect(diags.length).toBeGreaterThan(0);
+      expect(diags[0]).toContain("[LSP:TS]");
+    } finally {
+      mgr.dispose();
+    }
   });
 });

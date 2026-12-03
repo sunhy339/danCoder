@@ -34,6 +34,7 @@ import { PluginLoader } from "../extensions/pluginLoader.js";
 import { DiagnosticsEngine } from "../extensions/lspDiagnostics.js";
 import { BackgroundTaskManager } from "../extensions/backgroundTaskManager.js";
 import { RepoMapEngine } from "../extensions/repoMap.js";
+import { PersistentLspManager } from "../extensions/persistentLsp.js";
 import { resolveSafePath } from "../tools/sandbox.js";
 import {
   removeProjectAllowRule,
@@ -64,6 +65,7 @@ export class AgentController {
   readonly diagnosticsEngine: DiagnosticsEngine;
   readonly backgroundTasks: BackgroundTaskManager;
   readonly repoMapEngine: RepoMapEngine;
+  readonly persistentLsp: PersistentLspManager;
   contextManager: ContextManager;
   private sandbox: SandboxBackend;
   private toolPipeline: ToolPipeline;
@@ -133,6 +135,7 @@ export class AgentController {
     this.diagnosticsEngine = new DiagnosticsEngine(config.workspaceRoot);
     this.backgroundTasks = new BackgroundTaskManager(config.workspaceRoot);
     this.repoMapEngine = new RepoMapEngine(config.workspaceRoot);
+    this.persistentLsp = new PersistentLspManager(config.workspaceRoot, config.lspServers ?? []);
 
     // Copy-On-Write file snapshot before any write_file / edit_file executes
     this.hookEngine.registerPreTool(({ toolName, args }) => {
@@ -147,10 +150,12 @@ export class AgentController {
       return { action: "allow" };
     });
 
-    // Immediate post-edit syntax/type diagnostics (JSON / Python / TypeScript)
+    // Immediate post-edit syntax/type diagnostics (Persistent LSP -> fallback DiagnosticsEngine)
     this.hookEngine.registerPostTool(async ({ toolName, args, isError }) => {
       if (isError) return;
       if ((toolName === "write_file" || toolName === "edit_file") && typeof args.path === "string") {
+        const lspNotes = await this.persistentLsp.diagnoseFile(args.path);
+        if (lspNotes.length > 0) return { extraNotes: lspNotes };
         const notes = await this.diagnosticsEngine.diagnoseFile(args.path);
         if (notes.length > 0) return { extraNotes: notes };
       }
@@ -194,6 +199,7 @@ export class AgentController {
       ...createBuiltinTools(),
       ...createWebTools(),
       ...this.repoMapEngine.createTools(),
+      ...this.persistentLsp.createTools(),
       this.skillLoader.createTool(),
       ...this.memoryStore.createTools(),
       this.planTracker.createTool(),
@@ -281,6 +287,7 @@ export class AgentController {
     this.interrupt();
     this.subagentRunner.abortAll();
     this.backgroundTasks.stopAll();
+    this.persistentLsp.dispose();
     this.sandbox.dispose?.();
     this.mcpClient.closeAll();
   }
@@ -876,6 +883,7 @@ export class AgentController {
         handleSubagentsCommand: (arg: string) => this.subagentRunner.getSummary(arg),
         handleTasksCommand: (arg: string) => this.backgroundTasks.getSummary(arg),
         handleRepoMapCommand: (arg: string) => this.repoMapEngine.buildRepoMap(arg || undefined),
+        handleLspCommand: () => this.persistentLsp.getStatusSummary(),
         handleConfigCommand: (arg: string) => this.handleConfigCommand(arg),
         handlePermissionsCommand: (arg: string) => this.handlePermissionsCommand(arg),
         handleDiffCommand: (arg: string) => this.handleDiffCommand(arg),

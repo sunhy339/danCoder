@@ -6,6 +6,7 @@ import dotenv from "dotenv";
 import type {
   DanCoderConfig,
   HookCommandRule,
+  LspServerConfig,
   McpServerConfig,
   PermissionMode,
   ProviderProfile,
@@ -37,6 +38,7 @@ interface PartialSettingsFile {
   toolTimeoutMs?: number;
   hooks?: HookCommandRule[];
   mcpServers?: McpServerConfig[];
+  lspServers?: LspServerConfig[];
   permissions?: { allow?: string[]; deny?: string[] };
   providers?: ProviderProfile[];
 }
@@ -100,6 +102,11 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
   const mergedMcpServers: McpServerConfig[] = [
     ...(userSettings.mcpServers ?? []),
     ...(projectSettings.mcpServers ?? []),
+  ];
+
+  const mergedLspServers: LspServerConfig[] = [
+    ...(userSettings.lspServers ?? []),
+    ...(projectSettings.lspServers ?? []),
   ];
 
   const mergedPermissions = {
@@ -178,6 +185,7 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
       overrides.toolTimeoutMs ?? projectSettings.toolTimeoutMs ?? userSettings.toolTimeoutMs ?? 30000,
     hooks: mergedHooks,
     mcpServers: mergedMcpServers,
+    lspServers: mergedLspServers,
     permissions: mergedPermissions,
     providers: [...providerMap.values()],
     sessionsDir: overrides.sessionsDir ?? getProjectSessionsDir(workspaceRoot),

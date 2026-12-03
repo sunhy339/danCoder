@@ -50,6 +50,13 @@ export interface ProviderProfile {
   defaultModel?: string;
 }
 
+export interface LspServerConfig {
+  languageId: string;
+  extensions: string[];
+  command: string;
+  args?: string[];
+}
+
 export interface DanCoderConfig {
   workspaceRoot: string;
   apiKey: string;
@@ -68,6 +75,7 @@ export interface DanCoderConfig {
   toolTimeoutMs: number;
   hooks: HookCommandRule[];
   mcpServers: McpServerConfig[];
+  lspServers?: LspServerConfig[];
   permissions: PermissionRules;
   providers: ProviderProfile[];
   sessionsDir: string;

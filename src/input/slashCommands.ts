@@ -28,6 +28,7 @@ export interface SlashCommandContext {
   handleSubagentsCommand(arg: string): string;
   handleTasksCommand(arg: string): string;
   handleRepoMapCommand(arg: string): string;
+  handleLspCommand(): string;
   handleConfigCommand(arg: string): string;
   handlePermissionsCommand(arg: string): string;
   handleDiffCommand(arg: string): string;
@@ -70,6 +71,7 @@ const BUILTIN_HELP = [
   "  /subagents [id|cleanup]     List subagents, inspect readable trace, or cleanup git worktrees",
   "  /tasks [id|stop <id>]       List background daemon tasks, view logs, or stop a task",
   "  /repomap [dir]              Display reference-ranked structural RepoMap of workspace",
+  "  /lsp                        Show Persistent LSP servers & in-process TS engine status",
   "  /diff [staged|path]         Show colorized git diff of workspace changes",
   "  /commit [hint]              Generate a commit message from git diff and commit with approval",
   "  /resume [sessionId]         List recent sessions or resume one by ID",
@@ -231,6 +233,9 @@ export async function handleSlashCommand(
 
     case "repomap":
       return { handled: true, output: ctx.handleRepoMapCommand(arg) };
+
+    case "lsp":
+      return { handled: true, output: ctx.handleLspCommand() };
 
     case "diff":
       return { handled: true, output: ctx.handleDiffCommand(arg) };
