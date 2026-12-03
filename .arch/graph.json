@@ -1,5 +1,5 @@
 {
-  "step": 202,
+  "step": 212,
   "topology": "pipeline",
   "nodes": [
     {
@@ -9,13 +9,17 @@
       "type": "port",
       "spec": "启动时加载分层配置与项目规则(AGENTS.md)；运行时路由 / 斜杠命令、! 直通Shell、@ 文件展开；支持运行中异步消息入队(Steer步间注入/Follow-up)与中断取消，通过统一InputEnvelope送入内核",
       "file_path": "src/input/agentController.ts",
-      "last_tag": "node-entry_input-s201",
+      "last_tag": "node-entry_input-s203",
       "role": "entry",
       "impl": "built",
       "verify": {
         "level": "api",
         "date": "2026-12-03"
-      }
+      },
+      "refs": [
+        "src/cli.tsx",
+        "src/input/clipboardImage.ts"
+      ]
     },
     {
       "id": "core_transform",
@@ -31,11 +35,8 @@
           "status": "solid",
           "type": "port",
           "spec": "消费 InputEnvelope 与回流的 ToolResultBatch：合并相邻用户消息并消费步间 Steer 队列；按 Cache-First 原则组装不可变稳定前缀(静态System Prompt + Tool Schemas + AGENTS.md)与追加式消息视图(动态状态以尾部提醒块注入)；实时估算 Token 预算，超阈值或收到 /compact 时生成非破坏性 summary_anchor 锚点折叠早期历史，保持底层 session.jsonl 不可变",
-          "file_path": [
-            "src/core/contextManager.ts",
-            "src/core/sessionStore.ts"
-          ],
-          "last_tag": "node-core_transform_perceive-s183",
+          "file_path": "src/core/contextManager.ts",
+          "last_tag": "node-core_transform_perceive-s208",
           "role": "entry",
           "impl": "built",
           "verify": {
@@ -63,17 +64,17 @@
           "status": "solid",
           "type": "port",
           "spec": "将每步 AssistantMessage 实时追加写入 session.jsonl；无 tool_calls 时发出 TurnEnd 结束回合；有 tool_calls 时向外派发 ToolCallBatch；基于 (tool_name, args_hash) 检测 Doom-Loop，首次重复通过闭环 feedback 注入反思纠偏提示，二次重复或达到 max_steps 时挂起询问用户续跑/停止；任意时刻发生用户中断时，自动为未完成的 tool_call 补写合成 tool_result('Interrupted by user') 落盘，确保会话历史严格合法",
-          "file_path": [
-            "src/core/reactLoop.ts",
-            "src/core/eventBus.ts"
-          ],
-          "last_tag": "node-core_transform_act-s181",
+          "file_path": "src/core/reactLoop.ts",
+          "last_tag": "node-core_transform_act-s209",
           "role": "exit",
           "impl": "built",
           "verify": {
             "level": "api",
             "date": "2026-12-03"
-          }
+          },
+          "refs": [
+            "src/core/sessionStore.ts"
+          ]
         }
       ],
       "inner_edges": [
@@ -110,13 +111,16 @@
       "type": "port",
       "spec": "基于 TypeScript + Ink 的终端内联流式 UI：利用 <Static> 保留原生终端滚动与复制，实时渲染流式 Markdown、折叠工具卡片、内联权限审批交互、排队消息提示与底部状态栏(模型/Token/成本/模式)；回合结束时触发 Stop Hook、结算统计、刷新 JSONL 持久化并检查待消费消息队列；同时提供 Headless JSON/文本输出口便于测试",
       "file_path": "src/ui/InkApp.tsx",
-      "last_tag": "node-final_output-s202",
+      "last_tag": "node-final_output-s206",
       "role": "exit",
       "impl": "built",
       "verify": {
         "level": "device",
         "date": "2026-12-03"
-      }
+      },
+      "refs": [
+        "src/ui/headlessRunner.ts"
+      ]
     },
     {
       "id": "tool_pipeline",
@@ -133,12 +137,8 @@
           "status": "solid",
           "type": "port",
           "spec": "按 tool_name 查询注册表并做严格 JSON Schema 校验(参数非法时直接返回错误 ToolResult 供模型自纠)；按工具只读/副作用属性编排并行或串行批次；执行双轨 PreToolUse Hook(进程内 TS 中间件 + .dancoder/settings.json 声明式外部命令 Hook：stdin 传 JSON，exit 0 放行 / exit 2 阻断并将 stderr 喂回模型，支持改参)；最后经 Permission Gate 判定 allow/deny 或发 AskApproval 事件挂起等待用户决策",
-          "file_path": [
-            "src/tools/hookEngine.ts",
-            "src/tools/permissionGate.ts",
-            "src/tools/toolPipeline.ts"
-          ],
-          "last_tag": "node-tool_pipeline_in-s113",
+          "file_path": "src/tools/permissionGate.ts",
+          "last_tag": "node-tool_pipeline_in-s211",
           "role": "entry",
           "impl": "built",
           "verify": {
@@ -425,7 +425,7 @@
       "stage": "",
       "spec": "新增实现 LLMProvider 接口的 AnthropicNativeProvider（支持 /v1/messages SSE 流、thinking_delta/input_json_delta 与显式 cache_control:ephemeral 断点）；扩展 McpClientManager 同时支持 Stdio 子进程与 Streamable HTTP JSON-RPC 远程 MCP Server",
       "file_path": "src/core/anthropicProvider.ts",
-      "last_tag": "node-multi_protocol_remote_mcp-s194",
+      "last_tag": "node-multi_protocol_remote_mcp-s212",
       "impl": "built",
       "verify": {
         "level": "unit",
