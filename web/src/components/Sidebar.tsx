@@ -51,7 +51,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const wsName = workspaceRoot.split(/[\\/]/).filter(Boolean).pop() || workspaceRoot;
 
   return (
-    <aside className="flex h-full w-[252px] shrink-0 flex-col border-r border-[#EAEAEA] bg-[#F7F7F8] select-none">
+    <aside className="flex h-full w-full flex-col bg-[#F7F7F8] select-none">
       {/* Brand Row */}
       <div className="flex h-11 items-center justify-between px-3.5">
         <button

@@ -1,10 +1,13 @@
 import React, { useEffect, useRef, useState } from "react";
-import { PanelLeft, PanelRight, Settings, Store } from "lucide-react";
+import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
+import { Toaster, toast } from "sonner";
+import { Moon, PanelLeft, PanelRight, Settings, Store, Sun, Terminal } from "lucide-react";
 import type { AppState, ImageChip, TimelineItem } from "./types";
 import { Sidebar, type MainView } from "./components/Sidebar";
 import { ChatArea } from "./components/ChatArea";
 import { Inspector, type OpenWorkbenchTab } from "./components/Inspector";
 import { CommandPalette, ConnectorsView, SettingsView } from "./components/StudioViews";
+import { TerminalDrawer } from "./components/TerminalDrawer";
 
 export const App: React.FC = () => {
   const [state, setState] = useState<AppState | null>(null);
@@ -16,9 +19,15 @@ export const App: React.FC = () => {
   const [activeView, setActiveView] = useState<MainView>("chat");
   const [showLeft, setShowLeft] = useState(true);
   const [showRight, setShowRight] = useState(true);
+  const [showTerminal, setShowTerminal] = useState(false);
+  const [darkMode, setDarkMode] = useState(false);
   const [rightTab, setRightTab] = useState("harness");
   const [openTabs, setOpenTabs] = useState<OpenWorkbenchTab[]>([]);
   const [showPalette, setShowPalette] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", darkMode);
+  }, [darkMode]);
 
   const idSeq = useRef(0);
   const nextId = () => `t_${++idSeq.current}`;
@@ -202,8 +211,12 @@ export const App: React.FC = () => {
       body: JSON.stringify({ command }),
     });
     const data = (await res.json()) as { output?: string; state?: AppState };
-    if (data.output && activeView === "chat") {
-      setTimeline((prev) => [...prev, { id: nextId(), kind: "notice", text: data.output! }]);
+    if (data.output) {
+      const firstLine = data.output.split(/\r?\n/)[0]?.slice(0, 80) || "已执行";
+      toast.success(firstLine);
+      if (activeView === "chat") {
+        setTimeline((prev) => [...prev, { id: nextId(), kind: "notice", text: data.output! }]);
+      }
     }
     if (data.state) setState(data.state);
   };
@@ -354,137 +367,187 @@ export const App: React.FC = () => {
   const currentSess = state.sessions.find((s) => s.sessionId === state.sessionId);
 
   return (
-    <div className="flex h-screen overflow-hidden bg-white text-zinc-900">
-      {/* Left Sidebar (CC-Haha #F7F7F8) */}
-      {showLeft && (
-        <Sidebar
-          workspaceRoot={state.workspaceRoot}
-          activeSessionId={state.sessionId}
-          sessions={state.sessions}
-          activeView={activeView}
-          onSelectView={setActiveView}
-          onNewSession={() => void handleNewSession()}
-          onResumeSession={(id) => void handleResumeSession(id)}
-          onOpenCommandPalette={() => setShowPalette(true)}
-          onCollapse={() => setShowLeft(false)}
-          onOpenFilesTab={() => {
-            setShowRight(true);
-            setRightTab("files");
-          }}
-        />
-      )}
+    <div className="h-screen w-screen overflow-hidden bg-white text-zinc-900">
+      <Toaster position="bottom-right" richColors />
+      <PanelGroup direction="horizontal" autoSaveId="dancoder-layout-h">
+        {showLeft && (
+          <>
+            <Panel defaultSize={18} minSize={13} maxSize={30}>
+              <Sidebar
+                workspaceRoot={state.workspaceRoot}
+                activeSessionId={state.sessionId}
+                sessions={state.sessions}
+                activeView={activeView}
+                onSelectView={setActiveView}
+                onNewSession={() => void handleNewSession()}
+                onResumeSession={(id) => void handleResumeSession(id)}
+                onOpenCommandPalette={() => setShowPalette(true)}
+                onCollapse={() => setShowLeft(false)}
+                onOpenFilesTab={() => {
+                  setShowRight(true);
+                  setRightTab("files");
+                }}
+              />
+            </Panel>
+            <PanelResizeHandle className="w-[1px] bg-[#EAEAEA]" />
+          </>
+        )}
 
-      {/* Right Main Area: Top Tab Strip + Split Content */}
-      <div className="flex flex-1 flex-col overflow-hidden">
-        {/* CC-Haha Top Multi-Tab Strip */}
-        <header className="flex h-11 shrink-0 items-center justify-between border-b border-[#EAEAEA] bg-[#FAFAFA] px-3">
-          <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
-            {!showLeft && (
-              <button
-                onClick={() => setShowLeft(true)}
-                className="mr-1 rounded-md p-1.5 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900 cursor-pointer"
-                title="展开侧边栏"
-              >
-                <PanelLeft className="h-4 w-4" />
-              </button>
-            )}
+        <Panel defaultSize={showLeft && showRight ? 54 : 72} minSize={30}>
+          <div className="flex h-full flex-col overflow-hidden">
+            {/* CC-Haha Top Multi-Tab Strip */}
+            <header className="flex h-11 shrink-0 items-center justify-between border-b border-[#EAEAEA] bg-[#FAFAFA] px-3">
+              <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
+                {!showLeft && (
+                  <button
+                    onClick={() => setShowLeft(true)}
+                    className="mr-1 rounded-md p-1.5 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900 cursor-pointer"
+                    title="展开侧边栏"
+                  >
+                    <PanelLeft className="h-4 w-4" />
+                  </button>
+                )}
 
-            <button
-              onClick={() => setActiveView("chat")}
-              className={`inline-flex max-w-[240px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
-                activeView === "chat"
-                  ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
-                  : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
-              }`}
-            >
-              <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${busy ? "animate-pulse bg-blue-600" : "bg-emerald-500"}`} />
-              <span className="truncate">{currentSess?.preview || "当前对话"}</span>
-            </button>
+                <button
+                  onClick={() => setActiveView("chat")}
+                  className={`inline-flex max-w-[240px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
+                    activeView === "chat"
+                      ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
+                      : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      busy ? "animate-pulse bg-blue-600" : "bg-emerald-500"
+                    }`}
+                  />
+                  <span className="truncate">{currentSess?.preview || "当前对话"}</span>
+                </button>
 
-            <button
-              onClick={() => setActiveView("connectors")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
-                activeView === "connectors"
-                  ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
-                  : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
-              }`}
-            >
-              <Store className="h-3.5 w-3.5" /> 技能·插件
-            </button>
+                <button
+                  onClick={() => setActiveView("connectors")}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
+                    activeView === "connectors"
+                      ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
+                      : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
+                  }`}
+                >
+                  <Store className="h-3.5 w-3.5" /> 技能·插件
+                </button>
 
-            <button
-              onClick={() => setActiveView("settings")}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
-                activeView === "settings"
-                  ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
-                  : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
-              }`}
-            >
-              <Settings className="h-3.5 w-3.5" /> 设置
-            </button>
+                <button
+                  onClick={() => setActiveView("settings")}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
+                    activeView === "settings"
+                      ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
+                      : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
+                  }`}
+                >
+                  <Settings className="h-3.5 w-3.5" /> 设置
+                </button>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  onClick={() => setShowTerminal((v) => !v)}
+                  className={`rounded-md p-1.5 transition-colors cursor-pointer ${
+                    showTerminal ? "bg-zinc-200/80 text-zinc-900" : "text-zinc-500 hover:bg-zinc-200/60"
+                  }`}
+                  title="切换底部内置终端"
+                >
+                  <Terminal className="h-4 w-4" />
+                </button>
+                <button
+                  onClick={() => setDarkMode((v) => !v)}
+                  className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-200/60 hover:text-zinc-900 transition-colors cursor-pointer"
+                  title={darkMode ? "切换亮色主题" : "切换暗色主题"}
+                >
+                  {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                </button>
+                <button
+                  onClick={() => setShowRight((v) => !v)}
+                  className={`rounded-md p-1.5 transition-colors cursor-pointer ${
+                    showRight ? "bg-zinc-200/80 text-zinc-900" : "text-zinc-500 hover:bg-zinc-200/60"
+                  }`}
+                  title="切换右侧工作区面板"
+                >
+                  <PanelRight className="h-4 w-4" />
+                </button>
+              </div>
+            </header>
+
+            {/* Vertical Split: Main View + Optional Bottom Terminal */}
+            <div className="flex-1 overflow-hidden">
+              <PanelGroup direction="vertical" autoSaveId="dancoder-layout-v">
+                <Panel defaultSize={showTerminal ? 70 : 100} minSize={35}>
+                  <div className="flex h-full flex-col overflow-hidden">
+                    {activeView === "chat" ? (
+                      <ChatArea
+                        state={state}
+                        models={models}
+                        timeline={timeline}
+                        busy={busy}
+                        input={input}
+                        setInput={setInput}
+                        images={images}
+                        setImages={setImages}
+                        onSend={(t) => void handleSend(t)}
+                        onStop={() => void fetch("/api/interrupt", { method: "POST" })}
+                        onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
+                        onOpenHarnessTab={() => {
+                          setShowRight(true);
+                          setRightTab("harness");
+                        }}
+                        onResolveApproval={(c, d, r) => void handleResolveApproval(c, d, r)}
+                        onResolveQuestion={(id, s, c, x) => void handleResolveQuestion(id, s, c, x)}
+                        onResolvePlan={(id, d) => void handleResolvePlan(id, d)}
+                      />
+                    ) : activeView === "connectors" ? (
+                      <ConnectorsView state={state} onQuickCommand={(cmd) => void handleQuickCommand(cmd)} />
+                    ) : (
+                      <SettingsView state={state} models={models} onQuickCommand={(cmd) => void handleQuickCommand(cmd)} />
+                    )}
+                  </div>
+                </Panel>
+                {showTerminal && (
+                  <>
+                    <PanelResizeHandle className="h-[1px] bg-[#EAEAEA]" />
+                    <Panel defaultSize={30} minSize={15} maxSize={65}>
+                      <TerminalDrawer
+                        workspaceRoot={state.workspaceRoot}
+                        onClose={() => setShowTerminal(false)}
+                      />
+                    </Panel>
+                  </>
+                )}
+              </PanelGroup>
+            </div>
           </div>
+        </Panel>
 
-          <div className="flex shrink-0 items-center gap-1">
-            <button
-              onClick={() => setShowRight((v) => !v)}
-              className={`rounded-md p-1.5 transition-colors cursor-pointer ${
-                showRight ? "bg-zinc-200/80 text-zinc-900" : "text-zinc-500 hover:bg-zinc-200/60"
-              }`}
-              title="切换右侧工作区面板"
-            >
-              <PanelRight className="h-4 w-4" />
-            </button>
-          </div>
-        </header>
-
-        {/* Workspace Body */}
-        <div className="flex flex-1 overflow-hidden">
-          {activeView === "chat" ? (
-            <ChatArea
-              state={state}
-              models={models}
-              timeline={timeline}
-              busy={busy}
-              input={input}
-              setInput={setInput}
-              images={images}
-              setImages={setImages}
-              onSend={(t) => void handleSend(t)}
-              onStop={() => void fetch("/api/interrupt", { method: "POST" })}
-              onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
-              onOpenHarnessTab={() => {
-                setShowRight(true);
-                setRightTab("harness");
-              }}
-              onResolveApproval={(c, d, r) => void handleResolveApproval(c, d, r)}
-              onResolveQuestion={(id, s, c, x) => void handleResolveQuestion(id, s, c, x)}
-              onResolvePlan={(id, d) => void handleResolvePlan(id, d)}
-            />
-          ) : activeView === "connectors" ? (
-            <ConnectorsView state={state} onQuickCommand={(cmd) => void handleQuickCommand(cmd)} />
-          ) : (
-            <SettingsView state={state} models={models} onQuickCommand={(cmd) => void handleQuickCommand(cmd)} />
-          )}
-
-          {showRight && (
-            <Inspector
-              state={state}
-              activeTab={rightTab}
-              setActiveTab={setRightTab}
-              openTabs={openTabs}
-              onOpenFileTab={(p) => void handleOpenFileTab(p)}
-              onOpenDiffTab={(p) => void handleOpenDiffTab(p)}
-              onCloseTab={handleCloseTab}
-              onAttachFile={(p) => {
-                setActiveView("chat");
-                setInput((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@${p} `);
-              }}
-              onRefresh={() => void refreshState()}
-              onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
-            />
-          )}
-        </div>
-      </div>
+        {showRight && (
+          <>
+            <PanelResizeHandle className="w-[1px] bg-[#EAEAEA]" />
+            <Panel defaultSize={28} minSize={18} maxSize={50}>
+              <Inspector
+                state={state}
+                activeTab={rightTab}
+                setActiveTab={setRightTab}
+                openTabs={openTabs}
+                onOpenFileTab={(p) => void handleOpenFileTab(p)}
+                onOpenDiffTab={(p) => void handleOpenDiffTab(p)}
+                onCloseTab={handleCloseTab}
+                onAttachFile={(p) => {
+                  setActiveView("chat");
+                  setInput((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@${p} `);
+                }}
+                onRefresh={() => void refreshState()}
+                onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
+              />
+            </Panel>
+          </>
+        )}
+      </PanelGroup>
 
       {/* Ctrl+K Command Palette */}
       {showPalette && (

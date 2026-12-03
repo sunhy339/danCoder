@@ -18,7 +18,7 @@ import {
   Zap,
 } from "lucide-react";
 import type { AppState, FileEntry, GitChange } from "../types";
-import { DiffView } from "./MarkdownView";
+import { CodeFileView, DiffView } from "./MarkdownView";
 
 export interface OpenWorkbenchTab {
   id: string;
@@ -149,7 +149,7 @@ export const Inspector: React.FC<InspectorProps> = ({
   const currentOpenTab = openTabs.find((t) => t.id === activeTab);
 
   return (
-    <aside className="flex h-full w-[380px] shrink-0 flex-col border-l border-[#EAEAEA] bg-white">
+    <aside className="flex h-full w-full flex-col bg-white">
       {/* CC-Haha Style Multi-Tab Bar */}
       <div className="flex h-10 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-[#EAEAEA] bg-[#FAFAFA] px-2">
         {[
@@ -203,9 +203,7 @@ export const Inspector: React.FC<InspectorProps> = ({
           currentOpenTab.kind === "diff" ? (
             <DiffView diff={currentOpenTab.content} maxLines={500} />
           ) : (
-            <pre className="whitespace-pre-wrap font-mono text-[12px] leading-relaxed text-zinc-800">
-              {currentOpenTab.content}
-            </pre>
+            <CodeFileView filePath={currentOpenTab.path} content={currentOpenTab.content} />
           )
         ) : activeTab === "files" ? (
           <div>{renderTree("")}</div>
