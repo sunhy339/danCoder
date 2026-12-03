@@ -24,6 +24,7 @@ export interface SlashCommandContext {
   resolveSkillPrompt(name: string, arg: string): string | null;
   handleMemoryCommand(arg: string): string;
   listMcpSummary(): string;
+  getPlanSummary(): string | null;
   requestExit(): void;
 }
 
@@ -43,6 +44,8 @@ const BUILTIN_HELP = [
   "  /model [name]               Pick or switch active LLM model",
   "  /effort [none|low|medium|high]  Pick or switch reasoning effort",
   "  /mode [default|auto-edit|plan|bypass]  Pick or switch permission mode",
+  "  /plan [task]                Enter read-only Plan mode (optionally decompose a task)",
+  "  /execute                    Approve current plan, exit Plan mode, and execute step-by-step",
   "  /sandbox [local|docker]     Pick or switch sandbox backend",
   "  /tools                      List registered tools",
   "  /hooks                      List configured external hooks",
@@ -100,12 +103,7 @@ export async function handleSlashCommand(
       return { handled: true, output: `Switched reasoning effort to: ${arg}` };
     }
 
-    case "mode":
-    case "plan": {
-      if (cmd === "plan") {
-        ctx.setPermissionMode("plan");
-        return { handled: true, output: "Switched permission mode to: plan (read-only)" };
-      }
+    case "mode": {
       if (!arg) return { handled: true, output: `Current permission mode: ${ctx.getPermissionMode()}` };
       if (!["default", "auto-edit", "plan", "bypass"].includes(arg)) {
         return {
@@ -115,6 +113,44 @@ export async function handleSlashCommand(
       }
       ctx.setPermissionMode(arg as PermissionMode);
       return { handled: true, output: `Switched permission mode to: ${arg}` };
+    }
+
+    case "plan": {
+      ctx.setPermissionMode("plan");
+      if (arg) {
+        return {
+          handled: true,
+          output: "Switched to PLAN mode (read-only). Analyzing and decomposing task...",
+          expandedPrompt: arg,
+        };
+      }
+      const existing = ctx.getPlanSummary();
+      return {
+        handled: true,
+        output: existing
+          ? `Switched to PLAN mode (read-only).\n\n${existing}\n(Type a task to plan, or /execute to run this plan.)`
+          : "Switched to PLAN mode (read-only). Describe your task to generate a step-by-step plan, then run /execute.",
+      };
+    }
+
+    case "execute":
+    case "exec": {
+      const existing = ctx.getPlanSummary();
+      if (!existing) {
+        return {
+          handled: true,
+          output: "No active plan found. Use /plan <task> first to create a step-by-step plan.",
+        };
+      }
+      if (ctx.getPermissionMode() === "plan") {
+        ctx.setPermissionMode("default");
+      }
+      return {
+        handled: true,
+        output: `Plan approved! Switched to "${ctx.getPermissionMode()}" mode and starting step-by-step execution...`,
+        expandedPrompt:
+          "The plan is approved. Execute the planned steps strictly in order. Before starting each step, mark it in_progress via update_plan; after verifying it, mark it done via update_plan.",
+      };
     }
 
     case "sandbox": {

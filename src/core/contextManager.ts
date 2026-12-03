@@ -101,14 +101,14 @@ export class ContextManager {
   buildPayload(
     session: SessionStore,
     tools: LLMToolSchema[],
-    steerNotes: string[] = [],
+    dynamicReminders: string[] = [],
     abortSignal?: AbortSignal,
   ): { payload: LLMRequestPayload; estimatedTokens: number } {
     const active = session.getActiveViewMessages();
-    if (steerNotes.length > 0) {
+    if (dynamicReminders.length > 0) {
       active.push({
         role: "user",
-        content: `<system-reminder>\nUser sent mid-turn steering update(s):\n${steerNotes.map((s) => `- ${s}`).join("\n")}\n</system-reminder>`,
+        content: `<system-reminder>\n${dynamicReminders.join("\n\n")}\n</system-reminder>`,
       });
     }
 

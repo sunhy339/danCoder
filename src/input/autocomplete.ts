@@ -30,6 +30,8 @@ const BUILTIN_COMMANDS: SuggestionItem[] = [
   { value: "/model", label: "/model [name]", description: "Pick or switch active LLM model" },
   { value: "/effort", label: "/effort [none|low|medium|high]", description: "Pick or switch reasoning effort" },
   { value: "/mode", label: "/mode [default|auto-edit|plan|bypass]", description: "Pick or switch permission mode" },
+  { value: "/plan", label: "/plan [task]", description: "Enter read-only Plan mode & decompose task" },
+  { value: "/execute", label: "/execute", description: "Approve plan & execute step-by-step" },
   { value: "/sandbox", label: "/sandbox [local|docker]", description: "Pick or switch sandbox backend" },
   { value: "/compact", label: "/compact [focus]", description: "Compact context into summary anchor" },
   { value: "/context", label: "/context", description: "Show token budget & usage" },

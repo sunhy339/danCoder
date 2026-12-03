@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import { SkillLoader } from "../skillLoader.js";
 import { MemoryStore } from "../memoryStore.js";
 import { McpClientManager } from "../mcpClient.js";
+import { PlanTracker } from "../planTracker.js";
+import { AgentEventBus } from "../../core/eventBus.js";
 import { LocalGuardedSandbox } from "../../tools/sandbox.js";
 
 describe("extensions: skill_loader, memory_store, mcp_client", () => {
@@ -120,5 +122,41 @@ describe("extensions: skill_loader, memory_store, mcp_client", () => {
     } finally {
       mcp.closeAll();
     }
+  });
+
+  it("tracks structured plans, persists plan.md/plan.json, emits events, and reloads on resume", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-plan-"));
+    const bus = new AgentEventBus();
+    const receivedGoals: string[] = [];
+    bus.subscribe((ev) => {
+      if (ev.type === "plan_update" && ev.plan) receivedGoals.push(ev.plan.goal);
+    });
+
+    const tracker = new PlanTracker(tmp, bus);
+    const tool = tracker.createTool();
+    const res = await tool.execute(
+      {
+        goal: "Build music player",
+        steps: [
+          { title: "Inspect workspace", status: "done" },
+          { title: "Write music_player.py", status: "in_progress" },
+          { title: "Verify playback", status: "pending" },
+        ],
+      },
+      { workspaceRoot: tmp, sessionId: "s1", sandbox: new LocalGuardedSandbox() },
+    );
+
+    expect(res.isError).toBeFalsy();
+    expect(receivedGoals).toEqual(["Build music player"]);
+    expect(fs.existsSync(path.join(tmp, "plan.md"))).toBe(true);
+    expect(fs.readFileSync(path.join(tmp, "plan.md"), "utf8")).toContain("- [x] 1. Inspect workspace");
+
+    const reminder = tracker.buildDynamicReminder("plan");
+    expect(reminder).toContain("PLAN MODE ACTIVE");
+    expect(reminder).toContain("[>] 2. Write music_player.py");
+
+    // Simulate /resume in a fresh PlanTracker instance
+    const reloaded = new PlanTracker(tmp, bus);
+    expect(reloaded.getPlan()?.steps).toHaveLength(3);
   });
 });

@@ -5,6 +5,7 @@ import type {
   ApprovalDecision,
   ApprovalRequest,
   ContinueDecision,
+  PlanState,
   TokenUsage,
 } from "../contracts/types.js";
 import type { AgentController } from "../input/agentController.js";
@@ -261,6 +262,7 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
   const [activeToolTail, setActiveToolTail] = useState<string[]>([]);
   const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const [pendingContinue, setPendingContinue] = useState<PendingContinue | null>(null);
+  const [activePlan, setActivePlan] = useState<PlanState | null>(() => controller.planTracker.getPlan());
 
   const [status, setStatus] = useState<{
     state: string;
@@ -386,6 +388,10 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
 
         case "ask_continue":
           setPendingContinue({ reason: ev.reason, step: ev.step, resolve: ev.resolve });
+          break;
+
+        case "plan_update":
+          setActivePlan(ev.plan);
           break;
 
         case "status_update":
@@ -780,6 +786,42 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
             )}
             <Text dimColor>  (Up/Down move · Type to filter · Enter select · Esc cancel)</Text>
             <Text color="cyan">{divider}</Text>
+          </Box>
+        );
+      })()}
+
+      {/* Live Plan Progress Panel */}
+      {activePlan && activePlan.steps.length > 0 && (() => {
+        const doneCount = activePlan.steps.filter((s) => s.status === "done").length;
+        return (
+          <Box flexDirection="column" marginBottom={1} paddingX={1} width={safeWidth}>
+            <Text bold color="cyan">
+              [Plan: {activePlan.goal.slice(0, Math.max(20, safeWidth - 20))} ({doneCount}/{activePlan.steps.length})]
+            </Text>
+            {activePlan.steps.map((s, idx) => {
+              const mark =
+                s.status === "done"
+                  ? "[x]"
+                  : s.status === "in_progress"
+                    ? "[>]"
+                    : s.status === "failed"
+                      ? "[!]"
+                      : "[ ]";
+              const color =
+                s.status === "done"
+                  ? "green"
+                  : s.status === "in_progress"
+                    ? "yellow"
+                    : s.status === "failed"
+                      ? "red"
+                      : undefined;
+              return (
+                <Text key={s.id} color={color} dimColor={s.status === "done"}>
+                  {"  "}
+                  {mark} {idx + 1}. {s.title}
+                </Text>
+              );
+            })}
           </Box>
         );
       })()}

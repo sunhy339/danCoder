@@ -21,6 +21,7 @@ import { ToolPipeline } from "../tools/toolPipeline.js";
 import { SkillLoader } from "../extensions/skillLoader.js";
 import { MemoryStore } from "../extensions/memoryStore.js";
 import { McpClientManager } from "../extensions/mcpClient.js";
+import { PlanTracker } from "../extensions/planTracker.js";
 import { expandFileMentions } from "./mentionExpander.js";
 import { handleSlashCommand } from "./slashCommands.js";
 
@@ -36,6 +37,7 @@ export class AgentController {
   readonly skillLoader: SkillLoader;
   readonly memoryStore: MemoryStore;
   readonly mcpClient: McpClientManager;
+  readonly planTracker: PlanTracker;
   readonly contextManager: ContextManager;
   private sandbox: SandboxBackend;
   private toolPipeline: ToolPipeline;
@@ -76,6 +78,7 @@ export class AgentController {
       config.model,
       options?.resumeSessionId,
     );
+    this.planTracker = new PlanTracker(this.session.sessionDir, this.eventBus);
 
     this.provider =
       options?.provider ??
@@ -93,6 +96,7 @@ export class AgentController {
       ...createBuiltinTools(),
       this.skillLoader.createTool(),
       ...this.memoryStore.createTools(),
+      this.planTracker.createTool(),
       ...this.mcpClient.createToolDefinitions(),
     ];
     return new ToolPipeline(
@@ -116,6 +120,10 @@ export class AgentController {
       this.eventBus,
       () => this.steerQueue.splice(0),
       () => this.steerQueue.length + this.followUpQueue.length,
+      () => {
+        const rem = this.planTracker.buildDynamicReminder(this.permissionGate.getMode());
+        return rem ? [rem] : [];
+      },
     );
   }
 
@@ -248,6 +256,7 @@ export class AgentController {
             this.config.workspaceRoot,
             this.config.model,
           );
+          this.planTracker.switchSessionDir(this.session.sessionDir);
         },
         resumeSession: (id: string) => {
           const all = SessionStore.listSessions(this.config.sessionsDir);
@@ -258,6 +267,7 @@ export class AgentController {
             this.config.model,
             id,
           );
+          this.planTracker.switchSessionDir(this.session.sessionDir);
           return true;
         },
         compactSession: async (focus?: string) => {
@@ -323,6 +333,10 @@ export class AgentController {
             : "No persistent memories yet. Use /memory add <topic> <note> or ask the agent to remember something.";
         },
         listMcpSummary: () => this.mcpClient.getStatusSummary(),
+        getPlanSummary: () => {
+          const p = this.planTracker.getPlan();
+          return p ? this.planTracker.renderMarkdown(p) : null;
+        },
         requestExit: () => {
           this.dispose();
           this.exitHandler?.();

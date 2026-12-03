@@ -289,6 +289,21 @@ export interface ContinueDecision {
   extraSteps?: number;
 }
 
+export type PlanStepStatus = "pending" | "in_progress" | "done" | "failed";
+
+export interface PlanStep {
+  id: string;
+  title: string;
+  status: PlanStepStatus;
+}
+
+export interface PlanState {
+  goal: string;
+  steps: PlanStep[];
+  planFilePath: string;
+  updatedAt: number;
+}
+
 export type AgentEvent =
   | { type: "turn_start"; turnId: string; userText: string }
   | { type: "thinking_delta"; delta: string }
@@ -321,6 +336,7 @@ export type AgentEvent =
       contextTokens: number;
       maxContextTokens: number;
     }
+  | { type: "plan_update"; plan: PlanState | null }
   | { type: "system_notice"; level: "info" | "warn" | "error"; message: string }
   | { type: "turn_end"; turnId: string; finalText: string; usage: TokenUsage; aborted: boolean }
   | { type: "error"; message: string; recoverable: boolean };

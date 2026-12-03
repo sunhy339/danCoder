@@ -39,6 +39,7 @@ export class ReActLoop {
     private readonly eventBus: AgentEventBus,
     private readonly drainSteerQueue: () => string[],
     private readonly getQueueLength: () => number,
+    private readonly getDynamicReminders?: () => string[],
   ) {}
 
   getCumulativeUsage(): TokenUsage {
@@ -104,7 +105,8 @@ export class ReActLoop {
         });
       }
 
-      let built = this.contextManager.buildPayload(session, toolSchemas, [], abortSignal);
+      const reminders = this.getDynamicReminders?.() ?? [];
+      let built = this.contextManager.buildPayload(session, toolSchemas, reminders, abortSignal);
 
       // Auto-Compaction check before calling LLM
       if (this.contextManager.shouldCompact(built.estimatedTokens)) {
@@ -115,7 +117,7 @@ export class ReActLoop {
           message: `Context ~${built.estimatedTokens} tokens reached threshold; running Auto-Compaction...`,
         });
         await this.contextManager.compact(session, this.provider, undefined, abortSignal);
-        built = this.contextManager.buildPayload(session, toolSchemas, [], abortSignal);
+        built = this.contextManager.buildPayload(session, toolSchemas, reminders, abortSignal);
       }
 
       this.emitStatus("thinking", step, built.estimatedTokens);

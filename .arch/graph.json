@@ -1,5 +1,5 @@
 {
-  "step": 85,
+  "step": 94,
   "topology": "pipeline",
   "nodes": [
     {
@@ -15,7 +15,7 @@
         "src/input/agentController.ts",
         "src/input/autocomplete.ts"
       ],
-      "last_tag": "node-entry_input-s84",
+      "last_tag": "node-entry_input-s93",
       "role": "entry",
       "impl": "built",
       "verify": {
@@ -41,7 +41,7 @@
             "src/core/contextManager.ts",
             "src/core/sessionStore.ts"
           ],
-          "last_tag": "node-core_transform_perceive-s80",
+          "last_tag": "node-core_transform_perceive-s91",
           "role": "entry",
           "impl": "built",
           "verify": {
@@ -73,7 +73,7 @@
             "src/core/reactLoop.ts",
             "src/core/eventBus.ts"
           ],
-          "last_tag": "node-core_transform_act-s81",
+          "last_tag": "node-core_transform_act-s92",
           "role": "exit",
           "impl": "built",
           "verify": {
@@ -120,7 +120,7 @@
         "src/ui/headlessRunner.ts",
         "src/cli.tsx"
       ],
-      "last_tag": "node-final_output-s85",
+      "last_tag": "node-final_output-s94",
       "role": "exit",
       "impl": "built",
       "verify": {
@@ -314,6 +314,21 @@
       "spec": "对接 TypeScript/项目语言服务器，在 edit_file/write_file 后即时返回编译与类型错误诊断，减少模型盲跑构建的轮次",
       "file_path": "",
       "last_tag": ""
+    },
+    {
+      "id": "plan_tracker",
+      "label": "Plan 分解与步骤追踪器 (plan.md)",
+      "status": "solid",
+      "type": "port",
+      "stage": "",
+      "spec": "管理显式任务规划与步骤进度：暴露可在只读 /plan 模式下安全调用的 update_plan(goal, steps[]) 工具，实时同步持久化至 .dancoder/sessions/<id>/plan.md 与 plan.json（随 /resume 自动恢复）；通过尾部 <system-reminder> 注入 /plan 模式只读分解指令与当前进度锚点（不破坏 Cache-First 前缀）；通过 plan_update 事件驱动 Ink TUI 实时打勾面板，支持 /execute 一键切出只读模式按步骤逐步执行",
+      "file_path": "src/extensions/planTracker.ts",
+      "last_tag": "node-plan_tracker-s89",
+      "impl": "built",
+      "verify": {
+        "level": "unit",
+        "date": "2026-12-03"
+      }
     }
   ],
   "edges": [
@@ -358,6 +373,11 @@
       "from": "mcp_client",
       "to": "tool_pipeline",
       "contract": "DynamicMCPToolDefinitions[]"
+    },
+    {
+      "from": "plan_tracker",
+      "to": "core_transform",
+      "contract": "PlanState & UpdatePlanTool"
     }
   ]
 }
