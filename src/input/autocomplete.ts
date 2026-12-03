@@ -16,7 +16,8 @@ export const MODE_OPTIONS: SuggestionItem[] = [
 
 export const SANDBOX_OPTIONS: SuggestionItem[] = [
   { value: "local", label: "local", description: "Windows PowerShell / OS shell with path & command guards" },
-  { value: "docker", label: "docker", description: "Isolated Docker container (--network none)" },
+  { value: "os-sandbox", label: "os-sandbox", description: "No-Docker OS sandbox (secret env strip, tree kill, bwrap/seatbelt)" },
+  { value: "docker", label: "docker", description: "Isolated persistent Docker container (--network none)" },
 ];
 
 export const EFFORT_OPTIONS: SuggestionItem[] = [
@@ -33,7 +34,7 @@ const BUILTIN_COMMANDS: SuggestionItem[] = [
   { value: "/mode", label: "/mode [default|auto-edit|plan|bypass]", description: "Pick or switch permission mode" },
   { value: "/plan", label: "/plan [task]", description: "Enter read-only Plan mode & decompose task" },
   { value: "/execute", label: "/execute", description: "Approve plan & execute step-by-step" },
-  { value: "/sandbox", label: "/sandbox [local|docker]", description: "Pick or switch sandbox backend" },
+  { value: "/sandbox", label: "/sandbox [local|os-sandbox|docker]", description: "Pick or switch sandbox backend" },
   { value: "/compact", label: "/compact [focus]", description: "Compact context into summary anchor" },
   { value: "/context", label: "/context [set <n>]", description: "Show token budget or set max context" },
   { value: "/cost", label: "/cost", description: "Show estimated USD cost, tokens & cache hit rate" },

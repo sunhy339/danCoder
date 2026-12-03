@@ -7,7 +7,7 @@ import { AgentEventBus } from "../../core/eventBus.js";
 import { createBuiltinTools } from "../builtinTools.js";
 import { HookEngine } from "../hookEngine.js";
 import { PermissionGate, deriveScopeRule } from "../permissionGate.js";
-import { LocalGuardedSandbox, resolveSafePath } from "../sandbox.js";
+import { LocalGuardedSandbox, NativeOsSandbox, resolveSafePath, sanitizeEnvForSandbox } from "../sandbox.js";
 import { ToolPipeline } from "../toolPipeline.js";
 import { guardToolOutput } from "../outputGuard.js";
 
@@ -278,5 +278,36 @@ describe("tool_pipeline subsystem", () => {
 
     // Now visible in schemas for next step!
     expect(pipeline.getToolSchemas().some((s) => s.name === "mcp__github__create_issue")).toBe(true);
+  });
+
+  it("strips secret environment variables and executes safely in NativeOsSandbox (os-sandbox)", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-ossb-test-"));
+    const prevSecret = process.env.DANCODER_API_KEY;
+    const prevCustom = process.env.TEST_SUPER_SECRET_TOKEN;
+    process.env.DANCODER_API_KEY = "sk-leak-check-123";
+    process.env.TEST_SUPER_SECRET_TOKEN = "tok-leak-check-456";
+
+    const sb = new NativeOsSandbox();
+    try {
+      const sanitized = sanitizeEnvForSandbox(tmp);
+      expect(sanitized.DANCODER_API_KEY).toBeUndefined();
+      expect(sanitized.TEST_SUPER_SECRET_TOKEN).toBeUndefined();
+      expect(sanitized.DANCODER_SANDBOX).toBe("os-sandbox");
+
+      const cmd =
+        process.platform === "win32"
+          ? 'Write-Output ("KEY=" + $env:DANCODER_API_KEY + ";SB=" + $env:DANCODER_SANDBOX)'
+          : 'echo "KEY=$DANCODER_API_KEY;SB=$DANCODER_SANDBOX"';
+      const res = await sb.exec(cmd, { cwd: tmp, timeoutMs: 10000 });
+      expect(res.exitCode).toBe(0);
+      expect(res.stdout).toContain("KEY=;SB=os-sandbox");
+      expect(res.stdout).not.toContain("sk-leak-check-123");
+    } finally {
+      sb.dispose();
+      if (prevSecret === undefined) delete process.env.DANCODER_API_KEY;
+      else process.env.DANCODER_API_KEY = prevSecret;
+      if (prevCustom === undefined) delete process.env.TEST_SUPER_SECRET_TOKEN;
+      else process.env.TEST_SUPER_SECRET_TOKEN = prevCustom;
+    }
   });
 });

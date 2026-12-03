@@ -657,8 +657,8 @@ export class AgentController {
         this.permissionGate.setMode(rawVal as PermissionMode);
         patch.permissionMode = rawVal;
       } else if (canonical === "sandboxMode") {
-        if (!["local", "docker"].includes(rawVal)) {
-          return `Invalid sandboxMode "${rawVal}". Use: local | docker.`;
+        if (!["local", "os-sandbox", "docker"].includes(rawVal)) {
+          return `Invalid sandboxMode "${rawVal}". Use: local | os-sandbox | docker.`;
         }
         this.config.sandboxMode = rawVal as SandboxMode;
         this.sandbox.dispose?.();

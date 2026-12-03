@@ -61,7 +61,7 @@ const BUILTIN_HELP = [
   "  /mode [default|auto-edit|plan|bypass]  Pick or switch permission mode",
   "  /plan [task]                Enter read-only Plan mode (optionally decompose a task)",
   "  /execute                    Approve current plan, exit Plan mode, and execute step-by-step",
-  "  /sandbox [local|docker]     Pick or switch sandbox backend",
+  "  /sandbox [local|os-sandbox|docker]  Pick or switch sandbox backend",
   "  /tools                      List registered tools",
   "  /hooks                      List configured external hooks",
   "  /skills                     List discovered SKILL.md skills (invoke via /<skill-name>)",
@@ -200,8 +200,8 @@ export async function handleSlashCommand(
 
     case "sandbox": {
       if (!arg) return { handled: true, output: `Current sandbox mode: ${ctx.getSandboxMode()}` };
-      if (arg !== "local" && arg !== "docker") {
-        return { handled: true, output: `Invalid sandbox "${arg}". Use: local | docker` };
+      if (arg !== "local" && arg !== "os-sandbox" && arg !== "docker") {
+        return { handled: true, output: `Invalid sandbox "${arg}". Use: local | os-sandbox | docker` };
       }
       ctx.setSandboxMode(arg);
       return { handled: true, output: `Switched sandbox mode to: ${arg}` };

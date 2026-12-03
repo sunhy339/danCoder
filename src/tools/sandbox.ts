@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import type {
@@ -211,9 +213,209 @@ export class DockerSandbox implements SandboxBackend {
   }
 }
 
+/**
+ * Strips sensitive secret/credential environment variables and redirects temp paths
+ * to an isolated per-session scratch directory.
+ */
+export function sanitizeEnvForSandbox(isolatedTmpDir: string): NodeJS.ProcessEnv {
+  const secretKeyRe =
+    /(api_?key|token|secret|password|passwd|credential|private_?key|^aws_|^openai_|^anthropic_|^dancoder_|^tavily_|^brave_|^github_token|^gh_token|http_proxy|https_proxy|all_proxy)/i;
+  const clean: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v === undefined) continue;
+    if (secretKeyRe.test(k)) continue;
+    clean[k] = v;
+  }
+  clean.TEMP = isolatedTmpDir;
+  clean.TMP = isolatedTmpDir;
+  clean.TMPDIR = isolatedTmpDir;
+  clean.DANCODER_SANDBOX = "os-sandbox";
+  return clean;
+}
+
+function killProcessTree(pid: number | undefined): void {
+  if (!pid) return;
+  if (process.platform === "win32") {
+    try {
+      execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+        stdio: "ignore",
+        windowsHide: true,
+      });
+    } catch {
+      // ignore if already exited
+    }
+  } else {
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+function hasBinary(bin: string): boolean {
+  try {
+    execFileSync(process.platform === "win32" ? "where" : "which", [bin], {
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Node: native_os_light_sandbox
+ * Cross-platform No-Docker OS lightweight sandbox:
+ *  - Strips all secret env vars (*_API_KEY / *_TOKEN / *_SECRET / AWS_* / OPENAI_* / DANCODER_*)
+ *  - Isolates TEMP/TMP to a per-session directory
+ *  - Enforces full child process-tree termination on timeout/abort (Windows taskkill /T /F or POSIX -pid)
+ *  - Auto-enhances with Linux `bwrap --unshare-net` or macOS `sandbox-exec` when available
+ */
+export class NativeOsSandbox implements SandboxBackend {
+  readonly mode = "os-sandbox" as const;
+  private isolatedTmpDir: string | null = null;
+
+  private ensureTmpDir(): string {
+    if (!this.isolatedTmpDir || !fs.existsSync(this.isolatedTmpDir)) {
+      this.isolatedTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-ossb-"));
+    }
+    return this.isolatedTmpDir;
+  }
+
+  async exec(command: string, options: SandboxExecOptions): Promise<SandboxExecResult> {
+    if (isCatastrophicCommand(command)) {
+      return {
+        stdout: "",
+        stderr: `Blocked catastrophic command: "${command}"`,
+        exitCode: 126,
+        timedOut: false,
+      };
+    }
+
+    const tmpDir = this.ensureTmpDir();
+    const env = sanitizeEnvForSandbox(tmpDir);
+    const absCwd = path.resolve(options.cwd);
+
+    let bin: string;
+    let args: string[];
+
+    if (process.platform === "linux" && hasBinary("bwrap")) {
+      bin = "bwrap";
+      args = [
+        "--ro-bind",
+        "/",
+        "/",
+        "--bind",
+        absCwd,
+        absCwd,
+        "--bind",
+        tmpDir,
+        "/tmp",
+        "--unshare-net",
+        "--die-with-parent",
+        "--chdir",
+        absCwd,
+        "--",
+        "sh",
+        "-c",
+        command,
+      ];
+    } else if (process.platform === "darwin" && fs.existsSync("/usr/bin/sandbox-exec")) {
+      const profile = `(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath "${absCwd}") (subpath "${tmpDir}") (literal "/dev/null"))`;
+      bin = "/usr/bin/sandbox-exec";
+      args = ["-p", profile, "/bin/sh", "-c", command];
+    } else if (process.platform === "win32") {
+      const wrapped = `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; ${command}`;
+      bin = "powershell.exe";
+      args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Restricted", "-Command", wrapped];
+    } else {
+      bin = "sh";
+      args = ["-c", command];
+    }
+
+    return new Promise((resolve) => {
+      const child = spawn(bin, args, {
+        cwd: absCwd,
+        env,
+        windowsHide: true,
+        detached: process.platform !== "win32",
+      });
+
+      let stdout = "";
+      let stderr = "";
+      let timedOut = false;
+      let finished = false;
+
+      const finish = (code: number) => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        options.abortSignal?.removeEventListener("abort", onAbort);
+        resolve({ stdout, stderr, exitCode: code, timedOut });
+      };
+
+      const onAbort = () => {
+        stderr += "\n[Aborted by user]";
+        killProcessTree(child.pid);
+        finish(130);
+      };
+
+      const timer = setTimeout(() => {
+        timedOut = true;
+        stderr += `\n[os-sandbox timed out after ${options.timeoutMs}ms]`;
+        killProcessTree(child.pid);
+        finish(124);
+      }, options.timeoutMs);
+
+      if (options.abortSignal?.aborted) {
+        onAbort();
+        return;
+      }
+      options.abortSignal?.addEventListener("abort", onAbort, { once: true });
+
+      child.stdout.on("data", (buf: Buffer) => {
+        const s = buf.toString("utf8");
+        stdout += s;
+        options.onOutput?.(s);
+      });
+      child.stderr.on("data", (buf: Buffer) => {
+        const s = buf.toString("utf8");
+        stderr += s;
+        options.onOutput?.(s);
+      });
+      child.on("error", (err) => {
+        stderr += `\n${err.message}`;
+        finish(1);
+      });
+      child.on("close", (code) => {
+        finish(code ?? 0);
+      });
+    });
+  }
+
+  dispose(): void {
+    if (!this.isolatedTmpDir) return;
+    try {
+      fs.rmSync(this.isolatedTmpDir, { recursive: true, force: true });
+    } catch {
+      // ignore cleanup failure
+    }
+    this.isolatedTmpDir = null;
+  }
+}
+
 export function createSandboxBackend(config: DanCoderConfig): SandboxBackend {
   if (config.sandboxMode === "docker") {
     return new DockerSandbox(config.dockerImage);
+  }
+  if (config.sandboxMode === "os-sandbox") {
+    return new NativeOsSandbox();
   }
   return new LocalGuardedSandbox();
 }

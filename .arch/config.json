@@ -6,7 +6,7 @@
   "max_hub_degree": 12,
   "max_cycle_len": 6,
   "max_active_holes": 4,
-  "max_unfolded_solid": 24,
+  "max_unfolded_solid": 30,
   "auto_bridge_limit": 4,
   "allow_feedback": true,
   "global_fact_char_limit": 4000,

@@ -1,6 +1,6 @@
 # DanCoder — Terminal Coding Agent Harness (TypeScript + Ink)
 
-DanCoder 是一个面向工程实践与深度学习的类 Claude Code 终端 Coding Agent。它采用 **Core 引擎与 Ink TUI 彻底解耦的事件驱动架构**，完整覆盖了现代 Agent Harness 的 **25 个核心工程节点**，零重框架黑盒、代码清晰可读、原生兼容 Windows 终端，支持全局 `dancoder` 命令在任意项目目录即开即用。
+DanCoder 是一个面向工程实践与深度学习的类 Claude Code 终端 Coding Agent。它采用 **Core 引擎与 Ink TUI 彻底解耦的事件驱动架构**，完整覆盖了现代 Agent Harness 的 **29 个核心工程节点**，零重框架黑盒、代码清晰可读、原生兼容 Windows 终端，支持全局 `dancoder` 命令在任意项目目录即开即用。
 
 ---
 
@@ -28,14 +28,18 @@ DanCoder 是一个面向工程实践与深度学习的类 Claude Code 终端 Cod
        ▼                                        │
 [ final_output ] Inline Ink <Static> TUI + 多行输入 + 内联选择器 + Headless
 
-扩展模块 (17 个已验证节点):
+扩展模块 (21 个已验证节点):
   skill_loader (SKILL.md) · memory_store (MEMORY.md)
   mcp_client + multi_protocol_remote_mcp (Stdio + Streamable HTTP MCP)
   plan_tracker (plan.md + exit_plan_mode) · checkpoint_rewind (/rewind)
   subagent_runner + subagent_async_mailbox + subagent_git_worktree
   deferred_tool_search (tool_search) · plugin_loader (.dancoder/plugins/*.mjs)
   lsp_diagnostics · repomap_persistent_lsp (repo_map / find_symbol)
-  multimodal_vision (@image / read_image) · background_pty_tasks (/tasks)
+  persistent_lsp_client (Stdio LSP 2.0 + 内置 TS LanguageService)
+  multi_source_web_search (Tavily / Brave / SearXNG / DuckDuckGo 降级链)
+  headless_schema_watch (--output-schema + --watch 监听自愈)
+  native_os_light_sandbox (无 Docker 跨平台 os-sandbox 沙箱)
+  multimodal_vision (@image / read_image / Ctrl+V 贴图) · background_pty_tasks (/tasks)
   native_os_sandbox_tui_pro (持久 Docker + /cost USD + 多行 TUI) · eval_harness
 ```
 
@@ -63,9 +67,16 @@ dancoder
 # 也可在本仓库开发模式下启动
 npm run dev
 
-# Headless 单次模式（适合脚本与自动化）
+# Headless 单次模式与 CI 自动化
 dancoder -p "帮我检查 src/ 目录结构"
 dancoder -p "列出所有 ts 文件" --json
+dancoder -p "审计当前项目风险" --output-schema schema.json
+
+# Watch 监听自愈模式（文件变更自动跑测试，失败自动交给 Agent 修复）
+dancoder --watch "npm test" --watch-dir src --max-fixes 3
+
+# 一键续接当前目录最近一次会话
+dancoder -c
 ```
 
 > **全局配置**：推荐将个人 API Key 与默认模型保存在 `~/.dancoder/settings.json`（或在 TUI 内用 `/provider` 向导一键保存），这样在任意文件夹运行 `dancoder` 都无需重复配置 `.env`。
@@ -99,7 +110,11 @@ dancoder -p "列出所有 ts 文件" --json
 | `/provider [use\|set\|save]` | 打开 Provider 预设选择器（含 `anthropic` 原生协议预设），支持 **`+ custom`** 4 步内联向导热切换并保存到 `~/.dancoder/settings.json` |
 | `/effort [none\|low\|medium\|high]` | 切换推理强度（透传 `reasoning_effort`） |
 | `/mode [default\|auto-edit\|plan\|bypass]` | 切换权限门控策略 |
-| `/sandbox [local\|docker]` | 切换本地护栏沙箱或**会话级持久 Docker 隔离容器**（`--network none`，同会话复用容器，退出自动清理） |
+| `/sandbox [local\|os-sandbox\|docker]` | 切换本地护栏、**无 Docker 跨平台 `os-sandbox`**（环境变量脱敏 + 进程树强杀 + bwrap/seatbelt）或**会话级持久 Docker 隔离容器** |
+| `/config [set <k> <v>]` | 查看或持久化运行参数（`maxContextTokens`、`compactThresholdRatio`、`maxStepsPerTurn`、`toolTimeoutMs`、`dockerImage` 等） |
+| `/permissions [remove\|clear]` | 查看或撤销永久放行（`.dancoder/settings.json`）与会话级放行规则 |
+| `/lsp` | 查看常驻外部 LSP 服务器与内置 TypeScript LanguageService 状态 |
+| `/diff [staged\|path]` / `/commit [hint]` | 彩色行级 Diff 审查，或让 Agent 基于 Diff 拟定规范提交信息并审批提交 |
 | `/repomap [dir]` | 生成按跨文件引用中心度排序的结构化代码库地图（顶层符号索引） |
 | `/tasks [stop <id>]` | 查看或停止后台守护进程任务（dev server / 监听任务等） |
 | `/subagents [cleanup]` | 查看异步/Worktree 子代理状态与 Trace，或清理临时 Git Worktree |
@@ -225,7 +240,7 @@ export function setup(api) {
 ```bash
 npm run typecheck          # TypeScript 严格类型检查
 npm run build              # 编译至 dist/（同步更新全局 dancoder 命令）
-npm test                   # 运行全量 Vitest 单测（28 tests）
+npm test                   # 运行全量 Vitest 单测（36 tests）
 npm run eval -- --mock     # 离线确定性回归评测（CI / 快速验证）
 npm run eval               # 使用 .env 中的真实模型跑基准评测并输出成绩单
 ```

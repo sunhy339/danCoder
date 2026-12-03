@@ -1,5 +1,5 @@
 {
-  "step": 231,
+  "step": 235,
   "topology": "pipeline",
   "nodes": [
     {
@@ -518,13 +518,18 @@
     },
     {
       "id": "native_os_light_sandbox",
-      "label": "? Native OS Lightweight Sandbox",
-      "status": "hole",
+      "label": "Native OS Lightweight Sandbox",
+      "status": "solid",
       "type": "port",
       "stage": "",
-      "spec": "No-Docker OS-level process/env/fs isolation (Windows Job Object / Restricted execution)",
-      "file_path": "",
-      "last_tag": ""
+      "spec": "No-Docker os-sandbox mode: strips all secret env vars (*_API_KEY/*_TOKEN/*_SECRET/AWS_*/OPENAI_*/DANCODER_*), isolates TEMP/TMP, enforces full process-tree kill (Windows taskkill /T /F or POSIX process group) on timeout/abort, and auto-enhances with Linux bwrap (--unshare-net) or macOS sandbox-exec when available.",
+      "file_path": "src/tools/sandbox.ts",
+      "last_tag": "node-native_os_light_sandbox-s234",
+      "impl": "built",
+      "verify": {
+        "level": "unit",
+        "date": "2026-12-03"
+      }
     }
   ],
   "edges": [

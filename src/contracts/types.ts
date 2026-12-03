@@ -5,7 +5,7 @@ import type { z } from "zod";
 // ============================================================
 
 export type PermissionMode = "default" | "auto-edit" | "plan" | "bypass";
-export type SandboxMode = "local" | "docker";
+export type SandboxMode = "local" | "os-sandbox" | "docker";
 export type ReasoningEffort = "none" | "low" | "medium" | "high";
 export type RiskLevel = "safe" | "moderate" | "high";
 

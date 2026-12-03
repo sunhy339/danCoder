@@ -26,7 +26,7 @@ Options:
   --model <name>              Override active LLM model
   --effort <level>            Reasoning effort: none | low | medium | high
   --mode <mode>               Permission mode: default | auto-edit | plan | bypass
-  --sandbox <backend>         Sandbox backend: local | docker
+  --sandbox <backend>         Sandbox backend: local | os-sandbox | docker
   --docker-image <image>      Docker image for docker sandbox (default: node:22-alpine)
   --max-context <tokens>      Context window budget in tokens (e.g. 128000)
   --compact-ratio <ratio>     Auto-compaction ratio 0.3-0.95 (default: 0.8)
