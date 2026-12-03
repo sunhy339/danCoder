@@ -18,6 +18,9 @@ import { HookEngine } from "../tools/hookEngine.js";
 import { PermissionGate } from "../tools/permissionGate.js";
 import { createSandboxBackend } from "../tools/sandbox.js";
 import { ToolPipeline } from "../tools/toolPipeline.js";
+import { SkillLoader } from "../extensions/skillLoader.js";
+import { MemoryStore } from "../extensions/memoryStore.js";
+import { McpClientManager } from "../extensions/mcpClient.js";
 import { expandFileMentions } from "./mentionExpander.js";
 import { handleSlashCommand } from "./slashCommands.js";
 
@@ -30,6 +33,9 @@ export class AgentController {
   readonly eventBus: AgentEventBus;
   readonly hookEngine: HookEngine;
   readonly permissionGate: PermissionGate;
+  readonly skillLoader: SkillLoader;
+  readonly memoryStore: MemoryStore;
+  readonly mcpClient: McpClientManager;
   readonly contextManager: ContextManager;
   private sandbox: SandboxBackend;
   private toolPipeline: ToolPipeline;
@@ -56,7 +62,13 @@ export class AgentController {
     this.eventBus = new AgentEventBus();
     this.hookEngine = new HookEngine(config.workspaceRoot, config.hooks);
     this.permissionGate = new PermissionGate(config.permissionMode, this.eventBus);
-    this.contextManager = new ContextManager(config);
+    this.skillLoader = new SkillLoader(config.workspaceRoot);
+    this.memoryStore = new MemoryStore(config.workspaceRoot);
+    this.mcpClient = new McpClientManager(config.mcpServers);
+    this.contextManager = new ContextManager(config, [
+      this.skillLoader.buildPromptSection(),
+      this.memoryStore.buildPromptSection(),
+    ]);
     this.sandbox = createSandboxBackend(config);
     this.session = new SessionStore(
       config.sessionsDir,
@@ -77,9 +89,15 @@ export class AgentController {
   }
 
   private createPipeline(): ToolPipeline {
+    const tools = [
+      ...createBuiltinTools(),
+      this.skillLoader.createTool(),
+      ...this.memoryStore.createTools(),
+      ...this.mcpClient.createToolDefinitions(),
+    ];
     return new ToolPipeline(
       this.config,
-      createBuiltinTools(),
+      tools,
       this.hookEngine,
       this.permissionGate,
       this.sandbox,
@@ -102,6 +120,21 @@ export class AgentController {
   }
 
   async start(): Promise<void> {
+    if (this.config.mcpServers.length > 0) {
+      const mcpRes = await this.mcpClient.connectAll();
+      if (mcpRes.toolCount > 0) {
+        this.toolPipeline.registerTools(this.mcpClient.createToolDefinitions());
+        this.eventBus.emit({
+          type: "system_notice",
+          level: "info",
+          message: `Connected ${mcpRes.connectedCount} MCP server(s), registered ${mcpRes.toolCount} tool(s).`,
+        });
+      }
+      for (const err of mcpRes.errors) {
+        this.eventBus.emit({ type: "system_notice", level: "warn", message: err });
+      }
+    }
+
     const notes = await this.hookEngine.runSimpleEvent("SessionStart", {
       session_id: this.session.sessionId,
       workspace_root: this.config.workspaceRoot,
@@ -109,6 +142,11 @@ export class AgentController {
     for (const note of notes) {
       this.eventBus.emit({ type: "system_notice", level: "info", message: note });
     }
+  }
+
+  dispose(): void {
+    this.interrupt();
+    this.mcpClient.closeAll();
   }
 
   isRunning(): boolean {
@@ -252,8 +290,41 @@ export class AgentController {
             .map((r) => `  [${r.event}] matcher=${r.matcher ?? "*"} -> ${r.command}`)
             .join("\n");
         },
+        listSkillsSummary: () => {
+          this.skillLoader.reload();
+          const list = this.skillLoader.listSkills();
+          if (list.length === 0) {
+            return "No skills found. Add .dancoder/skills/<name>/SKILL.md or ~/.dancoder/skills/<name>/SKILL.md.";
+          }
+          return list
+            .map((s) => `  /${s.name.padEnd(18)} [${s.scope}] ${s.description}`)
+            .join("\n");
+        },
+        resolveSkillPrompt: (name: string, arg: string) => {
+          const body = this.skillLoader.readSkillBody(name);
+          if (!body) return null;
+          return [
+            `Follow the instructions of skill "/${name}" below:`,
+            `<skill name="${name}">\n${body}\n</skill>`,
+            arg ? `User request: ${arg}` : "Apply this skill to the current workspace.",
+          ].join("\n\n");
+        },
+        handleMemoryCommand: (arg: string) => {
+          const parts = arg.trim().split(/\s+/);
+          if (parts[0] === "add" && parts.length >= 3) {
+            const topic = parts[1];
+            const note = parts.slice(2).join(" ");
+            this.memoryStore.writeTopic(topic, note.slice(0, 120), note, true);
+            return `Saved memory under topic "${topic}" and updated MEMORY.md.`;
+          }
+          const idx = this.memoryStore.readIndex();
+          return idx
+            ? `${idx}\n\n(Use /memory add <topic> <note> to add a memory)`
+            : "No persistent memories yet. Use /memory add <topic> <note> or ask the agent to remember something.";
+        },
+        listMcpSummary: () => this.mcpClient.getStatusSummary(),
         requestExit: () => {
-          this.interrupt();
+          this.dispose();
           this.exitHandler?.();
         },
       });

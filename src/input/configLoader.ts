@@ -5,6 +5,7 @@ import dotenv from "dotenv";
 import type {
   DanCoderConfig,
   HookCommandRule,
+  McpServerConfig,
   PermissionMode,
   ReasoningEffort,
   SandboxMode,
@@ -25,6 +26,7 @@ interface PartialSettingsFile {
   toolOutputMaxBytes?: number;
   toolTimeoutMs?: number;
   hooks?: HookCommandRule[];
+  mcpServers?: McpServerConfig[];
 }
 
 function readJsonFile(filePath: string): PartialSettingsFile {
@@ -62,6 +64,11 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
   const mergedHooks: HookCommandRule[] = [
     ...(userSettings.hooks ?? []),
     ...(projectSettings.hooks ?? []),
+  ];
+
+  const mergedMcpServers: McpServerConfig[] = [
+    ...(userSettings.mcpServers ?? []),
+    ...(projectSettings.mcpServers ?? []),
   ];
 
   const envPerm = process.env.DANCODER_PERMISSION_MODE as PermissionMode | undefined;
@@ -118,6 +125,7 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
       projectSettings.toolOutputMaxBytes ?? userSettings.toolOutputMaxBytes ?? 20480,
     toolTimeoutMs: projectSettings.toolTimeoutMs ?? userSettings.toolTimeoutMs ?? 30000,
     hooks: mergedHooks,
+    mcpServers: mergedMcpServers,
     sessionsDir: path.join(workspaceRoot, ".dancoder", "sessions"),
   };
 }

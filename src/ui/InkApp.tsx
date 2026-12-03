@@ -106,7 +106,11 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
     }
     if (input.startsWith("/")) {
       if (!input.includes(" ")) {
-        const items = getSlashSuggestions(input, controller.config.workspaceRoot);
+        const items = getSlashSuggestions(
+          input,
+          controller.config.workspaceRoot,
+          controller.skillLoader.listSkills(),
+        );
         return { mode: items.length > 0 ? "slash" : "none", items, replaceStart: 0 };
       }
       const argCtx = getSlashArgSuggestions(input, availableModels);

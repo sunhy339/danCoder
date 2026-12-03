@@ -1,0 +1,156 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { z } from "zod";
+import type { ToolDefinition } from "../contracts/types.js";
+
+export interface SkillMeta {
+  name: string;
+  description: string;
+  filePath: string;
+  scope: "project" | "user";
+}
+
+function parseFrontmatter(raw: string): { name?: string; description?: string; body: string } {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(raw);
+  if (!match) return { body: raw };
+
+  const yamlBlock = match[1];
+  const body = match[2];
+  let name: string | undefined;
+  let description: string | undefined;
+
+  for (const line of yamlBlock.split(/\r?\n/)) {
+    const idx = line.indexOf(":");
+    if (idx === -1) continue;
+    const key = line.slice(0, idx).trim().toLowerCase();
+    const val = line.slice(idx + 1).trim().replace(/^["']|["']$/g, "");
+    if (key === "name") name = val;
+    if (key === "description") description = val;
+  }
+
+  return { name, description, body };
+}
+
+/**
+ * Node: skill_loader
+ * Discovers SKILL.md files from project (.dancoder/skills, .agents/skills) and user (~/.dancoder/skills),
+ * injects a concise catalog into the stable system prompt, and provides on-demand loading.
+ */
+export class SkillLoader {
+  private skills = new Map<string, SkillMeta>();
+
+  constructor(private readonly workspaceRoot: string) {
+    this.reload();
+  }
+
+  reload(): void {
+    this.skills.clear();
+
+    const roots: Array<{ dir: string; scope: "user" | "project" }> = [
+      { dir: path.join(os.homedir(), ".dancoder", "skills"), scope: "user" },
+      { dir: path.join(this.workspaceRoot, ".agents", "skills"), scope: "project" },
+      { dir: path.join(this.workspaceRoot, ".dancoder", "skills"), scope: "project" },
+    ];
+
+    for (const { dir, scope } of roots) {
+      if (!fs.existsSync(dir)) continue;
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const ent of entries) {
+        if (!ent.isDirectory()) continue;
+        const skillFile = path.join(dir, ent.name, "SKILL.md");
+        if (!fs.existsSync(skillFile)) continue;
+        try {
+          const raw = fs.readFileSync(skillFile, "utf8");
+          const parsed = parseFrontmatter(raw);
+          const name = (parsed.name || ent.name).toLowerCase();
+          const description = parsed.description || `Skill from ${ent.name}/SKILL.md`;
+          // Project skills override user skills with the same name
+          this.skills.set(name, {
+            name,
+            description,
+            filePath: skillFile,
+            scope,
+          });
+        } catch {
+          // Skip unreadable skill
+        }
+      }
+    }
+  }
+
+  listSkills(): SkillMeta[] {
+    return [...this.skills.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  getSkill(name: string): SkillMeta | undefined {
+    return this.skills.get(name.toLowerCase());
+  }
+
+  readSkillBody(name: string): string | null {
+    const meta = this.getSkill(name);
+    if (!meta || !fs.existsSync(meta.filePath)) return null;
+    const raw = fs.readFileSync(meta.filePath, "utf8");
+    return parseFrontmatter(raw).body.trim();
+  }
+
+  /**
+   * Concise catalog injected into ContextManager's Cache-First stablePrefix.
+   */
+  buildPromptSection(): string {
+    const list = this.listSkills();
+    if (list.length === 0) return "";
+    const lines = list.map((s) => `- ${s.name}: ${s.description}`);
+    return [
+      "Available Skills (call load_skill to read full instructions when relevant):",
+      ...lines,
+    ].join("\n");
+  }
+
+  /**
+   * Read-only tool allowing the LLM to autonomously load a skill's SKILL.md on demand.
+   */
+  createTool(): ToolDefinition<{ name: string }> {
+    return {
+      name: "load_skill",
+      description:
+        "Load the full SKILL.md instructions for an available skill by name before following its workflow.",
+      readOnly: true,
+      riskLevel: "safe",
+      schema: z.object({
+        name: z.string().min(1),
+      }),
+      jsonSchema: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "Skill name from the Available Skills list" },
+        },
+        required: ["name"],
+      },
+      execute: async (args) => {
+        const meta = this.getSkill(args.name);
+        if (!meta) {
+          const names = this.listSkills()
+            .map((s) => s.name)
+            .join(", ");
+          return {
+            output: `Skill "${args.name}" not found. Available skills: ${names || "(none)"}`,
+            isError: true,
+          };
+        }
+        const body = this.readSkillBody(args.name);
+        if (!body) {
+          return { output: `Skill "${args.name}" has empty or unreadable SKILL.md.`, isError: true };
+        }
+        return {
+          output: `<skill name="${meta.name}" source="${meta.filePath}">\n${body}\n</skill>`,
+        };
+      },
+    };
+  }
+}

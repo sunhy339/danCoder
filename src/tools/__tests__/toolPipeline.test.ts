@@ -28,6 +28,7 @@ function makeConfig(dir: string): DanCoderConfig {
     toolOutputMaxBytes: 1024,
     toolTimeoutMs: 10000,
     hooks: [],
+    mcpServers: [],
     sessionsDir: path.join(dir, ".dancoder", "sessions"),
   };
 }

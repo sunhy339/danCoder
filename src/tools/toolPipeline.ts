@@ -36,6 +36,12 @@ export class ToolPipeline implements ToolPipelineExecutor {
     }
   }
 
+  registerTools(tools: ToolDefinition<any>[]): void {
+    for (const t of tools) {
+      this.registry.set(t.name, t);
+    }
+  }
+
   listTools(): ToolDefinition<any>[] {
     return [...this.registry.values()];
   }

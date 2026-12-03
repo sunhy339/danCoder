@@ -36,6 +36,9 @@ const BUILTIN_COMMANDS: SuggestionItem[] = [
   { value: "/resume", label: "/resume [sessionId]", description: "List or resume saved sessions" },
   { value: "/tools", label: "/tools", description: "List registered tools" },
   { value: "/hooks", label: "/hooks", description: "List configured external hooks" },
+  { value: "/skills", label: "/skills", description: "List discovered SKILL.md skills" },
+  { value: "/memory", label: "/memory", description: "View or record cross-session memory" },
+  { value: "/mcp", label: "/mcp", description: "View connected MCP servers & tools" },
   { value: "/clear", label: "/clear", description: "Start a fresh session" },
   { value: "/help", label: "/help", description: "Show all slash commands" },
   { value: "/exit", label: "/exit", description: "Exit DanCoder" },
@@ -84,11 +87,23 @@ function listWorkspaceEntriesCached(workspaceRoot: string): CachedEntry[] {
   return results;
 }
 
-export function getSlashSuggestions(input: string, workspaceRoot: string): SuggestionItem[] {
+export function getSlashSuggestions(
+  input: string,
+  workspaceRoot: string,
+  extraSkills: Array<{ name: string; description: string }> = [],
+): SuggestionItem[] {
   if (!input.startsWith("/") || input.includes(" ")) return [];
   const query = input.toLowerCase();
 
   const all: SuggestionItem[] = [...BUILTIN_COMMANDS];
+
+  for (const s of extraSkills) {
+    all.push({
+      value: `/${s.name}`,
+      label: `/${s.name}`,
+      description: `[skill] ${s.description.slice(0, 48)}`,
+    });
+  }
 
   const cmdDir = path.join(workspaceRoot, ".dancoder", "commands");
   if (fs.existsSync(cmdDir)) {

@@ -23,6 +23,14 @@ export interface HookCommandRule {
   timeoutMs?: number;
 }
 
+export interface McpServerConfig {
+  name: string;
+  command: string;
+  args?: string[];
+  env?: Record<string, string>;
+  timeoutMs?: number;
+}
+
 export interface DanCoderConfig {
   workspaceRoot: string;
   apiKey: string;
@@ -39,6 +47,7 @@ export interface DanCoderConfig {
   toolOutputMaxBytes: number;
   toolTimeoutMs: number;
   hooks: HookCommandRule[];
+  mcpServers: McpServerConfig[];
   sessionsDir: string;
 }
 

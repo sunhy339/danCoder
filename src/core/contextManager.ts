@@ -24,11 +24,14 @@ Core operating principles:
 export class ContextManager {
   private readonly stablePrefix: string;
 
-  constructor(private readonly config: DanCoderConfig) {
-    this.stablePrefix = this.buildStablePrefix();
+  constructor(
+    private readonly config: DanCoderConfig,
+    extraStableSections: string[] = [],
+  ) {
+    this.stablePrefix = this.buildStablePrefix(extraStableSections);
   }
 
-  private buildStablePrefix(): string {
+  private buildStablePrefix(extraStableSections: string[]): string {
     const sections: string[] = [BASE_SYSTEM_PROMPT];
     const osInfo = `Runtime Environment:\n- OS: ${process.platform} (${process.arch})\n- Workspace Root: ${this.config.workspaceRoot}\n- Sandbox Mode: ${this.config.sandboxMode}`;
     sections.push(osInfo);
@@ -47,6 +50,10 @@ export class ContextManager {
           // Ignore unreadable rule file
         }
       }
+    }
+
+    for (const extra of extraStableSections) {
+      if (extra.trim()) sections.push(extra.trim());
     }
 
     return sections.join("\n\n---\n\n");

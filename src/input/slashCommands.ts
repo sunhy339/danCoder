@@ -20,6 +20,10 @@ export interface SlashCommandContext {
   getContextSummary(): string;
   listToolsSummary(): string;
   listHooksSummary(): string;
+  listSkillsSummary(): string;
+  resolveSkillPrompt(name: string, arg: string): string | null;
+  handleMemoryCommand(arg: string): string;
+  listMcpSummary(): string;
   requestExit(): void;
 }
 
@@ -42,6 +46,9 @@ const BUILTIN_HELP = [
   "  /sandbox [local|docker]     Pick or switch sandbox backend",
   "  /tools                      List registered tools",
   "  /hooks                      List configured external hooks",
+  "  /skills                     List discovered SKILL.md skills (invoke via /<skill-name>)",
+  "  /memory [add <topic> <note>] View or add persistent cross-session memories",
+  "  /mcp                        Show connected MCP servers and external tools",
   "  /resume [sessionId]         List recent sessions or resume one by ID",
   "  /exit | /quit               Exit DanCoder",
   "  !<shell command>            Execute a shell command directly without calling LLM",
@@ -125,6 +132,15 @@ export async function handleSlashCommand(
     case "hooks":
       return { handled: true, output: ctx.listHooksSummary() };
 
+    case "skills":
+      return { handled: true, output: ctx.listSkillsSummary() };
+
+    case "memory":
+      return { handled: true, output: ctx.handleMemoryCommand(arg) };
+
+    case "mcp":
+      return { handled: true, output: ctx.listMcpSummary() };
+
     case "resume": {
       const sessions = SessionStore.listSessions(ctx.sessionsDir);
       if (!arg) {
@@ -156,6 +172,11 @@ export async function handleSlashCommand(
         const template = fs.readFileSync(templatePath, "utf8");
         const expanded = template.replace(/\$ARGUMENTS/g, arg);
         return { handled: true, expandedPrompt: expanded };
+      }
+      // Check discovered SKILL.md skills (/<skill-name> [args])
+      const skillPrompt = ctx.resolveSkillPrompt(cmd, arg);
+      if (skillPrompt) {
+        return { handled: true, expandedPrompt: skillPrompt };
       }
       return {
         handled: true,

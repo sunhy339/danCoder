@@ -1,0 +1,124 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { SkillLoader } from "../skillLoader.js";
+import { MemoryStore } from "../memoryStore.js";
+import { McpClientManager } from "../mcpClient.js";
+import { LocalGuardedSandbox } from "../../tools/sandbox.js";
+
+describe("extensions: skill_loader, memory_store, mcp_client", () => {
+  it("discovers SKILL.md frontmatter and loads skill body on demand", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-skill-"));
+    const skillDir = path.join(tmp, ".dancoder", "skills", "code-review");
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(skillDir, "SKILL.md"),
+      "---\nname: code-review\ndescription: Review diffs carefully\n---\n\n# Steps\n1. Check types.\n",
+      "utf8",
+    );
+
+    const loader = new SkillLoader(tmp);
+    const skill = loader.getSkill("code-review");
+    expect(skill).toBeDefined();
+    expect(skill?.description).toBe("Review diffs carefully");
+    expect(loader.buildPromptSection()).toContain("code-review");
+
+    const tool = loader.createTool();
+    const res = await tool.execute(
+      { name: "code-review" },
+      { workspaceRoot: tmp, sessionId: "s1", sandbox: new LocalGuardedSandbox() },
+    );
+    expect(res.isError).toBeFalsy();
+    expect(res.output).toContain("# Steps");
+  });
+
+  it("persists cross-session memory topics and maintains MEMORY.md index", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-mem-"));
+    const mem = new MemoryStore(tmp);
+    const [readTool, writeTool] = mem.createTools();
+    const ctx = { workspaceRoot: tmp, sessionId: "s1", sandbox: new LocalGuardedSandbox() };
+
+    await writeTool.execute(
+      {
+        topic: "user_prefs",
+        summary: "Prefers TypeScript strict mode and concise Chinese replies",
+        content: "- Always use TypeScript strict mode\n- Reply concisely in Chinese",
+      },
+      ctx,
+    );
+
+    expect(mem.buildPromptSection()).toContain("user_prefs");
+    const indexRes = await readTool.execute({}, ctx);
+    expect(indexRes.output).toContain("Prefers TypeScript strict mode");
+
+    const topicRes = await readTool.execute({ topic: "user_prefs" }, ctx);
+    expect(topicRes.output).toContain("Reply concisely in Chinese");
+  });
+
+  it("connects to a real stdio MCP server, discovers tools, and executes tools/call", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-mcp-"));
+    const serverScript = path.join(tmp, "mock_mcp.mjs");
+    fs.writeFileSync(
+      serverScript,
+      `
+      import readline from "node:readline";
+      const rl = readline.createInterface({ input: process.stdin });
+      rl.on("line", (line) => {
+        if (!line.trim()) return;
+        const req = JSON.parse(line);
+        if (req.method === "initialize") {
+          process.stdout.write(JSON.stringify({
+            jsonrpc: "2.0",
+            id: req.id,
+            result: { protocolVersion: "2024-11-05", capabilities: {}, serverInfo: { name: "mock", version: "1.0" } }
+          }) + "\\n");
+        } else if (req.method === "tools/list") {
+          process.stdout.write(JSON.stringify({
+            jsonrpc: "2.0",
+            id: req.id,
+            result: {
+              tools: [{
+                name: "echo",
+                description: "Echo input text",
+                inputSchema: { type: "object", properties: { msg: { type: "string" } }, required: ["msg"] }
+              }]
+            }
+          }) + "\\n");
+        } else if (req.method === "tools/call") {
+          process.stdout.write(JSON.stringify({
+            jsonrpc: "2.0",
+            id: req.id,
+            result: { content: [{ type: "text", text: "ECHO:" + req.params.arguments.msg }], isError: false }
+          }) + "\\n");
+        }
+      });
+      `,
+      "utf8",
+    );
+
+    const mcp = new McpClientManager([
+      { name: "demo", command: process.execPath, args: [serverScript] },
+    ]);
+
+    try {
+      const summary = await mcp.connectAll();
+      expect(summary.connectedCount).toBe(1);
+      expect(summary.toolCount).toBe(1);
+      expect(summary.errors).toHaveLength(0);
+
+      const defs = mcp.createToolDefinitions();
+      expect(defs).toHaveLength(1);
+      expect(defs[0].name).toBe("mcp__demo__echo");
+
+      const res = await defs[0].execute(
+        { msg: "hello-mcp" },
+        { workspaceRoot: tmp, sessionId: "s1", sandbox: new LocalGuardedSandbox() },
+      );
+      expect(res.isError).toBe(false);
+      expect(res.output).toBe("ECHO:hello-mcp");
+    } finally {
+      mcp.closeAll();
+    }
+  });
+});
