@@ -19,6 +19,7 @@ export const App: React.FC = () => {
   const [queuedSteers, setQueuedSteers] = useState<Array<{ id: string; text: string }>>([]);
   const [activeView, setActiveView] = useState<MainView>("chat");
   const [openCenterTabs, setOpenCenterTabs] = useState<Array<"connectors" | "settings">>([]);
+  const [openSessionTabs, setOpenSessionTabs] = useState<Array<{ sessionId: string; title: string }>>([]);
   const [showLeft, setShowLeft] = useState(true);
   const [showRight, setShowRight] = useState(true);
   const [showTerminal, setShowTerminal] = useState(false);
@@ -36,10 +37,23 @@ export const App: React.FC = () => {
   const activeAssistantId = useRef<string | null>(null);
   const activeThinkingId = useRef<string | null>(null);
 
+  const upsertSessionTab = (sessionId: string, title: string) => {
+    setOpenSessionTabs((prev) => {
+      const idx = prev.findIndex((t) => t.sessionId === sessionId);
+      if (idx >= 0) {
+        if (prev[idx].title === title) return prev;
+        return prev.map((t, i) => (i === idx ? { ...t, title } : t));
+      }
+      return [...prev, { sessionId, title }];
+    });
+  };
+
   const refreshState = async () => {
     const res = await fetch("/api/state");
     const data = (await res.json()) as AppState;
     setState(data);
+    const cur = data.sessions.find((s) => s.sessionId === data.sessionId);
+    upsertSessionTab(data.sessionId, cur?.preview || "新对话");
     return data;
   };
 
@@ -283,14 +297,24 @@ export const App: React.FC = () => {
   };
 
   const handleNewSession = async () => {
-    await handleQuickCommand("/clear");
+    const res = await fetch("/api/action", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ command: "/clear" }),
+    });
+    const data = (await res.json()) as { state?: AppState };
     setTimeline([]);
     setActiveView("chat");
     activeAssistantId.current = null;
     activeThinkingId.current = null;
+    if (data.state) {
+      setState(data.state);
+      upsertSessionTab(data.state.sessionId, "新对话");
+    }
   };
 
   const handleResumeSession = async (id: string) => {
+    if (state && state.sessionId === id && activeView === "chat") return;
     const res = await fetch("/api/action", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -302,6 +326,8 @@ export const App: React.FC = () => {
     activeThinkingId.current = null;
     if (data.state) {
       setState(data.state);
+      const sess = data.state.sessions.find((s) => s.sessionId === data.state!.sessionId);
+      upsertSessionTab(data.state.sessionId, sess?.preview || "会话");
       setTimeline(
         data.state.recentMessages.map((m) =>
           m.role === "user"
@@ -309,6 +335,18 @@ export const App: React.FC = () => {
             : { id: nextId(), kind: "assistant", text: m.content },
         ),
       );
+    }
+  };
+
+  const handleCloseSessionTab = async (sessionId: string) => {
+    const remaining = openSessionTabs.filter((t) => t.sessionId !== sessionId);
+    setOpenSessionTabs(remaining);
+    if (state?.sessionId === sessionId) {
+      if (remaining.length > 0) {
+        await handleResumeSession(remaining[remaining.length - 1].sessionId);
+      } else {
+        await handleNewSession();
+      }
     }
   };
 
@@ -499,21 +537,49 @@ export const App: React.FC = () => {
                   </button>
                 )}
 
-                <button
-                  onClick={() => setActiveView("chat")}
-                  className={`inline-flex max-w-[240px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
-                    activeView === "chat"
-                      ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
-                      : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
-                  }`}
-                >
-                  <span
-                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                      busy ? "animate-pulse bg-blue-600" : "bg-emerald-500"
-                    }`}
-                  />
-                  <span className="truncate">{currentSess?.preview || "当前对话"}</span>
-                </button>
+                {(openSessionTabs.length > 0
+                  ? openSessionTabs
+                  : [{ sessionId: state.sessionId, title: currentSess?.preview || "当前对话" }]
+                ).map((tab) => {
+                  const isActiveTab = activeView === "chat" && state.sessionId === tab.sessionId;
+                  return (
+                    <div
+                      key={tab.sessionId}
+                      onClick={() => {
+                        setActiveView("chat");
+                        if (state.sessionId !== tab.sessionId) {
+                          void handleResumeSession(tab.sessionId);
+                        }
+                      }}
+                      className={`group inline-flex max-w-[200px] shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
+                        isActiveTab
+                          ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
+                          : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          isActiveTab && busy
+                            ? "animate-pulse bg-blue-600"
+                            : isActiveTab
+                              ? "bg-emerald-500"
+                              : "bg-zinc-300"
+                        }`}
+                      />
+                      <span className="truncate">{tab.title}</span>
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleCloseSessionTab(tab.sessionId);
+                        }}
+                        title="关闭对话标签"
+                        className="rounded p-0.5 text-zinc-400 opacity-60 hover:bg-zinc-200 hover:text-zinc-700 group-hover:opacity-100 cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  );
+                })}
 
                 {openCenterTabs.includes("connectors") && (
                   <div
