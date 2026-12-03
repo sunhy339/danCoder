@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { Toaster, toast } from "sonner";
-import { Moon, PanelLeft, PanelRight, Settings, Store, Sun, Terminal } from "lucide-react";
+import { Moon, PanelLeft, PanelRight, Settings, Store, Sun, Terminal, X } from "lucide-react";
 import type { AppState, ImageChip, TimelineItem } from "./types";
 import { Sidebar, type MainView } from "./components/Sidebar";
 import { ChatArea } from "./components/ChatArea";
@@ -18,6 +18,7 @@ export const App: React.FC = () => {
   const [images, setImages] = useState<ImageChip[]>([]);
   const [queuedSteers, setQueuedSteers] = useState<Array<{ id: string; text: string }>>([]);
   const [activeView, setActiveView] = useState<MainView>("chat");
+  const [openCenterTabs, setOpenCenterTabs] = useState<Array<"connectors" | "settings">>([]);
   const [showLeft, setShowLeft] = useState(true);
   const [showRight, setShowRight] = useState(true);
   const [showTerminal, setShowTerminal] = useState(false);
@@ -454,7 +455,12 @@ export const App: React.FC = () => {
                 activeSessionId={state.sessionId}
                 sessions={state.sessions}
                 activeView={activeView}
-                onSelectView={setActiveView}
+                onSelectView={(v) => {
+                  if (v === "connectors" || v === "settings") {
+                    setOpenCenterTabs((prev) => (prev.includes(v) ? prev : [...prev, v]));
+                  }
+                  setActiveView(v);
+                }}
                 onNewSession={() => void handleNewSession()}
                 onResumeSession={(id) => void handleResumeSession(id)}
                 onOpenCommandPalette={() => setShowPalette(true)}
@@ -500,27 +506,55 @@ export const App: React.FC = () => {
                   <span className="truncate">{currentSess?.preview || "当前对话"}</span>
                 </button>
 
-                <button
-                  onClick={() => setActiveView("connectors")}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
-                    activeView === "connectors"
-                      ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
-                      : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
-                  }`}
-                >
-                  <Store className="h-3.5 w-3.5" /> 技能·插件
-                </button>
+                {openCenterTabs.includes("connectors") && (
+                  <div
+                    onClick={() => setActiveView("connectors")}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
+                      activeView === "connectors"
+                        ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
+                        : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
+                    }`}
+                  >
+                    <Store className="h-3.5 w-3.5" />
+                    <span>技能·插件</span>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setOpenCenterTabs((prev) => prev.filter((t) => t !== "connectors"));
+                        if (activeView === "connectors") setActiveView("chat");
+                      }}
+                      title="关闭标签页"
+                      className="rounded p-0.5 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                )}
 
-                <button
-                  onClick={() => setActiveView("settings")}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
-                    activeView === "settings"
-                      ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
-                      : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
-                  }`}
-                >
-                  <Settings className="h-3.5 w-3.5" /> 设置
-                </button>
+                {openCenterTabs.includes("settings") && (
+                  <div
+                    onClick={() => setActiveView("settings")}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
+                      activeView === "settings"
+                        ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
+                        : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
+                    }`}
+                  >
+                    <Settings className="h-3.5 w-3.5" />
+                    <span>设置</span>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setOpenCenterTabs((prev) => prev.filter((t) => t !== "settings"));
+                        if (activeView === "settings") setActiveView("chat");
+                      }}
+                      title="关闭标签页"
+                      className="rounded p-0.5 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="flex shrink-0 items-center gap-1">
@@ -650,7 +684,12 @@ export const App: React.FC = () => {
           onClose={() => setShowPalette(false)}
           onResumeSession={(id) => void handleResumeSession(id)}
           onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
-          onNavigate={setActiveView}
+          onNavigate={(v) => {
+            if (v === "connectors" || v === "settings") {
+              setOpenCenterTabs((prev) => (prev.includes(v) ? prev : [...prev, v]));
+            }
+            setActiveView(v);
+          }}
         />
       )}
     </div>
