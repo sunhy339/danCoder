@@ -48,6 +48,7 @@ export interface LoadedPluginInfo {
 
 export interface AppState {
   workspaceRoot: string;
+  gitBranch?: string;
   sessionId: string;
   model: string;
   baseUrl: string;

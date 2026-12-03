@@ -11,6 +11,7 @@ import {
   FileCode2,
   FileDiff,
   Folder,
+  GitBranch,
   HelpCircle,
   Loader2,
   MessageSquare,
@@ -22,6 +23,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Wand2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -49,6 +51,7 @@ interface ChatAreaProps {
   onOpenHarnessTab: () => void;
   onOpenDiffTab?: (relPath: string) => void;
   onOpenFileTab?: (relPath: string) => void;
+  onResumeSession?: (id: string) => void;
   onResolveApproval: (callId: string, decision: string, reason?: string) => void;
   onResolveQuestion: (id: string, selected: string[], customText?: string, cancelled?: boolean) => void;
   onResolvePlan: (id: string, decision: string) => void;
@@ -399,6 +402,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   onOpenHarnessTab,
   onOpenDiffTab,
   onOpenFileTab,
+  onResumeSession,
   onResolveApproval,
   onResolveQuestion,
   onResolvePlan,
@@ -408,6 +412,42 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [popoverIdx, setPopoverIdx] = useState(0);
   const [atFiles, setAtFiles] = useState<Array<{ path: string; isDir: boolean }>>([]);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [showHelpPopover, setShowHelpPopover] = useState(false);
+  const [polishing, setPolishing] = useState(false);
+  const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
+  const userMsgRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  const userTurns = useMemo(
+    () => timeline.filter((it): it is Extract<TimelineItem, { kind: "user" }> => it.kind === "user"),
+    [timeline],
+  );
+
+  const handlePolishPrompt = async () => {
+    const raw = input.trim();
+    if (!raw || polishing) return;
+    setPolishing(true);
+    try {
+      const res = await fetch("/api/side-chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "polish",
+          messages: [{ role: "user", content: raw }],
+        }),
+      });
+      const data = (await res.json()) as { reply?: string; error?: string };
+      if (data.reply) {
+        setInput(data.reply);
+        toast.success("已优化提示词");
+      } else {
+        toast.error(data.error || "优化提示词失败");
+      }
+    } catch (err) {
+      toast.error(`优化失败: ${(err as Error).message}`);
+    } finally {
+      setPolishing(false);
+    }
+  };
 
   useEffect(() => {
     if (!busy) {
@@ -601,28 +641,69 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           </div>
         </div>
 
-        {/* 对话 | 轨迹 Segmented Pill */}
-        <div className="inline-flex shrink-0 rounded-lg border border-zinc-200 bg-[#F4F4F5] p-0.5 text-[12px]">
+        {/* 对话 | 轨迹 Segmented Pill + ? Help Popover */}
+        <div className="relative flex shrink-0 items-center gap-1.5">
+          <div className="inline-flex rounded-lg border border-zinc-200 bg-[#F4F4F5] p-0.5 text-[12px]">
+            <button
+              onClick={() => setViewMode("chat")}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-all cursor-pointer ${
+                viewMode === "chat"
+                  ? "bg-white font-medium text-zinc-900 shadow-2xs"
+                  : "text-zinc-500 hover:text-zinc-800"
+              }`}
+            >
+              <MessageSquare className="h-3.5 w-3.5" /> 对话
+            </button>
+            <button
+              onClick={() => setViewMode("trace")}
+              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-all cursor-pointer ${
+                viewMode === "trace"
+                  ? "bg-white font-medium text-zinc-900 shadow-2xs"
+                  : "text-zinc-500 hover:text-zinc-800"
+              }`}
+            >
+              <Activity className="h-3.5 w-3.5" /> 轨迹
+            </button>
+          </div>
           <button
-            onClick={() => setViewMode("chat")}
-            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-all cursor-pointer ${
-              viewMode === "chat"
-                ? "bg-white font-medium text-zinc-900 shadow-2xs"
-                : "text-zinc-500 hover:text-zinc-800"
+            onClick={() => setShowHelpPopover((v) => !v)}
+            title="快捷键与命令速查"
+            className={`rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer ${
+              showHelpPopover ? "bg-zinc-100 text-zinc-800" : ""
             }`}
           >
-            <MessageSquare className="h-3.5 w-3.5" /> 对话
+            <HelpCircle className="h-4 w-4" />
           </button>
-          <button
-            onClick={() => setViewMode("trace")}
-            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-all cursor-pointer ${
-              viewMode === "trace"
-                ? "bg-white font-medium text-zinc-900 shadow-2xs"
-                : "text-zinc-500 hover:text-zinc-800"
-            }`}
-          >
-            <Activity className="h-3.5 w-3.5" /> 轨迹
-          </button>
+          {showHelpPopover && (
+            <div className="absolute right-0 top-10 z-40 w-72 rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-xl text-[12px]">
+              <div className="mb-2 flex items-center justify-between font-semibold text-zinc-800">
+                <span>快捷键与常用能力</span>
+                <button
+                  onClick={() => setShowHelpPopover(false)}
+                  className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="space-y-1.5 text-zinc-600">
+                {[
+                  ["Ctrl + K", "全局命令面板 / 搜索会话"],
+                  ["Ctrl + `", "切换底部 xterm 交互终端"],
+                  ["Ctrl + T", "打开右侧内置浏览器预览"],
+                  ["Ctrl + P", "定位工作区文件树"],
+                  ["@文件 / /命令", "引用代码或触发内置指令"],
+                  ["Ctrl + V", "直接粘贴剪贴板截图"],
+                ].map(([k, desc]) => (
+                  <div key={k} className="flex items-center justify-between gap-2">
+                    <span className="text-zinc-500">{desc}</span>
+                    <span className="shrink-0 rounded border border-zinc-200 bg-[#FAFAFA] px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-700">
+                      {k}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -634,6 +715,15 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           if (!el) return;
           const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
           setIsNearBottom(dist < 90);
+          // Update active turn indicator for right-edge scrubber
+          let current: string | null = null;
+          for (const u of userTurns) {
+            const node = userMsgRefs.current[u.id];
+            if (node && node.offsetTop <= el.scrollTop + 140) {
+              current = u.id;
+            }
+          }
+          if (current !== activeTurnId) setActiveTurnId(current);
         }}
         className="flex-1 overflow-y-auto px-8 py-6"
       >
@@ -667,33 +757,61 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           })()}
 
           {timeline.length === 0 ? (
-            <div className="py-16 text-center">
-              <div className="mx-auto mb-4 flex h-11 w-11 items-center justify-center rounded-2xl border border-zinc-200 bg-[#F7F7F8]">
+            <div className="py-12 text-center">
+              <div className="mx-auto mb-3.5 flex h-11 w-11 items-center justify-center rounded-2xl border border-zinc-200 bg-[#F7F7F8]">
                 <Sparkles className="h-5 w-5 text-blue-600" />
               </div>
-              <h1 className="text-[20px] font-semibold tracking-tight text-zinc-900">
-                今天想让 DanCoder 帮你做什么？
+              <h1 className="text-[22px] font-semibold tracking-tight text-zinc-900">
+                今天想在 {wsName} 里做点什么？
               </h1>
               <p className="mt-1.5 text-[13px] text-zinc-500">
-                30 节点 Agent Harness · 常驻 LSP · Mini-Cordis 热插拔插件 · 时光机回退
+                DanCoder 可以读取项目、修改代码并运行命令。
               </p>
-              <div className="mt-8 grid grid-cols-2 gap-3 text-left">
+
+              {/* Single-row CC-Haha quick pills */}
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
                 {[
-                  { title: "梳理项目架构", prompt: "用 repo_map 梳理当前项目的核心模块与架构关系" },
-                  { title: "运行测试并排错", prompt: "运行当前项目的测试套件，如果失败请定位原因并修复" },
-                  { title: "审查当前代码改动", prompt: "/diff" },
-                  { title: "创建一个热加载插件", prompt: "用 manage_plugins 帮我创建一个热加载插件脚手架并演示运行" },
-                ].map((card) => (
+                  { label: "解释这个仓库的结构", prompt: "用 repo_map 梳理当前项目的核心模块与架构关系" },
+                  { label: "修复失败的测试", prompt: "运行当前项目的测试套件，如果失败请定位原因并修复" },
+                  { label: "审查未提交的改动", prompt: "/diff" },
+                  { label: "写一个新功能", prompt: "帮我设计并实现一个新功能，请先询问需求细节" },
+                ].map((pill) => (
                   <button
-                    key={card.title}
-                    onClick={() => onSend(card.prompt)}
-                    className="rounded-xl border border-zinc-200 bg-white p-3.5 hover:border-zinc-300 hover:bg-[#FAFAFA] transition-colors cursor-pointer"
+                    key={pill.label}
+                    onClick={() => onSend(pill.prompt)}
+                    className="rounded-full border border-zinc-200 bg-white px-3.5 py-1.5 text-[12.5px] text-zinc-600 hover:border-zinc-300 hover:bg-[#FAFAFA] hover:text-zinc-900 transition-colors cursor-pointer"
                   >
-                    <div className="text-[13.5px] font-medium text-zinc-900">{card.title}</div>
-                    <div className="mt-1 truncate text-[12px] text-zinc-500">{card.prompt}</div>
+                    {pill.label}
                   </button>
                 ))}
               </div>
+
+              {/* Recent Sessions list */}
+              {state.sessions.length > 0 && onResumeSession && (
+                <div className="mx-auto mt-10 max-w-[560px] text-left">
+                  <div className="mb-2 flex items-center gap-2 px-1 text-[12px] text-zinc-400">
+                    <span className="font-medium text-zinc-500">最近会话</span>
+                    <span>{wsName}</span>
+                  </div>
+                  <div className="space-y-1">
+                    {state.sessions.slice(0, 5).map((s) => (
+                      <button
+                        key={s.sessionId}
+                        onClick={() => onResumeSession(s.sessionId)}
+                        className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-[13px] text-zinc-700 hover:bg-[#F5F5F5] transition-colors cursor-pointer"
+                      >
+                        <span className="inline-flex min-w-0 items-center gap-2">
+                          <MessageSquare className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                          <span className="truncate">{s.preview}</span>
+                        </span>
+                        <span className="shrink-0 text-[11.5px] text-zinc-400">
+                          {new Date(s.createdAt).toLocaleDateString()}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             groupedTimeline.map((entry) => {
@@ -711,7 +829,13 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               const item = entry.item;
               if (item.kind === "user") {
                 return (
-                  <div key={item.id} className="group flex flex-col items-end gap-1">
+                  <div
+                    key={item.id}
+                    ref={(el) => {
+                      userMsgRefs.current[item.id] = el;
+                    }}
+                    className="group flex flex-col items-end gap-1"
+                  >
                     <div className="max-w-[82%] rounded-2xl bg-[#F4F4F5] px-4 py-2.5 text-[14.5px] leading-relaxed text-zinc-900 whitespace-pre-wrap">
                       {item.images && item.images.length > 0 ? (
                         <div className="mb-2 flex flex-wrap gap-2">
@@ -868,6 +992,40 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           )}
         </div>
       </div>
+
+      {/* Right-Edge Conversation Turn Scrubber (- - - -) */}
+      {userTurns.length >= 2 && (
+        <div className="pointer-events-auto absolute right-2.5 top-1/2 z-20 -translate-y-1/2 flex flex-col items-end gap-1.5 py-2">
+          {userTurns.map((u, idx) => {
+            const isCur = activeTurnId ? activeTurnId === u.id : idx === userTurns.length - 1;
+            const preview = u.text.replace(/\s+/g, " ").slice(0, 28);
+            return (
+              <button
+                key={u.id}
+                onClick={() => {
+                  const node = userMsgRefs.current[u.id];
+                  node?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  setActiveTurnId(u.id);
+                }}
+                title={`#${idx + 1} ${preview}`}
+                className="group relative flex h-2.5 items-center justify-end pl-3 cursor-pointer"
+              >
+                <span className="pointer-events-none absolute right-5 hidden whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] text-zinc-700 shadow-md group-hover:block">
+                  {preview}
+                  {u.text.length > 28 ? "…" : ""}
+                </span>
+                <span
+                  className={`block h-[2px] rounded-full transition-all ${
+                    isCur
+                      ? "w-3.5 bg-zinc-800"
+                      : "w-2 bg-zinc-300 group-hover:w-3.5 group-hover:bg-zinc-600"
+                  }`}
+                />
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Floating Jump-to-Bottom Pill when scrolled up */}
       {!isNearBottom && (
@@ -1117,6 +1275,15 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   onChange={(v) => onQuickCommand(`/effort ${v}`)}
                 />
 
+                <button
+                  onClick={() => void handlePolishPrompt()}
+                  disabled={!input.trim() || polishing || busy}
+                  title="AI 润色当前输入提示词"
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 disabled:opacity-35 cursor-pointer"
+                >
+                  {polishing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
+                </button>
+
                 {busy ? (
                   <button
                     onClick={onStop}
@@ -1136,6 +1303,33 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   </button>
                 )}
               </div>
+            </div>
+          </div>
+
+          {/* Subtle Workspace & Git Branch Bar under Composer */}
+          <div className="mt-2 flex items-center justify-between px-1.5 text-[11.5px] text-zinc-400">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="inline-flex items-center gap-1 truncate">
+                <Folder className="h-3 w-3 shrink-0" />
+                <span className="truncate">{wsName}</span>
+              </span>
+              {state.gitBranch && (
+                <>
+                  <span>/</span>
+                  <span className="inline-flex items-center gap-1 font-mono text-zinc-500">
+                    <GitBranch className="h-3 w-3 shrink-0" />
+                    <span>{state.gitBranch}</span>
+                  </span>
+                </>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="rounded-md border border-zinc-200/80 bg-[#FAFAFA] px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-500">
+                {state.sandboxMode}
+              </span>
+              <span className="rounded-md border border-zinc-200/80 bg-[#FAFAFA] px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-500">
+                {state.protocol || "openai"}
+              </span>
             </div>
           </div>
         </div>

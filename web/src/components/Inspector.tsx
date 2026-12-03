@@ -3,6 +3,7 @@ import {
   Activity,
   ArrowLeft,
   ArrowRight,
+  ArrowUp,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -18,6 +19,7 @@ import {
   Globe,
   History,
   Loader2,
+  MessageSquare,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -28,12 +30,12 @@ import {
   Zap,
 } from "lucide-react";
 import type { AppState, FileEntry, GitChange } from "../types";
-import { CodeFileView, DiffView } from "./MarkdownView";
+import { CodeFileView, DiffView, MarkdownView } from "./MarkdownView";
 
 export interface OpenWorkbenchTab {
   id: string;
   title: string;
-  kind: "file" | "diff" | "review" | "browser";
+  kind: "file" | "diff" | "review" | "browser" | "side_chat";
   path: string;
   content: string;
 }
@@ -133,6 +135,42 @@ export const Inspector: React.FC<InspectorProps> = ({
   const [browserHistIdx, setBrowserHistIdx] = useState(-1);
   const [browserRefreshKey, setBrowserRefreshKey] = useState(0);
 
+  // Ephemeral Side Chat states (cleared when tab closes)
+  const [sideMsgs, setSideMsgs] = useState<Array<{ role: "user" | "assistant"; content: string }>>([]);
+  const [sideInput, setSideInput] = useState("");
+  const [sideBusy, setSideBusy] = useState(false);
+
+  const sendSideChat = async () => {
+    const text = sideInput.trim();
+    if (!text || sideBusy) return;
+    const nextMsgs: Array<{ role: "user" | "assistant"; content: string }> = [
+      ...sideMsgs,
+      { role: "user", content: text },
+    ];
+    setSideMsgs(nextMsgs);
+    setSideInput("");
+    setSideBusy(true);
+    try {
+      const res = await fetch("/api/side-chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: nextMsgs }),
+      });
+      const data = (await res.json()) as { reply?: string; error?: string };
+      setSideMsgs((prev) => [
+        ...prev,
+        { role: "assistant", content: data.reply || data.error || "(无回复)" },
+      ]);
+    } catch (err) {
+      setSideMsgs((prev) => [
+        ...prev,
+        { role: "assistant", content: `请求失败: ${(err as Error).message}` },
+      ]);
+    } finally {
+      setSideBusy(false);
+    }
+  };
+
   const plusMenuRef = useRef<HTMLDivElement>(null);
 
   const loadDir = async (dir: string) => {
@@ -203,7 +241,7 @@ export const Inspector: React.FC<InspectorProps> = ({
     return () => window.removeEventListener("mousedown", onDown);
   }, [showPlusMenu]);
 
-  const openSingletonTab = (kind: "review" | "browser", title: string) => {
+  const openSingletonTab = (kind: "review" | "browser" | "side_chat", title: string) => {
     setOpenTabs((prev) =>
       prev.some((t) => t.id === kind) ? prev : [...prev, { id: kind, title, kind, path: "", content: "" }],
     );
@@ -347,6 +385,8 @@ export const Inspector: React.FC<InspectorProps> = ({
                   <Globe className="h-3.5 w-3.5 text-zinc-500" />
                 ) : ot.kind === "review" ? (
                   <GitCompare className="h-3.5 w-3.5 text-emerald-600" />
+                ) : ot.kind === "side_chat" ? (
+                  <MessageSquare className="h-3.5 w-3.5 text-blue-600" />
                 ) : (
                   <span className={`font-mono text-[10px] font-bold ${badge.colorClass}`}>{badge.label}</span>
                 )}
@@ -354,6 +394,10 @@ export const Inspector: React.FC<InspectorProps> = ({
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
+                    if (ot.kind === "side_chat") {
+                      setSideMsgs([]);
+                      setSideInput("");
+                    }
                     onCloseTab(ot.id);
                   }}
                   className="rounded p-0.5 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 cursor-pointer"
@@ -379,6 +423,19 @@ export const Inspector: React.FC<InspectorProps> = ({
 
           {showPlusMenu && (
             <div className="absolute right-0 top-9 z-40 w-56 rounded-2xl border border-zinc-200/90 bg-white p-1.5 shadow-xl text-[13px]">
+              <button
+                onClick={() => {
+                  setShowPlusMenu(false);
+                  openSingletonTab("side_chat", "侧边聊天");
+                }}
+                className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-zinc-800 hover:bg-zinc-100 cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2.5">
+                  <MessageSquare className="h-4 w-4 text-zinc-500" />
+                  <span>侧边聊天</span>
+                </span>
+              </button>
+
               <button
                 disabled={!isGitRepo}
                 onClick={() => {
@@ -465,7 +522,64 @@ export const Inspector: React.FC<InspectorProps> = ({
 
       {/* Tab Content */}
       <div className="flex-1 overflow-hidden">
-        {currentOpenTab?.kind === "browser" ? (
+        {currentOpenTab?.kind === "side_chat" ? (
+          /* Ephemeral Side Chat Tab */
+          <div className="flex h-full flex-col bg-white">
+            <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3.5">
+              {sideMsgs.length === 0 ? (
+                <div className="flex h-full flex-col items-center justify-center text-center px-4">
+                  <div className="text-[14.5px] font-semibold text-zinc-800">侧边聊天</div>
+                  <div className="mt-1 text-[12px] text-zinc-400">
+                    此临时对话将在关闭标签页或退出应用后清空，不会污染主会话上下文。
+                  </div>
+                </div>
+              ) : (
+                sideMsgs.map((m, idx) =>
+                  m.role === "user" ? (
+                    <div key={idx} className="flex justify-end">
+                      <div className="max-w-[85%] rounded-2xl bg-[#F4F4F5] px-3.5 py-2 text-[13px] text-zinc-900 whitespace-pre-wrap">
+                        {m.content}
+                      </div>
+                    </div>
+                  ) : (
+                    <div key={idx} className="text-[13px]">
+                      <MarkdownView content={m.content} />
+                    </div>
+                  ),
+                )
+              )}
+              {sideBusy && (
+                <div className="inline-flex items-center gap-2 text-[12px] text-zinc-400">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" /> 正在思考...
+                </div>
+              )}
+            </div>
+            <div className="border-t border-[#EAEAEA] p-3">
+              <div className="flex items-end gap-2 rounded-2xl border border-zinc-200 bg-white px-3 py-2 focus-within:border-zinc-400">
+                <textarea
+                  value={sideInput}
+                  onChange={(e) => setSideInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      void sendSideChat();
+                    }
+                  }}
+                  rows={1}
+                  placeholder={`用 ${state.model} 随时提问...`}
+                  className="max-h-28 flex-1 resize-none bg-transparent text-[13px] text-zinc-900 placeholder-zinc-400 outline-none"
+                />
+                <button
+                  onClick={() => void sendSideChat()}
+                  disabled={!sideInput.trim() || sideBusy}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 cursor-pointer"
+                >
+                  <ArrowUp className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : currentOpenTab?.kind === "browser" ? (
           /* Embedded Preview Browser */
           <div className="flex h-full flex-col bg-white">
             <div className="flex items-center gap-1.5 border-b border-[#EAEAEA] px-3 py-2">

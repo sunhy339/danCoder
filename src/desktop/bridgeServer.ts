@@ -128,9 +128,20 @@ export async function startDesktopBridgeServer(
     const recentMessages = controller
       .getRecentSessionMessages(20)
       .map((m) => ({ ...m, content: sanitizeDisplayMessage(m.content) }))
-      .filter((m) => m.content.length > 0);
+      .filter((m) => m.content.length > 0 || (m.images && m.images.length > 0));
+    let gitBranch = "";
+    try {
+      gitBranch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+        cwd: controller.config.workspaceRoot,
+        encoding: "utf8",
+        timeout: 1500,
+      }).trim();
+    } catch {
+      gitBranch = "";
+    }
     return {
       workspaceRoot: controller.config.workspaceRoot,
+      gitBranch,
       sessionId: controller.getSessionId(),
       model: controller.config.model,
       baseUrl: controller.config.baseUrl,
@@ -590,6 +601,33 @@ export async function startDesktopBridgeServer(
       if (method === "GET" && pathname === "/api/models") {
         const models = await controller.listAvailableModels(false);
         sendJson(res, 200, { models });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/side-chat") {
+        const body = await readJsonBody(req);
+        const rawMsgs = Array.isArray(body.messages) ? body.messages : [];
+        const messages = rawMsgs
+          .filter(
+            (m): m is { role: "user" | "assistant"; content: string } =>
+              Boolean(m) && (m.role === "user" || m.role === "assistant") && typeof m.content === "string",
+          )
+          .slice(-16);
+        if (messages.length === 0) {
+          sendJson(res, 400, { error: "messages is required" });
+          return;
+        }
+        const mode = typeof body.mode === "string" ? body.mode : "chat";
+        const systemPrompt =
+          mode === "polish"
+            ? "You are a prompt refinement assistant for a coding agent. Rewrite the user's rough draft into a clear, concise, actionable engineering prompt in the same language. Output ONLY the improved prompt without explanations or quotes."
+            : undefined;
+        try {
+          const reply = await controller.runEphemeralChat(messages, systemPrompt);
+          sendJson(res, 200, { reply });
+        } catch (err) {
+          sendJson(res, 500, { error: (err as Error).message });
+        }
         return;
       }
 

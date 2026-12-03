@@ -348,6 +348,26 @@ export class AgentController {
     return this.steerQueue.length + this.followUpQueue.length;
   }
 
+  async runEphemeralChat(
+    messages: Array<{ role: "user" | "assistant"; content: string }>,
+    systemPrompt?: string,
+  ): Promise<string> {
+    const stablePrefix =
+      systemPrompt ??
+      `You are DanCoder's lightweight Side Chat assistant. Workspace: ${this.config.workspaceRoot}. Be concise, practical, and reply in the user's language.`;
+    let out = "";
+    for await (const chunk of this.provider.stream({
+      model: this.config.model,
+      reasoningEffort: "low",
+      stablePrefix,
+      messages: messages.map((m) => ({ role: m.role, content: m.content })),
+      tools: [],
+    })) {
+      if (chunk.type === "text_delta") out += chunk.delta;
+    }
+    return out.trim();
+  }
+
   cyclePermissionMode(): PermissionMode {
     const order: PermissionMode[] = ["default", "auto-edit", "plan"];
     const cur = this.permissionGate.getMode();

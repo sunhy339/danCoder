@@ -628,6 +628,7 @@ export const App: React.FC = () => {
                         }}
                         onOpenDiffTab={(p) => void handleOpenDiffTab(p)}
                         onOpenFileTab={(p) => void handleOpenFileTab(p)}
+                        onResumeSession={(id) => void handleResumeSession(id)}
                         onResolveApproval={(c, d, r) => void handleResolveApproval(c, d, r)}
                         onResolveQuestion={(id, s, c, x) => void handleResolveQuestion(id, s, c, x)}
                         onResolvePlan={(id, d) => void handleResolvePlan(id, d)}
