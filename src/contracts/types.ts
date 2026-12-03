@@ -210,6 +210,7 @@ export interface ToolDefinition<TArgs extends Record<string, unknown> = Record<s
   jsonSchema: Record<string, unknown>;
   readOnly: boolean;
   riskLevel: RiskLevel;
+  deferred?: boolean;
   execute(args: TArgs, ctx: ToolContext): Promise<ToolExecutionResult>;
 }
 

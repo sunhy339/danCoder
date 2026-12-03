@@ -65,8 +65,6 @@ export class ReActLoop {
     const recentCallSignatures: string[] = [];
     let doomLoopWarned = false;
 
-    const toolSchemas = this.toolPipeline.getToolSchemas();
-
     while (true) {
       if (abortSignal.aborted) {
         aborted = true;
@@ -105,6 +103,7 @@ export class ReActLoop {
         });
       }
 
+      const toolSchemas = this.toolPipeline.getToolSchemas();
       const reminders = this.getDynamicReminders?.() ?? [];
       let built = this.contextManager.buildPayload(session, toolSchemas, reminders, abortSignal);
 
@@ -150,6 +149,9 @@ export class ReActLoop {
       }
 
       this.accumulateUsage(stepResult.usage);
+      if (stepResult.usage.promptTokens > 0) {
+        this.contextManager.calibrateFromUsage(built.estimatedTokens, stepResult.usage.promptTokens);
+      }
 
       // 3. ACT: Persist AssistantMessage to JSONL
       if (stepResult.text || stepResult.toolCalls.length > 0) {

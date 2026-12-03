@@ -25,12 +25,28 @@ Core operating principles:
  */
 export class ContextManager {
   private readonly stablePrefix: string;
+  private calibrationFactor = 1.0;
 
   constructor(
     private readonly config: DanCoderConfig,
     extraStableSections: string[] = [],
   ) {
     this.stablePrefix = this.buildStablePrefix(extraStableSections);
+  }
+
+  /**
+   * Calibrates future token estimates using real promptTokens reported by the LLM API.
+   */
+  calibrateFromUsage(estimatedTokens: number, actualPromptTokens: number): void {
+    if (estimatedTokens <= 200 || actualPromptTokens <= 200) return;
+    const ratio = actualPromptTokens / estimatedTokens;
+    // Smooth EMA update clamped to sensible bounds
+    const clamped = Math.max(0.5, Math.min(2.5, ratio));
+    this.calibrationFactor = this.calibrationFactor * 0.6 + clamped * 0.4;
+  }
+
+  getCalibrationFactor(): number {
+    return this.calibrationFactor;
   }
 
   private buildStablePrefix(extraStableSections: string[]): string {
@@ -80,7 +96,39 @@ export class ContextManager {
       chars += (m.content ?? "").length + (m.thinking ?? "").length;
       if (m.toolCalls) chars += JSON.stringify(m.toolCalls).length;
     }
-    return Math.ceil(chars / 3.5);
+    return Math.ceil((chars / 3.5) * this.calibrationFactor);
+  }
+
+  /**
+   * Tier-1 Micro-Compaction (zero LLM cost): collapses older oversized tool_result bodies
+   * while keeping recent messages and full user/assistant dialogue intact.
+   */
+  microCompactMessages(
+    messages: ChatMessage[],
+    keepRecent = 6,
+    minToolChars = 600,
+  ): { messages: ChatMessage[]; compactedCount: number } {
+    const cutoff = Math.max(0, messages.length - keepRecent);
+    let compactedCount = 0;
+
+    const out = messages.map((msg, idx) => {
+      if (idx < cutoff && msg.role === "tool" && msg.content.length > minToolChars) {
+        compactedCount += 1;
+        const firstLine = msg.content.split(/\r?\n/)[0]?.slice(0, 100) ?? "";
+        const refPart = msg.truncatedRef ? ` Full log: ${msg.truncatedRef}` : "";
+        return {
+          ...msg,
+          content: `[Micro-compacted ${msg.toolName ?? "tool"} output (${msg.content.length} chars): ${firstLine}...${refPart}]`,
+        };
+      }
+      return msg;
+    });
+
+    return { messages: out, compactedCount };
+  }
+
+  shouldMicroCompact(estimatedTokens: number): boolean {
+    return estimatedTokens >= this.config.maxContextTokens * 0.65;
   }
 
   /**
@@ -104,7 +152,7 @@ export class ContextManager {
     tools: LLMToolSchema[],
     dynamicReminders: string[] = [],
     abortSignal?: AbortSignal,
-  ): { payload: LLMRequestPayload; estimatedTokens: number } {
+  ): { payload: LLMRequestPayload; estimatedTokens: number; microCompactedCount: number } {
     const active = session.getActiveViewMessages();
     if (dynamicReminders.length > 0) {
       active.push({
@@ -113,8 +161,19 @@ export class ContextManager {
       });
     }
 
-    const normalized = this.normalizeMessages(active);
-    const estimatedTokens = this.estimatePayloadTokens(normalized, tools);
+    let normalized = this.normalizeMessages(active);
+    let estimatedTokens = this.estimatePayloadTokens(normalized, tools);
+    let microCompactedCount = 0;
+
+    // Tier-1 Micro-Compaction before hitting Tier-2 Full LLM Compaction
+    if (this.shouldMicroCompact(estimatedTokens)) {
+      const micro = this.microCompactMessages(normalized);
+      if (micro.compactedCount > 0) {
+        normalized = micro.messages;
+        microCompactedCount = micro.compactedCount;
+        estimatedTokens = this.estimatePayloadTokens(normalized, tools);
+      }
+    }
 
     return {
       payload: {
@@ -127,6 +186,7 @@ export class ContextManager {
         abortSignal,
       },
       estimatedTokens,
+      microCompactedCount,
     };
   }
 

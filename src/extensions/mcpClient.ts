@@ -190,6 +190,7 @@ export class McpClientManager {
           description: `[MCP:${conn.config.name}] ${tool.description ?? tool.name}`,
           readOnly: false,
           riskLevel: "moderate",
+          deferred: true,
           schema: z.record(z.unknown()),
           jsonSchema: tool.inputSchema ?? { type: "object", properties: {} },
           execute: async (args) => {

@@ -1,5 +1,5 @@
 {
-  "step": 105,
+  "step": 116,
   "topology": "pipeline",
   "nodes": [
     {
@@ -41,7 +41,7 @@
             "src/core/contextManager.ts",
             "src/core/sessionStore.ts"
           ],
-          "last_tag": "node-core_transform_perceive-s103",
+          "last_tag": "node-core_transform_perceive-s111",
           "role": "entry",
           "impl": "built",
           "verify": {
@@ -73,7 +73,7 @@
             "src/core/reactLoop.ts",
             "src/core/eventBus.ts"
           ],
-          "last_tag": "node-core_transform_act-s92",
+          "last_tag": "node-core_transform_act-s112",
           "role": "exit",
           "impl": "built",
           "verify": {
@@ -120,7 +120,7 @@
         "src/ui/headlessRunner.ts",
         "src/cli.tsx"
       ],
-      "last_tag": "node-final_output-s102",
+      "last_tag": "node-final_output-s116",
       "role": "exit",
       "impl": "built",
       "verify": {
@@ -148,7 +148,7 @@
             "src/tools/permissionGate.ts",
             "src/tools/toolPipeline.ts"
           ],
-          "last_tag": "node-tool_pipeline_in-s82",
+          "last_tag": "node-tool_pipeline_in-s113",
           "role": "entry",
           "impl": "built",
           "verify": {
@@ -166,7 +166,7 @@
             "src/tools/builtinTools.ts",
             "src/tools/sandbox.ts"
           ],
-          "last_tag": "node-tool_pipeline_core-s83",
+          "last_tag": "node-tool_pipeline_core-s114",
           "impl": "built",
           "verify": {
             "level": "api",
@@ -218,7 +218,7 @@
       "stage": "",
       "spec": "零第三方重依赖实现 MCP JSON-RPC 2.0 over Stdio 客户端：读取 settings.json 中的 mcpServers 配置，完成 initialize/tools_list 握手并将外部工具封装为 mcp__<server>__<tool> 动态注册到 ToolPipeline；支持 /mcp 查看连接状态并在退出时优雅关闭子进程",
       "file_path": "src/extensions/mcpClient.ts",
-      "last_tag": "node-mcp_client-s68",
+      "last_tag": "node-mcp_client-s115",
       "impl": "built",
       "verify": {
         "level": "unit",
@@ -278,12 +278,20 @@
     {
       "id": "deferred_tool_search",
       "label": "工具延迟加载与 tool_search",
-      "status": "fog",
+      "status": "solid",
       "type": "port",
       "stage": "",
-      "spec": "支持工具标记 deferred=true，默认不发送完整 JSON Schema，通过内置 tool_search 按需检索并激活进当前会话工具集",
-      "file_path": "",
-      "last_tag": ""
+      "spec": "为 ToolDefinition 增加 deferred 标记(MCP 外部工具默认 deferred=true 不占初始 Schema Token)；ToolPipeline 维护会话级 activatedDeferred 集合并注册只读 tool_search(query) 工具，按关键词匹配动态激活目标工具的完整 JSON Schema 并在下一 ReAct Step 生效",
+      "file_path": [
+        "src/tools/toolPipeline.ts",
+        "src/extensions/mcpClient.ts"
+      ],
+      "last_tag": "node-deferred_tool_search-s109",
+      "impl": "built",
+      "verify": {
+        "level": "unit",
+        "date": "2026-12-03"
+      }
     },
     {
       "id": "plugin_loader",
@@ -378,6 +386,11 @@
       "from": "plan_tracker",
       "to": "core_transform",
       "contract": "PlanState & UpdatePlanTool"
+    },
+    {
+      "from": "deferred_tool_search",
+      "to": "tool_pipeline",
+      "contract": "DeferredToolCatalog & ToolSearchActivation"
     }
   ]
 }

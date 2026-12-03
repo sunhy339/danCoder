@@ -195,4 +195,27 @@ describe("core_transform ring subsystem", () => {
     expect(toolMsg?.isError).toBe(true);
     expect(toolMsg?.content).toContain("Interrupted by user");
   });
+
+  it("calibrates token estimates from real usage and micro-compacts older oversized tool outputs", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-micro-"));
+    const cfg = makeTempConfig(tmp);
+    const ctx = new ContextManager(cfg);
+
+    ctx.calibrateFromUsage(1000, 1500);
+    expect(ctx.getCalibrationFactor()).toBeGreaterThan(1.0);
+
+    const bigOutput = "A".repeat(1200);
+    const msgs = [
+      { role: "user" as const, content: "task" },
+      { role: "tool" as const, toolName: "read_file", content: bigOutput, truncatedRef: "out.log" },
+      { role: "assistant" as const, content: "ok 1" },
+      { role: "user" as const, content: "next" },
+      { role: "assistant" as const, content: "ok 2" },
+      { role: "tool" as const, toolName: "read_file", content: bigOutput },
+    ];
+    const micro = ctx.microCompactMessages(msgs, 3, 600);
+    expect(micro.compactedCount).toBe(1);
+    expect(micro.messages[1].content).toContain("Micro-compacted read_file output");
+    expect(micro.messages[5].content).toBe(bigOutput); // recent message kept intact
+  });
 });

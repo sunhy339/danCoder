@@ -146,13 +146,13 @@ const MarkdownLite: React.FC<{ text: string }> = ({ text }) => {
 export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }) => {
   const { exit } = useApp();
   const { stdout } = useStdout();
-  const [safeWidth, setSafeWidth] = useState(() => Math.max(40, (stdout.columns || 80) - 2));
+  const [safeWidth, setSafeWidth] = useState(() => Math.max(40, (stdout.columns || 80) - 4));
   const idCounter = useRef(0);
   const nextId = () => `h_${++idCounter.current}`;
 
   useEffect(() => {
     const onResize = () => {
-      setSafeWidth(Math.max(40, (stdout.columns || 80) - 2));
+      setSafeWidth(Math.max(40, (stdout.columns || 80) - 4));
     };
     stdout.on("resize", onResize);
     return () => {
@@ -816,8 +816,8 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
     }
   });
 
-  const divider = "-".repeat(safeWidth);
-  const bannerRule = "=".repeat(safeWidth);
+  const divider = "-".repeat(Math.max(20, safeWidth - 2));
+  const bannerRule = "=".repeat(Math.max(20, safeWidth - 2));
 
   return (
     <Box flexDirection="column" width={safeWidth}>
@@ -1084,6 +1084,7 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
       {/* Full-duplex Input Box (pure ASCII dividers to avoid Windows CJK box-drawing wrap) */}
       <Box flexDirection="column" width={safeWidth}>
         <Text
+          wrap="truncate"
           color={
             autocomplete.mode === "shell"
               ? "yellow"
@@ -1112,6 +1113,7 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
           <Text>{input.slice(cursorPos + 1)}</Text>
         </Box>
         <Text
+          wrap="truncate"
           color={
             autocomplete.mode === "shell"
               ? "yellow"

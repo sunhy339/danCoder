@@ -223,25 +223,55 @@ export function createBuiltinTools(): ToolDefinition<any>[] {
     },
   };
 
-  const editFileTool: ToolDefinition<{ path: string; old_str: string; new_str: string }> = {
+  const editFileTool: ToolDefinition<{
+    path: string;
+    old_str?: string;
+    new_str?: string;
+    edits?: Array<{ old_str: string; new_str: string }>;
+  }> = {
     name: "edit_file",
     description:
-      "Replace an exact unique substring (old_str) with new_str in a workspace file and return a diff.",
+      "Replace one or more exact unique substrings in a workspace file atomically (provide either old_str+new_str OR edits[]). All edits are validated before writing; if any fails, the file is unchanged.",
     readOnly: false,
     riskLevel: "moderate",
-    schema: z.object({
-      path: z.string().min(1),
-      old_str: z.string().min(1),
-      new_str: z.string(),
-    }),
+    schema: z
+      .object({
+        path: z.string().min(1),
+        old_str: z.string().min(1).optional(),
+        new_str: z.string().optional(),
+        edits: z
+          .array(
+            z.object({
+              old_str: z.string().min(1),
+              new_str: z.string(),
+            }),
+          )
+          .min(1)
+          .optional(),
+      })
+      .refine((v) => Boolean(v.edits?.length) || (v.old_str !== undefined && v.new_str !== undefined), {
+        message: "Provide either (old_str and new_str) or edits[]",
+      }),
     jsonSchema: {
       type: "object",
       properties: {
         path: { type: "string", description: "File path to edit" },
-        old_str: { type: "string", description: "Exact existing text to replace" },
-        new_str: { type: "string", description: "Replacement text" },
+        old_str: { type: "string", description: "Exact existing text to replace (single edit)" },
+        new_str: { type: "string", description: "Replacement text (single edit)" },
+        edits: {
+          type: "array",
+          description: "Atomic list of {old_str, new_str} replacements to apply together",
+          items: {
+            type: "object",
+            properties: {
+              old_str: { type: "string" },
+              new_str: { type: "string" },
+            },
+            required: ["old_str", "new_str"],
+          },
+        },
       },
-      required: ["path", "old_str", "new_str"],
+      required: ["path"],
     },
     async execute(args, ctx) {
       const abs = resolveSafePath(ctx.workspaceRoot, args.path);
@@ -249,24 +279,68 @@ export function createBuiltinTools(): ToolDefinition<any>[] {
         return { output: `File not found: ${args.path}`, isError: true };
       }
       const original = fs.readFileSync(abs, "utf8");
-      const firstIdx = original.indexOf(args.old_str);
-      if (firstIdx === -1) {
+      const batch =
+        args.edits && args.edits.length > 0
+          ? args.edits
+          : [{ old_str: args.old_str!, new_str: args.new_str! }];
+
+      // 1. Validate all edits atomically against the original file (unique + non-overlapping)
+      const located: Array<{ start: number; end: number; old_str: string; new_str: string }> = [];
+      const errors: string[] = [];
+
+      batch.forEach((ed, idx) => {
+        const firstIdx = original.indexOf(ed.old_str);
+        if (firstIdx === -1) {
+          errors.push(`Edit #${idx + 1}: old_str not found in ${args.path}.`);
+          return;
+        }
+        if (original.indexOf(ed.old_str, firstIdx + 1) !== -1) {
+          errors.push(
+            `Edit #${idx + 1}: old_str matched multiple locations; add surrounding context to make it unique.`,
+          );
+          return;
+        }
+        located.push({
+          start: firstIdx,
+          end: firstIdx + ed.old_str.length,
+          old_str: ed.old_str,
+          new_str: ed.new_str,
+        });
+      });
+
+      if (errors.length > 0) {
         return {
-          output: `old_str not found in ${args.path}. Read the file first to verify exact text.`,
+          output: `Atomic edit aborted (file unchanged):\n${errors.join("\n")}`,
           isError: true,
         };
       }
-      if (original.indexOf(args.old_str, firstIdx + 1) !== -1) {
-        return {
-          output: `old_str matched multiple locations in ${args.path}. Provide more surrounding context to make it unique.`,
-          isError: true,
-        };
+
+      // Check for overlapping ranges
+      located.sort((a, b) => a.start - b.start);
+      for (let i = 1; i < located.length; i++) {
+        if (located[i].start < located[i - 1].end) {
+          return {
+            output: `Atomic edit aborted: edits overlap in ${args.path}. Combine neighboring changes into one edit.`,
+            isError: true,
+          };
+        }
       }
-      const updated =
-        original.slice(0, firstIdx) + args.new_str + original.slice(firstIdx + args.old_str.length);
+
+      // 2. Apply from end to start so indices remain exact
+      let updated = original;
+      for (let i = located.length - 1; i >= 0; i--) {
+        const h = located[i];
+        updated = updated.slice(0, h.start) + h.new_str + updated.slice(h.end);
+      }
+
       fs.writeFileSync(abs, updated, "utf8");
-      const diff = buildSimpleDiff(args.path, args.old_str, args.new_str);
-      return { output: `Edited ${args.path} successfully.\n${diff}`, diff };
+      const diff = located
+        .map((h) => buildSimpleDiff(args.path, h.old_str, h.new_str))
+        .join("\n");
+      return {
+        output: `Edited ${args.path} successfully (${located.length} edit${located.length > 1 ? "s" : ""}).\n${diff}`,
+        diff,
+      };
     },
   };
 

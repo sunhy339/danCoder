@@ -190,4 +190,93 @@ describe("tool_pipeline subsystem", () => {
     expect(r5.decision).toBe("deny");
     expect(prompts).toEqual(["run_shell:python", "run_shell:winget install"]);
   });
+
+  it("supports atomic multi-edit batching and rolls back completely if any edit fails", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-multiedit-"));
+    const file = path.join(tmp, "app.ts");
+    fs.writeFileSync(file, "const a = 1;\nconst b = 2;\nconst c = 3;\n", "utf8");
+
+    const editTool = createBuiltinTools().find((t) => t.name === "edit_file")!;
+    const ctx = { workspaceRoot: tmp, sessionId: "s1", sandbox: new LocalGuardedSandbox() };
+
+    // Failing second edit must leave file completely untouched
+    const failRes = await editTool.execute(
+      {
+        path: "app.ts",
+        edits: [
+          { old_str: "const a = 1;", new_str: "const a = 10;" },
+          { old_str: "const missing = 99;", new_str: "const x = 0;" },
+        ],
+      },
+      ctx,
+    );
+    expect(failRes.isError).toBe(true);
+    expect(fs.readFileSync(file, "utf8")).toContain("const a = 1;");
+
+    // Valid multi-edit applies both atomically
+    const okRes = await editTool.execute(
+      {
+        path: "app.ts",
+        edits: [
+          { old_str: "const a = 1;", new_str: "const a = 10;" },
+          { old_str: "const c = 3;", new_str: "const c = 30;" },
+        ],
+      },
+      ctx,
+    );
+    expect(okRes.isError).toBeFalsy();
+    const updated = fs.readFileSync(file, "utf8");
+    expect(updated).toContain("const a = 10;");
+    expect(updated).toContain("const b = 2;");
+    expect(updated).toContain("const c = 30;");
+  });
+
+  it("hides deferred tools from initial schemas and activates them via tool_search", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-defer-"));
+    const cfg = makeConfig(tmp);
+    const bus = new AgentEventBus();
+    const hooks = new HookEngine(tmp);
+    const gate = new PermissionGate("bypass", bus);
+    const sandbox = new LocalGuardedSandbox();
+
+    const pipeline = new ToolPipeline(
+      cfg,
+      createBuiltinTools(),
+      hooks,
+      gate,
+      sandbox,
+      bus,
+      () => tmp,
+      () => "s1",
+    );
+
+    const { z } = await import("zod");
+    pipeline.registerTools([
+      {
+        name: "mcp__github__create_issue",
+        description: "Create a GitHub issue in a repository",
+        readOnly: false,
+        riskLevel: "moderate",
+        deferred: true,
+        schema: z.object({ title: z.string() }),
+        jsonSchema: { type: "object", properties: { title: { type: "string" } } },
+        execute: async () => ({ output: "created" }),
+      },
+    ]);
+
+    // Hidden before search
+    expect(pipeline.getToolSchemas().some((s) => s.name === "mcp__github__create_issue")).toBe(false);
+
+    // Search activates it
+    const res = await pipeline.executeBatch({
+      turnId: "t1",
+      step: 1,
+      calls: [{ id: "c1", name: "tool_search", arguments: { query: "github issue" } }],
+    });
+    expect(res.results[0].isError).toBe(false);
+    expect(res.results[0].content).toContain("mcp__github__create_issue");
+
+    // Now visible in schemas for next step!
+    expect(pipeline.getToolSchemas().some((s) => s.name === "mcp__github__create_issue")).toBe(true);
+  });
 });

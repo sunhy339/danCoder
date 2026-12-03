@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type {
   DanCoderConfig,
   LLMToolSchema,
@@ -20,6 +21,7 @@ import { guardToolOutput } from "./outputGuard.js";
  */
 export class ToolPipeline implements ToolPipelineExecutor {
   private registry = new Map<string, ToolDefinition<any>>();
+  private activatedDeferred = new Set<string>();
 
   constructor(
     private readonly config: DanCoderConfig,
@@ -34,6 +36,75 @@ export class ToolPipeline implements ToolPipelineExecutor {
     for (const t of tools) {
       this.registry.set(t.name, t);
     }
+    this.registry.set("tool_search", this.createToolSearchTool());
+  }
+
+  private createToolSearchTool(): ToolDefinition<{ query: string; limit?: number }> {
+    return {
+      name: "tool_search",
+      description:
+        "Search deferred/MCP tools by keyword and activate their full schemas for immediate use in the next step.",
+      readOnly: true,
+      riskLevel: "safe",
+      schema: z.object({
+        query: z.string().min(1),
+        limit: z.number().int().positive().max(15).optional(),
+      }),
+      jsonSchema: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Keywords to search tool names and descriptions" },
+          limit: { type: "integer", description: "Max tools to activate (default 8)" },
+        },
+        required: ["query"],
+      },
+      execute: async (args) => {
+        const matched = this.searchAndActivateDeferred(args.query, args.limit ?? 8);
+        if (matched.length === 0) {
+          const allDeferred = [...this.registry.values()]
+            .filter((t) => t.deferred)
+            .map((t) => t.name);
+          return {
+            output:
+              allDeferred.length === 0
+                ? "No deferred tools are currently registered."
+                : `No deferred tools matched "${args.query}". Available deferred tools: ${allDeferred.slice(0, 20).join(", ")}`,
+          };
+        }
+        const lines = matched.map((t) => `- ${t.name}: ${t.description}`);
+        return {
+          output: `Activated ${matched.length} deferred tool(s) for this session (now callable):\n${lines.join("\n")}`,
+        };
+      },
+    };
+  }
+
+  searchAndActivateDeferred(query: string, limit = 8): ToolDefinition<any>[] {
+    const tokens = query
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean);
+    const scored: Array<{ tool: ToolDefinition<any>; score: number }> = [];
+
+    for (const tool of this.registry.values()) {
+      if (!tool.deferred) continue;
+      const hay = `${tool.name} ${tool.description}`.toLowerCase();
+      let score = 0;
+      for (const tok of tokens) {
+        if (tool.name.toLowerCase().includes(tok)) score += 3;
+        else if (hay.includes(tok)) score += 1;
+      }
+      if (score > 0 || query.trim() === "*") {
+        scored.push({ tool, score: Math.max(1, score) });
+      }
+    }
+
+    scored.sort((a, b) => b.score - a.score);
+    const top = scored.slice(0, limit).map((s) => s.tool);
+    for (const t of top) {
+      this.activatedDeferred.add(t.name);
+    }
+    return top;
   }
 
   registerTools(tools: ToolDefinition<any>[]): void {
@@ -47,11 +118,13 @@ export class ToolPipeline implements ToolPipelineExecutor {
   }
 
   getToolSchemas(): LLMToolSchema[] {
-    return [...this.registry.values()].map((t) => ({
-      name: t.name,
-      description: t.description,
-      parameters: t.jsonSchema,
-    }));
+    return [...this.registry.values()]
+      .filter((t) => !t.deferred || this.activatedDeferred.has(t.name))
+      .map((t) => ({
+        name: t.name,
+        description: t.description,
+        parameters: t.jsonSchema,
+      }));
   }
 
   async executeBatch(batch: ToolCallBatch): Promise<ToolResultBatch> {
