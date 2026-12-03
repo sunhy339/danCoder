@@ -32,6 +32,7 @@ Options:
   --compact-ratio <ratio>     Auto-compaction ratio 0.3-0.95 (default: 0.8)
   --max-steps <n>             Max ReAct tool steps per turn (default: 25)
   --tool-timeout <ms>         Single tool timeout in ms (default: 30000)
+  --disable-plugin <name>     Skip loading a specific plugin at startup (repeatable)
   -h, --help                  Show this help message
 `;
 
@@ -54,6 +55,7 @@ function parseArgs(argv: string[]) {
     compactThresholdRatio?: number;
     maxStepsPerTurn?: number;
     toolTimeoutMs?: number;
+    disabledPlugins?: string[];
     resume?: string;
   } = {};
 
@@ -98,6 +100,8 @@ function parseArgs(argv: string[]) {
     } else if (a === "--tool-timeout" && argv[i + 1]) {
       const n = Number(argv[++i]);
       if (Number.isFinite(n) && n >= 1000) args.toolTimeoutMs = Math.round(n);
+    } else if (a === "--disable-plugin" && argv[i + 1]) {
+      args.disabledPlugins = [...(args.disabledPlugins ?? []), argv[++i]];
     } else if (a === "--resume" && argv[i + 1]) {
       args.resume = argv[++i];
     }
@@ -121,6 +125,7 @@ async function main() {
     compactThresholdRatio: cli.compactThresholdRatio,
     maxStepsPerTurn: cli.maxStepsPerTurn,
     toolTimeoutMs: cli.toolTimeoutMs,
+    disabledPlugins: cli.disabledPlugins,
   });
 
   if (!config.apiKey) {

@@ -48,16 +48,28 @@ export class HookEngine {
     private readonly commandRules: HookCommandRule[] = [],
   ) {}
 
-  registerPreTool(fn: PreToolMiddleware): void {
+  registerPreTool(fn: PreToolMiddleware): () => void {
     this.preToolMiddlewares.push(fn);
+    return () => {
+      const idx = this.preToolMiddlewares.indexOf(fn);
+      if (idx >= 0) this.preToolMiddlewares.splice(idx, 1);
+    };
   }
 
-  registerPostTool(fn: PostToolMiddleware): void {
+  registerPostTool(fn: PostToolMiddleware): () => void {
     this.postToolMiddlewares.push(fn);
+    return () => {
+      const idx = this.postToolMiddlewares.indexOf(fn);
+      if (idx >= 0) this.postToolMiddlewares.splice(idx, 1);
+    };
   }
 
-  registerStop(fn: StopMiddleware): void {
+  registerStop(fn: StopMiddleware): () => void {
     this.stopMiddlewares.push(fn);
+    return () => {
+      const idx = this.stopMiddlewares.indexOf(fn);
+      if (idx >= 0) this.stopMiddlewares.splice(idx, 1);
+    };
   }
 
   getRules(): readonly HookCommandRule[] {

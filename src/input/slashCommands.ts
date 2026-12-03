@@ -24,7 +24,7 @@ export interface SlashCommandContext {
   resolveSkillPrompt(name: string, arg: string): string | null;
   handleMemoryCommand(arg: string): string;
   listMcpSummary(): string;
-  listPluginsSummary(): string;
+  handlePluginsCommand(arg: string): Promise<string> | string;
   handleSubagentsCommand(arg: string): string;
   handleTasksCommand(arg: string): string;
   handleRepoMapCommand(arg: string): string;
@@ -67,7 +67,7 @@ const BUILTIN_HELP = [
   "  /skills                     List discovered SKILL.md skills (invoke via /<skill-name>)",
   "  /memory [add <topic> <note>] View or add persistent cross-session memories",
   "  /mcp                        Show connected MCP servers and external tools",
-  "  /plugins                    Show loaded .dancoder/plugins/*.mjs plugins",
+  "  /plugins [reload|enable|disable|scaffold]  Manage Mini-Cordis plugins with hot-reload",
   "  /subagents [id|cleanup]     List subagents, inspect readable trace, or cleanup git worktrees",
   "  /tasks [id|stop <id>]       List background daemon tasks, view logs, or stop a task",
   "  /repomap [dir]              Display reference-ranked structural RepoMap of workspace",
@@ -223,7 +223,7 @@ export async function handleSlashCommand(
       return { handled: true, output: ctx.listMcpSummary() };
 
     case "plugins":
-      return { handled: true, output: ctx.listPluginsSummary() };
+      return { handled: true, output: await ctx.handlePluginsCommand(arg) };
 
     case "subagents":
       return { handled: true, output: ctx.handleSubagentsCommand(arg) };

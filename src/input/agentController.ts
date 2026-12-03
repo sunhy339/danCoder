@@ -131,11 +131,22 @@ export class AgentController {
       config.workspaceRoot,
       this.session.sessionDir,
     );
-    this.pluginLoader = new PluginLoader(config.workspaceRoot, this.hookEngine);
+    this.pluginLoader = new PluginLoader(config.workspaceRoot, this.hookEngine, {
+      eventBus: this.eventBus,
+      disabledPlugins: config.disabledPlugins,
+      pluginConfigs: config.pluginConfigs,
+    });
     this.diagnosticsEngine = new DiagnosticsEngine(config.workspaceRoot);
     this.backgroundTasks = new BackgroundTaskManager(config.workspaceRoot);
     this.repoMapEngine = new RepoMapEngine(config.workspaceRoot);
     this.persistentLsp = new PersistentLspManager(config.workspaceRoot, config.lspServers ?? []);
+
+    // Expose core host services to Mini-Cordis plugins via ctx.getService(...)
+    this.pluginLoader.registerService("eventBus", this.eventBus);
+    this.pluginLoader.registerService("sandbox", this.sandbox);
+    this.pluginLoader.registerService("lsp", this.persistentLsp);
+    this.pluginLoader.registerService("repoMap", this.repoMapEngine);
+    this.pluginLoader.registerService("config", this.config);
 
     // Copy-On-Write file snapshot before any write_file / edit_file executes
     this.hookEngine.registerPreTool(({ toolName, args }) => {
@@ -174,6 +185,10 @@ export class AgentController {
     });
 
     this.toolPipeline = this.createPipeline();
+    this.pluginLoader.setToolSyncHandlers(
+      (tool) => this.toolPipeline.registerTools([tool]),
+      (toolName) => this.toolPipeline.unregisterTool(toolName),
+    );
     this.reactLoop = this.createLoop();
     this.reactLoop.setCumulativeUsage(this.session.getCumulativeUsage());
   }
@@ -207,6 +222,7 @@ export class AgentController {
       ...this.subagentRunner.createTools(),
       ...this.backgroundTasks.createTools(),
       this.createAskUserQuestionTool(),
+      this.pluginLoader.createManageTool(),
       ...this.pluginLoader.getTools(),
       ...this.mcpClient.createToolDefinitions(),
     ];
@@ -287,6 +303,7 @@ export class AgentController {
     this.interrupt();
     this.subagentRunner.abortAll();
     this.backgroundTasks.stopAll();
+    this.pluginLoader.disposeAll();
     this.persistentLsp.dispose();
     this.sandbox.dispose?.();
     this.mcpClient.closeAll();
@@ -879,7 +896,19 @@ export class AgentController {
             : "No persistent memories yet. Use /memory add <topic> <note> or ask the agent to remember something.";
         },
         listMcpSummary: () => this.mcpClient.getStatusSummary(),
-        listPluginsSummary: () => this.pluginLoader.getStatusSummary(),
+        handlePluginsCommand: async (arg: string) => {
+          const parts = arg.trim().split(/\s+/).filter(Boolean);
+          const sub = (parts[0] ?? "").toLowerCase();
+          if (!sub || sub === "list") return this.pluginLoader.getStatusSummary();
+          if (sub === "reload") return this.pluginLoader.reloadPlugin(parts[1]);
+          if (sub === "disable") return this.pluginLoader.disablePlugin(parts[1] ?? "");
+          if (sub === "enable") return this.pluginLoader.enablePlugin(parts[1] ?? "");
+          if (sub === "scaffold") {
+            if (!parts[1]) return "Usage: /plugins scaffold <name> [description]";
+            return this.pluginLoader.scaffoldPlugin(parts[1], parts.slice(2).join(" ") || undefined);
+          }
+          return "Usage: /plugins [list | reload [name] | enable <name> | disable <name> | scaffold <name> [desc]]";
+        },
         handleSubagentsCommand: (arg: string) => this.subagentRunner.getSummary(arg),
         handleTasksCommand: (arg: string) => this.backgroundTasks.getSummary(arg),
         handleRepoMapCommand: (arg: string) => this.repoMapEngine.buildRepoMap(arg || undefined),

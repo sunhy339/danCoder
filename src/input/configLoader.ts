@@ -41,6 +41,8 @@ interface PartialSettingsFile {
   mcpServers?: McpServerConfig[];
   lspServers?: LspServerConfig[];
   webSearch?: WebSearchConfig;
+  disabledPlugins?: string[];
+  pluginConfigs?: Record<string, Record<string, unknown>>;
   permissions?: { allow?: string[]; deny?: string[] };
   providers?: ProviderProfile[];
 }
@@ -69,6 +71,7 @@ export interface CliConfigOverrides {
   toolOutputMaxLines?: number;
   toolOutputMaxBytes?: number;
   toolTimeoutMs?: number;
+  disabledPlugins?: string[];
   sessionsDir?: string;
 }
 
@@ -204,6 +207,15 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
     mcpServers: mergedMcpServers,
     lspServers: mergedLspServers,
     webSearch: mergedWebSearch,
+    disabledPlugins: [
+      ...(userSettings.disabledPlugins ?? []),
+      ...(projectSettings.disabledPlugins ?? []),
+      ...(overrides.disabledPlugins ?? []),
+    ],
+    pluginConfigs: {
+      ...(userSettings.pluginConfigs ?? {}),
+      ...(projectSettings.pluginConfigs ?? {}),
+    },
     permissions: mergedPermissions,
     providers: [...providerMap.values()],
     sessionsDir: overrides.sessionsDir ?? getProjectSessionsDir(workspaceRoot),

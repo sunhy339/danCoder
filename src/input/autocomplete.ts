@@ -47,7 +47,7 @@ const BUILTIN_COMMANDS: SuggestionItem[] = [
   { value: "/skills", label: "/skills", description: "List discovered SKILL.md skills" },
   { value: "/memory", label: "/memory", description: "View or record cross-session memory" },
   { value: "/mcp", label: "/mcp", description: "View connected MCP servers & tools" },
-  { value: "/plugins", label: "/plugins", description: "View loaded .dancoder/plugins/*.mjs plugins" },
+  { value: "/plugins", label: "/plugins [reload|enable|disable|scaffold]", description: "Manage Mini-Cordis plugins with hot-reload" },
   { value: "/subagents", label: "/subagents [id|cleanup]", description: "Inspect subagent traces or cleanup worktrees" },
   { value: "/tasks", label: "/tasks [id|stop <id>]", description: "Manage background daemon tasks & logs" },
   { value: "/repomap", label: "/repomap [dir]", description: "Show ranked structural RepoMap of workspace" },
@@ -106,6 +106,7 @@ export function getSlashSuggestions(
   input: string,
   workspaceRoot: string,
   extraSkills: Array<{ name: string; description: string }> = [],
+  pluginCommands: Array<{ name: string; description: string; pluginName?: string }> = [],
 ): SuggestionItem[] {
   if (!input.startsWith("/") || input.includes(" ")) return [];
   const query = input.toLowerCase();
@@ -117,6 +118,14 @@ export function getSlashSuggestions(
       value: `/${s.name}`,
       label: `/${s.name}`,
       description: `[skill] ${s.description.slice(0, 48)}`,
+    });
+  }
+
+  for (const c of pluginCommands) {
+    all.push({
+      value: `/${c.name}`,
+      label: `/${c.name}`,
+      description: `[plugin${c.pluginName ? `:${c.pluginName}` : ""}] ${c.description.slice(0, 44)}`,
     });
   }
 

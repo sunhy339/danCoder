@@ -1,5 +1,5 @@
 {
-  "step": 235,
+  "step": 236,
   "topology": "pipeline",
   "nodes": [
     {
@@ -302,7 +302,7 @@
       "stage": "",
       "spec": "通过原生 ESM import() 扫描 .dancoder/plugins/*.mjs 与 ~/.dancoder/plugins/*.mjs，调用每个插件导出的 setup(api)，统一暴露 registerTool(默认支持 deferred)、registerCommand、onPreTool、onPostTool 扩展点；提供 /plugins 命令查看已加载插件及错误状态",
       "file_path": "src/extensions/pluginLoader.ts",
-      "last_tag": "node-plugin_loader-s142",
+      "last_tag": "node-plugin_loader-s236",
       "impl": "built",
       "verify": {
         "level": "unit",

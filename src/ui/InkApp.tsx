@@ -331,6 +331,7 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
           input,
           controller.config.workspaceRoot,
           controller.skillLoader.listSkills(),
+          controller.pluginLoader.getCommands(),
         );
         return { mode: items.length > 0 ? "slash" : "none", items, replaceStart: 0 };
       }

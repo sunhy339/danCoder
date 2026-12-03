@@ -1010,4 +1010,79 @@ describe("extensions: skill_loader, memory_store, mcp_client", () => {
     ctrl.dispose();
     watchCtrl.dispose();
   });
+
+  it("supports Mini-Cordis v2 plugins: IoC provide/inject, reversible disable/hooks, hot-reload & manage_plugins scaffold", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-cordis-"));
+    const pluginsRoot = path.join(tmp, ".dancoder", "plugins");
+    const provDir = path.join(pluginsRoot, "z-provider");
+    const consDir = path.join(pluginsRoot, "a-consumer"); // alphabetically first to test topological inject ordering!
+    fs.mkdirSync(provDir, { recursive: true });
+    fs.mkdirSync(consDir, { recursive: true });
+
+    fs.writeFileSync(
+      path.join(provDir, "plugin.json"),
+      JSON.stringify({ name: "z-provider", version: "1.0.0", main: "index.mjs" }),
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(provDir, "index.mjs"),
+      `export function apply(ctx) {
+        ctx.provide("greeter", { hello: (who) => "HI:" + who });
+      }`,
+      "utf8",
+    );
+
+    fs.writeFileSync(
+      path.join(consDir, "plugin.json"),
+      JSON.stringify({ name: "a-consumer", version: "1.0.0", main: "index.mjs", inject: ["greeter"] }),
+      "utf8",
+    );
+    fs.writeFileSync(
+      path.join(consDir, "index.mjs"),
+      `export function apply(ctx) {
+        const g = ctx.getService("greeter");
+        ctx.registerCommand("say", "Say hi via IoC", (arg) => g.hello(arg || "v1"));
+        ctx.onPreTool(({ toolName }) => toolName === "blocked_op" ? { action: "block", reason: "v1-guard" } : { action: "allow" });
+      }`,
+      "utf8",
+    );
+
+    const bus = new AgentEventBus();
+    const hooks = new HookEngine(tmp);
+    const loader = new PluginLoader(tmp, hooks, { eventBus: bus });
+
+    // 1. Topological load: a-consumer waits for z-provider's "greeter" service
+    const loaded = await loader.loadAll();
+    expect(loaded.every((p) => !p.error)).toBe(true);
+    expect(await loader.executeCommand("say", "Dan")).toBe("HI:Dan");
+    expect((await hooks.runPreToolUse("blocked_op", {})).action).toBe("block");
+
+    // 2. Reversible disable: command AND PreToolUse hook are cleanly unwound!
+    loader.disablePlugin("a-consumer");
+    expect(await loader.executeCommand("say", "Dan")).toBeNull();
+    expect((await hooks.runPreToolUse("blocked_op", {})).action).toBe("allow");
+
+    // 3. Hot-reload after editing plugin code on disk
+    fs.writeFileSync(
+      path.join(consDir, "index.mjs"),
+      `export function apply(ctx) {
+        const g = ctx.getService("greeter");
+        ctx.registerCommand("say", "Say hi v2", (arg) => "V2-" + g.hello(arg || "world"));
+      }`,
+      "utf8",
+    );
+    await loader.enablePlugin("a-consumer");
+    expect(await loader.executeCommand("say", "Dan")).toBe("V2-HI:Dan");
+
+    // 4. Creator Mode manage_plugins scaffold + hot-reload
+    const manageTool = loader.createManageTool();
+    const ctx = { workspaceRoot: tmp, sessionId: "s1", sandbox: new LocalGuardedSandbox() };
+    const scaff = await manageTool.execute({ action: "scaffold", name: "demo-ext", description: "Demo ext" }, ctx);
+    expect(scaff.isError).toBeFalsy();
+    const rel = await manageTool.execute({ action: "reload", name: "demo-ext" }, ctx);
+    expect(rel.output).toContain("Hot-reloaded plugin \"demo-ext\"");
+    expect(await loader.executeCommand("demo-ext", "ping")).toContain("[demo-ext]");
+
+    loader.disposeAll();
+  });
 });

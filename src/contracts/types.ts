@@ -83,6 +83,8 @@ export interface DanCoderConfig {
   mcpServers: McpServerConfig[];
   lspServers?: LspServerConfig[];
   webSearch?: WebSearchConfig;
+  disabledPlugins?: string[];
+  pluginConfigs?: Record<string, Record<string, unknown>>;
   permissions: PermissionRules;
   providers: ProviderProfile[];
   sessionsDir: string;
