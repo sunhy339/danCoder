@@ -325,7 +325,16 @@ export const App: React.FC = () => {
       setQueuedSteers((prev) => [...prev, { id: nextId(), text }]);
     } else {
       setAgentStatus({ state: "thinking", step: 1 });
-      setTimeline((prev) => [...prev, { id: nextId(), kind: "user", text, imagesCount: imgs.length }]);
+      setTimeline((prev) => [
+        ...prev,
+        {
+          id: nextId(),
+          kind: "user",
+          text,
+          imagesCount: imgs.length,
+          images: imgs.map((i) => i.dataUrl),
+        },
+      ]);
     }
     try {
       const res = await fetch("/api/chat", {

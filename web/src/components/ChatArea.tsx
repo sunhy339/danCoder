@@ -713,12 +713,23 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 return (
                   <div key={item.id} className="group flex flex-col items-end gap-1">
                     <div className="max-w-[82%] rounded-2xl bg-[#F4F4F5] px-4 py-2.5 text-[14.5px] leading-relaxed text-zinc-900 whitespace-pre-wrap">
-                      {item.text}
-                      {item.imagesCount ? (
-                        <div className="mt-1 font-mono text-[11px] text-zinc-500">
+                      {item.images && item.images.length > 0 ? (
+                        <div className="mb-2 flex flex-wrap gap-2">
+                          {item.images.map((src, idx) => (
+                            <img
+                              key={idx}
+                              src={src}
+                              alt={`attachment-${idx}`}
+                              className="max-h-48 max-w-[240px] rounded-xl border border-zinc-200 object-contain bg-white"
+                            />
+                          ))}
+                        </div>
+                      ) : item.imagesCount ? (
+                        <div className="mb-1 font-mono text-[11px] text-zinc-500">
                           [已附加 {item.imagesCount} 张图片]
                         </div>
                       ) : null}
+                      {item.text}
                     </div>
                     <div className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
                       <button

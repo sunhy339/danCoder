@@ -105,12 +105,30 @@ export async function startDesktopBridgeServer(
     }
   };
 
+  const sanitizeDisplayMessage = (raw: string): string => {
+    const steerMatch = raw.match(
+      /<system-reminder>\s*User sent mid-turn steering update\(s\):\s*([\s\S]*?)\s*<\/system-reminder>/i,
+    );
+    if (steerMatch) {
+      return steerMatch[1]
+        .split(/\r?\n/)
+        .map((ln) => ln.replace(/^\s*-\s+/, "").trim())
+        .filter(Boolean)
+        .join("\n");
+    }
+    return raw.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "").trim();
+  };
+
   const buildStateSnapshot = () => {
     const usage = controller.getCumulativeUsage();
     const cached = usage.cachedTokens ?? 0;
     const cacheHitRate =
       usage.promptTokens > 0 ? Math.round((cached / usage.promptTokens) * 100) : 0;
     const estimatedCostUsd = estimateUsageCostUsd(controller.config.model, usage);
+    const recentMessages = controller
+      .getRecentSessionMessages(20)
+      .map((m) => ({ ...m, content: sanitizeDisplayMessage(m.content) }))
+      .filter((m) => m.content.length > 0);
     return {
       workspaceRoot: controller.config.workspaceRoot,
       sessionId: controller.getSessionId(),
@@ -135,7 +153,7 @@ export async function startDesktopBridgeServer(
       plan: controller.planTracker.getPlan(),
       checkpoints: controller.checkpointManager.listCheckpoints(),
       sessions: controller.listSavedSessions(),
-      recentMessages: controller.getRecentSessionMessages(20),
+      recentMessages,
       plugins: controller.pluginLoader.getLoadedPlugins(),
       pluginsSummary: controller.pluginLoader.getStatusSummary(),
       lspSummary: controller.persistentLsp.getStatusSummary(),
