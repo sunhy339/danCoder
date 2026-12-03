@@ -14,6 +14,7 @@ import { DiagnosticsEngine } from "../lspDiagnostics.js";
 import { BackgroundTaskManager } from "../backgroundTaskManager.js";
 import { RepoMapEngine } from "../repoMap.js";
 import { PersistentLspManager, StdioLspClient } from "../persistentLsp.js";
+import { createWebTools } from "../../tools/webTools.js";
 import { AnthropicNativeProvider } from "../../core/anthropicProvider.js";
 import { estimateUsageCostUsd } from "../../core/costEstimator.js";
 import { createDeterministicEvalMockProvider, runEvalSuite } from "../../eval/evalRunner.js";
@@ -885,6 +886,50 @@ describe("extensions: skill_loader, memory_store, mcp_client", () => {
       expect(diags[0]).toContain("[LSP:TS]");
     } finally {
       mgr.dispose();
+    }
+  });
+
+  it("exposes always-on web_search with multi-source SearXNG JSON search", async () => {
+    const server = http.createServer((req, res) => {
+      if (req.url?.startsWith("/search?")) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            results: [
+              {
+                title: "TypeScript 5.8 Release Notes",
+                url: "https://www.typescriptlang.org/docs/",
+                content: "New language features and compiler improvements.",
+              },
+            ],
+          }),
+        );
+      } else {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const port = (server.address() as { port: number }).port;
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-web-"));
+
+    try {
+      const [webSearch, webFetch] = createWebTools({
+        searxngUrl: `http://127.0.0.1:${port}`,
+      });
+      expect(webSearch.deferred).toBe(false);
+      expect(webFetch.deferred).toBe(false);
+
+      const res = await webSearch.execute(
+        { query: "typescript 5.8", max_results: 3 },
+        { workspaceRoot: tmp, sessionId: "s1", sandbox: new LocalGuardedSandbox() },
+      );
+      expect(res.isError).toBeFalsy();
+      expect(res.output).toContain("[web_search · searxng]");
+      expect(res.output).toContain("TypeScript 5.8 Release Notes");
+    } finally {
+      server.close();
     }
   });
 });

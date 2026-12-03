@@ -57,6 +57,12 @@ export interface LspServerConfig {
   args?: string[];
 }
 
+export interface WebSearchConfig {
+  tavilyApiKey?: string;
+  braveApiKey?: string;
+  searxngUrl?: string;
+}
+
 export interface DanCoderConfig {
   workspaceRoot: string;
   apiKey: string;
@@ -76,6 +82,7 @@ export interface DanCoderConfig {
   hooks: HookCommandRule[];
   mcpServers: McpServerConfig[];
   lspServers?: LspServerConfig[];
+  webSearch?: WebSearchConfig;
   permissions: PermissionRules;
   providers: ProviderProfile[];
   sessionsDir: string;

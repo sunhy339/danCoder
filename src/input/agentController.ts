@@ -197,7 +197,7 @@ export class AgentController {
   private createPipeline(): ToolPipeline {
     const tools = [
       ...createBuiltinTools(),
-      ...createWebTools(),
+      ...createWebTools(this.config.webSearch),
       ...this.repoMapEngine.createTools(),
       ...this.persistentLsp.createTools(),
       this.skillLoader.createTool(),

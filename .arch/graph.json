@@ -1,5 +1,5 @@
 {
-  "step": 221,
+  "step": 226,
   "topology": "pipeline",
   "nodes": [
     {
@@ -485,18 +485,23 @@
     },
     {
       "id": "multi_source_web_search",
-      "label": "? Multi-Source Web Search",
-      "status": "hole",
+      "label": "Multi-Source Web Search",
+      "status": "solid",
       "type": "port",
       "stage": "",
-      "spec": "Configurable multi-provider web search (Tavily/Brave/SearXNG/DDG fallback)",
-      "file_path": "",
-      "last_tag": ""
+      "spec": "Always-exposed web_search & web_fetch tools with 4-provider automatic fallback chain: Tavily API -> Brave Search API -> SearXNG JSON -> DuckDuckGo HTML, configured via settings.json webSearch or TAVILY_API_KEY/BRAVE_API_KEY/SEARXNG_URL env vars.",
+      "file_path": "src/tools/webTools.ts",
+      "last_tag": "node-multi_source_web_search-s224",
+      "impl": "built",
+      "verify": {
+        "level": "unit",
+        "date": "2026-12-03"
+      }
     },
     {
       "id": "headless_schema_watch",
-      "label": "Headless Schema & Watch Mode",
-      "status": "fog",
+      "label": "? Headless Schema & Watch Mode",
+      "status": "hole",
       "type": "port",
       "stage": "",
       "spec": "JSON Schema constrained headless output (--output-schema) + file/test watch auto-fix loop",
@@ -636,6 +641,11 @@
       "from": "tool_pipeline",
       "to": "multi_source_web_search",
       "contract": "Multi-provider web search with fallback chain"
+    },
+    {
+      "from": "final_output",
+      "to": "headless_schema_watch",
+      "contract": "Constrained JSON Schema output & file/test watch auto-fix loop"
     }
   ]
 }

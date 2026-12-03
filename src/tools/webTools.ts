@@ -1,5 +1,11 @@
 import { z } from "zod";
-import type { ToolDefinition } from "../contracts/types.js";
+import type { ToolDefinition, WebSearchConfig } from "../contracts/types.js";
+
+export interface SearchHit {
+  title: string;
+  url: string;
+  snippet: string;
+}
 
 function stripHtmlToText(html: string): string {
   return html
@@ -19,17 +25,136 @@ function stripHtmlToText(html: string): string {
     .trim();
 }
 
+async function searchTavily(
+  query: string,
+  limit: number,
+  apiKey: string,
+  signal?: AbortSignal,
+): Promise<SearchHit[]> {
+  const res = await fetch("https://api.tavily.com/search", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      api_key: apiKey,
+      query,
+      max_results: limit,
+      search_depth: "basic",
+    }),
+    signal: signal ?? AbortSignal.timeout(12000),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = (await res.json()) as {
+    results?: Array<{ title?: string; url?: string; content?: string }>;
+  };
+  return (data.results ?? []).slice(0, limit).map((r) => ({
+    title: r.title ?? "(untitled)",
+    url: r.url ?? "",
+    snippet: (r.content ?? "").replace(/\s+/g, " ").slice(0, 260),
+  }));
+}
+
+async function searchBrave(
+  query: string,
+  limit: number,
+  apiKey: string,
+  signal?: AbortSignal,
+): Promise<SearchHit[]> {
+  const url = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(query)}&count=${limit}`;
+  const res = await fetch(url, {
+    headers: {
+      Accept: "application/json",
+      "X-Subscription-Token": apiKey,
+    },
+    signal: signal ?? AbortSignal.timeout(12000),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = (await res.json()) as {
+    web?: { results?: Array<{ title?: string; url?: string; description?: string }> };
+  };
+  return (data.web?.results ?? []).slice(0, limit).map((r) => ({
+    title: r.title ?? "(untitled)",
+    url: r.url ?? "",
+    snippet: stripHtmlToText(r.description ?? "").slice(0, 260),
+  }));
+}
+
+async function searchSearxng(
+  query: string,
+  limit: number,
+  baseUrl: string,
+  signal?: AbortSignal,
+): Promise<SearchHit[]> {
+  const cleanBase = baseUrl.replace(/\/+$/, "");
+  const endpoint = cleanBase.endsWith("/search")
+    ? `${cleanBase}?format=json&q=${encodeURIComponent(query)}`
+    : `${cleanBase}/search?format=json&q=${encodeURIComponent(query)}`;
+  const res = await fetch(endpoint, {
+    headers: { Accept: "application/json", "User-Agent": "DanCoder/0.1" },
+    signal: signal ?? AbortSignal.timeout(12000),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = (await res.json()) as {
+    results?: Array<{ title?: string; url?: string; content?: string }>;
+  };
+  return (data.results ?? []).slice(0, limit).map((r) => ({
+    title: r.title ?? "(untitled)",
+    url: r.url ?? "",
+    snippet: stripHtmlToText(r.content ?? "").slice(0, 260),
+  }));
+}
+
+async function searchDuckDuckGo(
+  query: string,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<SearchHit[]> {
+  const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
+  const res = await fetch(url, {
+    headers: {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) DanCoder/0.1",
+      Accept: "text/html",
+    },
+    signal: signal ?? AbortSignal.timeout(12000),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const html = await res.text();
+  const linkRe = /<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+  const snippetRe = /<a[^>]+class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi;
+
+  const links: Array<{ href: string; title: string }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = linkRe.exec(html)) !== null && links.length < limit) {
+    let href = m[1];
+    const uddg = /uddg=([^&]+)/.exec(href);
+    if (uddg) href = decodeURIComponent(uddg[1]);
+    links.push({ href, title: stripHtmlToText(m[2]) });
+  }
+
+  const snippets: string[] = [];
+  while ((m = snippetRe.exec(html)) !== null && snippets.length < limit) {
+    snippets.push(stripHtmlToText(m[1]));
+  }
+
+  return links.map((l, i) => ({
+    title: l.title,
+    url: l.href,
+    snippet: snippets[i] ?? "",
+  }));
+}
+
 /**
- * Deferred read-only web research tools (discovered on demand via tool_search).
+ * Node: multi_source_web_search
+ * Always-exposed read-only web research tools with 4-provider automatic fallback chain:
+ * Tavily API -> Brave Search API -> SearXNG JSON -> DuckDuckGo HTML.
  */
-export function createWebTools(): ToolDefinition<any>[] {
+export function createWebTools(searchConfig: WebSearchConfig = {}): ToolDefinition<any>[] {
   const webSearchTool: ToolDefinition<{ query: string; max_results?: number }> = {
     name: "web_search",
     description:
-      "Search the public web for up-to-date information, documentation, pricing, or industry research via DuckDuckGo HTML.",
+      "Search the public web for up-to-date documentation, error messages, API references, or research. Automatically tries Tavily -> Brave -> SearXNG -> DuckDuckGo fallback chain.",
     readOnly: true,
     riskLevel: "safe",
-    deferred: true,
+    deferred: false,
     schema: z.object({
       query: z.string().min(1),
       max_results: z.number().int().positive().max(10).optional(),
@@ -44,50 +169,54 @@ export function createWebTools(): ToolDefinition<any>[] {
     },
     async execute(args, ctx) {
       const limit = args.max_results ?? 6;
-      const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(args.query)}`;
-      try {
-        const res = await fetch(url, {
-          headers: {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) DanCoder/0.1",
-            Accept: "text/html",
-          },
-          signal: ctx.abortSignal ?? AbortSignal.timeout(12000),
+      const errors: string[] = [];
+
+      const providers: Array<{ name: string; run: () => Promise<SearchHit[]> }> = [];
+      if (searchConfig.tavilyApiKey) {
+        providers.push({
+          name: "tavily",
+          run: () => searchTavily(args.query, limit, searchConfig.tavilyApiKey!, ctx.abortSignal),
         });
-        if (!res.ok) {
-          return { output: `web_search HTTP ${res.status}: unable to reach search endpoint.`, isError: true };
-        }
-        const html = await res.text();
-        const items: string[] = [];
-        const linkRe = /<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
-        const snippetRe = /<a[^>]+class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi;
-
-        const links: Array<{ href: string; title: string }> = [];
-        let m: RegExpExecArray | null;
-        while ((m = linkRe.exec(html)) !== null && links.length < limit) {
-          let href = m[1];
-          const uddg = /uddg=([^&]+)/.exec(href);
-          if (uddg) href = decodeURIComponent(uddg[1]);
-          links.push({ href, title: stripHtmlToText(m[2]) });
-        }
-
-        const snippets: string[] = [];
-        while ((m = snippetRe.exec(html)) !== null && snippets.length < limit) {
-          snippets.push(stripHtmlToText(m[1]));
-        }
-
-        for (let i = 0; i < links.length; i++) {
-          items.push(
-            `${i + 1}. ${links[i].title}\n   URL: ${links[i].href}${snippets[i] ? `\n   Snippet: ${snippets[i]}` : ""}`,
-          );
-        }
-
-        if (items.length === 0) {
-          return { output: `No search results parsed for "${args.query}".` };
-        }
-        return { output: items.join("\n\n") };
-      } catch (err) {
-        return { output: `web_search failed: ${(err as Error).message}`, isError: true };
       }
+      if (searchConfig.braveApiKey) {
+        providers.push({
+          name: "brave",
+          run: () => searchBrave(args.query, limit, searchConfig.braveApiKey!, ctx.abortSignal),
+        });
+      }
+      if (searchConfig.searxngUrl) {
+        providers.push({
+          name: "searxng",
+          run: () => searchSearxng(args.query, limit, searchConfig.searxngUrl!, ctx.abortSignal),
+        });
+      }
+      providers.push({
+        name: "duckduckgo",
+        run: () => searchDuckDuckGo(args.query, limit, ctx.abortSignal),
+      });
+
+      for (const p of providers) {
+        try {
+          const hits = await p.run();
+          if (hits.length > 0) {
+            const body = hits
+              .map(
+                (h, i) =>
+                  `${i + 1}. ${h.title}\n   URL: ${h.url}${h.snippet ? `\n   Snippet: ${h.snippet}` : ""}`,
+              )
+              .join("\n\n");
+            return { output: `[web_search · ${p.name}]\n${body}` };
+          }
+          errors.push(`${p.name}: 0 results`);
+        } catch (err) {
+          errors.push(`${p.name}: ${(err as Error).message}`);
+        }
+      }
+
+      return {
+        output: `web_search returned no results for "${args.query}" (tried: ${errors.join("; ")}). Configure TAVILY_API_KEY, BRAVE_API_KEY, or SEARXNG_URL for higher reliability.`,
+        isError: true,
+      };
     },
   };
 
@@ -96,7 +225,7 @@ export function createWebTools(): ToolDefinition<any>[] {
     description: "Fetch a public HTTP/HTTPS web page and extract clean readable plain text.",
     readOnly: true,
     riskLevel: "safe",
-    deferred: true,
+    deferred: false,
     schema: z.object({
       url: z.string().url(),
       max_chars: z.number().int().positive().max(30000).optional(),
@@ -120,17 +249,19 @@ export function createWebTools(): ToolDefinition<any>[] {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) DanCoder/0.1",
             Accept: "text/html,application/json,text/plain",
           },
-          signal: ctx.abortSignal ?? AbortSignal.timeout(12000),
+          signal: ctx.abortSignal ?? AbortSignal.timeout(15000),
         });
         if (!res.ok) {
           return { output: `web_fetch HTTP ${res.status} for ${args.url}`, isError: true };
         }
-        const contentType = res.headers.get("content-type") ?? "";
+        const ct = res.headers.get("content-type") ?? "";
         const raw = await res.text();
-        const text = contentType.includes("html") ? stripHtmlToText(raw) : raw;
+        const text = ct.includes("html") ? stripHtmlToText(raw) : raw.trim();
         const clipped =
-          text.length > maxChars ? text.slice(0, maxChars) + "\n...[truncated]" : text;
-        return { output: `Fetched ${args.url} (${text.length} chars):\n\n${clipped}` };
+          text.length > maxChars
+            ? `${text.slice(0, maxChars)}\n... [truncated ${text.length - maxChars} chars]`
+            : text;
+        return { output: `URL: ${args.url}\n\n${clipped}` };
       } catch (err) {
         return { output: `web_fetch failed: ${(err as Error).message}`, isError: true };
       }

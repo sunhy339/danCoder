@@ -12,6 +12,7 @@ import type {
   ProviderProfile,
   ReasoningEffort,
   SandboxMode,
+  WebSearchConfig,
 } from "../contracts/types.js";
 
 export const BUILTIN_PROVIDER_PRESETS: ProviderProfile[] = [
@@ -39,6 +40,7 @@ interface PartialSettingsFile {
   hooks?: HookCommandRule[];
   mcpServers?: McpServerConfig[];
   lspServers?: LspServerConfig[];
+  webSearch?: WebSearchConfig;
   permissions?: { allow?: string[]; deny?: string[] };
   providers?: ProviderProfile[];
 }
@@ -108,6 +110,21 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
     ...(userSettings.lspServers ?? []),
     ...(projectSettings.lspServers ?? []),
   ];
+
+  const mergedWebSearch: WebSearchConfig = {
+    tavilyApiKey:
+      process.env.TAVILY_API_KEY ??
+      projectSettings.webSearch?.tavilyApiKey ??
+      userSettings.webSearch?.tavilyApiKey,
+    braveApiKey:
+      process.env.BRAVE_API_KEY ??
+      projectSettings.webSearch?.braveApiKey ??
+      userSettings.webSearch?.braveApiKey,
+    searxngUrl:
+      process.env.SEARXNG_URL ??
+      projectSettings.webSearch?.searxngUrl ??
+      userSettings.webSearch?.searxngUrl,
+  };
 
   const mergedPermissions = {
     allow: [...(userSettings.permissions?.allow ?? []), ...(projectSettings.permissions?.allow ?? [])],
@@ -186,6 +203,7 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
     hooks: mergedHooks,
     mcpServers: mergedMcpServers,
     lspServers: mergedLspServers,
+    webSearch: mergedWebSearch,
     permissions: mergedPermissions,
     providers: [...providerMap.values()],
     sessionsDir: overrides.sessionsDir ?? getProjectSessionsDir(workspaceRoot),
