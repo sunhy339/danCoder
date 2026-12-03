@@ -79,7 +79,7 @@ export const App: React.FC = () => {
         setTimeline(
           s.recentMessages.map((m) =>
             m.role === "user"
-              ? { id: nextId(), kind: "user", text: m.content }
+              ? { id: nextId(), kind: "user", text: m.content, images: m.images, imagesCount: m.images?.length }
               : { id: nextId(), kind: "assistant", text: m.content },
           ),
         );
@@ -305,7 +305,7 @@ export const App: React.FC = () => {
       setTimeline(
         data.state.recentMessages.map((m) =>
           m.role === "user"
-            ? { id: nextId(), kind: "user", text: m.content }
+            ? { id: nextId(), kind: "user", text: m.content, images: m.images, imagesCount: m.images?.length }
             : { id: nextId(), kind: "assistant", text: m.content },
         ),
       );

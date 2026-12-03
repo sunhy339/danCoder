@@ -327,11 +327,18 @@ export class AgentController {
     return SessionStore.listSessions(this.config.sessionsDir, false);
   }
 
-  getRecentSessionMessages(limit = 10): Array<{ role: "user" | "assistant"; content: string }> {
-    const out: Array<{ role: "user" | "assistant"; content: string }> = [];
+  getRecentSessionMessages(
+    limit = 10,
+  ): Array<{ role: "user" | "assistant"; content: string; images?: string[] }> {
+    const out: Array<{ role: "user" | "assistant"; content: string; images?: string[] }> = [];
     for (const m of this.session.getAllMessages()) {
-      if ((m.role === "user" || m.role === "assistant") && m.content.trim()) {
-        out.push({ role: m.role, content: m.content });
+      if ((m.role === "user" || m.role === "assistant") && (m.content.trim() || (m.images && m.images.length > 0))) {
+        const imgs = m.images?.map((img) => img.dataUrl).filter(Boolean);
+        out.push({
+          role: m.role,
+          content: m.content,
+          images: imgs && imgs.length > 0 ? imgs : undefined,
+        });
       }
     }
     return out.slice(-limit);

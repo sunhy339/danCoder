@@ -70,7 +70,7 @@ export interface AppState {
   plan: PlanState | null;
   checkpoints: CheckpointEntry[];
   sessions: SessionSummary[];
-  recentMessages: Array<{ role: "user" | "assistant"; content: string }>;
+  recentMessages: Array<{ role: "user" | "assistant"; content: string; images?: string[] }>;
   plugins: LoadedPluginInfo[];
   pluginsSummary: string;
   lspSummary: string;
