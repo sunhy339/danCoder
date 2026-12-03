@@ -150,6 +150,7 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
   ]);
 
   const [input, setInput] = useState("");
+  const [cursorPos, setCursorPos] = useState(0);
   const [inputHistory, setInputHistory] = useState<string[]>([]);
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
   const [suggestionIdx, setSuggestionIdx] = useState(0);
@@ -496,33 +497,45 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
       return;
     }
 
-    // 2.5 Interactive Inline Picker (/model, /mode, /sandbox, /effort)
+    // 2.5 Interactive Inline Picker (/model, /provider, /mode, /sandbox, /effort) with sliding scroll
     if (activePicker) {
       const filtered = activePicker.items.filter(
         (item) =>
           !activePicker.filter ||
           item.value.toLowerCase().includes(activePicker.filter.toLowerCase()),
       );
-      const visible = filtered.slice(0, 12);
+      const total = filtered.length;
 
       if (key.escape) {
         setActivePicker(null);
         return;
       }
-      if (key.upArrow && visible.length > 0) {
+      if (key.upArrow && total > 0) {
         setActivePicker((prev) =>
-          prev ? { ...prev, selectedIdx: (prev.selectedIdx - 1 + visible.length) % visible.length } : null,
+          prev ? { ...prev, selectedIdx: (prev.selectedIdx - 1 + total) % total } : null,
         );
         return;
       }
-      if (key.downArrow && visible.length > 0) {
+      if (key.downArrow && total > 0) {
         setActivePicker((prev) =>
-          prev ? { ...prev, selectedIdx: (prev.selectedIdx + 1) % visible.length } : null,
+          prev ? { ...prev, selectedIdx: (prev.selectedIdx + 1) % total } : null,
+        );
+        return;
+      }
+      if (key.pageUp && total > 0) {
+        setActivePicker((prev) =>
+          prev ? { ...prev, selectedIdx: Math.max(0, prev.selectedIdx - 10) } : null,
+        );
+        return;
+      }
+      if (key.pageDown && total > 0) {
+        setActivePicker((prev) =>
+          prev ? { ...prev, selectedIdx: Math.min(total - 1, prev.selectedIdx + 10) } : null,
         );
         return;
       }
       if (key.return) {
-        const chosen = visible[activePicker.selectedIdx] ?? visible[0];
+        const chosen = filtered[activePicker.selectedIdx] ?? filtered[0];
         const cmd = activePicker.commandPrefix;
         setActivePicker(null);
         if (chosen) {
@@ -567,7 +580,9 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
         const chosen = autocomplete.items[suggestionIdx] ?? autocomplete.items[0];
         if (chosen) {
           const prefix = input.slice(0, autocomplete.replaceStart);
-          setInput(prefix + chosen.value + " ");
+          const next = prefix + chosen.value + " ";
+          setInput(next);
+          setCursorPos(next.length);
         }
         return;
       }
@@ -597,6 +612,7 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
         }
       }
       setInput("");
+      setCursorPos(0);
       setHistoryCursor(-1);
       if (!submitted) return;
 
@@ -618,8 +634,31 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
       return;
     }
 
+    if (key.leftArrow) {
+      setCursorPos((pos) => Math.max(0, pos - 1));
+      return;
+    }
+
+    if (key.rightArrow) {
+      setCursorPos((pos) => Math.min(input.length, pos + 1));
+      return;
+    }
+
+    if (key.ctrl && ch === "a") {
+      setCursorPos(0);
+      return;
+    }
+
+    if (key.ctrl && ch === "e") {
+      setCursorPos(input.length);
+      return;
+    }
+
     if (key.backspace || key.delete) {
-      setInput((prev) => prev.slice(0, -1));
+      if (cursorPos > 0) {
+        setInput((prev) => prev.slice(0, cursorPos - 1) + prev.slice(cursorPos));
+        setCursorPos((pos) => Math.max(0, pos - 1));
+      }
       return;
     }
 
@@ -628,6 +667,7 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
       const nextIdx = Math.min(historyCursor + 1, inputHistory.length - 1);
       setHistoryCursor(nextIdx);
       setInput(inputHistory[nextIdx]);
+      setCursorPos(inputHistory[nextIdx].length);
       return;
     }
 
@@ -635,16 +675,19 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
       if (historyCursor <= 0) {
         setHistoryCursor(-1);
         setInput("");
+        setCursorPos(0);
       } else {
         const nextIdx = historyCursor - 1;
         setHistoryCursor(nextIdx);
         setInput(inputHistory[nextIdx]);
+        setCursorPos(inputHistory[nextIdx].length);
       }
       return;
     }
 
     if (!key.ctrl && !key.meta && ch) {
-      setInput((prev) => prev + ch);
+      setInput((prev) => prev.slice(0, cursorPos) + ch + prev.slice(cursorPos));
+      setCursorPos((pos) => pos + ch.length);
     }
   });
 
@@ -771,26 +814,38 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
         </Box>
       )}
 
-      {/* Interactive Inline Picker (/model, /mode, /sandbox, /effort) */}
+      {/* Interactive Inline Picker (/model, /provider, /mode, /sandbox, /effort) with sliding scroll */}
       {activePicker && (() => {
         const filtered = activePicker.items.filter(
           (item) =>
             !activePicker.filter ||
             item.value.toLowerCase().includes(activePicker.filter.toLowerCase()),
         );
-        const visible = filtered.slice(0, 12);
+        const windowSize = 10;
+        const clampedIdx = Math.min(activePicker.selectedIdx, Math.max(0, filtered.length - 1));
+        const scrollStart = Math.max(
+          0,
+          Math.min(clampedIdx - Math.floor(windowSize / 2), Math.max(0, filtered.length - windowSize)),
+        );
+        const visible = filtered.slice(scrollStart, scrollStart + windowSize);
+        const rangeInfo =
+          filtered.length > windowSize
+            ? ` [${scrollStart + 1}-${scrollStart + visible.length} / ${filtered.length}]`
+            : "";
         return (
           <Box flexDirection="column" marginBottom={1} width={safeWidth}>
             <Text color="cyan">{divider}</Text>
             <Text bold color="cyan">
               {activePicker.title}
+              {rangeInfo}
               {activePicker.filter ? ` [filter: ${activePicker.filter}]` : ""}
             </Text>
             {visible.length === 0 ? (
               <Text dimColor>  (no matching options)</Text>
             ) : (
               visible.map((item, idx) => {
-                const selected = idx === activePicker.selectedIdx;
+                const realIdx = scrollStart + idx;
+                const selected = realIdx === clampedIdx;
                 const isCur = item.value === activePicker.currentValue;
                 return (
                   <Box key={item.value} justifyContent="space-between">
@@ -804,7 +859,7 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
                 );
               })
             )}
-            <Text dimColor>  (Up/Down move · Type to filter · Enter select · Esc cancel)</Text>
+            <Text dimColor>  (Up/Down/PgUp/PgDn scroll · Type to filter · Enter select · Esc cancel)</Text>
             <Text color="cyan">{divider}</Text>
           </Box>
         );
@@ -872,8 +927,9 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
           >
             {autocomplete.mode === "shell" ? "! " : status.state === "idle" ? "> " : "* "}
           </Text>
-          <Text>{input}</Text>
-          <Text dimColor>_</Text>
+          <Text>{input.slice(0, cursorPos)}</Text>
+          <Text inverse>{input[cursorPos] ?? " "}</Text>
+          <Text>{input.slice(cursorPos + 1)}</Text>
         </Box>
         <Text
           color={
