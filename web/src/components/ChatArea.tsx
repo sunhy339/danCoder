@@ -1329,7 +1329,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 {[
                   { label: "解释这个仓库的结构", prompt: "用 repo_map 梳理当前项目的核心模块与架构关系" },
                   { label: "修复失败的测试", prompt: "运行当前项目的测试套件，如果失败请定位原因并修复" },
-                  { label: "审查未提交的改动", prompt: "/diff" },
+                  {
+                    label: state.gitBranch ? "审查未提交的改动" : "梳理工作区文件",
+                    prompt: state.gitBranch ? "/diff" : "列出当前工作区的所有文件并简要说明各自用途",
+                  },
                   { label: "写一个新功能", prompt: "帮我设计并实现一个新功能，请先询问需求细节" },
                 ].map((pill) => (
                   <button

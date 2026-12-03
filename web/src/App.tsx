@@ -284,6 +284,10 @@ export const App: React.FC = () => {
             });
             break;
           }
+          if (msg.includes("not a git repository") || msg.includes("当前工作区不是 Git 仓库")) {
+            toast.info("当前工作区不是 Git 仓库");
+            break;
+          }
           updateTarget((prev) => {
             const last = prev[prev.length - 1];
             if (last && last.kind === "notice" && last.text === msg) return prev;

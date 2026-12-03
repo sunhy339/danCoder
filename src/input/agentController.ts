@@ -611,7 +611,11 @@ export class AgentController {
       }
       return sections.join("\n\n");
     } catch (err) {
-      return `Unable to run git diff: ${(err as Error).message}`;
+      const msg = (err as Error).message || "";
+      if (msg.includes("not a git repository")) {
+        return "当前工作区不是 Git 仓库，无法执行 git diff。";
+      }
+      return `Unable to run git diff: ${msg}`;
     }
   }
 
