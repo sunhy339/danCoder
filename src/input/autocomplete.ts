@@ -1,0 +1,171 @@
+import fs from "node:fs";
+import path from "node:path";
+
+export interface SuggestionItem {
+  value: string;
+  label: string;
+  description: string;
+}
+
+export const MODE_OPTIONS: SuggestionItem[] = [
+  { value: "default", label: "default", description: "Read-only auto-allow; prompt for writes & shell" },
+  { value: "auto-edit", label: "auto-edit", description: "Auto-allow file edits; prompt for shell commands" },
+  { value: "plan", label: "plan", description: "Read-only planning mode; block all writes & shell" },
+  { value: "bypass", label: "bypass", description: "Auto-allow all non-catastrophic tools" },
+];
+
+export const SANDBOX_OPTIONS: SuggestionItem[] = [
+  { value: "local", label: "local", description: "Windows PowerShell / OS shell with path & command guards" },
+  { value: "docker", label: "docker", description: "Isolated Docker container (--network none)" },
+];
+
+export const EFFORT_OPTIONS: SuggestionItem[] = [
+  { value: "none", label: "none", description: "Disable explicit reasoning_effort parameter" },
+  { value: "low", label: "low", description: "Fast responses with light reasoning" },
+  { value: "medium", label: "medium", description: "Balanced speed and reasoning depth (recommended)" },
+  { value: "high", label: "high", description: "Deep reasoning for complex debugging/architecture" },
+];
+
+const BUILTIN_COMMANDS: SuggestionItem[] = [
+  { value: "/model", label: "/model [name]", description: "Pick or switch active LLM model" },
+  { value: "/effort", label: "/effort [none|low|medium|high]", description: "Pick or switch reasoning effort" },
+  { value: "/mode", label: "/mode [default|auto-edit|plan|bypass]", description: "Pick or switch permission mode" },
+  { value: "/sandbox", label: "/sandbox [local|docker]", description: "Pick or switch sandbox backend" },
+  { value: "/compact", label: "/compact [focus]", description: "Compact context into summary anchor" },
+  { value: "/context", label: "/context", description: "Show token budget & usage" },
+  { value: "/resume", label: "/resume [sessionId]", description: "List or resume saved sessions" },
+  { value: "/tools", label: "/tools", description: "List registered tools" },
+  { value: "/hooks", label: "/hooks", description: "List configured external hooks" },
+  { value: "/clear", label: "/clear", description: "Start a fresh session" },
+  { value: "/help", label: "/help", description: "Show all slash commands" },
+  { value: "/exit", label: "/exit", description: "Exit DanCoder" },
+];
+
+const IGNORED_DIRS = new Set(["node_modules", ".git", "dist", ".arch", ".dancoder"]);
+
+interface CachedEntry {
+  relPath: string;
+  isDir: boolean;
+}
+
+let cachedEntries: { root: string; ts: number; entries: CachedEntry[] } | null = null;
+
+function listWorkspaceEntriesCached(workspaceRoot: string): CachedEntry[] {
+  const now = Date.now();
+  if (cachedEntries && cachedEntries.root === workspaceRoot && now - cachedEntries.ts < 5000) {
+    return cachedEntries.entries;
+  }
+
+  const results: CachedEntry[] = [];
+  const walk = (dir: string) => {
+    if (results.length >= 1200) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    } catch {
+      return;
+    }
+    for (const ent of entries) {
+      if (results.length >= 1200) break;
+      const full = path.join(dir, ent.name);
+      const rel = path.relative(workspaceRoot, full).replace(/\\/g, "/");
+      if (ent.isDirectory()) {
+        if (IGNORED_DIRS.has(ent.name)) continue;
+        results.push({ relPath: `${rel}/`, isDir: true });
+        walk(full);
+      } else if (ent.isFile()) {
+        results.push({ relPath: rel, isDir: false });
+      }
+    }
+  };
+
+  walk(workspaceRoot);
+  cachedEntries = { root: workspaceRoot, ts: now, entries: results };
+  return results;
+}
+
+export function getSlashSuggestions(input: string, workspaceRoot: string): SuggestionItem[] {
+  if (!input.startsWith("/") || input.includes(" ")) return [];
+  const query = input.toLowerCase();
+
+  const all: SuggestionItem[] = [...BUILTIN_COMMANDS];
+
+  const cmdDir = path.join(workspaceRoot, ".dancoder", "commands");
+  if (fs.existsSync(cmdDir)) {
+    try {
+      for (const f of fs.readdirSync(cmdDir)) {
+        if (f.endsWith(".md")) {
+          const name = "/" + f.slice(0, -3);
+          all.push({ value: name, label: name, description: "Custom prompt template" });
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  return all.filter((item) => item.value.toLowerCase().includes(query)).slice(0, 8);
+}
+
+/**
+ * Provides argument autocomplete when user types "/mode ", "/sandbox ", "/effort ", or "/model ".
+ */
+export function getSlashArgSuggestions(
+  input: string,
+  availableModels: string[],
+): { replaceStart: number; items: SuggestionItem[] } | null {
+  if (!input.startsWith("/")) return null;
+  const spaceIdx = input.indexOf(" ");
+  if (spaceIdx === -1) return null;
+
+  const cmd = input.slice(1, spaceIdx).toLowerCase();
+  const argQuery = input.slice(spaceIdx + 1).toLowerCase();
+  const replaceStart = spaceIdx + 1;
+
+  let pool: SuggestionItem[] = [];
+  if (cmd === "mode") {
+    pool = MODE_OPTIONS;
+  } else if (cmd === "sandbox") {
+    pool = SANDBOX_OPTIONS;
+  } else if (cmd === "effort") {
+    pool = EFFORT_OPTIONS;
+  } else if (cmd === "model") {
+    pool = availableModels.map((m) => ({
+      value: m,
+      label: m,
+      description: "provider model",
+    }));
+  } else {
+    return null;
+  }
+
+  const filtered = pool
+    .filter((item) => !argQuery || item.value.toLowerCase().includes(argQuery))
+    .slice(0, 8);
+
+  return filtered.length > 0 ? { replaceStart, items: filtered } : null;
+}
+
+export function getFileMentionContext(
+  input: string,
+  workspaceRoot: string,
+): { tokenStart: number; suggestions: SuggestionItem[] } | null {
+  const match = /(?:^|\s)(@[^\s]*)$/.exec(input);
+  if (!match) return null;
+
+  const atToken = match[1];
+  const tokenStart = input.length - atToken.length;
+  const query = atToken.slice(1).toLowerCase();
+
+  const entries = listWorkspaceEntriesCached(workspaceRoot);
+  const matched = entries
+    .filter((e) => !query || e.relPath.toLowerCase().includes(query))
+    .slice(0, 8)
+    .map((e) => ({
+      value: `@${e.relPath}`,
+      label: `@${e.relPath}`,
+      description: e.isDir ? "folder" : "file",
+    }));
+
+  return { tokenStart, suggestions: matched };
+}

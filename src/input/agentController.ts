@@ -1,0 +1,364 @@
+import crypto from "node:crypto";
+import type {
+  DanCoderConfig,
+  InputEnvelope,
+  LLMProvider,
+  PermissionMode,
+  ReasoningEffort,
+  SandboxBackend,
+  SandboxMode,
+} from "../contracts/types.js";
+import { AgentEventBus } from "../core/eventBus.js";
+import { ContextManager } from "../core/contextManager.js";
+import { OpenAICompatProvider } from "../core/llmProvider.js";
+import { ReActLoop } from "../core/reactLoop.js";
+import { SessionStore } from "../core/sessionStore.js";
+import { createBuiltinTools } from "../tools/builtinTools.js";
+import { HookEngine } from "../tools/hookEngine.js";
+import { PermissionGate } from "../tools/permissionGate.js";
+import { createSandboxBackend } from "../tools/sandbox.js";
+import { ToolPipeline } from "../tools/toolPipeline.js";
+import { expandFileMentions } from "./mentionExpander.js";
+import { handleSlashCommand } from "./slashCommands.js";
+
+/**
+ * Node: entry_input (Full-Duplex Input Router, Queue & Agent Controller)
+ * Coordinates bootstrap, /commands, !shell, @mentions, mid-turn Steer queue,
+ * ReActLoop execution, and Stop Hook finalization.
+ */
+export class AgentController {
+  readonly eventBus: AgentEventBus;
+  readonly hookEngine: HookEngine;
+  readonly permissionGate: PermissionGate;
+  readonly contextManager: ContextManager;
+  private sandbox: SandboxBackend;
+  private toolPipeline: ToolPipeline;
+  private provider: LLMProvider;
+  private reactLoop: ReActLoop;
+  private session: SessionStore;
+
+  private running = false;
+  private activeAbort: AbortController | null = null;
+  private steerQueue: string[] = [];
+  private followUpQueue: InputEnvelope[] = [];
+  private cachedModels: string[] | null = null;
+  private exitHandler?: () => void;
+
+  constructor(
+    public readonly config: DanCoderConfig,
+    options?: {
+      provider?: LLMProvider;
+      resumeSessionId?: string;
+      onExit?: () => void;
+    },
+  ) {
+    this.exitHandler = options?.onExit;
+    this.eventBus = new AgentEventBus();
+    this.hookEngine = new HookEngine(config.workspaceRoot, config.hooks);
+    this.permissionGate = new PermissionGate(config.permissionMode, this.eventBus);
+    this.contextManager = new ContextManager(config);
+    this.sandbox = createSandboxBackend(config);
+    this.session = new SessionStore(
+      config.sessionsDir,
+      config.workspaceRoot,
+      config.model,
+      options?.resumeSessionId,
+    );
+
+    this.provider =
+      options?.provider ??
+      new OpenAICompatProvider({
+        apiKey: config.apiKey,
+        baseUrl: config.baseUrl,
+      });
+
+    this.toolPipeline = this.createPipeline();
+    this.reactLoop = this.createLoop();
+  }
+
+  private createPipeline(): ToolPipeline {
+    return new ToolPipeline(
+      this.config,
+      createBuiltinTools(),
+      this.hookEngine,
+      this.permissionGate,
+      this.sandbox,
+      this.eventBus,
+      () => this.session.outputsDir,
+      () => this.session.sessionId,
+    );
+  }
+
+  private createLoop(): ReActLoop {
+    return new ReActLoop(
+      this.config,
+      this.contextManager,
+      this.provider,
+      this.toolPipeline,
+      this.eventBus,
+      () => this.steerQueue.splice(0),
+      () => this.steerQueue.length + this.followUpQueue.length,
+    );
+  }
+
+  async start(): Promise<void> {
+    const notes = await this.hookEngine.runSimpleEvent("SessionStart", {
+      session_id: this.session.sessionId,
+      workspace_root: this.config.workspaceRoot,
+    });
+    for (const note of notes) {
+      this.eventBus.emit({ type: "system_notice", level: "info", message: note });
+    }
+  }
+
+  isRunning(): boolean {
+    return this.running;
+  }
+
+  getSessionId(): string {
+    return this.session.sessionId;
+  }
+
+  getQueueLength(): number {
+    return this.steerQueue.length + this.followUpQueue.length;
+  }
+
+  async listAvailableModels(forceRefresh = false): Promise<string[]> {
+    if (!forceRefresh && this.cachedModels && this.cachedModels.length > 0) {
+      return this.cachedModels;
+    }
+    try {
+      if (this.provider.listModels) {
+        const fetched = await this.provider.listModels();
+        if (fetched.length > 0) {
+          this.cachedModels = fetched.includes(this.config.model)
+            ? fetched
+            : [this.config.model, ...fetched];
+          return this.cachedModels;
+        }
+      }
+    } catch {
+      // Fallback to current model if /models endpoint is unavailable
+    }
+    this.cachedModels = [this.config.model];
+    return this.cachedModels;
+  }
+
+  interrupt(): void {
+    if (this.activeAbort && !this.activeAbort.signal.aborted) {
+      this.activeAbort.abort();
+      this.eventBus.emit({
+        type: "system_notice",
+        level: "warn",
+        message: "Interrupt signal sent; stopping active step...",
+      });
+    }
+  }
+
+  /**
+   * Main entry point for user input from Ink TUI or Headless CLI.
+   */
+  async submitInput(rawInput: string): Promise<void> {
+    const trimmed = rawInput.trim();
+    if (!trimmed) return;
+
+    // 1. Direct shell passthrough (!cmd)
+    if (trimmed.startsWith("!")) {
+      const cmd = trimmed.slice(1).trim();
+      if (!cmd) return;
+      const res = await this.sandbox.exec(cmd, {
+        cwd: this.config.workspaceRoot,
+        timeoutMs: this.config.toolTimeoutMs,
+      });
+      const out = [res.stdout.trimEnd(), res.stderr.trimEnd()].filter(Boolean).join("\n");
+      this.eventBus.emit({
+        type: "system_notice",
+        level: res.exitCode === 0 ? "info" : "warn",
+        message: `! ${cmd} (exit ${res.exitCode})\n${out || "(no output)"}`,
+      });
+      return;
+    }
+
+    // 2. Slash commands (/...)
+    if (trimmed.startsWith("/")) {
+      const res = await handleSlashCommand(trimmed, {
+        workspaceRoot: this.config.workspaceRoot,
+        sessionsDir: this.config.sessionsDir,
+        getModel: () => this.config.model,
+        setModel: (m) => {
+          this.config.model = m;
+        },
+        getReasoningEffort: () => this.config.reasoningEffort,
+        setReasoningEffort: (effort: ReasoningEffort) => {
+          this.config.reasoningEffort = effort;
+        },
+        getPermissionMode: () => this.permissionGate.getMode(),
+        setPermissionMode: (mode: PermissionMode) => {
+          this.config.permissionMode = mode;
+          this.permissionGate.setMode(mode);
+        },
+        getSandboxMode: () => this.config.sandboxMode,
+        setSandboxMode: (mode: SandboxMode) => {
+          this.config.sandboxMode = mode;
+          this.sandbox = createSandboxBackend(this.config);
+          this.toolPipeline = this.createPipeline();
+          this.reactLoop = this.createLoop();
+        },
+        clearSession: () => {
+          this.session = new SessionStore(
+            this.config.sessionsDir,
+            this.config.workspaceRoot,
+            this.config.model,
+          );
+        },
+        resumeSession: (id: string) => {
+          const all = SessionStore.listSessions(this.config.sessionsDir);
+          if (!all.some((s) => s.sessionId === id)) return false;
+          this.session = new SessionStore(
+            this.config.sessionsDir,
+            this.config.workspaceRoot,
+            this.config.model,
+            id,
+          );
+          return true;
+        },
+        compactSession: async (focus?: string) => {
+          return this.contextManager.compact(this.session, this.provider, focus);
+        },
+        getContextSummary: () => {
+          const built = this.contextManager.buildPayload(
+            this.session,
+            this.toolPipeline.getToolSchemas(),
+          );
+          const u = this.reactLoop.getCumulativeUsage();
+          const pct = Math.round((built.estimatedTokens / this.config.maxContextTokens) * 100);
+          return [
+            `Session: ${this.session.sessionId}`,
+            `Model: ${this.config.model} (effort: ${this.config.reasoningEffort}) | Mode: ${this.permissionGate.getMode()} | Sandbox: ${this.config.sandboxMode}`,
+            `Estimated Context: ~${built.estimatedTokens} / ${this.config.maxContextTokens} tokens (${pct}%)`,
+            `Cumulative Usage: prompt=${u.promptTokens}, completion=${u.completionTokens}, cached=${u.cachedTokens ?? 0}, total=${u.totalTokens}`,
+          ].join("\n");
+        },
+        listToolsSummary: () => {
+          return this.toolPipeline
+            .listTools()
+            .map((t) => `  ${t.name.padEnd(12)} [${t.readOnly ? "read-only" : t.riskLevel}] ${t.description}`)
+            .join("\n");
+        },
+        listHooksSummary: () => {
+          const rules = this.hookEngine.getRules();
+          if (rules.length === 0) return "No external hooks configured in .dancoder/settings.json.";
+          return rules
+            .map((r) => `  [${r.event}] matcher=${r.matcher ?? "*"} -> ${r.command}`)
+            .join("\n");
+        },
+        requestExit: () => {
+          this.interrupt();
+          this.exitHandler?.();
+        },
+      });
+
+      if (res.output) {
+        this.eventBus.emit({ type: "system_notice", level: "info", message: res.output });
+      }
+      if (!res.expandedPrompt) return;
+      // Custom command expanded into a prompt; continue to prompt execution
+      await this.enqueueOrRunPrompt(res.expandedPrompt);
+      return;
+    }
+
+    // 3. Normal prompt (expand @file mentions)
+    await this.enqueueOrRunPrompt(trimmed);
+  }
+
+  private async enqueueOrRunPrompt(rawPrompt: string): Promise<void> {
+    const { expandedText, attachments } = expandFileMentions(rawPrompt, this.config.workspaceRoot);
+
+    const envelope: InputEnvelope = {
+      id: `in_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      kind: this.running ? "steer" : "prompt",
+      content: expandedText,
+      attachments,
+      sessionId: this.session.sessionId,
+      timestamp: Date.now(),
+    };
+
+    // Full-duplex: if already running, enqueue as mid-turn steer note
+    if (this.running) {
+      this.steerQueue.push(envelope.content);
+      this.eventBus.emit({
+        type: "system_notice",
+        level: "info",
+        message: `Queued steering message (${this.steerQueue.length} pending for next step).`,
+      });
+      return;
+    }
+
+    await this.executeEnvelope(envelope);
+  }
+
+  private async executeEnvelope(envelope: InputEnvelope): Promise<void> {
+    this.running = true;
+    this.activeAbort = new AbortController();
+
+    try {
+      const hookNotes = await this.hookEngine.runSimpleEvent("UserPromptSubmit", {
+        prompt: envelope.content,
+        session_id: this.session.sessionId,
+      });
+      const finalPrompt =
+        hookNotes.length > 0
+          ? `${envelope.content}\n\n<hook-context>\n${hookNotes.join("\n")}\n</hook-context>`
+          : envelope.content;
+
+      const result = await this.reactLoop.runTurn(
+        this.session,
+        finalPrompt,
+        this.activeAbort.signal,
+      );
+
+      // Run Stop Hook if not aborted
+      if (!result.aborted) {
+        const stopRes = await this.hookEngine.runStop(result.finalText, result.aborted);
+        if (stopRes.block && stopRes.reason) {
+          this.eventBus.emit({
+            type: "system_notice",
+            level: "warn",
+            message: `Stop hook requested continuation: ${stopRes.reason}`,
+          });
+          await this.reactLoop.runTurn(
+            this.session,
+            `<stop-hook-feedback>${stopRes.reason}</stop-hook-feedback>`,
+            this.activeAbort.signal,
+          );
+        }
+      }
+    } catch (err) {
+      this.eventBus.emit({
+        type: "error",
+        message: (err as Error).message,
+        recoverable: true,
+      });
+    } finally {
+      this.running = false;
+      this.activeAbort = null;
+
+      // Consume any remaining steer/follow-up messages that arrived near turn end
+      if (this.steerQueue.length > 0) {
+        const nextText = this.steerQueue.splice(0).join("\n\n");
+        const nextEnv: InputEnvelope = {
+          id: `in_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+          kind: "prompt",
+          content: nextText,
+          attachments: [],
+          sessionId: this.session.sessionId,
+          timestamp: Date.now(),
+        };
+        await this.executeEnvelope(nextEnv);
+      } else if (this.followUpQueue.length > 0) {
+        const next = this.followUpQueue.shift()!;
+        await this.executeEnvelope(next);
+      }
+    }
+  }
+}

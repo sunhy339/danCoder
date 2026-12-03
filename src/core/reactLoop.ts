@@ -1,0 +1,305 @@
+import crypto from "node:crypto";
+import type {
+  DanCoderConfig,
+  LLMProvider,
+  LLMToolSchema,
+  TokenUsage,
+  ToolCall,
+  ToolCallBatch,
+  ToolResultBatch,
+} from "../contracts/types.js";
+import type { AgentEventBus } from "./eventBus.js";
+import type { ContextManager } from "./contextManager.js";
+import type { SessionStore } from "./sessionStore.js";
+import { collectAssistantStep, ContextLengthExceededError } from "./llmProvider.js";
+
+export interface ToolPipelineExecutor {
+  getToolSchemas(): LLMToolSchema[];
+  executeBatch(batch: ToolCallBatch): Promise<ToolResultBatch>;
+}
+
+/**
+ * Node: core_transform_act (+ ring orchestrator)
+ * Drives perceive -> decide -> act with soft doom-loop fuse, JSONL persistence,
+ * and synthetic tool_result repair on mid-turn interruption.
+ */
+export class ReActLoop {
+  private totalUsage: TokenUsage = {
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    cachedTokens: 0,
+  };
+
+  constructor(
+    private readonly config: DanCoderConfig,
+    private readonly contextManager: ContextManager,
+    private readonly provider: LLMProvider,
+    private readonly toolPipeline: ToolPipelineExecutor,
+    private readonly eventBus: AgentEventBus,
+    private readonly drainSteerQueue: () => string[],
+    private readonly getQueueLength: () => number,
+  ) {}
+
+  getCumulativeUsage(): TokenUsage {
+    return { ...this.totalUsage };
+  }
+
+  async runTurn(
+    session: SessionStore,
+    userText: string,
+    abortSignal: AbortSignal,
+  ): Promise<{ finalText: string; aborted: boolean; usage: TokenUsage }> {
+    const turnId = `turn_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`;
+    this.eventBus.emit({ type: "turn_start", turnId, userText });
+
+    session.appendMessage({ role: "user", content: userText });
+
+    let step = 0;
+    let stepLimit = this.config.maxStepsPerTurn;
+    let finalText = "";
+    let aborted = false;
+    let emergencyCompacted = false;
+
+    const recentCallSignatures: string[] = [];
+    let doomLoopWarned = false;
+
+    const toolSchemas = this.toolPipeline.getToolSchemas();
+
+    while (true) {
+      if (abortSignal.aborted) {
+        aborted = true;
+        break;
+      }
+
+      step += 1;
+      if (step > stepLimit) {
+        const decision = await this.eventBus.requestContinue(
+          `Reached ${stepLimit} steps in this turn. Continue running?`,
+          step - 1,
+          abortSignal,
+        );
+        if (!decision.continueRunning) {
+          this.eventBus.emit({
+            type: "system_notice",
+            level: "warn",
+            message: `Stopped after ${step - 1} steps.`,
+          });
+          break;
+        }
+        stepLimit += decision.extraSteps ?? 10;
+      }
+
+      // 1. PERCEIVE: Drain mid-turn steering messages & build Cache-First payload
+      const steerNotes = this.drainSteerQueue();
+      if (steerNotes.length > 0) {
+        this.eventBus.emit({
+          type: "system_notice",
+          level: "info",
+          message: `Injected ${steerNotes.length} mid-turn steer message(s).`,
+        });
+      }
+
+      let built = this.contextManager.buildPayload(session, toolSchemas, steerNotes, abortSignal);
+
+      // Auto-Compaction check before calling LLM
+      if (this.contextManager.shouldCompact(built.estimatedTokens)) {
+        this.emitStatus("compacting", step, built.estimatedTokens);
+        this.eventBus.emit({
+          type: "system_notice",
+          level: "info",
+          message: `Context ~${built.estimatedTokens} tokens reached threshold; running Auto-Compaction...`,
+        });
+        await this.contextManager.compact(session, this.provider, undefined, abortSignal);
+        built = this.contextManager.buildPayload(session, toolSchemas, [], abortSignal);
+      }
+
+      this.emitStatus("thinking", step, built.estimatedTokens);
+
+      // 2. DECIDE: Stream from LLMProvider
+      let stepResult;
+      try {
+        stepResult = await collectAssistantStep(
+          this.provider.stream(built.payload),
+          {
+            onThinking: (delta) => this.eventBus.emit({ type: "thinking_delta", delta }),
+            onText: (delta) => this.eventBus.emit({ type: "text_delta", delta }),
+          },
+          abortSignal,
+        );
+      } catch (err) {
+        if (err instanceof ContextLengthExceededError && !emergencyCompacted) {
+          emergencyCompacted = true;
+          this.emitStatus("compacting", step, built.estimatedTokens);
+          this.eventBus.emit({
+            type: "system_notice",
+            level: "warn",
+            message: "Context window overflowed (400). Triggering emergency compaction and retrying...",
+          });
+          await this.contextManager.compact(session, this.provider, undefined, abortSignal);
+          step -= 1;
+          continue;
+        }
+        throw err;
+      }
+
+      this.accumulateUsage(stepResult.usage);
+
+      // 3. ACT: Persist AssistantMessage to JSONL
+      if (stepResult.text || stepResult.toolCalls.length > 0) {
+        session.appendMessage(
+          {
+            role: "assistant",
+            content: stepResult.text,
+            thinking: stepResult.thinking || undefined,
+            toolCalls: stepResult.toolCalls.length > 0 ? stepResult.toolCalls : undefined,
+          },
+          stepResult.usage,
+        );
+      }
+
+      if (stepResult.aborted || abortSignal.aborted) {
+        // Consistency repair: synthesize tool_results for any emitted tool_calls
+        if (stepResult.toolCalls.length > 0) {
+          this.persistSyntheticAbortedResults(session, stepResult.toolCalls);
+        }
+        aborted = true;
+        finalText = stepResult.text;
+        break;
+      }
+
+      // No tool calls -> turn complete!
+      if (stepResult.toolCalls.length === 0) {
+        finalText = stepResult.text;
+        break;
+      }
+
+      // 4. Dispatch ToolCallBatch to tool_pipeline
+      this.emitStatus("tool_running", step, built.estimatedTokens);
+      const batchResult = await this.toolPipeline.executeBatch({
+        turnId,
+        step,
+        calls: stepResult.toolCalls,
+        abortSignal,
+      });
+
+      // Persist all ToolResult messages strictly matched by toolCallId
+      const answeredIds = new Set<string>();
+      for (const res of batchResult.results) {
+        answeredIds.add(res.callId);
+        session.appendMessage({
+          role: "tool",
+          toolCallId: res.callId,
+          toolName: res.toolName,
+          content: res.content,
+          isError: res.isError,
+          truncatedRef: res.truncatedRef,
+        });
+      }
+
+      // Safety net: if aborted mid-batch, ensure every tool_call has a matching tool_result
+      const missingCalls = stepResult.toolCalls.filter((tc) => !answeredIds.has(tc.id));
+      if (missingCalls.length > 0) {
+        this.persistSyntheticAbortedResults(session, missingCalls);
+      }
+
+      if (abortSignal.aborted) {
+        aborted = true;
+        break;
+      }
+
+      // 5. Soft Doom-Loop detection
+      const batchSig = this.computeBatchSignature(stepResult.toolCalls, batchResult);
+      recentCallSignatures.push(batchSig);
+      if (recentCallSignatures.length > 6) recentCallSignatures.shift();
+
+      if (this.isDoomLoop(recentCallSignatures)) {
+        if (!doomLoopWarned) {
+          doomLoopWarned = true;
+          session.appendMessage({
+            role: "user",
+            content:
+              "<system-reminder>You have repeated the exact same failing tool call multiple times. Stop repeating it, diagnose the root cause, and try a different approach or ask the user for help.</system-reminder>",
+          });
+          this.eventBus.emit({
+            type: "system_notice",
+            level: "warn",
+            message: "Doom-loop detected: injected reflection hint to break repetition.",
+          });
+        } else {
+          const decision = await this.eventBus.requestContinue(
+            "Repeated failing tool calls detected again (doom-loop). Continue anyway?",
+            step,
+            abortSignal,
+          );
+          if (!decision.continueRunning) {
+            aborted = true;
+            break;
+          }
+          recentCallSignatures.length = 0;
+          doomLoopWarned = false;
+        }
+      }
+    }
+
+    this.emitStatus("idle", step, 0);
+    this.eventBus.emit({
+      type: "turn_end",
+      turnId,
+      finalText,
+      usage: this.getCumulativeUsage(),
+      aborted,
+    });
+
+    return { finalText, aborted, usage: this.getCumulativeUsage() };
+  }
+
+  private persistSyntheticAbortedResults(session: SessionStore, calls: ToolCall[]): void {
+    for (const tc of calls) {
+      session.appendMessage({
+        role: "tool",
+        toolCallId: tc.id,
+        toolName: tc.name,
+        content: "Interrupted by user before tool execution completed.",
+        isError: true,
+      });
+    }
+  }
+
+  private computeBatchSignature(calls: ToolCall[], results: ToolResultBatch): string {
+    const anyErr = results.results.some((r) => r.isError);
+    if (!anyErr) return `ok_${Date.now()}`;
+    const raw = calls.map((c) => `${c.name}:${JSON.stringify(c.arguments)}`).join("|");
+    return "err_" + crypto.createHash("sha1").update(raw).digest("hex").slice(0, 12);
+  }
+
+  private isDoomLoop(sigs: string[]): boolean {
+    if (sigs.length < 3) return false;
+    const last = sigs[sigs.length - 1];
+    if (!last.startsWith("err_")) return false;
+    return sigs[sigs.length - 2] === last && sigs[sigs.length - 3] === last;
+  }
+
+  private accumulateUsage(delta: TokenUsage): void {
+    this.totalUsage.promptTokens += delta.promptTokens;
+    this.totalUsage.completionTokens += delta.completionTokens;
+    this.totalUsage.totalTokens += delta.totalTokens;
+    this.totalUsage.cachedTokens = (this.totalUsage.cachedTokens ?? 0) + (delta.cachedTokens ?? 0);
+  }
+
+  private emitStatus(
+    state: "idle" | "thinking" | "tool_running" | "waiting_approval" | "compacting",
+    step: number,
+    contextTokens: number,
+  ): void {
+    this.eventBus.emit({
+      type: "status_update",
+      state,
+      step,
+      queueLength: this.getQueueLength(),
+      usage: this.getCumulativeUsage(),
+      contextTokens,
+      maxContextTokens: this.config.maxContextTokens,
+    });
+  }
+}

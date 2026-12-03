@@ -1,0 +1,381 @@
+import type {
+  AssistantStepResult,
+  ChatMessage,
+  LLMProvider,
+  LLMRequestPayload,
+  StreamChunk,
+  TokenUsage,
+  ToolCall,
+} from "../contracts/types.js";
+
+export class ContextLengthExceededError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ContextLengthExceededError";
+  }
+}
+
+export class ProviderHTTPError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
+    super(`HTTP ${status}: ${message}`);
+    this.name = "ProviderHTTPError";
+  }
+}
+
+interface OpenAIMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string | null;
+  tool_calls?: Array<{
+    id: string;
+    type: "function";
+    function: { name: string; arguments: string };
+  }>;
+  tool_call_id?: string;
+}
+
+function toOpenAIMessages(stablePrefix: string, messages: ChatMessage[]): OpenAIMessage[] {
+  const out: OpenAIMessage[] = [{ role: "system", content: stablePrefix }];
+  for (const m of messages) {
+    if (m.role === "assistant") {
+      const msg: OpenAIMessage = {
+        role: "assistant",
+        content: m.content || null,
+      };
+      if (m.toolCalls && m.toolCalls.length > 0) {
+        msg.tool_calls = m.toolCalls.map((tc) => ({
+          id: tc.id,
+          type: "function",
+          function: {
+            name: tc.name,
+            arguments: tc.rawArguments ?? JSON.stringify(tc.arguments),
+          },
+        }));
+      }
+      out.push(msg);
+    } else if (m.role === "tool") {
+      out.push({
+        role: "tool",
+        tool_call_id: m.toolCallId ?? "unknown",
+        content: m.content,
+      });
+    } else {
+      out.push({ role: m.role, content: m.content });
+    }
+  }
+  return out;
+}
+
+/**
+ * Node: core_transform_decide
+ * Thin OpenAI-compatible SSE streaming provider with retry/backoff & overflow detection.
+ * Hot-swappable via the LLMProvider interface.
+ */
+export class OpenAICompatProvider implements LLMProvider {
+  readonly name = "openai-compat";
+
+  constructor(
+    private readonly options: {
+      apiKey: string;
+      baseUrl: string;
+      maxRetries?: number;
+      baseRetryDelayMs?: number;
+    },
+  ) {}
+
+  async *stream(payload: LLMRequestPayload): AsyncIterable<StreamChunk> {
+    const endpoint = `${this.options.baseUrl.replace(/\/+$/, "")}/chat/completions`;
+    const body: Record<string, unknown> = {
+      model: payload.model,
+      stream: true,
+      stream_options: { include_usage: true },
+      messages: toOpenAIMessages(payload.stablePrefix, payload.messages),
+    };
+    if (payload.reasoningEffort && payload.reasoningEffort !== "none") {
+      body.reasoning_effort = payload.reasoningEffort;
+    }
+    if (payload.tools.length > 0) {
+      body.tools = payload.tools.map((t) => ({
+        type: "function",
+        function: {
+          name: t.name,
+          description: t.description,
+          parameters: t.parameters,
+        },
+      }));
+      body.tool_choice = "auto";
+    }
+
+    const response = await this.fetchWithRetry(endpoint, body, payload.abortSignal);
+    if (!response.body) {
+      throw new Error("LLM provider returned an empty response body.");
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+    let finishReason = "stop";
+
+    try {
+      while (true) {
+        if (payload.abortSignal?.aborted) break;
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() ?? "";
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed || trimmed.startsWith(":")) continue;
+          if (!trimmed.startsWith("data:")) continue;
+
+          const dataStr = trimmed.slice(5).trim();
+          if (dataStr === "[DONE]") {
+            yield { type: "done", finishReason };
+            return;
+          }
+
+          let parsed: Record<string, unknown>;
+          try {
+            parsed = JSON.parse(dataStr) as Record<string, unknown>;
+          } catch {
+            continue;
+          }
+
+          const usageObj = parsed.usage as Record<string, unknown> | undefined;
+          if (usageObj) {
+            const promptDetails = usageObj.prompt_tokens_details as
+              | Record<string, unknown>
+              | undefined;
+            yield {
+              type: "usage",
+              usage: {
+                promptTokens: Number(usageObj.prompt_tokens ?? 0),
+                completionTokens: Number(usageObj.completion_tokens ?? 0),
+                totalTokens: Number(usageObj.total_tokens ?? 0),
+                cachedTokens: Number(promptDetails?.cached_tokens ?? 0),
+              },
+            };
+          }
+
+          const choices = parsed.choices as Array<Record<string, unknown>> | undefined;
+          const choice = choices?.[0];
+          if (!choice) continue;
+
+          if (typeof choice.finish_reason === "string" && choice.finish_reason) {
+            finishReason = choice.finish_reason;
+          }
+
+          const delta = choice.delta as Record<string, unknown> | undefined;
+          if (!delta) continue;
+
+          if (typeof delta.reasoning_content === "string" && delta.reasoning_content) {
+            yield { type: "thinking_delta", delta: delta.reasoning_content };
+          }
+          if (typeof delta.content === "string" && delta.content) {
+            yield { type: "text_delta", delta: delta.content };
+          }
+
+          const toolCalls = delta.tool_calls as Array<Record<string, unknown>> | undefined;
+          if (Array.isArray(toolCalls)) {
+            for (const tc of toolCalls) {
+              const fn = tc.function as Record<string, unknown> | undefined;
+              yield {
+                type: "tool_call_delta",
+                index: Number(tc.index ?? 0),
+                id: typeof tc.id === "string" ? tc.id : undefined,
+                name: typeof fn?.name === "string" ? fn.name : undefined,
+                argumentsDelta: typeof fn?.arguments === "string" ? fn.arguments : undefined,
+              };
+            }
+          }
+        }
+      }
+      yield { type: "done", finishReason };
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  async listModels(): Promise<string[]> {
+    const endpoint = `${this.options.baseUrl.replace(/\/+$/, "")}/models`;
+    const res = await fetch(endpoint, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${this.options.apiKey}`,
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) {
+      throw new ProviderHTTPError(res.status, await res.text().catch(() => ""));
+    }
+    const json = (await res.json()) as { data?: Array<{ id?: string }> };
+    const ids = (json.data ?? [])
+      .map((m) => m.id)
+      .filter((id): id is string => typeof id === "string" && id.length > 0);
+    return [...new Set(ids)].sort();
+  }
+
+  private async fetchWithRetry(
+    endpoint: string,
+    body: Record<string, unknown>,
+    abortSignal?: AbortSignal,
+  ): Promise<Response> {
+    const maxRetries = this.options.maxRetries ?? 3;
+    const baseDelay = this.options.baseRetryDelayMs ?? 1000;
+
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      try {
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${this.options.apiKey}`,
+          },
+          body: JSON.stringify(body),
+          signal: abortSignal,
+        });
+
+        if (res.ok) return res;
+
+        const errText = await res.text().catch(() => "");
+        if (
+          res.status === 400 &&
+          /context_length_exceeded|maximum context length|too many tokens/i.test(errText)
+        ) {
+          throw new ContextLengthExceededError(errText);
+        }
+
+        const retryable = res.status === 429 || (res.status >= 500 && res.status < 600);
+        if (!retryable || attempt === maxRetries) {
+          throw new ProviderHTTPError(res.status, errText.slice(0, 400));
+        }
+      } catch (err) {
+        if (abortSignal?.aborted) throw err;
+        if (err instanceof ContextLengthExceededError || err instanceof ProviderHTTPError) {
+          throw err;
+        }
+        if (attempt === maxRetries) throw err;
+      }
+
+      const jitter = Math.floor(Math.random() * 250);
+      const delay = baseDelay * Math.pow(2, attempt) + jitter;
+      await sleep(delay, abortSignal);
+    }
+
+    throw new Error("Exhausted LLM retries.");
+  }
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error("Aborted"));
+    };
+    if (signal?.aborted) {
+      onAbort();
+      return;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
+ * Collects StreamChunks into a structured AssistantStepResult, forwarding deltas via callbacks.
+ */
+export async function collectAssistantStep(
+  stream: AsyncIterable<StreamChunk>,
+  callbacks: {
+    onThinking?: (delta: string) => void;
+    onText?: (delta: string) => void;
+  },
+  abortSignal?: AbortSignal,
+): Promise<AssistantStepResult> {
+  let text = "";
+  let thinking = "";
+  let finishReason = "stop";
+  let usage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0 };
+
+  const toolAcc = new Map<number, { id: string; name: string; rawArgs: string }>();
+
+  let aborted = false;
+  try {
+    for await (const chunk of stream) {
+      if (abortSignal?.aborted) {
+        aborted = true;
+        break;
+      }
+      switch (chunk.type) {
+        case "thinking_delta":
+          thinking += chunk.delta;
+          callbacks.onThinking?.(chunk.delta);
+          break;
+        case "text_delta":
+          text += chunk.delta;
+          callbacks.onText?.(chunk.delta);
+          break;
+        case "tool_call_delta": {
+          const entry = toolAcc.get(chunk.index) ?? {
+            id: `call_${chunk.index}_${Date.now()}`,
+            name: "",
+            rawArgs: "",
+          };
+          if (chunk.id) entry.id = chunk.id;
+          if (chunk.name) entry.name += chunk.name;
+          if (chunk.argumentsDelta) entry.rawArgs += chunk.argumentsDelta;
+          toolAcc.set(chunk.index, entry);
+          break;
+        }
+        case "usage":
+          usage = chunk.usage;
+          break;
+        case "done":
+          finishReason = chunk.finishReason;
+          break;
+      }
+    }
+  } catch (err) {
+    if (abortSignal?.aborted || (err instanceof Error && err.name === "AbortError")) {
+      aborted = true;
+    } else {
+      throw err;
+    }
+  }
+
+  const toolCalls: ToolCall[] = [];
+  for (const [, entry] of [...toolAcc.entries()].sort((a, b) => a[0] - b[0])) {
+    let parsedArgs: Record<string, unknown> = {};
+    if (entry.rawArgs.trim()) {
+      try {
+        const parsed = JSON.parse(entry.rawArgs);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          parsedArgs = parsed as Record<string, unknown>;
+        } else {
+          parsedArgs = { __raw: entry.rawArgs, __parseError: "Arguments must be a JSON object." };
+        }
+      } catch (e) {
+        parsedArgs = {
+          __raw: entry.rawArgs,
+          __parseError: `Invalid JSON arguments: ${(e as Error).message}`,
+        };
+      }
+    }
+    toolCalls.push({
+      id: entry.id,
+      name: entry.name,
+      arguments: parsedArgs,
+      rawArguments: entry.rawArgs,
+    });
+  }
+
+  return { text, thinking, toolCalls, usage, finishReason, aborted };
+}

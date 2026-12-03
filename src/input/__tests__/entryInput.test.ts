@@ -1,0 +1,90 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import type { AgentEvent, DanCoderConfig, LLMProvider, StreamChunk } from "../../contracts/types.js";
+import { expandFileMentions } from "../mentionExpander.js";
+import { AgentController } from "../agentController.js";
+
+function makeConfig(dir: string): DanCoderConfig {
+  return {
+    workspaceRoot: dir,
+    apiKey: "test",
+    baseUrl: "http://localhost",
+    model: "test-model",
+    reasoningEffort: "medium",
+    permissionMode: "default",
+    sandboxMode: "local",
+    dockerImage: "node:22-alpine",
+    maxContextTokens: 8000,
+    compactThresholdRatio: 0.8,
+    maxStepsPerTurn: 10,
+    toolOutputMaxLines: 200,
+    toolOutputMaxBytes: 20480,
+    toolTimeoutMs: 10000,
+    hooks: [],
+    sessionsDir: path.join(dir, ".dancoder", "sessions"),
+  };
+}
+
+class SimpleMockProvider implements LLMProvider {
+  readonly name = "mock";
+  async *stream(): AsyncIterable<StreamChunk> {
+    yield { type: "text_delta", delta: "Mock response OK" };
+    yield { type: "done", finishReason: "stop" };
+  }
+}
+
+describe("entry_input router, slash commands & mention expansion", () => {
+  it("expands @file and @folder mentions safely and ignores path escapes", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-mention-"));
+    fs.writeFileSync(path.join(tmp, "note.txt"), "secret note content", "utf8");
+    fs.mkdirSync(path.join(tmp, "subdir"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "subdir", "child.ts"), "export const x = 1;", "utf8");
+
+    const res = expandFileMentions("Please read @note.txt and @subdir/ and @../escape.txt", tmp);
+    expect(res.attachments).toHaveLength(2);
+    expect(res.attachments[0].path).toBe("note.txt");
+    expect(res.attachments[1].path).toBe("subdir/");
+    expect(res.expandedText).toContain("secret note content");
+    expect(res.expandedText).toContain("subdir/child.ts");
+  });
+
+  it("handles slash commands, custom templates, and !shell passthrough", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-input-"));
+    fs.mkdirSync(path.join(tmp, ".dancoder", "commands"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, ".dancoder", "commands", "greet.md"),
+      "Say hello to $ARGUMENTS",
+      "utf8",
+    );
+
+    const controller = new AgentController(makeConfig(tmp), {
+      provider: new SimpleMockProvider(),
+    });
+
+    const events: AgentEvent[] = [];
+    controller.eventBus.subscribe((e) => events.push(e));
+
+    await controller.submitInput("/help");
+    expect(
+      events.some((e) => e.type === "system_notice" && e.message.includes("/compact")),
+    ).toBe(true);
+
+    await controller.submitInput("/mode plan");
+    expect(controller.permissionGate.getMode()).toBe("plan");
+
+    await controller.submitInput("/effort high");
+    expect(controller.config.reasoningEffort).toBe("high");
+
+    await controller.submitInput("!echo hi_shell");
+    expect(
+      events.some((e) => e.type === "system_notice" && e.message.includes("hi_shell")),
+    ).toBe(true);
+
+    await controller.submitInput("/greet Dan");
+    expect(
+      events.some((e) => e.type === "turn_end" && e.finalText === "Mock response OK"),
+    ).toBe(true);
+  });
+});

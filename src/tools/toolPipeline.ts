@@ -1,0 +1,216 @@
+import type {
+  DanCoderConfig,
+  LLMToolSchema,
+  SandboxBackend,
+  ToolCall,
+  ToolCallBatch,
+  ToolDefinition,
+  ToolResult,
+  ToolResultBatch,
+} from "../contracts/types.js";
+import type { AgentEventBus } from "../core/eventBus.js";
+import type { ToolPipelineExecutor } from "../core/reactLoop.js";
+import type { HookEngine } from "./hookEngine.js";
+import type { PermissionGate } from "./permissionGate.js";
+import { guardToolOutput } from "./outputGuard.js";
+
+/**
+ * Orchestrates tool_pipeline_in -> tool_pipeline_core -> tool_pipeline_out.
+ * Runs read-only tools in parallel and side-effect tools sequentially.
+ */
+export class ToolPipeline implements ToolPipelineExecutor {
+  private registry = new Map<string, ToolDefinition<any>>();
+
+  constructor(
+    private readonly config: DanCoderConfig,
+    tools: ToolDefinition<any>[],
+    private readonly hookEngine: HookEngine,
+    private readonly permissionGate: PermissionGate,
+    private readonly sandbox: SandboxBackend,
+    private readonly eventBus: AgentEventBus,
+    private readonly getOutputsDir: () => string,
+    private readonly getSessionId: () => string,
+  ) {
+    for (const t of tools) {
+      this.registry.set(t.name, t);
+    }
+  }
+
+  listTools(): ToolDefinition<any>[] {
+    return [...this.registry.values()];
+  }
+
+  getToolSchemas(): LLMToolSchema[] {
+    return [...this.registry.values()].map((t) => ({
+      name: t.name,
+      description: t.description,
+      parameters: t.jsonSchema,
+    }));
+  }
+
+  async executeBatch(batch: ToolCallBatch): Promise<ToolResultBatch> {
+    const readOnlyCalls: ToolCall[] = [];
+    const mutatingCalls: ToolCall[] = [];
+
+    for (const call of batch.calls) {
+      const def = this.registry.get(call.name);
+      if (def?.readOnly) {
+        readOnlyCalls.push(call);
+      } else {
+        mutatingCalls.push(call);
+      }
+    }
+
+    const resultMap = new Map<string, ToolResult>();
+
+    // Execute read-only tools in parallel
+    if (readOnlyCalls.length > 0) {
+      const settled = await Promise.all(
+        readOnlyCalls.map((call) => this.executeSingle(call, batch.abortSignal)),
+      );
+      for (const r of settled) resultMap.set(r.callId, r);
+    }
+
+    // Execute mutating/shell tools sequentially
+    for (const call of mutatingCalls) {
+      if (batch.abortSignal?.aborted) break;
+      const res = await this.executeSingle(call, batch.abortSignal);
+      resultMap.set(res.callId, res);
+    }
+
+    // Preserve original call order
+    const ordered: ToolResult[] = [];
+    for (const call of batch.calls) {
+      const r = resultMap.get(call.id);
+      if (r) ordered.push(r);
+    }
+
+    return { turnId: batch.turnId, step: batch.step, results: ordered };
+  }
+
+  private async executeSingle(call: ToolCall, abortSignal?: AbortSignal): Promise<ToolResult> {
+    const startMs = Date.now();
+    this.eventBus.emit({
+      type: "tool_start",
+      callId: call.id,
+      toolName: call.name,
+      args: call.arguments,
+    });
+
+    const emitAndReturn = (result: ToolResult): ToolResult => {
+      const firstLine = result.content.split(/\r?\n/)[0]?.slice(0, 120) ?? "";
+      this.eventBus.emit({
+        type: "tool_end",
+        callId: result.callId,
+        toolName: result.toolName,
+        isError: result.isError,
+        summary: firstLine,
+        durationMs: result.durationMs,
+        truncatedRef: result.truncatedRef,
+        diff: result.diff,
+      });
+      return result;
+    };
+
+    // 1. Lookup tool
+    const tool = this.registry.get(call.name);
+    if (!tool) {
+      return emitAndReturn({
+        callId: call.id,
+        toolName: call.name,
+        content: `Unknown tool "${call.name}". Available tools: ${[...this.registry.keys()].join(", ")}`,
+        isError: true,
+        durationMs: Date.now() - startMs,
+      });
+    }
+
+    // 2. JSON parse error or Zod Schema validation -> return recoverable error ToolResult
+    if (typeof call.arguments.__parseError === "string") {
+      return emitAndReturn({
+        callId: call.id,
+        toolName: call.name,
+        content: `Invalid tool arguments: ${call.arguments.__parseError}. Please fix the JSON and retry.`,
+        isError: true,
+        durationMs: Date.now() - startMs,
+      });
+    }
+
+    const parsed = tool.schema.safeParse(call.arguments);
+    if (!parsed.success) {
+      const issues = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+      return emitAndReturn({
+        callId: call.id,
+        toolName: call.name,
+        content: `Schema validation failed for ${call.name}: ${issues}`,
+        isError: true,
+        durationMs: Date.now() - startMs,
+      });
+    }
+
+    // 3. PreToolUse Hook (dual-track)
+    const preHook = await this.hookEngine.runPreToolUse(call.name, parsed.data);
+    if (preHook.action === "block") {
+      return emitAndReturn({
+        callId: call.id,
+        toolName: call.name,
+        content: `Blocked by PreToolUse hook: ${preHook.reason ?? "denied"}`,
+        isError: true,
+        durationMs: Date.now() - startMs,
+      });
+    }
+    const finalArgs = preHook.modifiedArgs ?? parsed.data;
+
+    // 4. Permission Gate
+    const decision = await this.permissionGate.authorize(call, tool, finalArgs, abortSignal);
+    if (decision.decision === "deny") {
+      return emitAndReturn({
+        callId: call.id,
+        toolName: call.name,
+        content: `Permission denied by user/policy for ${call.name}: ${decision.reason ?? "rejected"}`,
+        isError: true,
+        durationMs: Date.now() - startMs,
+      });
+    }
+
+    // 5. Execute inside tool_pipeline_core
+    let rawOutput = "";
+    let isError = false;
+    let diff: string | undefined;
+    try {
+      const outcome = await tool.execute(finalArgs, {
+        workspaceRoot: this.config.workspaceRoot,
+        sessionId: this.getSessionId(),
+        abortSignal,
+        sandbox: this.sandbox,
+      });
+      rawOutput = outcome.output;
+      isError = Boolean(outcome.isError);
+      diff = outcome.diff;
+    } catch (err) {
+      rawOutput = `Tool execution threw an error: ${(err as Error).message}`;
+      isError = true;
+    }
+
+    // 6. PostToolUse Hook (dual-track)
+    const postHook = await this.hookEngine.runPostToolUse(call.name, finalArgs, rawOutput, isError);
+    if (postHook.extraNotes && postHook.extraNotes.length > 0) {
+      rawOutput = `${rawOutput}\n\n${postHook.extraNotes.join("\n")}`;
+    }
+
+    // 7. Output Guard (head+tail truncation + spill to disk)
+    const guarded = guardToolOutput(rawOutput, call.id, this.getOutputsDir(), {
+      maxLines: this.config.toolOutputMaxLines,
+      maxBytes: this.config.toolOutputMaxBytes,
+    });
+
+    return emitAndReturn({
+      callId: call.id,
+      toolName: call.name,
+      content: guarded.content,
+      isError,
+      truncatedRef: guarded.truncatedRef,
+      diff,
+      durationMs: Date.now() - startMs,
+    });
+  }
+}

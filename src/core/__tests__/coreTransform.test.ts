@@ -1,0 +1,194 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import type {
+  DanCoderConfig,
+  LLMProvider,
+  LLMRequestPayload,
+  StreamChunk,
+  ToolCallBatch,
+  ToolResultBatch,
+} from "../../contracts/types.js";
+import { AgentEventBus } from "../eventBus.js";
+import { SessionStore } from "../sessionStore.js";
+import { ContextManager } from "../contextManager.js";
+import { ReActLoop } from "../reactLoop.js";
+
+function makeTempConfig(dir: string): DanCoderConfig {
+  return {
+    workspaceRoot: dir,
+    apiKey: "test",
+    baseUrl: "http://localhost",
+    model: "mock-model",
+    reasoningEffort: "medium",
+    permissionMode: "default",
+    sandboxMode: "local",
+    dockerImage: "node:22-alpine",
+    maxContextTokens: 8000,
+    compactThresholdRatio: 0.8,
+    maxStepsPerTurn: 10,
+    toolOutputMaxLines: 200,
+    toolOutputMaxBytes: 20480,
+    toolTimeoutMs: 15000,
+    hooks: [],
+    sessionsDir: path.join(dir, ".dancoder", "sessions"),
+  };
+}
+
+class MockProvider implements LLMProvider {
+  readonly name = "mock";
+  public calls: LLMRequestPayload[] = [];
+  private step = 0;
+
+  constructor(private readonly script: StreamChunk[][]) {}
+
+  async *stream(payload: LLMRequestPayload): AsyncIterable<StreamChunk> {
+    this.calls.push(payload);
+    const chunks = this.script[this.step] ?? [
+      { type: "text_delta", delta: "done" },
+      { type: "done", finishReason: "stop" },
+    ];
+    this.step += 1;
+    for (const c of chunks) {
+      yield c;
+    }
+  }
+}
+
+describe("core_transform ring subsystem", () => {
+  it("persists JSONL, resumes, and builds non-destructive summary_anchor views", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-core-"));
+    const cfg = makeTempConfig(tmp);
+    const store = new SessionStore(cfg.sessionsDir, tmp, cfg.model);
+    store.appendMessage({ role: "user", content: "msg 1" });
+    store.appendMessage({ role: "assistant", content: "reply 1" });
+    store.appendSummaryAnchor("Goal: build agent. Completed step 1.");
+    store.appendMessage({ role: "user", content: "msg 2" });
+
+    // Resume from disk
+    const resumed = new SessionStore(cfg.sessionsDir, tmp, cfg.model, store.sessionId);
+    expect(resumed.getAllMessages()).toHaveLength(3);
+    const active = resumed.getActiveViewMessages();
+    expect(active).toHaveLength(2);
+    expect(active[0].content).toContain("Goal: build agent");
+    expect(active[1].content).toBe("msg 2");
+  });
+
+  it("runs a multi-step ReAct loop with tool feedback and steer injection", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-react-"));
+    const cfg = makeTempConfig(tmp);
+    const session = new SessionStore(cfg.sessionsDir, tmp, cfg.model);
+    const bus = new AgentEventBus();
+    const ctx = new ContextManager(cfg);
+
+    const provider = new MockProvider([
+      [
+        { type: "text_delta", delta: "Checking files..." },
+        {
+          type: "tool_call_delta",
+          index: 0,
+          id: "call_1",
+          name: "read_file",
+          argumentsDelta: '{"path":"a.txt"}',
+        },
+        { type: "usage", usage: { promptTokens: 100, completionTokens: 20, totalTokens: 120 } },
+        { type: "done", finishReason: "tool_calls" },
+      ],
+      [
+        { type: "text_delta", delta: "All set!" },
+        { type: "usage", usage: { promptTokens: 150, completionTokens: 10, totalTokens: 160 } },
+        { type: "done", finishReason: "stop" },
+      ],
+    ]);
+
+    const steerQueue = ["Also check formatting"];
+    let firstDrain = true;
+
+    const loop = new ReActLoop(
+      cfg,
+      ctx,
+      provider,
+      {
+        getToolSchemas: () => [
+          { name: "read_file", description: "read", parameters: { type: "object" } },
+        ],
+        executeBatch: async (batch: ToolCallBatch): Promise<ToolResultBatch> => ({
+          turnId: batch.turnId,
+          step: batch.step,
+          results: batch.calls.map((c) => ({
+            callId: c.id,
+            toolName: c.name,
+            content: "file content here",
+            isError: false,
+            durationMs: 5,
+          })),
+        }),
+      },
+      bus,
+      () => {
+        if (firstDrain) {
+          firstDrain = false;
+          return [];
+        }
+        return steerQueue.splice(0);
+      },
+      () => steerQueue.length,
+    );
+
+    const ac = new AbortController();
+    const res = await loop.runTurn(session, "Read a.txt", ac.signal);
+    expect(res.finalText).toBe("All set!");
+    expect(res.aborted).toBe(false);
+    expect(res.usage.totalTokens).toBe(280);
+    // Second LLM call should contain the injected steer reminder
+    const secondCallMsgs = provider.calls[1].messages;
+    expect(secondCallMsgs.some((m) => m.content.includes("Also check formatting"))).toBe(true);
+  });
+
+  it("synthesizes tool_result when aborted mid-tool-batch to keep history valid", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-abort-"));
+    const cfg = makeTempConfig(tmp);
+    const session = new SessionStore(cfg.sessionsDir, tmp, cfg.model);
+    const bus = new AgentEventBus();
+    const ctx = new ContextManager(cfg);
+
+    const ac = new AbortController();
+    const provider = new MockProvider([
+      [
+        {
+          type: "tool_call_delta",
+          index: 0,
+          id: "call_abort_1",
+          name: "run_shell",
+          argumentsDelta: '{"command":"sleep 10"}',
+        },
+        { type: "done", finishReason: "tool_calls" },
+      ],
+    ]);
+
+    const loop = new ReActLoop(
+      cfg,
+      ctx,
+      provider,
+      {
+        getToolSchemas: () => [],
+        executeBatch: async (batch) => {
+          ac.abort();
+          return { turnId: batch.turnId, step: batch.step, results: [] };
+        },
+      },
+      bus,
+      () => [],
+      () => 0,
+    );
+
+    const res = await loop.runTurn(session, "Run slow cmd", ac.signal);
+    expect(res.aborted).toBe(true);
+    const msgs = session.getAllMessages();
+    const toolMsg = msgs.find((m) => m.role === "tool" && m.toolCallId === "call_abort_1");
+    expect(toolMsg).toBeDefined();
+    expect(toolMsg?.isError).toBe(true);
+    expect(toolMsg?.content).toContain("Interrupted by user");
+  });
+});

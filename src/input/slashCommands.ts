@@ -1,0 +1,166 @@
+import fs from "node:fs";
+import path from "node:path";
+import type { PermissionMode, ReasoningEffort, SandboxMode } from "../contracts/types.js";
+import { SessionStore } from "../core/sessionStore.js";
+
+export interface SlashCommandContext {
+  workspaceRoot: string;
+  sessionsDir: string;
+  getModel(): string;
+  setModel(model: string): void;
+  getReasoningEffort(): ReasoningEffort;
+  setReasoningEffort(effort: ReasoningEffort): void;
+  getPermissionMode(): PermissionMode;
+  setPermissionMode(mode: PermissionMode): void;
+  getSandboxMode(): SandboxMode;
+  setSandboxMode(mode: SandboxMode): void;
+  clearSession(): void;
+  resumeSession(sessionId: string): boolean;
+  compactSession(focus?: string): Promise<string>;
+  getContextSummary(): string;
+  listToolsSummary(): string;
+  listHooksSummary(): string;
+  requestExit(): void;
+}
+
+export interface SlashCommandResult {
+  handled: boolean;
+  output?: string;
+  /** If a custom .dancoder/commands/<name>.md template matched, returns expanded prompt for LLM */
+  expandedPrompt?: string;
+}
+
+const BUILTIN_HELP = [
+  "Available Slash Commands:",
+  "  /help                       Show this help message",
+  "  /clear                      Clear current conversation and start a new session",
+  "  /compact [focus]            Compact conversation history into a summary anchor",
+  "  /context | /cost            Show estimated context size & cumulative token usage",
+  "  /model [name]               Pick or switch active LLM model",
+  "  /effort [none|low|medium|high]  Pick or switch reasoning effort",
+  "  /mode [default|auto-edit|plan|bypass]  Pick or switch permission mode",
+  "  /sandbox [local|docker]     Pick or switch sandbox backend",
+  "  /tools                      List registered tools",
+  "  /hooks                      List configured external hooks",
+  "  /resume [sessionId]         List recent sessions or resume one by ID",
+  "  /exit | /quit               Exit DanCoder",
+  "  !<shell command>            Execute a shell command directly without calling LLM",
+  "  @path/to/file               Attach file content to your prompt",
+].join("\n");
+
+export async function handleSlashCommand(
+  rawInput: string,
+  ctx: SlashCommandContext,
+): Promise<SlashCommandResult> {
+  const trimmed = rawInput.trim();
+  if (!trimmed.startsWith("/")) return { handled: false };
+
+  const spaceIdx = trimmed.indexOf(" ");
+  const cmd = (spaceIdx === -1 ? trimmed.slice(1) : trimmed.slice(1, spaceIdx)).toLowerCase();
+  const arg = spaceIdx === -1 ? "" : trimmed.slice(spaceIdx + 1).trim();
+
+  switch (cmd) {
+    case "help":
+      return { handled: true, output: BUILTIN_HELP };
+
+    case "clear":
+      ctx.clearSession();
+      return { handled: true, output: "Started a fresh session." };
+
+    case "compact": {
+      const summary = await ctx.compactSession(arg || undefined);
+      return { handled: true, output: `Compacted session:\n${summary}` };
+    }
+
+    case "context":
+    case "cost":
+      return { handled: true, output: ctx.getContextSummary() };
+
+    case "model":
+      if (!arg) return { handled: true, output: `Current model: ${ctx.getModel()}` };
+      ctx.setModel(arg);
+      return { handled: true, output: `Switched model to: ${arg}` };
+
+    case "effort": {
+      if (!arg) return { handled: true, output: `Current reasoning effort: ${ctx.getReasoningEffort()}` };
+      if (!["none", "low", "medium", "high"].includes(arg)) {
+        return {
+          handled: true,
+          output: `Invalid effort "${arg}". Use: none | low | medium | high`,
+        };
+      }
+      ctx.setReasoningEffort(arg as ReasoningEffort);
+      return { handled: true, output: `Switched reasoning effort to: ${arg}` };
+    }
+
+    case "mode":
+    case "plan": {
+      if (cmd === "plan") {
+        ctx.setPermissionMode("plan");
+        return { handled: true, output: "Switched permission mode to: plan (read-only)" };
+      }
+      if (!arg) return { handled: true, output: `Current permission mode: ${ctx.getPermissionMode()}` };
+      if (!["default", "auto-edit", "plan", "bypass"].includes(arg)) {
+        return {
+          handled: true,
+          output: `Invalid mode "${arg}". Use: default | auto-edit | plan | bypass`,
+        };
+      }
+      ctx.setPermissionMode(arg as PermissionMode);
+      return { handled: true, output: `Switched permission mode to: ${arg}` };
+    }
+
+    case "sandbox": {
+      if (!arg) return { handled: true, output: `Current sandbox mode: ${ctx.getSandboxMode()}` };
+      if (arg !== "local" && arg !== "docker") {
+        return { handled: true, output: `Invalid sandbox "${arg}". Use: local | docker` };
+      }
+      ctx.setSandboxMode(arg);
+      return { handled: true, output: `Switched sandbox mode to: ${arg}` };
+    }
+
+    case "tools":
+      return { handled: true, output: ctx.listToolsSummary() };
+
+    case "hooks":
+      return { handled: true, output: ctx.listHooksSummary() };
+
+    case "resume": {
+      const sessions = SessionStore.listSessions(ctx.sessionsDir);
+      if (!arg) {
+        if (sessions.length === 0) return { handled: true, output: "No saved sessions found." };
+        const lines = sessions
+          .slice(0, 10)
+          .map((s) => `  ${s.sessionId}  (${s.messageCount} msgs)  ${s.preview}`);
+        return {
+          handled: true,
+          output: `Recent sessions (use /resume <id>):\n${lines.join("\n")}`,
+        };
+      }
+      const ok = ctx.resumeSession(arg);
+      return {
+        handled: true,
+        output: ok ? `Resumed session: ${arg}` : `Session not found: ${arg}`,
+      };
+    }
+
+    case "exit":
+    case "quit":
+      ctx.requestExit();
+      return { handled: true, output: "Exiting DanCoder..." };
+
+    default: {
+      // Check custom prompt template in .dancoder/commands/<cmd>.md
+      const templatePath = path.join(ctx.workspaceRoot, ".dancoder", "commands", `${cmd}.md`);
+      if (fs.existsSync(templatePath)) {
+        const template = fs.readFileSync(templatePath, "utf8");
+        const expanded = template.replace(/\$ARGUMENTS/g, arg);
+        return { handled: true, expandedPrompt: expanded };
+      }
+      return {
+        handled: true,
+        output: `Unknown command "/${cmd}". Type /help to see available commands.`,
+      };
+    }
+  }
+}

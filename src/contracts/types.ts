@@ -1,0 +1,309 @@
+import type { z } from "zod";
+
+// ============================================================
+// 1. Configuration & Runtime Modes
+// ============================================================
+
+export type PermissionMode = "default" | "auto-edit" | "plan" | "bypass";
+export type SandboxMode = "local" | "docker";
+export type ReasoningEffort = "none" | "low" | "medium" | "high";
+export type RiskLevel = "safe" | "moderate" | "high";
+
+export type HookEventName =
+  | "SessionStart"
+  | "UserPromptSubmit"
+  | "PreToolUse"
+  | "PostToolUse"
+  | "Stop";
+
+export interface HookCommandRule {
+  event: HookEventName;
+  matcher?: string; // regex or tool name, e.g. "run_shell|edit_file"
+  command: string;
+  timeoutMs?: number;
+}
+
+export interface DanCoderConfig {
+  workspaceRoot: string;
+  apiKey: string;
+  baseUrl: string;
+  model: string;
+  reasoningEffort: ReasoningEffort;
+  permissionMode: PermissionMode;
+  sandboxMode: SandboxMode;
+  dockerImage: string;
+  maxContextTokens: number;
+  compactThresholdRatio: number;
+  maxStepsPerTurn: number;
+  toolOutputMaxLines: number;
+  toolOutputMaxBytes: number;
+  toolTimeoutMs: number;
+  hooks: HookCommandRule[];
+  sessionsDir: string;
+}
+
+// ============================================================
+// 2. Entry Input & Queue Contract (entry_input -> core_transform)
+// ============================================================
+
+export type InputKind = "prompt" | "steer" | "command" | "interrupt";
+
+export interface FileAttachment {
+  path: string;
+  content: string;
+  truncated?: boolean;
+}
+
+export interface InputEnvelope {
+  id: string;
+  kind: InputKind;
+  content: string;
+  attachments: FileAttachment[];
+  sessionId: string;
+  timestamp: number;
+}
+
+// ============================================================
+// 3. Messages, Session JSONL & Context Contracts
+// ============================================================
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+  rawArguments?: string;
+}
+
+export interface ChatMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string;
+  thinking?: string;
+  toolCalls?: ToolCall[];
+  toolCallId?: string;
+  toolName?: string;
+  isError?: boolean;
+  truncatedRef?: string;
+  timestamp?: number;
+}
+
+export interface TokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  cachedTokens?: number;
+}
+
+export type SessionRecord =
+  | {
+      type: "meta";
+      sessionId: string;
+      workspaceRoot: string;
+      model: string;
+      createdAt: number;
+    }
+  | {
+      type: "message";
+      step: number;
+      message: ChatMessage;
+      usage?: TokenUsage;
+      timestamp: number;
+    }
+  | {
+      type: "summary_anchor";
+      summary: string;
+      compactedUpToIndex: number;
+      timestamp: number;
+    };
+
+// core_transform_perceive -> core_transform_decide
+export interface LLMToolSchema {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+export interface LLMRequestPayload {
+  model: string;
+  reasoningEffort?: ReasoningEffort;
+  stablePrefix: string; // immutable system prompt + AGENTS.md for Prompt Caching
+  messages: ChatMessage[];
+  tools: LLMToolSchema[];
+  abortSignal?: AbortSignal;
+}
+
+// core_transform_decide streaming & output
+export type StreamChunk =
+  | { type: "thinking_delta"; delta: string }
+  | { type: "text_delta"; delta: string }
+  | { type: "tool_call_delta"; index: number; id?: string; name?: string; argumentsDelta?: string }
+  | { type: "usage"; usage: TokenUsage }
+  | { type: "done"; finishReason: string };
+
+export interface AssistantStepResult {
+  text: string;
+  thinking: string;
+  toolCalls: ToolCall[];
+  usage: TokenUsage;
+  finishReason: string;
+  aborted: boolean;
+}
+
+export interface LoopFeedback {
+  kind: "reflect_hint" | "tool_results" | "aborted_synth_results" | "compacted";
+  message?: string;
+  toolResults?: ToolResult[];
+}
+
+export interface LLMProvider {
+  readonly name: string;
+  stream(payload: LLMRequestPayload): AsyncIterable<StreamChunk>;
+  listModels?(): Promise<string[]>;
+}
+
+// ============================================================
+// 4. Tool Pipeline Contracts (core_transform <-> tool_pipeline)
+// ============================================================
+
+export interface ToolContext {
+  workspaceRoot: string;
+  sessionId: string;
+  abortSignal?: AbortSignal;
+  sandbox: SandboxBackend;
+}
+
+export interface ToolExecutionResult {
+  output: string;
+  isError?: boolean;
+  diff?: string;
+  exitCode?: number;
+}
+
+export interface ToolDefinition<TArgs extends Record<string, unknown> = Record<string, unknown>> {
+  name: string;
+  description: string;
+  schema: z.ZodType<TArgs>;
+  jsonSchema: Record<string, unknown>;
+  readOnly: boolean;
+  riskLevel: RiskLevel;
+  execute(args: TArgs, ctx: ToolContext): Promise<ToolExecutionResult>;
+}
+
+export interface ToolCallBatch {
+  turnId: string;
+  step: number;
+  calls: ToolCall[];
+  abortSignal?: AbortSignal;
+}
+
+export interface AuthorizedToolTask {
+  call: ToolCall;
+  tool: ToolDefinition;
+  validatedArgs: Record<string, unknown>;
+  riskLevel: RiskLevel;
+  abortSignal?: AbortSignal;
+}
+
+export interface RawToolOutcome {
+  callId: string;
+  toolName: string;
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+  diff?: string;
+  durationMs: number;
+  isError: boolean;
+}
+
+export interface ToolResult {
+  callId: string;
+  toolName: string;
+  content: string;
+  isError: boolean;
+  truncatedRef?: string;
+  diff?: string;
+  durationMs: number;
+}
+
+export interface ToolResultBatch {
+  turnId: string;
+  step: number;
+  results: ToolResult[];
+}
+
+export interface SandboxExecOptions {
+  cwd: string;
+  timeoutMs: number;
+  abortSignal?: AbortSignal;
+}
+
+export interface SandboxExecResult {
+  stdout: string;
+  stderr: string;
+  exitCode: number;
+  timedOut: boolean;
+}
+
+export interface SandboxBackend {
+  readonly mode: SandboxMode;
+  exec(command: string, options: SandboxExecOptions): Promise<SandboxExecResult>;
+}
+
+// ============================================================
+// 5. Approval & Event Stream Contracts (tool_pipeline <-> final_output)
+// ============================================================
+
+export interface ApprovalRequest {
+  callId: string;
+  toolName: string;
+  args: Record<string, unknown>;
+  riskLevel: RiskLevel;
+  summary: string;
+}
+
+export interface ApprovalDecision {
+  callId: string;
+  decision: "allow" | "allow_session" | "deny";
+  reason?: string;
+}
+
+export interface ContinueDecision {
+  continueRunning: boolean;
+  extraSteps?: number;
+}
+
+export type AgentEvent =
+  | { type: "turn_start"; turnId: string; userText: string }
+  | { type: "thinking_delta"; delta: string }
+  | { type: "text_delta"; delta: string }
+  | { type: "tool_start"; callId: string; toolName: string; args: Record<string, unknown> }
+  | {
+      type: "tool_end";
+      callId: string;
+      toolName: string;
+      isError: boolean;
+      summary: string;
+      durationMs: number;
+      truncatedRef?: string;
+      diff?: string;
+    }
+  | { type: "ask_approval"; request: ApprovalRequest; resolve: (decision: ApprovalDecision) => void }
+  | {
+      type: "ask_continue";
+      reason: string;
+      step: number;
+      resolve: (decision: ContinueDecision) => void;
+    }
+  | {
+      type: "status_update";
+      state: "idle" | "thinking" | "tool_running" | "waiting_approval" | "compacting";
+      step: number;
+      queueLength: number;
+      usage: TokenUsage;
+      contextTokens: number;
+      maxContextTokens: number;
+    }
+  | { type: "system_notice"; level: "info" | "warn" | "error"; message: string }
+  | { type: "turn_end"; turnId: string; finalText: string; usage: TokenUsage; aborted: boolean }
+  | { type: "error"; message: string; recoverable: boolean };
+
+export type EventListener = (event: AgentEvent) => void;

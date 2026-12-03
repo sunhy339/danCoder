@@ -1,0 +1,733 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Box, Static, Text, useApp, useInput, useStdout } from "ink";
+import type {
+  AgentEvent,
+  ApprovalDecision,
+  ApprovalRequest,
+  ContinueDecision,
+  TokenUsage,
+} from "../contracts/types.js";
+import type { AgentController } from "../input/agentController.js";
+import {
+  EFFORT_OPTIONS,
+  getFileMentionContext,
+  getSlashArgSuggestions,
+  getSlashSuggestions,
+  MODE_OPTIONS,
+  SANDBOX_OPTIONS,
+  type SuggestionItem,
+} from "../input/autocomplete.js";
+
+interface HistoryItem {
+  id: string;
+  kind: "banner" | "user" | "assistant" | "tool" | "notice" | "error";
+  title?: string;
+  body: string;
+  meta?: string;
+  isError?: boolean;
+}
+
+interface PendingApproval {
+  request: ApprovalRequest;
+  resolve: (d: ApprovalDecision) => void;
+}
+
+interface PendingContinue {
+  reason: string;
+  step: number;
+  resolve: (d: ContinueDecision) => void;
+}
+
+interface ActivePicker {
+  title: string;
+  commandPrefix: "/model" | "/mode" | "/sandbox" | "/effort";
+  currentValue: string;
+  items: SuggestionItem[];
+  filter: string;
+  selectedIdx: number;
+}
+
+/**
+ * Node: final_output (Inline Ink TUI with <Static> scrollback)
+ */
+export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }) => {
+  const { exit } = useApp();
+  const { stdout } = useStdout();
+  const [safeWidth, setSafeWidth] = useState(() => Math.max(40, (stdout.columns || 80) - 2));
+  const idCounter = useRef(0);
+  const nextId = () => `h_${++idCounter.current}`;
+
+  useEffect(() => {
+    const onResize = () => {
+      setSafeWidth(Math.max(40, (stdout.columns || 80) - 2));
+    };
+    stdout.on("resize", onResize);
+    return () => {
+      stdout.off("resize", onResize);
+    };
+  }, [stdout]);
+
+  const [history, setHistory] = useState<HistoryItem[]>(() => [
+    {
+      id: "banner_0",
+      kind: "banner",
+      title: "DanCoder · Terminal Coding Agent (TypeScript + Ink)",
+      body: [
+        `Workspace : ${controller.config.workspaceRoot}`,
+        `Model     : ${controller.config.model} (${controller.config.baseUrl})`,
+        `Mode      : ${controller.permissionGate.getMode()} | Sandbox: ${controller.config.sandboxMode}`,
+        `Session   : ${controller.getSessionId()}`,
+        `Tips      : Type /help for commands, !cmd for shell, @file to attach, Esc to interrupt.`,
+      ].join("\n"),
+    },
+  ]);
+
+  const [input, setInput] = useState("");
+  const [inputHistory, setInputHistory] = useState<string[]>([]);
+  const [historyCursor, setHistoryCursor] = useState<number>(-1);
+  const [suggestionIdx, setSuggestionIdx] = useState(0);
+  const [availableModels, setAvailableModels] = useState<string[]>(() => [controller.config.model]);
+  const [activePicker, setActivePicker] = useState<ActivePicker | null>(null);
+  const [, setConfigTick] = useState(0);
+
+  const autocomplete = useMemo<{
+    mode: "slash" | "slash_arg" | "file" | "shell" | "none";
+    items: SuggestionItem[];
+    replaceStart: number;
+  }>(() => {
+    if (!input || activePicker) return { mode: "none", items: [], replaceStart: 0 };
+    if (input.startsWith("!")) {
+      return { mode: "shell", items: [], replaceStart: 0 };
+    }
+    if (input.startsWith("/")) {
+      if (!input.includes(" ")) {
+        const items = getSlashSuggestions(input, controller.config.workspaceRoot);
+        return { mode: items.length > 0 ? "slash" : "none", items, replaceStart: 0 };
+      }
+      const argCtx = getSlashArgSuggestions(input, availableModels);
+      if (argCtx) {
+        return { mode: "slash_arg", items: argCtx.items, replaceStart: argCtx.replaceStart };
+      }
+      return { mode: "none", items: [], replaceStart: 0 };
+    }
+    const fileCtx = getFileMentionContext(input, controller.config.workspaceRoot);
+    if (fileCtx && fileCtx.suggestions.length > 0) {
+      return { mode: "file", items: fileCtx.suggestions, replaceStart: fileCtx.tokenStart };
+    }
+    return { mode: "none", items: [], replaceStart: 0 };
+  }, [input, activePicker, controller.config.workspaceRoot, availableModels]);
+
+  useEffect(() => {
+    setSuggestionIdx(0);
+  }, [input]);
+
+  const openPickerFor = async (cmd: "/model" | "/mode" | "/sandbox" | "/effort") => {
+    if (cmd === "/mode") {
+      const cur = controller.permissionGate.getMode();
+      const idx = Math.max(0, MODE_OPTIONS.findIndex((i) => i.value === cur));
+      setActivePicker({
+        title: "Select Permission Mode",
+        commandPrefix: "/mode",
+        currentValue: cur,
+        items: MODE_OPTIONS,
+        filter: "",
+        selectedIdx: idx,
+      });
+      return;
+    }
+    if (cmd === "/sandbox") {
+      const cur = controller.config.sandboxMode;
+      const idx = Math.max(0, SANDBOX_OPTIONS.findIndex((i) => i.value === cur));
+      setActivePicker({
+        title: "Select Sandbox Backend",
+        commandPrefix: "/sandbox",
+        currentValue: cur,
+        items: SANDBOX_OPTIONS,
+        filter: "",
+        selectedIdx: idx,
+      });
+      return;
+    }
+    if (cmd === "/effort") {
+      const cur = controller.config.reasoningEffort;
+      const idx = Math.max(0, EFFORT_OPTIONS.findIndex((i) => i.value === cur));
+      setActivePicker({
+        title: "Select Reasoning Effort",
+        commandPrefix: "/effort",
+        currentValue: cur,
+        items: EFFORT_OPTIONS,
+        filter: "",
+        selectedIdx: idx,
+      });
+      return;
+    }
+    if (cmd === "/model") {
+      const models = await controller.listAvailableModels(true);
+      setAvailableModels(models);
+      const cur = controller.config.model;
+      const items: SuggestionItem[] = models.map((m) => ({
+        value: m,
+        label: m,
+        description: m === cur ? "(current)" : "provider model",
+      }));
+      const idx = Math.max(0, items.findIndex((i) => i.value === cur));
+      setActivePicker({
+        title: `Select Model (${models.length} available — type to filter)`,
+        commandPrefix: "/model",
+        currentValue: cur,
+        items,
+        filter: "",
+        selectedIdx: idx,
+      });
+    }
+  };
+
+  const [streamText, setStreamText] = useState("");
+  const [streamThinking, setStreamThinking] = useState("");
+  const [activeTool, setActiveTool] = useState<string | null>(null);
+  const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
+  const [pendingContinue, setPendingContinue] = useState<PendingContinue | null>(null);
+
+  const [status, setStatus] = useState<{
+    state: string;
+    step: number;
+    queueLength: number;
+    usage: TokenUsage;
+    contextTokens: number;
+  }>({
+    state: "idle",
+    step: 0,
+    queueLength: 0,
+    usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0 },
+    contextTokens: 0,
+  });
+
+  const streamTextRef = useRef("");
+  const streamThinkingRef = useRef("");
+  const flushTimerRef = useRef<NodeJS.Timeout | null>(null);
+
+  const scheduleStreamFlush = () => {
+    if (flushTimerRef.current) return;
+    flushTimerRef.current = setTimeout(() => {
+      flushTimerRef.current = null;
+      setStreamText(streamTextRef.current);
+      setStreamThinking(streamThinkingRef.current);
+    }, 60);
+  };
+
+  const clearStreamFlush = () => {
+    if (flushTimerRef.current) {
+      clearTimeout(flushTimerRef.current);
+      flushTimerRef.current = null;
+    }
+  };
+
+  const pushHistory = (item: Omit<HistoryItem, "id">) => {
+    setHistory((prev) => [...prev, { ...item, id: nextId() }]);
+  };
+
+  useEffect(() => {
+    void controller.start();
+    void controller.listAvailableModels().then((models) => {
+      if (models.length > 0) setAvailableModels(models);
+    });
+
+    const unsub = controller.eventBus.subscribe((ev: AgentEvent) => {
+      switch (ev.type) {
+        case "turn_start":
+          clearStreamFlush();
+          streamTextRef.current = "";
+          streamThinkingRef.current = "";
+          setStreamText("");
+          setStreamThinking("");
+          break;
+
+        case "thinking_delta":
+          streamThinkingRef.current += ev.delta;
+          scheduleStreamFlush();
+          break;
+
+        case "text_delta":
+          streamTextRef.current += ev.delta;
+          scheduleStreamFlush();
+          break;
+
+        case "tool_start":
+          clearStreamFlush();
+          // Flush any accumulated assistant text before tool card for clean chronological order
+          if (streamTextRef.current.trim()) {
+            pushHistory({ kind: "assistant", body: streamTextRef.current.trimEnd() });
+            streamTextRef.current = "";
+            setStreamText("");
+          }
+          setActiveTool(`${ev.toolName}(${JSON.stringify(ev.args).slice(0, 90)})`);
+          break;
+
+        case "tool_end":
+          setActiveTool(null);
+          pushHistory({
+            kind: "tool",
+            title: `${ev.isError ? "✗" : "✓"} ${ev.toolName} (${ev.durationMs}ms)`,
+            body: ev.diff ? `${ev.summary}\n${ev.diff}` : ev.summary,
+            meta: ev.truncatedRef ? `full output: ${ev.truncatedRef}` : undefined,
+            isError: ev.isError,
+          });
+          break;
+
+        case "ask_approval":
+          setPendingApproval({ request: ev.request, resolve: ev.resolve });
+          break;
+
+        case "ask_continue":
+          setPendingContinue({ reason: ev.reason, step: ev.step, resolve: ev.resolve });
+          break;
+
+        case "status_update":
+          setStatus({
+            state: ev.state,
+            step: ev.step,
+            queueLength: ev.queueLength,
+            usage: ev.usage,
+            contextTokens: ev.contextTokens,
+          });
+          break;
+
+        case "system_notice":
+          pushHistory({
+            kind: "notice",
+            body: ev.message,
+            isError: ev.level === "error",
+          });
+          break;
+
+        case "error":
+          pushHistory({ kind: "error", body: ev.message, isError: true });
+          break;
+
+        case "turn_end": {
+          clearStreamFlush();
+          const remaining = streamTextRef.current.trimEnd();
+          if (remaining) {
+            pushHistory({ kind: "assistant", body: remaining });
+          }
+          streamTextRef.current = "";
+          streamThinkingRef.current = "";
+          setStreamText("");
+          setStreamThinking("");
+          setActiveTool(null);
+          break;
+        }
+      }
+    });
+
+    return () => {
+      clearStreamFlush();
+      unsub();
+    };
+  }, [controller]);
+
+  useInput((ch, key) => {
+    // 1. Inline Permission Approval intercept
+    if (pendingApproval) {
+      const lower = ch.toLowerCase();
+      if (lower === "y" || key.return) {
+        const cur = pendingApproval;
+        setPendingApproval(null);
+        cur.resolve({ callId: cur.request.callId, decision: "allow" });
+      } else if (lower === "a") {
+        const cur = pendingApproval;
+        setPendingApproval(null);
+        cur.resolve({ callId: cur.request.callId, decision: "allow_session" });
+      } else if (lower === "n" || key.escape) {
+        const cur = pendingApproval;
+        setPendingApproval(null);
+        cur.resolve({
+          callId: cur.request.callId,
+          decision: "deny",
+          reason: "User declined in TUI.",
+        });
+      }
+      return;
+    }
+
+    // 2. Inline Continue (soft fuse) intercept
+    if (pendingContinue) {
+      const lower = ch.toLowerCase();
+      if (lower === "y" || key.return) {
+        const cur = pendingContinue;
+        setPendingContinue(null);
+        cur.resolve({ continueRunning: true, extraSteps: 10 });
+      } else if (lower === "n" || key.escape) {
+        const cur = pendingContinue;
+        setPendingContinue(null);
+        cur.resolve({ continueRunning: false });
+      }
+      return;
+    }
+
+    // 2.5 Interactive Inline Picker (/model, /mode, /sandbox, /effort)
+    if (activePicker) {
+      const filtered = activePicker.items.filter(
+        (item) =>
+          !activePicker.filter ||
+          item.value.toLowerCase().includes(activePicker.filter.toLowerCase()),
+      );
+      const visible = filtered.slice(0, 12);
+
+      if (key.escape) {
+        setActivePicker(null);
+        return;
+      }
+      if (key.upArrow && visible.length > 0) {
+        setActivePicker((prev) =>
+          prev ? { ...prev, selectedIdx: (prev.selectedIdx - 1 + visible.length) % visible.length } : null,
+        );
+        return;
+      }
+      if (key.downArrow && visible.length > 0) {
+        setActivePicker((prev) =>
+          prev ? { ...prev, selectedIdx: (prev.selectedIdx + 1) % visible.length } : null,
+        );
+        return;
+      }
+      if (key.return) {
+        const chosen = visible[activePicker.selectedIdx] ?? visible[0];
+        const cmd = activePicker.commandPrefix;
+        setActivePicker(null);
+        if (chosen) {
+          const fullCmd = `${cmd} ${chosen.value}`;
+          pushHistory({ kind: "user", body: fullCmd });
+          void controller.submitInput(fullCmd).then(() => setConfigTick((t) => t + 1));
+        }
+        return;
+      }
+      if (key.backspace || key.delete) {
+        setActivePicker((prev) =>
+          prev ? { ...prev, filter: prev.filter.slice(0, -1), selectedIdx: 0 } : null,
+        );
+        return;
+      }
+      if (!key.ctrl && !key.meta && ch) {
+        setActivePicker((prev) =>
+          prev ? { ...prev, filter: prev.filter + ch, selectedIdx: 0 } : null,
+        );
+      }
+      return;
+    }
+
+    // 3. Global Ctrl+C / Esc handling
+    if (key.ctrl && ch === "c") {
+      if (controller.isRunning()) {
+        controller.interrupt();
+      } else {
+        exit();
+      }
+      return;
+    }
+
+    if (key.escape && controller.isRunning()) {
+      controller.interrupt();
+      return;
+    }
+
+    // 4. Autocomplete navigation (Tab to accept, Up/Down to select)
+    if (autocomplete.items.length > 0) {
+      if (key.tab) {
+        const chosen = autocomplete.items[suggestionIdx] ?? autocomplete.items[0];
+        if (chosen) {
+          const prefix = input.slice(0, autocomplete.replaceStart);
+          setInput(prefix + chosen.value + " ");
+        }
+        return;
+      }
+      if (key.upArrow) {
+        setSuggestionIdx((prev) => (prev - 1 + autocomplete.items.length) % autocomplete.items.length);
+        return;
+      }
+      if (key.downArrow) {
+        setSuggestionIdx((prev) => (prev + 1) % autocomplete.items.length);
+        return;
+      }
+    }
+
+    // 5. Input line editing (full-duplex: works even while running to enqueue steer messages!)
+    if (key.return) {
+      let submitted = input.trim();
+      // If user typed a partial /cmd or /cmd arg and hit Enter with a highlighted suggestion, complete it
+      if (autocomplete.mode === "slash" && autocomplete.items.length > 0) {
+        const chosen = autocomplete.items[suggestionIdx] ?? autocomplete.items[0];
+        if (chosen && chosen.value !== submitted) {
+          submitted = chosen.value;
+        }
+      } else if (autocomplete.mode === "slash_arg" && autocomplete.items.length > 0) {
+        const chosen = autocomplete.items[suggestionIdx] ?? autocomplete.items[0];
+        if (chosen) {
+          submitted = input.slice(0, autocomplete.replaceStart) + chosen.value;
+        }
+      }
+      setInput("");
+      setHistoryCursor(-1);
+      if (!submitted) return;
+
+      // Open interactive inline picker when bare /model, /mode, /sandbox, or /effort is entered
+      if (
+        submitted === "/model" ||
+        submitted === "/mode" ||
+        submitted === "/sandbox" ||
+        submitted === "/effort"
+      ) {
+        void openPickerFor(submitted);
+        return;
+      }
+
+      setInputHistory((prev) => [submitted, ...prev.slice(0, 49)]);
+      pushHistory({ kind: "user", body: submitted });
+      void controller.submitInput(submitted).then(() => setConfigTick((t) => t + 1));
+      return;
+    }
+
+    if (key.backspace || key.delete) {
+      setInput((prev) => prev.slice(0, -1));
+      return;
+    }
+
+    if (key.upArrow) {
+      if (inputHistory.length === 0) return;
+      const nextIdx = Math.min(historyCursor + 1, inputHistory.length - 1);
+      setHistoryCursor(nextIdx);
+      setInput(inputHistory[nextIdx]);
+      return;
+    }
+
+    if (key.downArrow) {
+      if (historyCursor <= 0) {
+        setHistoryCursor(-1);
+        setInput("");
+      } else {
+        const nextIdx = historyCursor - 1;
+        setHistoryCursor(nextIdx);
+        setInput(inputHistory[nextIdx]);
+      }
+      return;
+    }
+
+    if (!key.ctrl && !key.meta && ch) {
+      setInput((prev) => prev + ch);
+    }
+  });
+
+  return (
+    <Box flexDirection="column" width={safeWidth}>
+      {/* Native terminal scrollback via <Static> */}
+      <Static items={history}>
+        {(item) => (
+          <Box key={item.id} flexDirection="column" marginBottom={1} width={safeWidth}>
+            {item.kind === "banner" && (
+              <Box
+                borderStyle="round"
+                borderColor="cyan"
+                paddingX={1}
+                flexDirection="column"
+                width={safeWidth}
+              >
+                <Text bold color="cyan">
+                  {item.title}
+                </Text>
+                <Text>{item.body}</Text>
+              </Box>
+            )}
+            {item.kind === "user" && (
+              <Text>
+                <Text bold color="green">
+                  {">"}{" "}
+                </Text>
+                <Text>{item.body}</Text>
+              </Text>
+            )}
+            {item.kind === "assistant" && (
+              <Box flexDirection="column">
+                <Text>{item.body}</Text>
+              </Box>
+            )}
+            {item.kind === "tool" && (
+              <Box flexDirection="column" paddingLeft={2}>
+                <Text bold color={item.isError ? "red" : "yellow"}>
+                  {item.title}
+                </Text>
+                <Text dimColor>{item.body}</Text>
+                {item.meta && <Text dimColor>({item.meta})</Text>}
+              </Box>
+            )}
+            {item.kind === "notice" && (
+              <Text color={item.isError ? "red" : "blue"}>{item.body}</Text>
+            )}
+            {item.kind === "error" && (
+              <Text bold color="red">
+                Error: {item.body}
+              </Text>
+            )}
+          </Box>
+        )}
+      </Static>
+
+      {/* Active streaming output */}
+      {streamThinking && (
+        <Box marginBottom={1} paddingLeft={1}>
+          <Text dimColor italic>
+            [thinking] {streamThinking.slice(-300)}
+          </Text>
+        </Box>
+      )}
+      {streamText && (
+        <Box marginBottom={1}>
+          <Text>{streamText}</Text>
+        </Box>
+      )}
+      {activeTool && (
+        <Box marginBottom={1} paddingLeft={2}>
+          <Text color="yellow">[running] {activeTool} ...</Text>
+        </Box>
+      )}
+
+      {/* Inline Approval Prompt */}
+      {pendingApproval && (
+        <Box
+          borderStyle="round"
+          borderColor="yellow"
+          paddingX={1}
+          flexDirection="column"
+          marginBottom={1}
+          width={safeWidth}
+        >
+          <Text bold color="yellow">
+            Permission Required [{pendingApproval.request.riskLevel}]
+          </Text>
+          <Text>{pendingApproval.request.summary}</Text>
+          <Text dimColor>[Y / Enter] Allow once   [A] Allow tool for session   [N / Esc] Deny</Text>
+        </Box>
+      )}
+
+      {/* Inline Continue Prompt */}
+      {pendingContinue && (
+        <Box
+          borderStyle="round"
+          borderColor="magenta"
+          paddingX={1}
+          flexDirection="column"
+          marginBottom={1}
+          width={safeWidth}
+        >
+          <Text bold color="magenta">
+            Loop Guard (Step {pendingContinue.step})
+          </Text>
+          <Text>{pendingContinue.reason}</Text>
+          <Text dimColor>[Y / Enter] Continue (+10 steps)   [N / Esc] Stop</Text>
+        </Box>
+      )}
+
+      {/* Interactive Inline Picker (/model, /mode, /sandbox, /effort) */}
+      {activePicker && (() => {
+        const filtered = activePicker.items.filter(
+          (item) =>
+            !activePicker.filter ||
+            item.value.toLowerCase().includes(activePicker.filter.toLowerCase()),
+        );
+        const visible = filtered.slice(0, 12);
+        return (
+          <Box
+            borderStyle="round"
+            borderColor="cyan"
+            paddingX={1}
+            flexDirection="column"
+            marginBottom={1}
+            width={safeWidth}
+          >
+            <Text bold color="cyan">
+              {activePicker.title}
+              {activePicker.filter ? ` [filter: ${activePicker.filter}]` : ""}
+            </Text>
+            {visible.length === 0 ? (
+              <Text dimColor>  (no matching options)</Text>
+            ) : (
+              visible.map((item, idx) => {
+                const selected = idx === activePicker.selectedIdx;
+                const isCur = item.value === activePicker.currentValue;
+                return (
+                  <Box key={item.value} justifyContent="space-between">
+                    <Text color={selected ? "cyan" : undefined} bold={selected}>
+                      {selected ? "> " : "  "}
+                      {item.label}
+                      {isCur ? " *" : ""}
+                    </Text>
+                    <Text dimColor>{item.description}</Text>
+                  </Box>
+                );
+              })
+            )}
+            <Text dimColor>  (Up/Down move · Type to filter · Enter select · Esc cancel)</Text>
+          </Box>
+        );
+      })()}
+
+      {/* Full-duplex Input Box */}
+      <Box
+        borderStyle="single"
+        borderColor={
+          autocomplete.mode === "shell"
+            ? "yellow"
+            : status.state === "idle"
+              ? "gray"
+              : "cyan"
+        }
+        paddingX={1}
+        width={safeWidth}
+      >
+        <Text bold color={autocomplete.mode === "shell" ? "yellow" : status.state === "idle" ? "green" : "cyan"}>
+          {autocomplete.mode === "shell" ? "! " : status.state === "idle" ? "> " : "* "}
+        </Text>
+        <Text>{input}</Text>
+        <Text dimColor>_</Text>
+      </Box>
+
+      {/* Autocomplete Popup for /commands, @files, or !shell hint */}
+      {autocomplete.mode === "shell" && (
+        <Box paddingX={1} width={safeWidth}>
+          <Text color="yellow" dimColor>
+            [Shell Passthrough] Runs directly in {controller.config.sandboxMode} sandbox without calling LLM.
+          </Text>
+        </Box>
+      )}
+      {autocomplete.items.length > 0 && (
+        <Box flexDirection="column" paddingX={1} width={safeWidth}>
+          {autocomplete.items.map((item, idx) => {
+            const active = idx === suggestionIdx;
+            return (
+              <Box key={item.value} justifyContent="space-between">
+                <Text color={active ? "cyan" : undefined} bold={active}>
+                  {active ? "> " : "  "}
+                  {item.label}
+                </Text>
+                <Text dimColor>{item.description}</Text>
+              </Box>
+            );
+          })}
+          <Text dimColor>  (Up/Down select · Tab complete · Enter run)</Text>
+        </Box>
+      )}
+
+      {/* Compact Status Bar */}
+      <Box justifyContent="space-between" paddingX={1} width={safeWidth}>
+        <Text dimColor>
+          [{status.state}
+          {status.step > 0 ? ` · step ${status.step}` : ""}] {controller.config.model} (
+          {controller.config.reasoningEffort}) · {controller.permissionGate.getMode()} ·{" "}
+          {controller.config.sandboxMode}
+        </Text>
+        <Text dimColor>
+          tokens: {status.usage.totalTokens} (cached: {status.usage.cachedTokens ?? 0})
+          {status.queueLength > 0 ? ` · queued: ${status.queueLength}` : ""}
+        </Text>
+      </Box>
+    </Box>
+  );
+};

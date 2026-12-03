@@ -1,0 +1,173 @@
+import fs from "node:fs";
+import path from "node:path";
+import type {
+  ChatMessage,
+  DanCoderConfig,
+  LLMProvider,
+  LLMRequestPayload,
+  LLMToolSchema,
+} from "../contracts/types.js";
+import type { SessionStore } from "./sessionStore.js";
+
+const BASE_SYSTEM_PROMPT = `You are DanCoder, a pragmatic, careful terminal Coding Agent operating inside the user's workspace.
+
+Core operating principles:
+1. Always inspect relevant files before editing them. Prefer structured tools (read_file, glob, grep, edit_file, write_file) over shell commands for file operations.
+2. When using run_shell on Windows, use PowerShell / Windows-compatible syntax.
+3. If a tool call fails or is rejected by the user, read the error message carefully and adapt your approach.
+4. Keep responses concise, accurate, and grounded in actual tool observations. Never fabricate file contents or test results.`;
+
+/**
+ * Node: core_transform_perceive
+ * Cache-First Context Assembler & Non-Destructive Anchor Compactor.
+ */
+export class ContextManager {
+  private readonly stablePrefix: string;
+
+  constructor(private readonly config: DanCoderConfig) {
+    this.stablePrefix = this.buildStablePrefix();
+  }
+
+  private buildStablePrefix(): string {
+    const sections: string[] = [BASE_SYSTEM_PROMPT];
+    const osInfo = `Runtime Environment:\n- OS: ${process.platform} (${process.arch})\n- Workspace Root: ${this.config.workspaceRoot}\n- Sandbox Mode: ${this.config.sandboxMode}`;
+    sections.push(osInfo);
+
+    // Discover project instruction files (AGENTS.md or CLAUDE.md)
+    const ruleFiles = ["AGENTS.md", "CLAUDE.md", ".dancoder/RULES.md"];
+    for (const rel of ruleFiles) {
+      const full = path.join(this.config.workspaceRoot, rel);
+      if (fs.existsSync(full)) {
+        try {
+          const content = fs.readFileSync(full, "utf8").trim();
+          if (content) {
+            sections.push(`Project Rules (${rel}):\n${content.slice(0, 8000)}`);
+          }
+        } catch {
+          // Ignore unreadable rule file
+        }
+      }
+    }
+
+    return sections.join("\n\n---\n\n");
+  }
+
+  getStablePrefix(): string {
+    return this.stablePrefix;
+  }
+
+  /**
+   * Rough token estimator (~3.5 chars per token for mixed English/Chinese/code).
+   */
+  estimateTokens(text: string): number {
+    if (!text) return 0;
+    return Math.ceil(text.length / 3.5);
+  }
+
+  estimatePayloadTokens(messages: ChatMessage[], tools: LLMToolSchema[]): number {
+    let chars = this.stablePrefix.length;
+    chars += JSON.stringify(tools).length;
+    for (const m of messages) {
+      chars += (m.content ?? "").length + (m.thinking ?? "").length;
+      if (m.toolCalls) chars += JSON.stringify(m.toolCalls).length;
+    }
+    return Math.ceil(chars / 3.5);
+  }
+
+  /**
+   * Normalizes adjacent user messages so strict APIs never see consecutive role=user blocks.
+   */
+  normalizeMessages(raw: ChatMessage[]): ChatMessage[] {
+    const result: ChatMessage[] = [];
+    for (const msg of raw) {
+      const prev = result[result.length - 1];
+      if (prev && prev.role === "user" && msg.role === "user") {
+        prev.content = `${prev.content}\n\n${msg.content}`;
+      } else {
+        result.push({ ...msg });
+      }
+    }
+    return result;
+  }
+
+  buildPayload(
+    session: SessionStore,
+    tools: LLMToolSchema[],
+    steerNotes: string[] = [],
+    abortSignal?: AbortSignal,
+  ): { payload: LLMRequestPayload; estimatedTokens: number } {
+    const active = session.getActiveViewMessages();
+    if (steerNotes.length > 0) {
+      active.push({
+        role: "user",
+        content: `<system-reminder>\nUser sent mid-turn steering update(s):\n${steerNotes.map((s) => `- ${s}`).join("\n")}\n</system-reminder>`,
+      });
+    }
+
+    const normalized = this.normalizeMessages(active);
+    const estimatedTokens = this.estimatePayloadTokens(normalized, tools);
+
+    return {
+      payload: {
+        model: this.config.model,
+        reasoningEffort: this.config.reasoningEffort,
+        stablePrefix: this.stablePrefix,
+        messages: normalized,
+        tools,
+        abortSignal,
+      },
+      estimatedTokens,
+    };
+  }
+
+  shouldCompact(estimatedTokens: number): boolean {
+    return estimatedTokens >= this.config.maxContextTokens * this.config.compactThresholdRatio;
+  }
+
+  /**
+   * Non-destructive compaction: asks LLM to summarize active history and appends a summary_anchor.
+   */
+  async compact(
+    session: SessionStore,
+    provider: LLMProvider,
+    focusHint?: string,
+    abortSignal?: AbortSignal,
+  ): Promise<string> {
+    const active = session.getActiveViewMessages();
+    if (active.length <= 2) {
+      return "Context is already compact; nothing to summarize.";
+    }
+
+    const transcript = active
+      .map((m) => {
+        const prefix = m.role.toUpperCase() + (m.toolName ? `(${m.toolName})` : "");
+        const body = m.content.slice(0, 1500);
+        return `[${prefix}]: ${body}`;
+      })
+      .join("\n\n");
+
+    const focusLine = focusHint ? `\nPay special attention to preserving: ${focusHint}` : "";
+    const prompt: LLMRequestPayload = {
+      model: this.config.model,
+      stablePrefix:
+        "You are a concise technical summarizer. Compress the following coding agent session into a structured checkpoint with: (1) User Goal, (2) Key Decisions & Constraints, (3) Files Read/Modified, (4) Current State & Next Steps.",
+      messages: [
+        {
+          role: "user",
+          content: `Summarize this session accurately without losing file paths, error messages, or architectural decisions.${focusLine}\n\n${transcript}`,
+        },
+      ],
+      tools: [],
+      abortSignal,
+    };
+
+    let summary = "";
+    for await (const chunk of provider.stream(prompt)) {
+      if (chunk.type === "text_delta") summary += chunk.delta;
+    }
+
+    const finalSummary = summary.trim() || "Compacted prior conversation.";
+    session.appendSummaryAnchor(finalSummary);
+    return finalSummary;
+  }
+}

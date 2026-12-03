@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "settings": {
+    "global_fact_char_limit": 3000
+  },
+  "facts": [
+    {
+      "id": "GT-01",
+      "scope": [
+        "global"
+      ],
+      "text": "技术栈确定为 TypeScript (Node.js ESM) + Ink，运行环境面向 Windows 终端优先兼容",
+      "constraint": "所有节点均以 TypeScript 实现；Core 引擎禁止直接操作 stdout/stdin，必须通过强类型 AgentEventStream 与 Ink TUI 解耦并保留 Headless 模式",
+      "source": "",
+      "date": "2026-12-03",
+      "supersedes": [],
+      "detail": ""
+    }
+  ],
+  "graveyard": [],
+  "open_items": [
+    {
+      "id": "OI-01",
+      "scope": [
+        "final_output"
+      ],
+      "question": "在 Windows 终端实测 npm run dev 交互式 Ink TUI（验证流式渲染、内联权限审批 Y/A/N、Esc 中断、/compact、/context 与运行中 Steer 排队）",
+      "kind": "device_test",
+      "owner": "user",
+      "blocking": false,
+      "status": "open",
+      "resolution": "",
+      "created": "2026-12-03",
+      "resolved_at": ""
+    }
+  ],
+  "legacy": []
+}
