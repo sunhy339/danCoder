@@ -128,7 +128,7 @@ export function getSlashSuggestions(
     }
   }
 
-  return all.filter((item) => item.value.toLowerCase().includes(query)).slice(0, 8);
+  return all.filter((item) => item.value.toLowerCase().includes(query));
 }
 
 /**
@@ -165,7 +165,7 @@ export function getSlashArgSuggestions(
 
   const filtered = pool
     .filter((item) => !argQuery || item.value.toLowerCase().includes(argQuery))
-    .slice(0, 8);
+    .slice(0, 50);
 
   return filtered.length > 0 ? { replaceStart, items: filtered } : null;
 }
@@ -184,7 +184,7 @@ export function getFileMentionContext(
   const entries = listWorkspaceEntriesCached(workspaceRoot);
   const matched = entries
     .filter((e) => !query || e.relPath.toLowerCase().includes(query))
-    .slice(0, 8)
+    .slice(0, 40)
     .map((e) => ({
       value: `@${e.relPath}`,
       label: `@${e.relPath}`,

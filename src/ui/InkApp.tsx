@@ -1251,23 +1251,34 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
           </Text>
         </Box>
       )}
-      {autocomplete.items.length > 0 && (
-        <Box flexDirection="column" paddingX={1} width={safeWidth}>
-          {autocomplete.items.map((item, idx) => {
-            const active = idx === suggestionIdx;
-            return (
-              <Box key={item.value} justifyContent="space-between">
-                <Text color={active ? "cyan" : undefined} bold={active}>
-                  {active ? "> " : "  "}
-                  {item.label}
-                </Text>
-                <Text dimColor>{item.description}</Text>
-              </Box>
-            );
-          })}
-          <Text dimColor>  (Up/Down select · Tab complete · Enter run)</Text>
-        </Box>
-      )}
+      {autocomplete.items.length > 0 && (() => {
+        const MAX_VISIBLE = 8;
+        const total = autocomplete.items.length;
+        const safeIdx = Math.min(suggestionIdx, Math.max(0, total - 1));
+        const half = Math.floor(MAX_VISIBLE / 2);
+        const start = Math.max(0, Math.min(safeIdx - half, Math.max(0, total - MAX_VISIBLE)));
+        const visible = autocomplete.items.slice(start, start + MAX_VISIBLE);
+        return (
+          <Box flexDirection="column" paddingX={1} width={safeWidth}>
+            {visible.map((item, vIdx) => {
+              const actualIdx = start + vIdx;
+              const active = actualIdx === safeIdx;
+              return (
+                <Box key={item.value} justifyContent="space-between">
+                  <Text color={active ? "cyan" : undefined} bold={active} wrap="truncate">
+                    {active ? "> " : "  "}
+                    {item.label}
+                  </Text>
+                  <Text dimColor wrap="truncate">{item.description}</Text>
+                </Box>
+              );
+            })}
+            <Text dimColor wrap="truncate">
+              {"  "}(Up/Down select · Tab complete · Enter run · {safeIdx + 1}/{total})
+            </Text>
+          </Box>
+        );
+      })()}
 
       {/* Compact Status Bar */}
       <Box justifyContent="space-between" gap={2} paddingX={1} width={safeWidth}>
