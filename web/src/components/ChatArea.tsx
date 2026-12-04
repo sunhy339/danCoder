@@ -95,6 +95,72 @@ function fmtK(n: number): string {
   return String(n || 0);
 }
 
+const MENTION_RE = /(?:^|(?<=\s))@([a-zA-Z0-9._\-\/\\]+(?:\.[a-zA-Z0-9]+|\/))(?=$|\s|[，。！？,;:)])/g;
+
+function extractMentions(text: string): string[] {
+  const found: string[] = [];
+  const seen = new Set<string>();
+  let m: RegExpExecArray | null;
+  const re = new RegExp(MENTION_RE.source, "g");
+  while ((m = re.exec(text)) !== null) {
+    const p = m[1];
+    if (p && !seen.has(p)) {
+      seen.add(p);
+      found.push(p);
+    }
+  }
+  return found;
+}
+
+const UserMessageContent: React.FC<{
+  text: string;
+  onOpenFileTab?: (relPath: string) => void;
+}> = ({ text, onOpenFileTab }) => {
+  const mentions = extractMentions(text);
+  if (mentions.length === 0) {
+    return <>{text}</>;
+  }
+  // Strip mentions into clean top chips when they appear as prefix/standalone tokens,
+  // and render any remaining text cleanly below.
+  const cleanedText = text
+    .replace(new RegExp(MENTION_RE.source, "g"), "")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap gap-1.5">
+        {mentions.map((m) => {
+          const isDir = m.endsWith("/") || m.endsWith("\\");
+          const label = m.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || m;
+          return (
+            <button
+              key={m}
+              type="button"
+              onClick={() => {
+                if (!isDir) onOpenFileTab?.(m);
+              }}
+              title={isDir ? `目录：${m}` : `点击在右侧打开：${m}`}
+              className={`inline-flex max-w-full items-center gap-1.5 rounded-lg border border-zinc-200/90 bg-white px-2 py-0.5 font-mono text-[12px] text-zinc-700 shadow-2xs transition-colors ${
+                isDir ? "cursor-default" : "hover:border-blue-300 hover:text-blue-600 cursor-pointer"
+              }`}
+            >
+              {isDir ? (
+                <Folder className="h-3.5 w-3.5 shrink-0 text-blue-500" />
+              ) : (
+                <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+              )}
+              <span className="truncate max-w-[220px]">{m}</span>
+              {label !== m && <span className="sr-only">{label}</span>}
+            </button>
+          );
+        })}
+      </div>
+      {cleanedText && <div className="whitespace-pre-wrap">{cleanedText}</div>}
+    </div>
+  );
+};
+
 const ContextRing: React.FC<{
   state: AppState;
   pct: number;
@@ -1122,7 +1188,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                           [已附加 {item.imagesCount} 张图片]
                         </div>
                       ) : null}
-                      {item.text}
+                      <UserMessageContent text={item.text} onOpenFileTab={onOpenFileTab} />
                     </div>
                     <div className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
                       <button
@@ -1395,25 +1461,61 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           )}
 
           <div className="rounded-2xl border border-zinc-200/90 bg-white px-4 py-3 shadow-[0_2px_16px_rgba(0,0,0,0.04)] focus-within:border-zinc-300 focus-within:shadow-[0_4px_20px_rgba(0,0,0,0.06)] transition-all">
-            {images.length > 0 && (
-              <div className="mb-2 flex flex-wrap gap-2">
-                {images.map((img, i) => (
-                  <div
-                    key={i}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11.5px] font-mono text-zinc-600"
-                  >
-                    <img src={img.dataUrl} alt="" className="h-5 w-5 rounded object-cover" />
-                    <span className="max-w-[140px] truncate">{img.path}</span>
-                    <button
-                      onClick={() => setImages((prev) => prev.filter((_, idx) => idx !== i))}
-                      className="text-zinc-400 hover:text-rose-500 cursor-pointer"
+            {(() => {
+              const composerMentions = extractMentions(input);
+              if (images.length === 0 && composerMentions.length === 0) return null;
+              return (
+                <div className="mb-2 flex flex-wrap gap-1.5">
+                  {composerMentions.map((m) => {
+                    const isDir = m.endsWith("/") || m.endsWith("\\");
+                    return (
+                      <div
+                        key={m}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200/90 bg-[#FAFAFA] px-2 py-1 font-mono text-[11.5px] text-zinc-700"
+                      >
+                        {isDir ? (
+                          <Folder className="h-3.5 w-3.5 shrink-0 text-blue-500" />
+                        ) : (
+                          <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                        )}
+                        <span className="max-w-[200px] truncate">{m}</span>
+                        <button
+                          type="button"
+                          title="移除引用"
+                          onClick={() => {
+                            const escaped = m.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                            setInput((prev) =>
+                              prev
+                                .replace(new RegExp(`(?:^|(?<=\\s))@${escaped}(?=$|\\s|[，。！？,;:)])`, "g"), "")
+                                .replace(/[ \t]{2,}/g, " ")
+                                .trimStart(),
+                            );
+                          }}
+                          className="text-zinc-400 hover:text-rose-500 cursor-pointer"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                  {images.map((img, i) => (
+                    <div
+                      key={i}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11.5px] font-mono text-zinc-600"
                     >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
+                      <img src={img.dataUrl} alt="" className="h-5 w-5 rounded object-cover" />
+                      <span className="max-w-[140px] truncate">{img.path}</span>
+                      <button
+                        onClick={() => setImages((prev) => prev.filter((_, idx) => idx !== i))}
+                        className="text-zinc-400 hover:text-rose-500 cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
 
             <textarea
               ref={textareaRef}
