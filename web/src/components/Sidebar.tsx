@@ -99,6 +99,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [collapsedWs, setCollapsedWs] = useState<Record<string, boolean>>({});
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
+  const [openSessionMenuId, setOpenSessionMenuId] = useState<string | null>(null);
   const projMenuRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const unreadCount = notifications.filter((n) => !n.read).length;
@@ -456,6 +457,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       sessions.map((s) => {
                         const isActive = activeView === "chat" && s.sessionId === activeSessionId;
                         const isRenaming = renamingSessionId === s.sessionId;
+                        const isMenuOpen = openSessionMenuId === s.sessionId;
                         const submitRename = () => {
                           const trimmed = renameDraft.trim();
                           setRenamingSessionId(null);
@@ -468,6 +470,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             key={s.sessionId}
                             onClick={() => {
                               if (!isRenaming) onResumeSession(s.sessionId);
+                            }}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setOpenSessionMenuId(s.sessionId);
                             }}
                             className={`group relative flex w-full items-center justify-between gap-1.5 rounded-lg py-1.5 pl-3 pr-2 text-left transition-all cursor-pointer ${
                               isActive
@@ -494,23 +501,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             ) : (
                               <>
                                 <span className="truncate text-[12.5px] flex-1 min-w-0">{s.preview}</span>
-                                <span className="shrink-0 text-[11px] text-zinc-400 group-hover:hidden">
+                                <span className={`shrink-0 text-[11px] text-zinc-400 ${isMenuOpen ? "hidden" : "group-hover:hidden"}`}>
                                   {formatRelTime(s.createdAt)}
                                 </span>
                                 <div
-                                  className="hidden shrink-0 items-center group-hover:flex"
+                                  className={`shrink-0 items-center ${isMenuOpen ? "flex" : "hidden group-hover:flex"}`}
                                   onClick={(e) => e.stopPropagation()}
                                 >
-                                  <DropdownMenu>
+                                  <DropdownMenu
+                                    open={isMenuOpen}
+                                    onOpenChange={(open) => setOpenSessionMenuId(open ? s.sessionId : null)}
+                                  >
                                     <DropdownMenuTrigger asChild>
                                       <button
                                         type="button"
-                                        className="flex h-5 w-5 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-800 cursor-pointer outline-none"
+                                        className={`flex h-5 w-5 items-center justify-center rounded-md cursor-pointer outline-none ${
+                                          isMenuOpen
+                                            ? "bg-zinc-200/70 text-zinc-900"
+                                            : "text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-800"
+                                        }`}
                                       >
                                         <MoreHorizontal className="h-3.5 w-3.5" />
                                       </button>
                                     </DropdownMenuTrigger>
-                                    <DropdownMenuContent align="end" className="w-36">
+                                    <DropdownMenuContent align="end" sideOffset={4} className="w-40">
                                       <DropdownMenuItem
                                         onSelect={() => {
                                           setRenameDraft(s.preview);
