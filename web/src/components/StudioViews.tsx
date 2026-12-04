@@ -334,8 +334,8 @@ export const SettingsView: React.FC<{
                     基于 Playwright Core / CDP 的可选浏览器自动化，按需动态注入 5 个浏览器工具
                   </p>
                 </div>
-                <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
-                  <span className="text-[12.5px] font-medium text-zinc-700">启用浏览器操控</span>
+                <label className="inline-flex shrink-0 items-center gap-2.5 cursor-pointer select-none whitespace-nowrap">
+                  <span className="text-[12.5px] font-medium text-zinc-700 whitespace-nowrap">启用浏览器操控</span>
                   <button
                     type="button"
                     role="switch"

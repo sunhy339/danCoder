@@ -165,9 +165,9 @@ function listMemories(workspaceRoot: string) {
   return results;
 }
 
-function collectSessionJsonlFiles(sessionsDir: string): string[] {
+function collectSessionJsonlFiles(extraDirs: string[]): string[] {
   const dirs = new Set<string>([
-    sessionsDir,
+    ...extraDirs,
     path.join(os.homedir(), ".dancoder", "sessions"),
   ]);
   const files: string[] = [];
@@ -199,8 +199,8 @@ function collectSessionJsonlFiles(sessionsDir: string): string[] {
   return files;
 }
 
-function aggregateUsageHistory(sessionsDir: string) {
-  const files = collectSessionJsonlFiles(sessionsDir);
+function aggregateUsageHistory(extraDirs: string[]) {
+  const files = collectSessionJsonlFiles(extraDirs);
   let totalTokens = 0;
   let totalPromptTokens = 0;
   let totalCachedTokens = 0;
@@ -408,9 +408,12 @@ export async function handleStudioExtrasRoutes(ctx: RouteContext): Promise<boole
         return true;
       }
 
-      // 3. Cross-session Token Usage History
+      // 3. Cross-session Token Usage History (across all registered workspaces + global sessions)
       if (method === "GET" && pathname === "/api/usage/history") {
-        sendJson(res, 200, aggregateUsageHistory(controller.config.sessionsDir));
+        const wsSessionDirs = ctx.workspaceRegistry
+          .list()
+          .map((w) => path.join(w.path, ".dancoder", "sessions"));
+        sendJson(res, 200, aggregateUsageHistory([controller.config.sessionsDir, ...wsSessionDirs]));
         return true;
       }
 

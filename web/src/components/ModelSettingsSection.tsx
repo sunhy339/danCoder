@@ -422,8 +422,21 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
 
       {/* Configured Provider Cards */}
       <div className="space-y-2.5">
-        {providerRows.map((row) => {
-          const isActive = row.baseUrl.replace(/\/+$/, "").toLowerCase() === normalizedActiveUrl;
+        {(() => {
+          const activeIdx = (() => {
+            const exact = providerRows.findIndex(
+              (r) =>
+                r.baseUrl.replace(/\/+$/, "").toLowerCase() === normalizedActiveUrl &&
+                (r.protocol || "openai") === (state.protocol || "openai") &&
+                (!r.defaultModel || r.defaultModel === state.model),
+            );
+            if (exact >= 0) return exact;
+            return providerRows.findIndex(
+              (r) => r.baseUrl.replace(/\/+$/, "").toLowerCase() === normalizedActiveUrl,
+            );
+          })();
+          return providerRows.map((row, rowIdx) => {
+          const isActive = rowIdx === activeIdx;
           const test = testMap[row.name];
           return (
             <div
@@ -511,7 +524,8 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
               </div>
             </div>
           );
-        })}
+          });
+        })()}
       </div>
 
       {/* Active Runtime Model & Effort Settings Card (macOS Grouped Style) */}

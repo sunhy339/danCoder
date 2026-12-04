@@ -1240,7 +1240,7 @@ export const App: React.FC = () => {
           </div>
         </Panel>
 
-        {showRight && (
+        {showRight && activeView === "chat" && (
           <>
             <PanelResizeHandle className="w-[1px] bg-[#EAEAEA]" />
             <Panel defaultSize={26} minSize={16} maxSize={45}>
