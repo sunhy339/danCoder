@@ -66,6 +66,11 @@ export const App: React.FC = () => {
     { id: "files", title: "文件", kind: "files", path: "", content: "" },
   ]);
   const [showPalette, setShowPalette] = useState(false);
+  const [folderModalOpen, setFolderModalOpen] = useState(false);
+  const [folderModalPath, setFolderModalPath] = useState("");
+  const [folderModalParent, setFolderModalParent] = useState<string | null>(null);
+  const [folderModalDirs, setFolderModalDirs] = useState<Array<{ name: string; path: string }>>([]);
+  const [folderModalLoading, setFolderModalLoading] = useState(false);
 
   const openWorkbenchSingleton = (
     kind: "files" | "harness" | "review" | "browser" | "side_chat" | "terminal",
@@ -420,6 +425,8 @@ export const App: React.FC = () => {
     setActiveView("chat");
     activeAssistantId.current = null;
     activeThinkingId.current = null;
+    streamMetricsRef.current = { startedAt: 0, chars: 0 };
+    setTokensPerSec(0);
     if (data.state) {
       activeSessionIdRef.current = data.state.sessionId;
       setState(data.state);
@@ -439,6 +446,8 @@ export const App: React.FC = () => {
     setActiveView("chat");
     activeAssistantId.current = null;
     activeThinkingId.current = null;
+    streamMetricsRef.current = { startedAt: 0, chars: 0 };
+    setTokensPerSec(0);
     if (data.state) {
       activeSessionIdRef.current = data.state.sessionId;
       setState(data.state);
@@ -615,6 +624,8 @@ export const App: React.FC = () => {
     activeSessionIdRef.current = nextState.sessionId;
     activeAssistantId.current = null;
     activeThinkingId.current = null;
+    streamMetricsRef.current = { startedAt: 0, chars: 0 };
+    setTokensPerSec(0);
     setAgentStatus({ state: "idle", step: 0 });
     setQueuedSteers([]);
     setState(nextState);
@@ -625,15 +636,28 @@ export const App: React.FC = () => {
     setActiveView("chat");
   };
 
-  const handleAddWorkspace = async () => {
-    let selectedPath: string | null = null;
-    if (window.dancoderDesktop?.pickFolder) {
-      selectedPath = await window.dancoderDesktop.pickFolder();
-    } else {
-      selectedPath = window.prompt("请输入项目文件夹的绝对路径：");
+  const loadFolderModalDirs = async (targetPath?: string) => {
+    setFolderModalLoading(true);
+    try {
+      const q = targetPath ? `?path=${encodeURIComponent(targetPath)}` : "";
+      const res = await fetch(`/api/fs/dirs${q}`);
+      const data = (await res.json()) as {
+        current?: string;
+        parent?: string | null;
+        entries?: Array<{ name: string; path: string }>;
+        error?: string;
+      };
+      if (res.ok && data.current) {
+        setFolderModalPath(data.current);
+        setFolderModalParent(data.parent ?? null);
+        setFolderModalDirs(data.entries ?? []);
+      }
+    } finally {
+      setFolderModalLoading(false);
     }
-    const trimmed = selectedPath?.trim();
-    if (!trimmed) return;
+  };
+
+  const addAndSwitchWorkspace = async (trimmed: string) => {
     try {
       const res = await fetch("/api/workspaces/add", {
         method: "POST",
@@ -656,10 +680,30 @@ export const App: React.FC = () => {
       } else if (data.workspaces) {
         setWorkspaces(data.workspaces);
       }
-      toast.success(`已添加并切换到项目：${data.workspace?.name || trimmed}`);
+      setFolderModalOpen(false);
     } catch (err) {
       toast.error(`添加项目失败：${(err as Error).message}`);
     }
+  };
+
+  const handleAddWorkspace = async () => {
+    if (window.dancoderDesktop?.pickFolder) {
+      const picked = await window.dancoderDesktop.pickFolder();
+      if (picked?.trim()) await addAndSwitchWorkspace(picked.trim());
+      return;
+    }
+    try {
+      const res = await fetch("/api/workspaces/pick-folder", { method: "POST" });
+      const data = (await res.json()) as { ok?: boolean; path?: string | null; cancelled?: boolean; unsupported?: boolean };
+      if (res.ok && data.ok) {
+        if (data.path?.trim()) await addAndSwitchWorkspace(data.path.trim());
+        return;
+      }
+    } catch {
+      // fall through to in-app folder modal
+    }
+    setFolderModalOpen(true);
+    void loadFolderModalDirs();
   };
 
   const handleSwitchWorkspace = async (dirPath: string) => {
@@ -1116,6 +1160,85 @@ export const App: React.FC = () => {
             setActiveView(v);
           }}
         />
+      )}
+
+      {/* Fallback in-app Folder Picker Modal (when native OS dialog is unavailable) */}
+      {folderModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 backdrop-blur-[1px] p-4"
+          onClick={() => setFolderModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-[460px] rounded-2xl border border-[#E5E5E5] bg-white shadow-2xl overflow-hidden dc-pop"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 py-3 border-b border-[#EFEFEF]">
+              <span className="text-[14px] font-semibold text-[#111]">选择项目文件夹</span>
+              <button
+                onClick={() => setFolderModalOpen(false)}
+                className="w-6 h-6 rounded-md flex items-center justify-center text-[#777] hover:bg-[#F3F3F3]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-4 space-y-3">
+              <div className="flex items-center gap-1.5">
+                <input
+                  value={folderModalPath}
+                  onChange={(e) => setFolderModalPath(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && folderModalPath.trim()) {
+                      void loadFolderModalDirs(folderModalPath.trim());
+                    }
+                  }}
+                  placeholder="输入绝对路径，回车浏览..."
+                  className="flex-1 h-8 rounded-lg border border-[#E5E5E5] bg-[#FAFAFA] px-2.5 text-[12px] font-mono text-[#222] outline-none focus:border-[#111] focus:bg-white"
+                />
+                {folderModalParent && (
+                  <button
+                    onClick={() => void loadFolderModalDirs(folderModalParent)}
+                    className="h-8 px-2.5 rounded-lg border border-[#E5E5E5] text-[12px] text-[#555] hover:bg-[#F5F5F5]"
+                  >
+                    上级
+                  </button>
+                )}
+              </div>
+              <div className="h-[220px] overflow-y-auto rounded-xl border border-[#ECECEC] divide-y divide-[#F4F4F4]">
+                {folderModalLoading ? (
+                  <div className="py-10 text-center text-[12px] text-[#999]">加载目录中...</div>
+                ) : folderModalDirs.length === 0 ? (
+                  <div className="py-10 text-center text-[12px] text-[#999]">当前目录下没有子文件夹</div>
+                ) : (
+                  folderModalDirs.map((d) => (
+                    <button
+                      key={d.path}
+                      onClick={() => void loadFolderModalDirs(d.path)}
+                      className="w-full flex items-center gap-2 px-3 py-2 text-left text-[12.5px] text-[#222] hover:bg-[#F7F7F7]"
+                    >
+                      <span className="text-[#888]">📁</span>
+                      <span className="truncate flex-1">{d.name}</span>
+                    </button>
+                  ))
+                )}
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  onClick={() => setFolderModalOpen(false)}
+                  className="h-8 px-3 rounded-lg border border-[#E5E5E5] text-[12px] text-[#555] hover:bg-[#F5F5F5]"
+                >
+                  取消
+                </button>
+                <button
+                  disabled={!folderModalPath.trim()}
+                  onClick={() => void addAndSwitchWorkspace(folderModalPath.trim())}
+                  className="h-8 px-4 rounded-lg bg-[#111] text-[12px] font-medium text-white hover:bg-[#2B2B2B] disabled:opacity-40"
+                >
+                  打开此文件夹
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

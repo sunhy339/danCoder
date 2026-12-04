@@ -98,7 +98,7 @@ export async function startDesktopBridgeServer(
   const pendingPlanApprovals = new Map<string, (d: PlanApprovalDecision) => void>();
   const pendingContinues = new Map<string, (d: ContinueDecision) => void>();
 
-  let lastContextTokens = 0;
+  const sessionContextTokens = new Map<string, number>();
 
   const broadcast = (payload: Record<string, unknown>) => {
     const enriched = payload.sessionId ? payload : { ...payload, sessionId: controller.getSessionId() };
@@ -164,7 +164,11 @@ export async function startDesktopBridgeServer(
       sandboxMode: controller.config.sandboxMode,
       maxContextTokens: controller.config.maxContextTokens,
       compactThresholdRatio: controller.config.compactThresholdRatio,
-      contextTokens: lastContextTokens > 0 ? lastContextTokens : (usage.promptTokens || usage.totalTokens || 0),
+      contextTokens:
+        recentMessages.length === 0 && usage.totalTokens === 0
+          ? 0
+          : (sessionContextTokens.get(controller.getSessionId()) ??
+            (usage.promptTokens || usage.totalTokens || 0)),
       usage,
       cacheHitRate,
       estimatedCostUsd,
@@ -186,7 +190,7 @@ export async function startDesktopBridgeServer(
 
   const unsubscribe = controller.eventBus.subscribe((ev: AgentEvent) => {
     if (ev.type === "status_update") {
-      lastContextTokens = ev.contextTokens;
+      sessionContextTokens.set(controller.getSessionId(), ev.contextTokens);
       broadcast(ev as unknown as Record<string, unknown>);
       return;
     }
@@ -924,7 +928,7 @@ export async function startDesktopBridgeServer(
         if (shouldSwitch) {
           controller.switchWorkspace(absPath);
           ptyManager.setCwd(absPath);
-          lastContextTokens = 0;
+          sessionContextTokens.delete(controller.getSessionId());
         }
         sendJson(res, 200, {
           ok: true,
@@ -951,7 +955,7 @@ export async function startDesktopBridgeServer(
           const entry = workspaceRegistry.add(absPath);
           controller.switchWorkspace(absPath);
           ptyManager.setCwd(absPath);
-          lastContextTokens = 0;
+          sessionContextTokens.delete(controller.getSessionId());
           sendJson(res, 200, {
             ok: true,
             workspace: entry,
@@ -978,7 +982,7 @@ export async function startDesktopBridgeServer(
         }
         controller.switchWorkspace(absPath);
         ptyManager.setCwd(absPath);
-        lastContextTokens = 0;
+        sessionContextTokens.delete(controller.getSessionId());
         workspaceRegistry.add(absPath);
         sendJson(res, 200, {
           ok: true,
@@ -986,6 +990,82 @@ export async function startDesktopBridgeServer(
           state: buildStateSnapshot(),
           workspaces: workspaceRegistry.list(),
         });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/workspaces/pick-folder") {
+        try {
+          if (process.platform === "win32") {
+            const initialDir = path.dirname(controller.config.workspaceRoot).replace(/'/g, "''");
+            const psScript = [
+              "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+              "Add-Type -AssemblyName System.Windows.Forms",
+              "$f = New-Object System.Windows.Forms.Form",
+              "$f.TopMost = $true",
+              "$d = New-Object System.Windows.Forms.FolderBrowserDialog",
+              "$d.Description = '选择或新建项目文件夹'",
+              "$d.ShowNewFolderButton = $true",
+              `if (Test-Path -LiteralPath '${initialDir}') { $d.SelectedPath = '${initialDir}' }`,
+              "if ($d.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }",
+              "$f.Dispose()",
+            ].join("; ");
+            const out = await new Promise<string>((resolve, reject) => {
+              const child = spawn("powershell.exe", ["-NoProfile", "-STA", "-Command", psScript], {
+                windowsHide: true,
+              });
+              let stdout = "";
+              let stderr = "";
+              child.stdout.on("data", (c) => { stdout += c.toString("utf8"); });
+              child.stderr.on("data", (c) => { stderr += c.toString("utf8"); });
+              child.on("error", reject);
+              child.on("close", (code) => {
+                if (code === 0) resolve(stdout.trim());
+                else reject(new Error(stderr.trim() || `exit ${code}`));
+              });
+            });
+            sendJson(res, 200, { ok: true, path: out || null, cancelled: !out });
+            return;
+          }
+          if (process.platform === "darwin") {
+            const out = await new Promise<string>((resolve) => {
+              const child = spawn("osascript", ["-e", 'POSIX path of (choose folder with prompt "选择项目文件夹")']);
+              let stdout = "";
+              child.stdout.on("data", (c) => { stdout += c.toString("utf8"); });
+              child.on("close", () => resolve(stdout.trim()));
+            });
+            sendJson(res, 200, { ok: true, path: out || null, cancelled: !out });
+            return;
+          }
+          sendJson(res, 200, { ok: false, unsupported: true });
+        } catch (err) {
+          sendJson(res, 200, { ok: false, unsupported: true, error: (err as Error).message });
+        }
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/fs/dirs") {
+        const rawDir = (parsedUrl.searchParams.get("path") ?? "").trim();
+        const targetDir = rawDir ? path.resolve(rawDir) : path.dirname(controller.config.workspaceRoot);
+        try {
+          if (!fs.existsSync(targetDir) || !fs.statSync(targetDir).isDirectory()) {
+            sendJson(res, 400, { error: "目录不存在" });
+            return;
+          }
+          const entries = fs
+            .readdirSync(targetDir, { withFileTypes: true })
+            .filter((e) => e.isDirectory() && !e.name.startsWith("."))
+            .sort((a, b) => a.name.localeCompare(b.name))
+            .slice(0, 120)
+            .map((e) => ({ name: e.name, path: path.join(targetDir, e.name) }));
+          const parent = path.dirname(targetDir);
+          sendJson(res, 200, {
+            current: targetDir,
+            parent: parent !== targetDir ? parent : null,
+            entries,
+          });
+        } catch (err) {
+          sendJson(res, 500, { error: (err as Error).message });
+        }
         return;
       }
 
