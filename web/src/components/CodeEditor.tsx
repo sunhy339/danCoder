@@ -7,8 +7,25 @@ import { html } from "@codemirror/lang-html";
 import { markdown } from "@codemirror/lang-markdown";
 import { python } from "@codemirror/lang-python";
 import { oneDark } from "@codemirror/theme-one-dark";
+import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { tags as t } from "@lezer/highlight";
 import { EditorView } from "@codemirror/view";
 import type { Extension } from "@codemirror/state";
+
+const lightHighlightStyle = HighlightStyle.define([
+  { tag: [t.keyword, t.controlKeyword, t.operatorKeyword, t.definitionKeyword, t.moduleKeyword], color: "#cf222e", fontWeight: "500" },
+  { tag: [t.typeName, t.className, t.namespace], color: "#953800" },
+  { tag: [t.function(t.variableName), t.function(t.propertyName), t.definition(t.function(t.variableName))], color: "#8250df" },
+  { tag: [t.string, t.special(t.string), t.regexp], color: "#0a3069" },
+  { tag: [t.number, t.bool, t.null, t.atom, t.constant(t.variableName)], color: "#0550ae" },
+  { tag: [t.propertyName, t.attributeName], color: "#0550ae" },
+  { tag: [t.variableName, t.definition(t.variableName)], color: "#24292f" },
+  { tag: [t.comment, t.lineComment, t.blockComment, t.docComment], color: "#6e7781", fontStyle: "italic" },
+  { tag: [t.tagName], color: "#116329" },
+  { tag: [t.operator, t.punctuation], color: "#57606a" },
+  { tag: [t.heading], color: "#0550ae", fontWeight: "700" },
+  { tag: [t.link, t.url], color: "#0969da", textDecoration: "underline" },
+]);
 
 interface CodeEditorProps {
   value: string;
@@ -99,8 +116,12 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
   }, []);
 
   const extensions = useMemo(() => {
-    return [...getLanguageExtension(filePath), baseEditorTheme, EditorView.lineWrapping];
-  }, [filePath]);
+    const base = [...getLanguageExtension(filePath), baseEditorTheme, EditorView.lineWrapping];
+    if (!isDark) {
+      base.push(syntaxHighlighting(lightHighlightStyle));
+    }
+    return base;
+  }, [filePath, isDark]);
 
   return (
     <div

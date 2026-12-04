@@ -24,6 +24,8 @@ import {
   MessageSquare,
   Mic,
   MicOff,
+  PanelLeftClose,
+  PanelLeftOpen,
   PanelRightClose,
   Pencil,
   Plus,
@@ -196,6 +198,7 @@ export const Inspector: React.FC<InspectorProps> = ({
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [fileFilter, setFileFilter] = useState("");
   const [showFileDrawer, setShowFileDrawer] = useState(false);
+  const [lastPreviewTabId, setLastPreviewTabId] = useState<string | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; entry: FileEntry } | null>(null);
   const [fileViewMode, setFileViewMode] = useState<Record<string, "preview" | "source" | "edit">>({});
   const [editDrafts, setEditDrafts] = useState<Record<string, string>>({});
@@ -1389,7 +1392,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                         setShowFileDrawer((v) => !v);
                         if (!treeMap[""]) void loadDir("");
                       }}
-                      title={showFileDrawer ? "关闭文件树抽屉" : "展开工作区文件树"}
+                      title={showFileDrawer ? "关闭浮动文件树" : "展开浮动文件树"}
                       className={`rounded-lg p-1.5 transition-colors cursor-pointer ${
                         showFileDrawer
                           ? "bg-zinc-100 text-zinc-900 ring-1 ring-zinc-200/80"
@@ -1397,6 +1400,17 @@ export const Inspector: React.FC<InspectorProps> = ({
                       }`}
                     >
                       <Folder className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      onClick={() => {
+                        setLastPreviewTabId(currentOpenTab.id);
+                        setShowFileDrawer(false);
+                        openSingletonTab("files", "文件");
+                      }}
+                      title="隐藏代码预览，返回文件树"
+                      className="rounded-lg bg-zinc-100 p-1.5 text-zinc-700 ring-1 ring-zinc-200/80 hover:bg-zinc-200/70 hover:text-zinc-900 transition-colors cursor-pointer"
+                    >
+                      <PanelLeftClose className="h-3.5 w-3.5" />
                     </button>
                     {isMd && (
                       <button
@@ -1406,14 +1420,14 @@ export const Inspector: React.FC<InspectorProps> = ({
                             [currentOpenTab.id]: mode === "preview" ? "source" : "preview",
                           }))
                         }
-                        title={mode === "preview" ? "隐藏预览（切换源码）" : "显示 Markdown 预览"}
+                        title={mode === "preview" ? "切换为 Markdown 源码" : "切换为 Markdown 富文本预览"}
                         className={`rounded-lg p-1.5 transition-colors cursor-pointer ${
-                          mode === "preview"
+                          mode === "source"
                             ? "bg-zinc-100 text-zinc-900 ring-1 ring-zinc-200/80"
                             : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
                         }`}
                       >
-                        <PanelRightClose className="h-3.5 w-3.5" />
+                        {mode === "preview" ? <Code2 className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                       </button>
                     )}
                     <button
@@ -1508,8 +1522,19 @@ export const Inspector: React.FC<InspectorProps> = ({
           })()
         ) : currentOpenTab.kind === "files" ? (
           <div className="flex h-full flex-col bg-white">
-            <div className="flex h-9 shrink-0 items-center border-b border-[#EFEFEF] px-3.5 font-mono text-[12px] text-zinc-500">
-              /
+            <div className="flex h-9 shrink-0 items-center justify-between border-b border-[#EFEFEF] px-3.5 font-mono text-[12px] text-zinc-500">
+              <span>/</span>
+              {lastPreviewTabId && openTabs.some((t) => t.id === lastPreviewTabId) && (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab(lastPreviewTabId)}
+                  title="返回上次代码预览"
+                  className="inline-flex items-center gap-1 rounded-lg bg-zinc-100 px-2 py-1 font-sans text-[11.5px] text-zinc-700 ring-1 ring-zinc-200/80 hover:bg-zinc-200/70 hover:text-zinc-900 transition-colors cursor-pointer"
+                >
+                  <PanelLeftOpen className="h-3.5 w-3.5" />
+                  <span>返回预览</span>
+                </button>
+              )}
             </div>
             <div className="px-3 pt-2.5 pb-1.5">
               <div className="flex items-center gap-2 rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1.5 focus-within:border-zinc-300 transition-colors">

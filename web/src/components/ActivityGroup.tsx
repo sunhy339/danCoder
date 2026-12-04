@@ -21,6 +21,43 @@ import {
 import { toast } from "sonner";
 import type { TimelineItem } from "../types";
 import { DiffView, JsonCodeCard } from "./MarkdownView";
+import hljs from "highlight.js";
+
+function inferHljsLang(filePath?: string): string | undefined {
+  if (!filePath) return undefined;
+  const ext = filePath.split(".").pop()?.toLowerCase() ?? "";
+  const map: Record<string, string> = {
+    ts: "typescript",
+    tsx: "typescript",
+    js: "javascript",
+    jsx: "javascript",
+    mjs: "javascript",
+    cjs: "javascript",
+    json: "json",
+    py: "python",
+    css: "css",
+    scss: "scss",
+    html: "xml",
+    htm: "xml",
+    md: "markdown",
+    sh: "bash",
+    ps1: "powershell",
+    yaml: "yaml",
+    yml: "yaml",
+    go: "go",
+    rs: "rust",
+  };
+  return map[ext];
+}
+
+function highlightCodeLine(code: string, lang?: string): string {
+  if (!lang || !code) return "";
+  try {
+    return hljs.highlight(code, { language: lang, ignoreIllegals: true }).value;
+  } catch {
+    return "";
+  }
+}
 
 const ShellToolCard: React.FC<{
   command: string;
@@ -117,12 +154,17 @@ const GenericToolCard: React.FC<{
   output: string;
   isError: boolean;
   args: Record<string, unknown>;
-}> = ({ output, isError, args }) => {
+  filePath?: string;
+}> = ({ output, isError, args, filePath }) => {
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const lines = (output || "").split(/\r?\n/);
   const isLong = lines.length > 14;
-  const visible = isLong && !expanded ? lines.slice(0, 14).join("\n") : output;
+  const visibleLines = isLong && !expanded ? lines.slice(0, 14) : lines;
+  const lang = !isError ? inferHljsLang(filePath) : undefined;
+  const isNumberedFileOutput = Boolean(
+    lang && lines.length > 1 && (/^File:\s+/i.test(lines[0]) || /^\s*\d+:\s/.test(lines[0])),
+  );
 
   return (
     <div className="space-y-2">
@@ -133,7 +175,9 @@ const GenericToolCard: React.FC<{
         }`}
       >
         <div className="flex items-center justify-between border-b border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-1.5 text-[11.5px] text-zinc-500">
-          <span className={isError ? "font-medium text-rose-600" : ""}>{isError ? "工具报错" : "工具输出"}</span>
+          <span className={isError ? "font-medium text-rose-600" : ""}>
+            {isError ? "工具报错" : filePath ? `工具输出 · ${filePath}` : "工具输出"}
+          </span>
           <button
             type="button"
             onClick={() => {
@@ -148,9 +192,52 @@ const GenericToolCard: React.FC<{
             <span>{copied ? "已复制" : "复制"}</span>
           </button>
         </div>
-        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-[12px] leading-relaxed text-zinc-700">
-          {visible || "(无输出)"}
-        </pre>
+        {isNumberedFileOutput ? (
+          <div className="max-h-72 overflow-auto py-2 font-mono text-[12px] leading-[1.6]">
+            {visibleLines.map((line, idx) => {
+              if (idx === 0 && /^File:\s+/i.test(line)) {
+                return (
+                  <div key={idx} className="px-3 pb-1 text-[11px] text-zinc-400">
+                    {line}
+                  </div>
+                );
+              }
+              const m = /^\s*(\d+):\s?(.*)$/.exec(line);
+              if (m) {
+                const html = highlightCodeLine(m[2], lang);
+                return (
+                  <div key={idx} className="flex px-2 hover:bg-zinc-50/80">
+                    <span className="mr-3 w-9 shrink-0 select-none text-right text-[11px] tabular-nums text-zinc-400">
+                      {m[1]}
+                    </span>
+                    {html ? (
+                      <span
+                        className="whitespace-pre-wrap break-all text-zinc-800"
+                        dangerouslySetInnerHTML={{ __html: html }}
+                      />
+                    ) : (
+                      <span className="whitespace-pre-wrap break-all text-zinc-800">{m[2]}</span>
+                    )}
+                  </div>
+                );
+              }
+              const html = highlightCodeLine(line, lang);
+              return (
+                <div key={idx} className="px-3">
+                  {html ? (
+                    <span className="whitespace-pre-wrap break-all" dangerouslySetInnerHTML={{ __html: html }} />
+                  ) : (
+                    <span className="whitespace-pre-wrap break-all text-zinc-700">{line}</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-[12px] leading-relaxed text-zinc-700">
+            {visibleLines.join("\n") || "(无输出)"}
+          </pre>
+        )}
         {isLong && (
           <button
             type="button"
@@ -691,6 +778,7 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
                         output={item.output || ""}
                         isError={item.status === "error"}
                         args={item.args || {}}
+                        filePath={info.filePath}
                       />
                     )}
                   </div>
