@@ -300,6 +300,7 @@ export type ActivityTimelineItem =
 interface ActivityGroupProps {
   items: ActivityTimelineItem[];
   defaultExpanded?: boolean;
+  pendingApprovalCallIds?: Set<string>;
   onOpenDiffTab?: (relPath: string) => void;
   onOpenFileTab?: (relPath: string) => void;
 }
@@ -575,10 +576,19 @@ const CategoryIcon: React.FC<{ category: ToolCategory; running?: boolean }> = ({
 export const ActivityGroup: React.FC<ActivityGroupProps> = ({
   items,
   defaultExpanded = false,
+  pendingApprovalCallIds,
   onOpenDiffTab,
   onOpenFileTab,
 }) => {
   const { title, totalMs, running } = buildGroupSummary(items);
+  const hasWaitingApproval = items.some(
+    (it) => it.kind === "tool" && it.status === "running" && Boolean(pendingApprovalCallIds?.has(it.callId)),
+  );
+  const hasActivelyRunning = items.some(
+    (it) =>
+      (it.kind === "thinking" && Boolean(it.streaming)) ||
+      (it.kind === "tool" && it.status === "running" && !pendingApprovalCallIds?.has(it.callId)),
+  );
   const [groupOpen, setGroupOpen] = useState(defaultExpanded || running);
   const [openRowIds, setOpenRowIds] = useState<Record<string, boolean>>({});
   const wasRunningRef = React.useRef(running);
@@ -651,7 +661,11 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
         onClick={toggleGroup}
         className="group inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-[13px] text-zinc-500 hover:bg-zinc-100/80 hover:text-zinc-800 transition-colors cursor-pointer"
       >
-        {running && <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />}
+        {hasActivelyRunning ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />
+        ) : hasWaitingApproval ? (
+          <span className="h-2 w-2 rounded-full bg-amber-500" />
+        ) : null}
         <span>{title}</span>
         {durationText && <span className="font-mono text-[12px] text-zinc-400">{durationText}</span>}
         {groupOpen ? (
@@ -705,7 +719,13 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
             // Tool item
             const info = describeTool(item);
             const diffStats = countDiffLines(item.diff);
-            const dur = item.status === "running" ? "运行中" : fmtDuration(item.durationMs ?? 0);
+            const isAwaitingApproval =
+              item.status === "running" && Boolean(pendingApprovalCallIds?.has(item.callId));
+            const dur = isAwaitingApproval
+              ? "等待确认"
+              : item.status === "running"
+                ? "运行中"
+                : fmtDuration(item.durationMs ?? 0);
 
             return (
               <div key={item.id} className="relative">
@@ -715,7 +735,11 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
                     <span className="-ml-[17px] flex h-4 w-4 shrink-0 items-center justify-center bg-white">
-                      <CategoryIcon category={info.category} running={item.status === "running"} />
+                      {isAwaitingApproval ? (
+                        <span className="h-2 w-2 rounded-full bg-amber-500" />
+                      ) : (
+                        <CategoryIcon category={info.category} running={item.status === "running"} />
+                      )}
                     </span>
                     <span
                       className={`truncate ${
@@ -763,9 +787,11 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
                         className={`min-w-[44px] text-right font-mono text-[11.5px] tabular-nums ${
                           item.status === "error"
                             ? "text-rose-600"
-                            : item.status === "running"
-                              ? "text-blue-600"
-                              : "text-zinc-400"
+                            : isAwaitingApproval
+                              ? "text-amber-600 font-sans font-medium"
+                              : item.status === "running"
+                                ? "text-blue-600"
+                                : "text-zinc-400"
                         }`}
                       >
                         {dur}

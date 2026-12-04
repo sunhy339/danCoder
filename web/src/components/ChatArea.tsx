@@ -146,6 +146,25 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const plusMenuRef = useRef<HTMLDivElement>(null);
   const userMsgRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
+  const pendingApprovals = useMemo(
+    () =>
+      timeline.filter(
+        (it): it is Extract<TimelineItem, { kind: "approval" }> => it.kind === "approval" && !it.resolved,
+      ),
+    [timeline],
+  );
+  const pendingQuestions = useMemo(
+    () =>
+      timeline.filter(
+        (it): it is Extract<TimelineItem, { kind: "question" }> => it.kind === "question" && !it.resolved,
+      ),
+    [timeline],
+  );
+  const pendingApprovalCallIds = useMemo(
+    () => new Set(pendingApprovals.map((a) => a.request.callId)),
+    [pendingApprovals],
+  );
+
   useEffect(() => {
     fetch("/api/browser/status")
       .then((r) => (r.ok ? r.json() : null))
@@ -701,6 +720,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     key={entry.id}
                     items={entry.items}
                     defaultExpanded={viewMode === "trace"}
+                    pendingApprovalCallIds={pendingApprovalCallIds}
                     onOpenDiffTab={onOpenDiffTab}
                     onOpenFileTab={onOpenFileTab}
                   />
@@ -799,9 +819,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 );
               }
               if (item.kind === "approval") {
+                if (!item.resolved) return null;
                 return <ApprovalCard key={item.id} item={item} onResolve={onResolveApproval} />;
               }
               if (item.kind === "question") {
+                if (!item.resolved) return null;
                 return <QuestionCard key={item.id} item={item} onResolve={onResolveQuestion} />;
               }
               if (item.kind === "plan_approval") {
@@ -952,6 +974,18 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       {/* CC-Haha Floating Rounded Composer */}
       <div className={timeline.length === 0 ? "flex-1 px-8 pt-2 pb-10" : "px-8 pb-5 pt-2"}>
         <div className="relative mx-auto max-w-[780px]">
+          {/* Docked Pending Approval & Question Cards directly above Composer */}
+          {(pendingApprovals.length > 0 || pendingQuestions.length > 0) && (
+            <div className="mb-3 space-y-2.5">
+              {pendingApprovals.map((item) => (
+                <ApprovalCard key={item.id} item={item} onResolve={onResolveApproval} />
+              ))}
+              {pendingQuestions.map((item) => (
+                <QuestionCard key={item.id} item={item} onResolve={onResolveQuestion} />
+              ))}
+            </div>
+          )}
+
           {/* CC-Haha Style Dashed Queued Steering Pills */}
           {queuedSteers.length > 0 && (
             <div className="mb-2 space-y-1.5">

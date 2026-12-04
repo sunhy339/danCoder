@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Check, ChevronDown, ChevronRight, CornerDownRight, FileCode2, FileDiff, Folder, Gavel, HelpCircle, MessageCircleQuestion, MoreHorizontal, RotateCcw, ShieldAlert, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CornerDownRight, FileCode2, FileDiff, Folder, HelpCircle, MessageSquare, MoreHorizontal, RotateCcw, Shield, Terminal, X } from "lucide-react";
 import { toast } from "sonner";
 import type { TimelineItem } from "../../types";
 import { DiffView } from "../MarkdownView";
@@ -70,18 +70,57 @@ export const UserMessageContent: React.FC<{
 };
 
 
+function describeApprovalRequest(toolName: string, rawSummary: string): {
+  title: string;
+  isCommand: boolean;
+  displayBody: string;
+} {
+  const cleaned = rawSummary.trim();
+  if (toolName === "run_shell" || toolName === "start_background_task") {
+    const cmd = cleaned
+      .replace(/^Run command:\s*/i, "")
+      .replace(/^Start background task:\s*/i, "")
+      .trim();
+    return {
+      title: toolName === "start_background_task" ? "请求启动后台命令" : "请求执行命令",
+      isCommand: true,
+      displayBody: cmd || cleaned,
+    };
+  }
+  if (toolName === "write_file") {
+    return {
+      title: "请求写入文件",
+      isCommand: false,
+      displayBody: cleaned.replace(/^Write file:\s*/i, "").trim() || cleaned,
+    };
+  }
+  if (toolName === "edit_file") {
+    return {
+      title: "请求编辑文件",
+      isCommand: false,
+      displayBody: cleaned.replace(/^Edit file:\s*/i, "").trim() || cleaned,
+    };
+  }
+  return {
+    title: `请求调用工具 · ${toolName}`,
+    isCommand: false,
+    displayBody: cleaned,
+  };
+}
+
 export const ApprovalCard: React.FC<{
   item: Extract<TimelineItem, { kind: "approval" }>;
   onResolve: (callId: string, decision: string, reason?: string) => void;
 }> = ({ item, onResolve }) => {
   const [reason, setReason] = useState("");
+  const [showReasonInput, setShowReasonInput] = useState(false);
   const done = Boolean(item.resolved);
 
   if (done) {
     const labelMap: Record<string, string> = {
-      allow: "允许一次",
-      allow_session: "本会话放行",
-      allow_always: "永久放行",
+      allow: "已允许",
+      allow_session: "本会话已放行",
+      allow_always: "已永久放行",
       deny: "已拒绝",
     };
     const isDenied = item.resolved === "deny";
@@ -98,52 +137,117 @@ export const ApprovalCard: React.FC<{
     );
   }
 
+  const meta = describeApprovalRequest(item.request.toolName, item.request.summary);
+  const isHighRisk = item.request.riskLevel === "high";
+
   return (
-    <div className="dc-card overflow-hidden rounded-2xl">
-      <div className="flex items-center justify-between border-b border-[var(--dc-border)] bg-amber-50/55 px-4 py-2.5">
-        <div className="inline-flex items-center gap-2 text-[12.5px] font-semibold text-amber-800">
-          <ShieldAlert className="h-4 w-4 text-amber-600" />
-          <span>需要权限确认</span>
+    <div className="overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-[0_6px_24px_rgba(0,0,0,0.06)]">
+      {/* Compact monochrome header */}
+      <div className="flex items-center justify-between px-4 pt-3 pb-2">
+        <div className="inline-flex items-center gap-2 text-[13px] font-semibold text-zinc-900">
+          {meta.isCommand ? (
+            <Terminal className="h-3.5 w-3.5 text-zinc-500" />
+          ) : (
+            <Shield className="h-3.5 w-3.5 text-zinc-500" />
+          )}
+          <span>{meta.title}</span>
         </div>
-        <span className="rounded-md bg-amber-100/80 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-amber-800">
-          {item.request.riskLevel}
-        </span>
+        {isHighRisk ? (
+          <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-600">
+            高风险操作
+          </span>
+        ) : (
+          <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-500">
+            等待确认
+          </span>
+        )}
       </div>
-      <div className="p-4 space-y-3">
-        <div className="rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-2 font-mono text-[12px] text-zinc-800 break-all">
-          {item.request.summary}
+
+      {/* Clean command / payload preview */}
+      <div className="px-4 pb-3 space-y-3">
+        <div className="max-h-32 overflow-y-auto rounded-xl border border-zinc-200/80 bg-[#F7F7F8] px-3 py-2 font-mono text-[12px] leading-[1.6] text-zinc-800 break-all">
+          {meta.isCommand && <span className="mr-1.5 select-none text-zinc-400">$</span>}
+          <span className="whitespace-pre-wrap">{meta.displayBody}</span>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => onResolve(item.request.callId, "allow")}
-            className="rounded-xl bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
-          >
-            允许一次
-          </button>
-          <button
-            onClick={() => onResolve(item.request.callId, "allow_session")}
-            className="rounded-xl border border-[var(--dc-border)] bg-white px-3 py-1.5 text-[12px] font-medium text-zinc-800 hover:bg-[var(--dc-hover)] cursor-pointer"
-          >
-            本会话放行 ({item.request.scopeRule})
-          </button>
-          <button
-            onClick={() => onResolve(item.request.callId, "allow_always")}
-            className="rounded-xl border border-amber-300/80 bg-white px-3 py-1.5 text-[12px] font-medium text-amber-700 hover:bg-amber-50 cursor-pointer"
-          >
-            永久保存规则
-          </button>
-          <input
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            placeholder="拒绝理由（可选，会反馈给模型）"
-            className="min-w-[160px] flex-1 rounded-xl border border-[var(--dc-border)] bg-white px-2.5 py-1.5 text-[12px] text-zinc-800 outline-none focus:border-[var(--dc-border-strong)]"
-          />
-          <button
-            onClick={() => onResolve(item.request.callId, "deny", reason.trim() || undefined)}
-            className="rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-[12px] font-medium text-rose-600 hover:bg-rose-50 cursor-pointer"
-          >
-            拒绝
-          </button>
+
+        {/* Optional rejection reason input (hidden until toggled) */}
+        {showReasonInput && (
+          <div className="flex items-center gap-2">
+            <input
+              autoFocus
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  onResolve(item.request.callId, "deny", reason.trim() || undefined);
+                } else if (e.key === "Escape") {
+                  setShowReasonInput(false);
+                }
+              }}
+              placeholder="告诉模型拒绝原因或修改方向，回车发送..."
+              className="min-w-0 flex-1 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
+            />
+            <button
+              type="button"
+              onClick={() => onResolve(item.request.callId, "deny", reason.trim() || undefined)}
+              className="shrink-0 rounded-xl bg-rose-600 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-rose-700 cursor-pointer"
+            >
+              发送并拒绝
+            </button>
+          </div>
+        )}
+
+        {/* Restrained 3-tier action bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => onResolve(item.request.callId, "deny", reason.trim() || undefined)}
+              className="rounded-lg px-2.5 py-1.5 text-[12px] font-medium text-zinc-500 hover:bg-zinc-100 hover:text-rose-600 transition-colors cursor-pointer"
+            >
+              拒绝
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowReasonInput((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[12px] transition-colors cursor-pointer ${
+                showReasonInput
+                  ? "bg-zinc-100 text-zinc-800"
+                  : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600"
+              }`}
+              title="附带拒绝原因反馈给模型"
+            >
+              <MessageSquare className="h-3.5 w-3.5" />
+              <span>说明</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onResolve(item.request.callId, "allow_always")}
+              title={`永久保存放行规则：${item.request.scopeRule}`}
+              className="rounded-lg px-2.5 py-1.5 text-[12px] font-medium text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 transition-colors cursor-pointer"
+            >
+              永久放行
+            </button>
+            <button
+              type="button"
+              onClick={() => onResolve(item.request.callId, "allow_session")}
+              title={`本会话自动放行：${item.request.scopeRule}`}
+              className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50 transition-colors cursor-pointer"
+            >
+              本会话放行
+            </button>
+            <button
+              type="button"
+              onClick={() => onResolve(item.request.callId, "allow")}
+              className="rounded-lg bg-zinc-900 px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 transition-colors cursor-pointer"
+            >
+              允许
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -161,7 +265,7 @@ export const QuestionCard: React.FC<{
   if (done) {
     return (
       <div className="inline-flex max-w-full items-center gap-2 rounded-lg px-2 py-1 text-[12px] text-zinc-400">
-        <Check className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+        <Check className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
         <span className="truncate">{item.request.question}</span>
         <span className="shrink-0 font-mono text-[11px]">[{item.resolved}]</span>
       </div>
@@ -177,12 +281,17 @@ export const QuestionCard: React.FC<{
   };
 
   return (
-    <div className="rounded-2xl border border-blue-200 bg-blue-50/50 p-4 space-y-2.5">
-      <div className="flex items-center justify-between">
+    <div className="overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-[0_6px_24px_rgba(0,0,0,0.06)] p-4 space-y-3">
+      <div className="flex items-start justify-between gap-2">
         <div className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-zinc-900">
-          <HelpCircle className="h-4 w-4 text-blue-600" />
-          {item.request.question}
+          <HelpCircle className="h-4 w-4 shrink-0 text-zinc-500" />
+          <span>{item.request.question}</span>
         </div>
+        {item.request.multiSelect && (
+          <span className="shrink-0 rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-500">
+            可多选
+          </span>
+        )}
       </div>
       <div className="grid gap-1.5">
         {item.request.options.map((o, idx) => {
@@ -190,39 +299,55 @@ export const QuestionCard: React.FC<{
           return (
             <button
               key={o.label}
+              type="button"
               onClick={() => toggle(o.label)}
-              className={`rounded-xl border px-3.5 py-2 text-left transition-colors cursor-pointer ${
+              className={`flex items-start gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
                 active
-                  ? "border-blue-500 bg-blue-50 text-zinc-900"
-                  : "border-zinc-200 bg-white text-zinc-800 hover:border-zinc-300"
+                  ? "border-zinc-900 bg-zinc-50 text-zinc-900"
+                  : "border-zinc-200/90 bg-white text-zinc-800 hover:border-zinc-300 hover:bg-zinc-50/60"
               }`}
             >
-              <div className="text-[13px] font-medium">
-                {idx + 1}. {o.label}
+              <span
+                className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10.5px] font-semibold ${
+                  active ? "bg-zinc-900 text-white" : "bg-zinc-100 text-zinc-500"
+                }`}
+              >
+                {idx + 1}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] font-medium text-zinc-900">{o.label}</div>
+                {o.description && <div className="mt-0.5 text-[12px] text-zinc-500">{o.description}</div>}
               </div>
-              {o.description && <div className="text-[12px] text-zinc-500">{o.description}</div>}
             </button>
           );
         })}
       </div>
-      <div className="flex gap-2">
+      <div className="flex items-center gap-2 pt-0.5">
         <input
           value={custom}
           onChange={(e) => setCustom(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (selected.length > 0 || custom.trim())) {
+              e.preventDefault();
+              onResolve(item.questionId, selected, custom.trim() || undefined, false);
+            }
+          }}
           placeholder="或输入自定义回复..."
-          className="flex-1 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-[12.5px] text-zinc-800 outline-none focus:border-blue-500"
+          className="min-w-0 flex-1 rounded-xl border border-zinc-200 bg-[#F7F7F8] px-3 py-1.5 text-[12.5px] text-zinc-800 outline-none focus:border-zinc-400 focus:bg-white"
         />
         <button
+          type="button"
+          onClick={() => onResolve(item.questionId, [], undefined, true)}
+          className="rounded-lg px-2.5 py-1.5 text-[12px] font-medium text-zinc-500 hover:bg-zinc-100 cursor-pointer"
+        >
+          跳过
+        </button>
+        <button
+          type="button"
           onClick={() => onResolve(item.questionId, selected, custom.trim() || undefined, false)}
           className="rounded-lg bg-zinc-900 px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
         >
           提交
-        </button>
-        <button
-          onClick={() => onResolve(item.questionId, [], undefined, true)}
-          className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-[12px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
-        >
-          取消
         </button>
       </div>
     </div>

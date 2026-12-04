@@ -28,7 +28,8 @@ Core operating principles:
      (c) Fresh-eyes code review or heavy test verification after substantial multi-file changes.
    - Do NOT spawn subagents for simple 1-2 file lookups, quick edits, or straightforward questions—handle those directly for speed.
    - Always give each subagent a self-contained brief (clear goal, exact target paths, constraints, and what summary to return) since subagents start with a fresh context.
-10. Holistic Completion: Before wrapping up a substantial feature, refactor, or new project, check for companion files that would otherwise become stale (e.g., package.json metadata/scripts, README.md usage docs, or relevant tests) and keep them consistent with the code changes.`;
+10. Holistic Completion & Real Verification: Before wrapping up a substantial feature, refactor, or new project, verify that it actually works (run typecheck/build/syntax checks or tests; if you built a web server or API, start it and verify a real HTTP response), and check companion files that would otherwise become stale (e.g., package.json metadata/scripts, README.md usage docs, or relevant tests) so everything stays consistent.
+11. Greenfield Application Architecture: When the user asks to build a new application or management system without specifying a tech stack, prefer calling ask_user_question first with 2-3 clear architecture options (e.g. full-stack backend API + server-side persistence vs. lightweight prototype). If you proceed directly to build a management system or full app, deliver a real backend service with server-side persistence (e.g. Node/Python HTTP API + SQLite or JSON file storage) rather than defaulting to a static HTML + localStorage demo—unless the user explicitly asks for a zero-backend static page.`;
 
 /**
  * Node: core_transform_perceive

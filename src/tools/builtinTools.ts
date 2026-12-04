@@ -302,26 +302,87 @@ export function createBuiltinTools(): ToolDefinition<any>[] {
           : [{ old_str: args.old_str!, new_str: args.new_str! }];
 
       // 1. Validate all edits atomically against the original file (unique + non-overlapping)
+      //    Supports exact match first, with CRLF / trailing-whitespace-tolerant line fallback on Windows.
+      const locateUnique = (
+        haystack: string,
+        needle: string,
+      ): { status: "ok"; start: number; end: number; matchCrlf: boolean } | { status: "not_found" } | { status: "multiple" } => {
+        const firstIdx = haystack.indexOf(needle);
+        if (firstIdx !== -1) {
+          if (haystack.indexOf(needle, firstIdx + 1) !== -1) return { status: "multiple" };
+          return { status: "ok", start: firstIdx, end: firstIdx + needle.length, matchCrlf: false };
+        }
+        // Fallback: line-by-line match ignoring CRLF vs LF and trailing horizontal whitespace
+        const hayLines: Array<{ start: number; end: number; trimmed: string }> = [];
+        let pos = 0;
+        const reLine = /[^\n]*(\n|$)/g;
+        let m: RegExpExecArray | null;
+        while ((m = reLine.exec(haystack)) !== null) {
+          if (m[0].length === 0) break;
+          const rawLine = m[0];
+          const noNl = rawLine.replace(/\r?\n$/, "");
+          hayLines.push({
+            start: pos,
+            end: pos + noNl.length,
+            trimmed: noNl.replace(/[ \t]+$/, ""),
+          });
+          pos += rawLine.length;
+        }
+        const needleLines = needle.replace(/\r\n/g, "\n").split("\n").map((l) => l.replace(/[ \t]+$/, ""));
+        if (needleLines.length === 0) return { status: "not_found" };
+
+        const hits: Array<{ start: number; end: number }> = [];
+        for (let i = 0; i <= hayLines.length - needleLines.length; i++) {
+          let ok = true;
+          for (let j = 0; j < needleLines.length; j++) {
+            if (hayLines[i + j]!.trimmed !== needleLines[j]) {
+              ok = false;
+              break;
+            }
+          }
+          if (ok) {
+            hits.push({
+              start: hayLines[i]!.start,
+              end: hayLines[i + needleLines.length - 1]!.end,
+            });
+            if (hits.length > 1) return { status: "multiple" };
+          }
+        }
+        if (hits.length === 1) {
+          return {
+            status: "ok",
+            start: hits[0]!.start,
+            end: hits[0]!.end,
+            matchCrlf: haystack.includes("\r\n"),
+          };
+        }
+        return { status: "not_found" };
+      };
+
       const located: Array<{ start: number; end: number; old_str: string; new_str: string }> = [];
       const errors: string[] = [];
 
       batch.forEach((ed, idx) => {
-        const firstIdx = original.indexOf(ed.old_str);
-        if (firstIdx === -1) {
+        const res = locateUnique(original, ed.old_str);
+        if (res.status === "not_found") {
           errors.push(`Edit #${idx + 1}: old_str not found in ${args.path}.`);
           return;
         }
-        if (original.indexOf(ed.old_str, firstIdx + 1) !== -1) {
+        if (res.status === "multiple") {
           errors.push(
             `Edit #${idx + 1}: old_str matched multiple locations; add surrounding context to make it unique.`,
           );
           return;
         }
+        const normalizedReplacement =
+          res.matchCrlf && !ed.new_str.includes("\r\n")
+            ? ed.new_str.replace(/\n/g, "\r\n")
+            : ed.new_str;
         located.push({
-          start: firstIdx,
-          end: firstIdx + ed.old_str.length,
+          start: res.start,
+          end: res.end,
           old_str: ed.old_str,
-          new_str: ed.new_str,
+          new_str: normalizedReplacement,
         });
       });
 
