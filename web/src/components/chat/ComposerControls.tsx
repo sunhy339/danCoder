@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Check, ChevronDown, ChevronRight, Shield, ShieldAlert, Sparkles, Zap } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Gavel, Shield, ShieldAlert, Sparkles, Zap } from "lucide-react";
 import type { AppState } from "../../types";
 import type { DropdownOption } from "../Dropdown";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";

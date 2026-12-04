@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { Check, ChevronDown, ChevronRight, CornerDownRight, FileCode2, FileDiff, Folder, Gavel, MessageCircleQuestion, ShieldAlert, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CornerDownRight, FileCode2, FileDiff, Folder, Gavel, HelpCircle, MessageCircleQuestion, MoreHorizontal, RotateCcw, ShieldAlert, X } from "lucide-react";
+import { toast } from "sonner";
 import type { TimelineItem } from "../../types";
 import { DiffView } from "../MarkdownView";
 
@@ -228,7 +229,7 @@ export const QuestionCard: React.FC<{
   );
 };
 
-interface ChangedFileSummary {
+export interface ChangedFileSummary {
   path: string;
   added: number;
   removed: number;

@@ -30,6 +30,7 @@ import {
   SKILL_PRESETS,
   fmtInstalls,
   type ClawHubSkillCard,
+  type ConnectorEnvField,
   type ConnectorPreset,
   type McpServerEntry,
   type RemoteMcpItem,

@@ -43,7 +43,7 @@ import { Dropdown, type DropdownOption } from "./Dropdown";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { ActivityGroup, type ActivityTimelineItem } from "./ActivityGroup";
 import { ContextRing, EFFORT_OPTIONS, PermissionModePopover, SLASH_HINTS, fmtK } from "./chat/ComposerControls";
-import { ApprovalCard, QuestionCard, TurnChangedFilesCard, UserMessageContent } from "./chat/ChatCards";
+import { ApprovalCard, QuestionCard, TurnChangedFilesCard, UserMessageContent, extractMentions, type ChangedFileSummary } from "./chat/ChatCards";
 import { TraceView } from "./TraceView";
 
 interface ChatAreaProps {
