@@ -85,6 +85,8 @@ export class AgentController {
   private followUpQueue: InputEnvelope[] = [];
   private cachedModels: string[] | null = null;
   private exitHandler?: () => void;
+  private readonly defaultPermissionMode: PermissionMode;
+  private sessionPermissionModes = new Map<string, PermissionMode>();
 
   constructor(
     public readonly config: DanCoderConfig,
@@ -95,6 +97,7 @@ export class AgentController {
     },
   ) {
     this.exitHandler = options?.onExit;
+    this.defaultPermissionMode = config.permissionMode;
     this.eventBus = new AgentEventBus();
     this.hookEngine = new HookEngine(config.workspaceRoot, config.hooks);
     this.permissionGate = new PermissionGate(
@@ -129,8 +132,7 @@ export class AgentController {
       this.eventBus,
       () => this.permissionGate.getMode(),
       (mode: PermissionMode) => {
-        this.config.permissionMode = mode;
-        this.permissionGate.setMode(mode);
+        this.applySessionPermissionMode(mode, true);
       },
     );
     this.checkpointManager = new CheckpointManager(
@@ -465,12 +467,19 @@ export class AgentController {
     return out.trim();
   }
 
+  private applySessionPermissionMode(mode: PermissionMode, recordForSession = true): void {
+    this.config.permissionMode = mode;
+    this.permissionGate.setMode(mode);
+    if (recordForSession && this.session?.sessionId) {
+      this.sessionPermissionModes.set(this.session.sessionId, mode);
+    }
+  }
+
   cyclePermissionMode(): PermissionMode {
     const order: PermissionMode[] = ["default", "auto-edit", "plan"];
     const cur = this.permissionGate.getMode();
     const next = order[(order.indexOf(cur) + 1) % order.length];
-    this.config.permissionMode = next;
-    this.permissionGate.setMode(next);
+    this.applySessionPermissionMode(next, true);
     return next;
   }
 
@@ -889,6 +898,8 @@ export class AgentController {
     this.toolPipeline = this.createPipeline();
     this.reactLoop = this.createLoop();
     this.reactLoop.resetUsage();
+    this.permissionGate.clearSessionAllowed();
+    this.applySessionPermissionMode(this.defaultPermissionMode, false);
 
     this.pluginLoader.registerService("sandbox", this.sandbox);
     this.pluginLoader.registerService("repoMap", this.repoMapEngine);
@@ -972,8 +983,7 @@ export class AgentController {
         },
         getPermissionMode: () => this.permissionGate.getMode(),
         setPermissionMode: (mode: PermissionMode) => {
-          this.config.permissionMode = mode;
-          this.permissionGate.setMode(mode);
+          this.applySessionPermissionMode(mode, true);
         },
         getSandboxMode: () => this.config.sandboxMode,
         setSandboxMode: (mode: SandboxMode) => {
@@ -998,6 +1008,8 @@ export class AgentController {
           ]);
           this.reactLoop = this.createLoop();
           this.reactLoop.resetUsage();
+          this.permissionGate.clearSessionAllowed();
+          this.applySessionPermissionMode(this.defaultPermissionMode, false);
         },
         resumeSession: (id: string) => {
           const targetId =
@@ -1016,6 +1028,9 @@ export class AgentController {
           this.planTracker.switchSessionDir(this.session.sessionDir);
           this.checkpointManager.switchSessionDir(this.session.sessionDir);
           this.reactLoop.setCumulativeUsage(this.session.getCumulativeUsage());
+          this.permissionGate.clearSessionAllowed();
+          const savedMode = this.sessionPermissionModes.get(targetId) ?? this.defaultPermissionMode;
+          this.applySessionPermissionMode(savedMode, false);
           return true;
         },
         compactSession: async (focus?: string) => {
