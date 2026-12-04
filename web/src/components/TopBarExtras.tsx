@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
+  ArrowLeft,
   Bot,
   CheckCircle2,
   ChevronDown,
@@ -10,6 +11,7 @@ import {
   History,
   ListChecks,
   Loader2,
+  RefreshCw,
   RotateCcw,
   Terminal,
   X,
@@ -18,7 +20,6 @@ import {
 import { toast } from "sonner";
 import type { AppState } from "../types";
 import { MarkdownView } from "./MarkdownView";
-import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Hint } from "./ui/tooltip";
@@ -39,13 +40,29 @@ interface SubagentDetailData {
   messages: Array<{ role: string; content: string; toolName?: string }>;
 }
 
-const SubagentDetailModal: React.FC<{
+export const SubagentDetailView: React.FC<{
   subagentId: string;
-  onClose: () => void;
-}> = ({ subagentId, onClose }) => {
+  parentSessionId: string;
+  onBack: () => void;
+}> = ({ subagentId, parentSessionId, onBack }) => {
   const [detail, setDetail] = useState<SubagentDetailData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [tab, setTab] = useState<"conversation" | "trace">("conversation");
+
+  const fetchDetail = async (manual = false) => {
+    if (manual) setRefreshing(true);
+    try {
+      const res = await fetch(`/api/subagents/${encodeURIComponent(subagentId)}`);
+      const data = (await res.json()) as { detail?: SubagentDetailData };
+      if (data.detail) {
+        setDetail(data.detail);
+      }
+    } finally {
+      setLoading(false);
+      if (manual) setRefreshing(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -66,6 +83,7 @@ const SubagentDetailModal: React.FC<{
         if (!cancelled) setLoading(false);
       }
     };
+    setLoading(true);
     void load();
     timer = setInterval(() => void load(), 2000);
     return () => {
@@ -78,90 +96,111 @@ const SubagentDetailModal: React.FC<{
     ? (((detail.finishedAt ?? Date.now()) - detail.startedAt) / 1000).toFixed(1)
     : "—";
 
+  const statusLabel =
+    detail?.status === "running"
+      ? "运行中"
+      : detail?.status === "done"
+        ? "已完成"
+        : "已停止";
+
   return (
-    <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
-      <DialogContent className="flex max-h-[85vh] max-w-[760px] flex-col overflow-hidden p-0">
-        {/* Header */}
-        <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-[var(--dc-border)]">
+    <div className="flex h-full flex-col bg-[var(--dc-bg)]">
+      {/* Top Bar */}
+      <div className="flex items-start justify-between gap-4 border-b border-[var(--dc-border)] px-6 py-3.5">
+        <div className="flex items-start gap-4 min-w-0">
+          <button
+            type="button"
+            onClick={onBack}
+            className="mt-0.5 inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-[12.5px] font-medium text-zinc-600 hover:bg-[var(--dc-hover)] hover:text-zinc-900 cursor-pointer"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>返回父级会话</span>
+          </button>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="flex h-7 w-7 items-center justify-center rounded-full bg-zinc-100 text-zinc-700">
-                <Bot className="h-4 w-4" />
-              </span>
-              <DialogTitle className="text-[15.5px] font-semibold text-zinc-900 truncate">
+              <h2 className="text-[15px] font-semibold text-zinc-900 truncate">
                 {detail?.role || subagentId}
-              </DialogTitle>
-              <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] text-zinc-500">
-                {subagentId}
-              </span>
+              </h2>
               {detail && (
                 <span
-                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                  className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium ${
                     detail.status === "running"
-                      ? "bg-blue-50 text-blue-700"
+                      ? "border-blue-200 bg-blue-50 text-blue-700"
                       : detail.status === "done"
-                        ? "bg-emerald-50 text-emerald-700"
-                        : "bg-rose-50 text-rose-700"
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                        : "border-rose-200 bg-rose-50 text-rose-700"
                   }`}
                 >
                   {detail.status === "running" && <Loader2 className="h-3 w-3 animate-spin" />}
-                  {detail.status === "running" ? "运行中" : detail.status === "done" ? "已完成" : detail.status}
+                  {statusLabel}
                 </span>
               )}
             </div>
-            {detail && (
-              <div className="mt-1.5 flex flex-wrap items-center gap-3 text-[11.5px] font-mono text-zinc-400">
-                <span>{detail.readOnly ? "只读模式" : "读写模式"}</span>
-                <span>·</span>
-                <span>{detail.tokens.toLocaleString()} tokens</span>
-                <span>·</span>
-                <span>{durSec}s</span>
-                <span>·</span>
-                <span>{detail.trace.length} 步工具事件</span>
-              </div>
-            )}
+            <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-zinc-400">
+              <span>{parentSessionId} / {subagentId}</span>
+              {detail && (
+                <>
+                  <span>·</span>
+                  <span>{detail.readOnly ? "只读" : "读写"}</span>
+                  <span>·</span>
+                  <span>{detail.tokens.toLocaleString()} tokens</span>
+                  <span>·</span>
+                  <span>{durSec}s</span>
+                </>
+              )}
+            </div>
           </div>
-          <button
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
-          >
-            <X className="h-4 w-4" />
-          </button>
         </div>
 
-        {/* Tabs */}
-        <div className="flex items-center gap-5 px-5 border-b border-zinc-100 text-[12.5px]">
-          <button
-            onClick={() => setTab("conversation")}
-            className={`py-2.5 font-medium border-b-2 transition-colors cursor-pointer ${
-              tab === "conversation" ? "border-zinc-900 text-zinc-900" : "border-transparent text-zinc-500 hover:text-zinc-800"
-            }`}
-          >
-            对话与输出
-          </button>
-          <button
-            onClick={() => setTab("trace")}
-            className={`py-2.5 font-medium border-b-2 transition-colors cursor-pointer ${
-              tab === "trace" ? "border-zinc-900 text-zinc-900" : "border-transparent text-zinc-500 hover:text-zinc-800"
-            }`}
-          >
-            执行轨迹 ({detail?.trace.length ?? 0})
-          </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="inline-flex rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] p-0.5 text-[12px]">
+            <button
+              type="button"
+              onClick={() => setTab("conversation")}
+              className={`rounded-lg px-2.5 py-1 cursor-pointer ${
+                tab === "conversation" ? "bg-white font-medium text-zinc-900 shadow-2xs" : "text-zinc-500 hover:text-zinc-800"
+              }`}
+            >
+              对话记录
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab("trace")}
+              className={`rounded-lg px-2.5 py-1 cursor-pointer ${
+                tab === "trace" ? "bg-white font-medium text-zinc-900 shadow-2xs" : "text-zinc-500 hover:text-zinc-800"
+              }`}
+            >
+              轨迹 ({detail?.trace.length ?? 0})
+            </button>
+          </div>
+          <Hint label="刷新子代理记录">
+            <button
+              type="button"
+              onClick={() => void fetchDetail(true)}
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 hover:bg-[var(--dc-hover)] hover:text-zinc-900 cursor-pointer"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+            </button>
+          </Hint>
         </div>
+      </div>
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+      {/* Main Scrollable Content */}
+      <div className="flex-1 overflow-y-auto px-6 py-5">
+        <div className="mx-auto max-w-[820px] space-y-4">
           {loading ? (
-            <div className="flex items-center justify-center py-16 text-[13px] text-zinc-400 gap-2">
-              <Loader2 className="h-4 w-4 animate-spin" /> 加载子 Agent 对话详情...
+            <div className="flex items-center justify-center py-20 text-[13px] text-zinc-400 gap-2">
+              <Loader2 className="h-4 w-4 animate-spin" /> 加载子代理对话记录...
             </div>
           ) : !detail ? (
-            <div className="py-16 text-center text-[13px] text-zinc-400">未找到该 SubAgent 的运行记录</div>
+            <div className="py-20 text-center text-[13px] text-zinc-400">未找到该 SubAgent 的运行记录</div>
           ) : tab === "conversation" ? (
             <>
-              <div className="rounded-xl border border-zinc-200/80 bg-[#FAFAFA] p-3.5 space-y-1">
-                <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-400">委派任务 (Prompt)</div>
-                <div className="text-[13px] text-zinc-800 whitespace-pre-wrap leading-relaxed">{detail.task}</div>
+              <div className="rounded-2xl bg-[var(--dc-bubble)] px-5 py-4">
+                <div className="mb-1.5 text-[11px] font-medium text-zinc-400">委派任务 (Prompt)</div>
+                <div className="text-[13.5px] text-zinc-800 whitespace-pre-wrap leading-relaxed">
+                  <MarkdownView content={detail.task} />
+                </div>
               </div>
 
               {detail.messages.length > 0 ? (
@@ -172,42 +211,42 @@ const SubagentDetailModal: React.FC<{
                       m.role === "tool" ? (
                         <details
                           key={i}
-                          className="rounded-xl border border-zinc-200/70 bg-[#FAFAFA] px-3 py-2 text-[12px]"
+                          className="rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3.5 py-2 text-[12px]"
                         >
                           <summary className="cursor-pointer font-mono text-zinc-500 select-none">
                             工具返回 · {m.toolName || "tool"}
                           </summary>
-                          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[11.5px] text-zinc-600">
-                            {m.content.slice(0, 3000)}
+                          <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words font-mono text-[11.5px] text-zinc-600">
+                            {m.content.slice(0, 4000)}
                           </pre>
                         </details>
                       ) : (
-                        <div key={i} className="rounded-xl border border-zinc-200/80 bg-white px-4 py-3">
+                        <div key={i} className="px-1 py-1">
                           <MarkdownView content={m.content} />
                         </div>
                       ),
                     )}
                 </div>
               ) : detail.lastOutput ? (
-                <div className="rounded-xl border border-zinc-200/80 bg-white px-4 py-3">
+                <div className="px-1 py-1">
                   <MarkdownView content={detail.lastOutput} />
                 </div>
               ) : (
-                <div className="flex items-center justify-center py-10 text-[12.5px] text-zinc-400 gap-2">
+                <div className="flex items-center justify-center py-12 text-[13px] text-zinc-400 gap-2">
                   <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
-                  <span>子 Agent 正在思考与执行中，结果将实时更新...</span>
+                  <span>子代理正在思考与执行中，结果将实时更新...</span>
                 </div>
               )}
             </>
           ) : (
             <div className="space-y-1.5">
               {detail.trace.length === 0 ? (
-                <div className="py-12 text-center text-[12.5px] text-zinc-400">暂无工具执行记录</div>
+                <div className="py-16 text-center text-[13px] text-zinc-400">暂无工具执行记录</div>
               ) : (
                 detail.trace.map((line, i) => (
                   <div
                     key={i}
-                    className="rounded-lg border border-zinc-100 bg-[#FAFAFA] px-3 py-2 font-mono text-[11.5px] text-zinc-700 break-all"
+                    className="rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3.5 py-2 font-mono text-[12px] text-zinc-700 break-all"
                   >
                     {line}
                   </div>
@@ -216,8 +255,13 @@ const SubagentDetailModal: React.FC<{
             </div>
           )}
         </div>
-      </DialogContent>
-    </Dialog>
+      </div>
+
+      {/* Footer note */}
+      <div className="border-t border-[var(--dc-border)] py-2.5 text-center text-[12px] text-zinc-400">
+        这是一次性子代理的运行记录，不支持继续对话。
+      </div>
+    </div>
   );
 };
 
@@ -274,10 +318,9 @@ export const ActivityPopoverButton: React.FC<{
   state: AppState;
   onRefreshState: () => void;
   onQuickCommand: (cmd: string) => void;
-}> = ({ state, onRefreshState, onQuickCommand }) => {
+  onOpenSubagent: (id: string) => void;
+}> = ({ state, onRefreshState, onQuickCommand, onOpenSubagent }) => {
   const [open, setOpen] = useState(false);
-  const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
-  const [detailAgentId, setDetailAgentId] = useState<string | null>(null);
 
   const steps = state.plan?.steps ?? [];
   const doneSteps = steps.filter((s) => s.status === "done").length;
@@ -411,57 +454,39 @@ export const ActivityPopoverButton: React.FC<{
               {subagents.length === 0 ? (
                 <div className="text-[12px] text-zinc-400">当前会话尚未派发子代理</div>
               ) : (
-                <div className="space-y-1.5">
+                <div className="space-y-1">
                   {subagents.map((a) => {
                     const m = statusMeta(a.status);
-                    const isExp = expandedAgentId === a.id;
-                    const durSec = a.finishedAt && a.startedAt ? ((a.finishedAt - a.startedAt) / 1000).toFixed(1) : null;
+                    const ringCls =
+                      a.status === "running"
+                        ? "border-blue-300 bg-blue-50/70 text-blue-700"
+                        : a.status === "done" || a.status === "completed"
+                          ? "border-emerald-300 bg-emerald-50/70 text-emerald-700"
+                          : "border-rose-300 bg-rose-50/70 text-rose-700";
                     return (
-                      <div key={a.id} className="rounded-xl border border-transparent hover:border-zinc-100">
-                        <button
-                          onClick={() => setExpandedAgentId(isExp ? null : a.id)}
-                          className="flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left hover:bg-zinc-50 cursor-pointer"
-                        >
-                          <div className="flex min-w-0 items-center gap-2.5">
-                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-zinc-200 bg-[#FAFAFA] text-zinc-600">
-                              <Bot className="h-3.5 w-3.5" />
-                            </span>
-                            <span className="truncate text-[13px] font-medium text-zinc-800">{a.role}</span>
-                          </div>
-                          <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] text-zinc-500">
-                            <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />
-                            <span>{m.label}</span>
-                            <ChevronRight
-                              className={`h-3.5 w-3.5 text-zinc-300 transition-transform ${isExp ? "rotate-90" : ""}`}
-                            />
+                      <button
+                        key={a.id}
+                        type="button"
+                        onClick={() => {
+                          setOpen(false);
+                          onOpenSubagent(a.id);
+                        }}
+                        className="flex w-full items-center justify-between gap-2 rounded-xl px-2 py-2 text-left hover:bg-[var(--dc-hover)] cursor-pointer"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span
+                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 ${ringCls}`}
+                          >
+                            <Bot className="h-3.5 w-3.5" />
                           </span>
-                        </button>
-                        {isExp && (
-                          <div className="mx-2 mb-2 rounded-lg border border-zinc-200/80 bg-[#FAFAFA] px-3 py-2 text-[11.5px] text-zinc-600 space-y-1.5">
-                            <div className="flex items-center justify-between font-mono text-[11px] text-zinc-500">
-                              <span>ID: {a.id.slice(0, 12)}</span>
-                              <span>{a.tokens.toLocaleString()} tokens{durSec ? ` · ${durSec}s` : ""}</span>
-                            </div>
-                            {a.task && (
-                              <div className="line-clamp-2 text-[11.5px] text-zinc-600 leading-relaxed">{a.task}</div>
-                            )}
-                            {a.lastStep && (
-                              <div className="truncate font-mono text-[10.5px] text-zinc-400">{a.lastStep}</div>
-                            )}
-                            <div className="flex items-center justify-between pt-0.5">
-                              <button
-                                onClick={() => {
-                                  setOpen(false);
-                                  setDetailAgentId(a.id);
-                                }}
-                                className="text-[11.5px] font-medium text-blue-600 hover:underline cursor-pointer"
-                              >
-                                查看对话细节 →
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
+                          <span className="truncate text-[13px] font-medium text-zinc-800">{a.role}</span>
+                        </div>
+                        <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] text-zinc-500">
+                          <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />
+                          <span>{m.label}</span>
+                          <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />
+                        </span>
+                      </button>
                     );
                   })}
                 </div>
@@ -562,10 +587,6 @@ export const ActivityPopoverButton: React.FC<{
           </div>
         </PopoverContent>
       </Popover>
-
-      {detailAgentId && (
-        <SubagentDetailModal subagentId={detailAgentId} onClose={() => setDetailAgentId(null)} />
-      )}
     </>
   );
 };

@@ -10,7 +10,7 @@ import { CommandPalette, ConnectorsView, SettingsView } from "./components/Studi
 import { SchedulesView } from "./components/SchedulesView";
 import { MobileConnectView } from "./components/MobileConnectView";
 import { TerminalDrawer } from "./components/TerminalDrawer";
-import { ActivityPopoverButton, OpenInEditorButton } from "./components/TopBarExtras";
+import { ActivityPopoverButton, OpenInEditorButton, SubagentDetailView } from "./components/TopBarExtras";
 import { TooltipProvider, Hint } from "./components/ui/tooltip";
 
 export const App: React.FC = () => {
@@ -67,6 +67,7 @@ export const App: React.FC = () => {
     { id: "files", title: "文件", kind: "files", path: "", content: "" },
   ]);
   const [showPalette, setShowPalette] = useState(false);
+  const [activeSubagentId, setActiveSubagentId] = useState<string | null>(null);
   const [folderModalOpen, setFolderModalOpen] = useState(false);
   const [folderModalPath, setFolderModalPath] = useState("");
   const [folderModalParent, setFolderModalParent] = useState<string | null>(null);
@@ -435,6 +436,7 @@ export const App: React.FC = () => {
     const data = (await res.json()) as { state?: AppState };
     setTimeline([]);
     setActiveView("chat");
+    setActiveSubagentId(null);
     activeAssistantId.current = null;
     activeThinkingId.current = null;
     streamMetricsRef.current = { startedAt: 0, lastDeltaAt: 0, chars: 0 };
@@ -456,6 +458,7 @@ export const App: React.FC = () => {
     });
     const data = (await res.json()) as { state?: AppState };
     setActiveView("chat");
+    setActiveSubagentId(null);
     activeAssistantId.current = null;
     activeThinkingId.current = null;
     streamMetricsRef.current = { startedAt: 0, lastDeltaAt: 0, chars: 0 };
@@ -1048,6 +1051,10 @@ export const App: React.FC = () => {
                   state={state}
                   onRefreshState={() => void refreshState()}
                   onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
+                  onOpenSubagent={(id) => {
+                    setActiveView("chat");
+                    setActiveSubagentId(id);
+                  }}
                 />
                 <Hint label="切换底部内置终端">
                   <button
@@ -1085,7 +1092,13 @@ export const App: React.FC = () => {
               <PanelGroup direction="vertical" autoSaveId="dancoder-layout-v">
                 <Panel defaultSize={showTerminal ? 70 : 100} minSize={35}>
                   <div className="flex h-full flex-col overflow-hidden">
-                    {activeView === "chat" ? (
+                    {activeView === "chat" && activeSubagentId ? (
+                      <SubagentDetailView
+                        subagentId={activeSubagentId}
+                        parentSessionId={state.sessionId}
+                        onBack={() => setActiveSubagentId(null)}
+                      />
+                    ) : activeView === "chat" ? (
                       <ChatArea
                         state={state}
                         models={models}

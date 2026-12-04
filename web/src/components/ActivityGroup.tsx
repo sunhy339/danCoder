@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from "react";
 import {
   Bot,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Circle,
   Columns2,
+  Copy,
   FileCode2,
   FilePenLine,
   FileText,
@@ -16,8 +18,152 @@ import {
   Terminal,
   Wrench,
 } from "lucide-react";
+import { toast } from "sonner";
 import type { TimelineItem } from "../types";
-import { DiffView } from "./MarkdownView";
+import { DiffView, JsonCodeCard } from "./MarkdownView";
+
+const ShellToolCard: React.FC<{
+  command: string;
+  output: string;
+  isError: boolean;
+  running: boolean;
+  durationMs?: number;
+  args: Record<string, unknown>;
+}> = ({ command, output, isError, running, durationMs, args }) => {
+  const [expanded, setExpanded] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const lines = (output || "").split(/\r?\n/);
+  const COLLAPSE_LIMIT = 10;
+  const isLong = lines.length > COLLAPSE_LIMIT;
+  const visibleOutput = isLong && !expanded ? lines.slice(0, COLLAPSE_LIMIT).join("\n") : output;
+  const hiddenCount = lines.length - COLLAPSE_LIMIT;
+
+  const exitMatch = output.match(/exit(?:ed with)? code\s+(\d+)/i);
+  const exitCode = exitMatch ? Number(exitMatch[1]) : isError ? 1 : 0;
+
+  return (
+    <div className="space-y-2">
+      <div className="overflow-hidden rounded-xl border border-[var(--dc-border)] bg-white shadow-[var(--dc-shadow-sm)]">
+        <div className="flex items-center justify-between border-b border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-1.5 text-[11.5px] text-zinc-500">
+          <span className="inline-flex items-center gap-1.5 font-mono">
+            <Terminal className="h-3.5 w-3.5 text-zinc-400" />
+            <span>bash</span>
+          </span>
+          <div className="flex items-center gap-2">
+            {!running && (
+              <span
+                className={`rounded-md px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${
+                  exitCode === 0 && !isError
+                    ? "bg-emerald-50 text-emerald-700"
+                    : "bg-rose-50 text-rose-700"
+                }`}
+              >
+                退出码 {exitCode}
+              </span>
+            )}
+            {durationMs ? <span className="font-mono text-[11px] text-zinc-400">{fmtDuration(durationMs)}</span> : null}
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(output || command);
+                setCopied(true);
+                toast.success("已复制输出");
+                setTimeout(() => setCopied(false), 1400);
+              }}
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-zinc-500 hover:bg-[var(--dc-hover)] hover:text-zinc-900 cursor-pointer"
+            >
+              {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+              <span>{copied ? "已复制" : "复制"}</span>
+            </button>
+          </div>
+        </div>
+        <div className="p-3 font-mono text-[12px] leading-relaxed">
+          {command && (
+            <div className="mb-2 flex items-start gap-1.5 text-zinc-800 break-all">
+              <span className="select-none font-semibold text-blue-600">$</span>
+              <span>{command}</span>
+            </div>
+          )}
+          {visibleOutput ? (
+            <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words text-zinc-600">
+              {visibleOutput}
+            </pre>
+          ) : running ? (
+            <div className="flex items-center gap-1.5 text-blue-600">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <span>命令执行中...</span>
+            </div>
+          ) : (
+            <div className="text-zinc-400">(无输出)</div>
+          )}
+        </div>
+        {isLong && (
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="w-full border-t border-[var(--dc-border)] bg-[var(--dc-surface-2)] py-1.5 text-center text-[11.5px] font-medium text-zinc-500 hover:text-zinc-900 cursor-pointer"
+          >
+            {expanded ? "收起输出" : `展开其余 ${hiddenCount} 行`}
+          </button>
+        )}
+      </div>
+      {Object.keys(args).length > 0 && <JsonCodeCard title="工具输入" data={args} defaultOpen={false} />}
+    </div>
+  );
+};
+
+const GenericToolCard: React.FC<{
+  output: string;
+  isError: boolean;
+  args: Record<string, unknown>;
+}> = ({ output, isError, args }) => {
+  const [copied, setCopied] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const lines = (output || "").split(/\r?\n/);
+  const isLong = lines.length > 14;
+  const visible = isLong && !expanded ? lines.slice(0, 14).join("\n") : output;
+
+  return (
+    <div className="space-y-2">
+      {Object.keys(args).length > 0 && <JsonCodeCard title="工具输入" data={args} defaultOpen={false} />}
+      <div
+        className={`overflow-hidden rounded-xl border bg-white shadow-[var(--dc-shadow-sm)] ${
+          isError ? "border-rose-200" : "border-[var(--dc-border)]"
+        }`}
+      >
+        <div className="flex items-center justify-between border-b border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-1.5 text-[11.5px] text-zinc-500">
+          <span className={isError ? "font-medium text-rose-600" : ""}>{isError ? "工具报错" : "工具输出"}</span>
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard?.writeText(output || "");
+              setCopied(true);
+              toast.success("已复制输出");
+              setTimeout(() => setCopied(false), 1400);
+            }}
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-zinc-500 hover:bg-[var(--dc-hover)] hover:text-zinc-900 cursor-pointer"
+          >
+            {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+            <span>{copied ? "已复制" : "复制"}</span>
+          </button>
+        </div>
+        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-[12px] leading-relaxed text-zinc-700">
+          {visible || "(无输出)"}
+        </pre>
+        {isLong && (
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="w-full border-t border-[var(--dc-border)] bg-[var(--dc-surface-2)] py-1.5 text-center text-[11.5px] font-medium text-zinc-500 hover:text-zinc-900 cursor-pointer"
+          >
+            {expanded ? "收起输出" : `展开其余 ${lines.length - 14} 行`}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
 
 const ThinkingProse: React.FC<{ raw: string }> = ({ raw }) => {
   const cleaned = (raw || "")
@@ -518,6 +664,19 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
                           </div>
                         ))}
                       </div>
+                    ) : info.category === "shell" ? (
+                      <ShellToolCard
+                        command={
+                          (typeof item.args?.command === "string" && item.args.command) ||
+                          (typeof item.args?.cmd === "string" && item.args.cmd) ||
+                          ""
+                        }
+                        output={item.output || ""}
+                        isError={item.status === "error"}
+                        running={item.status === "running"}
+                        durationMs={item.durationMs}
+                        args={item.args || {}}
+                      />
                     ) : item.status === "running" && !item.output ? (
                       <div className="flex items-center gap-2 rounded-xl border border-blue-100 bg-blue-50/40 px-3.5 py-2.5 text-[12px] text-blue-700">
                         <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
@@ -528,9 +687,11 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
                         </span>
                       </div>
                     ) : (
-                      <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-zinc-200 bg-[#FAFAFA] p-3 font-mono text-[12px] leading-relaxed text-zinc-700">
-                        {item.output || "(无输出)"}
-                      </pre>
+                      <GenericToolCard
+                        output={item.output || ""}
+                        isError={item.status === "error"}
+                        args={item.args || {}}
+                      />
                     )}
                   </div>
                 )}

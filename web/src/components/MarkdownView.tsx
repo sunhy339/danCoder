@@ -190,6 +190,114 @@ export const CodeFileView: React.FC<{ filePath: string; content: string }> = ({ 
   );
 };
 
+function detectLangFromPath(filePath?: string): string | undefined {
+  if (!filePath) return undefined;
+  const ext = filePath.split(".").pop()?.toLowerCase() ?? "";
+  const map: Record<string, string> = {
+    ts: "typescript",
+    tsx: "typescript",
+    mts: "typescript",
+    cts: "typescript",
+    js: "javascript",
+    jsx: "javascript",
+    mjs: "javascript",
+    cjs: "javascript",
+    json: "json",
+    css: "css",
+    scss: "scss",
+    html: "xml",
+    htm: "xml",
+    xml: "xml",
+    svg: "xml",
+    py: "python",
+    md: "markdown",
+    sh: "bash",
+    bash: "bash",
+    ps1: "powershell",
+    yml: "yaml",
+    yaml: "yaml",
+    go: "go",
+    rs: "rust",
+    java: "java",
+    sql: "sql",
+  };
+  return map[ext];
+}
+
+function highlightCodeLine(text: string, lang?: string): string | null {
+  if (!text || !lang || !hljs.getLanguage(lang)) return null;
+  try {
+    return hljs.highlight(text, { language: lang, ignoreIllegals: true }).value;
+  } catch {
+    return null;
+  }
+}
+
+export const JsonCodeCard: React.FC<{
+  title?: string;
+  data: unknown;
+  defaultOpen?: boolean;
+}> = ({ title = "工具输入", data, defaultOpen = true }) => {
+  const [copied, setCopied] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
+  const formatted = useMemo(() => {
+    try {
+      return typeof data === "string" ? data : JSON.stringify(data, null, 2);
+    } catch {
+      return String(data ?? "");
+    }
+  }, [data]);
+  const lineCount = formatted ? formatted.split(/\r?\n/).length : 0;
+  const highlighted = useMemo(() => {
+    try {
+      return hljs.highlight(formatted, { language: "json", ignoreIllegals: true }).value;
+    } catch {
+      return null;
+    }
+  }, [formatted]);
+
+  return (
+    <div className="overflow-hidden rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)]">
+      <div
+        onClick={() => setOpen((v) => !v)}
+        className="flex items-center justify-between border-b border-[var(--dc-border)] px-3 py-1.5 text-[11.5px] text-zinc-500 cursor-pointer select-none"
+      >
+        <span className="inline-flex items-center gap-1.5 font-mono">
+          <FileCode2 className="h-3.5 w-3.5 text-zinc-400" />
+          <span>{title}</span>
+          <span className="text-zinc-300">·</span>
+          <span>json</span>
+          <span className="text-zinc-300">·</span>
+          <span>{lineCount} 行</span>
+        </span>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            navigator.clipboard?.writeText(formatted);
+            setCopied(true);
+            toast.success("已复制 JSON");
+            setTimeout(() => setCopied(false), 1400);
+          }}
+          className="inline-flex items-center gap-1 rounded-md border border-[var(--dc-border)] bg-white px-2 py-0.5 text-[11px] text-zinc-600 hover:text-zinc-900 cursor-pointer"
+        >
+          {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+          <span>{copied ? "已复制" : "复制"}</span>
+        </button>
+      </div>
+      {open && (
+        <pre className="max-h-56 overflow-auto p-3 font-mono text-[12px] leading-relaxed text-zinc-700">
+          {highlighted ? (
+            <code className="hljs" dangerouslySetInnerHTML={{ __html: highlighted }} />
+          ) : (
+            <code>{formatted}</code>
+          )}
+        </pre>
+      )}
+    </div>
+  );
+};
+
 export const DiffView: React.FC<{
   diff: string;
   filePath?: string;
@@ -275,6 +383,8 @@ export const DiffView: React.FC<{
     return rows;
   }, [parsed, viewMode]);
 
+  const lang = useMemo(() => detectLangFromPath(filePath), [filePath]);
+
   const onCopyPath = () => {
     if (!filePath) return;
     navigator.clipboard?.writeText(filePath);
@@ -284,13 +394,14 @@ export const DiffView: React.FC<{
   };
 
   return (
-    <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white">
+    <div className="overflow-hidden rounded-xl border border-[var(--dc-border)] bg-white shadow-[var(--dc-shadow-sm)]">
       {filePath && (
-        <div className="flex items-center justify-between border-b border-zinc-200 bg-[#FAFAFA] px-3 py-1.5 text-[12px]">
+        <div className="flex items-center justify-between border-b border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-1.5 text-[12px]">
           <div className="flex min-w-0 items-center gap-2 font-mono">
+            <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
             <span className="truncate text-zinc-700">{filePath}</span>
             {(added > 0 || removed > 0) && (
-              <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] tabular-nums">
+              <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] font-medium tabular-nums">
                 <span className="text-emerald-600">+{added}</span>
                 <span className="text-rose-600">-{removed}</span>
               </span>
@@ -298,7 +409,7 @@ export const DiffView: React.FC<{
           </div>
           <button
             onClick={onCopyPath}
-            className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11.5px] text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900 cursor-pointer"
+            className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] text-zinc-500 hover:bg-[var(--dc-hover)] hover:text-zinc-900 cursor-pointer"
           >
             {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
             {copied ? "已复制" : "复制路径"}
@@ -346,33 +457,58 @@ export const DiffView: React.FC<{
           )}
         </div>
       ) : (
-        <div className="max-h-96 overflow-auto font-mono text-[12px] leading-5">
+        <div className="max-h-96 overflow-auto font-mono text-[12px] leading-[1.6]">
           {parsed.map((row, idx) => {
             if (row.kind === "meta") {
+              if (filePath && (row.raw.startsWith("---") || row.raw.startsWith("+++") || row.raw.startsWith("diff "))) {
+                return null;
+              }
               return (
-                <div key={idx} className="bg-zinc-50 px-3 py-0.5 text-[11px] text-zinc-400">
+                <div key={idx} className="bg-[var(--dc-surface-2)] px-3 py-0.5 text-[11px] text-zinc-400">
                   {row.raw}
                 </div>
               );
             }
-            const cls =
-              row.kind === "hunk"
-                ? "bg-blue-50/70 text-blue-700 font-semibold"
-                : row.kind === "add"
-                  ? "bg-emerald-50/80 text-emerald-900"
-                  : row.kind === "del"
-                    ? "bg-rose-50/80 text-rose-900"
-                    : "text-zinc-600";
+            if (row.kind === "hunk") {
+              return (
+                <div
+                  key={idx}
+                  className="border-y border-[var(--dc-border)] bg-[var(--dc-surface-2)]/80 px-3 py-0.5 text-[11px] text-zinc-400"
+                >
+                  {row.text}
+                </div>
+              );
+            }
+            const rowBg =
+              row.kind === "add"
+                ? "bg-emerald-50/70"
+                : row.kind === "del"
+                  ? "bg-rose-50/70"
+                  : "";
+            const numColor =
+              row.kind === "add"
+                ? "text-emerald-700/65"
+                : row.kind === "del"
+                  ? "text-rose-600/65"
+                  : "text-zinc-400/75";
             const sign = row.kind === "add" ? "+" : row.kind === "del" ? "-" : " ";
             const signCls =
-              row.kind === "add" ? "text-emerald-600" : row.kind === "del" ? "text-rose-500" : "text-zinc-300";
+              row.kind === "add" ? "text-emerald-600 font-medium" : row.kind === "del" ? "text-rose-500 font-medium" : "text-zinc-300";
+            const html = highlightCodeLine(row.text, lang);
             return (
-              <div key={idx} className={`flex px-3 ${cls}`}>
-                <span className="mr-2 w-8 shrink-0 select-none text-right text-[11px] text-zinc-400 tabular-nums">
-                  {row.newNo || row.oldNo || idx + 1}
+              <div key={idx} className={`flex px-2.5 ${rowBg}`}>
+                <span className={`w-8 shrink-0 select-none text-right text-[11px] tabular-nums pr-2 ${numColor}`}>
+                  {row.oldNo ?? ""}
                 </span>
-                <span className={`mr-2 w-3 shrink-0 select-none ${signCls}`}>{sign}</span>
-                <span className="whitespace-pre">{row.text || " "}</span>
+                <span className={`w-8 shrink-0 select-none text-right text-[11px] tabular-nums pr-2.5 ${numColor}`}>
+                  {row.newNo ?? ""}
+                </span>
+                <span className={`w-4 shrink-0 select-none text-center ${signCls}`}>{sign}</span>
+                {html ? (
+                  <span className="whitespace-pre text-zinc-800 hljs" dangerouslySetInnerHTML={{ __html: html }} />
+                ) : (
+                  <span className="whitespace-pre text-zinc-800">{row.text || " "}</span>
+                )}
               </div>
             );
           })}
