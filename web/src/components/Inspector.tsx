@@ -46,6 +46,7 @@ import type { AppState, FileEntry, GitChange } from "../types";
 import { DiffView, MarkdownView } from "./MarkdownView";
 import { CodeEditor } from "./CodeEditor";
 import { Dropdown, type DropdownOption } from "./Dropdown";
+import { PermissionModePopover } from "./chat/ComposerControls";
 import { TerminalDrawer } from "./TerminalDrawer";
 
 export interface OpenWorkbenchTab {
@@ -993,13 +994,11 @@ export const Inspector: React.FC<InspectorProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1">
-                    <span
-                      title="独立临时上下文，关闭标签页后自动清空"
-                      className="inline-flex h-7 items-center gap-1.5 rounded-xl border border-[var(--dc-border)] bg-white px-2.5 text-[11.5px] font-medium text-zinc-700"
-                    >
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                      <span>临时对话</span>
-                    </span>
+                    <PermissionModePopover
+                      value={state.permissionMode}
+                      direction="up"
+                      onChange={(v) => onQuickCommand(`/mode ${v}`)}
+                    />
 
                     <span
                       title={
