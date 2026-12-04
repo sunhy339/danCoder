@@ -929,6 +929,142 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      if (method === "POST" && pathname === "/api/file/save") {
+        const body = await readJsonBody(req);
+        const rel = String(body.path ?? "").trim();
+        const content = typeof body.content === "string" ? body.content : null;
+        if (!rel || content === null) {
+          sendJson(res, 400, { error: "path and content are required" });
+          return;
+        }
+        const root = path.resolve(controller.config.workspaceRoot);
+        const abs = path.resolve(root, rel);
+        if (abs !== root && !abs.startsWith(root + path.sep)) {
+          sendJson(res, 403, { error: "Path escapes workspace root" });
+          return;
+        }
+        try {
+          fs.mkdirSync(path.dirname(abs), { recursive: true });
+          fs.writeFileSync(abs, content, "utf8");
+          sendJson(res, 200, { ok: true, path: rel, bytes: Buffer.byteLength(content, "utf8") });
+        } catch (err) {
+          sendJson(res, 500, { error: (err as Error).message });
+        }
+        return;
+      }
+
+      if (method === "POST" && (pathname === "/api/git/stage" || pathname === "/api/git/unstage" || pathname === "/api/git/discard")) {
+        const body = await readJsonBody(req);
+        const rel = typeof body.path === "string" ? body.path.trim() : "";
+        const all = Boolean(body.all);
+        const cwd = controller.config.workspaceRoot;
+        try {
+          if (pathname === "/api/git/stage") {
+            const args = all || !rel ? ["add", "-A"] : ["add", "--", rel];
+            const out = execFileSync("git", args, { cwd, encoding: "utf8", windowsHide: true });
+            sendJson(res, 200, { ok: true, output: out });
+          } else if (pathname === "/api/git/unstage") {
+            const args = all || !rel ? ["reset", "HEAD"] : ["reset", "HEAD", "--", rel];
+            const out = execFileSync("git", args, { cwd, encoding: "utf8", windowsHide: true });
+            sendJson(res, 200, { ok: true, output: out });
+          } else {
+            if (!rel) {
+              sendJson(res, 400, { error: "path is required" });
+              return;
+            }
+            const statusOut = execFileSync("git", ["status", "--porcelain", "--", rel], {
+              cwd,
+              encoding: "utf8",
+              windowsHide: true,
+            }).trim();
+            if (statusOut.startsWith("??")) {
+              const abs = path.resolve(cwd, rel);
+              if (abs.startsWith(path.resolve(cwd) + path.sep) && fs.existsSync(abs)) {
+                fs.rmSync(abs, { recursive: true, force: true });
+              }
+            } else {
+              execFileSync("git", ["checkout", "--", rel], { cwd, encoding: "utf8", windowsHide: true });
+            }
+            sendJson(res, 200, { ok: true });
+          }
+        } catch (err) {
+          sendJson(res, 500, { error: (err as Error).message });
+        }
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/git/commit") {
+        const body = await readJsonBody(req);
+        const message = String(body.message ?? "").trim();
+        if (!message) {
+          sendJson(res, 400, { error: "Commit message is required" });
+          return;
+        }
+        const cwd = controller.config.workspaceRoot;
+        try {
+          const cached = execFileSync("git", ["diff", "--cached", "--name-only"], {
+            cwd,
+            encoding: "utf8",
+            windowsHide: true,
+          }).trim();
+          if (!cached) {
+            execFileSync("git", ["add", "-A"], { cwd, encoding: "utf8", windowsHide: true });
+          }
+          const out = execFileSync("git", ["commit", "-m", message], {
+            cwd,
+            encoding: "utf8",
+            windowsHide: true,
+          });
+          sendJson(res, 200, { ok: true, output: out.trim() });
+        } catch (err) {
+          sendJson(res, 500, { error: (err as Error).message });
+        }
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/git/generate-commit") {
+        const cwd = controller.config.workspaceRoot;
+        try {
+          let diff = execFileSync("git", ["diff", "--cached"], {
+            cwd,
+            encoding: "utf8",
+            windowsHide: true,
+            maxBuffer: 1024 * 1024,
+          }).trim();
+          if (!diff) {
+            diff = execFileSync("git", ["diff"], {
+              cwd,
+              encoding: "utf8",
+              windowsHide: true,
+              maxBuffer: 1024 * 1024,
+            }).trim();
+          }
+          if (!diff) {
+            diff = execFileSync("git", ["status", "--short"], {
+              cwd,
+              encoding: "utf8",
+              windowsHide: true,
+            }).trim();
+          }
+          if (!diff) {
+            sendJson(res, 400, { error: "当前没有可提交的改动" });
+            return;
+          }
+          const clipped = diff.slice(0, 8000);
+          const msg = await controller.runEphemeralChat(
+            [{ role: "user", content: `Generate a concise single-line Conventional Commit message (e.g. feat(ui): ...) for this git diff:\n\n${clipped}` }],
+            {
+              systemPrompt: "Output ONLY a single-line Conventional Commit message with no markdown fences, quotes, or explanation.",
+              reasoningEffort: "none",
+            },
+          );
+          sendJson(res, 200, { message: msg.replace(/^["'`]+|["'`]+$/g, "").split(/\r?\n/)[0].trim() });
+        } catch (err) {
+          sendJson(res, 500, { error: (err as Error).message });
+        }
+        return;
+      }
+
       if (method === "POST" && pathname === "/api/side-chat") {
         const body = await readJsonBody(req);
         const rawMsgs = Array.isArray(body.messages) ? body.messages : [];

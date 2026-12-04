@@ -20,12 +20,15 @@ import {
   History,
   Loader2,
   MessageSquare,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
   Rows2,
+  Save,
   Search,
   Terminal,
+  Undo2,
   Wand2,
   X,
   Zap,
@@ -184,7 +187,9 @@ export const Inspector: React.FC<InspectorProps> = ({
   const [treeMap, setTreeMap] = useState<Record<string, FileEntry[]>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [fileFilter, setFileFilter] = useState("");
-  const [fileViewMode, setFileViewMode] = useState<Record<string, "preview" | "source">>({});
+  const [fileViewMode, setFileViewMode] = useState<Record<string, "preview" | "source" | "edit">>({});
+  const [editDrafts, setEditDrafts] = useState<Record<string, string>>({});
+  const [savingFile, setSavingFile] = useState(false);
   const [gitChanges, setGitChanges] = useState<GitChange[]>([]);
   const [isGitRepo, setIsGitRepo] = useState(true);
   const [showPlusMenu, setShowPlusMenu] = useState(false);
@@ -195,6 +200,10 @@ export const Inspector: React.FC<InspectorProps> = ({
   const [reviewLayout, setReviewLayout] = useState<"inline" | "split">("inline");
   const [reviewDiffs, setReviewDiffs] = useState<Array<{ path: string; status: string; diff: string }>>([]);
   const [reviewLoading, setReviewLoading] = useState(false);
+  const [selectedReviewPath, setSelectedReviewPath] = useState<string | null>(null);
+  const [commitMsg, setCommitMsg] = useState("");
+  const [generatingCommit, setGeneratingCommit] = useState(false);
+  const [committing, setCommitting] = useState(false);
 
   // Browser tab states
   const [browserInput, setBrowserInput] = useState("");
@@ -403,6 +412,100 @@ export const Inspector: React.FC<InspectorProps> = ({
     const title = idx === 1 ? "终端" : `终端 ${idx}`;
     setOpenTabs((prev) => [...prev, { id, title, kind: "terminal", path: "", content: "" }]);
     setActiveTab(id);
+  };
+
+  const saveEditedFile = async (tab: OpenWorkbenchTab) => {
+    const draft = editDrafts[tab.id];
+    if (draft === undefined || savingFile) return;
+    setSavingFile(true);
+    try {
+      const res = await fetch("/api/file/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: tab.path, content: draft }),
+      });
+      if (!res.ok) {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        toast.error(d.error || "保存失败");
+        return;
+      }
+      setOpenTabs((prev) => prev.map((t) => (t.id === tab.id ? { ...t, content: draft } : t)));
+      setEditDrafts((prev) => {
+        const next = { ...prev };
+        delete next[tab.id];
+        return next;
+      });
+      toast.success(`已保存 ${tab.title}`);
+      void loadGitChanges();
+    } catch (err) {
+      toast.error(`保存失败: ${(err as Error).message}`);
+    } finally {
+      setSavingFile(false);
+    }
+  };
+
+  const runGitFileAction = async (action: "stage" | "discard", relPath: string) => {
+    try {
+      const res = await fetch(`/api/git/${action}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: relPath }),
+      });
+      if (!res.ok) {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        toast.error(d.error || "Git 操作失败");
+        return;
+      }
+      await loadReviewDiffs();
+      void loadGitChanges();
+    } catch (err) {
+      toast.error(`Git 操作失败: ${(err as Error).message}`);
+    }
+  };
+
+  const generateCommitMessage = async () => {
+    if (generatingCommit) return;
+    setGeneratingCommit(true);
+    try {
+      const res = await fetch("/api/git/generate-commit", { method: "POST" });
+      const data = (await res.json()) as { message?: string; error?: string };
+      if (!res.ok || !data.message) {
+        toast.error(data.error || "生成提交信息失败");
+        return;
+      }
+      setCommitMsg(data.message);
+    } catch (err) {
+      toast.error(`生成失败: ${(err as Error).message}`);
+    } finally {
+      setGeneratingCommit(false);
+    }
+  };
+
+  const submitGitCommit = async () => {
+    const msg = commitMsg.trim();
+    if (!msg || committing) return;
+    setCommitting(true);
+    try {
+      const res = await fetch("/api/git/commit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: msg }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok) {
+        toast.error(data.error || "提交失败");
+        return;
+      }
+      setCommitMsg("");
+      setSelectedReviewPath(null);
+      toast.success("已成功提交到本地仓库");
+      await loadReviewDiffs();
+      void loadGitChanges();
+    } catch (err) {
+      toast.error(`提交失败: ${(err as Error).message}`);
+    } finally {
+      setCommitting(false);
+    }
   };
 
   const openFileExternally = async (editor: "vscode" | "explorer", relPath?: string) => {
@@ -905,6 +1008,82 @@ export const Inspector: React.FC<InspectorProps> = ({
               </div>
             </div>
 
+            {/* Git Commit + Changed Files Bar */}
+            {isGitRepo && gitChanges.length > 0 && (
+              <div className="border-b border-[#EFEFEF] bg-[#FAFAFA] px-3 py-2.5 space-y-2">
+                <div className="flex items-center gap-1.5">
+                  <input
+                    value={commitMsg}
+                    onChange={(e) => setCommitMsg(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                        e.preventDefault();
+                        void submitGitCommit();
+                      }
+                    }}
+                    placeholder="输入 Commit 信息（或点击右侧 AI 自动生成）..."
+                    className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[12px] text-zinc-800 outline-none focus:border-blue-500"
+                  />
+                  <button
+                    onClick={() => void generateCommitMessage()}
+                    disabled={generatingCommit}
+                    title="AI 根据当前 Diff 生成规范 Commit 信息"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
+                  >
+                    {generatingCommit ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5 text-blue-600" />}
+                    <span>AI 生成</span>
+                  </button>
+                  <button
+                    onClick={() => void submitGitCommit()}
+                    disabled={!commitMsg.trim() || committing}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-zinc-900 px-3 py-1.5 text-[11.5px] font-medium text-white hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 cursor-pointer"
+                  >
+                    {committing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                    <span>提交</span>
+                  </button>
+                </div>
+
+                {/* Compact File List with Stage / Discard */}
+                <div className="max-h-28 overflow-y-auto space-y-0.5">
+                  {gitChanges.map((ch) => {
+                    const isSel = selectedReviewPath === ch.path;
+                    return (
+                      <div
+                        key={ch.path}
+                        onClick={() => setSelectedReviewPath(isSel ? null : ch.path)}
+                        className={`group flex items-center justify-between gap-2 rounded-md px-2 py-1 text-[11.5px] cursor-pointer ${
+                          isSel ? "bg-white font-medium text-zinc-900 ring-1 ring-zinc-200" : "text-zinc-600 hover:bg-zinc-200/50"
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="w-5 shrink-0 font-mono text-[10.5px] font-semibold text-amber-600">
+                            {ch.status}
+                          </span>
+                          <span className="truncate font-mono">{ch.path}</span>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1 opacity-70 group-hover:opacity-100" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            onClick={() => void runGitFileAction("stage", ch.path)}
+                            title="暂存此文件 (git add)"
+                            className="rounded p-0.5 text-zinc-500 hover:bg-emerald-50 hover:text-emerald-700 cursor-pointer"
+                          >
+                            <Plus className="h-3 w-3" />
+                          </button>
+                          <button
+                            onClick={() => void runGitFileAction("discard", ch.path)}
+                            title="撤销此文件未提交修改"
+                            className="rounded p-0.5 text-zinc-500 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                          >
+                            <Undo2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
               {reviewLoading ? (
                 <div className="flex items-center justify-center py-20 text-zinc-400">
@@ -919,15 +1098,17 @@ export const Inspector: React.FC<InspectorProps> = ({
                   工作区干净，暂无未提交改动
                 </div>
               ) : (
-                reviewDiffs.map((item) => (
-                  <DiffView
-                    key={item.path}
-                    diff={item.diff}
-                    filePath={item.path}
-                    maxLines={400}
-                    viewMode={reviewLayout}
-                  />
-                ))
+                reviewDiffs
+                  .filter((item) => !selectedReviewPath || item.path === selectedReviewPath)
+                  .map((item) => (
+                    <DiffView
+                      key={item.path}
+                      diff={item.diff}
+                      filePath={item.path}
+                      maxLines={400}
+                      viewMode={reviewLayout}
+                    />
+                  ))
               )}
             </div>
           </div>
@@ -936,6 +1117,8 @@ export const Inspector: React.FC<InspectorProps> = ({
             const isMd = currentOpenTab.kind === "file" && /\.(md|markdown)$/i.test(currentOpenTab.path);
             const isHtml = currentOpenTab.kind === "file" && /\.(html?|htm)$/i.test(currentOpenTab.path);
             const mode = fileViewMode[currentOpenTab.id] ?? (isMd ? "preview" : "source");
+            const draft = editDrafts[currentOpenTab.id];
+            const isDirty = draft !== undefined && draft !== currentOpenTab.content;
             const segments = currentOpenTab.path.split(/[\\/]/).filter(Boolean);
             return (
               <div className="flex h-full flex-col bg-white">
@@ -949,17 +1132,56 @@ export const Inspector: React.FC<InspectorProps> = ({
                         <span
                           className={
                             idx === segments.length - 1
-                              ? "truncate font-medium text-zinc-900"
+                              ? "inline-flex items-center gap-1.5 truncate font-medium text-zinc-900"
                               : "truncate text-zinc-500"
                           }
                         >
-                          {seg}
+                          <span className="truncate">{seg}</span>
+                          {idx === segments.length - 1 && isDirty && (
+                            <span title="有未保存修改" className="h-2 w-2 shrink-0 rounded-full bg-amber-500" />
+                          )}
                         </span>
                       </React.Fragment>
                     ))}
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
-                    {isMd && (
+                    {currentOpenTab.kind === "file" && mode === "edit" && isDirty && (
+                      <button
+                        onClick={() => void saveEditedFile(currentOpenTab)}
+                        disabled={savingFile}
+                        className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
+                      >
+                        {savingFile ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
+                        <span>保存</span>
+                      </button>
+                    )}
+                    {currentOpenTab.kind === "file" && (
+                      <button
+                        onClick={() => {
+                          if (mode === "edit") {
+                            setFileViewMode((prev) => ({
+                              ...prev,
+                              [currentOpenTab.id]: isMd ? "preview" : "source",
+                            }));
+                          } else {
+                            if (editDrafts[currentOpenTab.id] === undefined) {
+                              setEditDrafts((prev) => ({ ...prev, [currentOpenTab.id]: currentOpenTab.content }));
+                            }
+                            setFileViewMode((prev) => ({ ...prev, [currentOpenTab.id]: "edit" }));
+                          }
+                        }}
+                        title={mode === "edit" ? "退出编辑模式" : "直接编辑此文件 (Ctrl+S 保存)"}
+                        className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[12px] transition-colors cursor-pointer ${
+                          mode === "edit"
+                            ? "bg-zinc-900 font-medium text-white"
+                            : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+                        }`}
+                      >
+                        <Pencil className="h-3 w-3" />
+                        <span>{mode === "edit" ? "完成" : "编辑"}</span>
+                      </button>
+                    )}
+                    {isMd && mode !== "edit" && (
                       <button
                         onClick={() =>
                           setFileViewMode((prev) => ({
@@ -1004,17 +1226,57 @@ export const Inspector: React.FC<InspectorProps> = ({
                   </div>
                 </div>
 
-                <div className="flex-1 overflow-y-auto">
+                <div className="flex-1 overflow-hidden">
                   {currentOpenTab.kind === "diff" ? (
-                    <div className="p-3.5">
+                    <div className="h-full overflow-y-auto p-3.5">
                       <DiffView diff={currentOpenTab.content} filePath={currentOpenTab.path} maxLines={500} />
                     </div>
+                  ) : mode === "edit" ? (
+                    isMd ? (
+                      /* Markdown Split-Screen Live Editor */
+                      <div className="grid h-full grid-cols-2 divide-x divide-[#EFEFEF]">
+                        <textarea
+                          value={draft ?? currentOpenTab.content}
+                          onChange={(e) =>
+                            setEditDrafts((prev) => ({ ...prev, [currentOpenTab.id]: e.target.value }))
+                          }
+                          onKeyDown={(e) => {
+                            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+                              e.preventDefault();
+                              void saveEditedFile(currentOpenTab);
+                            }
+                          }}
+                          spellCheck={false}
+                          className="h-full w-full resize-none bg-[#FAFAFA] p-4 font-mono text-[12.5px] leading-relaxed text-zinc-800 outline-none"
+                        />
+                        <div className="h-full overflow-y-auto bg-white px-6 py-5">
+                          <MarkdownView content={draft ?? currentOpenTab.content} />
+                        </div>
+                      </div>
+                    ) : (
+                      <textarea
+                        value={draft ?? currentOpenTab.content}
+                        onChange={(e) =>
+                          setEditDrafts((prev) => ({ ...prev, [currentOpenTab.id]: e.target.value }))
+                        }
+                        onKeyDown={(e) => {
+                          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+                            e.preventDefault();
+                            void saveEditedFile(currentOpenTab);
+                          }
+                        }}
+                        spellCheck={false}
+                        className="h-full w-full resize-none bg-white p-4 font-mono text-[12.5px] leading-relaxed text-zinc-800 outline-none"
+                      />
+                    )
                   ) : isMd && mode === "preview" ? (
-                    <div className="mx-auto max-w-3xl px-7 py-6">
-                      <MarkdownView content={currentOpenTab.content} />
+                    <div className="h-full overflow-y-auto">
+                      <div className="mx-auto max-w-3xl px-7 py-6">
+                        <MarkdownView content={currentOpenTab.content} />
+                      </div>
                     </div>
                   ) : (
-                    <div className="p-3.5">
+                    <div className="h-full overflow-y-auto p-3.5">
                       <CodeFileView filePath={currentOpenTab.path} content={currentOpenTab.content} />
                     </div>
                   )}

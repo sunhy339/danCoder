@@ -555,83 +555,123 @@ function renderMobileH5Html(): string {
   <title>DanCoder Mobile</title>
   <style>
     :root {
-      --bg: #fafafa;
+      --bg: #ffffff;
+      --surface: #f7f7f8;
       --card: #ffffff;
-      --border: #e4e4e7;
+      --border: #eaeaea;
       --text: #18181b;
       --muted: #71717a;
       --blue: #2563eb;
       --emerald: #059669;
       --rose: #e11d48;
-      --amber: #d97706;
+      --user-bg: #18181b;
+      --user-fg: #ffffff;
+      --code-bg: #f4f4f5;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0d1117;
+        --surface: #131822;
+        --card: #161d29;
+        --border: #252d3d;
+        --text: #e6edf3;
+        --muted: #8b949e;
+        --user-bg: #2563eb;
+        --user-fg: #ffffff;
+        --code-bg: #1b2434;
+      }
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-    html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif; -webkit-font-smoothing: antialiased; }
     body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
     header {
-      flex-shrink: 0; display: flex; align-items: center; justify-content: space-between;
-      padding: 12px 16px; background: var(--card); border-bottom: 1px solid var(--border);
+      flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: calc(10px + env(safe-area-inset-top)) 14px 10px;
+      background: var(--card); border-bottom: 1px solid var(--border);
     }
-    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; color: var(--blue); }
-    .dot { width: 8px; height: 8px; border-radius: 999px; background: var(--emerald); }
-    .dot.busy { background: var(--blue); animation: pulse 1.2s infinite; }
-    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
-    .meta { font-size: 12px; color: var(--muted); max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #stream { flex: 1; overflow-y: auto; padding: 14px 12px 20px; display: flex; flex-direction: column; gap: 10px; }
-    .msg { max-width: 92%; padding: 10px 13px; border-radius: 14px; font-size: 14px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
-    .msg.user { align-self: flex-end; background: #18181b; color: #fff; border-bottom-right-radius: 4px; }
-    .msg.assistant { align-self: flex-start; background: var(--card); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
-    .msg.thinking { align-self: flex-start; background: #f4f4f5; color: var(--muted); font-size: 12.5px; border-left: 3px solid var(--blue); border-radius: 10px; }
-    .msg.notice { align-self: center; background: #f4f4f5; color: var(--muted); font-size: 12px; padding: 6px 12px; border-radius: 999px; }
-    .msg.error { align-self: center; background: #fff1f2; color: var(--rose); border: 1px solid #fecdd3; font-size: 12.5px; }
-    .tool { align-self: flex-start; width: 100%; background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 9px 12px; font-size: 12.5px; }
-    .tool-head { display: flex; align-items: center; justify-content: space-between; font-family: ui-monospace, SFMono-Regular, monospace; font-weight: 600; }
-    .tool-status { font-size: 11px; padding: 2px 7px; border-radius: 999px; }
-    .tool-status.running { background: #eff6ff; color: var(--blue); }
-    .tool-status.ok { background: #ecfdf5; color: var(--emerald); }
-    .tool-status.error { background: #fff1f2; color: var(--rose); }
-    .tool-out { margin-top: 6px; color: var(--muted); font-family: ui-monospace, monospace; font-size: 11.5px; max-height: 100px; overflow: hidden; white-space: pre-wrap; }
-    .approval {
-      align-self: stretch; background: #fffbeb; border: 1px solid #fde68a; border-radius: 14px; padding: 12px;
-    }
-    .approval-title { font-weight: 600; font-size: 13.5px; color: #92400e; margin-bottom: 4px; }
-    .approval-detail { font-family: ui-monospace, monospace; font-size: 12px; color: #78350f; margin-bottom: 10px; word-break: break-all; }
-    .approval-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-    .approval-actions button {
-      flex: 1; min-width: 84px; padding: 9px 10px; border-radius: 10px; border: none; font-size: 13px; font-weight: 600; cursor: pointer;
-    }
-    .btn-once { background: var(--blue); color: #fff; }
-    .btn-sess { background: var(--emerald); color: #fff; }
-    .btn-deny { background: #fff; color: var(--rose); border: 1px solid #fecdd3 !important; }
-    .approval-done { font-size: 12px; color: var(--muted); font-weight: 500; }
+    .h-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .dot { width: 8px; height: 8px; border-radius: 999px; background: var(--emerald); flex-shrink: 0; }
+    .dot.busy { background: var(--blue); animation: pulse 1.1s infinite; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .3; } }
+    .ws-title { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .h-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+    .pill { font-size: 11.5px; color: var(--muted); background: var(--surface); border: 1px solid var(--border); padding: 3px 8px; border-radius: 999px; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, monospace; }
+    .icon-btn { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: 16px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+    #stream { flex: 1; overflow-y: auto; padding: 16px 14px 20px; display: flex; flex-direction: column; gap: 12px; }
+    .empty { margin: auto; text-align: center; padding: 24px 16px; color: var(--muted); }
+    .empty h2 { margin: 0 0 6px; font-size: 17px; color: var(--text); font-weight: 600; }
+    .empty p { margin: 0; font-size: 13px; line-height: 1.5; }
+    .msg { max-width: 94%; font-size: 14.5px; line-height: 1.62; word-break: break-word; }
+    .msg.user { align-self: flex-end; background: var(--user-bg); color: var(--user-fg); padding: 9px 13px; border-radius: 16px 16px 4px 16px; white-space: pre-wrap; }
+    .msg.assistant { align-self: flex-start; width: 100%; color: var(--text); padding: 2px 2px; }
+    .msg.assistant p { margin: 0 0 8px; }
+    .msg.assistant p:last-child { margin-bottom: 0; }
+    .msg.assistant pre { margin: 8px 0; padding: 10px 12px; border-radius: 10px; background: var(--code-bg); border: 1px solid var(--border); overflow-x: auto; font-family: ui-monospace, monospace; font-size: 12px; line-height: 1.5; }
+    .msg.assistant code { font-family: ui-monospace, monospace; font-size: 12.5px; background: var(--code-bg); padding: 1px 5px; border-radius: 5px; }
+    .msg.assistant pre code { background: none; padding: 0; }
+    .msg.thinking { align-self: flex-start; color: var(--muted); font-size: 12.5px; padding: 6px 10px; border-left: 2px solid var(--blue); background: var(--surface); border-radius: 0 8px 8px 0; white-space: pre-wrap; max-height: 120px; overflow-y: auto; }
+    .msg.notice { align-self: center; background: var(--surface); color: var(--muted); font-size: 12px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--border); }
+    .msg.error { align-self: stretch; background: rgba(225,29,72,.08); color: var(--rose); border: 1px solid rgba(225,29,72,.25); padding: 9px 12px; border-radius: 12px; font-size: 12.5px; }
+    .tool { align-self: stretch; background: var(--surface); border: 1px solid var(--border); border-radius: 11px; overflow: hidden; font-size: 12.5px; }
+    .tool-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 11px; cursor: pointer; font-family: ui-monospace, monospace; }
+    .t-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+    .tool-status { font-size: 11px; padding: 2px 7px; border-radius: 999px; flex-shrink: 0; margin-left: 8px; }
+    .tool-status.running { background: rgba(37,99,235,.12); color: var(--blue); }
+    .tool-status.ok { background: rgba(5,150,105,.12); color: var(--emerald); }
+    .tool-status.error { background: rgba(225,29,72,.12); color: var(--rose); }
+    .tool-out { display: none; border-top: 1px solid var(--border); padding: 8px 11px; color: var(--muted); font-family: ui-monospace, monospace; font-size: 11.5px; max-height: 160px; overflow: auto; white-space: pre-wrap; }
+    .tool.open .tool-out { display: block; }
+    .card-action { align-self: stretch; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 13px; box-shadow: 0 2px 10px rgba(0,0,0,.04); }
+    .card-action.warn { border-color: #f59e0b; }
+    .card-title { font-weight: 600; font-size: 13.5px; margin-bottom: 6px; }
+    .card-detail { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); background: var(--surface); padding: 8px 10px; border-radius: 8px; margin-bottom: 10px; word-break: break-all; }
+    .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .btn-row button { flex: 1; min-width: 82px; padding: 9px 10px; border-radius: 10px; border: none; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .btn-primary { background: var(--blue); color: #fff; }
+    .btn-ok { background: var(--emerald); color: #fff; }
+    .btn-ghost { background: var(--surface); color: var(--text); border: 1px solid var(--border) !important; }
+    .btn-deny { background: var(--card); color: var(--rose); border: 1px solid rgba(225,29,72,.35) !important; }
+    .done-tag { font-size: 12px; color: var(--muted); }
     footer {
-      flex-shrink: 0; background: var(--card); border-top: 1px solid var(--border);
-      padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
-      display: flex; gap: 8px; align-items: flex-end;
+      flex-shrink: 0; background: var(--bg); padding: 8px 12px calc(10px + env(safe-area-inset-bottom));
     }
+    .composer {
+      display: flex; align-items: flex-end; gap: 8px;
+      background: var(--card); border: 1px solid var(--border); border-radius: 20px;
+      padding: 6px 8px 6px 14px; box-shadow: 0 2px 12px rgba(0,0,0,.05);
+    }
+    .composer:focus-within { border-color: var(--blue); }
     textarea {
-      flex: 1; resize: none; min-height: 40px; max-height: 120px; border-radius: 12px;
-      border: 1px solid var(--border); padding: 9px 12px; font-size: 14px; font-family: inherit; outline: none;
+      flex: 1; resize: none; min-height: 28px; max-height: 120px; border: none; background: transparent;
+      color: var(--text); padding: 5px 0; font-size: 15px; line-height: 1.4; font-family: inherit; outline: none;
     }
-    textarea:focus { border-color: var(--blue); }
-    .send-btn, .stop-btn {
-      height: 40px; padding: 0 16px; border-radius: 12px; border: none; font-size: 14px; font-weight: 600; cursor: pointer; flex-shrink: 0;
+    .act-btn {
+      width: 34px; height: 34px; border-radius: 999px; border: none; font-size: 15px; font-weight: 700;
+      display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0;
     }
-    .send-btn { background: #18181b; color: #fff; }
+    .send-btn { background: var(--user-bg); color: var(--user-fg); }
     .stop-btn { background: var(--rose); color: #fff; display: none; }
-    .stop-btn.show { display: inline-block; }
+    .stop-btn.show { display: inline-flex; }
   </style>
 </head>
 <body>
   <header>
-    <div class="brand"><span id="statusDot" class="dot"></span><span>dancoder</span></div>
-    <div id="metaInfo" class="meta">连接中...</div>
+    <div class="h-left">
+      <span id="statusDot" class="dot"></span>
+      <span id="wsTitle" class="ws-title">DanCoder Mobile</span>
+    </div>
+    <div class="h-right">
+      <span id="modelPill" class="pill">连接中...</span>
+      <button id="newBtn" class="icon-btn" title="新对话">+</button>
+    </div>
   </header>
   <main id="stream"></main>
   <footer>
-    <textarea id="prompt" rows="1" placeholder="输入指令发送到桌面端 DanCoder..."></textarea>
-    <button id="stopBtn" class="stop-btn">停止</button>
-    <button id="sendBtn" class="send-btn">发送</button>
+    <div class="composer">
+      <textarea id="prompt" rows="1" placeholder="发送指令到桌面端..."></textarea>
+      <button id="stopBtn" class="act-btn stop-btn" title="停止">■</button>
+      <button id="sendBtn" class="act-btn send-btn" title="发送">↑</button>
+    </div>
   </footer>
   <script>
     const params = new URLSearchParams(location.search);
@@ -639,32 +679,76 @@ function renderMobileH5Html(): string {
     const withToken = (url) => token ? url + (url.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(token) : url;
     const streamEl = document.getElementById("stream");
     const dotEl = document.getElementById("statusDot");
-    const metaEl = document.getElementById("metaInfo");
+    const wsTitleEl = document.getElementById("wsTitle");
+    const modelPillEl = document.getElementById("modelPill");
     const promptEl = document.getElementById("prompt");
     const sendBtn = document.getElementById("sendBtn");
     const stopBtn = document.getElementById("stopBtn");
+    const newBtn = document.getElementById("newBtn");
 
     let activeAssistantEl = null;
+    let activeAssistantRaw = "";
     let activeThinkingEl = null;
     const toolEls = new Map();
 
+    function esc(s) {
+      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+
+    function renderMiniMd(md) {
+      const blocks = [];
+      let safe = esc(md || "");
+      safe = safe.replace(/\`\`\`[a-zA-Z0-9_-]*\\n([\\s\\S]*?)\`\`\`/g, (_, code) => {
+        const idx = blocks.push("<pre><code>" + code + "</code></pre>") - 1;
+        return "@@CODEBLOCK_" + idx + "@@";
+      });
+      safe = safe.replace(/\`([^\`\\n]+)\`/g, "<code>$1</code>");
+      safe = safe.replace(/\\*\\*([^\\*\\n]+)\\*\\*/g, "<strong>$1</strong>");
+      const html = safe.split(/\\n\\n+/).map((p) => "<p>" + p.replace(/\\n/g, "<br>") + "</p>").join("");
+      return html.replace(/@@CODEBLOCK_(\\d+)@@/g, (_, i) => blocks[Number(i)] || "");
+    }
+
     function scrollBottom() { streamEl.scrollTop = streamEl.scrollHeight; }
 
+    function clearEmpty() {
+      const em = streamEl.querySelector(".empty");
+      if (em) em.remove();
+    }
+
+    function showEmpty() {
+      if (streamEl.children.length === 0) {
+        const d = document.createElement("div");
+        d.className = "empty";
+        d.innerHTML = "<h2>已连接桌面端 DanCoder</h2><p>在下方发送任务，或在此实时审批权限与查看进度。</p>";
+        streamEl.appendChild(d);
+      }
+    }
+
+    function setBusy(busy) {
+      dotEl.className = busy ? "dot busy" : "dot";
+      stopBtn.className = busy ? "act-btn stop-btn show" : "act-btn stop-btn";
+      sendBtn.style.display = busy ? "none" : "inline-flex";
+    }
+
     function appendMsg(cls, text) {
+      clearEmpty();
       const div = document.createElement("div");
       div.className = "msg " + cls;
-      div.textContent = text;
+      if (cls === "assistant") div.innerHTML = renderMiniMd(text);
+      else div.textContent = text;
       streamEl.appendChild(div);
       scrollBottom();
       return div;
     }
 
     function upsertTool(callId, toolName, status, output) {
+      clearEmpty();
       let el = toolEls.get(callId);
       if (!el) {
         el = document.createElement("div");
         el.className = "tool";
         el.innerHTML = '<div class="tool-head"><span class="t-name"></span><span class="tool-status"></span></div><div class="tool-out"></div>';
+        el.querySelector(".tool-head").onclick = () => el.classList.toggle("open");
         streamEl.appendChild(el);
         toolEls.set(callId, el);
       }
@@ -677,19 +761,20 @@ function renderMobileH5Html(): string {
     }
 
     function appendApproval(req) {
+      clearEmpty();
       const card = document.createElement("div");
-      card.className = "approval";
+      card.className = "card-action warn";
       const title = document.createElement("div");
-      title.className = "approval-title";
+      title.className = "card-title";
       title.textContent = "权限确认 · " + (req.toolName || "tool");
       const detail = document.createElement("div");
-      detail.className = "approval-detail";
+      detail.className = "card-detail";
       detail.textContent = req.summary || req.preview || JSON.stringify(req.args || {});
       const actions = document.createElement("div");
-      actions.className = "approval-actions";
+      actions.className = "btn-row";
 
       const resolveApproval = async (decision, label) => {
-        actions.innerHTML = '<span class="approval-done">已选择: ' + label + '</span>';
+        actions.innerHTML = '<span class="done-tag">已选择：' + label + '</span>';
         await fetch(withToken("/api/approval"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -698,11 +783,11 @@ function renderMobileH5Html(): string {
       };
 
       const b1 = document.createElement("button");
-      b1.className = "btn-once"; b1.textContent = "允许一次";
+      b1.className = "btn-primary"; b1.textContent = "允许一次";
       b1.onclick = () => resolveApproval("allow", "允许一次");
 
       const b2 = document.createElement("button");
-      b2.className = "btn-sess"; b2.textContent = "本会话允许";
+      b2.className = "btn-ok"; b2.textContent = "本会话允许";
       b2.onclick = () => resolveApproval("allow_session", "本会话允许");
 
       const b3 = document.createElement("button");
@@ -715,19 +800,55 @@ function renderMobileH5Html(): string {
       scrollBottom();
     }
 
+    function appendQuestion(ev) {
+      clearEmpty();
+      const req = ev.request || {};
+      const card = document.createElement("div");
+      card.className = "card-action";
+      const title = document.createElement("div");
+      title.className = "card-title";
+      title.textContent = req.question || "请确认选项";
+      const actions = document.createElement("div");
+      actions.className = "btn-row";
+
+      const answer = async (label) => {
+        actions.innerHTML = '<span class="done-tag">已回复：' + esc(label) + '</span>';
+        await fetch(withToken("/api/question"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ questionId: ev.questionId, selected: [label] })
+        });
+      };
+
+      for (const opt of (req.options || [])) {
+        const btn = document.createElement("button");
+        btn.className = "btn-ghost";
+        btn.textContent = opt.label || String(opt);
+        btn.onclick = () => answer(opt.label || String(opt));
+        actions.appendChild(btn);
+      }
+      card.append(title, actions);
+      streamEl.appendChild(card);
+      scrollBottom();
+    }
+
     async function hydrate() {
       try {
         const res = await fetch(withToken("/api/state"));
         if (!res.ok) return;
         const st = await res.json();
-        metaEl.textContent = (st.model || "DanCoder") + " · " + (st.gitBranch || "local");
+        const ws = (st.workspaceRoot || "").split(/[\\\\/]/).filter(Boolean).pop() || "DanCoder";
+        wsTitleEl.textContent = ws;
+        modelPillEl.textContent = st.model || "DanCoder";
         streamEl.innerHTML = "";
+        toolEls.clear();
         const list = Array.isArray(st.timeline) && st.timeline.length ? st.timeline : (st.recentMessages || []).map((m) => ({ kind: m.role, text: m.content }));
         for (const item of list.slice(-40)) {
           if (item.kind === "user") appendMsg("user", item.text || "");
           else if (item.kind === "assistant") appendMsg("assistant", item.text || "");
           else if (item.kind === "tool") upsertTool(item.callId || Math.random().toString(), item.toolName || "tool", item.status || "ok", item.output || "");
         }
+        showEmpty();
       } catch {}
     }
 
@@ -736,29 +857,39 @@ function renderMobileH5Html(): string {
       es.onmessage = (e) => {
         const ev = JSON.parse(e.data);
         if (ev.type === "thinking_delta") {
-          if (!activeThinkingEl) activeThinkingEl = appendMsg("thinking", "思考中: " + ev.delta);
+          if (!activeThinkingEl) activeThinkingEl = appendMsg("thinking", ev.delta);
           else { activeThinkingEl.textContent += ev.delta; scrollBottom(); }
         } else if (ev.type === "text_delta") {
           activeThinkingEl = null;
-          if (!activeAssistantEl) activeAssistantEl = appendMsg("assistant", ev.delta);
-          else { activeAssistantEl.textContent += ev.delta; scrollBottom(); }
+          if (!activeAssistantEl) {
+            activeAssistantRaw = ev.delta;
+            activeAssistantEl = appendMsg("assistant", activeAssistantRaw);
+          } else {
+            activeAssistantRaw += ev.delta;
+            activeAssistantEl.innerHTML = renderMiniMd(activeAssistantRaw);
+            scrollBottom();
+          }
         } else if (ev.type === "tool_start") {
-          activeAssistantEl = null; activeThinkingEl = null;
+          activeAssistantEl = null; activeAssistantRaw = ""; activeThinkingEl = null;
           upsertTool(ev.callId, ev.toolName, "running", "");
         } else if (ev.type === "tool_end") {
           upsertTool(ev.callId, ev.toolName, ev.isError ? "error" : "ok", ev.summary || "");
         } else if (ev.type === "ask_approval") {
           appendApproval(ev.request || {});
-        } else if (ev.type === "status_update") {
-          const busy = ev.state && ev.state !== "idle";
-          dotEl.className = busy ? "dot busy" : "dot";
-          stopBtn.className = busy ? "stop-btn show" : "stop-btn";
+        } else if (ev.type === "ask_question") {
+          appendQuestion(ev);
+        } else if (ev.type === "agent_status" || ev.type === "status_update") {
+          setBusy(Boolean(ev.state && ev.state !== "idle"));
+        } else if (ev.type === "system_notice" && ev.message) {
+          if (!/^Switched (permission mode|model|reasoning effort|sandbox)/i.test(ev.message)) {
+            appendMsg("notice", ev.message);
+          }
         } else if (ev.type === "error") {
           appendMsg("error", ev.message || "Error");
+          setBusy(false);
         } else if (ev.type === "turn_end") {
-          activeAssistantEl = null; activeThinkingEl = null;
-          dotEl.className = "dot";
-          stopBtn.className = "stop-btn";
+          activeAssistantEl = null; activeAssistantRaw = ""; activeThinkingEl = null;
+          setBusy(false);
         }
       };
     }
@@ -767,9 +898,9 @@ function renderMobileH5Html(): string {
       const text = promptEl.value.trim();
       if (!text) return;
       promptEl.value = "";
+      promptEl.style.height = "auto";
       appendMsg("user", text);
-      dotEl.className = "dot busy";
-      stopBtn.className = "stop-btn show";
+      setBusy(true);
       await fetch(withToken("/api/chat"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -777,8 +908,20 @@ function renderMobileH5Html(): string {
       });
     }
 
+    promptEl.addEventListener("input", () => {
+      promptEl.style.height = "auto";
+      promptEl.style.height = Math.min(promptEl.scrollHeight, 120) + "px";
+    });
     sendBtn.onclick = sendPrompt;
     stopBtn.onclick = () => fetch(withToken("/api/interrupt"), { method: "POST" });
+    newBtn.onclick = async () => {
+      await fetch(withToken("/api/action"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ command: "/clear" })
+      });
+      await hydrate();
+    };
     promptEl.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendPrompt(); }
     });

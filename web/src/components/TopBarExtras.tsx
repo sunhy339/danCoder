@@ -18,6 +18,7 @@ import type { AppState } from "../types";
 
 export const OpenInEditorButton: React.FC = () => {
   const [open, setOpen] = useState(false);
+  const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -100,6 +101,7 @@ export const ActivityPopoverButton: React.FC<{
   onOpenHarnessTab: () => void;
 }> = ({ state, onRefreshState, onOpenHarnessTab }) => {
   const [open, setOpen] = useState(false);
+  const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -241,27 +243,46 @@ export const ActivityPopoverButton: React.FC<{
                 <div className="space-y-1.5">
                   {subagents.map((a) => {
                     const m = statusMeta(a.status);
+                    const isExp = expandedAgentId === a.id;
+                    const durSec = a.finishedAt && a.startedAt ? ((a.finishedAt - a.startedAt) / 1000).toFixed(1) : null;
                     return (
-                      <button
-                        key={a.id}
-                        onClick={() => {
-                          setOpen(false);
-                          onOpenHarnessTab();
-                        }}
-                        className="flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left hover:bg-zinc-50 cursor-pointer"
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-zinc-200 bg-[#FAFAFA] text-zinc-600">
-                            <Bot className="h-3.5 w-3.5" />
+                      <div key={a.id} className="rounded-xl border border-transparent hover:border-zinc-100">
+                        <button
+                          onClick={() => setExpandedAgentId(isExp ? null : a.id)}
+                          className="flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left hover:bg-zinc-50 cursor-pointer"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-zinc-200 bg-[#FAFAFA] text-zinc-600">
+                              <Bot className="h-3.5 w-3.5" />
+                            </span>
+                            <span className="truncate text-[13px] font-medium text-zinc-800">{a.role}</span>
+                          </div>
+                          <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] text-zinc-500">
+                            <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />
+                            <span>{m.label}</span>
+                            <ChevronRight
+                              className={`h-3.5 w-3.5 text-zinc-300 transition-transform ${isExp ? "rotate-90" : ""}`}
+                            />
                           </span>
-                          <span className="truncate text-[13px] font-medium text-zinc-800">{a.role}</span>
-                        </div>
-                        <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] text-zinc-500">
-                          <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />
-                          <span>{m.label}</span>
-                          <ChevronRight className="h-3.5 w-3.5 text-zinc-300" />
-                        </span>
-                      </button>
+                        </button>
+                        {isExp && (
+                          <div className="mx-2 mb-2 rounded-lg border border-zinc-200/80 bg-[#FAFAFA] px-3 py-2 text-[11.5px] text-zinc-600 space-y-1">
+                            <div className="flex items-center justify-between font-mono text-[11px] text-zinc-500">
+                              <span>ID: {a.id.slice(0, 12)}</span>
+                              <span>{a.tokens.toLocaleString()} tokens{durSec ? ` · ${durSec}s` : ""}</span>
+                            </div>
+                            <button
+                              onClick={() => {
+                                setOpen(false);
+                                onOpenHarnessTab();
+                              }}
+                              className="text-[11.5px] font-medium text-blue-600 hover:underline cursor-pointer"
+                            >
+                              查看完整运行透视 →
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     );
                   })}
                 </div>

@@ -41,6 +41,7 @@ interface ChatAreaProps {
   models: string[];
   timeline: TimelineItem[];
   busy: boolean;
+  tokensPerSec?: number;
   agentStatus: { state: string; step: number };
   queuedSteers?: Array<{ id: string; text: string }>;
   onEditQueuedSteer?: (id: string, text: string) => void;
@@ -97,10 +98,11 @@ function fmtK(n: number): string {
 const ContextRing: React.FC<{
   state: AppState;
   pct: number;
+  tokensPerSec?: number;
   direction?: "up" | "down";
   onCompact: () => void;
   onOpenHarness: () => void;
-}> = ({ state, pct, direction = "up", onCompact, onOpenHarness }) => {
+}> = ({ state, pct, tokensPerSec = 0, direction = "up", onCompact, onOpenHarness }) => {
   const [open, setOpen] = useState(false);
   const [showBreakdown, setShowBreakdown] = useState(true);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -204,6 +206,18 @@ const ContextRing: React.FC<{
           {/* 3-Column Metrics */}
           <div className="mt-3.5 grid grid-cols-3 gap-2 border-t border-zinc-100 pt-3">
             <div>
+              <div className="text-[11.5px] text-zinc-400">生成速度</div>
+              <div className="mt-0.5 font-mono text-[13.5px] font-medium text-zinc-900">
+                {tokensPerSec > 0 ? (
+                  <>
+                    {tokensPerSec} <span className="text-[11px] font-normal text-zinc-400">tok/s</span>
+                  </>
+                ) : (
+                  <span className="text-zinc-400">--</span>
+                )}
+              </div>
+            </div>
+            <div>
               <div className="text-[11.5px] text-zinc-400">缓存命中</div>
               <div className="mt-0.5 font-mono text-[13.5px] font-medium text-zinc-900">
                 {state.cacheHitRate.toFixed(1)}%
@@ -214,10 +228,6 @@ const ContextRing: React.FC<{
               <div className="mt-0.5 font-mono text-[13.5px] font-medium text-zinc-900">
                 ${state.estimatedCostUsd.toFixed(state.estimatedCostUsd > 0 && state.estimatedCostUsd < 0.01 ? 4 : 2)}
               </div>
-            </div>
-            <div>
-              <div className="text-[11.5px] text-zinc-400">压缩阈值</div>
-              <div className="mt-0.5 font-mono text-[13.5px] font-medium text-zinc-900">{compactPct}%</div>
             </div>
           </div>
 
@@ -569,6 +579,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   models,
   timeline,
   busy,
+  tokensPerSec = 0,
   agentStatus,
   queuedSteers = [],
   onEditQueuedSteer,
@@ -601,6 +612,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [showBranchMenu, setShowBranchMenu] = useState(false);
   const [showPlusMenu, setShowPlusMenu] = useState(false);
   const [plusSearch, setPlusSearch] = useState("");
+  const [plusFileHits, setPlusFileHits] = useState<Array<{ path: string; isDir: boolean }>>([]);
+  const [dragOver, setDragOver] = useState(false);
   const [browserEnabled, setBrowserEnabled] = useState(false);
   const [browserToggling, setBrowserToggling] = useState(false);
   const plusMenuRef = useRef<HTMLDivElement>(null);
@@ -638,6 +651,22 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       document.removeEventListener("keydown", onKey);
     };
   }, [showPlusMenu]);
+
+  useEffect(() => {
+    if (!showPlusMenu) return;
+    const q = plusSearch.trim();
+    if (!q) {
+      setPlusFileHits([]);
+      return;
+    }
+    const timer = setTimeout(() => {
+      fetch(`/api/files-search?q=${encodeURIComponent(q)}`)
+        .then((r) => (r.ok ? r.json() : { items: [] }))
+        .then((d: { items?: Array<{ path: string; isDir: boolean }> }) => setPlusFileHits((d.items ?? []).slice(0, 6)))
+        .catch(() => setPlusFileHits([]));
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [showPlusMenu, plusSearch]);
 
   const toggleBrowserControl = async () => {
     if (browserToggling) return;
@@ -898,7 +927,32 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   ).map((m) => ({ value: m, label: m }));
 
   return (
-    <main className="relative flex flex-1 flex-col overflow-hidden bg-white">
+    <main
+      onDragOver={(e) => {
+        if (e.dataTransfer?.types?.includes("Files")) {
+          e.preventDefault();
+          if (!dragOver) setDragOver(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragOver(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOver(false);
+        const files = e.dataTransfer?.files;
+        if (files && files.length > 0) {
+          handleImageFiles(files);
+        }
+      }}
+      className="relative flex flex-1 flex-col overflow-hidden bg-white"
+    >
+      {dragOver && (
+        <div className="pointer-events-none absolute inset-3 z-50 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-blue-400 bg-blue-50/75 backdrop-blur-[2px]">
+          <Paperclip className="mb-2 h-7 w-7 text-blue-600" />
+          <div className="text-[14px] font-medium text-blue-700">松开即可附加图片到当前对话</div>
+        </div>
+      )}
       {/* CC-Haha Conversation Header */}
       <div className="flex shrink-0 items-center justify-between border-b border-[#EFEFEF] px-8 py-3">
         <div className="min-w-0 pr-4">
@@ -1453,6 +1507,12 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                         (h) => h.cmd.toLowerCase().includes(q) || h.desc.toLowerCase().includes(q),
                       )
                     : [];
+                  const pluginCmds = q
+                    ? (state.plugins || [])
+                        .flatMap((p) => (p.commandNames || []).map((c) => ({ cmd: `/${c}`, desc: `插件: ${p.name}` })))
+                        .filter((h) => h.cmd.toLowerCase().includes(q) || h.desc.toLowerCase().includes(q))
+                    : [];
+                  const allCmds = [...filteredCmds, ...pluginCmds];
                   return (
                     <div
                       className={`absolute left-0 z-50 w-[290px] overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-[0_12px_36px_rgba(0,0,0,0.12)] ${
@@ -1466,7 +1526,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                           autoFocus
                           value={plusSearch}
                           onChange={(e) => setPlusSearch(e.target.value)}
-                          placeholder="搜索斜杠命令、运行方式..."
+                          placeholder="搜索技能、文件、斜杠命令..."
                           className="min-w-0 flex-1 bg-transparent text-[13px] text-zinc-800 placeholder-zinc-400 outline-none"
                         />
                         <kbd className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
@@ -1475,24 +1535,54 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       </div>
 
                       {q ? (
-                        <div className="max-h-56 overflow-y-auto p-1.5">
-                          {filteredCmds.length === 0 ? (
-                            <div className="px-2.5 py-3 text-center text-[12px] text-zinc-400">无匹配命令</div>
+                        <div className="max-h-64 overflow-y-auto p-1.5 space-y-1">
+                          {allCmds.length === 0 && plusFileHits.length === 0 ? (
+                            <div className="px-2.5 py-3 text-center text-[12px] text-zinc-400">无匹配项</div>
                           ) : (
-                            filteredCmds.map((h) => (
-                              <button
-                                key={h.cmd}
-                                onClick={() => {
-                                  setInput(`${h.cmd} `);
-                                  setShowPlusMenu(false);
-                                  textareaRef.current?.focus();
-                                }}
-                                className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] hover:bg-zinc-100 cursor-pointer"
-                              >
-                                <span className="font-mono font-medium text-blue-600">{h.cmd}</span>
-                                <span className="truncate text-[11.5px] text-zinc-500">{h.desc}</span>
-                              </button>
-                            ))
+                            <>
+                              {plusFileHits.length > 0 && (
+                                <div>
+                                  <div className="px-2 py-0.5 text-[10.5px] font-medium text-zinc-400">工作区文件</div>
+                                  {plusFileHits.map((f) => (
+                                    <button
+                                      key={f.path}
+                                      onClick={() => {
+                                        setInput((prev) => `${prev ? `${prev} ` : ""}@${f.path} `);
+                                        setShowPlusMenu(false);
+                                        textareaRef.current?.focus();
+                                      }}
+                                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                                    >
+                                      {f.isDir ? (
+                                        <Folder className="h-3.5 w-3.5 shrink-0 text-blue-500" />
+                                      ) : (
+                                        <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                                      )}
+                                      <span className="truncate font-mono">{f.path}</span>
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                              {allCmds.length > 0 && (
+                                <div>
+                                  <div className="px-2 py-0.5 text-[10.5px] font-medium text-zinc-400">命令与技能</div>
+                                  {allCmds.map((h) => (
+                                    <button
+                                      key={h.cmd}
+                                      onClick={() => {
+                                        setInput(`${h.cmd} `);
+                                        setShowPlusMenu(false);
+                                        textareaRef.current?.focus();
+                                      }}
+                                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] hover:bg-zinc-100 cursor-pointer"
+                                    >
+                                      <span className="font-mono font-medium text-blue-600">{h.cmd}</span>
+                                      <span className="truncate text-[11.5px] text-zinc-500">{h.desc}</span>
+                                    </button>
+                                  ))}
+                                </div>
+                              )}
+                            </>
                           )}
                         </div>
                       ) : (
@@ -1624,6 +1714,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 <ContextRing
                   state={state}
                   pct={ctxPct}
+                  tokensPerSec={tokensPerSec}
                   direction={timeline.length === 0 ? "down" : "up"}
                   onCompact={() => onQuickCommand("/compact")}
                   onOpenHarness={onOpenHarnessTab}

@@ -84,6 +84,8 @@ export const App: React.FC = () => {
   const nextId = () => `t_${++idSeq.current}`;
   const activeAssistantId = useRef<string | null>(null);
   const activeThinkingId = useRef<string | null>(null);
+  const streamMetricsRef = useRef<{ startedAt: number; chars: number }>({ startedAt: 0, chars: 0 });
+  const [tokensPerSec, setTokensPerSec] = useState(0);
 
   const upsertSessionTab = (sessionId: string, title: string) => {
     setOpenSessionTabs((prev) => {
@@ -164,6 +166,12 @@ export const App: React.FC = () => {
       };
       switch (ev.type) {
         case "thinking_delta": {
+          if (!streamMetricsRef.current.startedAt) {
+            streamMetricsRef.current = { startedAt: Date.now(), chars: 0 };
+          }
+          streamMetricsRef.current.chars += String(ev.delta ?? "").length;
+          const elapsedS = Math.max(0.25, (Date.now() - streamMetricsRef.current.startedAt) / 1000);
+          setTokensPerSec(Math.max(1, Math.round(streamMetricsRef.current.chars / 3.5 / elapsedS)));
           const curId = activeThinkingId.current;
           if (!curId) {
             const id = nextId();
@@ -180,6 +188,12 @@ export const App: React.FC = () => {
           break;
         }
         case "text_delta": {
+          if (!streamMetricsRef.current.startedAt) {
+            streamMetricsRef.current = { startedAt: Date.now(), chars: 0 };
+          }
+          streamMetricsRef.current.chars += String(ev.delta ?? "").length;
+          const elapsedS = Math.max(0.25, (Date.now() - streamMetricsRef.current.startedAt) / 1000);
+          setTokensPerSec(Math.max(1, Math.round(streamMetricsRef.current.chars / 3.5 / elapsedS)));
           if (activeThinkingId.current) {
             const tid = activeThinkingId.current;
             activeThinkingId.current = null;
@@ -332,6 +346,7 @@ export const App: React.FC = () => {
         case "turn_end": {
           activeAssistantId.current = null;
           activeThinkingId.current = null;
+          streamMetricsRef.current = { startedAt: 0, chars: 0 };
           const now = Date.now();
           updateTarget((prev) =>
             prev.map((it) =>
@@ -954,6 +969,7 @@ export const App: React.FC = () => {
                         models={models}
                         timeline={timeline}
                         busy={busy}
+                        tokensPerSec={tokensPerSec}
                         agentStatus={agentStatus}
                         queuedSteers={queuedSteers}
                         onEditQueuedSteer={(id, text) => {
@@ -1049,6 +1065,7 @@ export const App: React.FC = () => {
           sessions={state.sessions}
           onClose={() => setShowPalette(false)}
           onResumeSession={(id) => void handleResumeSession(id)}
+          onOpenFile={(relPath) => void handleOpenFileTab(relPath)}
           onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
           onNavigate={(v) => {
             if (v === "connectors" || v === "settings") {

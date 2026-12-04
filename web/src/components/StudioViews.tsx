@@ -984,12 +984,31 @@ export const CommandPalette: React.FC<{
   sessions: SessionSummary[];
   onClose: () => void;
   onResumeSession: (id: string) => void;
+  onOpenFile?: (relPath: string) => void;
   onQuickCommand: (cmd: string) => void;
   onNavigate: (view: "chat" | "connectors" | "settings") => void;
-}> = ({ sessions, onClose, onResumeSession, onQuickCommand, onNavigate }) => {
+}> = ({ sessions, onClose, onResumeSession, onOpenFile, onQuickCommand, onNavigate }) => {
   const [query, setQuery] = useState("");
   const [activeIdx, setActiveIdx] = useState(0);
+  const [fileHits, setFileHits] = useState<Array<{ path: string; isDir: boolean }>>([]);
   const q = query.toLowerCase();
+
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setFileHits([]);
+      return;
+    }
+    const t = setTimeout(() => {
+      fetch(`/api/files-search?q=${encodeURIComponent(trimmed)}`)
+        .then((r) => (r.ok ? r.json() : { items: [] }))
+        .then((d: { items?: Array<{ path: string; isDir: boolean }> }) =>
+          setFileHits((d.items ?? []).filter((x) => !x.isDir).slice(0, 6)),
+        )
+        .catch(() => setFileHits([]));
+    }, 100);
+    return () => clearTimeout(t);
+  }, [query]);
 
   const fmtTime = (ts: number) => {
     const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
@@ -1011,6 +1030,7 @@ export const CommandPalette: React.FC<{
   ].filter((a) => !q || a.label.toLowerCase().includes(q) || a.sub.toLowerCase().includes(q));
 
   const flatItems: Array<{ key: string; run: () => void }> = [
+    ...fileHits.map((f) => ({ key: `f:${f.path}`, run: () => onOpenFile?.(f.path) })),
     ...matchedSessions.map((s) => ({ key: `s:${s.sessionId}`, run: () => onResumeSession(s.sessionId) })),
     ...actions.map((a) => ({ key: `a:${a.label}`, run: a.run })),
   ];
@@ -1042,7 +1062,7 @@ export const CommandPalette: React.FC<{
       onClick={onClose}
     >
       <div
-        className="w-full max-w-xl overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-2xl"
+        className="dc-pop w-full max-w-xl overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
       >
@@ -1053,7 +1073,7 @@ export const CommandPalette: React.FC<{
               autoFocus
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索项目、近期会话或快捷命令..."
+              placeholder="搜索工作区文件、近期会话或快捷命令..."
               className="flex-1 bg-transparent text-[14px] text-zinc-900 placeholder-zinc-400 outline-none"
             />
             <button
@@ -1066,11 +1086,36 @@ export const CommandPalette: React.FC<{
         </div>
 
         <div className="max-h-80 overflow-y-auto px-2 pb-2 space-y-2">
+          {fileHits.length > 0 && (
+            <div>
+              <div className="px-2.5 py-1 text-[11.5px] font-medium text-zinc-400">工作区文件</div>
+              {fileHits.map((f, idx) => {
+                const isAct = activeIdx === idx;
+                return (
+                  <button
+                    key={f.path}
+                    onMouseEnter={() => setActiveIdx(idx)}
+                    onClick={() => {
+                      onOpenFile?.(f.path);
+                      onClose();
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-[13px] transition-colors cursor-pointer ${
+                      isAct ? "bg-zinc-100 font-medium text-zinc-900" : "text-zinc-700 hover:bg-zinc-50"
+                    }`}
+                  >
+                    <span className="truncate font-mono">{f.path}</span>
+                    <span className="shrink-0 text-[11px] text-zinc-400">打开文件</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {matchedSessions.length > 0 && (
             <div>
               <div className="px-2.5 py-1 text-[11.5px] font-medium text-zinc-400">近期会话</div>
               {matchedSessions.map((s, idx) => {
-                const isAct = activeIdx === idx;
+                const isAct = activeIdx === fileHits.length + idx;
                 return (
                   <button
                     key={s.sessionId}
@@ -1105,7 +1150,7 @@ export const CommandPalette: React.FC<{
             <div>
               <div className="px-2.5 py-1 text-[11.5px] font-medium text-zinc-400">快捷操作</div>
               {actions.map((a, idx) => {
-                const flatIndex = matchedSessions.length + idx;
+                const flatIndex = fileHits.length + matchedSessions.length + idx;
                 const isAct = activeIdx === flatIndex;
                 return (
                   <button
