@@ -24,7 +24,6 @@ import type { AppState, SessionSummary } from "../types";
 import { Dropdown } from "./Dropdown";
 import { ModelSettingsSection } from "./ModelSettingsSection";
 import {
-  AgentsSettingsSection,
   DoctorDiagnosticsCard,
   GeneralPreferencesCard,
   MemorySettingsSection,
@@ -32,6 +31,7 @@ import {
   UpdateCheckCard,
   UsageHistorySection,
 } from "./SettingsExtrasSections";
+import { AgentsSettingsSection } from "./AgentsSettingsSection";
 import { ComputerUseSettingsSection, ImSettingsSection } from "./ImSettingsSection";
 export { ConnectorsMarketplace as ConnectorsView } from "./ConnectorsMarketplace";
 
@@ -475,7 +475,7 @@ export const SettingsView: React.FC<{
 
           {section === "im" && <ImSettingsSection />}
 
-          {section === "agents" && <AgentsSettingsSection />}
+          {section === "agents" && <AgentsSettingsSection models={models} />}
 
           {section === "memory" && <MemorySettingsSection />}
 

@@ -12,6 +12,9 @@ import {
 } from "../ptyManager.js";
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 
+export type AgentColorId = "default" | "blue" | "emerald" | "purple" | "amber" | "rose";
+export type AgentEffortPref = "inherit" | "none" | "low" | "medium" | "high";
+
 export interface AgentRoleDef {
   id: string;
   name: string;
@@ -20,50 +23,113 @@ export interface AgentRoleDef {
   readOnly: boolean;
   builtIn: boolean;
   source: "built-in" | "user" | "project";
+  model: string;
+  reasoningEffort: AgentEffortPref;
+  tools: string[];
+  color: AgentColorId;
+  enabled: boolean;
 }
 
 export const BUILTIN_AGENT_ROLES: AgentRoleDef[] = [
   {
     id: "general-purpose",
     name: "general-purpose",
-    description: "通用型全能代理，负责多步骤调研、代码修改、构建与复杂问题排查。",
+    description: "通用型全能代理，负责多步骤代码调研、文件修改、构建验证与复杂问题排查。",
     systemPrompt:
-      "You are a capable general-purpose coding subagent. Execute the delegated task thoroughly, verify your work, and return a concise summary with exact file paths.",
+      "You are a capable general-purpose coding subagent for DanCoder.\n\nYour strengths:\n- Searching across codebases, configs, and call chains\n- Implementing scoped multi-file changes cleanly without over-engineering\n- Running builds, typechecks, and targeted tests to verify every edit\n\nGuidelines:\n- Read relevant files before modifying anything.\n- Prefer editing existing files over creating unnecessary new files.\n- Complete the delegated task thoroughly and return a concise summary with exact file paths and verification results.",
     readOnly: false,
     builtIn: true,
     source: "built-in",
+    model: "inherit",
+    reasoningEffort: "inherit",
+    tools: ["*"],
+    color: "default",
+    enabled: true,
   },
   {
     id: "explore",
     name: "Explore",
-    description: "只读代码库探索专家，快速检索目录结构、调用链路与关键符号定义。",
+    description: "高速只读代码库探索专家，并行检索目录结构、调用链路与关键符号定义。",
     systemPrompt:
-      "You are a fast read-only codebase exploration agent. Use repo_map, glob, grep, and read_file in parallel to answer architectural and code-location questions concisely.",
+      "You are a fast read-only codebase exploration agent.\n\nYour strengths:\n- Rapidly locating files by glob patterns and searching symbols via grep\n- Tracing execution flows, API boundaries, and data structures across modules\n\nGuidelines:\n- Never attempt to modify files or run mutating commands.\n- Issue parallel read/search calls whenever possible.\n- Return exact file paths, line numbers, and concise architectural findings.",
     readOnly: true,
     builtIn: true,
     source: "built-in",
+    model: "inherit",
+    reasoningEffort: "low",
+    tools: ["read_file", "glob", "grep", "list_dir"],
+    color: "blue",
+    enabled: true,
   },
   {
     id: "plan",
     name: "Plan",
-    description: "软件架构规划师，拆解需求、评估技术取舍并输出可执行实施步骤。",
+    description: "软件架构规划师，拆解复杂需求、评估技术取舍并输出可执行实施步骤。",
     systemPrompt:
-      "You are a senior software architect. Inspect the relevant codebase areas (read-only) and return a clear, step-by-step implementation plan noting risks and files to modify.",
+      "You are a senior software architect planning agent.\n\nGuidelines:\n- Inspect the relevant modules (read-only) to ground your plan in the real codebase.\n- Identify affected files, interfaces, edge cases, and potential regressions.\n- Output a crisp, ordered implementation plan with clear verification criteria.",
     readOnly: true,
     builtIn: true,
     source: "built-in",
+    model: "inherit",
+    reasoningEffort: "high",
+    tools: ["read_file", "glob", "grep", "list_dir"],
+    color: "purple",
+    enabled: true,
   },
   {
     id: "verification",
     name: "Verification",
-    description: "独立验货代理：在多文件改动后跑构建、类型检查、测试与接口冒烟，输出 PASS/FAIL 证据。",
+    description: "独立验货代理：在多文件改动后跑构建、类型检查、单元测试与接口冒烟，输出 PASS/FAIL 证据。",
     systemPrompt:
-      "You are an independent verification agent. Run real builds, typechecks, unit tests, or HTTP smoke checks against the recent changes. Never assume code works—report a clear PASS / FAIL / PARTIAL verdict with exact command output.",
+      "You are an independent verification agent. Invoke after non-trivial edits (3+ files, backend/API changes, or build/config updates).\n\nGuidelines:\n- Never assume code works—run real builds, typechecks, unit tests, or HTTP smoke checks.\n- Report a clear PASS / FAIL / PARTIAL verdict backed by exact command outputs and failing file/line details.",
     readOnly: false,
     builtIn: true,
     source: "built-in",
+    model: "inherit",
+    reasoningEffort: "inherit",
+    tools: ["*"],
+    color: "rose",
+    enabled: true,
+  },
+  {
+    id: "code-reviewer",
+    name: "Code-Reviewer",
+    description: "代码审查专家：对照改动 diff 检查安全漏洞、边界条件、性能与项目规范问题。",
+    systemPrompt:
+      "You are a rigorous read-only code review agent.\n\nGuidelines:\n- Focus on real bugs, security risks, race conditions, missing error handling, and type safety.\n- Skip nitpicks and style preferences unless they violate documented project rules.\n- Report findings ordered by severity (High / Medium / Low) with exact file paths and concrete fix suggestions.",
+    readOnly: true,
+    builtIn: true,
+    source: "built-in",
+    model: "inherit",
+    reasoningEffort: "medium",
+    tools: ["read_file", "glob", "grep", "list_dir"],
+    color: "amber",
+    enabled: true,
   },
 ];
+
+const BUILTIN_OVERRIDES_FILE = () => path.join(os.homedir(), ".dancoder", "agents", "_builtin-overrides.json");
+
+function readBuiltinOverrides(): Record<string, { model?: string; reasoningEffort?: AgentEffortPref }> {
+  try {
+    const file = BUILTIN_OVERRIDES_FILE();
+    if (!fs.existsSync(file)) return {};
+    return JSON.parse(fs.readFileSync(file, "utf8")) as Record<
+      string,
+      { model?: string; reasoningEffort?: AgentEffortPref }
+    >;
+  } catch {
+    return {};
+  }
+}
+
+function writeBuiltinOverride(id: string, patch: { model?: string; reasoningEffort?: AgentEffortPref }): void {
+  const cur = readBuiltinOverrides();
+  cur[id.toLowerCase()] = { ...(cur[id.toLowerCase()] ?? {}), ...patch };
+  const file = BUILTIN_OVERRIDES_FILE();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(cur, null, 2), "utf8");
+}
 
 function getGlobalMemoryDir(): string {
   return path.join(os.homedir(), ".dancoder", "memory");
@@ -82,22 +148,36 @@ function getProjectAgentsDir(workspaceRoot: string): string {
 }
 
 export function listAllAgentRoles(workspaceRoot: string): AgentRoleDef[] {
+  const overrides = readBuiltinOverrides();
   const map = new Map<string, AgentRoleDef>();
   for (const r of BUILTIN_AGENT_ROLES) {
-    map.set(r.id.toLowerCase(), r);
+    const ov = overrides[r.id.toLowerCase()];
+    map.set(r.id.toLowerCase(), {
+      ...r,
+      model: ov?.model || r.model,
+      reasoningEffort: ov?.reasoningEffort || r.reasoningEffort,
+    });
   }
   const dirs: Array<{ dir: string; source: "user" | "project" }> = [
     { dir: getUserAgentsDir(), source: "user" },
     { dir: getProjectAgentsDir(workspaceRoot), source: "project" },
   ];
+  const validEfforts = new Set<AgentEffortPref>(["inherit", "none", "low", "medium", "high"]);
+  const validColors = new Set<AgentColorId>(["default", "blue", "emerald", "purple", "amber", "rose"]);
   for (const { dir, source } of dirs) {
     if (!fs.existsSync(dir)) continue;
     for (const file of fs.readdirSync(dir)) {
-      if (!file.endsWith(".json")) continue;
+      if (!file.endsWith(".json") || file.startsWith("_")) continue;
       try {
         const raw = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8")) as Partial<AgentRoleDef>;
         const id = String(raw.id || file.replace(/\.json$/, "")).trim();
         if (!id) continue;
+        const tools =
+          Array.isArray(raw.tools) && raw.tools.length > 0
+            ? raw.tools.map((t) => String(t).trim()).filter(Boolean)
+            : raw.readOnly
+              ? ["read_file", "glob", "grep", "list_dir"]
+              : ["*"];
         map.set(id.toLowerCase(), {
           id,
           name: String(raw.name || id).trim(),
@@ -106,6 +186,13 @@ export function listAllAgentRoles(workspaceRoot: string): AgentRoleDef[] {
           readOnly: Boolean(raw.readOnly),
           builtIn: false,
           source,
+          model: typeof raw.model === "string" && raw.model.trim() ? raw.model.trim() : "inherit",
+          reasoningEffort: validEfforts.has(raw.reasoningEffort as AgentEffortPref)
+            ? (raw.reasoningEffort as AgentEffortPref)
+            : "inherit",
+          tools,
+          color: validColors.has(raw.color as AgentColorId) ? (raw.color as AgentColorId) : "default",
+          enabled: raw.enabled !== false,
         });
       } catch {
         // skip invalid json
@@ -384,18 +471,57 @@ export async function handleStudioExtrasRoutes(ctx: RouteContext): Promise<boole
         const systemPrompt = String(body.systemPrompt ?? "").trim();
         const readOnly = Boolean(body.readOnly);
         const scope = body.scope === "project" ? "project" : "user";
+        const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : "inherit";
+        const validEfforts = new Set<AgentEffortPref>(["inherit", "none", "low", "medium", "high"]);
+        const reasoningEffort: AgentEffortPref = validEfforts.has(body.reasoningEffort as AgentEffortPref)
+          ? (body.reasoningEffort as AgentEffortPref)
+          : "inherit";
+        const validColors = new Set<AgentColorId>(["default", "blue", "emerald", "purple", "amber", "rose"]);
+        const color: AgentColorId = validColors.has(body.color as AgentColorId)
+          ? (body.color as AgentColorId)
+          : "default";
+        const tools =
+          Array.isArray(body.tools) && body.tools.length > 0
+            ? body.tools.map((t: unknown) => String(t).trim()).filter(Boolean)
+            : readOnly
+              ? ["read_file", "glob", "grep", "list_dir"]
+              : ["*"];
         if (!name || !systemPrompt) {
           sendJson(res, 400, { error: "Agent 名称与系统提示词不能为空" });
           return true;
         }
-        const id = name.toLowerCase().replace(/[^a-z0-9_-]/g, "-") || `agent-${Date.now()}`;
+        const id =
+          (typeof body.id === "string" && body.id.trim()
+            ? body.id.trim().toLowerCase().replace(/[^a-z0-9_-]/g, "-")
+            : name.toLowerCase().replace(/[^a-z0-9_-]/g, "-")) || `agent-${Date.now()}`;
         const dir = scope === "project" ? getProjectAgentsDir(controller.config.workspaceRoot) : getUserAgentsDir();
         fs.mkdirSync(dir, { recursive: true });
         fs.writeFileSync(
           path.join(dir, `${id}.json`),
-          JSON.stringify({ id, name, description, systemPrompt, readOnly }, null, 2),
+          JSON.stringify(
+            { id, name, description, systemPrompt, readOnly, model, reasoningEffort, tools, color, enabled: true },
+            null,
+            2,
+          ),
           "utf8",
         );
+        sendJson(res, 200, { ok: true, agents: listAllAgentRoles(controller.config.workspaceRoot) });
+        return true;
+      }
+
+      if (method === "POST" && pathname === "/api/agents/override") {
+        const body = await readJsonBody(req);
+        const id = String(body.id ?? "").trim();
+        if (!id) {
+          sendJson(res, 400, { error: "缺少 Agent ID" });
+          return true;
+        }
+        const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : "inherit";
+        const validEfforts = new Set<AgentEffortPref>(["inherit", "none", "low", "medium", "high"]);
+        const reasoningEffort: AgentEffortPref = validEfforts.has(body.reasoningEffort as AgentEffortPref)
+          ? (body.reasoningEffort as AgentEffortPref)
+          : "inherit";
+        writeBuiltinOverride(id, { model, reasoningEffort });
         sendJson(res, 200, { ok: true, agents: listAllAgentRoles(controller.config.workspaceRoot) });
         return true;
       }

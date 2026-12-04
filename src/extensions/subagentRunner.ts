@@ -299,6 +299,14 @@ export class SubagentRunner {
           workspaceRoot: effectiveWorkspace,
           maxStepsPerTurn: maxSteps,
           permissionMode: readOnly ? "plan" : this.deps.parentPermissionGate.getMode(),
+          model:
+            matchedRole?.model && matchedRole.model !== "inherit"
+              ? matchedRole.model
+              : this.deps.config.model,
+          reasoningEffort:
+            matchedRole?.reasoningEffort && matchedRole.reasoningEffort !== "inherit"
+              ? matchedRole.reasoningEffort
+              : this.deps.config.reasoningEffort,
         };
 
         const childBus = new AgentEventBus();
@@ -332,7 +340,14 @@ export class SubagentRunner {
         );
 
         const allBuiltin = createBuiltinTools();
-        const childTools = readOnly ? allBuiltin.filter((t) => t.readOnly) : allBuiltin;
+        const roleTools = matchedRole?.tools;
+        const allowAllTools = !roleTools || roleTools.length === 0 || roleTools.includes("*");
+        const allowedSet = allowAllTools ? null : new Set(roleTools.map((t) => t.toLowerCase()));
+        const childTools = allBuiltin.filter((t) => {
+          if (readOnly && !t.readOnly) return false;
+          if (allowedSet && !allowedSet.has(t.name.toLowerCase())) return false;
+          return true;
+        });
         const childGate = new PermissionGate(
           readOnly ? "plan" : childConfig.permissionMode,
           childBus,
