@@ -26,6 +26,7 @@ import { ModelSettingsSection } from "./ModelSettingsSection";
 import {
   AgentsSettingsSection,
   DoctorDiagnosticsCard,
+  GeneralPreferencesCard,
   MemorySettingsSection,
   TerminalSettingsCard,
   UpdateCheckCard,
@@ -328,6 +329,8 @@ export const SettingsView: React.FC<{
                   </div>
                 </div>
               </div>
+
+              <GeneralPreferencesCard />
 
               <TerminalSettingsCard />
             </>

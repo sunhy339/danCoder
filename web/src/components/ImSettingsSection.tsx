@@ -27,6 +27,13 @@ interface ImBotConfig {
     webhookUrl: string;
     secret: string;
   };
+  feishuApp: {
+    enabled: boolean;
+    appId: string;
+    appSecret: string;
+    domain: "feishu" | "lark";
+    autoStart: boolean;
+  };
   dingtalk: {
     enabled: boolean;
     webhookUrl: string;
@@ -51,12 +58,15 @@ interface ImStatusSnapshot {
   telegramRunning: boolean;
   telegramBotUsername: string | null;
   telegramLastError: string | null;
+  feishuBotRunning: boolean;
+  feishuBotLastError: string | null;
   logs: ImLogEntry[];
 }
 
 const EMPTY_CONFIG: ImBotConfig = {
   telegram: { enabled: false, botToken: "", allowedChatIds: "", proxyUrl: "", autoStart: false },
   feishu: { enabled: false, webhookUrl: "", secret: "" },
+  feishuApp: { enabled: false, appId: "", appSecret: "", domain: "feishu", autoStart: false },
   dingtalk: { enabled: false, webhookUrl: "", secret: "" },
   wecom: { enabled: false, webhookUrl: "" },
   notifyOnTaskComplete: true,
@@ -68,10 +78,13 @@ export const ImSettingsSection: React.FC = () => {
     telegramRunning: false,
     telegramBotUsername: null,
     telegramLastError: null,
+    feishuBotRunning: false,
+    feishuBotLastError: null,
     logs: [],
   });
   const [cfg, setCfg] = useState<ImBotConfig>(EMPTY_CONFIG);
   const [showTgToken, setShowTgToken] = useState(false);
+  const [showFeishuSecret, setShowFeishuSecret] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testingChannel, setTestingChannel] = useState<string | null>(null);
 
@@ -115,7 +128,7 @@ export const ImSettingsSection: React.FC = () => {
     }
   };
 
-  const testChannel = async (channel: "telegram" | "feishu" | "dingtalk" | "wecom") => {
+  const testChannel = async (channel: "telegram" | "feishu" | "feishu-bot" | "dingtalk" | "wecom") => {
     setTestingChannel(channel);
     try {
       // Save current edits first so the test uses latest values
@@ -153,6 +166,19 @@ export const ImSettingsSection: React.FC = () => {
         const d = (await res.json()) as { status?: ImStatusSnapshot };
         if (d.status) setStatus(d.status);
         toast.success("已停止 Telegram Bot 监听");
+      }
+    } catch {
+      toast.error("停止失败");
+    }
+  };
+
+  const stopFeishuBot = async () => {
+    try {
+      const res = await fetch("/api/im/feishu-bot/stop", { method: "POST" });
+      if (res.ok) {
+        const d = (await res.json()) as { status?: ImStatusSnapshot };
+        if (d.status) setStatus(d.status);
+        toast.success("已停止飞书长连接机器人");
       }
     } catch {
       toast.error("停止失败");
@@ -326,6 +352,137 @@ export const ImSettingsSection: React.FC = () => {
             </span>
           )}
         </div>
+      </div>
+
+      {/* 1.5 Feishu / Lark Two-way WebSocket Bot */}
+      <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <MessageSquare className="h-4 w-4 text-emerald-600 shrink-0" />
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="text-[14px] font-semibold text-zinc-900">飞书 / Lark 机器人（双向长连接）</span>
+                {status.feishuBotRunning ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                    <CheckCircle2 className="h-3 w-3" /> 长连接在线
+                  </span>
+                ) : (
+                  <span className="rounded-full bg-zinc-200/70 px-2 py-0.5 text-[11px] text-zinc-500">未启动</span>
+                )}
+              </div>
+              <div className="text-[12px] text-zinc-500">
+                使用飞书官方 WebSocket 长连接（无需公网域名），在手机飞书直接发消息驱动 DanCoder 并接收回复
+              </div>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            {status.feishuBotRunning ? (
+              <button
+                type="button"
+                onClick={() => void stopFeishuBot()}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-[12px] font-medium text-rose-700 hover:bg-rose-100 cursor-pointer whitespace-nowrap"
+              >
+                <Square className="h-3 w-3 fill-current" /> 停止监听
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={testingChannel === "feishu-bot" || !cfg.feishuApp.appId.trim() || !cfg.feishuApp.appSecret.trim()}
+                onClick={() => void testChannel("feishu-bot")}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 disabled:opacity-45 cursor-pointer whitespace-nowrap"
+              >
+                {testingChannel === "feishu-bot" ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Play className="h-3 w-3 fill-current" />
+                )}
+                <span>连接并启动</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div>
+            <label className="mb-1 block text-[12px] font-medium text-zinc-600">App ID（飞书开放平台应用凭证）</label>
+            <input
+              value={cfg.feishuApp.appId}
+              onChange={(e) =>
+                setCfg((p) => ({ ...p, feishuApp: { ...p.feishuApp, appId: e.target.value } }))
+              }
+              placeholder="cli_xxxxxxxxxxxxxxxx"
+              className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 font-mono text-[12px] text-zinc-900 outline-none focus:border-zinc-400"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[12px] font-medium text-zinc-600">App Secret</label>
+            <div className="relative">
+              <input
+                type={showFeishuSecret ? "text" : "password"}
+                value={cfg.feishuApp.appSecret}
+                onChange={(e) =>
+                  setCfg((p) => ({ ...p, feishuApp: { ...p.feishuApp, appSecret: e.target.value } }))
+                }
+                placeholder="输入应用 App Secret"
+                className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 pr-9 font-mono text-[12px] text-zinc-900 outline-none focus:border-zinc-400"
+              />
+              <button
+                type="button"
+                onClick={() => setShowFeishuSecret((v) => !v)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 cursor-pointer"
+              >
+                {showFeishuSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[12px]">
+          <div className="flex items-center gap-4">
+            <label className="inline-flex items-center gap-2 text-zinc-600 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={cfg.feishuApp.autoStart}
+                onChange={(e) =>
+                  setCfg((p) => ({ ...p, feishuApp: { ...p.feishuApp, autoStart: e.target.checked } }))
+                }
+                className="rounded border-zinc-300"
+              />
+              <span>应用启动时自动连接</span>
+            </label>
+            <div className="inline-flex rounded-lg border border-zinc-200 bg-white p-0.5 text-[11px]">
+              {(
+                [
+                  { id: "feishu", label: "飞书 (国内)" },
+                  { id: "lark", label: "Lark (国际)" },
+                ] as const
+              ).map((d) => (
+                <button
+                  key={d.id}
+                  type="button"
+                  onClick={() => setCfg((p) => ({ ...p, feishuApp: { ...p.feishuApp, domain: d.id } }))}
+                  className={`rounded-md px-2 py-0.5 font-medium cursor-pointer ${
+                    cfg.feishuApp.domain === d.id ? "bg-zinc-900 text-white" : "text-zinc-600 hover:bg-zinc-100"
+                  }`}
+                >
+                  {d.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {status.feishuBotLastError && (
+            <span className="inline-flex items-center gap-1 text-rose-600">
+              <XCircle className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate max-w-[260px]" title={status.feishuBotLastError}>
+                {status.feishuBotLastError}
+              </span>
+            </span>
+          )}
+        </div>
+        <p className="text-[11.5px] text-zinc-400">
+          配置指引：在飞书开放平台开启「机器人」能力 → 事件与回调选择「使用长连接接收事件」→ 订阅 <code className="font-mono">im.message.receive_v1</code> 并发布版本即可。
+        </p>
       </div>
 
       {/* 2. Webhook Notification Channels: Feishu / DingTalk / WeCom */}

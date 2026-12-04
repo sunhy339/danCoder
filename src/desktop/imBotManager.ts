@@ -17,6 +17,13 @@ export interface ImBotConfig {
     webhookUrl: string;
     secret: string;
   };
+  feishuApp: {
+    enabled: boolean;
+    appId: string;
+    appSecret: string;
+    domain: "feishu" | "lark";
+    autoStart: boolean;
+  };
   dingtalk: {
     enabled: boolean;
     webhookUrl: string;
@@ -41,6 +48,8 @@ export interface ImStatusSnapshot {
   telegramRunning: boolean;
   telegramBotUsername: string | null;
   telegramLastError: string | null;
+  feishuBotRunning: boolean;
+  feishuBotLastError: string | null;
   logs: ImLogEntry[];
 }
 
@@ -56,6 +65,13 @@ const DEFAULT_IM_CONFIG: ImBotConfig = {
     enabled: false,
     webhookUrl: "",
     secret: "",
+  },
+  feishuApp: {
+    enabled: false,
+    appId: "",
+    appSecret: "",
+    domain: "feishu",
+    autoStart: false,
   },
   dingtalk: {
     enabled: false,
@@ -97,12 +113,24 @@ export class ImBotManager {
   private telegramLastError: string | null = null;
   private telegramAbort: AbortController | null = null;
   private telegramOffset = 0;
+  private feishuBotRunning = false;
+  private feishuBotLastError: string | null = null;
+  private feishuWsClient: { close?: (params?: { force?: boolean }) => void } | null = null;
+  private feishuSeenMsgIds = new Set<string>();
   private logs: ImLogEntry[] = [];
 
   constructor(private readonly callbacks: ImBotCallbacks) {
     this.config = this.loadConfig();
     if (this.config.telegram.enabled && this.config.telegram.autoStart && this.config.telegram.botToken) {
       void this.startTelegram().catch(() => {});
+    }
+    if (
+      this.config.feishuApp.enabled &&
+      this.config.feishuApp.autoStart &&
+      this.config.feishuApp.appId &&
+      this.config.feishuApp.appSecret
+    ) {
+      void this.startFeishuBot().catch(() => {});
     }
   }
 
@@ -124,6 +152,7 @@ export class ImBotManager {
       return {
         telegram: { ...DEFAULT_IM_CONFIG.telegram, ...(raw.telegram ?? {}) },
         feishu: { ...DEFAULT_IM_CONFIG.feishu, ...(raw.feishu ?? {}) },
+        feishuApp: { ...DEFAULT_IM_CONFIG.feishuApp, ...(raw.feishuApp ?? {}) },
         dingtalk: { ...DEFAULT_IM_CONFIG.dingtalk, ...(raw.dingtalk ?? {}) },
         wecom: { ...DEFAULT_IM_CONFIG.wecom, ...(raw.wecom ?? {}) },
         notifyOnTaskComplete:
@@ -148,6 +177,8 @@ export class ImBotManager {
       telegramRunning: this.telegramRunning,
       telegramBotUsername: this.telegramBotUsername,
       telegramLastError: this.telegramLastError,
+      feishuBotRunning: this.feishuBotRunning,
+      feishuBotLastError: this.feishuBotLastError,
       logs: [...this.logs],
     };
   }
@@ -158,6 +189,9 @@ export class ImBotManager {
     }
     if (patch.feishu) {
       this.config.feishu = { ...this.config.feishu, ...patch.feishu };
+    }
+    if (patch.feishuApp) {
+      this.config.feishuApp = { ...this.config.feishuApp, ...patch.feishuApp };
     }
     if (patch.dingtalk) {
       this.config.dingtalk = { ...this.config.dingtalk, ...patch.dingtalk };
@@ -177,7 +211,146 @@ export class ImBotManager {
     } else if (!this.config.telegram.enabled && this.telegramRunning) {
       this.stopTelegram();
     }
+    if (!this.config.feishuApp.enabled && this.feishuBotRunning) {
+      this.stopFeishuBot();
+    }
     return this.getStatus();
+  }
+
+  async startFeishuBot(): Promise<{ ok: boolean; error?: string }> {
+    const appId = this.config.feishuApp.appId.trim();
+    const appSecret = this.config.feishuApp.appSecret.trim();
+    if (!appId || !appSecret) {
+      this.feishuBotLastError = "请先填写飞书 App ID 和 App Secret";
+      return { ok: false, error: this.feishuBotLastError };
+    }
+    this.stopFeishuBot();
+    try {
+      // Quick credential verification before opening WebSocket long connection
+      const apiHost =
+        this.config.feishuApp.domain === "lark"
+          ? "https://open.larksuite.com"
+          : "https://open.feishu.cn";
+      const tokenRes = await proxyFetch(`${apiHost}/open-apis/auth/v3/tenant_access_token/internal`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ app_id: appId, app_secret: appSecret }),
+        signal: AbortSignal.timeout(8000),
+      });
+      const tokenJson = (await tokenRes.json().catch(() => ({}))) as { code?: number; msg?: string };
+      if (!tokenRes.ok || tokenJson.code !== 0) {
+        this.feishuBotLastError = tokenJson.msg || `飞书凭据校验失败 (HTTP ${tokenRes.status})`;
+        this.pushLog("feishu", "error", `长连接校验失败: ${this.feishuBotLastError}`);
+        return { ok: false, error: this.feishuBotLastError };
+      }
+
+      const lark = await import("@larksuiteoapi/node-sdk");
+      const domain = this.config.feishuApp.domain === "lark" ? lark.Domain.Lark : lark.Domain.Feishu;
+      const client = new lark.Client({ appId, appSecret, domain });
+      const wsClient = new lark.WSClient({
+        appId,
+        appSecret,
+        domain,
+        loggerLevel: lark.LoggerLevel.error,
+      });
+
+      const replyText = async (messageId: string, text: string) => {
+        const clean = text.trim() || "(空回复)";
+        for (let i = 0; i < clean.length; i += 3500) {
+          await client.im.v1.message.reply({
+            path: { message_id: messageId },
+            data: {
+              msg_type: "text",
+              content: JSON.stringify({ text: clean.slice(i, i + 3500) }),
+            },
+          });
+        }
+      };
+
+      const dispatcher = new lark.EventDispatcher({}).register({
+        "im.message.receive_v1": async (data: {
+          message?: { message_id?: string; message_type?: string; content?: string };
+        }) => {
+          const msg = data?.message;
+          const msgId = msg?.message_id;
+          if (!msgId || this.feishuSeenMsgIds.has(msgId)) return;
+          this.feishuSeenMsgIds.add(msgId);
+          if (this.feishuSeenMsgIds.size > 200) {
+            const first = this.feishuSeenMsgIds.values().next().value;
+            if (first) this.feishuSeenMsgIds.delete(first);
+          }
+          if (msg.message_type !== "text" || !msg.content) return;
+          let text = "";
+          try {
+            const parsed = JSON.parse(msg.content) as { text?: string };
+            text = String(parsed.text ?? "").replace(/@_user_\d+\s*/g, "").trim();
+          } catch {
+            return;
+          }
+          if (!text) return;
+          this.pushLog("feishu", "in", text);
+
+          // Run asynchronously so Feishu event ack returns within 3s
+          void (async () => {
+            try {
+              if (text === "/help" || text === "/start") {
+                await replyText(
+                  msgId,
+                  "DanCoder 飞书远程助手已就绪。\n可用指令：\n/status - 查看工作区与模型状态\n/new - 开启新会话\n/stop - 中断当前任务\n直接发消息即可让 DanCoder 处理任务。",
+                );
+                return;
+              }
+              if (text === "/status") {
+                await replyText(msgId, this.callbacks.getStatusText());
+                return;
+              }
+              if (text === "/stop") {
+                this.callbacks.interruptCurrent();
+                await replyText(msgId, "已发送中断信号。");
+                return;
+              }
+              if (text === "/new") {
+                const sid = this.callbacks.startNewSession();
+                await replyText(msgId, `已新建会话: ${sid}`);
+                return;
+              }
+              const reply = await this.callbacks.runPromptAndGetReply(text);
+              await replyText(msgId, reply);
+              this.pushLog("feishu", "out", `已回复飞书消息 (${reply.length} 字)`);
+            } catch (err) {
+              const errMsg = (err as Error).message || String(err);
+              this.pushLog("feishu", "error", `回复失败: ${errMsg}`);
+              await replyText(msgId, `执行失败: ${errMsg}`).catch(() => {});
+            }
+          })();
+        },
+      });
+
+      wsClient.start({ eventDispatcher: dispatcher });
+      this.feishuWsClient = wsClient as unknown as { close?: (params?: { force?: boolean }) => void };
+      this.feishuBotRunning = true;
+      this.feishuBotLastError = null;
+      this.config.feishuApp.enabled = true;
+      this.saveConfig();
+      this.pushLog("feishu", "info", `飞书双向长连接已启动 (${maskSecret(appId)})`);
+      return { ok: true };
+    } catch (err) {
+      this.feishuBotLastError = (err as Error).message || String(err);
+      this.pushLog("feishu", "error", `长连接启动失败: ${this.feishuBotLastError}`);
+      return { ok: false, error: this.feishuBotLastError };
+    }
+  }
+
+  stopFeishuBot(): void {
+    this.feishuBotRunning = false;
+    if (this.feishuWsClient) {
+      try {
+        this.feishuWsClient.close?.({ force: true });
+      } catch {
+        // ignore
+      }
+      this.feishuWsClient = null;
+    }
   }
 
   private getTelegramProxy() {
@@ -461,10 +634,16 @@ export class ImBotManager {
     }
   }
 
-  async testChannel(channel: "telegram" | "feishu" | "dingtalk" | "wecom"): Promise<{ ok: boolean; message?: string; error?: string }> {
+  async testChannel(
+    channel: "telegram" | "feishu" | "feishu-bot" | "dingtalk" | "wecom",
+  ): Promise<{ ok: boolean; message?: string; error?: string }> {
     if (channel === "telegram") {
       const r = await this.startTelegram();
       return r.ok ? { ok: true, message: `Telegram Bot @${r.username} 已连接并启动监听` } : { ok: false, error: r.error };
+    }
+    if (channel === "feishu-bot") {
+      const r = await this.startFeishuBot();
+      return r.ok ? { ok: true, message: "飞书双向长连接机器人已连接并开始监听消息" } : { ok: false, error: r.error };
     }
     const title = "DanCoder 测试通知";
     const body = `连接成功！当前时间：${new Date().toLocaleString("zh-CN")}`;
@@ -492,5 +671,6 @@ export class ImBotManager {
 
   dispose(): void {
     this.stopTelegram();
+    this.stopFeishuBot();
   }
 }

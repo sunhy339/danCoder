@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { proxyFetch } from "../../core/proxyFetch.js";
+import { proxyFetch, setGlobalProxyUrl } from "../../core/proxyFetch.js";
 import { loadComputerUseConfig, saveComputerUseConfig } from "../../tools/computerUseTool.js";
 import {
   detectAvailableShells,
@@ -640,7 +640,7 @@ export async function handleStudioExtrasRoutes(ctx: RouteContext): Promise<boole
       if (method === "POST" && pathname === "/api/im/test") {
         const body = await readJsonBody(req);
         const ch = String(body.channel ?? "");
-        if (ch !== "telegram" && ch !== "feishu" && ch !== "dingtalk" && ch !== "wecom") {
+        if (ch !== "telegram" && ch !== "feishu" && ch !== "feishu-bot" && ch !== "dingtalk" && ch !== "wecom") {
           sendJson(res, 400, { ok: false, error: "Unsupported IM channel" });
           return true;
         }
@@ -651,6 +651,12 @@ export async function handleStudioExtrasRoutes(ctx: RouteContext): Promise<boole
 
       if (method === "POST" && pathname === "/api/im/telegram/stop") {
         ctx.imBotManager.stopTelegram();
+        sendJson(res, 200, { ok: true, status: ctx.imBotManager.getStatus() });
+        return true;
+      }
+
+      if (method === "POST" && pathname === "/api/im/feishu-bot/stop") {
+        ctx.imBotManager.stopFeishuBot();
         sendJson(res, 200, { ok: true, status: ctx.imBotManager.getStatus() });
         return true;
       }
@@ -677,6 +683,83 @@ export async function handleStudioExtrasRoutes(ctx: RouteContext): Promise<boole
           platform: process.platform,
           supported: process.platform === "win32",
         });
+        return true;
+      }
+
+      // 9. General Settings (Global Proxy, Send Key, Chat Font Size, Notifications, Default Editor, Keep Awake)
+      const generalConfigPath = path.join(os.homedir(), ".dancoder", "general-config.json");
+      const defaultGeneralConfig = {
+        globalProxyUrl: "",
+        sendKey: "enter" as "enter" | "ctrl-enter",
+        chatFontSize: "normal" as "compact" | "normal" | "comfortable",
+        desktopNotify: true,
+        soundNotify: false,
+        defaultEditor: "vscode" as "vscode" | "cursor" | "windsurf" | "explorer",
+        keepAwake: false,
+      };
+      const readGeneralConfig = () => {
+        try {
+          if (!fs.existsSync(generalConfigPath)) return { ...defaultGeneralConfig };
+          const raw = JSON.parse(fs.readFileSync(generalConfigPath, "utf8")) as Partial<typeof defaultGeneralConfig>;
+          return {
+            globalProxyUrl: typeof raw.globalProxyUrl === "string" ? raw.globalProxyUrl.trim() : "",
+            sendKey: raw.sendKey === "ctrl-enter" ? ("ctrl-enter" as const) : ("enter" as const),
+            chatFontSize:
+              raw.chatFontSize === "compact" || raw.chatFontSize === "comfortable"
+                ? raw.chatFontSize
+                : ("normal" as const),
+            desktopNotify: typeof raw.desktopNotify === "boolean" ? raw.desktopNotify : true,
+            soundNotify: typeof raw.soundNotify === "boolean" ? raw.soundNotify : false,
+            defaultEditor:
+              raw.defaultEditor === "cursor" ||
+              raw.defaultEditor === "windsurf" ||
+              raw.defaultEditor === "explorer"
+                ? raw.defaultEditor
+                : ("vscode" as const),
+            keepAwake: typeof raw.keepAwake === "boolean" ? raw.keepAwake : false,
+          };
+        } catch {
+          return { ...defaultGeneralConfig };
+        }
+      };
+
+      if (method === "GET" && pathname === "/api/general/config") {
+        const cfg = readGeneralConfig();
+        setGlobalProxyUrl(cfg.globalProxyUrl);
+        sendJson(res, 200, cfg);
+        return true;
+      }
+
+      if (method === "POST" && pathname === "/api/general/config") {
+        const body = await readJsonBody(req);
+        const cur = readGeneralConfig();
+        const next = {
+          globalProxyUrl:
+            typeof body.globalProxyUrl === "string" ? body.globalProxyUrl.trim() : cur.globalProxyUrl,
+          sendKey:
+            body.sendKey === "ctrl-enter" || body.sendKey === "enter" ? body.sendKey : cur.sendKey,
+          chatFontSize:
+            body.chatFontSize === "compact" ||
+            body.chatFontSize === "normal" ||
+            body.chatFontSize === "comfortable"
+              ? body.chatFontSize
+              : cur.chatFontSize,
+          desktopNotify:
+            typeof body.desktopNotify === "boolean" ? body.desktopNotify : cur.desktopNotify,
+          soundNotify: typeof body.soundNotify === "boolean" ? body.soundNotify : cur.soundNotify,
+          defaultEditor:
+            body.defaultEditor === "vscode" ||
+            body.defaultEditor === "cursor" ||
+            body.defaultEditor === "windsurf" ||
+            body.defaultEditor === "explorer"
+              ? body.defaultEditor
+              : cur.defaultEditor,
+          keepAwake: typeof body.keepAwake === "boolean" ? body.keepAwake : cur.keepAwake,
+        };
+        fs.mkdirSync(path.dirname(generalConfigPath), { recursive: true });
+        fs.writeFileSync(generalConfigPath, JSON.stringify(next, null, 2), "utf8");
+        setGlobalProxyUrl(next.globalProxyUrl);
+        sendJson(res, 200, next);
         return true;
       }
 

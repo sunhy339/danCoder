@@ -146,6 +146,21 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [browserToggling, setBrowserToggling] = useState(false);
   const [computerUseEnabled, setComputerUseEnabled] = useState(false);
   const [computerUseToggling, setComputerUseToggling] = useState(false);
+  const [sendKey, setSendKey] = useState<"enter" | "ctrl-enter">(() => {
+    try {
+      return localStorage.getItem("dc_send_key") === "ctrl-enter" ? "ctrl-enter" : "enter";
+    } catch {
+      return "enter";
+    }
+  });
+  useEffect(() => {
+    const onGeneralCfg = (ev: Event) => {
+      const d = (ev as CustomEvent<{ sendKey?: "enter" | "ctrl-enter" }>).detail;
+      if (d?.sendKey) setSendKey(d.sendKey);
+    };
+    window.addEventListener("dc-general-config-changed", onGeneralCfg);
+    return () => window.removeEventListener("dc-general-config-changed", onGeneralCfg);
+  }, []);
   const [agentTeamEnabled, setAgentTeamEnabled] = useState<boolean>(() => {
     try {
       return localStorage.getItem("dc_agent_team_enabled") === "1";
@@ -1178,7 +1193,12 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     return;
                   }
                 }
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (sendKey === "ctrl-enter") {
+                  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                    e.preventDefault();
+                    onSend(undefined, { agentTeam: agentTeamEnabled });
+                  }
+                } else if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   onSend(undefined, { agentTeam: agentTeamEnabled });
                 }
@@ -1500,7 +1520,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   <button
                     onClick={() => onSend(undefined, { agentTeam: agentTeamEnabled })}
                     disabled={!input.trim() && images.length === 0}
-                    title="发送 (Enter)"
+                    title={sendKey === "ctrl-enter" ? "发送 (Ctrl+Enter)" : "发送 (Enter)"}
                     className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 cursor-pointer"
                   >
                     <ArrowUp className="h-4 w-4" />

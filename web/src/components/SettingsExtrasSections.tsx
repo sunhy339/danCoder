@@ -2,10 +2,13 @@ import React, { useEffect, useState } from "react";
 import {
   Activity,
   AlertTriangle,
+  Bell,
   Bot,
   BookOpen,
   CheckCircle2,
   ExternalLink,
+  Globe,
+  Keyboard,
   Loader2,
   Pencil,
   Plus,
@@ -941,5 +944,304 @@ export const DoctorDiagnosticsCard: React.FC = () => {
         </div>
       )}
     </div>
+  );
+};
+
+// ============================================================
+// 7. General Preferences Cards (Global Proxy, Input/Font, Notifications & Power)
+// ============================================================
+
+export interface GeneralPrefsConfig {
+  globalProxyUrl: string;
+  sendKey: "enter" | "ctrl-enter";
+  chatFontSize: "compact" | "normal" | "comfortable";
+  desktopNotify: boolean;
+  soundNotify: boolean;
+  defaultEditor: "vscode" | "cursor" | "windsurf" | "explorer";
+  keepAwake: boolean;
+}
+
+export function playSoftNotificationTone(): void {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(587.33, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.12);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.28);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.3);
+    setTimeout(() => void ctx.close().catch(() => {}), 400);
+  } catch {
+    // ignore audio autoplay restrictions
+  }
+}
+
+export function applyGeneralPrefsToDom(cfg: Partial<GeneralPrefsConfig>): void {
+  if (cfg.chatFontSize) {
+    const px = cfg.chatFontSize === "compact" ? "13px" : cfg.chatFontSize === "comfortable" ? "15px" : "14px";
+    document.documentElement.style.setProperty("--dc-chat-font-size", px);
+  }
+  if (cfg.sendKey) {
+    try {
+      localStorage.setItem("dc_send_key", cfg.sendKey);
+    } catch {
+      // ignore
+    }
+  }
+  if (typeof cfg.desktopNotify === "boolean") {
+    try {
+      localStorage.setItem("dc_desktop_notify", cfg.desktopNotify ? "1" : "0");
+    } catch {
+      // ignore
+    }
+  }
+  if (typeof cfg.soundNotify === "boolean") {
+    try {
+      localStorage.setItem("dc_sound_notify", cfg.soundNotify ? "1" : "0");
+    } catch {
+      // ignore
+    }
+  }
+  if (cfg.defaultEditor) {
+    try {
+      localStorage.setItem("dc_default_editor", cfg.defaultEditor);
+    } catch {
+      // ignore
+    }
+  }
+  if (typeof cfg.keepAwake === "boolean") {
+    const electronBridge = (window as unknown as { dancoderElectron?: { setKeepAwake?: (v: boolean) => Promise<unknown> } }).dancoderElectron;
+    void electronBridge?.setKeepAwake?.(cfg.keepAwake)?.catch?.(() => {});
+  }
+  window.dispatchEvent(new CustomEvent("dc-general-config-changed", { detail: cfg }));
+}
+
+export const GeneralPreferencesCard: React.FC = () => {
+  const [cfg, setCfg] = useState<GeneralPrefsConfig>({
+    globalProxyUrl: "",
+    sendKey: "enter",
+    chatFontSize: "normal",
+    desktopNotify: true,
+    soundNotify: false,
+    defaultEditor: "vscode",
+    keepAwake: false,
+  });
+  const [proxyDraft, setProxyDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/general/config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: GeneralPrefsConfig | null) => {
+        if (d) {
+          setCfg(d);
+          setProxyDraft(d.globalProxyUrl || "");
+          applyGeneralPrefsToDom(d);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const savePatch = async (patch: Partial<GeneralPrefsConfig>, msg?: string) => {
+    setSaving(true);
+    try {
+      const res = await fetch("/api/general/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (res.ok) {
+        const next = (await res.json()) as GeneralPrefsConfig;
+        setCfg(next);
+        setProxyDraft(next.globalProxyUrl || "");
+        applyGeneralPrefsToDom(next);
+        if (msg) toast.success(msg);
+      } else {
+        toast.error("保存通用设置失败");
+      }
+    } catch {
+      toast.error("无法连接后端服务");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const triggerTestNotification = async () => {
+    if (cfg.soundNotify) playSoftNotificationTone();
+    if (typeof Notification === "undefined") {
+      toast.info("当前环境不支持系统桌面通知");
+      return;
+    }
+    let perm = Notification.permission;
+    if (perm === "default") {
+      perm = await Notification.requestPermission();
+    }
+    if (perm === "granted") {
+      new Notification("DanCoder 通知测试", { body: "任务完成或需要审批时将通过桌面通知提醒你。" });
+      toast.success("已发送测试桌面通知");
+    } else {
+      toast.error("桌面通知权限未开启，请在系统设置中允许通知");
+    }
+  };
+
+  return (
+    <>
+      {/* Input, Display & External Editor */}
+      <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-4">
+        <div className="inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
+          <Keyboard className="h-4 w-4 text-zinc-500" /> 输入、显示与默认编辑器
+        </div>
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div>
+            <label className="mb-1 block text-[12px] font-medium text-zinc-600">发送消息快捷键</label>
+            <Dropdown
+              value={cfg.sendKey}
+              options={[
+                { value: "enter", label: "Enter 发送", description: "Shift+Enter 换行" },
+                { value: "ctrl-enter", label: "Ctrl+Enter 发送", description: "Enter 直接换行，适合长提示词" },
+              ]}
+              onChange={(v) => void savePatch({ sendKey: v as "enter" | "ctrl-enter" }, "已更新发送快捷键")}
+              maxWidthClass="max-w-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[12px] font-medium text-zinc-600">对话正文字号</label>
+            <Dropdown
+              value={cfg.chatFontSize}
+              options={[
+                { value: "compact", label: "紧凑 (13 px)" },
+                { value: "normal", label: "标准 (14 px)" },
+                { value: "comfortable", label: "舒适 (15 px)" },
+              ]}
+              onChange={(v) =>
+                void savePatch({ chatFontSize: v as "compact" | "normal" | "comfortable" }, "已更新对话字号")
+              }
+              maxWidthClass="max-w-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[12px] font-medium text-zinc-600">默认外部编辑器</label>
+            <Dropdown
+              value={cfg.defaultEditor}
+              options={[
+                { value: "vscode", label: "VS Code" },
+                { value: "cursor", label: "Cursor" },
+                { value: "windsurf", label: "Windsurf" },
+                { value: "explorer", label: "文件资源管理器" },
+              ]}
+              onChange={(v) =>
+                void savePatch(
+                  { defaultEditor: v as "vscode" | "cursor" | "windsurf" | "explorer" },
+                  "已更新默认外部编辑器",
+                )
+              }
+              maxWidthClass="max-w-none"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Global Network Proxy */}
+      <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-3">
+        <div className="inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
+          <Globe className="h-4 w-4 text-zinc-500" /> 全局网络代理
+        </div>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <input
+            value={proxyDraft}
+            onChange={(e) => setProxyDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void savePatch({ globalProxyUrl: proxyDraft.trim() }, "已保存全局代理地址");
+            }}
+            placeholder="例如：http://127.0.0.1:7890（留空则自动跟随系统环境变量）"
+            className="min-w-0 flex-1 rounded-xl border border-zinc-200 bg-white px-3 py-2 font-mono text-[12px] text-zinc-900 outline-none focus:border-zinc-400"
+          />
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void savePatch({ globalProxyUrl: proxyDraft.trim() }, "已保存全局代理地址")}
+            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-zinc-900 px-4 py-2 text-[12.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+          >
+            {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            <span>应用</span>
+          </button>
+        </div>
+        <p className="text-[11.5px] text-zinc-400">
+          所有「跟随全局」的模型服务商、GitHub 更新检查及 IM 通道将优先使用此代理；可在「模型配置」里为单个国内模型单独设为「直连」。
+        </p>
+      </div>
+
+      {/* Notifications & Power Management */}
+      <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
+            <Bell className="h-4 w-4 text-zinc-500" /> 桌面通知与防休眠
+          </div>
+          <button
+            type="button"
+            onClick={() => void triggerTestNotification()}
+            className="rounded-xl border border-zinc-200 bg-white px-3 py-1 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer whitespace-nowrap"
+          >
+            测试通知
+          </button>
+        </div>
+
+        <div className="divide-y divide-zinc-200/70 rounded-xl border border-zinc-200/80 bg-white">
+          {[
+            {
+              title: "任务完成 / 等待审批时发送桌面通知",
+              desc: "窗口切到后台时，通过系统通知提醒你及时查看结果或放行审批",
+              checked: cfg.desktopNotify,
+              onToggle: () => void savePatch({ desktopNotify: !cfg.desktopNotify }),
+            },
+            {
+              title: "完成后播放轻提示音",
+              desc: "长任务结束或弹出确认卡片时播放简短柔和提示音",
+              checked: cfg.soundNotify,
+              onToggle: () => {
+                const next = !cfg.soundNotify;
+                if (next) playSoftNotificationTone();
+                void savePatch({ soundNotify: next });
+              },
+            },
+            {
+              title: "阻止系统自动休眠（Keep Awake）",
+              desc: "适合挂机跑长任务或通过手机 / IM 远程操控电脑时保持在线",
+              checked: cfg.keepAwake,
+              onToggle: () => void savePatch({ keepAwake: !cfg.keepAwake }),
+            },
+          ].map((row) => (
+            <div key={row.title} className="flex items-center justify-between gap-4 px-4 py-3">
+              <div>
+                <div className="text-[13px] font-medium text-zinc-900">{row.title}</div>
+                <div className="text-[11.5px] text-zinc-500">{row.desc}</div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={row.checked}
+                onClick={row.onToggle}
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                  row.checked ? "bg-zinc-900" : "bg-zinc-300"
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                    row.checked ? "translate-x-5" : "translate-x-0.5"
+                  }`}
+                />
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+    </>
   );
 };

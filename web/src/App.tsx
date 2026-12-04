@@ -7,6 +7,7 @@ import { Sidebar, type MainView } from "./components/Sidebar";
 import { ChatArea } from "./components/ChatArea";
 import { Inspector, type OpenWorkbenchTab } from "./components/Inspector";
 import { CommandPalette, ConnectorsView, SettingsView } from "./components/StudioViews";
+import { applyGeneralPrefsToDom, playSoftNotificationTone, type GeneralPrefsConfig } from "./components/SettingsExtrasSections";
 import { SchedulesView } from "./components/SchedulesView";
 import { MobileConnectView } from "./components/MobileConnectView";
 import { TerminalDrawer } from "./components/TerminalDrawer";
@@ -20,6 +21,29 @@ export const App: React.FC = () => {
   const [models, setModels] = useState<string[]>([]);
   const [timelinesBySession, setTimelinesBySession] = useState<Record<string, TimelineItem[]>>({});
   const activeSessionIdRef = useRef<string>("");
+  const prevBusyRef = useRef<boolean>(false);
+
+  const notifyUserIfEnabled = (title: string, body: string, onlyWhenHidden = false) => {
+    try {
+      const soundOn = localStorage.getItem("dc_sound_notify") === "1";
+      const desktopOn = localStorage.getItem("dc_desktop_notify") !== "0";
+      if (soundOn) playSoftNotificationTone();
+      if (desktopOn && (!onlyWhenHidden || document.hidden) && typeof Notification !== "undefined" && Notification.permission === "granted") {
+        new Notification(title, { body });
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    fetch("/api/general/config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: GeneralPrefsConfig | null) => {
+        if (d) applyGeneralPrefsToDom(d);
+      })
+      .catch(() => {});
+  }, []);
   const timeline = state ? (timelinesBySession[state.sessionId] ?? []) : [];
 
   const setSessionTimeline = (
@@ -298,6 +322,7 @@ export const App: React.FC = () => {
         }
         case "ask_approval": {
           updateTarget((prev) => [...prev, { id: nextId(), kind: "approval", request: ev.request }]);
+          notifyUserIfEnabled("DanCoder 等待你的审批", `工具 ${ev.request?.toolName || ""} 需要确认后继续执行`, true);
           break;
         }
         case "ask_user_question": {
@@ -305,6 +330,7 @@ export const App: React.FC = () => {
             ...prev,
             { id: nextId(), kind: "question", questionId: ev.id, request: ev.request },
           ]);
+          notifyUserIfEnabled("DanCoder 有问题需要你确认", ev.request?.question || "请返回窗口选择方案", true);
           break;
         }
         case "ask_plan_approval": {
@@ -315,6 +341,11 @@ export const App: React.FC = () => {
           break;
         }
         case "agent_status": {
+          const nextBusy = ev.state !== "idle";
+          if (prevBusyRef.current && !nextBusy) {
+            notifyUserIfEnabled("DanCoder 任务已完成", "请返回工作台查看执行结果", true);
+          }
+          prevBusyRef.current = nextBusy;
           setAgentStatus({ state: ev.state, step: ev.step ?? 0, sessionId: evSid || undefined });
           if (ev.state === "idle") void refreshState();
           break;

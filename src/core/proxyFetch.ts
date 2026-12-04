@@ -1,8 +1,33 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import type { ProxyMode } from "../contracts/types.js";
 
 export interface ProxyFetchOptions {
   proxyMode?: ProxyMode;
   proxyUrl?: string;
+}
+
+let cachedGlobalProxyUrl: string | undefined;
+
+export function setGlobalProxyUrl(url: string): void {
+  cachedGlobalProxyUrl = url.trim();
+}
+
+export function getGlobalProxyUrl(): string {
+  if (cachedGlobalProxyUrl !== undefined) return cachedGlobalProxyUrl;
+  try {
+    const file = path.join(os.homedir(), ".dancoder", "general-config.json");
+    if (fs.existsSync(file)) {
+      const raw = JSON.parse(fs.readFileSync(file, "utf8")) as { globalProxyUrl?: string };
+      cachedGlobalProxyUrl = typeof raw.globalProxyUrl === "string" ? raw.globalProxyUrl.trim() : "";
+      return cachedGlobalProxyUrl;
+    }
+  } catch {
+    // ignore
+  }
+  cachedGlobalProxyUrl = "";
+  return "";
 }
 
 interface UndiciLike {
@@ -42,6 +67,7 @@ async function resolveDispatcher(opts?: ProxyFetchOptions): Promise<unknown | un
     targetProxy = (opts?.proxyUrl ?? "").trim();
   } else {
     targetProxy = (
+      getGlobalProxyUrl() ||
       process.env.HTTPS_PROXY ||
       process.env.https_proxy ||
       process.env.HTTP_PROXY ||

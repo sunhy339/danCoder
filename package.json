@@ -22,6 +22,7 @@
     "eval": "tsx src/eval/evalRunner.ts"
   },
   "dependencies": {
+    "@larksuiteoapi/node-sdk": "^1.77.0",
     "dotenv": "^16.4.7",
     "ink": "^5.1.0",
     "playwright-core": "^1.65.2",
@@ -72,7 +73,9 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "artifactName": "${productName}-Setup-${version}-${arch}.${ext}"
@@ -84,7 +87,10 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "DanCoder",
-      "installerLanguages": ["zh_CN", "en_US"],
+      "installerLanguages": [
+        "zh_CN",
+        "en_US"
+      ],
       "language": "2052"
     },
     "portable": {
@@ -93,7 +99,9 @@
     "mac": {
       "icon": "build/icon.png",
       "category": "public.app-category.developer-tools",
-      "target": ["dmg"]
+      "target": [
+        "dmg"
+      ]
     }
   }
 }
