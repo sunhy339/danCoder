@@ -698,7 +698,7 @@ export async function startDesktopBridgeServer(
         return;
       }
 
-      if (method === "POST" && pathname === "/api/browser/config") {
+      if (method === "POST" && (pathname === "/api/browser/config" || pathname === "/api/browser/toggle")) {
         const body = await readJsonBody(req);
         const status = await controller.browserController.updateConfig({
           enabled: typeof body.enabled === "boolean" ? body.enabled : undefined,

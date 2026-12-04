@@ -219,7 +219,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     const next = !browserEnabled;
     setBrowserToggling(true);
     try {
-      const res = await fetch("/api/browser/toggle", {
+      const res = await fetch("/api/browser/config", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ enabled: next }),
@@ -1334,52 +1334,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                                 <span
                                   className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
                                     browserEnabled ? "translate-x-4.5" : "translate-x-0.5"
-                                  }`}
-                                />
-                              </span>
-                            </button>
-                            <button
-                              onClick={() => {
-                                const next = state.permissionMode === "auto-edit" ? "default" : "auto-edit";
-                                onQuickCommand(`/mode ${next}`);
-                              }}
-                              className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] text-zinc-800 hover:bg-zinc-100 transition-colors cursor-pointer"
-                            >
-                              <span className="inline-flex items-center gap-2.5">
-                                <Pencil className="h-4 w-4 text-zinc-500" />
-                                <span>自动编辑代码</span>
-                              </span>
-                              <span
-                                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                                  state.permissionMode === "auto-edit" ? "bg-blue-600" : "bg-zinc-200"
-                                }`}
-                              >
-                                <span
-                                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                                    state.permissionMode === "auto-edit" ? "translate-x-4.5" : "translate-x-0.5"
-                                  }`}
-                                />
-                              </span>
-                            </button>
-                            <button
-                              onClick={() => {
-                                const next = state.permissionMode === "plan" ? "default" : "plan";
-                                onQuickCommand(`/mode ${next}`);
-                              }}
-                              className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] text-zinc-800 hover:bg-zinc-100 transition-colors cursor-pointer"
-                            >
-                              <span className="inline-flex items-center gap-2.5">
-                                <Sparkles className="h-4 w-4 text-zinc-500" />
-                                <span>Plan 只读规划</span>
-                              </span>
-                              <span
-                                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                                  state.permissionMode === "plan" ? "bg-blue-600" : "bg-zinc-200"
-                                }`}
-                              >
-                                <span
-                                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                                    state.permissionMode === "plan" ? "translate-x-4.5" : "translate-x-0.5"
                                   }`}
                                 />
                               </span>
