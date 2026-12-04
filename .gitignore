@@ -1,6 +1,7 @@
 node_modules/
 web/node_modules/
 dist/
+release/
 .env
 .dancoder/sessions/
 .dancoder/worktrees/

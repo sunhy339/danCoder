@@ -1,8 +1,10 @@
 {
   "name": "dancoder",
   "version": "0.1.0",
-  "description": "A Claude Code-style TUI Coding Agent built with TypeScript and Ink",
+  "description": "DanCoder — AI Coding Agent Desktop & CLI",
+  "author": "DanCoder",
   "type": "module",
+  "main": "electron/main.cjs",
   "bin": {
     "dancoder": "./dist/cli.js"
   },
@@ -12,6 +14,9 @@
     "build": "tsc && npm --prefix web run build",
     "build:web": "npm --prefix web run build",
     "desktop": "npm run build && electron electron/main.cjs",
+    "dist:win": "npm run build && electron-builder --win nsis",
+    "dist:win:portable": "npm run build && electron-builder --win portable",
+    "dist:mac": "npm run build && electron-builder --mac",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "eval": "tsx src/eval/evalRunner.ts"
@@ -31,11 +36,64 @@
     "@types/react": "^18.3.18",
     "@types/ws": "^8.18.2",
     "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
     "tsx": "^4.19.3",
     "typescript": "^5.7.3",
     "vitest": "^3.0.7"
   },
   "optionalDependencies": {
     "node-pty": "^1.1.0"
+  },
+  "build": {
+    "appId": "com.dancoder.desktop",
+    "productName": "DanCoder",
+    "copyright": "Copyright © 2026 DanCoder",
+    "asar": false,
+    "npmRebuild": false,
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "build/icon.png",
+      "build/icon.ico",
+      "package.json",
+      "!dist/**/*.map",
+      "!web/**",
+      "!src/**",
+      "!docs/**",
+      "!test/**",
+      "!release/**"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "${productName}-Setup-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "DanCoder",
+      "installerLanguages": ["zh_CN", "en_US"],
+      "language": "2052"
+    },
+    "portable": {
+      "artifactName": "${productName}-Portable-${version}-${arch}.${ext}"
+    },
+    "mac": {
+      "icon": "build/icon.png",
+      "category": "public.app-category.developer-tools",
+      "target": ["dmg"]
+    }
   }
 }

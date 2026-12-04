@@ -1,5 +1,7 @@
 "use strict";
 
+const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
@@ -39,9 +41,18 @@ async function startLocalBridge() {
     import(pathToFileURL(path.join(distDir, "desktop", "workspaceRegistry.js")).href),
   ]);
 
-  // Restore the most recently opened project instead of always re-adding the Electron launch directory
-  const recent = new WorkspaceRegistry().list()[0];
-  const config = loadConfig(recent?.path ? { workspaceRoot: recent.path } : {});
+  // Restore the most recently opened project; when packaged, never fall back to Program Files
+  const recent = new WorkspaceRegistry().list().find((w) => w.path && fs.existsSync(w.path));
+  let fallbackWorkspace;
+  if (!recent && app.isPackaged) {
+    try {
+      fallbackWorkspace = app.getPath("documents");
+    } catch {
+      fallbackWorkspace = os.homedir();
+    }
+  }
+  const initialWorkspace = recent?.path || fallbackWorkspace;
+  const config = loadConfig(initialWorkspace ? { workspaceRoot: initialWorkspace } : {});
   controller = new AgentController(config);
   bridgeHandle = await startDesktopBridgeServer(controller, {
     host: "127.0.0.1",
@@ -53,6 +64,7 @@ async function startLocalBridge() {
 function createMainWindow(url) {
   const isMac = process.platform === "darwin";
 
+  const iconPath = path.join(__dirname, "..", "build", "icon.png");
   const win = new BrowserWindow({
     width: 1440,
     height: 920,
@@ -60,6 +72,7 @@ function createMainWindow(url) {
     minHeight: 680,
     backgroundColor: "#ffffff",
     title: "DanCoder",
+    ...(fs.existsSync(iconPath) ? { icon: iconPath } : {}),
     titleBarStyle: isMac ? "hiddenInset" : "hidden",
     ...(isMac
       ? {}
