@@ -408,67 +408,92 @@ export class MobileGateway {
     await this.stopTunnel();
 
     const targetUrl = `http://127.0.0.1:${this.port}`;
-    // Use --protocol http2 so TCP/443 works reliably behind proxies/firewalls (QUIC UDP 7844 often hangs)
-    const child = spawn(bin, ["tunnel", "--protocol", "http2", "--url", targetUrl, "--no-autoupdate"], {
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
-    this.tunnelProc = child;
 
-    await new Promise<void>((resolve) => {
-      let settled = false;
-      let outputBuf = "";
-      const done = () => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          resolve();
-        }
-      };
+    const attemptStart = (): Promise<boolean> =>
+      new Promise<boolean>((resolve) => {
+        // Use --protocol http2 + ephemeral --metrics 127.0.0.1:0 to avoid UDP/QUIC hangs and port 20241 conflicts
+        const child = spawn(
+          bin,
+          ["tunnel", "--protocol", "http2", "--metrics", "127.0.0.1:0", "--url", targetUrl, "--no-autoupdate"],
+          {
+            stdio: ["ignore", "pipe", "pipe"],
+            windowsHide: true,
+          },
+        );
+        this.tunnelProc = child;
 
-      const onChunk = (buf: Buffer) => {
-        const text = buf.toString("utf8");
-        outputBuf = (outputBuf + text).slice(-8192);
-        const match = outputBuf.match(/https:\/\/[a-zA-Z0-9-]+\.trycloudflare\.com/);
-        if (match && !this.tunnelBaseUrl) {
-          this.tunnelBaseUrl = match[0];
-          this.tunnelError = null;
-          done();
-        }
-      };
-
-      child.stdout?.on("data", onChunk);
-      child.stderr?.on("data", onChunk);
-      child.once("error", (err) => {
-        this.tunnelError = `启动 cloudflared 失败: ${err.message}`;
-        this.tunnelProc = null;
-        this.tunnelBaseUrl = null;
-        done();
-      });
-      child.once("exit", (code) => {
-        if (!this.tunnelBaseUrl) {
-          this.tunnelError = `cloudflared 提前退出 (code ${code ?? "null"})`;
-        }
-        this.tunnelProc = null;
-        this.tunnelBaseUrl = null;
-        done();
-      });
-
-      const timer = setTimeout(() => {
-        if (!this.tunnelBaseUrl) {
-          this.tunnelError = "等待 Cloudflare Tunnel 分配公网地址超时，请检查网络连接或代理设置";
-          try {
-            child.kill();
-          } catch {
-            // ignore
+        let settled = false;
+        let outputBuf = "";
+        const done = (ok: boolean) => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            resolve(ok);
           }
-          if (this.tunnelProc === child) {
-            this.tunnelProc = null;
+        };
+
+        const extractLastErr = (): string => {
+          const lines = outputBuf
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter(Boolean);
+          const errLine = [...lines].reverse().find((l) => /\bERR\b|error|failed/i.test(l));
+          return errLine ? errLine.replace(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s+/, "").slice(0, 140) : "";
+        };
+
+        const onChunk = (buf: Buffer) => {
+          const text = buf.toString("utf8");
+          outputBuf = (outputBuf + text).slice(-8192);
+          const match = outputBuf.match(/https:\/\/[a-zA-Z0-9-]+\.trycloudflare\.com/);
+          if (match && !this.tunnelBaseUrl) {
+            this.tunnelBaseUrl = match[0];
+            this.tunnelError = null;
+            done(true);
           }
-        }
-        done();
-      }, 25_000);
-    });
+        };
+
+        child.stdout?.on("data", onChunk);
+        child.stderr?.on("data", onChunk);
+        child.once("error", (err) => {
+          this.tunnelError = `启动 cloudflared 失败: ${err.message}`;
+          if (this.tunnelProc === child) this.tunnelProc = null;
+          this.tunnelBaseUrl = null;
+          done(false);
+        });
+        child.once("exit", (code) => {
+          if (!this.tunnelBaseUrl) {
+            const detail = extractLastErr();
+            this.tunnelError = detail
+              ? `cloudflared 退出 (code ${code ?? "null"}): ${detail}`
+              : `cloudflared 提前退出 (code ${code ?? "null"})`;
+          }
+          if (this.tunnelProc === child) this.tunnelProc = null;
+          if (!this.tunnelBaseUrl) done(false);
+        });
+
+        const timer = setTimeout(() => {
+          if (!this.tunnelBaseUrl) {
+            const detail = extractLastErr();
+            this.tunnelError = detail
+              ? `等待 Cloudflare Tunnel 超时: ${detail}`
+              : "等待 Cloudflare Tunnel 分配公网地址超时，请检查网络连接或代理设置";
+            try {
+              child.kill();
+            } catch {
+              // ignore
+            }
+            if (this.tunnelProc === child) this.tunnelProc = null;
+            done(false);
+          }
+        }, 25_000);
+      });
+
+    const firstOk = await attemptStart();
+    if (!firstOk && !this.tunnelBaseUrl) {
+      // One automatic retry for transient Cloudflare quick-tunnel edge failures
+      await new Promise((r) => setTimeout(r, 1200));
+      await attemptStart();
+    }
 
     return this.getStatus();
   }

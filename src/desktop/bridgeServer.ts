@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -381,6 +382,126 @@ export async function startDesktopBridgeServer(
           defaultModel: model || controller.config.model,
         });
         sendJson(res, 200, { ok: true, state: buildStateSnapshot() });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/marketplace/skills") {
+        const q = (parsedUrl.searchParams.get("q") ?? "").trim() || "agent";
+        try {
+          const r = await fetch(
+            `https://skills.sh/api/search?q=${encodeURIComponent(q)}&limit=24`,
+            { signal: AbortSignal.timeout(8000) },
+          );
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          const data = (await r.json()) as {
+            skills?: Array<{ id: string; source: string; skillId: string; name: string; installs?: number }>;
+          };
+          sendJson(res, 200, { skills: data.skills ?? [], source: "skills.sh" });
+        } catch (err) {
+          sendJson(res, 502, { skills: [], error: `Skills.sh 市场请求失败: ${(err as Error).message}` });
+        }
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/marketplace/skills/install") {
+        const body = await readJsonBody(req);
+        const source = String(body.source ?? "").trim();
+        const skillId = String(body.skillId ?? body.name ?? "").trim();
+        const scope = body.scope === "project" ? "project" : "user";
+        if (!source || !skillId || !/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(source)) {
+          sendJson(res, 400, { error: "Invalid source or skillId" });
+          return;
+        }
+        const safeName = skillId.replace(/[^a-zA-Z0-9_-]/g, "-").toLowerCase();
+        const candidates = [
+          `https://raw.githubusercontent.com/${source}/main/skills/${skillId}/SKILL.md`,
+          `https://raw.githubusercontent.com/${source}/main/${skillId}/SKILL.md`,
+          `https://raw.githubusercontent.com/${source}/master/skills/${skillId}/SKILL.md`,
+          `https://raw.githubusercontent.com/${source}/master/${skillId}/SKILL.md`,
+          `https://raw.githubusercontent.com/${source}/main/SKILL.md`,
+        ];
+        let content: string | null = null;
+        for (const url of candidates) {
+          try {
+            const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
+            if (r.ok) {
+              const text = await r.text();
+              if (text.trim().length > 10) {
+                content = text;
+                break;
+              }
+            }
+          } catch {
+            // try next candidate
+          }
+        }
+        if (!content) {
+          sendJson(res, 404, { error: `未能在 ${source} 找到 ${skillId}/SKILL.md` });
+          return;
+        }
+        const baseDir =
+          scope === "project"
+            ? path.join(controller.config.workspaceRoot, ".dancoder", "skills", safeName)
+            : path.join(os.homedir(), ".dancoder", "skills", safeName);
+        fs.mkdirSync(baseDir, { recursive: true });
+        fs.writeFileSync(path.join(baseDir, "SKILL.md"), content, "utf8");
+        controller.skillLoader.reload();
+        sendJson(res, 200, { ok: true, name: safeName, filePath: path.join(baseDir, "SKILL.md") });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/marketplace/mcp") {
+        const q = (parsedUrl.searchParams.get("q") ?? "").trim();
+        try {
+          const url = q
+            ? `https://registry.modelcontextprotocol.io/v0/servers?limit=24&search=${encodeURIComponent(q)}`
+            : `https://registry.modelcontextprotocol.io/v0/servers?limit=24`;
+          const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          const data = (await r.json()) as {
+            servers?: Array<{
+              server?: {
+                name?: string;
+                description?: string;
+                version?: string;
+                websiteUrl?: string;
+                remotes?: Array<{ type?: string; url?: string }>;
+                packages?: Array<{ registryType?: string; identifier?: string }>;
+              };
+            }>;
+          };
+          const seen = new Set<string>();
+          const items: Array<{
+            id: string;
+            name: string;
+            desc: string;
+            version: string;
+            target: string;
+            websiteUrl?: string;
+          }> = [];
+          for (const wrap of data.servers ?? []) {
+            const s = wrap.server;
+            if (!s?.name) continue;
+            const shortName = s.name.split("/").pop() || s.name;
+            if (seen.has(s.name)) continue;
+            seen.add(s.name);
+            const remoteUrl = s.remotes?.find((rm) => rm.url)?.url;
+            const npmPkg = s.packages?.find((p) => p.registryType === "npm" && p.identifier)?.identifier;
+            const target = remoteUrl || (npmPkg ? `npx -y ${npmPkg}` : "");
+            if (!target) continue;
+            items.push({
+              id: shortName.replace(/[^a-zA-Z0-9_-]/g, "-"),
+              name: shortName,
+              desc: s.description || s.name,
+              version: s.version || "",
+              target,
+              websiteUrl: s.websiteUrl,
+            });
+          }
+          sendJson(res, 200, { servers: items, source: "registry.modelcontextprotocol.io" });
+        } catch (err) {
+          sendJson(res, 502, { servers: [], error: `官方 MCP Registry 请求失败: ${(err as Error).message}` });
+        }
         return;
       }
 

@@ -3,6 +3,7 @@ import {
   BookOpen,
   Check,
   Download,
+  Globe,
   Info,
   Loader2,
   Package,
@@ -319,12 +320,38 @@ interface McpServerEntry {
   args?: string[];
 }
 
+interface RemoteMcpItem {
+  id: string;
+  name: string;
+  desc: string;
+  version: string;
+  target: string;
+  websiteUrl?: string;
+}
+
+interface RemoteSkillItem {
+  id: string;
+  source: string;
+  skillId: string;
+  name: string;
+  installs?: number;
+}
+
+function fmtInstalls(n?: number): string {
+  if (!n) return "";
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(n);
+}
+
 export const ConnectorsMarketplace: React.FC<{
   state: AppState;
   onQuickCommand: (cmd: string) => void;
 }> = ({ state, onQuickCommand }) => {
   const [tab, setTab] = useState<"connectors" | "skills" | "mine">("connectors");
   const [mineSubTab, setMineSubTab] = useState<"skills" | "mcp" | "plugins">("skills");
+  const [connSource, setConnSource] = useState<"featured" | "registry">("featured");
+  const [skillSource, setSkillSource] = useState<"featured" | "skillsh">("featured");
   const [search, setSearch] = useState("");
   const [connCat, setConnCat] = useState<string>("全部");
   const [skillCat, setSkillCat] = useState<string>("全部");
@@ -332,6 +359,10 @@ export const ConnectorsMarketplace: React.FC<{
 
   const [skills, setSkills] = useState<SkillEntry[]>([]);
   const [mcpServers, setMcpServers] = useState<McpServerEntry[]>([]);
+  const [remoteMcps, setRemoteMcps] = useState<RemoteMcpItem[]>([]);
+  const [remoteSkills, setRemoteSkills] = useState<RemoteSkillItem[]>([]);
+  const [remoteLoading, setRemoteLoading] = useState(false);
+  const [remoteError, setRemoteError] = useState<string | null>(null);
   const [mineSkillQuery, setMineSkillQuery] = useState("");
   const [mineSkillScope, setMineSkillScope] = useState<"all" | "user" | "project">("all");
   const [installingSkill, setInstallingSkill] = useState<string | null>(null);
@@ -376,6 +407,84 @@ export const ConnectorsMarketplace: React.FC<{
     void loadSkills();
     void loadMcpList();
   }, [state.workspaceRoot, tab]);
+
+  // Live online MCP Registry search
+  useEffect(() => {
+    if (tab !== "connectors" || connSource !== "registry") return;
+    let cancelled = false;
+    setRemoteLoading(true);
+    setRemoteError(null);
+    const t = setTimeout(() => {
+      fetch(`/api/marketplace/mcp?q=${encodeURIComponent(search.trim())}`)
+        .then((r) => r.json())
+        .then((d: { servers?: RemoteMcpItem[]; error?: string }) => {
+          if (cancelled) return;
+          setRemoteMcps(d.servers ?? []);
+          setRemoteError(d.error || null);
+        })
+        .catch((err) => {
+          if (!cancelled) setRemoteError((err as Error).message);
+        })
+        .finally(() => {
+          if (!cancelled) setRemoteLoading(false);
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [tab, connSource, search]);
+
+  // Live online Skills.sh search
+  useEffect(() => {
+    if (tab !== "skills" || skillSource !== "skillsh") return;
+    let cancelled = false;
+    setRemoteLoading(true);
+    setRemoteError(null);
+    const q = search.trim() || "agent";
+    const t = setTimeout(() => {
+      fetch(`/api/marketplace/skills?q=${encodeURIComponent(q)}`)
+        .then((r) => r.json())
+        .then((d: { skills?: RemoteSkillItem[]; error?: string }) => {
+          if (cancelled) return;
+          setRemoteSkills(d.skills ?? []);
+          setRemoteError(d.error || null);
+        })
+        .catch((err) => {
+          if (!cancelled) setRemoteError((err as Error).message);
+        })
+        .finally(() => {
+          if (!cancelled) setRemoteLoading(false);
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [tab, skillSource, search]);
+
+  const installRemoteSkill = async (item: RemoteSkillItem) => {
+    if (installingSkill) return;
+    setInstallingSkill(item.id);
+    try {
+      const res = await fetch("/api/marketplace/skills/install", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source: item.source, skillId: item.skillId, scope: "user" }),
+      });
+      const data = (await res.json()) as { ok?: boolean; name?: string; error?: string };
+      if (res.ok && data.ok) {
+        toast.success(`已从 Skills.sh 安装全局技能 /${data.name || item.skillId}`);
+        await loadSkills();
+      } else {
+        toast.error(data.error || "安装失败");
+      }
+    } catch {
+      toast.error("安装请求失败");
+    } finally {
+      setInstallingSkill(null);
+    }
+  };
 
   const installedSkillNames = useMemo(() => new Set(skills.map((s) => s.name.toLowerCase())), [skills]);
 
@@ -579,12 +688,31 @@ export const ConnectorsMarketplace: React.FC<{
         {tab === "connectors" && (
           <>
             <div className="flex flex-wrap items-center gap-2.5">
-              <div className="flex min-w-[240px] flex-1 items-center gap-2 rounded-xl border border-zinc-200/90 bg-white px-3.5 py-2 focus-within:border-zinc-400 transition-colors">
+              <div className="inline-flex rounded-xl border border-zinc-200/90 bg-[#F4F4F5] p-0.5 text-[12px]">
+                <button
+                  onClick={() => setConnSource("featured")}
+                  className={`rounded-lg px-3 py-1.5 transition-all cursor-pointer ${
+                    connSource === "featured" ? "bg-white font-medium text-zinc-900 shadow-2xs" : "text-zinc-500 hover:text-zinc-800"
+                  }`}
+                >
+                  精选推荐
+                </button>
+                <button
+                  onClick={() => setConnSource("registry")}
+                  className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 transition-all cursor-pointer ${
+                    connSource === "registry" ? "bg-white font-medium text-zinc-900 shadow-2xs" : "text-zinc-500 hover:text-zinc-800"
+                  }`}
+                >
+                  <Globe className="h-3.5 w-3.5 text-blue-600" />
+                  <span>官方 MCP Registry</span>
+                </button>
+              </div>
+              <div className="flex min-w-[220px] flex-1 items-center gap-2 rounded-xl border border-zinc-200/90 bg-white px-3.5 py-2 focus-within:border-zinc-400 transition-colors">
                 <Search className="h-4 w-4 text-zinc-400" />
                 <input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="搜索连接器..."
+                  placeholder={connSource === "registry" ? "实时搜索官方 MCP Registry（如 github、postgres、slack）..." : "搜索精选连接器..."}
                   className="w-full bg-transparent text-[13px] text-zinc-800 placeholder-zinc-400 outline-none"
                 />
               </div>
@@ -597,51 +725,103 @@ export const ConnectorsMarketplace: React.FC<{
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {CONNECTOR_CATEGORIES.map((cat) => (
-                <button
-                  key={cat}
-                  onClick={() => setConnCat(cat)}
-                  className={`rounded-lg px-3 py-1 text-[12.5px] transition-colors cursor-pointer ${
-                    connCat === cat
-                      ? "bg-zinc-900 font-medium text-white"
-                      : "bg-[#F4F4F5] text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-900"
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
-            </div>
+            {connSource === "featured" ? (
+              <>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {CONNECTOR_CATEGORIES.map((cat) => (
+                    <button
+                      key={cat}
+                      onClick={() => setConnCat(cat)}
+                      className={`rounded-lg px-3 py-1 text-[12.5px] transition-colors cursor-pointer ${
+                        connCat === cat
+                          ? "bg-zinc-900 font-medium text-white"
+                          : "bg-[#F4F4F5] text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-900"
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
 
-            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3">
-              {filteredConnectors.map((c) => (
-                <div
-                  key={c.id}
-                  className="group flex flex-col justify-between rounded-2xl border border-zinc-200/90 bg-white p-4 transition-all hover:border-zinc-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.04)]"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 items-start gap-3">
-                      <span
-                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl font-mono text-[12px] font-bold shadow-2xs ${c.badgeBg}`}
-                      >
-                        {c.badge}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="truncate text-[14.5px] font-semibold text-zinc-900">{c.name}</div>
-                        <p className="mt-1 line-clamp-2 text-[12.5px] leading-relaxed text-zinc-500">{c.desc}</p>
+                <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3">
+                  {filteredConnectors.map((c) => (
+                    <div
+                      key={c.id}
+                      className="group flex flex-col justify-between rounded-2xl border border-zinc-200/90 bg-white p-4 transition-all hover:border-zinc-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.04)]"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex min-w-0 items-start gap-3">
+                          <span
+                            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl font-mono text-[12px] font-bold shadow-2xs ${c.badgeBg}`}
+                          >
+                            {c.badge}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="truncate text-[14.5px] font-semibold text-zinc-900">{c.name}</div>
+                            <p className="mt-1 line-clamp-2 text-[12.5px] leading-relaxed text-zinc-500">{c.desc}</p>
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => setMcpModal({ name: c.id, target: c.target, desc: c.desc })}
+                          title={`添加 ${c.name} 连接器`}
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-zinc-200/90 bg-white text-zinc-500 hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-900 transition-colors cursor-pointer"
+                        >
+                          <Plus className="h-4 w-4" />
+                        </button>
                       </div>
                     </div>
-                    <button
-                      onClick={() => setMcpModal({ name: c.id, target: c.target, desc: c.desc })}
-                      title={`添加 ${c.name} 连接器`}
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-zinc-200/90 bg-white text-zinc-500 hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-900 transition-colors cursor-pointer"
-                    >
-                      <Plus className="h-4 w-4" />
-                    </button>
-                  </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              </>
+            ) : (
+              <div className="space-y-3">
+                {remoteError && (
+                  <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-[12.5px] text-rose-700">
+                    {remoteError}
+                  </div>
+                )}
+                {remoteLoading ? (
+                  <div className="flex items-center justify-center py-16 text-[13px] text-zinc-400">
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 正在检索官方 MCP Registry...
+                  </div>
+                ) : remoteMcps.length === 0 ? (
+                  <div className="py-16 text-center text-[13px] text-zinc-400">未找到匹配的在线 MCP 服务</div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3">
+                    {remoteMcps.map((m) => (
+                      <div
+                        key={m.id + m.target}
+                        className="flex flex-col justify-between rounded-2xl border border-zinc-200/90 bg-white p-4 transition-all hover:border-zinc-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.04)]"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-[14px] font-semibold text-zinc-900">{m.name}</span>
+                              {m.version && (
+                                <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
+                                  v{m.version}
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-1 line-clamp-2 text-[12.5px] leading-relaxed text-zinc-500">{m.desc}</p>
+                          </div>
+                          <button
+                            onClick={() => setMcpModal({ name: m.id, target: m.target, desc: m.desc })}
+                            title={`一键安装 ${m.name}`}
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-zinc-200/90 bg-white text-zinc-500 hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+                          >
+                            <Plus className="h-4 w-4" />
+                          </button>
+                        </div>
+                        <div className="mt-3 truncate rounded-lg bg-[#FAFAFA] px-2.5 py-1 font-mono text-[11px] text-zinc-400">
+                          {m.target}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </>
         )}
 
@@ -664,12 +844,31 @@ export const ConnectorsMarketplace: React.FC<{
             )}
 
             <div className="flex flex-wrap items-center gap-2.5">
-              <div className="flex min-w-[240px] flex-1 items-center gap-2 rounded-xl border border-zinc-200/90 bg-white px-3.5 py-2 focus-within:border-zinc-400 transition-colors">
+              <div className="inline-flex rounded-xl border border-zinc-200/90 bg-[#F4F4F5] p-0.5 text-[12px]">
+                <button
+                  onClick={() => setSkillSource("featured")}
+                  className={`rounded-lg px-3 py-1.5 transition-all cursor-pointer ${
+                    skillSource === "featured" ? "bg-white font-medium text-zinc-900 shadow-2xs" : "text-zinc-500 hover:text-zinc-800"
+                  }`}
+                >
+                  精选技能
+                </button>
+                <button
+                  onClick={() => setSkillSource("skillsh")}
+                  className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 transition-all cursor-pointer ${
+                    skillSource === "skillsh" ? "bg-white font-medium text-zinc-900 shadow-2xs" : "text-zinc-500 hover:text-zinc-800"
+                  }`}
+                >
+                  <Globe className="h-3.5 w-3.5 text-emerald-600" />
+                  <span>Skills.sh 在线市场</span>
+                </button>
+              </div>
+              <div className="flex min-w-[220px] flex-1 items-center gap-2 rounded-xl border border-zinc-200/90 bg-white px-3.5 py-2 focus-within:border-zinc-400 transition-colors">
                 <Search className="h-4 w-4 text-zinc-400" />
                 <input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="按名称、关键词搜索技能..."
+                  placeholder={skillSource === "skillsh" ? "实时搜索 Skills.sh 社区技能（如 react、python、docker、ui）..." : "按名称、关键词搜索技能..."}
                   className="w-full bg-transparent text-[13px] text-zinc-800 placeholder-zinc-400 outline-none"
                 />
               </div>
@@ -682,84 +881,163 @@ export const ConnectorsMarketplace: React.FC<{
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
-              {SKILL_CATEGORIES.map((cat) => (
-                <button
-                  key={cat}
-                  onClick={() => setSkillCat(cat)}
-                  className={`rounded-lg px-3 py-1 text-[12.5px] transition-colors cursor-pointer ${
-                    skillCat === cat
-                      ? "bg-zinc-900 font-medium text-white"
-                      : "bg-[#F4F4F5] text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-900"
-                  }`}
-                >
-                  {cat}
-                </button>
-              ))}
-            </div>
+            {skillSource === "featured" ? (
+              <>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {SKILL_CATEGORIES.map((cat) => (
+                    <button
+                      key={cat}
+                      onClick={() => setSkillCat(cat)}
+                      className={`rounded-lg px-3 py-1 text-[12.5px] transition-colors cursor-pointer ${
+                        skillCat === cat
+                          ? "bg-zinc-900 font-medium text-white"
+                          : "bg-[#F4F4F5] text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-900"
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
 
-            <div className="text-[12px] text-zinc-400">共 {filteredSkills.length} 个精选工程技能</div>
+                <div className="text-[12px] text-zinc-400">共 {filteredSkills.length} 个精选工程技能</div>
 
-            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3">
-              {filteredSkills.map((s) => {
-                const isInstalled = installedSkillNames.has(s.name.toLowerCase());
-                const isBusy = installingSkill === s.name;
-                return (
-                  <div
-                    key={s.name}
-                    className="flex flex-col justify-between rounded-2xl border border-zinc-200/90 bg-white p-4 transition-all hover:border-zinc-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.04)]"
-                  >
-                    <div>
-                      <div className="flex items-start gap-3">
-                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-200/80 bg-[#FAFAFA] font-mono text-[14px] font-semibold text-zinc-700">
-                          {s.name[0].toUpperCase()}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate text-[14px] font-semibold text-zinc-900">{s.title}</span>
-                            <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
-                              {s.version}
+                <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3">
+                  {filteredSkills.map((s) => {
+                    const isInstalled = installedSkillNames.has(s.name.toLowerCase());
+                    const isBusy = installingSkill === s.name;
+                    return (
+                      <div
+                        key={s.name}
+                        className="flex flex-col justify-between rounded-2xl border border-zinc-200/90 bg-white p-4 transition-all hover:border-zinc-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.04)]"
+                      >
+                        <div>
+                          <div className="flex items-start gap-3">
+                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-200/80 bg-[#FAFAFA] font-mono text-[14px] font-semibold text-zinc-700">
+                              {s.name[0].toUpperCase()}
                             </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate text-[14px] font-semibold text-zinc-900">{s.title}</span>
+                                <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
+                                  {s.version}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 text-[11.5px] text-zinc-400">
+                                {s.author} · /{s.name}
+                              </div>
+                            </div>
                           </div>
-                          <div className="mt-0.5 text-[11.5px] text-zinc-400">
-                            {s.author} · /{s.name}
+                          <p className="mt-3 line-clamp-2 text-[12.5px] leading-relaxed text-zinc-600">{s.desc}</p>
+                          <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700">
+                              <ShieldCheck className="h-3 w-3" /> 官方验证
+                            </span>
+                            {s.tags.map((t) => (
+                              <span key={t} className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-[11px] text-zinc-500">
+                                {t}
+                              </span>
+                            ))}
                           </div>
                         </div>
-                      </div>
-                      <p className="mt-3 line-clamp-2 text-[12.5px] leading-relaxed text-zinc-600">{s.desc}</p>
-                      <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                        <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700">
-                          <ShieldCheck className="h-3 w-3" /> 官方验证
-                        </span>
-                        {s.tags.map((t) => (
-                          <span key={t} className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-[11px] text-zinc-500">
-                            {t}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
 
-                    <div className="mt-4 flex items-center justify-between border-t border-zinc-100 pt-3">
-                      <span className="font-mono text-[11px] text-zinc-400">{s.category}</span>
-                      {isInstalled ? (
-                        <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1 text-[12px] font-medium text-emerald-700">
-                          <Check className="h-3.5 w-3.5" /> 已安装
-                        </span>
-                      ) : (
-                        <button
-                          onClick={() => void installSkillPreset(s)}
-                          disabled={isBusy}
-                          className="inline-flex items-center gap-1 rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1 text-[12px] font-medium text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
-                        >
-                          {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
-                          <span>安装</span>
-                        </button>
-                      )}
-                    </div>
+                        <div className="mt-4 flex items-center justify-between border-t border-zinc-100 pt-3">
+                          <span className="font-mono text-[11px] text-zinc-400">{s.category}</span>
+                          {isInstalled ? (
+                            <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1 text-[12px] font-medium text-emerald-700">
+                              <Check className="h-3.5 w-3.5" /> 已安装
+                            </span>
+                          ) : (
+                            <button
+                              onClick={() => void installSkillPreset(s)}
+                              disabled={isBusy}
+                              className="inline-flex items-center gap-1 rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1 text-[12px] font-medium text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
+                            >
+                              {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                              <span>安装</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {["agent", "react", "typescript", "python", "ui", "git", "testing", "security"].map((topic) => (
+                    <button
+                      key={topic}
+                      onClick={() => setSearch(topic)}
+                      className={`rounded-lg px-2.5 py-1 font-mono text-[12px] transition-colors cursor-pointer ${
+                        (search.trim().toLowerCase() || "agent") === topic
+                          ? "bg-zinc-900 font-medium text-white"
+                          : "bg-[#F4F4F5] text-zinc-600 hover:bg-zinc-200/70"
+                      }`}
+                    >
+                      {topic}
+                    </button>
+                  ))}
+                </div>
+                {remoteError && (
+                  <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-[12.5px] text-rose-700">
+                    {remoteError}
                   </div>
-                );
-              })}
-            </div>
+                )}
+                {remoteLoading ? (
+                  <div className="flex items-center justify-center py-16 text-[13px] text-zinc-400">
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 正在从 Skills.sh 拉取在线技能...
+                  </div>
+                ) : remoteSkills.length === 0 ? (
+                  <div className="py-16 text-center text-[13px] text-zinc-400">未找到匹配的 Skills.sh 技能</div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3">
+                    {remoteSkills.map((item) => {
+                      const isInstalled = installedSkillNames.has(item.skillId.toLowerCase());
+                      const isBusy = installingSkill === item.id;
+                      return (
+                        <div
+                          key={item.id}
+                          className="flex flex-col justify-between rounded-2xl border border-zinc-200/90 bg-white p-4 transition-all hover:border-zinc-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.04)]"
+                        >
+                          <div className="flex items-start gap-3">
+                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-200/80 bg-[#FAFAFA] font-mono text-[14px] font-semibold text-zinc-700">
+                              {(item.name || "S")[0].toUpperCase()}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-[14px] font-semibold text-zinc-900">{item.name}</div>
+                              <div className="mt-0.5 truncate font-mono text-[11.5px] text-zinc-400">
+                                Skills.sh · {item.source}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="mt-4 flex items-center justify-between border-t border-zinc-100 pt-3">
+                            <span className="font-mono text-[11.5px] text-zinc-400">
+                              {item.installs ? `↓ ${fmtInstalls(item.installs)}` : "社区技能"}
+                            </span>
+                            {isInstalled ? (
+                              <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1 text-[12px] font-medium text-emerald-700">
+                                <Check className="h-3.5 w-3.5" /> 已安装
+                              </span>
+                            ) : (
+                              <button
+                                onClick={() => void installRemoteSkill(item)}
+                                disabled={isBusy}
+                                className="inline-flex items-center gap-1 rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1 text-[12px] font-medium text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
+                              >
+                                {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                                <span>安装</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </>
         )}
 
