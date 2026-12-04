@@ -10,6 +10,7 @@ import { CommandPalette, ConnectorsView, SettingsView } from "./components/Studi
 import { SchedulesView } from "./components/SchedulesView";
 import { MobileConnectView } from "./components/MobileConnectView";
 import { TerminalDrawer } from "./components/TerminalDrawer";
+import { ActivityPopoverButton, OpenInEditorButton } from "./components/TopBarExtras";
 
 export const App: React.FC = () => {
   const isElectron = Boolean(window.dancoderDesktop?.isElectron);
@@ -891,6 +892,12 @@ export const App: React.FC = () => {
               </div>
 
               <div className={`flex shrink-0 items-center gap-1 ${isElectron ? "electron-no-drag" : ""}`}>
+                <OpenInEditorButton />
+                <ActivityPopoverButton
+                  state={state}
+                  onRefreshState={() => void refreshState()}
+                  onOpenHarnessTab={() => openWorkbenchSingleton("harness", "Harness 透视")}
+                />
                 <button
                   onClick={() => setShowTerminal((v) => !v)}
                   className={`rounded-md p-1.5 transition-colors cursor-pointer ${

@@ -121,6 +121,37 @@ export class BackgroundTaskManager {
     }
   }
 
+  listSummaries(): Array<{
+    id: string;
+    label: string;
+    command: string;
+    status: string;
+    startedAt: number;
+    exitedAt?: number;
+    exitCode: number | null;
+  }> {
+    return [...this.tasks.values()].map((r) => ({
+      id: r.id,
+      label: r.label,
+      command: r.command,
+      status: r.status,
+      startedAt: r.startedAt,
+      exitedAt: r.exitedAt,
+      exitCode: r.exitCode,
+    }));
+  }
+
+  clearCompleted(): number {
+    let removed = 0;
+    for (const [id, rec] of this.tasks.entries()) {
+      if (rec.status !== "running") {
+        this.tasks.delete(id);
+        removed++;
+      }
+    }
+    return removed;
+  }
+
   getSummary(arg = ""): string {
     const parts = arg.trim().split(/\s+/).filter(Boolean);
     if (parts[0] === "stop" && parts[1]) {

@@ -114,6 +114,26 @@ export class SubagentRunner {
     }
   }
 
+  listSummaries(): Array<{
+    id: string;
+    role: string;
+    status: string;
+    startedAt: number;
+    finishedAt?: number;
+    tokens: number;
+    readOnly: boolean;
+  }> {
+    return [...this.agents.values()].map((r) => ({
+      id: r.id,
+      role: r.role,
+      status: r.status,
+      startedAt: r.startedAt,
+      finishedAt: r.finishedAt,
+      tokens: r.tokens,
+      readOnly: r.readOnly,
+    }));
+  }
+
   getSummary(arg = ""): string {
     const trimmed = arg.trim();
     if (trimmed === "cleanup") {

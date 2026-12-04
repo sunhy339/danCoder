@@ -178,6 +178,8 @@ export async function startDesktopBridgeServer(
       mcpSummary: controller.mcpClient.getStatusSummary(),
       tasksSummary: controller.backgroundTasks.getSummary(""),
       subagentsSummary: controller.subagentRunner.getSummary(""),
+      subagents: controller.subagentRunner.listSummaries(),
+      backgroundTasks: controller.backgroundTasks.listSummaries(),
     };
   };
 
@@ -847,6 +849,57 @@ export async function startDesktopBridgeServer(
           active: controller.config.workspaceRoot,
           workspaces: workspaceRegistry.list(),
         });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/open-in-editor") {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const target = String((body as Record<string, unknown>).target ?? "vscode");
+        const ws = controller.config.workspaceRoot;
+        try {
+          if (target === "explorer") {
+            if (process.platform === "win32") {
+              spawn("explorer.exe", [ws], { detached: true, stdio: "ignore" }).unref();
+            } else if (process.platform === "darwin") {
+              spawn("open", [ws], { detached: true, stdio: "ignore" }).unref();
+            } else {
+              spawn("xdg-open", [ws], { detached: true, stdio: "ignore" }).unref();
+            }
+          } else if (target === "terminal") {
+            if (process.platform === "win32") {
+              spawn("cmd.exe", ["/c", "start", "powershell.exe", "-NoExit", "-Command", `Set-Location -LiteralPath '${ws.replace(/'/g, "''")}'`], {
+                detached: true,
+                stdio: "ignore",
+                windowsHide: true,
+              }).unref();
+            } else if (process.platform === "darwin") {
+              spawn("open", ["-a", "Terminal", ws], { detached: true, stdio: "ignore" }).unref();
+            } else {
+              spawn("x-terminal-emulator", [], { cwd: ws, detached: true, stdio: "ignore" }).unref();
+            }
+          } else if (target === "cursor") {
+            spawn(process.platform === "win32" ? "cursor.cmd" : "cursor", [ws], {
+              detached: true,
+              stdio: "ignore",
+              shell: process.platform === "win32",
+            }).unref();
+          } else {
+            spawn(process.platform === "win32" ? "code.cmd" : "code", [ws], {
+              detached: true,
+              stdio: "ignore",
+              shell: process.platform === "win32",
+            }).unref();
+          }
+          sendJson(res, 200, { ok: true, target });
+        } catch (err) {
+          sendJson(res, 500, { error: (err as Error).message });
+        }
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/tasks/clear-done") {
+        const removed = controller.backgroundTasks.clearCompleted();
+        sendJson(res, 200, { ok: true, removed, state: buildStateSnapshot() });
         return;
       }
 

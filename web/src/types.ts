@@ -81,6 +81,24 @@ export interface AppState {
   mcpSummary: string;
   tasksSummary: string;
   subagentsSummary: string;
+  subagents?: Array<{
+    id: string;
+    role: string;
+    status: string;
+    startedAt: number;
+    finishedAt?: number;
+    tokens: number;
+    readOnly: boolean;
+  }>;
+  backgroundTasks?: Array<{
+    id: string;
+    label: string;
+    command: string;
+    status: string;
+    startedAt: number;
+    exitedAt?: number;
+    exitCode: number | null;
+  }>;
 }
 
 export interface FileEntry {
