@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Circle,
@@ -7,7 +8,6 @@ import {
   FileCode2,
   FilePenLine,
   FileText,
-  FolderSearch,
   Globe,
   ListChecks,
   Loader2,
@@ -16,13 +16,49 @@ import {
   Wrench,
 } from "lucide-react";
 import type { TimelineItem } from "../types";
-import { DiffView, MarkdownView } from "./MarkdownView";
+import { DiffView } from "./MarkdownView";
 
-function formatThinkingMarkdown(raw: string): string {
-  if (!raw) return "(无推理正文)";
-  // Split concatenated bold reasoning headers like **Title A****Title B** into clean paragraphs
-  return raw.replace(/\*\*(\S[^\n*]*?)\*\*(?=\*\*)/g, "**$1**\n\n").trim();
-}
+const ThinkingProse: React.FC<{ raw: string }> = ({ raw }) => {
+  const cleaned = (raw || "")
+    .replace(/\*\*(\S[^\n*]*?)\*\*(?=\*\*)/g, "**$1**\n\n")
+    .trim();
+  if (!cleaned) {
+    return <div className="text-[12.5px] text-zinc-400">(无推理正文)</div>;
+  }
+  const paragraphs = cleaned.split(/\n{2,}/);
+  return (
+    <div className="space-y-2 text-[13px] leading-[1.68] text-zinc-500">
+      {paragraphs.map((para, idx) => {
+        const trimmed = para.trim();
+        const headingMatch = /^\*\*([^\n*]+)\*\*$/.exec(trimmed);
+        if (headingMatch) {
+          return (
+            <div key={idx} className="text-[13px] font-medium text-zinc-600">
+              {headingMatch[1]}
+            </div>
+          );
+        }
+        // Soft inline bold rendering without harsh black weight
+        const parts = trimmed.split(/(\*\*[^*\n]+\*\*)/g);
+        return (
+          <p key={idx} className="whitespace-pre-wrap">
+            {parts.map((part, pIdx) => {
+              const m = /^\*\*([^*\n]+)\*\*$/.exec(part);
+              if (m) {
+                return (
+                  <span key={pIdx} className="font-medium text-zinc-600">
+                    {m[1]}
+                  </span>
+                );
+              }
+              return <React.Fragment key={pIdx}>{part}</React.Fragment>;
+            })}
+          </p>
+        );
+      })}
+    </div>
+  );
+};
 
 export type ActivityTimelineItem =
   | Extract<TimelineItem, { kind: "thinking" }>
@@ -274,18 +310,18 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
 
   const durationText = fmtDuration(totalMs);
 
-  // Single standalone thinking item: render a clean single-level disclosure (no nested "思考 -> 已思考" wrapper!)
+  // Single standalone thinking item: ultra-clean disclosure matching modern minimal style
   if (items.length === 1 && items[0].kind === "thinking") {
     const only = items[0];
     return (
-      <div className="my-1">
+      <div className="my-1.5">
         <button
           onClick={toggleGroup}
-          className="group inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-[13px] text-zinc-500 hover:bg-zinc-100/80 hover:text-zinc-800 transition-colors cursor-pointer"
+          className="group inline-flex items-center gap-1.5 py-0.5 text-[13px] text-zinc-500 hover:text-zinc-800 transition-colors cursor-pointer"
         >
           {only.streaming && <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />}
           <span>{only.streaming ? "思考中..." : "已思考"}</span>
-          {durationText && <span className="font-mono text-[12px] text-zinc-400">{durationText}</span>}
+          {durationText && <span className="font-mono text-[11.5px] text-zinc-400">{durationText}</span>}
           {groupOpen ? (
             <ChevronDown className="h-3.5 w-3.5 text-zinc-400 group-hover:text-zinc-600" />
           ) : (
@@ -293,8 +329,8 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
           )}
         </button>
         {groupOpen && (
-          <div className="mt-1 ml-2 border-l-2 border-zinc-200/90 pl-3.5 text-[12.5px] leading-relaxed text-zinc-500">
-            <MarkdownView content={formatThinkingMarkdown(only.text)} />
+          <div className="mt-2 pl-0.5">
+            <ThinkingProse raw={only.text} />
           </div>
         )}
       </div>
@@ -327,19 +363,19 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
             if (item.kind === "thinking") {
               return (
                 <div key={item.id} className="relative">
+                  <span className="pointer-events-none absolute -left-[15px] top-[9px] flex h-3.5 w-3.5 items-center justify-center bg-white">
+                    {item.streaming ? (
+                      <Loader2 className="h-3 w-3 animate-spin text-blue-600" />
+                    ) : (
+                      <Circle className="h-2 w-2 text-zinc-300 fill-white" />
+                    )}
+                  </span>
                   <button
                     onClick={() => toggleRow(item.id)}
-                    className="group flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] text-zinc-500 hover:bg-[#F5F5F5] hover:text-zinc-800 transition-colors cursor-pointer"
+                    className="group flex w-full items-center justify-between gap-2 rounded-lg px-1.5 py-1 text-left text-[13px] text-zinc-500 hover:text-zinc-800 transition-colors cursor-pointer"
                   >
-                    <span className="inline-flex items-center gap-2.5 min-w-0">
-                      <span className="-ml-[17px] flex h-3.5 w-3.5 shrink-0 items-center justify-center bg-white">
-                        {item.streaming ? (
-                          <Loader2 className="h-3 w-3 animate-spin text-blue-600" />
-                        ) : (
-                          <Circle className="h-2.5 w-2.5 text-zinc-300 fill-white" />
-                        )}
-                      </span>
-                      <span className="text-zinc-500">{item.streaming ? "思考中..." : "已思考"}</span>
+                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                      <span>{item.streaming ? "思考中..." : "已思考"}</span>
                       <ChevronRight
                         className={`h-3.5 w-3.5 text-zinc-400 transition-transform ${isRowOpen ? "rotate-90" : ""}`}
                       />
@@ -351,8 +387,8 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
                     ) : null}
                   </button>
                   {isRowOpen && (
-                    <div className="mt-1 mb-1.5 ml-2 border-l-2 border-zinc-200/90 pl-3 text-[12.5px] leading-relaxed text-zinc-500">
-                      <MarkdownView content={formatThinkingMarkdown(item.text)} />
+                    <div className="mt-1.5 mb-2 pl-1.5">
+                      <ThinkingProse raw={item.text} />
                     </div>
                   )}
                 </div>
@@ -438,6 +474,23 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
                   <div className="mt-1 mb-2 ml-2">
                     {item.diff ? (
                       <DiffView diff={item.diff} filePath={info.filePath} />
+                    ) : info.category === "plan" && Array.isArray(item.args?.steps) ? (
+                      <div className="rounded-xl border border-zinc-200/80 bg-[#FAFAFA] px-3.5 py-2.5 space-y-1.5">
+                        {(item.args.steps as Array<{ id?: string; title?: string; status?: string }>).map((st, sIdx) => (
+                          <div key={st.id || sIdx} className="flex items-start gap-2 text-[12.5px]">
+                            {st.status === "done" ? (
+                              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                            ) : st.status === "in_progress" ? (
+                              <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-blue-600" />
+                            ) : (
+                              <Circle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-300" />
+                            )}
+                            <span className={st.status === "done" ? "text-zinc-400 line-through" : "text-zinc-700"}>
+                              {st.title || String(st)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
                     ) : (
                       <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-zinc-200 bg-[#FAFAFA] p-3 font-mono text-[12px] leading-relaxed text-zinc-700">
                         {item.output || "(无输出)"}
