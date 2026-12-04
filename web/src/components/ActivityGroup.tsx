@@ -183,7 +183,6 @@ const GenericToolCard: React.FC<{
             onClick={() => {
               navigator.clipboard?.writeText(output || "");
               setCopied(true);
-              toast.success("已复制输出");
               setTimeout(() => setCopied(false), 1400);
             }}
             className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-zinc-500 hover:bg-[var(--dc-hover)] hover:text-zinc-900 cursor-pointer"

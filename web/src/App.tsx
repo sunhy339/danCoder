@@ -904,7 +904,13 @@ export const App: React.FC = () => {
   return (
     <TooltipProvider delayDuration={350}>
     <div className="h-screen w-screen overflow-hidden bg-[var(--dc-bg)] text-[var(--dc-text)]">
-      <Toaster position="bottom-right" richColors />
+      <Toaster
+        position="top-center"
+        toastOptions={{
+          className:
+            "rounded-xl border border-zinc-200/90 bg-white text-zinc-800 shadow-[0_8px_28px_rgba(0,0,0,0.08)] text-[13px]",
+        }}
+      />
       <PanelGroup direction="horizontal" autoSaveId="dancoder-layout-h-v2">
         {showLeft && (
           <>

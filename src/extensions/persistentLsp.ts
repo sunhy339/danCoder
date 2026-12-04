@@ -626,23 +626,28 @@ export class PersistentLspManager {
   }
 
   async diagnoseFile(relPath: string): Promise<string[]> {
-    const abs = resolveSafePath(this.workspaceRoot, relPath);
-    const client = await this.getClientForFile(abs);
-    if (client) {
-      client.syncDocument(abs);
-      await new Promise((r) => setTimeout(r, 150));
-      const diags = client.getDiagnostics(abs);
-      return diags
-        .filter((d) => d.severity === "error")
-        .slice(0, 8)
-        .map((d) => `[LSP:${client.config.languageId}] ${d.file}:${d.line}:${d.column} ${d.message}`);
-    }
-    if (this.isTsJsFile(abs)) {
-      const diags = await this.tsEngine.diagnostics(abs);
-      return diags
-        .filter((d) => d.severity === "error")
-        .slice(0, 8)
-        .map((d) => `[LSP:TS] ${d.file}:${d.line}:${d.column} ${d.message}`);
+    try {
+      const abs = resolveSafePath(this.workspaceRoot, relPath);
+      if (!fs.existsSync(abs)) return [];
+      const client = await this.getClientForFile(abs);
+      if (client) {
+        client.syncDocument(abs);
+        await new Promise((r) => setTimeout(r, 150));
+        const diags = client.getDiagnostics(abs);
+        return diags
+          .filter((d) => d.severity === "error")
+          .slice(0, 8)
+          .map((d) => `[LSP:${client.config.languageId}] ${d.file}:${d.line}:${d.column} ${d.message}`);
+      }
+      if (this.isTsJsFile(abs)) {
+        const diags = await this.tsEngine.diagnostics(abs);
+        return diags
+          .filter((d) => d.severity === "error")
+          .slice(0, 8)
+          .map((d) => `[LSP:TS] ${d.file}:${d.line}:${d.column} ${d.message}`);
+      }
+    } catch {
+      // Never propagate LSP diagnostic errors to the main agent loop
     }
     return [];
   }

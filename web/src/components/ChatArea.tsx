@@ -739,7 +739,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       <button
                         onClick={() => {
                           navigator.clipboard?.writeText(item.text);
-                          toast.success("已复制消息");
                         }}
                         className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
                       >
@@ -782,7 +781,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       <button
                         onClick={() => {
                           navigator.clipboard?.writeText(item.text);
-                          toast.success("已复制回复全文");
                         }}
                         className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
                       >

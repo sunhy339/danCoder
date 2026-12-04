@@ -52,7 +52,6 @@ const MermaidBlock: React.FC<{ code: string }> = ({ code }) => {
   const onCopy = () => {
     navigator.clipboard?.writeText(code);
     setCopied(true);
-    toast.success("已复制 Mermaid 源码");
     setTimeout(() => setCopied(false), 1500);
   };
 
@@ -131,7 +130,6 @@ const PreBlock: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
   const onCopy = () => {
     navigator.clipboard?.writeText(rawCode);
     setCopied(true);
-    toast.success("已复制代码块");
     setTimeout(() => setCopied(false), 1500);
   };
 
@@ -335,7 +333,6 @@ export const JsonCodeCard: React.FC<{
             e.stopPropagation();
             navigator.clipboard?.writeText(formatted);
             setCopied(true);
-            toast.success("已复制 JSON");
             setTimeout(() => setCopied(false), 1400);
           }}
           className="inline-flex items-center gap-1 rounded-md border border-[var(--dc-border)] bg-white px-2 py-0.5 text-[11px] text-zinc-600 hover:text-zinc-900 cursor-pointer"
@@ -448,7 +445,6 @@ export const DiffView: React.FC<{
     if (!filePath) return;
     navigator.clipboard?.writeText(filePath);
     setCopied(true);
-    toast.success(`已复制路径 ${filePath}`);
     setTimeout(() => setCopied(false), 1500);
   };
 

@@ -70,7 +70,7 @@ export class AgentController {
   diagnosticsEngine: DiagnosticsEngine;
   readonly backgroundTasks: BackgroundTaskManager;
   repoMapEngine: RepoMapEngine;
-  readonly persistentLsp: PersistentLspManager;
+  persistentLsp: PersistentLspManager;
   readonly browserController: BrowserController;
   contextManager: ContextManager;
   private sandbox: SandboxBackend;
@@ -173,10 +173,14 @@ export class AgentController {
     this.hookEngine.registerPostTool(async ({ toolName, args, isError }) => {
       if (isError) return;
       if ((toolName === "write_file" || toolName === "edit_file") && typeof args.path === "string") {
-        const lspNotes = await this.persistentLsp.diagnoseFile(args.path);
-        if (lspNotes.length > 0) return { extraNotes: lspNotes };
-        const notes = await this.diagnosticsEngine.diagnoseFile(args.path);
-        if (notes.length > 0) return { extraNotes: notes };
+        try {
+          const lspNotes = await this.persistentLsp.diagnoseFile(args.path);
+          if (lspNotes.length > 0) return { extraNotes: lspNotes };
+          const notes = await this.diagnosticsEngine.diagnoseFile(args.path);
+          if (notes.length > 0) return { extraNotes: notes };
+        } catch {
+          // Post-write diagnostics must never fail or crash a completed file write
+        }
       }
     });
 
@@ -897,6 +901,8 @@ export class AgentController {
     this.memoryStore = new MemoryStore(resolved);
     this.diagnosticsEngine = new DiagnosticsEngine(resolved);
     this.repoMapEngine = new RepoMapEngine(resolved);
+    this.persistentLsp.dispose();
+    this.persistentLsp = new PersistentLspManager(resolved, this.config.lspServers ?? []);
 
     this.session = new SessionStore(
       this.config.sessionsDir,
@@ -920,6 +926,7 @@ export class AgentController {
     this.applySessionPermissionMode(this.defaultPermissionMode, false);
 
     this.pluginLoader.registerService("sandbox", this.sandbox);
+    this.pluginLoader.registerService("lsp", this.persistentLsp);
     this.pluginLoader.registerService("repoMap", this.repoMapEngine);
     this.pluginLoader.registerService("config", this.config);
 
