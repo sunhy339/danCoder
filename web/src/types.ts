@@ -67,6 +67,12 @@ export interface AppState {
   maxContextTokens: number;
   compactThresholdRatio: number;
   contextTokens: number;
+  contextBreakdown?: {
+    messages: number;
+    systemAndTools: number;
+    skillsAndMemory: number;
+    mcpTools: Array<{ name: string; tokens: number }>;
+  };
   usage: TokenUsage;
   cacheHitRate: number;
   estimatedCostUsd: number;
@@ -84,11 +90,14 @@ export interface AppState {
   subagents?: Array<{
     id: string;
     role: string;
+    task?: string;
     status: string;
     startedAt: number;
     finishedAt?: number;
     tokens: number;
     readOnly: boolean;
+    traceCount?: number;
+    lastStep?: string;
   }>;
   backgroundTasks?: Array<{
     id: string;

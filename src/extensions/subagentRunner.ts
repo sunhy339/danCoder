@@ -31,6 +31,7 @@ export interface SubagentDependencies {
 export interface SubagentRecord {
   id: string;
   role: string;
+  task: string;
   readOnly: boolean;
   status: "running" | "done" | "error" | "aborted";
   worktreePath?: string;
@@ -117,21 +118,70 @@ export class SubagentRunner {
   listSummaries(): Array<{
     id: string;
     role: string;
+    task: string;
     status: string;
     startedAt: number;
     finishedAt?: number;
     tokens: number;
     readOnly: boolean;
+    traceCount: number;
+    lastStep?: string;
   }> {
     return [...this.agents.values()].map((r) => ({
       id: r.id,
       role: r.role,
+      task: r.task,
       status: r.status,
       startedAt: r.startedAt,
       finishedAt: r.finishedAt,
       tokens: r.tokens,
       readOnly: r.readOnly,
+      traceCount: r.trace.length,
+      lastStep: r.trace[r.trace.length - 1],
     }));
+  }
+
+  getDetail(id: string): {
+    id: string;
+    role: string;
+    task: string;
+    status: string;
+    readOnly: boolean;
+    worktreePath?: string;
+    branchName?: string;
+    startedAt: number;
+    finishedAt?: number;
+    tokens: number;
+    trace: string[];
+    lastOutput: string;
+    messages: Array<{ role: string; content: string; toolName?: string }>;
+  } | null {
+    const rec = this.agents.get(id.trim());
+    if (!rec) return null;
+    const rawMsgs = rec.session.getActiveViewMessages();
+    const messages = rawMsgs
+      .filter((m) => m.role === "user" || m.role === "assistant" || m.role === "tool")
+      .map((m) => ({
+        role: m.role,
+        content: typeof m.content === "string" ? m.content : "",
+        toolName: m.toolName,
+      }))
+      .filter((m) => m.content.trim().length > 0);
+    return {
+      id: rec.id,
+      role: rec.role,
+      task: rec.task,
+      status: rec.status,
+      readOnly: rec.readOnly,
+      worktreePath: rec.worktreePath,
+      branchName: rec.branchName,
+      startedAt: rec.startedAt,
+      finishedAt: rec.finishedAt,
+      tokens: rec.tokens,
+      trace: rec.trace.slice(-60),
+      lastOutput: rec.lastOutput,
+      messages: messages.slice(-40),
+    };
   }
 
   getSummary(arg = ""): string {
@@ -153,7 +203,7 @@ export class SubagentRunner {
         ...(rec.trace.length > 0 ? rec.trace.slice(-20).map((t) => `  ${t}`) : ["  (no steps recorded yet)"]),
         "",
         "Latest Output Preview:",
-        rec.lastOutput ? rec.lastOutput.slice(0, 600) : "  (still running or empty)",
+        rec.lastOutput ? rec.lastOutput.slice(0, 6000) : "  (still running or empty)",
       ].filter((l) => l !== "");
       return lines.join("\n");
     }
@@ -312,6 +362,7 @@ export class SubagentRunner {
         const record: SubagentRecord = {
           id: agentId,
           role: args.role,
+          task: args.task,
           readOnly,
           status: "running",
           worktreePath,
@@ -409,11 +460,28 @@ export class SubagentRunner {
         },
         required: ["agent_id"],
       },
-      execute: async (args) => {
+      execute: async (args, ctx) => {
         const rec = this.agents.get(args.agent_id);
         if (!rec) return { output: `Subagent "${args.agent_id}" not found.`, isError: true };
         if (args.wait && rec.activePromise) {
-          await rec.activePromise;
+          let lastTraceLen = rec.trace.length;
+          ctx.onOutput?.(`正在等待子 Agent「${rec.role}」(#${rec.id}) 完成...\n`);
+          const heartbeat = setInterval(() => {
+            if (rec.status !== "running") return;
+            const sec = Math.round((Date.now() - rec.startedAt) / 1000);
+            if (rec.trace.length > lastTraceLen) {
+              const latest = rec.trace[rec.trace.length - 1];
+              lastTraceLen = rec.trace.length;
+              ctx.onOutput?.(`[${sec}s] ${latest}\n`);
+            } else {
+              ctx.onOutput?.(`[${sec}s] 子 Agent「${rec.role}」仍在运行中 (${rec.trace.length} 步)...\n`);
+            }
+          }, 4000);
+          try {
+            await rec.activePromise;
+          } finally {
+            clearInterval(heartbeat);
+          }
         }
         return { output: this.getSummary(args.agent_id) };
       },

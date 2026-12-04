@@ -92,7 +92,11 @@ export const App: React.FC = () => {
   const nextId = () => `t_${++idSeq.current}`;
   const activeAssistantId = useRef<string | null>(null);
   const activeThinkingId = useRef<string | null>(null);
-  const streamMetricsRef = useRef<{ startedAt: number; chars: number }>({ startedAt: 0, chars: 0 });
+  const streamMetricsRef = useRef<{ startedAt: number; lastDeltaAt: number; chars: number }>({
+    startedAt: 0,
+    lastDeltaAt: 0,
+    chars: 0,
+  });
   const [tokensPerSec, setTokensPerSec] = useState(0);
 
   const upsertSessionTab = (sessionId: string, title: string) => {
@@ -174,11 +178,13 @@ export const App: React.FC = () => {
       };
       switch (ev.type) {
         case "thinking_delta": {
-          if (!streamMetricsRef.current.startedAt) {
-            streamMetricsRef.current = { startedAt: Date.now(), chars: 0 };
+          const nowTs = Date.now();
+          if (!streamMetricsRef.current.startedAt || nowTs - streamMetricsRef.current.lastDeltaAt > 3000) {
+            streamMetricsRef.current = { startedAt: nowTs, lastDeltaAt: nowTs, chars: 0 };
           }
+          streamMetricsRef.current.lastDeltaAt = nowTs;
           streamMetricsRef.current.chars += String(ev.delta ?? "").length;
-          const elapsedS = Math.max(0.25, (Date.now() - streamMetricsRef.current.startedAt) / 1000);
+          const elapsedS = Math.max(0.25, (nowTs - streamMetricsRef.current.startedAt) / 1000);
           setTokensPerSec(Math.max(1, Math.round(streamMetricsRef.current.chars / 3.5 / elapsedS)));
           const curId = activeThinkingId.current;
           if (!curId) {
@@ -196,11 +202,13 @@ export const App: React.FC = () => {
           break;
         }
         case "text_delta": {
-          if (!streamMetricsRef.current.startedAt) {
-            streamMetricsRef.current = { startedAt: Date.now(), chars: 0 };
+          const nowTs = Date.now();
+          if (!streamMetricsRef.current.startedAt || nowTs - streamMetricsRef.current.lastDeltaAt > 3000) {
+            streamMetricsRef.current = { startedAt: nowTs, lastDeltaAt: nowTs, chars: 0 };
           }
+          streamMetricsRef.current.lastDeltaAt = nowTs;
           streamMetricsRef.current.chars += String(ev.delta ?? "").length;
-          const elapsedS = Math.max(0.25, (Date.now() - streamMetricsRef.current.startedAt) / 1000);
+          const elapsedS = Math.max(0.25, (nowTs - streamMetricsRef.current.startedAt) / 1000);
           setTokensPerSec(Math.max(1, Math.round(streamMetricsRef.current.chars / 3.5 / elapsedS)));
           if (activeThinkingId.current) {
             const tid = activeThinkingId.current;
@@ -364,7 +372,7 @@ export const App: React.FC = () => {
         case "turn_end": {
           activeAssistantId.current = null;
           activeThinkingId.current = null;
-          streamMetricsRef.current = { startedAt: 0, chars: 0 };
+          streamMetricsRef.current = { startedAt: 0, lastDeltaAt: 0, chars: 0 };
           const now = Date.now();
           updateTarget((prev) =>
             prev.map((it) =>
@@ -425,7 +433,7 @@ export const App: React.FC = () => {
     setActiveView("chat");
     activeAssistantId.current = null;
     activeThinkingId.current = null;
-    streamMetricsRef.current = { startedAt: 0, chars: 0 };
+    streamMetricsRef.current = { startedAt: 0, lastDeltaAt: 0, chars: 0 };
     setTokensPerSec(0);
     if (data.state) {
       activeSessionIdRef.current = data.state.sessionId;
@@ -446,7 +454,7 @@ export const App: React.FC = () => {
     setActiveView("chat");
     activeAssistantId.current = null;
     activeThinkingId.current = null;
-    streamMetricsRef.current = { startedAt: 0, chars: 0 };
+    streamMetricsRef.current = { startedAt: 0, lastDeltaAt: 0, chars: 0 };
     setTokensPerSec(0);
     if (data.state) {
       activeSessionIdRef.current = data.state.sessionId;
@@ -624,7 +632,7 @@ export const App: React.FC = () => {
     activeSessionIdRef.current = nextState.sessionId;
     activeAssistantId.current = null;
     activeThinkingId.current = null;
-    streamMetricsRef.current = { startedAt: 0, chars: 0 };
+    streamMetricsRef.current = { startedAt: 0, lastDeltaAt: 0, chars: 0 };
     setTokensPerSec(0);
     setAgentStatus({ state: "idle", step: 0 });
     setQueuedSteers([]);

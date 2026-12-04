@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
+  Bot,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -107,10 +108,11 @@ function countOutputLines(output?: string): number {
   return trimmed.split("\n").length;
 }
 
-type ToolCategory = "edit" | "shell" | "read" | "search" | "plan" | "web" | "other";
+type ToolCategory = "edit" | "shell" | "read" | "search" | "plan" | "web" | "subagent" | "other";
 
 function classifyTool(toolName: string): ToolCategory {
   const n = toolName.toLowerCase();
+  if (n.includes("subagent")) return "subagent";
   if (n.includes("edit") || n.includes("write") || n.includes("patch") || n.includes("create_file")) return "edit";
   if (n.includes("shell") || n.includes("bash") || n.includes("exec") || n.includes("command")) return "shell";
   if (n.includes("read") || n.includes("list_dir") || n.includes("ls") || n.includes("repomap") || n.includes("repo_map")) {
@@ -180,6 +182,29 @@ function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
   if (cat === "web") {
     const q = (typeof args.query === "string" && args.query) || (typeof args.url === "string" && args.url) || "";
     return { category: cat, label: q ? `网页检索 ${q.slice(0, 44)}` : "网页检索" };
+  }
+  if (cat === "subagent") {
+    const n = item.toolName.toLowerCase();
+    if (n.includes("delegate")) {
+      const role = typeof args.role === "string" ? args.role.trim() : "";
+      const task = typeof args.task === "string" ? args.task.trim() : "";
+      return {
+        category: cat,
+        label: role ? `委派子 Agent · ${role}` : "委派子 Agent",
+        metaRight: args.background ? "后台并行" : task ? `${Math.min(task.length, 999)}字任务` : undefined,
+      };
+    }
+    if (n.includes("check")) {
+      const aid = typeof args.agent_id === "string" ? args.agent_id : "";
+      return {
+        category: cat,
+        label: args.wait ? `等待子 Agent · ${aid || "完成"}` : `查看子 Agent · ${aid}`,
+      };
+    }
+    if (n.includes("send")) {
+      const aid = typeof args.agent_id === "string" ? args.agent_id : "";
+      return { category: cat, label: `向子 Agent 发送消息 · ${aid}` };
+    }
   }
   return { category: cat, label: item.toolName };
 }
@@ -260,6 +285,8 @@ const CategoryIcon: React.FC<{ category: ToolCategory; running?: boolean }> = ({
       return <ListChecks className={cls} />;
     case "web":
       return <Globe className={cls} />;
+    case "subagent":
+      return <Bot className={cls} />;
     default:
       return <Wrench className={cls} />;
   }
@@ -490,6 +517,15 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
                             </span>
                           </div>
                         ))}
+                      </div>
+                    ) : item.status === "running" && !item.output ? (
+                      <div className="flex items-center gap-2 rounded-xl border border-blue-100 bg-blue-50/40 px-3.5 py-2.5 text-[12px] text-blue-700">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                        <span>
+                          {info.category === "subagent"
+                            ? "子 Agent 正在独立思考并执行任务中，可在右上角「活动」面板查看实时轨迹..."
+                            : "正在执行中，请稍候..."}
+                        </span>
                       </div>
                     ) : (
                       <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-zinc-200 bg-[#FAFAFA] p-3 font-mono text-[12px] leading-relaxed text-zinc-700">

@@ -154,6 +154,48 @@ export async function startDesktopBridgeServer(
     } catch {
       gitBranch = "";
     }
+    const currentContextTokens =
+      recentMessages.length === 0 && usage.totalTokens === 0
+        ? 0
+        : (sessionContextTokens.get(controller.getSessionId()) ??
+          (usage.promptTokens || usage.totalTokens || 0));
+
+    // Compute realistic breakdown of the current context window
+    const mcpGroups = new Map<string, number>();
+    try {
+      for (const td of controller.mcpClient.createToolDefinitions()) {
+        const m = td.name.match(/^mcp__([^_]+)__/);
+        const srv = m ? m[1] : "MCP";
+        const est = Math.ceil((td.name.length + (td.description?.length ?? 0) + JSON.stringify(td.jsonSchema ?? {}).length) / 3.5);
+        mcpGroups.set(srv, (mcpGroups.get(srv) ?? 0) + est);
+      }
+    } catch {
+      // ignore
+    }
+    const mcpToolsBreakdown = [...mcpGroups.entries()].map(([name, tokens]) => ({ name, tokens }));
+    const totalMcpTokens = mcpToolsBreakdown.reduce((s, x) => s + x.tokens, 0);
+    const skillsMemoryRaw =
+      Math.ceil((controller.skillLoader.buildPromptSection()?.length ?? 0) / 3.5) +
+      Math.ceil((controller.memoryStore.buildPromptSection()?.length ?? 0) / 3.5);
+    const baseSystemToolsRaw = 3200;
+    const contextBreakdown =
+      currentContextTokens <= 0
+        ? { messages: 0, systemAndTools: 0, skillsAndMemory: 0, mcpTools: [] as Array<{ name: string; tokens: number }> }
+        : (() => {
+            const sysTools = Math.min(currentContextTokens, baseSystemToolsRaw);
+            const rem1 = Math.max(0, currentContextTokens - sysTools);
+            const skillsMem = Math.min(rem1, skillsMemoryRaw);
+            const rem2 = Math.max(0, rem1 - skillsMem);
+            const clampedMcpTotal = Math.min(rem2, totalMcpTokens);
+            const messages = Math.max(0, rem2 - clampedMcpTotal);
+            return {
+              messages,
+              systemAndTools: sysTools,
+              skillsAndMemory: skillsMem,
+              mcpTools: mcpToolsBreakdown,
+            };
+          })();
+
     return {
       workspaceRoot: controller.config.workspaceRoot,
       gitBranch,
@@ -172,11 +214,8 @@ export async function startDesktopBridgeServer(
       sandboxMode: controller.config.sandboxMode,
       maxContextTokens: controller.config.maxContextTokens,
       compactThresholdRatio: controller.config.compactThresholdRatio,
-      contextTokens:
-        recentMessages.length === 0 && usage.totalTokens === 0
-          ? 0
-          : (sessionContextTokens.get(controller.getSessionId()) ??
-            (usage.promptTokens || usage.totalTokens || 0)),
+      contextTokens: currentContextTokens,
+      contextBreakdown,
       usage,
       cacheHitRate,
       estimatedCostUsd,
@@ -1308,6 +1347,17 @@ export async function startDesktopBridgeServer(
         } catch (err) {
           sendJson(res, 500, { error: (err as Error).message });
         }
+        return;
+      }
+
+      if (method === "GET" && pathname.startsWith("/api/subagents/")) {
+        const subId = decodeURIComponent(pathname.slice("/api/subagents/".length)).trim();
+        const detail = controller.subagentRunner.getDetail(subId);
+        if (!detail) {
+          sendJson(res, 404, { error: `Subagent "${subId}" not found` });
+          return;
+        }
+        sendJson(res, 200, { detail });
         return;
       }
 

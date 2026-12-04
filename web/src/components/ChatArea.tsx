@@ -331,16 +331,22 @@ const ContextRing: React.FC<{
 
   const maxTokens = Math.max(1, state.maxContextTokens || 128000);
   const usedTokens = Math.max(0, state.contextTokens || 0);
-  const cachedTokens = Math.max(0, state.usage.cachedTokens || 0);
-  const completionTokens = Math.max(0, state.usage.completionTokens || 0);
-  const promptNetTokens = Math.max(0, usedTokens - completionTokens);
-  const compactPct = Math.round((state.compactThresholdRatio || 0.8) * 100);
+  const bd = state.contextBreakdown;
 
-  const breakdownRows = [
-    { label: "Messages", value: promptNetTokens, color: "bg-violet-500" },
-    { label: "Output", value: completionTokens, color: "bg-blue-500" },
-    { label: "Prompt Cache", value: cachedTokens, color: "bg-emerald-500" },
-  ];
+  const breakdownRows: Array<{ label: string; value: number; color: string }> = bd
+    ? [
+        { label: "Messages", value: bd.messages, color: "bg-violet-500" },
+        { label: "System & tools", value: bd.systemAndTools, color: "bg-blue-500" },
+        ...(bd.skillsAndMemory > 0
+          ? [{ label: "Skills & Memory", value: bd.skillsAndMemory, color: "bg-amber-500" }]
+          : []),
+        ...bd.mcpTools.map((m) => ({
+          label: `MCP tools (${m.name})`,
+          value: m.tokens,
+          color: "bg-sky-500",
+        })),
+      ]
+    : [{ label: "Messages", value: usedTokens, color: "bg-violet-500" }];
 
   return (
     <div ref={wrapRef} className="relative">
