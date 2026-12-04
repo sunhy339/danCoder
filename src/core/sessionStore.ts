@@ -215,7 +215,11 @@ export class SessionStore {
           if (rec.type === "message") {
             messageCount += 1;
             if (!preview && rec.message.role === "user") {
-              preview = rec.message.content.replace(/\s+/g, " ").slice(0, 60);
+              const cleaned = rec.message.content
+                .replace(/<attached_(?:directory|file)\b[\s\S]*$/i, "")
+                .replace(/\s+/g, " ")
+                .trim();
+              preview = cleaned.slice(0, 60);
             }
           }
         }

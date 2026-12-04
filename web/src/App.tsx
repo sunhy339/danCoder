@@ -46,7 +46,10 @@ export const App: React.FC = () => {
         : { id: nextId(), kind: "assistant" as const, text: m.content },
     );
   };
-  const [agentStatus, setAgentStatus] = useState<{ state: string; step: number }>({ state: "idle", step: 0 });
+  const [agentStatus, setAgentStatus] = useState<{ state: string; step: number; sessionId?: string }>({
+    state: "idle",
+    step: 0,
+  });
   const [input, setInput] = useState("");
   const [images, setImages] = useState<ImageChip[]>([]);
   const [queuedSteers, setQueuedSteers] = useState<Array<{ id: string; text: string }>>([]);
@@ -237,6 +240,7 @@ export const App: React.FC = () => {
               args: ev.args ?? {},
               status: "running",
               output: "",
+              startedAt: now,
             },
           ]);
           break;
@@ -250,6 +254,7 @@ export const App: React.FC = () => {
           break;
         }
         case "tool_end": {
+          const endNow = Date.now();
           updateTarget((prev) =>
             prev.map((it) =>
               it.kind === "tool" && it.callId === ev.callId
@@ -258,7 +263,12 @@ export const App: React.FC = () => {
                     status: ev.isError ? "error" : "ok",
                     output: ev.summary,
                     diff: ev.diff,
-                    durationMs: ev.durationMs,
+                    durationMs:
+                      typeof ev.durationMs === "number" && ev.durationMs > 0
+                        ? ev.durationMs
+                        : (it as { startedAt?: number }).startedAt
+                          ? Math.max(1, endNow - ((it as { startedAt?: number }).startedAt ?? endNow))
+                          : it.durationMs,
                   }
                 : it,
             ),
@@ -284,10 +294,13 @@ export const App: React.FC = () => {
           ]);
           break;
         }
+        case "agent_status": {
+          setAgentStatus({ state: ev.state, step: ev.step ?? 0, sessionId: evSid || undefined });
+          if (ev.state === "idle") void refreshState();
+          break;
+        }
         case "status_update": {
-          if (!evSid || evSid === activeSessionIdRef.current) {
-            setAgentStatus({ state: ev.state, step: ev.step });
-          }
+          setAgentStatus({ state: ev.state, step: ev.step, sessionId: evSid || undefined });
           setState((prev) =>
             prev
               ? {
@@ -463,7 +476,7 @@ export const App: React.FC = () => {
       setQueuedSteers((prev) => [...prev, { id: nextId(), text }]);
     } else {
       if (!isLocalInstantCmd) {
-        setAgentStatus({ state: "thinking", step: 1 });
+        setAgentStatus({ state: "thinking", step: 1, sessionId: state?.sessionId });
       }
       setTimeline((prev) => [
         ...prev,
@@ -712,7 +725,7 @@ export const App: React.FC = () => {
     );
   }
 
-  const busy = agentStatus.state !== "idle";
+  const busy = agentStatus.state !== "idle" && (!agentStatus.sessionId || agentStatus.sessionId === state.sessionId);
   const currentSess = state.sessions.find((s) => s.sessionId === state.sessionId);
 
   return (

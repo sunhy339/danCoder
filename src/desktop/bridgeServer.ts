@@ -163,7 +163,7 @@ export async function startDesktopBridgeServer(
       sandboxMode: controller.config.sandboxMode,
       maxContextTokens: controller.config.maxContextTokens,
       compactThresholdRatio: controller.config.compactThresholdRatio,
-      contextTokens: lastContextTokens,
+      contextTokens: lastContextTokens > 0 ? lastContextTokens : (usage.promptTokens || usage.totalTokens || 0),
       usage,
       cacheHitRate,
       estimatedCostUsd,

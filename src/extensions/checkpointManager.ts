@@ -81,7 +81,11 @@ export class CheckpointManager {
     const entry: CheckpointEntry = {
       id,
       turnIndex,
-      promptPreview: promptText.replace(/\s+/g, " ").trim().slice(0, 60),
+      promptPreview: promptText
+        .replace(/<attached_(?:directory|file)\b[\s\S]*$/i, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 60),
       recordCountBefore,
       createdAt: Date.now(),
       files: {},

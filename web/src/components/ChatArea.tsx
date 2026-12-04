@@ -35,6 +35,7 @@ import type { AppState, ImageChip, TimelineItem } from "../types";
 import { DiffView, MarkdownView } from "./MarkdownView";
 import { Dropdown, type DropdownOption } from "./Dropdown";
 import { ActivityGroup, type ActivityTimelineItem } from "./ActivityGroup";
+import { TraceView } from "./TraceView";
 
 interface ChatAreaProps {
   state: AppState;
@@ -116,13 +117,12 @@ const UserMessageContent: React.FC<{
   text: string;
   onOpenFileTab?: (relPath: string) => void;
 }> = ({ text, onOpenFileTab }) => {
-  const mentions = extractMentions(text);
+  const withoutXml = text.replace(/<attached_(?:directory|file)\b[\s\S]*$/i, "").trim();
+  const mentions = extractMentions(withoutXml);
   if (mentions.length === 0) {
-    return <>{text}</>;
+    return <>{withoutXml || text}</>;
   }
-  // Strip mentions into clean top chips when they appear as prefix/standalone tokens,
-  // and render any remaining text cleanly below.
-  const cleanedText = text
+  const cleanedText = withoutXml
     .replace(new RegExp(MENTION_RE.source, "g"), "")
     .replace(/[ \t]{2,}/g, " ")
     .trim();
@@ -921,7 +921,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
   const wsName = state.workspaceRoot.split(/[\\/]/).filter(Boolean).pop() || state.workspaceRoot;
   const currentSess = state.sessions.find((s) => s.sessionId === state.sessionId);
-  const sessionTitle = currentSess?.preview || "新对话 · DanCoder 工作台";
+  const sessionTitle =
+    currentSess?.preview?.replace(/<attached_(?:directory|file)\b[\s\S]*$/i, "").trim() || "新对话 · DanCoder 工作台";
   const ctxPct = Math.min(100, Math.round((state.contextTokens / Math.max(1, state.maxContextTokens)) * 100));
 
   const latestCp = state.checkpoints[state.checkpoints.length - 1];
@@ -1076,7 +1077,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         </div>
       </div>
 
-      {/* Airy Scrollable Stream with Smart Auto-Scroll */}
+      {/* Trace View Mode vs Chat Stream */}
+      {viewMode === "trace" && timeline.length > 0 ? (
+        <TraceView timeline={timeline} />
+      ) : (
       <div
         ref={scrollBoxRef}
         onScroll={() => {
@@ -1101,53 +1105,18 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         }
       >
         <div className="mx-auto max-w-[780px] space-y-5">
-          {viewMode === "trace" && timeline.length > 0 && (() => {
-            const tools = timeline.filter((it): it is Extract<TimelineItem, { kind: "tool" }> => it.kind === "tool");
-            const thinks = timeline.filter((it) => it.kind === "thinking");
-            const totalToolMs = tools.reduce((s, t) => s + (t.durationMs ?? 0), 0);
-            const errCount = tools.filter((t) => t.status === "error").length;
-            return (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-[#FAFAFA] px-3.5 py-2 text-[12px]">
-                <div className="inline-flex items-center gap-1.5 font-medium text-zinc-700">
-                  <Activity className="h-3.5 w-3.5 text-blue-600" />
-                  <span>执行轨迹</span>
-                </div>
-                <div className="flex flex-wrap items-center gap-3 font-mono text-[11.5px] text-zinc-500">
-                  <span>思考 {thinks.length}</span>
-                  <span>工具 {tools.length}{errCount > 0 ? ` (${errCount} 失败)` : ""}</span>
-                  <span>总耗时 {(totalToolMs / 1000).toFixed(2)}s</span>
-                  <span>缓存命中 {state.cacheHitRate}%</span>
-                </div>
-              </div>
-            );
-          })()}
-
           {timeline.length === 0 ? (
-            viewMode === "trace" ? (
-              <div className="text-center">
-                <div className="mx-auto mb-3.5 flex h-11 w-11 items-center justify-center rounded-2xl border border-zinc-200 bg-[#F7F7F8]">
-                  <Activity className="h-5 w-5 text-blue-600" />
-                </div>
-                <h1 className="text-[20px] font-semibold tracking-tight text-zinc-900">
-                  暂无执行轨迹
-                </h1>
-                <p className="mt-1.5 text-[13px] text-zinc-500">
-                  在下方发送任务后，每一步推理、工具参数与执行耗时都会实时展开在这里。
-                </p>
+            <div className="text-center">
+              <div className="mx-auto mb-3.5 flex h-11 w-11 items-center justify-center rounded-2xl border border-zinc-200 bg-[#F7F7F8]">
+                <Sparkles className="h-5 w-5 text-blue-600" />
               </div>
-            ) : (
-              <div className="text-center">
-                <div className="mx-auto mb-3.5 flex h-11 w-11 items-center justify-center rounded-2xl border border-zinc-200 bg-[#F7F7F8]">
-                  <Sparkles className="h-5 w-5 text-blue-600" />
-                </div>
-                <h1 className="text-[22px] font-semibold tracking-tight text-zinc-900">
-                  今天想在 {wsName} 里做点什么？
-                </h1>
-                <p className="mt-1.5 text-[13px] text-zinc-500">
-                  DanCoder 可以读取项目、修改代码并运行命令。
-                </p>
-              </div>
-            )
+              <h1 className="text-[22px] font-semibold tracking-tight text-zinc-900">
+                今天想在 {wsName} 里做点什么？
+              </h1>
+              <p className="mt-1.5 text-[13px] text-zinc-500">
+                DanCoder 可以读取项目、修改代码并运行命令。
+              </p>
+            </div>
           ) : (
             groupedTimeline.map((entry) => {
               if (entry.kind === "activity_group") {
@@ -1329,6 +1298,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           )}
         </div>
       </div>
+      )}
 
       {/* Right-Edge Conversation Turn Scrubber (- - - -) */}
       {userTurns.length >= 2 && (
