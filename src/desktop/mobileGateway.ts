@@ -562,10 +562,12 @@ function renderMobileH5Html(): string {
       --text: #18181b;
       --muted: #71717a;
       --blue: #2563eb;
-      --emerald: #059669;
+      --emerald: #10b981;
+      --amber: #d97706;
       --rose: #e11d48;
-      --user-bg: #18181b;
-      --user-fg: #ffffff;
+      --bubble: #f4f4f5;
+      --primary-bg: #18181b;
+      --primary-fg: #ffffff;
       --code-bg: #f4f4f5;
     }
     @media (prefers-color-scheme: dark) {
@@ -576,116 +578,340 @@ function renderMobileH5Html(): string {
         --border: #252d3d;
         --text: #e6edf3;
         --muted: #8b949e;
-        --user-bg: #2563eb;
-        --user-fg: #ffffff;
+        --bubble: #1b2434;
+        --primary-bg: #2563eb;
+        --primary-fg: #ffffff;
         --code-bg: #1b2434;
       }
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif; -webkit-font-smoothing: antialiased; }
-    body { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
-    header {
-      flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      padding: calc(10px + env(safe-area-inset-top)) 14px 10px;
-      background: var(--card); border-bottom: 1px solid var(--border);
+    body { height: 100dvh; overflow: hidden; }
+    .screen { display: none; flex-direction: column; height: 100dvh; width: 100%; background: var(--bg); }
+    .screen.active { display: flex; }
+    .scroll { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+
+    /* Home Screen */
+    .home-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: calc(12px + env(safe-area-inset-top)) 16px 10px;
     }
-    .h-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
-    .dot { width: 8px; height: 8px; border-radius: 999px; background: var(--emerald); flex-shrink: 0; }
+    .brand { display: flex; align-items: center; gap: 8px; font-size: 19px; font-weight: 700; letter-spacing: -0.02em; }
+    .brand-mark { width: 28px; height: 28px; border-radius: 9px; background: var(--primary-bg); color: var(--primary-fg); display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 800; }
+    .circle-btn {
+      width: 38px; height: 38px; border-radius: 999px; border: 1px solid var(--border);
+      background: var(--card); color: var(--text); display: inline-flex; align-items: center; justify-content: center;
+      font-size: 16px; cursor: pointer; box-shadow: 0 2px 8px rgba(0,0,0,.04);
+    }
+    .home-body { padding: 4px 16px 20px; }
+    .device-card {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 14px 16px; border-radius: 18px; border: 1px solid var(--border); background: var(--card);
+      box-shadow: 0 1px 6px rgba(0,0,0,.03); margin-bottom: 14px; cursor: pointer;
+    }
+    .device-left { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .device-ico { width: 38px; height: 38px; border-radius: 12px; background: var(--surface); display: flex; align-items: center; justify-content: center; font-size: 18px; flex-shrink: 0; }
+    .device-name { font-size: 15px; font-weight: 600; }
+    .device-sub { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .dot { width: 7px; height: 7px; border-radius: 999px; background: var(--emerald); flex-shrink: 0; }
     .dot.busy { background: var(--blue); animation: pulse 1.1s infinite; }
+    .dot.warn { background: var(--amber); }
     @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .3; } }
-    .ws-title { font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .h-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-    .pill { font-size: 11.5px; color: var(--muted); background: var(--surface); border: 1px solid var(--border); padding: 3px 8px; border-radius: 999px; max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, monospace; }
-    .icon-btn { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--border); background: var(--card); color: var(--text); font-size: 16px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
-    #stream { flex: 1; overflow-y: auto; padding: 16px 14px 20px; display: flex; flex-direction: column; gap: 12px; }
-    .empty { margin: auto; text-align: center; padding: 24px 16px; color: var(--muted); }
-    .empty h2 { margin: 0 0 6px; font-size: 17px; color: var(--text); font-weight: 600; }
-    .empty p { margin: 0; font-size: 13px; line-height: 1.5; }
-    .msg { max-width: 94%; font-size: 14.5px; line-height: 1.62; word-break: break-word; }
-    .msg.user { align-self: flex-end; background: var(--user-bg); color: var(--user-fg); padding: 9px 13px; border-radius: 16px 16px 4px 16px; white-space: pre-wrap; }
-    .msg.assistant { align-self: flex-start; width: 100%; color: var(--text); padding: 2px 2px; }
+
+    .filter-row { display: flex; gap: 8px; margin-bottom: 16px; }
+    .filter-pill {
+      padding: 6px 14px; border-radius: 10px; border: none; background: transparent;
+      color: var(--muted); font-size: 13.5px; font-weight: 500; cursor: pointer;
+    }
+    .filter-pill.active { background: var(--surface); color: var(--text); font-weight: 600; }
+    .filter-pill .cnt { margin-left: 4px; color: var(--amber); font-weight: 700; }
+
+    .sec-title { font-size: 12.5px; color: var(--muted); font-weight: 500; margin: 14px 2px 8px; }
+    .list-row {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;
+      padding: 11px 4px; border-radius: 12px; cursor: pointer;
+    }
+    .list-row:active { background: var(--surface); }
+    .row-left { display: flex; align-items: flex-start; gap: 10px; min-width: 0; flex: 1; }
+    .row-ico { margin-top: 3px; width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; font-size: 14px; }
+    .row-title { font-size: 15px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .row-sub { margin-top: 2px; font-size: 12.5px; color: var(--muted); }
+    .row-sub.warn { color: var(--amber); font-weight: 500; }
+    .row-time { font-size: 12px; color: var(--muted); flex-shrink: 0; padding-top: 2px; }
+
+    .proj-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 11px 4px; border-radius: 12px; cursor: pointer;
+    }
+    .proj-row:active { background: var(--surface); }
+    .proj-left { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 15px; font-weight: 500; }
+    .proj-right { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12.5px; flex-shrink: 0; }
+    .proj-new { width: 30px; height: 30px; border-radius: 8px; border: none; background: transparent; color: var(--text); font-size: 15px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+
+    .search-box {
+      display: none; margin: 0 16px 10px; padding: 8px 12px; border-radius: 12px;
+      border: 1px solid var(--border); background: var(--surface);
+    }
+    .search-box.show { display: block; }
+    .search-box input { width: 100%; border: none; background: transparent; color: var(--text); font-size: 14px; outline: none; }
+
+    /* Chat Screen */
+    .chat-head {
+      flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: calc(10px + env(safe-area-inset-top)) 14px 10px;
+      background: var(--bg); border-bottom: 1px solid var(--border);
+    }
+    .chat-title-wrap { min-width: 0; flex: 1; text-align: center; }
+    .chat-title { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .chat-sub { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
+
+    #stream { flex: 1; overflow-y: auto; padding: 14px 16px 20px; display: flex; flex-direction: column; gap: 12px; }
+    .msg { max-width: 94%; font-size: 15px; line-height: 1.65; word-break: break-word; }
+    .msg.user { align-self: flex-end; background: var(--bubble); color: var(--text); padding: 10px 14px; border-radius: 18px 18px 6px 18px; white-space: pre-wrap; }
+    .msg.assistant { align-self: flex-start; width: 100%; color: var(--text); }
     .msg.assistant p { margin: 0 0 8px; }
     .msg.assistant p:last-child { margin-bottom: 0; }
     .msg.assistant pre { margin: 8px 0; padding: 10px 12px; border-radius: 10px; background: var(--code-bg); border: 1px solid var(--border); overflow-x: auto; font-family: ui-monospace, monospace; font-size: 12px; line-height: 1.5; }
-    .msg.assistant code { font-family: ui-monospace, monospace; font-size: 12.5px; background: var(--code-bg); padding: 1px 5px; border-radius: 5px; }
+    .msg.assistant code { font-family: ui-monospace, monospace; font-size: 13px; background: var(--code-bg); padding: 1px 5px; border-radius: 5px; }
     .msg.assistant pre code { background: none; padding: 0; }
-    .msg.thinking { align-self: flex-start; color: var(--muted); font-size: 12.5px; padding: 6px 10px; border-left: 2px solid var(--blue); background: var(--surface); border-radius: 0 8px 8px 0; white-space: pre-wrap; max-height: 120px; overflow-y: auto; }
-    .msg.notice { align-self: center; background: var(--surface); color: var(--muted); font-size: 12px; padding: 5px 11px; border-radius: 999px; border: 1px solid var(--border); }
-    .msg.error { align-self: stretch; background: rgba(225,29,72,.08); color: var(--rose); border: 1px solid rgba(225,29,72,.25); padding: 9px 12px; border-radius: 12px; font-size: 12.5px; }
-    .tool { align-self: stretch; background: var(--surface); border: 1px solid var(--border); border-radius: 11px; overflow: hidden; font-size: 12.5px; }
-    .tool-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 11px; cursor: pointer; font-family: ui-monospace, monospace; }
-    .t-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-    .tool-status { font-size: 11px; padding: 2px 7px; border-radius: 999px; flex-shrink: 0; margin-left: 8px; }
-    .tool-status.running { background: rgba(37,99,235,.12); color: var(--blue); }
-    .tool-status.ok { background: rgba(5,150,105,.12); color: var(--emerald); }
-    .tool-status.error { background: rgba(225,29,72,.12); color: var(--rose); }
-    .tool-out { display: none; border-top: 1px solid var(--border); padding: 8px 11px; color: var(--muted); font-family: ui-monospace, monospace; font-size: 11.5px; max-height: 160px; overflow: auto; white-space: pre-wrap; }
-    .tool.open .tool-out { display: block; }
-    .card-action { align-self: stretch; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 13px; box-shadow: 0 2px 10px rgba(0,0,0,.04); }
-    .card-action.warn { border-color: #f59e0b; }
-    .card-title { font-weight: 600; font-size: 13.5px; margin-bottom: 6px; }
-    .card-detail { font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); background: var(--surface); padding: 8px 10px; border-radius: 8px; margin-bottom: 10px; word-break: break-all; }
-    .btn-row { display: flex; gap: 8px; flex-wrap: wrap; }
-    .btn-row button { flex: 1; min-width: 82px; padding: 9px 10px; border-radius: 10px; border: none; font-size: 13px; font-weight: 600; cursor: pointer; }
-    .btn-primary { background: var(--blue); color: #fff; }
-    .btn-ok { background: var(--emerald); color: #fff; }
-    .btn-ghost { background: var(--surface); color: var(--text); border: 1px solid var(--border) !important; }
-    .btn-deny { background: var(--card); color: var(--rose); border: 1px solid rgba(225,29,72,.35) !important; }
-    .done-tag { font-size: 12px; color: var(--muted); }
-    footer {
-      flex-shrink: 0; background: var(--bg); padding: 8px 12px calc(10px + env(safe-area-inset-bottom));
+    .msg.notice { align-self: center; background: var(--surface); color: var(--muted); font-size: 12px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border); }
+    .msg.error { align-self: stretch; background: rgba(225,29,72,.08); color: var(--rose); border: 1px solid rgba(225,29,72,.25); padding: 9px 12px; border-radius: 12px; font-size: 13px; }
+
+    .fold-item { align-self: stretch; font-size: 13px; color: var(--muted); }
+    .fold-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; cursor: pointer; }
+    .fold-title { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .fold-body { display: none; margin: 4px 0 4px 8px; padding: 8px 10px; border-left: 2px solid var(--border); font-family: ui-monospace, monospace; font-size: 12px; color: var(--muted); white-space: pre-wrap; max-height: 180px; overflow: auto; }
+    .fold-item.open .fold-body { display: block; }
+    .tag { font-size: 11px; padding: 2px 7px; border-radius: 999px; flex-shrink: 0; }
+    .tag.running { background: rgba(37,99,235,.12); color: var(--blue); }
+    .tag.ok { background: rgba(16,185,129,.12); color: var(--emerald); }
+    .tag.error { background: rgba(225,29,72,.12); color: var(--rose); }
+
+    /* Pending Decision Banner */
+    .pending-bar {
+      display: none; margin: 0 14px 8px; padding: 12px 14px; border-radius: 14px;
+      border: 1px solid var(--border); background: var(--card); box-shadow: 0 2px 12px rgba(0,0,0,.06);
+      align-items: center; justify-content: space-between; gap: 10px; cursor: pointer;
     }
+    .pending-bar.show { display: flex; }
+    .pending-left { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; min-width: 0; }
+
+    /* Bottom Composer */
+    .foot { flex-shrink: 0; padding: 8px 14px calc(12px + env(safe-area-inset-bottom)); background: var(--bg); }
     .composer {
       display: flex; align-items: flex-end; gap: 8px;
-      background: var(--card); border: 1px solid var(--border); border-radius: 20px;
-      padding: 6px 8px 6px 14px; box-shadow: 0 2px 12px rgba(0,0,0,.05);
+      background: var(--card); border: 1px solid var(--border); border-radius: 22px;
+      padding: 7px 8px 7px 16px; box-shadow: 0 2px 14px rgba(0,0,0,.05);
     }
     .composer:focus-within { border-color: var(--blue); }
-    textarea {
+    .composer textarea {
       flex: 1; resize: none; min-height: 28px; max-height: 120px; border: none; background: transparent;
       color: var(--text); padding: 5px 0; font-size: 15px; line-height: 1.4; font-family: inherit; outline: none;
     }
     .act-btn {
-      width: 34px; height: 34px; border-radius: 999px; border: none; font-size: 15px; font-weight: 700;
+      width: 36px; height: 36px; border-radius: 12px; border: none; font-size: 16px; font-weight: 700;
       display: inline-flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0;
     }
-    .send-btn { background: var(--user-bg); color: var(--user-fg); }
+    .send-btn { background: var(--primary-bg); color: var(--primary-fg); }
     .stop-btn { background: var(--rose); color: #fff; display: none; }
     .stop-btn.show { display: inline-flex; }
+
+    /* Decision / Question Full-Screen Sheet */
+    .sheet-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: calc(12px + env(safe-area-inset-top)) 16px 12px;
+    }
+    .sheet-bar { height: 3px; background: var(--blue); margin: 0 16px 16px; border-radius: 999px; }
+    .sheet-body { flex: 1; overflow-y: auto; padding: 0 18px 20px; }
+    .sheet-meta { font-size: 12.5px; color: var(--muted); margin-bottom: 8px; }
+    .sheet-q { font-size: 20px; font-weight: 600; line-height: 1.4; margin: 0 0 6px; }
+    .sheet-hint { font-size: 13px; color: var(--muted); margin-bottom: 18px; }
+    .opt-card {
+      display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px;
+      border-radius: 16px; border: 1px solid var(--border); background: var(--card);
+      margin-bottom: 10px; cursor: pointer; font-size: 15px; line-height: 1.5;
+    }
+    .opt-card.selected { border-color: var(--blue); background: rgba(37,99,235,.06); }
+    .opt-box {
+      width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid var(--muted);
+      margin-top: 2px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
+      font-size: 12px; color: #fff;
+    }
+    .opt-card.selected .opt-box { background: var(--blue); border-color: var(--blue); }
+    .sheet-foot { padding: 10px 18px calc(14px + env(safe-area-inset-bottom)); }
+    .submit-btn {
+      width: 100%; height: 48px; border-radius: 14px; border: none;
+      background: var(--primary-bg); color: var(--primary-fg); font-size: 15.5px; font-weight: 600; cursor: pointer;
+    }
+    .submit-btn:disabled { background: var(--surface); color: var(--muted); }
+    .cancel-link { display: block; width: 100%; margin-top: 10px; padding: 8px; border: none; background: transparent; color: var(--muted); font-size: 14px; cursor: pointer; }
+
+    /* New Task Screen */
+    .new-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: calc(12px + env(safe-area-inset-top)) 16px 12px;
+    }
+    .new-body { flex: 1; padding: 8px 16px; }
+    .ws-picker {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 13px 16px; border-radius: 14px; background: var(--surface);
+      font-size: 14.5px; font-weight: 500; cursor: pointer;
+    }
+    .ws-list { margin-top: 10px; display: none; flex-direction: column; gap: 6px; }
+    .ws-list.show { display: flex; }
+    .ws-opt { padding: 11px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--card); font-size: 14px; cursor: pointer; }
+    .ws-opt.active { border-color: var(--blue); color: var(--blue); font-weight: 600; }
   </style>
 </head>
 <body>
-  <header>
-    <div class="h-left">
-      <span id="statusDot" class="dot"></span>
-      <span id="wsTitle" class="ws-title">DanCoder Mobile</span>
+  <!-- Screen 1: Home Hub -->
+  <section id="homeScreen" class="screen active">
+    <div class="home-head">
+      <div class="brand"><span class="brand-mark">DC</span><span>DanCoder</span></div>
+      <div style="display:flex;gap:8px;">
+        <button id="toggleSearchBtn" class="circle-btn" title="搜索">⌕</button>
+        <button id="openNewBtn" class="circle-btn" title="新任务">✎</button>
+      </div>
     </div>
-    <div class="h-right">
-      <span id="modelPill" class="pill">连接中...</span>
-      <button id="newBtn" class="icon-btn" title="新对话">+</button>
+    <div id="searchBox" class="search-box">
+      <input id="searchInput" placeholder="搜索会话或项目..." />
     </div>
-  </header>
-  <main id="stream"></main>
-  <footer>
-    <div class="composer">
-      <textarea id="prompt" rows="1" placeholder="发送指令到桌面端..."></textarea>
-      <button id="stopBtn" class="act-btn stop-btn" title="停止">■</button>
-      <button id="sendBtn" class="act-btn send-btn" title="发送">↑</button>
+    <div class="scroll home-body">
+      <div id="deviceCard" class="device-card">
+        <div class="device-left">
+          <div class="device-ico">💻</div>
+          <div style="min-width:0;">
+            <div class="device-name">这台电脑</div>
+            <div class="device-sub"><span id="homeDot" class="dot"></span><span id="homeDeviceSub">连接中...</span></div>
+          </div>
+        </div>
+        <span style="color:var(--muted);">›</span>
+      </div>
+
+      <div class="filter-row">
+        <button id="filterAll" class="filter-pill active">全部</button>
+        <button id="filterPending" class="filter-pill">等你决定<span id="pendingCnt" class="cnt"></span></button>
+      </div>
+
+      <div class="sec-title">最近</div>
+      <div id="recentList"></div>
+
+      <div class="sec-title">项目</div>
+      <div id="projectList"></div>
     </div>
-  </footer>
+    <div class="foot">
+      <div class="composer">
+        <textarea id="homePrompt" rows="1" placeholder="想让电脑做什么..."></textarea>
+        <button id="homeSendBtn" class="act-btn send-btn" title="发送">↑</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Screen 2: Chat View -->
+  <section id="chatScreen" class="screen">
+    <div class="chat-head">
+      <button id="backHomeBtn" class="circle-btn" title="返回">‹</button>
+      <div class="chat-title-wrap">
+        <div id="chatTitle" class="chat-title">当前对话</div>
+        <div id="chatSub" class="chat-sub">DanCoder</div>
+      </div>
+      <button id="chatNewBtn" class="circle-btn" title="新建对话">+</button>
+    </div>
+    <main id="stream"></main>
+    <div id="pendingBar" class="pending-bar">
+      <div class="pending-left"><span class="dot warn"></span><span id="pendingBarText">有 1 个待处理项</span></div>
+      <span style="color:var(--muted);">›</span>
+    </div>
+    <div class="foot">
+      <div class="composer">
+        <textarea id="prompt" rows="1" placeholder="继续对话或发送指令..."></textarea>
+        <button id="stopBtn" class="act-btn stop-btn" title="停止">■</button>
+        <button id="sendBtn" class="act-btn send-btn" title="发送">↑</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Screen 3: Decision / Question Sheet -->
+  <section id="decisionScreen" class="screen">
+    <div class="sheet-head">
+      <button id="closeDecisionBtn" class="circle-btn" style="border:none;box-shadow:none;">⌄</button>
+      <div id="decisionHeader" style="font-size:15.5px;font-weight:600;">回答提问</div>
+      <span style="width:38px;"></span>
+    </div>
+    <div class="sheet-bar"></div>
+    <div class="sheet-body">
+      <div id="decisionMeta" class="sheet-meta">待确认</div>
+      <h2 id="decisionTitle" class="sheet-q"></h2>
+      <div id="decisionHint" class="sheet-hint"></div>
+      <div id="decisionOptions"></div>
+    </div>
+    <div class="sheet-foot">
+      <button id="decisionSubmitBtn" class="submit-btn">提交</button>
+      <button id="decisionCancelBtn" class="cancel-link">稍后处理</button>
+    </div>
+  </section>
+
+  <!-- Screen 4: New Task Screen -->
+  <section id="newScreen" class="screen">
+    <div class="new-head">
+      <button id="cancelNewBtn" style="border:none;background:transparent;color:var(--text);font-size:15px;cursor:pointer;">取消</button>
+      <div style="font-size:16px;font-weight:600;">新任务</div>
+      <span style="width:36px;"></span>
+    </div>
+    <div class="new-body">
+      <div id="wsPicker" class="ws-picker">
+        <span id="wsPickerLabel">📁 加载中...</span>
+        <span style="color:var(--muted);">›</span>
+      </div>
+      <div id="wsPickerList" class="ws-list"></div>
+    </div>
+    <div class="foot">
+      <div class="composer">
+        <textarea id="newPrompt" rows="1" placeholder="说说你想做什么..."></textarea>
+        <button id="newSendBtn" class="act-btn send-btn" title="发送">↑</button>
+      </div>
+    </div>
+  </section>
+
   <script>
     const params = new URLSearchParams(location.search);
     const token = params.get("token") || "";
     const withToken = (url) => token ? url + (url.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(token) : url;
+
+    const screens = {
+      home: document.getElementById("homeScreen"),
+      chat: document.getElementById("chatScreen"),
+      decision: document.getElementById("decisionScreen"),
+      newTask: document.getElementById("newScreen"),
+    };
+    const showScreen = (name) => {
+      Object.entries(screens).forEach(([k, el]) => el.classList.toggle("active", k === name));
+    };
+
     const streamEl = document.getElementById("stream");
-    const dotEl = document.getElementById("statusDot");
-    const wsTitleEl = document.getElementById("wsTitle");
-    const modelPillEl = document.getElementById("modelPill");
+    const homeDotEl = document.getElementById("homeDot");
+    const homeDeviceSubEl = document.getElementById("homeDeviceSub");
+    const recentListEl = document.getElementById("recentList");
+    const projectListEl = document.getElementById("projectList");
+    const pendingCntEl = document.getElementById("pendingCnt");
+    const chatTitleEl = document.getElementById("chatTitle");
+    const chatSubEl = document.getElementById("chatSub");
+    const pendingBarEl = document.getElementById("pendingBar");
+    const pendingBarTextEl = document.getElementById("pendingBarText");
     const promptEl = document.getElementById("prompt");
     const sendBtn = document.getElementById("sendBtn");
     const stopBtn = document.getElementById("stopBtn");
-    const newBtn = document.getElementById("newBtn");
+    const homePromptEl = document.getElementById("homePrompt");
+    const newPromptEl = document.getElementById("newPrompt");
+    const wsPickerLabelEl = document.getElementById("wsPickerLabel");
+    const wsPickerListEl = document.getElementById("wsPickerList");
 
+    let appState = null;
+    let workspaces = [];
+    let filterMode = "all";
+    let searchQuery = "";
+    let pendingDecision = null;
+    let selectedOptions = new Set();
     let activeAssistantEl = null;
     let activeAssistantRaw = "";
     let activeThinkingEl = null;
@@ -695,43 +921,114 @@ function renderMobileH5Html(): string {
       return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     }
 
+    function fmtRelTime(ts) {
+      if (!ts) return "";
+      const sec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+      if (sec < 60) return "刚刚";
+      const m = Math.floor(sec / 60);
+      if (m < 60) return m + " 分钟";
+      const h = Math.floor(m / 60);
+      if (h < 24) return h + " 小时";
+      const d = Math.floor(h / 24);
+      if (d === 1) return "昨天";
+      const dt = new Date(ts);
+      return (dt.getMonth() + 1) + "/" + dt.getDate();
+    }
+
     function renderMiniMd(md) {
       const blocks = [];
       let safe = esc(md || "");
       safe = safe.replace(/\`\`\`[a-zA-Z0-9_-]*\\n([\\s\\S]*?)\`\`\`/g, (_, code) => {
         const idx = blocks.push("<pre><code>" + code + "</code></pre>") - 1;
-        return "@@CODEBLOCK_" + idx + "@@";
+        return "@@CB_" + idx + "@@";
       });
       safe = safe.replace(/\`([^\`\\n]+)\`/g, "<code>$1</code>");
       safe = safe.replace(/\\*\\*([^\\*\\n]+)\\*\\*/g, "<strong>$1</strong>");
       const html = safe.split(/\\n\\n+/).map((p) => "<p>" + p.replace(/\\n/g, "<br>") + "</p>").join("");
-      return html.replace(/@@CODEBLOCK_(\\d+)@@/g, (_, i) => blocks[Number(i)] || "");
+      return html.replace(/@@CB_(\\d+)@@/g, (_, i) => blocks[Number(i)] || "");
     }
 
     function scrollBottom() { streamEl.scrollTop = streamEl.scrollHeight; }
 
-    function clearEmpty() {
-      const em = streamEl.querySelector(".empty");
-      if (em) em.remove();
-    }
-
-    function showEmpty() {
-      if (streamEl.children.length === 0) {
-        const d = document.createElement("div");
-        d.className = "empty";
-        d.innerHTML = "<h2>已连接桌面端 DanCoder</h2><p>在下方发送任务，或在此实时审批权限与查看进度。</p>";
-        streamEl.appendChild(d);
-      }
-    }
-
     function setBusy(busy) {
-      dotEl.className = busy ? "dot busy" : "dot";
+      homeDotEl.className = busy ? "dot busy" : "dot";
       stopBtn.className = busy ? "act-btn stop-btn show" : "act-btn stop-btn";
       sendBtn.style.display = busy ? "none" : "inline-flex";
     }
 
+    function updatePendingUI() {
+      if (pendingDecision) {
+        pendingCntEl.textContent = " 1";
+        pendingBarTextEl.textContent = pendingDecision.kind === "approval" ? "有 1 个权限等你批准" : "有 1 个问题等你回答";
+        pendingBarEl.classList.add("show");
+      } else {
+        pendingCntEl.textContent = "";
+        pendingBarEl.classList.remove("show");
+      }
+      renderHomeLists();
+    }
+
+    function openDecisionSheet() {
+      if (!pendingDecision) return;
+      const d = pendingDecision;
+      selectedOptions = new Set();
+      document.getElementById("decisionHeader").textContent = d.kind === "approval" ? "权限确认" : "回答提问";
+      document.getElementById("decisionMeta").textContent = d.kind === "approval"
+        ? "工具审批 · " + (d.toolName || "tool")
+        : (d.multiSelect ? "多选" : "单选");
+      document.getElementById("decisionTitle").textContent = d.title;
+      document.getElementById("decisionHint").textContent = d.subtitle || "";
+      const box = document.getElementById("decisionOptions");
+      box.innerHTML = "";
+      d.options.forEach((opt) => {
+        const card = document.createElement("div");
+        card.className = "opt-card";
+        card.innerHTML = '<span class="opt-box"></span><span>' + esc(opt.label) + '</span>';
+        card.onclick = () => {
+          if (!d.multiSelect) {
+            selectedOptions.clear();
+            box.querySelectorAll(".opt-card").forEach((c) => { c.classList.remove("selected"); c.querySelector(".opt-box").textContent = ""; });
+          }
+          if (selectedOptions.has(opt.value)) {
+            selectedOptions.delete(opt.value);
+            card.classList.remove("selected");
+            card.querySelector(".opt-box").textContent = "";
+          } else {
+            selectedOptions.add(opt.value);
+            card.classList.add("selected");
+            card.querySelector(".opt-box").textContent = "✓";
+          }
+          document.getElementById("decisionSubmitBtn").disabled = selectedOptions.size === 0;
+        };
+        box.appendChild(card);
+      });
+      document.getElementById("decisionSubmitBtn").disabled = true;
+      showScreen("decision");
+    }
+
+    document.getElementById("decisionSubmitBtn").onclick = async () => {
+      if (!pendingDecision || selectedOptions.size === 0) return;
+      const d = pendingDecision;
+      const vals = Array.from(selectedOptions);
+      pendingDecision = null;
+      updatePendingUI();
+      showScreen("chat");
+      if (d.kind === "approval") {
+        await fetch(withToken("/api/approval"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ callId: d.callId, decision: vals[0] })
+        });
+      } else {
+        await fetch(withToken("/api/question"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ questionId: d.questionId, selected: vals })
+        });
+      }
+    };
+
     function appendMsg(cls, text) {
-      clearEmpty();
       const div = document.createElement("div");
       div.className = "msg " + cls;
       if (cls === "assistant") div.innerHTML = renderMiniMd(text);
@@ -741,114 +1038,155 @@ function renderMobileH5Html(): string {
       return div;
     }
 
+    function appendFold(label, bodyText, tagText, tagCls) {
+      const wrap = document.createElement("div");
+      wrap.className = "fold-item";
+      wrap.innerHTML = '<div class="fold-head"><span class="fold-title"><span>' + esc(label) + '</span><span>⌄</span></span>'
+        + (tagText ? '<span class="tag ' + (tagCls || "") + '">' + esc(tagText) + '</span>' : '')
+        + '</div><div class="fold-body"></div>';
+      wrap.querySelector(".fold-body").textContent = bodyText || "";
+      wrap.querySelector(".fold-head").onclick = () => wrap.classList.toggle("open");
+      streamEl.appendChild(wrap);
+      scrollBottom();
+      return wrap;
+    }
+
     function upsertTool(callId, toolName, status, output) {
-      clearEmpty();
       let el = toolEls.get(callId);
+      const statusLabel = status === "running" ? "运行中" : status === "ok" ? "完成" : "失败";
       if (!el) {
-        el = document.createElement("div");
-        el.className = "tool";
-        el.innerHTML = '<div class="tool-head"><span class="t-name"></span><span class="tool-status"></span></div><div class="tool-out"></div>';
-        el.querySelector(".tool-head").onclick = () => el.classList.toggle("open");
-        streamEl.appendChild(el);
+        el = appendFold("工具 · " + toolName, output || "", statusLabel, status);
         toolEls.set(callId, el);
+      } else {
+        const tag = el.querySelector(".tag");
+        if (tag) { tag.className = "tag " + status; tag.textContent = statusLabel; }
+        if (output !== undefined) el.querySelector(".fold-body").textContent = output;
       }
-      el.querySelector(".t-name").textContent = toolName;
-      const st = el.querySelector(".tool-status");
-      st.className = "tool-status " + status;
-      st.textContent = status === "running" ? "运行中" : status === "ok" ? "完成" : "失败";
-      if (output !== undefined) el.querySelector(".tool-out").textContent = output;
       scrollBottom();
     }
 
-    function appendApproval(req) {
-      clearEmpty();
-      const card = document.createElement("div");
-      card.className = "card-action warn";
-      const title = document.createElement("div");
-      title.className = "card-title";
-      title.textContent = "权限确认 · " + (req.toolName || "tool");
-      const detail = document.createElement("div");
-      detail.className = "card-detail";
-      detail.textContent = req.summary || req.preview || JSON.stringify(req.args || {});
-      const actions = document.createElement("div");
-      actions.className = "btn-row";
+    function renderHomeLists() {
+      const wsName = ((appState && appState.workspaceRoot) || "").split(/[\\\\/]/).filter(Boolean).pop() || "DanCoder";
+      const sessions = (appState && Array.isArray(appState.sessions)) ? appState.sessions : [];
+      const q = searchQuery.trim().toLowerCase();
 
-      const resolveApproval = async (decision, label) => {
-        actions.innerHTML = '<span class="done-tag">已选择：' + label + '</span>';
-        await fetch(withToken("/api/approval"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ callId: req.callId, decision })
+      recentListEl.innerHTML = "";
+      const filteredSessions = sessions.filter((s) => {
+        if (filterMode === "pending") return pendingDecision && s.sessionId === appState.sessionId;
+        return !q || (s.preview || "").toLowerCase().includes(q);
+      });
+
+      if (filteredSessions.length === 0) {
+        const empty = document.createElement("div");
+        empty.style.cssText = "padding:14px 4px;font-size:13px;color:var(--muted);";
+        empty.textContent = filterMode === "pending" ? "暂无待你决定的任务" : "暂无历史会话，在下方直接发送新任务吧";
+        recentListEl.appendChild(empty);
+      } else {
+        filteredSessions.slice(0, 12).forEach((s) => {
+          const isCurPending = pendingDecision && s.sessionId === appState.sessionId;
+          const row = document.createElement("div");
+          row.className = "list-row";
+          row.innerHTML = '<div class="row-left"><span class="row-ico">'
+            + (isCurPending ? '<span class="dot warn"></span>' : '<span style="color:var(--emerald);">✓</span>')
+            + '</span><div style="min-width:0;flex:1;"><div class="row-title">' + esc(s.preview || "对话") + '</div>'
+            + '<div class="row-sub ' + (isCurPending ? 'warn' : '') + '">' + esc(wsName) + ' · ' + (isCurPending ? '等你决定' : '已完成') + '</div></div></div>'
+            + '<span class="row-time">' + esc(fmtRelTime(s.createdAt)) + '</span>';
+          row.onclick = async () => {
+            if (appState && appState.sessionId !== s.sessionId) {
+              await fetch(withToken("/api/action"), {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ command: "/resume " + s.sessionId })
+              });
+              await hydrate();
+            }
+            showScreen("chat");
+          };
+          recentListEl.appendChild(row);
         });
-      };
+      }
 
-      const b1 = document.createElement("button");
-      b1.className = "btn-primary"; b1.textContent = "允许一次";
-      b1.onclick = () => resolveApproval("allow", "允许一次");
-
-      const b2 = document.createElement("button");
-      b2.className = "btn-ok"; b2.textContent = "本会话允许";
-      b2.onclick = () => resolveApproval("allow_session", "本会话允许");
-
-      const b3 = document.createElement("button");
-      b3.className = "btn-deny"; b3.textContent = "拒绝";
-      b3.onclick = () => resolveApproval("deny", "已拒绝");
-
-      actions.append(b1, b2, b3);
-      card.append(title, detail, actions);
-      streamEl.appendChild(card);
-      scrollBottom();
+      projectListEl.innerHTML = "";
+      const wsList = workspaces.length > 0 ? workspaces : [{ path: (appState && appState.workspaceRoot) || "", name: wsName }];
+      wsList.filter((w) => !q || (w.name || "").toLowerCase().includes(q)).forEach((w) => {
+        const row = document.createElement("div");
+        row.className = "proj-row";
+        row.innerHTML = '<div class="proj-left"><span>📁</span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(w.name) + '</span></div>'
+          + '<div class="proj-right"><button class="proj-new" title="在此项目新建任务">✎</button></div>';
+        row.onclick = async () => {
+          await switchWorkspace(w.path);
+          showScreen("chat");
+        };
+        row.querySelector(".proj-new").onclick = async (e) => {
+          e.stopPropagation();
+          await switchWorkspace(w.path);
+          openNewTaskScreen();
+        };
+        projectListEl.appendChild(row);
+      });
     }
 
-    function appendQuestion(ev) {
-      clearEmpty();
-      const req = ev.request || {};
-      const card = document.createElement("div");
-      card.className = "card-action";
-      const title = document.createElement("div");
-      title.className = "card-title";
-      title.textContent = req.question || "请确认选项";
-      const actions = document.createElement("div");
-      actions.className = "btn-row";
+    async function switchWorkspace(dirPath) {
+      if (!dirPath || (appState && appState.workspaceRoot === dirPath)) return;
+      await fetch(withToken("/api/workspaces/switch"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: dirPath })
+      });
+      await hydrate();
+    }
 
-      const answer = async (label) => {
-        actions.innerHTML = '<span class="done-tag">已回复：' + esc(label) + '</span>';
-        await fetch(withToken("/api/question"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ questionId: ev.questionId, selected: [label] })
-        });
-      };
-
-      for (const opt of (req.options || [])) {
-        const btn = document.createElement("button");
-        btn.className = "btn-ghost";
-        btn.textContent = opt.label || String(opt);
-        btn.onclick = () => answer(opt.label || String(opt));
-        actions.appendChild(btn);
-      }
-      card.append(title, actions);
-      streamEl.appendChild(card);
-      scrollBottom();
+    function openNewTaskScreen() {
+      const wsName = ((appState && appState.workspaceRoot) || "").split(/[\\\\/]/).filter(Boolean).pop() || "DanCoder";
+      const br = (appState && appState.gitBranch) ? "  ⎇ " + appState.gitBranch : "";
+      wsPickerLabelEl.textContent = "📁 " + wsName + br;
+      wsPickerListEl.classList.remove("show");
+      wsPickerListEl.innerHTML = "";
+      workspaces.forEach((w) => {
+        const opt = document.createElement("div");
+        opt.className = "ws-opt" + (appState && appState.workspaceRoot === w.path ? " active" : "");
+        opt.textContent = "📁 " + w.name;
+        opt.onclick = async () => {
+          await switchWorkspace(w.path);
+          openNewTaskScreen();
+        };
+        wsPickerListEl.appendChild(opt);
+      });
+      showScreen("newTask");
+      setTimeout(() => newPromptEl.focus(), 80);
     }
 
     async function hydrate() {
       try {
-        const res = await fetch(withToken("/api/state"));
-        if (!res.ok) return;
-        const st = await res.json();
-        const ws = (st.workspaceRoot || "").split(/[\\\\/]/).filter(Boolean).pop() || "DanCoder";
-        wsTitleEl.textContent = ws;
-        modelPillEl.textContent = st.model || "DanCoder";
+        const [stRes, wsRes] = await Promise.all([
+          fetch(withToken("/api/state")),
+          fetch(withToken("/api/workspaces")),
+        ]);
+        if (wsRes.ok) {
+          const wj = await wsRes.json();
+          workspaces = Array.isArray(wj.workspaces) ? wj.workspaces : [];
+        }
+        if (!stRes.ok) return;
+        const st = await stRes.json();
+        appState = st;
+        const wsName = (st.workspaceRoot || "").split(/[\\\\/]/).filter(Boolean).pop() || "DanCoder";
+        const netLabel = location.hostname.endsWith("trycloudflare.com") ? "公网隧道" : "局域网";
+        homeDeviceSubEl.textContent = "在线 · " + netLabel + " · " + (st.model || "DanCoder");
+
+        const curSess = (st.sessions || []).find((s) => s.sessionId === st.sessionId);
+        chatTitleEl.textContent = (curSess && curSess.preview) ? curSess.preview : "当前对话";
+        chatSubEl.textContent = wsName + (st.gitBranch ? " · " + st.gitBranch : "") + " · " + (st.model || "");
+
         streamEl.innerHTML = "";
         toolEls.clear();
         const list = Array.isArray(st.timeline) && st.timeline.length ? st.timeline : (st.recentMessages || []).map((m) => ({ kind: m.role, text: m.content }));
-        for (const item of list.slice(-40)) {
+        for (const item of list.slice(-50)) {
           if (item.kind === "user") appendMsg("user", item.text || "");
           else if (item.kind === "assistant") appendMsg("assistant", item.text || "");
+          else if (item.kind === "thinking") appendFold("思考过程", item.text || "", "", "");
           else if (item.kind === "tool") upsertTool(item.callId || Math.random().toString(), item.toolName || "tool", item.status || "ok", item.output || "");
         }
-        showEmpty();
+        renderHomeLists();
       } catch {}
     }
 
@@ -857,8 +1195,8 @@ function renderMobileH5Html(): string {
       es.onmessage = (e) => {
         const ev = JSON.parse(e.data);
         if (ev.type === "thinking_delta") {
-          if (!activeThinkingEl) activeThinkingEl = appendMsg("thinking", ev.delta);
-          else { activeThinkingEl.textContent += ev.delta; scrollBottom(); }
+          if (!activeThinkingEl) activeThinkingEl = appendFold("思考中...", ev.delta, "", "");
+          else { activeThinkingEl.querySelector(".fold-body").textContent += ev.delta; }
         } else if (ev.type === "text_delta") {
           activeThinkingEl = null;
           if (!activeAssistantEl) {
@@ -875,9 +1213,32 @@ function renderMobileH5Html(): string {
         } else if (ev.type === "tool_end") {
           upsertTool(ev.callId, ev.toolName, ev.isError ? "error" : "ok", ev.summary || "");
         } else if (ev.type === "ask_approval") {
-          appendApproval(ev.request || {});
+          const req = ev.request || {};
+          pendingDecision = {
+            kind: "approval",
+            callId: req.callId,
+            toolName: req.toolName,
+            title: "需要权限确认：" + (req.toolName || "tool"),
+            subtitle: req.summary || req.preview || JSON.stringify(req.args || {}),
+            multiSelect: false,
+            options: [
+              { label: "允许一次", value: "allow" },
+              { label: "本会话自动放行", value: "allow_session" },
+              { label: "拒绝执行", value: "deny" },
+            ],
+          };
+          updatePendingUI();
         } else if (ev.type === "ask_question") {
-          appendQuestion(ev);
+          const req = ev.request || {};
+          pendingDecision = {
+            kind: "question",
+            questionId: ev.questionId,
+            title: req.question || "请选择",
+            subtitle: req.multiSelect ? "可以多选" : "请选择一项",
+            multiSelect: Boolean(req.multiSelect),
+            options: (req.options || []).map((o) => ({ label: o.label || String(o), value: o.label || String(o) })),
+          };
+          updatePendingUI();
         } else if (ev.type === "agent_status" || ev.type === "status_update") {
           setBusy(Boolean(ev.state && ev.state !== "idle"));
         } else if (ev.type === "system_notice" && ev.message) {
@@ -890,15 +1251,23 @@ function renderMobileH5Html(): string {
         } else if (ev.type === "turn_end") {
           activeAssistantEl = null; activeAssistantRaw = ""; activeThinkingEl = null;
           setBusy(false);
+          hydrate();
         }
       };
     }
 
-    async function sendPrompt() {
-      const text = promptEl.value.trim();
+    async function sendText(raw, isNewSession) {
+      const text = raw.trim();
       if (!text) return;
-      promptEl.value = "";
-      promptEl.style.height = "auto";
+      if (isNewSession) {
+        await fetch(withToken("/api/action"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ command: "/clear" })
+        });
+        await hydrate();
+      }
+      showScreen("chat");
       appendMsg("user", text);
       setBusy(true);
       await fetch(withToken("/api/chat"), {
@@ -908,23 +1277,61 @@ function renderMobileH5Html(): string {
       });
     }
 
-    promptEl.addEventListener("input", () => {
-      promptEl.style.height = "auto";
-      promptEl.style.height = Math.min(promptEl.scrollHeight, 120) + "px";
+    const bindAutoGrow = (ta) => ta.addEventListener("input", () => {
+      ta.style.height = "auto";
+      ta.style.height = Math.min(ta.scrollHeight, 120) + "px";
     });
-    sendBtn.onclick = sendPrompt;
-    stopBtn.onclick = () => fetch(withToken("/api/interrupt"), { method: "POST" });
-    newBtn.onclick = async () => {
-      await fetch(withToken("/api/action"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ command: "/clear" })
-      });
-      await hydrate();
+    [promptEl, homePromptEl, newPromptEl].forEach(bindAutoGrow);
+
+    document.getElementById("deviceCard").onclick = () => showScreen("chat");
+    document.getElementById("backHomeBtn").onclick = () => { showScreen("home"); hydrate(); };
+    document.getElementById("openNewBtn").onclick = openNewTaskScreen;
+    document.getElementById("chatNewBtn").onclick = openNewTaskScreen;
+    document.getElementById("cancelNewBtn").onclick = () => showScreen("home");
+    document.getElementById("wsPicker").onclick = () => wsPickerListEl.classList.toggle("show");
+    document.getElementById("pendingBar").onclick = openDecisionSheet;
+    document.getElementById("closeDecisionBtn").onclick = () => showScreen("chat");
+    document.getElementById("decisionCancelBtn").onclick = () => showScreen("chat");
+
+    document.getElementById("toggleSearchBtn").onclick = () => {
+      const box = document.getElementById("searchBox");
+      box.classList.toggle("show");
+      if (box.classList.contains("show")) document.getElementById("searchInput").focus();
     };
-    promptEl.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendPrompt(); }
+    document.getElementById("searchInput").addEventListener("input", (e) => {
+      searchQuery = e.target.value;
+      renderHomeLists();
     });
+    document.getElementById("filterAll").onclick = () => {
+      filterMode = "all";
+      document.getElementById("filterAll").classList.add("active");
+      document.getElementById("filterPending").classList.remove("active");
+      renderHomeLists();
+    };
+    document.getElementById("filterPending").onclick = () => {
+      filterMode = "pending";
+      document.getElementById("filterPending").classList.add("active");
+      document.getElementById("filterAll").classList.remove("active");
+      renderHomeLists();
+    };
+
+    document.getElementById("homeSendBtn").onclick = () => {
+      const t = homePromptEl.value; homePromptEl.value = ""; homePromptEl.style.height = "auto";
+      sendText(t, false);
+    };
+    document.getElementById("newSendBtn").onclick = () => {
+      const t = newPromptEl.value; newPromptEl.value = ""; newPromptEl.style.height = "auto";
+      sendText(t, true);
+    };
+    sendBtn.onclick = () => {
+      const t = promptEl.value; promptEl.value = ""; promptEl.style.height = "auto";
+      sendText(t, false);
+    };
+    stopBtn.onclick = () => fetch(withToken("/api/interrupt"), { method: "POST" });
+
+    promptEl.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendBtn.click(); } });
+    homePromptEl.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); document.getElementById("homeSendBtn").click(); } });
+    newPromptEl.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); document.getElementById("newSendBtn").click(); } });
 
     hydrate().then(connectSse);
   </script>
