@@ -451,7 +451,13 @@ function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
   }
   if (cat === "plan") {
     const goal = typeof args.goal === "string" ? args.goal : "";
-    return { category: cat, label: goal ? `更新计划 · ${goal.slice(0, 40)}` : "更新任务计划" };
+    const steps = Array.isArray(args.steps) ? (args.steps as Array<{ status?: string }>) : [];
+    const doneCount = steps.filter((s) => s.status === "done").length;
+    return {
+      category: cat,
+      label: goal ? `更新计划 · ${goal.slice(0, 44)}` : "更新任务计划",
+      metaRight: steps.length > 0 ? `${doneCount}/${steps.length}` : undefined,
+    };
   }
   if (cat === "web") {
     const q = (typeof args.query === "string" && args.query) || (typeof args.url === "string" && args.url) || "";
@@ -657,7 +663,7 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
 
       {/* Expanded Step List with Subtle Vertical Guide Line */}
       {groupOpen && (
-        <div className="relative mt-1 ml-2 space-y-0.5 pl-4 before:absolute before:left-[6px] before:top-2.5 before:bottom-2.5 before:w-[1px] before:bg-zinc-200/80">
+        <div className="relative mt-1 ml-2.5 space-y-0.5 pl-4 before:absolute before:left-[2px] before:top-2.5 before:bottom-2.5 before:w-[1px] before:bg-zinc-200/80">
           {items.map((item) => {
             const isRowOpen = Boolean(openRowIds[item.id]);
 
@@ -752,7 +758,7 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
                       </button>
                     )}
                     {info.metaRight && <span className="min-w-[60px] text-right text-zinc-400">{info.metaRight}</span>}
-                    {dur && (
+                    {dur && info.category !== "plan" && (
                       <span
                         className={`min-w-[44px] text-right font-mono text-[11.5px] tabular-nums ${
                           item.status === "error"
@@ -782,7 +788,11 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
                             {st.status === "done" ? (
                               <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
                             ) : st.status === "in_progress" ? (
-                              <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-blue-600" />
+                              running ? (
+                                <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-blue-600" />
+                              ) : (
+                                <span className="mt-1.5 ml-0.5 h-2.5 w-2.5 shrink-0 rounded-full bg-blue-500 ring-2 ring-blue-100" />
+                              )
                             ) : (
                               <Circle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-300" />
                             )}
