@@ -1115,15 +1115,25 @@ export async function startDesktopBridgeServer(
         }
       };
 
-      const attached = ptyManager.attach(
-        termId,
-        {
-          onData: (data) => sendFrame({ type: "data", data }),
-          onExit: (code) => sendFrame({ type: "exit", code }),
-        },
-        cols,
-        rows,
-      );
+      let attached: ReturnType<typeof ptyManager.attach> | null = null;
+      try {
+        attached = ptyManager.attach(
+          termId,
+          {
+            onData: (data) => sendFrame({ type: "data", data }),
+            onExit: (code) => sendFrame({ type: "exit", code }),
+          },
+          cols,
+          rows,
+        );
+      } catch (err) {
+        sendFrame({
+          type: "data",
+          data: `\r\n\x1b[31m[终端启动失败: ${(err as Error).message}]\x1b[0m\r\n`,
+        });
+        ws.close();
+        return;
+      }
 
       sendFrame({ type: "hello", mode: attached.mode });
       for (const chunk of attached.scrollback) {
@@ -1152,7 +1162,7 @@ export async function startDesktopBridgeServer(
       });
 
       ws.on("close", () => {
-        attached.unsubscribe();
+        attached?.unsubscribe();
       });
     });
   });

@@ -37,7 +37,25 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify(payload));
+      return true;
     }
+    if (payload.type === "input" && typeof payload.data === "string") {
+      void fetch("/api/term/input", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: termId, data: payload.data }),
+      }).catch(() => {});
+      return true;
+    }
+    if (payload.type === "reset") {
+      void fetch("/api/term/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: termId }),
+      }).catch(() => {});
+      return true;
+    }
+    return false;
   };
 
   const writePrompt = (term: Terminal) => {
@@ -153,54 +171,107 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
     };
     window.addEventListener("dc-terminal-config-changed", onTermConfigEvent);
 
+    let disposed = false;
+    let openedOnce = false;
+    let sseFallback: EventSource | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const startSseFallback = () => {
+      if (disposed || sseFallback) return;
+      modeRef.current = "pipe";
+      setMode("pipe");
+      const es = new EventSource(`/api/term/stream?id=${encodeURIComponent(termId)}`);
+      sseFallback = es;
+      es.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(String(ev.data)) as { type?: string; chunk?: string; code?: number };
+          if (msg.type === "data" && typeof msg.chunk === "string") {
+            term.write(msg.chunk);
+          } else if (msg.type === "exit") {
+            term.write(`\r\n\x1b[90m[shell exited with code ${msg.code ?? 0}]\x1b[0m\r\n`);
+          }
+        } catch {
+          // ignore
+        }
+      };
+      es.onerror = () => {
+        if (!disposed) {
+          term.write("\r\n\x1b[31m[终端连接中断，请点击右上角重置按钮重试]\x1b[0m\r\n");
+        }
+      };
+    };
+
     const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const initialCols = Math.max(20, term.cols || 80);
     const initialRows = Math.max(5, term.rows || 24);
     const wsUrl = `${wsProto}//${window.location.host}/api/term/ws?id=${encodeURIComponent(termId)}&cols=${initialCols}&rows=${initialRows}`;
-    const ws = new WebSocket(wsUrl);
-    wsRef.current = ws;
 
-    ws.onopen = () => {
-      try {
-        fit.fit();
-      } catch {
-        // ignore
-      }
-      if (ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
-      }
-    };
+    const connectWs = (attempt: number) => {
+      if (disposed) return;
+      const ws = new WebSocket(wsUrl);
+      wsRef.current = ws;
 
-    ws.onmessage = (e) => {
-      try {
-        const msg = JSON.parse(String(e.data)) as {
-          type?: string;
-          mode?: "pty" | "pipe";
-          data?: string;
-          code?: number;
-        };
-        if (msg.type === "hello" && (msg.mode === "pty" || msg.mode === "pipe")) {
-          modeRef.current = msg.mode;
-          setMode(msg.mode);
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
-          }
-        } else if (msg.type === "data" && typeof msg.data === "string") {
-          term.write(msg.data);
-        } else if (msg.type === "exit") {
-          term.write(`\r\n\x1b[90m[shell exited with code ${msg.code ?? 0}]\x1b[0m\r\n`);
+      ws.onopen = () => {
+        if (disposed) {
+          ws.close();
+          return;
         }
-      } catch {
-        // ignore malformed frames
-      }
+        openedOnce = true;
+        try {
+          fit.fit();
+        } catch {
+          // ignore
+        }
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+        }
+      };
+
+      ws.onmessage = (e) => {
+        try {
+          const msg = JSON.parse(String(e.data)) as {
+            type?: string;
+            mode?: "pty" | "pipe";
+            data?: string;
+            code?: number;
+          };
+          if (msg.type === "hello" && (msg.mode === "pty" || msg.mode === "pipe")) {
+            modeRef.current = msg.mode;
+            setMode(msg.mode);
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+            }
+          } else if (msg.type === "data" && typeof msg.data === "string") {
+            term.write(msg.data);
+          } else if (msg.type === "exit") {
+            term.write(`\r\n\x1b[90m[shell exited with code ${msg.code ?? 0}]\x1b[0m\r\n`);
+          }
+        } catch {
+          // ignore malformed frames
+        }
+      };
+
+      ws.onerror = () => {
+        if (disposed) return;
+        try {
+          ws.close();
+        } catch {
+          // ignore
+        }
+        if (!openedOnce && attempt < 1) {
+          retryTimer = setTimeout(() => connectWs(attempt + 1), 600);
+        } else if (!openedOnce) {
+          // Automatically fall back to HTTP/SSE transport if WebSocket is blocked by proxy
+          startSseFallback();
+        }
+      };
     };
 
-    ws.onerror = () => {
-      term.write("\r\n\x1b[31m[终端 WebSocket 连接错误]\x1b[0m\r\n");
-    };
+    connectWs(0);
 
     const onResizeDisposable = term.onResize(({ cols, rows }) => {
-      if (ws.readyState === WebSocket.OPEN) {
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: "resize", cols, rows }));
       }
     });
@@ -325,13 +396,25 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
     }, 30);
 
     return () => {
+      disposed = true;
+      if (retryTimer) clearTimeout(retryTimer);
       window.removeEventListener("dc-terminal-config-changed", onTermConfigEvent);
       clearTimeout(fitTimer);
       ro.disconnect();
       onResizeDisposable.dispose();
       onDataDisposable.dispose();
-      ws.close();
+      try {
+        wsRef.current?.close();
+      } catch {
+        // ignore
+      }
       wsRef.current = null;
+      try {
+        sseFallback?.close();
+      } catch {
+        // ignore
+      }
+      sseFallback = null;
       term.dispose();
     };
   }, [termId]);

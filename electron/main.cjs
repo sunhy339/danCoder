@@ -6,6 +6,9 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell } = require("electron");
 
+// Ensure local bridge HTTP/SSE/WebSocket traffic always bypasses system proxies (e.g. Clash/V2Ray)
+app.commandLine.appendSwitch("proxy-bypass-list", "<-loopback>;127.0.0.1;localhost;[::1]");
+
 let mainWindow = null;
 let bridgeHandle = null;
 let controller = null;
