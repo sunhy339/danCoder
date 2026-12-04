@@ -34,6 +34,9 @@ export const BROWSER_TOOL_NAMES = [
   "browser_click",
   "browser_type",
   "browser_screenshot",
+  "browser_console",
+  "browser_network",
+  "browser_eval",
 ] as const;
 
 export function detectSystemBrowsers(): DetectedBrowsers {
@@ -88,6 +91,40 @@ export class BrowserController {
   private context: BrowserContext | null = null;
   private page: Page | null = null;
   private isCdpConnection = false;
+  private consoleLogs: Array<{ time: number; level: string; text: string }> = [];
+  private networkLogs: Array<{ time: number; method: string; status: number; url: string; resourceType: string }> = [];
+
+  private attachPageListeners(pg: Page): void {
+    this.consoleLogs = [];
+    this.networkLogs = [];
+    pg.on("console", (msg) => {
+      this.consoleLogs.push({
+        time: Date.now(),
+        level: msg.type(),
+        text: msg.text().slice(0, 600),
+      });
+      if (this.consoleLogs.length > 80) this.consoleLogs.shift();
+    });
+    pg.on("pageerror", (err) => {
+      this.consoleLogs.push({
+        time: Date.now(),
+        level: "pageerror",
+        text: String(err?.message || err).slice(0, 600),
+      });
+      if (this.consoleLogs.length > 80) this.consoleLogs.shift();
+    });
+    pg.on("response", (res) => {
+      const req = res.request();
+      this.networkLogs.push({
+        time: Date.now(),
+        method: req.method(),
+        status: res.status(),
+        url: res.url().slice(0, 300),
+        resourceType: req.resourceType(),
+      });
+      if (this.networkLogs.length > 80) this.networkLogs.shift();
+    });
+  }
 
   constructor(
     private readonly toolPipeline: ToolPipeline,
@@ -183,6 +220,7 @@ export class BrowserController {
       this.context = ctx;
       const existingPages = ctx.pages();
       this.page = existingPages[0] ?? (await ctx.newPage());
+      this.attachPageListeners(this.page);
       return this.page;
     }
 
@@ -205,6 +243,7 @@ export class BrowserController {
     this.isCdpConnection = false;
     this.context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     this.page = await this.context.newPage();
+    this.attachPageListeners(this.page);
     return this.page;
   }
 
@@ -411,6 +450,113 @@ export class BrowserController {
       },
     };
 
-    return [browserOpen, browserSnapshot, browserClick, browserType, browserScreenshot];
+    const browserConsole: ToolDefinition<{ limit?: number; errorsOnly?: boolean }> = {
+      name: "browser_console",
+      description:
+        "Inspect recent console messages and uncaught JavaScript page errors captured from the active browser page.",
+      readOnly: true,
+      riskLevel: "safe",
+      schema: z.object({
+        limit: z.number().int().positive().max(80).optional(),
+        errorsOnly: z.boolean().optional(),
+      }),
+      jsonSchema: {
+        type: "object",
+        properties: {
+          limit: { type: "integer", description: "Max recent log entries to return (default 30)" },
+          errorsOnly: { type: "boolean", description: "If true, only return error/warning/pageerror entries" },
+        },
+      },
+      execute: async (args) => {
+        await this.ensurePage();
+        const limit = args.limit ?? 30;
+        const filtered = args.errorsOnly
+          ? this.consoleLogs.filter((l) => l.level === "error" || l.level === "warning" || l.level === "pageerror")
+          : this.consoleLogs;
+        const slice = filtered.slice(-limit);
+        if (slice.length === 0) {
+          return { output: "No console messages captured on the current page." };
+        }
+        return {
+          output: slice.map((l) => `[${l.level.toUpperCase()}] ${l.text}`).join("\n"),
+        };
+      },
+    };
+
+    const browserNetwork: ToolDefinition<{ limit?: number; failedOnly?: boolean }> = {
+      name: "browser_network",
+      description:
+        "Inspect recent HTTP network responses captured from the active browser page (method, status, resource type, URL).",
+      readOnly: true,
+      riskLevel: "safe",
+      schema: z.object({
+        limit: z.number().int().positive().max(80).optional(),
+        failedOnly: z.boolean().optional(),
+      }),
+      jsonSchema: {
+        type: "object",
+        properties: {
+          limit: { type: "integer", description: "Max recent requests to return (default 30)" },
+          failedOnly: { type: "boolean", description: "If true, only return HTTP 4xx/5xx responses" },
+        },
+      },
+      execute: async (args) => {
+        await this.ensurePage();
+        const limit = args.limit ?? 30;
+        const filtered = args.failedOnly
+          ? this.networkLogs.filter((n) => n.status >= 400)
+          : this.networkLogs;
+        const slice = filtered.slice(-limit);
+        if (slice.length === 0) {
+          return { output: args.failedOnly ? "No failed (4xx/5xx) network requests captured." : "No network requests captured yet." };
+        }
+        return {
+          output: slice.map((n) => `${n.status} ${n.method} [${n.resourceType}] ${n.url}`).join("\n"),
+        };
+      },
+    };
+
+    const browserEval: ToolDefinition<{ expression: string }> = {
+      name: "browser_eval",
+      description:
+        "Evaluate a bounded JavaScript expression in the active browser page context to inspect DOM state, computed styles, or window variables.",
+      readOnly: true,
+      riskLevel: "moderate",
+      schema: z.object({
+        expression: z.string().min(1),
+      }),
+      jsonSchema: {
+        type: "object",
+        properties: {
+          expression: { type: "string", description: "JavaScript expression to evaluate in page context" },
+        },
+        required: ["expression"],
+      },
+      execute: async (args) => {
+        const page = await this.ensurePage();
+        const result = await page.evaluate((expr: string) => {
+          // eslint-disable-next-line no-eval
+          const val = (0, eval)(expr);
+          if (typeof val === "string") return val;
+          try {
+            return JSON.stringify(val, null, 2);
+          } catch {
+            return String(val);
+          }
+        }, args.expression);
+        return { output: String(result ?? "undefined").slice(0, 8000) };
+      },
+    };
+
+    return [
+      browserOpen,
+      browserSnapshot,
+      browserClick,
+      browserType,
+      browserScreenshot,
+      browserConsole,
+      browserNetwork,
+      browserEval,
+    ];
   }
 }

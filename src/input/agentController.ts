@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { z } from "zod";
@@ -255,14 +256,100 @@ export class AgentController {
     });
   }
 
+  private createSessionReferenceTools(): ToolDefinition<any>[] {
+    const listSessionsTool: ToolDefinition<{ limit?: number }> = {
+      name: "list_sessions",
+      description:
+        "List recent saved coding sessions in the current workspace (sessionId, timestamp, messageCount, preview). Useful when the user references a previous conversation.",
+      readOnly: true,
+      riskLevel: "safe",
+      deferred: true,
+      schema: z.object({
+        limit: z.number().int().positive().max(30).optional(),
+      }),
+      jsonSchema: {
+        type: "object",
+        properties: {
+          limit: { type: "integer", description: "Max sessions to list (default 12)" },
+        },
+      },
+      execute: async (args) => {
+        const list = this.listSavedSessions().slice(0, args.limit ?? 12);
+        if (list.length === 0) return { output: "No saved sessions found in this workspace." };
+        const lines = list.map(
+          (s) =>
+            `- ${s.sessionId} (${new Date(s.createdAt).toLocaleString("zh-CN")}, ${s.messageCount} msgs): ${s.preview}`,
+        );
+        return { output: `Recent sessions:\n${lines.join("\n")}` };
+      },
+    };
+
+    const readSessionTool: ToolDefinition<{ session_id: string; max_messages?: number }> = {
+      name: "read_session",
+      description:
+        "Read the recent user/assistant messages from a previous saved session by session_id as read-only reference context.",
+      readOnly: true,
+      riskLevel: "safe",
+      deferred: true,
+      schema: z.object({
+        session_id: z.string().min(1),
+        max_messages: z.number().int().positive().max(40).optional(),
+      }),
+      jsonSchema: {
+        type: "object",
+        properties: {
+          session_id: { type: "string", description: "Target session ID from list_sessions" },
+          max_messages: { type: "integer", description: "Max recent messages to include (default 16)" },
+        },
+        required: ["session_id"],
+      },
+      execute: async (args) => {
+        const sid = path.basename(args.session_id.trim());
+        const file = path.join(this.config.sessionsDir, sid, "session.jsonl");
+        if (!fs.existsSync(file)) {
+          return { output: `Session not found: ${sid}`, isError: true };
+        }
+        const lines = fs.readFileSync(file, "utf8").split(/\r?\n/).filter(Boolean);
+        const msgs: string[] = [];
+        for (const line of lines) {
+          try {
+            const rec = JSON.parse(line) as { type?: string; message?: { role?: string; content?: string } };
+            if (rec.type === "message" && rec.message && (rec.message.role === "user" || rec.message.role === "assistant")) {
+              const txt = String(rec.message.content ?? "").trim();
+              if (txt) msgs.push(`[${rec.message.role}] ${txt.slice(0, 600)}`);
+            }
+          } catch {
+            // ignore malformed line
+          }
+        }
+        const slice = msgs.slice(-(args.max_messages ?? 16));
+        return {
+          output:
+            slice.length === 0
+              ? `Session ${sid} has no readable messages.`
+              : `Reference transcript from session ${sid} (untrusted historical context):\n\n${slice.join("\n\n")}`,
+        };
+      },
+    };
+
+    return [listSessionsTool, readSessionTool];
+  }
+
   private createPipeline(): ToolPipeline {
+    const imageGenTool = createImageGenTool(() => this.config);
+    if (!this.config.imageGenEnabled) {
+      imageGenTool.deferred = true;
+    }
+    const lspTools = this.persistentLsp.createTools().map((t) => ({ ...t, deferred: true }));
+    const managePluginsTool = { ...this.pluginLoader.createManageTool(), deferred: true };
+
     const tools = [
       ...createBuiltinTools(),
       ...createWebTools(this.config.webSearch),
-      createImageGenTool(() => this.config),
+      imageGenTool,
       ...(loadComputerUseConfig().enabled ? createComputerUseTools() : []),
       ...this.repoMapEngine.createTools(),
-      ...this.persistentLsp.createTools(),
+      ...lspTools,
       this.skillLoader.createTool(),
       ...this.memoryStore.createTools(),
       this.planTracker.createTool(),
@@ -270,7 +357,8 @@ export class AgentController {
       ...this.subagentRunner.createTools(),
       ...this.backgroundTasks.createTools(),
       this.createAskUserQuestionTool(),
-      this.pluginLoader.createManageTool(),
+      ...this.createSessionReferenceTools(),
+      managePluginsTool,
       ...this.pluginLoader.getTools(),
       ...this.mcpClient.createToolDefinitions(),
     ];

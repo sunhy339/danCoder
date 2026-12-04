@@ -192,7 +192,7 @@ describe("BrowserController", () => {
       .filter((n) => n.startsWith("browser_"))
       .sort();
     expect(activeBrowserNames).toEqual([...BROWSER_TOOL_NAMES].sort());
-    expect(activeBrowserNames).toHaveLength(5);
+    expect(activeBrowserNames).toHaveLength(8);
 
     // Disable -> all 5 browser tools cleanly unregistered
     const disabledStatus = await browserCtrl.setEnabled(false);
