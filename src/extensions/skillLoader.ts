@@ -9,6 +9,7 @@ export interface SkillMeta {
   description: string;
   filePath: string;
   scope: "project" | "user";
+  source?: string;
 }
 
 function parseFrontmatter(raw: string): { name?: string; description?: string; body: string } {
@@ -47,13 +48,18 @@ export class SkillLoader {
   reload(): void {
     this.skills.clear();
 
-    const roots: Array<{ dir: string; scope: "user" | "project" }> = [
-      { dir: path.join(os.homedir(), ".dancoder", "skills"), scope: "user" },
-      { dir: path.join(this.workspaceRoot, ".agents", "skills"), scope: "project" },
-      { dir: path.join(this.workspaceRoot, ".dancoder", "skills"), scope: "project" },
+    const home = os.homedir();
+    const roots: Array<{ dir: string; scope: "user" | "project"; source: string }> = [
+      { dir: path.join(home, ".codex", "skills"), scope: "user", source: "~/.codex/skills" },
+      { dir: path.join(home, ".claude", "skills"), scope: "user", source: "~/.claude/skills" },
+      { dir: path.join(home, ".agents", "skills"), scope: "user", source: "~/.agents/skills" },
+      { dir: path.join(home, ".dancoder", "skills"), scope: "user", source: "~/.dancoder/skills" },
+      { dir: path.join(this.workspaceRoot, ".claude", "skills"), scope: "project", source: ".claude/skills" },
+      { dir: path.join(this.workspaceRoot, ".agents", "skills"), scope: "project", source: ".agents/skills" },
+      { dir: path.join(this.workspaceRoot, ".dancoder", "skills"), scope: "project", source: ".dancoder/skills" },
     ];
 
-    for (const { dir, scope } of roots) {
+    for (const { dir, scope, source } of roots) {
       if (!fs.existsSync(dir)) continue;
       let entries: fs.Dirent[];
       try {
@@ -62,7 +68,7 @@ export class SkillLoader {
         continue;
       }
       for (const ent of entries) {
-        if (!ent.isDirectory()) continue;
+        if (!ent.isDirectory() && !ent.isSymbolicLink()) continue;
         const skillFile = path.join(dir, ent.name, "SKILL.md");
         if (!fs.existsSync(skillFile)) continue;
         try {
@@ -76,6 +82,7 @@ export class SkillLoader {
             description,
             filePath: skillFile,
             scope,
+            source,
           });
         } catch {
           // Skip unreadable skill
@@ -105,7 +112,11 @@ export class SkillLoader {
   buildPromptSection(): string {
     const list = this.listSkills();
     if (list.length === 0) return "";
-    const lines = list.map((s) => `- ${s.name}: ${s.description}`);
+    const lines = list.map((s) => {
+      const compact = s.description.replace(/\s+/g, " ").trim();
+      const shortDesc = compact.length > 80 ? `${compact.slice(0, 77)}...` : compact;
+      return `- ${s.name}: ${shortDesc}`;
+    });
     return [
       "Available Skills (call load_skill to read full instructions when relevant):",
       ...lines,

@@ -330,6 +330,7 @@ export async function startDesktopBridgeServer(
           name: s.name,
           description: s.description,
           scope: s.scope,
+          source: s.source,
           filePath: s.filePath,
           body: controller.skillLoader.readSkillBody(s.name) ?? "",
         }));

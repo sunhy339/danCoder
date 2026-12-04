@@ -21,6 +21,7 @@ interface SkillEntry {
   name: string;
   description: string;
   scope: string;
+  source?: string;
   filePath: string;
   body: string;
 }
@@ -321,6 +322,8 @@ export const ConnectorsMarketplace: React.FC<{
   const [showTipBanner, setShowTipBanner] = useState(true);
 
   const [skills, setSkills] = useState<SkillEntry[]>([]);
+  const [mineSkillQuery, setMineSkillQuery] = useState("");
+  const [mineSkillScope, setMineSkillScope] = useState<"all" | "user" | "project">("all");
   const [installingSkill, setInstallingSkill] = useState<string | null>(null);
   const [expandedSkill, setExpandedSkill] = useState<string | null>(null);
 
@@ -724,42 +727,93 @@ export const ConnectorsMarketplace: React.FC<{
           <div className="space-y-6">
             {/* Installed Skills */}
             <section className="rounded-2xl border border-zinc-200/90 bg-[#FAFAFA] p-5 space-y-3.5">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-zinc-900">
-                  <BookOpen className="h-4 w-4 text-emerald-600" /> 本地技能 (SKILL.md · {skills.length})
+                  <BookOpen className="h-4 w-4 text-emerald-600" /> 本地与全局技能 (SKILL.md · {skills.length})
                 </div>
-                <button
-                  onClick={() => setShowSkillModal(true)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" /> 新建技能
-                </button>
+                <div className="flex items-center gap-2">
+                  <div className="inline-flex rounded-lg border border-zinc-200 bg-white p-0.5 text-[11.5px]">
+                    {(["all", "user", "project"] as const).map((sc) => (
+                      <button
+                        key={sc}
+                        onClick={() => setMineSkillScope(sc)}
+                        className={`rounded-md px-2 py-0.5 cursor-pointer ${
+                          mineSkillScope === sc ? "bg-zinc-900 text-white font-medium" : "text-zinc-500 hover:text-zinc-800"
+                        }`}
+                      >
+                        {sc === "all" ? "全部" : sc === "user" ? "全局" : "项目"}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    onClick={() => setShowSkillModal(true)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> 新建技能
+                  </button>
+                </div>
               </div>
+              {skills.length > 0 && (
+                <div className="flex items-center gap-2 rounded-xl border border-zinc-200/90 bg-white px-3 py-1.5">
+                  <Search className="h-3.5 w-3.5 text-zinc-400" />
+                  <input
+                    value={mineSkillQuery}
+                    onChange={(e) => setMineSkillQuery(e.target.value)}
+                    placeholder="筛选已发现的全局/项目技能（如 ~/.agents/skills、~/.claude/skills）..."
+                    className="w-full bg-transparent text-[12.5px] text-zinc-800 outline-none placeholder-zinc-400"
+                  />
+                </div>
+              )}
               {skills.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-zinc-300 bg-white p-6 text-center text-[12.5px] text-zinc-400">
-                  暂未安装技能。可前往「技能」市场一键安装，或点击右上角新建自定义技能。
+                  暂未发现技能。可前往「技能」市场一键安装，或将技能放入 ~/.agents/skills、~/.claude/skills、~/.dancoder/skills。
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-                  {skills.map((s) => (
-                    <div key={s.name} className="rounded-xl border border-zinc-200/90 bg-white p-3.5">
-                      <div className="flex items-center justify-between">
-                        <span className="font-mono text-[13px] font-semibold text-blue-600">/{s.name}</span>
-                        <button
-                          onClick={() => setExpandedSkill(expandedSkill === s.name ? null : s.name)}
-                          className="text-[11.5px] text-zinc-500 hover:text-zinc-900 cursor-pointer"
-                        >
-                          {expandedSkill === s.name ? "收起" : "查看正文"}
-                        </button>
+                <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3">
+                  {skills
+                    .filter((s) => {
+                      if (mineSkillScope !== "all" && s.scope !== mineSkillScope) return false;
+                      const q = mineSkillQuery.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        s.name.toLowerCase().includes(q) ||
+                        s.description.toLowerCase().includes(q) ||
+                        (s.source || "").toLowerCase().includes(q)
+                      );
+                    })
+                    .map((s) => (
+                      <div key={s.name} className="rounded-xl border border-zinc-200/90 bg-white p-3.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate font-mono text-[13px] font-semibold text-blue-600">/{s.name}</span>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                s.scope === "project"
+                                  ? "bg-blue-50 text-blue-700"
+                                  : "bg-zinc-100 text-zinc-600"
+                              }`}
+                            >
+                              {s.scope === "project" ? "项目" : "全局"}
+                            </span>
+                            <button
+                              onClick={() => setExpandedSkill(expandedSkill === s.name ? null : s.name)}
+                              className="text-[11.5px] text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                            >
+                              {expandedSkill === s.name ? "收起" : "查看"}
+                            </button>
+                          </div>
+                        </div>
+                        <div className="mt-1 line-clamp-2 text-[12px] text-zinc-500">{s.description}</div>
+                        {s.source && (
+                          <div className="mt-1.5 truncate font-mono text-[10.5px] text-zinc-400">{s.source}</div>
+                        )}
+                        {expandedSkill === s.name && (
+                          <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap rounded-lg bg-[#FAFAFA] p-2.5 font-mono text-[11.5px] text-zinc-600">
+                            {s.body}
+                          </pre>
+                        )}
                       </div>
-                      <div className="mt-1 text-[12px] text-zinc-500">{s.description}</div>
-                      {expandedSkill === s.name && (
-                        <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap rounded-lg bg-[#FAFAFA] p-2.5 font-mono text-[11.5px] text-zinc-600">
-                          {s.body}
-                        </pre>
-                      )}
-                    </div>
-                  ))}
+                    ))}
                 </div>
               )}
             </section>
