@@ -5,23 +5,28 @@ import {
   CheckCheck,
   ChevronLeft,
   Copy,
+  EyeOff,
   Folder,
   FolderOpen,
   GitBranch,
   MoreHorizontal,
+  Pin,
+  PinOff,
   Plus,
   Search,
   Settings,
+  Smartphone,
   SquarePen,
   Store,
 } from "lucide-react";
 import { toast } from "sonner";
-import type { AppNotification, SessionSummary } from "../types";
+import type { AppNotification, SessionSummary, WorkspaceEntry } from "../types";
 
-export type MainView = "chat" | "schedules" | "connectors" | "settings";
+export type MainView = "chat" | "schedules" | "mobile" | "connectors" | "settings";
 
 interface SidebarProps {
   workspaceRoot: string;
+  workspaces: WorkspaceEntry[];
   activeSessionId: string;
   sessions: SessionSummary[];
   notifications: AppNotification[];
@@ -29,10 +34,19 @@ interface SidebarProps {
   onSelectView: (v: MainView) => void;
   onNewSession: () => void;
   onResumeSession: (id: string) => void;
+  onAddWorkspace: () => void;
+  onSwitchWorkspace: (path: string) => void;
+  onPinWorkspace: (path: string) => void;
+  onRemoveWorkspace: (path: string) => void;
   onOpenCommandPalette: () => void;
   onMarkAllRead: () => void;
   onCollapse: () => void;
   onOpenFilesTab: () => void;
+}
+
+function sameWorkspacePath(a: string, b: string): boolean {
+  const norm = (p: string) => p.replace(/[\\/]+$/, "").replace(/\\/g, "/").toLowerCase();
+  return norm(a) === norm(b);
 }
 
 function formatRelTime(ts: number): string {
@@ -47,6 +61,7 @@ function formatRelTime(ts: number): string {
 
 export const Sidebar: React.FC<SidebarProps> = ({
   workspaceRoot,
+  workspaces,
   activeSessionId,
   sessions,
   notifications,
@@ -54,23 +69,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectView,
   onNewSession,
   onResumeSession,
+  onAddWorkspace,
+  onSwitchWorkspace,
+  onPinWorkspace,
+  onRemoveWorkspace,
   onOpenCommandPalette,
   onMarkAllRead,
   onCollapse,
-  onOpenFilesTab,
 }) => {
+  const isElectron = Boolean(window.dancoderDesktop?.isElectron);
   const wsName = workspaceRoot.split(/[\\/]/).filter(Boolean).pop() || workspaceRoot;
-  const [showProjMenu, setShowProjMenu] = useState(false);
+  const workspaceList: WorkspaceEntry[] =
+    workspaces.length > 0
+      ? workspaces
+      : [{ path: workspaceRoot, name: wsName, lastOpenedAt: Date.now() }];
+  const [openMenuPath, setOpenMenuPath] = useState<string | null>(null);
   const [showNotifPopover, setShowNotifPopover] = useState(false);
   const projMenuRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   useEffect(() => {
-    if (!showProjMenu && !showNotifPopover) return;
+    if (!openMenuPath && !showNotifPopover) return;
     const onDown = (e: MouseEvent) => {
-      if (showProjMenu && projMenuRef.current && !projMenuRef.current.contains(e.target as Node)) {
-        setShowProjMenu(false);
+      if (openMenuPath && projMenuRef.current && !projMenuRef.current.contains(e.target as Node)) {
+        setOpenMenuPath(null);
       }
       if (showNotifPopover && notifRef.current && !notifRef.current.contains(e.target as Node)) {
         setShowNotifPopover(false);
@@ -78,12 +101,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
     };
     window.addEventListener("mousedown", onDown);
     return () => window.removeEventListener("mousedown", onDown);
-  }, [showProjMenu, showNotifPopover]);
+  }, [openMenuPath, showNotifPopover]);
 
-  const openInExplorer = async () => {
-    setShowProjMenu(false);
+  const openInExplorer = async (targetPath: string) => {
+    setOpenMenuPath(null);
     try {
-      await fetch("/api/open-explorer", { method: "POST" });
+      await fetch("/api/open-explorer", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: targetPath }),
+      });
     } catch {
       toast.error("打开资源管理器失败");
     }
@@ -92,16 +119,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <aside className="flex h-full w-full flex-col bg-[#F7F7F8] select-none">
       {/* Brand Row */}
-      <div className="flex h-11 items-center justify-between px-3.5">
+      <div className={`flex h-11 items-center justify-between px-3.5 ${isElectron ? "electron-drag" : ""}`}>
         <button
           onClick={() => onSelectView("chat")}
-          className="text-[15px] font-bold tracking-tight text-blue-600 cursor-pointer"
+          className={`text-[15px] font-bold tracking-tight text-blue-600 cursor-pointer ${isElectron ? "electron-no-drag" : ""}`}
         >
           dancoder
         </button>
         <button
           onClick={onCollapse}
-          className="rounded-md p-1 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700 cursor-pointer"
+          className={`rounded-md p-1 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700 cursor-pointer ${isElectron ? "electron-no-drag" : ""}`}
           title="收起侧边栏"
         >
           <ChevronLeft className="h-4 w-4" />
@@ -227,6 +254,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <span>定时任务</span>
         </button>
         <button
+          onClick={() => onSelectView("mobile")}
+          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors cursor-pointer ${
+            activeView === "mobile"
+              ? "bg-zinc-200/80 font-medium text-zinc-900"
+              : "text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900"
+          }`}
+        >
+          <Smartphone className="h-4 w-4 text-zinc-500" />
+          <span>手机连接</span>
+        </button>
+        <button
           onClick={() => onSelectView("connectors")}
           className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors cursor-pointer ${
             activeView === "connectors"
@@ -241,94 +279,177 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
       {/* Projects & Sessions */}
       <div className="flex-1 overflow-y-auto px-2">
-        <div className="px-2.5 pb-1.5 text-[11px] font-medium text-zinc-400">项目</div>
-
-        <div className="group relative mb-1 flex items-center justify-between px-2.5 py-1 text-[12.5px] font-medium text-zinc-700">
-          <span className="inline-flex min-w-0 items-center gap-1.5">
-            <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-            <span className="truncate" title={workspaceRoot}>
-              {wsName}
-            </span>
-          </span>
-          <div className="flex shrink-0 items-center gap-0.5" ref={projMenuRef}>
-            <span className="font-mono text-[11px] text-zinc-400 group-hover:hidden">{sessions.length}</span>
-            <button
-              onClick={() => setShowProjMenu((v) => !v)}
-              title="项目更多操作"
-              className="hidden rounded p-0.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-800 group-hover:inline-flex cursor-pointer"
-            >
-              <MoreHorizontal className="h-3.5 w-3.5" />
-            </button>
-            <button
-              onClick={onNewSession}
-              title="在此项目新建对话"
-              className="hidden rounded p-0.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-800 group-hover:inline-flex cursor-pointer"
-            >
-              <SquarePen className="h-3.5 w-3.5" />
-            </button>
-
-            {showProjMenu && (
-              <div className="absolute right-0 top-7 z-40 w-52 rounded-2xl border border-zinc-200/90 bg-white p-1.5 shadow-xl text-[12.5px] font-normal">
-                <button
-                  onClick={() => {
-                    setShowProjMenu(false);
-                    onNewSession();
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
-                >
-                  <SquarePen className="h-3.5 w-3.5 text-zinc-500" />
-                  <span>新建对话</span>
-                </button>
-                <button
-                  onClick={() => void openInExplorer()}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
-                >
-                  <FolderOpen className="h-3.5 w-3.5 text-zinc-500" />
-                  <span>在文件资源管理器中打开</span>
-                </button>
-                <button
-                  onClick={() => {
-                    setShowProjMenu(false);
-                    navigator.clipboard?.writeText(workspaceRoot);
-                    toast.success("已复制工作区路径");
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
-                >
-                  <Copy className="h-3.5 w-3.5 text-zinc-500" />
-                  <span>复制项目路径</span>
-                </button>
-              </div>
-            )}
-          </div>
+        <div className="flex items-center justify-between px-2.5 pb-1.5">
+          <span className="text-[11px] font-medium text-zinc-400">项目</span>
+          <button
+            onClick={onAddWorkspace}
+            title="添加项目文件夹"
+            className="rounded p-0.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-800 cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
         </div>
 
-        <div className="space-y-0.5">
-          {sessions.length === 0 ? (
-            <div className="px-3 py-3 text-[12px] text-zinc-400">暂无历史会话，开始新对话吧</div>
-          ) : (
-            sessions.map((s) => {
-              const isActive = activeView === "chat" && s.sessionId === activeSessionId;
-              return (
-                <button
-                  key={s.sessionId}
-                  onClick={() => onResumeSession(s.sessionId)}
-                  className={`group relative flex w-full items-center justify-between gap-2 rounded-lg py-1.5 pl-3 pr-2.5 text-left transition-colors cursor-pointer ${
-                    isActive
-                      ? "bg-zinc-200/75 text-zinc-900 font-medium"
-                      : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900"
+        <div className="space-y-1">
+          {workspaceList.map((ws) => {
+            const isActiveWs = sameWorkspacePath(ws.path, workspaceRoot);
+            const menuOpen = openMenuPath === ws.path;
+            return (
+              <div key={ws.path} className="space-y-0.5">
+                <div
+                  onClick={() => {
+                    if (!isActiveWs) onSwitchWorkspace(ws.path);
+                  }}
+                  className={`group relative flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
+                    isActiveWs
+                      ? "bg-zinc-200/70 font-medium text-zinc-900"
+                      : "font-normal text-zinc-700 hover:bg-zinc-200/45 hover:text-zinc-900"
                   }`}
                 >
-                  {isActive && (
-                    <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-blue-600" />
-                  )}
-                  <span className="truncate text-[12.5px]">{s.preview}</span>
-                  <span className="shrink-0 text-[11px] text-zinc-400">
-                    {formatRelTime(s.createdAt)}
+                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                    {isActiveWs ? (
+                      <FolderOpen className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+                    ) : (
+                      <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                    )}
+                    <span className="truncate" title={ws.path}>
+                      {ws.name}
+                    </span>
+                    {ws.pinned && (
+                      <Pin className="h-3 w-3 shrink-0 text-zinc-400" />
+                    )}
                   </span>
-                </button>
-              );
-            })
-          )}
+                  <div
+                    className="flex shrink-0 items-center gap-0.5"
+                    ref={menuOpen ? projMenuRef : undefined}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {isActiveWs && (
+                      <span className="font-mono text-[11px] text-zinc-400 group-hover:hidden">
+                        {sessions.length}
+                      </span>
+                    )}
+                    <button
+                      onClick={() => setOpenMenuPath(menuOpen ? null : ws.path)}
+                      title="项目更多操作"
+                      className={`rounded p-0.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-800 cursor-pointer ${
+                        menuOpen ? "inline-flex bg-zinc-200/70 text-zinc-800" : "hidden group-hover:inline-flex"
+                      }`}
+                    >
+                      <MoreHorizontal className="h-3.5 w-3.5" />
+                    </button>
+                    {isActiveWs && (
+                      <button
+                        onClick={onNewSession}
+                        title="在此项目新建对话"
+                        className="hidden rounded p-0.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-800 group-hover:inline-flex cursor-pointer"
+                      >
+                        <SquarePen className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+
+                    {menuOpen && (
+                      <div className="absolute right-0 top-8 z-40 w-52 rounded-2xl border border-zinc-200/90 bg-white p-1.5 shadow-xl text-[12.5px] font-normal">
+                        <button
+                          onClick={() => {
+                            setOpenMenuPath(null);
+                            if (isActiveWs) {
+                              onNewSession();
+                            } else {
+                              onSwitchWorkspace(ws.path);
+                            }
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                        >
+                          <SquarePen className="h-3.5 w-3.5 text-zinc-500" />
+                          <span>新建对话</span>
+                        </button>
+                        <button
+                          onClick={() => {
+                            setOpenMenuPath(null);
+                            onPinWorkspace(ws.path);
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                        >
+                          {ws.pinned ? (
+                            <>
+                              <PinOff className="h-3.5 w-3.5 text-zinc-500" />
+                              <span>取消置顶</span>
+                            </>
+                          ) : (
+                            <>
+                              <Pin className="h-3.5 w-3.5 text-zinc-500" />
+                              <span>置顶</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          onClick={() => void openInExplorer(ws.path)}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5 text-zinc-500" />
+                          <span>在文件资源管理器中打开</span>
+                        </button>
+                        <button
+                          onClick={() => {
+                            setOpenMenuPath(null);
+                            navigator.clipboard?.writeText(ws.path);
+                            toast.success("已复制工作区路径");
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                        >
+                          <Copy className="h-3.5 w-3.5 text-zinc-500" />
+                          <span>复制路径</span>
+                        </button>
+                        <div className="my-1 h-[1px] bg-zinc-100" />
+                        <button
+                          onClick={() => {
+                            setOpenMenuPath(null);
+                            onRemoveWorkspace(ws.path);
+                          }}
+                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-rose-600 hover:bg-rose-50 cursor-pointer"
+                        >
+                          <EyeOff className="h-3.5 w-3.5" />
+                          <span>从侧边栏隐藏</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {isActiveWs && (
+                  <div className="space-y-0.5 pl-2">
+                    {sessions.length === 0 ? (
+                      <div className="px-3 py-2.5 text-[12px] text-zinc-400">暂无历史会话，开始新对话吧</div>
+                    ) : (
+                      sessions.map((s) => {
+                        const isActive = activeView === "chat" && s.sessionId === activeSessionId;
+                        return (
+                          <button
+                            key={s.sessionId}
+                            onClick={() => onResumeSession(s.sessionId)}
+                            className={`group relative flex w-full items-center justify-between gap-2 rounded-lg py-1.5 pl-3 pr-2.5 text-left transition-colors cursor-pointer ${
+                              isActive
+                                ? "bg-zinc-200/75 text-zinc-900 font-medium"
+                                : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900"
+                            }`}
+                          >
+                            {isActive && (
+                              <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-blue-600" />
+                            )}
+                            <span className="truncate text-[12.5px]">{s.preview}</span>
+                            <span className="shrink-0 text-[11px] text-zinc-400">
+                              {formatRelTime(s.createdAt)}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </div>
 

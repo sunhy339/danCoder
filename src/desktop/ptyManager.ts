@@ -292,7 +292,7 @@ export interface SessionAttachResult {
  * and graceful child_process pipe fallback.
  */
 export class PtyManager {
-  private readonly cwd: string;
+  private cwd: string;
   private readonly env: NodeJS.ProcessEnv;
   private readonly maxScrollbackChunks: number;
   private readonly forcePipe: boolean;
@@ -307,6 +307,10 @@ export class PtyManager {
 
   isNativePtyAvailable(): boolean {
     return !this.forcePipe && loadNodePty() !== null;
+  }
+
+  setCwd(nextCwd: string): void {
+    this.cwd = nextCwd;
   }
 
   private getOrCreateRecord(id: string, cols = 80, rows = 24): ManagedSession {

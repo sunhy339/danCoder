@@ -11,6 +11,7 @@
     "start": "node dist/cli.js",
     "build": "tsc && npm --prefix web run build",
     "build:web": "npm --prefix web run build",
+    "desktop": "npm run build && electron electron/main.cjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "eval": "tsx src/eval/evalRunner.ts"
@@ -18,14 +19,18 @@
   "dependencies": {
     "dotenv": "^16.4.7",
     "ink": "^5.1.0",
+    "playwright-core": "^1.65.2",
+    "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "ws": "^8.23.1",
     "zod": "^3.24.2"
   },
   "devDependencies": {
     "@types/node": "^22.13.4",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^18.3.18",
     "@types/ws": "^8.18.2",
+    "electron": "^45.6.1",
     "tsx": "^4.19.3",
     "typescript": "^5.7.3",
     "vitest": "^3.0.7"

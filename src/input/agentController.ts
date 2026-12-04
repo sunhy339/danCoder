@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { z } from "zod";
 import type {
@@ -26,6 +27,7 @@ import { HookEngine } from "../tools/hookEngine.js";
 import { PermissionGate } from "../tools/permissionGate.js";
 import { createSandboxBackend } from "../tools/sandbox.js";
 import { ToolPipeline } from "../tools/toolPipeline.js";
+import { BrowserController } from "../tools/browserController.js";
 import { SkillLoader } from "../extensions/skillLoader.js";
 import { MemoryStore } from "../extensions/memoryStore.js";
 import { McpClientManager } from "../extensions/mcpClient.js";
@@ -39,6 +41,7 @@ import { RepoMapEngine } from "../extensions/repoMap.js";
 import { PersistentLspManager } from "../extensions/persistentLsp.js";
 import { resolveSafePath } from "../tools/sandbox.js";
 import {
+  getProjectSessionsDir,
   removeProjectAllowRule,
   saveProjectAllowRule,
   saveProjectSettings,
@@ -57,17 +60,18 @@ export class AgentController {
   readonly eventBus: AgentEventBus;
   readonly hookEngine: HookEngine;
   readonly permissionGate: PermissionGate;
-  readonly skillLoader: SkillLoader;
-  readonly memoryStore: MemoryStore;
+  skillLoader: SkillLoader;
+  memoryStore: MemoryStore;
   readonly mcpClient: McpClientManager;
   readonly planTracker: PlanTracker;
-  readonly checkpointManager: CheckpointManager;
+  checkpointManager: CheckpointManager;
   readonly subagentRunner: SubagentRunner;
   readonly pluginLoader: PluginLoader;
-  readonly diagnosticsEngine: DiagnosticsEngine;
+  diagnosticsEngine: DiagnosticsEngine;
   readonly backgroundTasks: BackgroundTaskManager;
-  readonly repoMapEngine: RepoMapEngine;
+  repoMapEngine: RepoMapEngine;
   readonly persistentLsp: PersistentLspManager;
+  readonly browserController: BrowserController;
   contextManager: ContextManager;
   private sandbox: SandboxBackend;
   private toolPipeline: ToolPipeline;
@@ -187,6 +191,7 @@ export class AgentController {
     });
 
     this.toolPipeline = this.createPipeline();
+    this.browserController = new BrowserController(this.toolPipeline, this.config.workspaceRoot);
     this.pluginLoader.setToolSyncHandlers(
       (tool) => this.toolPipeline.registerTools([tool]),
       (toolName) => this.toolPipeline.unregisterTool(toolName),
@@ -307,6 +312,7 @@ export class AgentController {
     this.backgroundTasks.stopAll();
     this.pluginLoader.disposeAll();
     this.persistentLsp.dispose();
+    void this.browserController.dispose();
     this.sandbox.dispose?.();
     this.mcpClient.closeAll();
   }
@@ -840,6 +846,59 @@ export class AgentController {
     this.cachedModels = null;
     this.provider = this.buildProvider();
     this.reactLoop = this.createLoop();
+  }
+
+  /**
+   * Dynamically switches the active project workspace without restarting the server.
+   * Updates config.workspaceRoot + config.sessionsDir, reloads workspace-scoped managers,
+   * and opens a fresh SessionStore for the target project.
+   */
+  switchWorkspace(absPath: string): {
+    workspaceRoot: string;
+    sessionsDir: string;
+    sessionId: string;
+  } {
+    const resolved = path.resolve(absPath);
+    this.interrupt();
+    this.steerQueue = [];
+    this.followUpQueue = [];
+
+    this.config.workspaceRoot = resolved;
+    this.config.sessionsDir = getProjectSessionsDir(resolved);
+
+    this.skillLoader = new SkillLoader(resolved);
+    this.memoryStore = new MemoryStore(resolved);
+    this.diagnosticsEngine = new DiagnosticsEngine(resolved);
+    this.repoMapEngine = new RepoMapEngine(resolved);
+
+    this.session = new SessionStore(
+      this.config.sessionsDir,
+      this.config.workspaceRoot,
+      this.config.model,
+    );
+    this.planTracker.switchSessionDir(this.session.sessionDir);
+    this.checkpointManager = new CheckpointManager(resolved, this.session.sessionDir);
+
+    this.contextManager = new ContextManager(this.config, [
+      this.skillLoader.buildPromptSection(),
+      this.memoryStore.buildPromptSection(),
+    ]);
+
+    this.sandbox.dispose?.();
+    this.sandbox = createSandboxBackend(this.config);
+    this.toolPipeline = this.createPipeline();
+    this.reactLoop = this.createLoop();
+    this.reactLoop.resetUsage();
+
+    this.pluginLoader.registerService("sandbox", this.sandbox);
+    this.pluginLoader.registerService("repoMap", this.repoMapEngine);
+    this.pluginLoader.registerService("config", this.config);
+
+    return {
+      workspaceRoot: this.config.workspaceRoot,
+      sessionsDir: this.config.sessionsDir,
+      sessionId: this.session.sessionId,
+    };
   }
 
   async listAvailableModels(forceRefresh = false): Promise<string[]> {

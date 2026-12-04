@@ -1,0 +1,136 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+export interface WorkspaceEntry {
+  path: string;
+  name: string;
+  pinned?: boolean;
+  lastOpenedAt: number;
+}
+
+interface WorkspaceRegistryFile {
+  workspaces: WorkspaceEntry[];
+}
+
+export interface WorkspaceRegistryOptions {
+  filePath?: string;
+}
+
+function normalizeKey(dirPath: string): string {
+  const resolved = path.resolve(dirPath);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+function deriveWorkspaceName(absPath: string): string {
+  const base = path.basename(absPath);
+  return base || absPath;
+}
+
+/**
+ * Node: electron_desktop_shell
+ * Persistent multi-workspace registry shared by Electron, `--app`, and `--web` modes.
+ * Stores recent & pinned project directories in `~/.dancoder/workspaces.json`.
+ */
+export class WorkspaceRegistry {
+  readonly filePath: string;
+  private entries: WorkspaceEntry[] = [];
+
+  constructor(options: WorkspaceRegistryOptions = {}) {
+    this.filePath =
+      options.filePath ?? path.join(os.homedir(), ".dancoder", "workspaces.json");
+    this.load();
+  }
+
+  private load(): void {
+    if (!fs.existsSync(this.filePath)) {
+      this.entries = [];
+      return;
+    }
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.filePath, "utf8")) as Partial<WorkspaceRegistryFile>;
+      const list = Array.isArray(raw.workspaces) ? raw.workspaces : [];
+      const seen = new Set<string>();
+      const cleaned: WorkspaceEntry[] = [];
+      for (const item of list) {
+        if (!item || typeof item.path !== "string" || !item.path.trim()) continue;
+        const abs = path.resolve(item.path);
+        const key = normalizeKey(abs);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        cleaned.push({
+          path: abs,
+          name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : deriveWorkspaceName(abs),
+          pinned: Boolean(item.pinned) || undefined,
+          lastOpenedAt: typeof item.lastOpenedAt === "number" && Number.isFinite(item.lastOpenedAt)
+            ? item.lastOpenedAt
+            : Date.now(),
+        });
+      }
+      this.entries = cleaned;
+    } catch {
+      this.entries = [];
+    }
+  }
+
+  private save(): void {
+    fs.mkdirSync(path.dirname(this.filePath), { recursive: true });
+    const payload: WorkspaceRegistryFile = { workspaces: this.list() };
+    fs.writeFileSync(this.filePath, JSON.stringify(payload, null, 2), "utf8");
+  }
+
+  list(): WorkspaceEntry[] {
+    return [...this.entries]
+      .sort((a, b) => {
+        const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+        if (pinDiff !== 0) return pinDiff;
+        return b.lastOpenedAt - a.lastOpenedAt;
+      })
+      .map((e) => ({ ...e }));
+  }
+
+  add(dirPath: string): WorkspaceEntry {
+    const abs = path.resolve(dirPath);
+    const key = normalizeKey(abs);
+    const now = Date.now();
+    const existingIdx = this.entries.findIndex((e) => normalizeKey(e.path) === key);
+    let entry: WorkspaceEntry;
+    if (existingIdx >= 0) {
+      const prev = this.entries[existingIdx];
+      entry = {
+        path: abs,
+        name: deriveWorkspaceName(abs),
+        pinned: prev.pinned || undefined,
+        lastOpenedAt: now,
+      };
+      this.entries[existingIdx] = entry;
+    } else {
+      entry = {
+        path: abs,
+        name: deriveWorkspaceName(abs),
+        lastOpenedAt: now,
+      };
+      this.entries.push(entry);
+    }
+    this.save();
+    return { ...entry };
+  }
+
+  remove(dirPath: string): boolean {
+    const key = normalizeKey(dirPath);
+    const before = this.entries.length;
+    this.entries = this.entries.filter((e) => normalizeKey(e.path) !== key);
+    if (this.entries.length === before) return false;
+    this.save();
+    return true;
+  }
+
+  togglePin(dirPath: string): WorkspaceEntry | null {
+    const key = normalizeKey(dirPath);
+    const target = this.entries.find((e) => normalizeKey(e.path) === key);
+    if (!target) return null;
+    target.pinned = target.pinned ? undefined : true;
+    this.save();
+    return { ...target };
+  }
+}

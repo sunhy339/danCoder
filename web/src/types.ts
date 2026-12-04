@@ -1,3 +1,5 @@
+import type React from "react";
+
 export interface TokenUsage {
   promptTokens: number;
   completionTokens: number;
@@ -179,4 +181,37 @@ export interface AppNotification {
   createdAt: number;
   read: boolean;
   taskId?: string;
+}
+
+export interface WorkspaceEntry {
+  path: string;
+  name: string;
+  pinned?: boolean;
+  lastOpenedAt: number;
+}
+
+export interface DanCoderDesktopBridge {
+  isElectron: boolean;
+  platform: string;
+  pickFolder: () => Promise<string | null>;
+  setTitleBarTheme: (dark: boolean) => Promise<void>;
+}
+
+declare global {
+  interface Window {
+    dancoderDesktop?: DanCoderDesktopBridge;
+  }
+  namespace JSX {
+    interface IntrinsicElements {
+      webview: React.DetailedHTMLProps<
+        React.HTMLAttributes<HTMLElement> & {
+          src?: string;
+          allowpopups?: string;
+          partition?: string;
+          preload?: string;
+        },
+        HTMLElement
+      >;
+    }
+  }
 }

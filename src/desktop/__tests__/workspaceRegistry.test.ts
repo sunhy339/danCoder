@@ -1,0 +1,163 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { WorkspaceRegistry } from "../workspaceRegistry.js";
+import { loadConfig } from "../../input/configLoader.js";
+import { AgentController } from "../../input/agentController.js";
+import { startDesktopBridgeServer } from "../bridgeServer.js";
+
+const tmpDirs: string[] = [];
+
+function makeTmpDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tmpDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tmpDirs.length > 0) {
+    const dir = tmpDirs.pop()!;
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // ignore Windows handle delay
+    }
+  }
+});
+
+describe("WorkspaceRegistry", () => {
+  it("adds, deduplicates, pins (sorted first), removes, and persists workspaces", async () => {
+    const root = makeTmpDir("dancoder-ws-reg-");
+    const filePath = path.join(root, "workspaces.json");
+    const dirA = path.join(root, "alpha");
+    const dirB = path.join(root, "beta");
+    const dirC = path.join(root, "gamma");
+    fs.mkdirSync(dirA);
+    fs.mkdirSync(dirB);
+    fs.mkdirSync(dirC);
+
+    const reg = new WorkspaceRegistry({ filePath });
+    expect(reg.list()).toEqual([]);
+
+    reg.add(dirA);
+    await new Promise((r) => setTimeout(r, 10));
+    reg.add(dirB);
+    await new Promise((r) => setTimeout(r, 10));
+    reg.add(dirC);
+
+    // Most recently opened comes first
+    expect(reg.list().map((w) => w.name)).toEqual(["gamma", "beta", "alpha"]);
+
+    // Dedupe re-adding dirA updates its timestamp without duplicating
+    await new Promise((r) => setTimeout(r, 10));
+    reg.add(dirA);
+    expect(reg.list().length).toBe(3);
+    expect(reg.list()[0].name).toBe("alpha");
+
+    // Pinning beta puts it ahead of alpha
+    const pinned = reg.togglePin(dirB);
+    expect(pinned?.pinned).toBe(true);
+    expect(reg.list().map((w) => w.name)).toEqual(["beta", "alpha", "gamma"]);
+
+    // Re-adding pinned beta preserves pinned flag
+    reg.add(dirB);
+    expect(reg.list()[0].pinned).toBe(true);
+
+    // Persists across fresh instances
+    const reloaded = new WorkspaceRegistry({ filePath });
+    expect(reloaded.list().map((w) => w.name)).toEqual(["beta", "alpha", "gamma"]);
+    expect(reloaded.list()[0].pinned).toBe(true);
+
+    // Unpinning restores recency order
+    reloaded.togglePin(dirB);
+    expect(reloaded.list().find((w) => w.name === "beta")?.pinned).toBeUndefined();
+
+    // Removing deletes entry and returns boolean
+    expect(reloaded.remove(dirC)).toBe(true);
+    expect(reloaded.remove(dirC)).toBe(false);
+    expect(reloaded.list().map((w) => w.name)).not.toContain("gamma");
+  });
+});
+
+describe("AgentController.switchWorkspace & Bridge /api/workspaces", () => {
+  it("switches workspace root, sessionsDir, and session cleanly via controller and bridge API", async () => {
+    const root = makeTmpDir("dancoder-ws-switch-");
+    const ws1 = path.join(root, "proj-one");
+    const ws2 = path.join(root, "proj-two");
+    fs.mkdirSync(ws1);
+    fs.mkdirSync(ws2);
+
+    const config = loadConfig({ workspaceRoot: ws1 });
+    const controller = new AgentController(config);
+    const initialSessionId = controller.getSessionId();
+    const initialSessionsDir = controller.config.sessionsDir;
+
+    const switched = controller.switchWorkspace(ws2);
+    expect(switched.workspaceRoot).toBe(path.resolve(ws2));
+    expect(controller.config.workspaceRoot).toBe(path.resolve(ws2));
+    expect(controller.config.sessionsDir).not.toBe(initialSessionsDir);
+    expect(switched.sessionId).not.toBe(initialSessionId);
+
+    const regFile = path.join(root, "workspaces.json");
+    const bridge = await startDesktopBridgeServer(controller, {
+      port: 0,
+      workspacesFilePath: regFile,
+    });
+
+    try {
+      // GET /api/workspaces includes current workspace
+      const listRes = await fetch(`${bridge.url}/api/workspaces`);
+      expect(listRes.status).toBe(200);
+      const listJson = (await listRes.json()) as {
+        active: string;
+        workspaces: Array<{ path: string; name: string; pinned?: boolean }>;
+      };
+      expect(listJson.active).toBe(path.resolve(ws2));
+      expect(listJson.workspaces.some((w) => w.name === "proj-two")).toBe(true);
+
+      // POST /api/workspaces/add adds ws1
+      const addRes = await fetch(`${bridge.url}/api/workspaces/add`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: ws1 }),
+      });
+      expect(addRes.status).toBe(200);
+
+      // POST /api/workspaces/pin pins ws1
+      const pinRes = await fetch(`${bridge.url}/api/workspaces/pin`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: ws1 }),
+      });
+      expect(pinRes.status).toBe(200);
+      const pinJson = (await pinRes.json()) as { workspaces: Array<{ name: string; pinned?: boolean }> };
+      expect(pinJson.workspaces[0].name).toBe("proj-one");
+      expect(pinJson.workspaces[0].pinned).toBe(true);
+
+      // POST /api/workspaces/switch switches back to ws1
+      const swRes = await fetch(`${bridge.url}/api/workspaces/switch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: ws1 }),
+      });
+      expect(swRes.status).toBe(200);
+      const swJson = (await swRes.json()) as { ok: boolean; state: { workspaceRoot: string } };
+      expect(swJson.ok).toBe(true);
+      expect(swJson.state.workspaceRoot).toBe(path.resolve(ws1));
+
+      // DELETE /api/workspaces removes ws2
+      const delRes = await fetch(`${bridge.url}/api/workspaces`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: ws2 }),
+      });
+      expect(delRes.status).toBe(200);
+      const delJson = (await delRes.json()) as { workspaces: Array<{ name: string }> };
+      expect(delJson.workspaces.some((w) => w.name === "proj-two")).toBe(false);
+    } finally {
+      await bridge.close();
+      controller.dispose();
+    }
+  });
+});

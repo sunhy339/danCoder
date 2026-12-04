@@ -1,5 +1,5 @@
 {
-  "step": 257,
+  "step": 272,
   "topology": "pipeline",
   "nodes": [
     {
@@ -588,33 +588,55 @@
     },
     {
       "id": "electron_desktop_shell",
-      "label": "Electron 原生桌面壳与多项目",
-      "status": "fog",
+      "label": "Electron 原生桌面薄壳与多项目",
+      "status": "solid",
       "type": "port",
       "stage": "",
-      "spec": "Electron 薄壳封装本地 bridgeServer，提供原生融合标题栏、多项目文件夹切换与无跨域限制 webview 浏览器",
-      "file_path": "",
-      "last_tag": ""
+      "spec": "Thin Electron shell (electron/main.cjs + preload.cjs) launched via npm run desktop; embeds local bridgeServer, enables native Windows titleBarOverlay + frameless drag region, native folder picker (dialog.showOpenDialog) + multi-workspace registry (~/.dancoder/workspaces.json) for instant project switching in Sidebar, and uses Electron <webview> in the right-hand Browser tab for unrestricted web browsing while keeping dancoder TUI and --app untouched.",
+      "file_path": [
+        "electron/main.cjs",
+        "electron/preload.cjs",
+        "src/desktop/workspaceRegistry.ts"
+      ],
+      "last_tag": "node-electron_desktop_shell-s271",
+      "impl": "built",
+      "verify": {
+        "level": "unit",
+        "date": "2026-12-04"
+      }
     },
     {
       "id": "mobile_remote_gateway",
-      "label": "手机连接与远程审批网关",
-      "status": "fog",
+      "label": "手机连接与远程审批网关 (LAN + Cloudflare Tunnel)",
+      "status": "solid",
       "type": "port",
       "stage": "",
-      "spec": "Bearer Token 鉴权 + 局域网/隧道扫码配对 + 移动端 H5 实时看流与远程权限审批",
-      "file_path": "",
-      "last_tag": ""
+      "spec": "Dedicated Mobile Remote Gateway (src/desktop/mobileGateway.ts): toggleable LAN listener (0.0.0.0) + optional one-click Cloudflare Tunnel (cloudflared quick tunnel *.trycloudflare.com for public 5G access), enforced 256-bit random Bearer/pair Token auth, QR code pairing UI in Sidebar Mobile Connect view, and responsive Mobile H5 page for live streaming, prompt submission, and remote permission approvals.",
+      "file_path": [
+        "src/desktop/mobileGateway.ts",
+        "web/src/components/MobileConnectView.tsx"
+      ],
+      "last_tag": "node-mobile_remote_gateway-s267",
+      "impl": "built",
+      "verify": {
+        "level": "unit",
+        "date": "2026-12-04"
+      }
     },
     {
       "id": "browser_cdp_automation",
-      "label": "浏览器操控 (CDP/Playwright)",
-      "status": "fog",
+      "label": "浏览器操控 (playwright-core · 零Token开关)",
+      "status": "solid",
       "type": "port",
       "stage": "",
-      "spec": "可开关的浏览器自动化工具集，开启时注入点击/输入/截图能力，关闭时零 Token 消耗",
-      "file_path": "",
-      "last_tag": ""
+      "spec": "Opt-in Playwright browser automation controller (src/tools/browserController.ts) using playwright-core driving local system Edge/Chrome (channel: msedge/chrome or attach via CDP 9222); disabled by default (zero tool schema tokens injected into LLM); when enabled in Settings -> 浏览器操控, dynamically registers browser_open, browser_snapshot, browser_click, browser_type, browser_screenshot tools with smart auto-wait and headless/headed launch options.",
+      "file_path": "src/tools/browserController.ts",
+      "last_tag": "node-browser_cdp_automation-s269",
+      "impl": "built",
+      "verify": {
+        "level": "unit",
+        "date": "2026-12-04"
+      }
     }
   ],
   "edges": [
@@ -764,6 +786,21 @@
       "from": "desktop_app_bridge",
       "to": "scheduled_tasks_notifications",
       "contract": "Schedule CRUD REST + Notification SSE"
+    },
+    {
+      "from": "desktop_app_bridge",
+      "to": "electron_desktop_shell",
+      "contract": "Electron Native Window + Multi-Workspace Registry"
+    },
+    {
+      "from": "desktop_app_bridge",
+      "to": "mobile_remote_gateway",
+      "contract": "LAN/Tunnel Token Auth + QR Pairing + Mobile View"
+    },
+    {
+      "from": "desktop_app_bridge",
+      "to": "browser_cdp_automation",
+      "contract": "Opt-in Browser Control Tools (Zero-Token when Off)"
     }
   ]
 }

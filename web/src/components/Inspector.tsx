@@ -126,6 +126,7 @@ export const Inspector: React.FC<InspectorProps> = ({
   onRefresh,
   onQuickCommand,
 }) => {
+  const isElectron = Boolean(window.dancoderDesktop?.isElectron);
   const [treeMap, setTreeMap] = useState<Record<string, FileEntry[]>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [fileFilter, setFileFilter] = useState("");
@@ -268,6 +269,13 @@ export const Inspector: React.FC<InspectorProps> = ({
       setReviewLoading(false);
     }
   };
+
+  useEffect(() => {
+    setTreeMap({});
+    setExpanded({});
+    void loadDir("");
+    void loadGitChanges();
+  }, [state.workspaceRoot]);
 
   useEffect(() => {
     void loadDir("");
@@ -424,8 +432,8 @@ export const Inspector: React.FC<InspectorProps> = ({
   return (
     <aside className="relative flex h-full w-full flex-col bg-white">
       {/* Fully Dynamic Closeable Multi-Tab Bar — exact h-11 alignment */}
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-[#EAEAEA] bg-[#FAFAFA] px-2">
-        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-1">
+      <div className={`flex h-11 shrink-0 items-center justify-between border-b border-[#EAEAEA] bg-[#FAFAFA] px-2 ${isElectron ? "electron-drag pr-36" : ""}`}>
+        <div className={`flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-1 ${isElectron ? "electron-no-drag" : ""}`}>
           {openTabs.map((ot) => {
             const isAct = currentOpenTab?.id === ot.id;
             return (
@@ -462,7 +470,7 @@ export const Inspector: React.FC<InspectorProps> = ({
         </div>
 
         {/* + Action Menu Button */}
-        <div className="relative shrink-0" ref={plusMenuRef}>
+        <div className={`relative shrink-0 ${isElectron ? "electron-no-drag" : ""}`} ref={plusMenuRef}>
           <button
             onClick={() => setShowPlusMenu((v) => !v)}
             title="新建工作台标签页"
@@ -745,12 +753,20 @@ export const Inspector: React.FC<InspectorProps> = ({
             </div>
 
             {browserUrl ? (
-              <iframe
-                key={`${browserUrl}:${browserRefreshKey}`}
-                src={browserUrl}
-                title="DanCoder Preview Browser"
-                className="h-full w-full flex-1 border-0 bg-white"
-              />
+              isElectron ? (
+                <webview
+                  key={`${browserUrl}:${browserRefreshKey}`}
+                  src={browserUrl.startsWith("/") ? `${window.location.origin}${browserUrl}` : browserUrl}
+                  className="h-full w-full flex-1 bg-white"
+                />
+              ) : (
+                <iframe
+                  key={`${browserUrl}:${browserRefreshKey}`}
+                  src={browserUrl}
+                  title="DanCoder Preview Browser"
+                  className="h-full w-full flex-1 border-0 bg-white"
+                />
+              )
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
                 <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F4F4F5] text-zinc-500">

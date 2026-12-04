@@ -20,6 +20,8 @@ import { saveProjectSettings, saveUserProviderProfile } from "../input/configLoa
 import { renderDesktopHtml } from "./desktopHtml.js";
 import { PtyManager } from "./ptyManager.js";
 import { SchedulerEngine } from "./schedulerEngine.js";
+import { MobileGateway } from "./mobileGateway.js";
+import { WorkspaceRegistry } from "./workspaceRegistry.js";
 
 const IGNORED_TREE_DIRS = new Set(["node_modules", ".git", "dist", ".arch", ".dancoder", "build", ".next"]);
 
@@ -84,7 +86,7 @@ function sendJson(res: http.ServerResponse, status: number, payload: unknown): v
  */
 export async function startDesktopBridgeServer(
   controller: AgentController,
-  options: { port?: number; host?: string } = {},
+  options: { port?: number; host?: string; workspacesFilePath?: string } = {},
 ): Promise<DesktopBridgeHandle> {
   const host = options.host ?? "127.0.0.1";
   const desiredPort = options.port ?? 3847;
@@ -219,6 +221,10 @@ export async function startDesktopBridgeServer(
   // Multi-instance native ConPTY / PTY terminal manager with graceful pipe fallback
   const ptyManager = new PtyManager({ cwd: controller.config.workspaceRoot });
 
+  // Multi-workspace registry (shared by Electron, --app, and --web modes)
+  const workspaceRegistry = new WorkspaceRegistry({ filePath: options.workspacesFilePath });
+  workspaceRegistry.add(controller.config.workspaceRoot);
+
   // Zero-dependency scheduled tasks & notification engine
   const schedulerEngine = new SchedulerEngine({
     runPrompt: (prompt, task) =>
@@ -228,6 +234,13 @@ export async function startDesktopBridgeServer(
     },
   });
   schedulerEngine.start();
+
+  // Mobile Remote Gateway (LAN reverse proxy + optional Cloudflare Quick Tunnel)
+  let boundPort = desiredPort;
+  const mobileGateway = new MobileGateway({
+    getLocalPort: () => boundPort,
+    localHost: host,
+  });
 
   const server = http.createServer(async (req, res) => {
     const method = req.method ?? "GET";
@@ -627,6 +640,55 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      // Mobile Remote Gateway endpoints
+      if (method === "GET" && pathname === "/api/mobile/status") {
+        sendJson(res, 200, await mobileGateway.getStatus());
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/mobile/start") {
+        sendJson(res, 200, await mobileGateway.start());
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/mobile/stop") {
+        sendJson(res, 200, await mobileGateway.stop());
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/mobile/tunnel/start") {
+        sendJson(res, 200, await mobileGateway.startTunnel());
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/mobile/tunnel/stop") {
+        sendJson(res, 200, await mobileGateway.stopTunnel());
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/mobile/rotate-token") {
+        sendJson(res, 200, await mobileGateway.rotateToken());
+        return;
+      }
+
+      // Opt-in Playwright Browser Automation endpoints
+      if (method === "GET" && pathname === "/api/browser/status") {
+        sendJson(res, 200, controller.browserController.getStatus());
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/browser/config") {
+        const body = await readJsonBody(req);
+        const status = await controller.browserController.updateConfig({
+          enabled: typeof body.enabled === "boolean" ? body.enabled : undefined,
+          headless: typeof body.headless === "boolean" ? body.headless : undefined,
+          channel: body.channel === "msedge" || body.channel === "chrome" ? body.channel : undefined,
+          cdpUrl: typeof body.cdpUrl === "string" ? body.cdpUrl : undefined,
+        });
+        sendJson(res, 200, status);
+        return;
+      }
+
       if (method === "GET" && pathname === "/api/events") {
         res.writeHead(200, {
           "Content-Type": "text/event-stream; charset=utf-8",
@@ -688,8 +750,112 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      // Multi-workspace management endpoints
+      if (method === "GET" && pathname === "/api/workspaces") {
+        sendJson(res, 200, {
+          active: controller.config.workspaceRoot,
+          workspaces: workspaceRegistry.list(),
+        });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/workspaces/add") {
+        const body = await readJsonBody(req);
+        const rawPath = String(body.path ?? "").trim();
+        if (!rawPath) {
+          sendJson(res, 400, { error: "path is required" });
+          return;
+        }
+        const absPath = path.resolve(rawPath);
+        if (!fs.existsSync(absPath) || !fs.statSync(absPath).isDirectory()) {
+          sendJson(res, 400, { error: `Directory does not exist: ${absPath}` });
+          return;
+        }
+        const workspace = workspaceRegistry.add(absPath);
+        const shouldSwitch = Boolean(body.switchTo);
+        if (shouldSwitch) {
+          controller.switchWorkspace(absPath);
+          ptyManager.setCwd(absPath);
+          lastContextTokens = 0;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          workspace,
+          active: controller.config.workspaceRoot,
+          workspaces: workspaceRegistry.list(),
+          ...(shouldSwitch ? { state: buildStateSnapshot() } : {}),
+        });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/workspaces/switch") {
+        const body = await readJsonBody(req);
+        const rawPath = String(body.path ?? "").trim();
+        if (!rawPath) {
+          sendJson(res, 400, { error: "path is required" });
+          return;
+        }
+        const absPath = path.resolve(rawPath);
+        if (!fs.existsSync(absPath) || !fs.statSync(absPath).isDirectory()) {
+          sendJson(res, 400, { error: `Directory does not exist: ${absPath}` });
+          return;
+        }
+        controller.switchWorkspace(absPath);
+        ptyManager.setCwd(absPath);
+        lastContextTokens = 0;
+        workspaceRegistry.add(absPath);
+        sendJson(res, 200, {
+          ok: true,
+          active: controller.config.workspaceRoot,
+          state: buildStateSnapshot(),
+          workspaces: workspaceRegistry.list(),
+        });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/workspaces/pin") {
+        const body = await readJsonBody(req);
+        const rawPath = String(body.path ?? "").trim();
+        if (!rawPath) {
+          sendJson(res, 400, { error: "path is required" });
+          return;
+        }
+        const updated = workspaceRegistry.togglePin(rawPath);
+        if (!updated) {
+          sendJson(res, 404, { error: "Workspace not found" });
+          return;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          active: controller.config.workspaceRoot,
+          workspace: updated,
+          workspaces: workspaceRegistry.list(),
+        });
+        return;
+      }
+
+      if (method === "DELETE" && pathname === "/api/workspaces") {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const rawPath = String((body as Record<string, unknown>).path ?? parsedUrl.searchParams.get("path") ?? "").trim();
+        if (!rawPath) {
+          sendJson(res, 400, { error: "path is required" });
+          return;
+        }
+        workspaceRegistry.remove(rawPath);
+        sendJson(res, 200, {
+          ok: true,
+          active: controller.config.workspaceRoot,
+          workspaces: workspaceRegistry.list(),
+        });
+        return;
+      }
+
       if (method === "POST" && pathname === "/api/open-explorer") {
-        const target = controller.config.workspaceRoot;
+        const body = await readJsonBody(req).catch(() => ({}));
+        const requested = typeof (body as Record<string, unknown>).path === "string"
+          ? String((body as Record<string, unknown>).path).trim()
+          : "";
+        const target = requested && fs.existsSync(requested) ? path.resolve(requested) : controller.config.workspaceRoot;
         try {
           if (process.platform === "win32") {
             spawn("explorer.exe", [target], { detached: true, stdio: "ignore" }).unref();
@@ -933,6 +1099,7 @@ export async function startDesktopBridgeServer(
   });
 
   const addr = server.address() as { port: number };
+  boundPort = addr.port;
   const url = `http://${host}:${addr.port}`;
 
   return {
@@ -940,6 +1107,7 @@ export async function startDesktopBridgeServer(
     port: addr.port,
     close: async () => {
       unsubscribe();
+      await mobileGateway.stop();
       schedulerEngine.stop();
       ptyManager.disposeAll();
       for (const client of wss.clients) {

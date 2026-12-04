@@ -5,6 +5,7 @@ import {
   BookOpen,
   CornerDownLeft,
   Cpu,
+  Globe,
   Info,
   KeyRound,
   MessageSquare,
@@ -316,7 +317,20 @@ export const ConnectorsView: React.FC<{
   );
 };
 
-type SettingsTabId = "model" | "general" | "mcp" | "plugins" | "usage" | "diagnostics" | "about";
+type SettingsTabId = "model" | "general" | "browser" | "mcp" | "plugins" | "usage" | "diagnostics" | "about";
+
+interface BrowserAutomationStatus {
+  enabled: boolean;
+  connected: boolean;
+  headless: boolean;
+  channel: "msedge" | "chrome";
+  cdpUrl: string;
+  currentUrl: string | null;
+  detectedBrowsers: {
+    chrome: boolean;
+    edge: boolean;
+  };
+}
 
 export const SettingsView: React.FC<{
   state: AppState;
@@ -336,6 +350,64 @@ export const SettingsView: React.FC<{
   const [provUrl, setProvUrl] = useState(state.baseUrl);
   const [provKey, setProvKey] = useState("");
   const [provModel, setProvModel] = useState(state.model);
+
+  // Browser automation state
+  const [browserStatus, setBrowserStatus] = useState<BrowserAutomationStatus>({
+    enabled: false,
+    connected: false,
+    headless: false,
+    channel: "msedge",
+    cdpUrl: "",
+    currentUrl: null,
+    detectedBrowsers: { chrome: false, edge: false },
+  });
+  const [browserCdpInput, setBrowserCdpInput] = useState("");
+  const [browserSaving, setBrowserSaving] = useState(false);
+
+  const loadBrowserStatus = async () => {
+    try {
+      const res = await fetch("/api/browser/status");
+      if (res.ok) {
+        const data = (await res.json()) as BrowserAutomationStatus;
+        setBrowserStatus(data);
+        setBrowserCdpInput(data.cdpUrl || "");
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    if (section === "browser") {
+      void loadBrowserStatus();
+    }
+  }, [section]);
+
+  const applyBrowserConfig = async (
+    patch: Partial<{ enabled: boolean; headless: boolean; channel: "msedge" | "chrome"; cdpUrl: string }>,
+    msg?: string,
+  ) => {
+    setBrowserSaving(true);
+    try {
+      const res = await fetch("/api/browser/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as BrowserAutomationStatus;
+        setBrowserStatus(data);
+        setBrowserCdpInput(data.cdpUrl || "");
+        if (msg) toast.success(msg);
+      } else {
+        toast.error("更新浏览器操控配置失败");
+      }
+    } catch (err) {
+      toast.error(`请求失败: ${(err as Error).message}`);
+    } finally {
+      setBrowserSaving(false);
+    }
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -378,6 +450,7 @@ export const SettingsView: React.FC<{
   const navItems: Array<{ id: SettingsTabId; label: string; icon: React.ReactNode }> = [
     { id: "model", label: "模型配置", icon: <KeyRound className="h-4 w-4" /> },
     { id: "general", label: "通用", icon: <Sliders className="h-4 w-4" /> },
+    { id: "browser", label: "浏览器操控", icon: <Globe className="h-4 w-4" /> },
     { id: "mcp", label: "MCP", icon: <Plug className="h-4 w-4" /> },
     { id: "plugins", label: "插件", icon: <Puzzle className="h-4 w-4" /> },
     { id: "usage", label: "Token 用量", icon: <BarChart3 className="h-4 w-4" /> },
@@ -631,6 +704,157 @@ export const SettingsView: React.FC<{
                       </button>
                     </div>
                   </div>
+                </div>
+              </div>
+            </>
+          )}
+
+          {section === "browser" && (
+            <>
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h1 className="text-[20px] font-semibold text-zinc-900">浏览器操控</h1>
+                  <p className="mt-1 text-[13px] text-zinc-500">
+                    基于 Playwright Core / CDP 的可选浏览器自动化，按需动态注入 5 个浏览器工具
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                  <span className="text-[12.5px] font-medium text-zinc-700">启用浏览器操控</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={browserStatus.enabled}
+                    disabled={browserSaving}
+                    onClick={() =>
+                      void applyBrowserConfig(
+                        { enabled: !browserStatus.enabled },
+                        !browserStatus.enabled ? "已启用浏览器操控（已注册 5 个浏览器工具）" : "已关闭浏览器操控（零 Token 消耗）",
+                      )
+                    }
+                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
+                      browserStatus.enabled ? "bg-blue-600" : "bg-zinc-300"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                        browserStatus.enabled ? "translate-x-6" : "translate-x-1"
+                      }`}
+                    />
+                  </button>
+                </label>
+              </div>
+
+              {!browserStatus.enabled && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-[12.5px] text-amber-900">
+                  浏览器操控已关闭，不会向模型注入任何浏览器工具定义（零 Token 消耗）
+                </div>
+              )}
+
+              <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-4">
+                <div className="inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
+                  <Globe className="h-4 w-4 text-blue-600" /> 本地检测到的浏览器
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    {
+                      channel: "msedge" as const,
+                      label: "Microsoft Edge",
+                      detected: browserStatus.detectedBrowsers.edge,
+                    },
+                    {
+                      channel: "chrome" as const,
+                      label: "Google Chrome",
+                      detected: browserStatus.detectedBrowsers.chrome,
+                    },
+                  ].map((b) => {
+                    const selected = browserStatus.channel === b.channel;
+                    return (
+                      <button
+                        key={b.channel}
+                        type="button"
+                        onClick={() => setBrowserStatus((prev) => ({ ...prev, channel: b.channel }))}
+                        className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
+                          selected
+                            ? "border-blue-500 bg-blue-50/70 font-medium text-blue-700"
+                            : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300"
+                        }`}
+                      >
+                        <span
+                          className={`h-2 w-2 rounded-full ${
+                            b.detected ? "bg-emerald-500" : "bg-zinc-300"
+                          }`}
+                        />
+                        <span>{b.label}</span>
+                        <span className="text-[11px] text-zinc-400">
+                          {b.detected ? "已检测到" : "未检测到"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center justify-between rounded-xl border border-zinc-200 bg-white px-4 py-3">
+                  <div>
+                    <div className="text-[13px] font-medium text-zinc-900">无头模式 (Headless)</div>
+                    <div className="text-[12px] text-zinc-500">
+                      开启后在后台静默运行浏览器窗口，适合自动化抓取与测试
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={browserStatus.headless}
+                    onClick={() => setBrowserStatus((prev) => ({ ...prev, headless: !prev.headless }))}
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                      browserStatus.headless ? "bg-blue-600" : "bg-zinc-300"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                        browserStatus.headless ? "translate-x-6" : "translate-x-1"
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[12px] font-medium text-zinc-600">
+                    CDP 附着地址（可选，如 http://127.0.0.1:9222）
+                  </label>
+                  <input
+                    value={browserCdpInput}
+                    onChange={(e) => setBrowserCdpInput(e.target.value)}
+                    placeholder="留空则按需自动启动本机 Edge / Chrome"
+                    className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12.5px] text-zinc-800 outline-none focus:border-blue-500"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between pt-1">
+                  <div className="text-[12px] text-zinc-400">
+                    {browserStatus.connected
+                      ? `已连接页面：${browserStatus.currentUrl || "about:blank"}`
+                      : browserStatus.enabled
+                        ? "已就绪（将在首次调用 browser_* 工具时懒启动）"
+                        : "未启动"}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={browserSaving}
+                    onClick={() =>
+                      void applyBrowserConfig(
+                        {
+                          enabled: browserStatus.enabled,
+                          headless: browserStatus.headless,
+                          channel: browserStatus.channel,
+                          cdpUrl: browserCdpInput.trim(),
+                        },
+                        "已保存并应用浏览器操控配置",
+                      )
+                    }
+                    className="rounded-lg bg-zinc-900 px-4 py-1.5 text-[12.5px] font-medium text-white hover:bg-zinc-800 cursor-pointer disabled:opacity-60"
+                  >
+                    保存并应用
+                  </button>
                 </div>
               </div>
             </>

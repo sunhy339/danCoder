@@ -118,6 +118,10 @@ export class ToolPipeline implements ToolPipelineExecutor {
     this.activatedDeferred.delete(name);
   }
 
+  unregister(name: string): void {
+    this.unregisterTool(name);
+  }
+
   listTools(): ToolDefinition<any>[] {
     return [...this.registry.values()];
   }

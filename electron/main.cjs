@@ -1,0 +1,153 @@
+"use strict";
+
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
+
+let mainWindow = null;
+let bridgeHandle = null;
+let controller = null;
+let shuttingDown = false;
+
+async function shutdownBackend() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  if (bridgeHandle) {
+    try {
+      await bridgeHandle.close();
+    } catch {
+      // ignore teardown errors
+    }
+    bridgeHandle = null;
+  }
+  if (controller) {
+    try {
+      controller.dispose();
+    } catch {
+      // ignore teardown errors
+    }
+    controller = null;
+  }
+}
+
+async function startLocalBridge() {
+  const distDir = path.join(__dirname, "..", "dist");
+  const [{ loadConfig }, { AgentController }, { startDesktopBridgeServer }] = await Promise.all([
+    import(pathToFileURL(path.join(distDir, "input", "configLoader.js")).href),
+    import(pathToFileURL(path.join(distDir, "input", "agentController.js")).href),
+    import(pathToFileURL(path.join(distDir, "desktop", "bridgeServer.js")).href),
+  ]);
+
+  const config = loadConfig();
+  controller = new AgentController(config);
+  bridgeHandle = await startDesktopBridgeServer(controller, {
+    host: "127.0.0.1",
+    port: 0,
+  });
+  return bridgeHandle;
+}
+
+function createMainWindow(url) {
+  const isMac = process.platform === "darwin";
+
+  const win = new BrowserWindow({
+    width: 1440,
+    height: 920,
+    minWidth: 1000,
+    minHeight: 680,
+    backgroundColor: "#ffffff",
+    title: "DanCoder",
+    titleBarStyle: isMac ? "hiddenInset" : "hidden",
+    ...(isMac
+      ? {}
+      : {
+          titleBarOverlay: {
+            color: "#FAFAFA",
+            symbolColor: "#52525b",
+            height: 44,
+          },
+        }),
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      webviewTag: true,
+    },
+  });
+
+  win.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
+    if (/^https?:\/\//i.test(targetUrl)) {
+      void shell.openExternal(targetUrl);
+    }
+    return { action: "deny" };
+  });
+
+  win.on("closed", () => {
+    if (mainWindow === win) {
+      mainWindow = null;
+    }
+  });
+
+  void win.loadURL(url);
+  return win;
+}
+
+function registerIpcHandlers() {
+  ipcMain.handle("dancoder:pick-folder", async () => {
+    const res = await dialog.showOpenDialog(mainWindow ?? undefined, {
+      title: "选择项目文件夹",
+      properties: ["openDirectory"],
+    });
+    if (res.canceled || !res.filePaths || res.filePaths.length === 0) {
+      return null;
+    }
+    return res.filePaths[0];
+  });
+
+  ipcMain.handle("dancoder:set-titlebar-theme", (_event, dark) => {
+    if (
+      process.platform !== "darwin" &&
+      mainWindow &&
+      !mainWindow.isDestroyed() &&
+      typeof mainWindow.setTitleBarOverlay === "function"
+    ) {
+      mainWindow.setTitleBarOverlay({
+        color: dark ? "#161619" : "#FAFAFA",
+        symbolColor: dark ? "#a1a1aa" : "#52525b",
+      });
+    }
+  });
+}
+
+app.whenReady().then(async () => {
+  try {
+    registerIpcHandlers();
+    const bridge = await startLocalBridge();
+    mainWindow = createMainWindow(bridge.url);
+
+    app.on("activate", () => {
+      if (BrowserWindow.getAllWindows().length === 0 && bridgeHandle) {
+        mainWindow = createMainWindow(bridgeHandle.url);
+      }
+    });
+  } catch (err) {
+    dialog.showErrorBox("DanCoder 启动失败", String(err && err.message ? err.message : err));
+    await shutdownBackend();
+    app.quit();
+  }
+});
+
+app.on("before-quit", (e) => {
+  if (!shuttingDown && (bridgeHandle || controller)) {
+    e.preventDefault();
+    void shutdownBackend().finally(() => {
+      app.quit();
+    });
+  }
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") {
+    app.quit();
+  }
+});

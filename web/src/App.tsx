@@ -1,17 +1,20 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { Toaster, toast } from "sonner";
-import { CalendarClock, Moon, PanelLeft, PanelRight, Settings, Store, Sun, Terminal, X } from "lucide-react";
-import type { AppNotification, AppState, ImageChip, TimelineItem } from "./types";
+import { CalendarClock, Moon, PanelLeft, PanelRight, Settings, Smartphone, Store, Sun, Terminal, X } from "lucide-react";
+import type { AppNotification, AppState, ImageChip, TimelineItem, WorkspaceEntry } from "./types";
 import { Sidebar, type MainView } from "./components/Sidebar";
 import { ChatArea } from "./components/ChatArea";
 import { Inspector, type OpenWorkbenchTab } from "./components/Inspector";
 import { CommandPalette, ConnectorsView, SettingsView } from "./components/StudioViews";
 import { SchedulesView } from "./components/SchedulesView";
+import { MobileConnectView } from "./components/MobileConnectView";
 import { TerminalDrawer } from "./components/TerminalDrawer";
 
 export const App: React.FC = () => {
+  const isElectron = Boolean(window.dancoderDesktop?.isElectron);
   const [state, setState] = useState<AppState | null>(null);
+  const [workspaces, setWorkspaces] = useState<WorkspaceEntry[]>([]);
   const [models, setModels] = useState<string[]>([]);
   const [timelinesBySession, setTimelinesBySession] = useState<Record<string, TimelineItem[]>>({});
   const activeSessionIdRef = useRef<string>("");
@@ -47,7 +50,7 @@ export const App: React.FC = () => {
   const [images, setImages] = useState<ImageChip[]>([]);
   const [queuedSteers, setQueuedSteers] = useState<Array<{ id: string; text: string }>>([]);
   const [activeView, setActiveView] = useState<MainView>("chat");
-  const [openCenterTabs, setOpenCenterTabs] = useState<Array<"schedules" | "connectors" | "settings">>([]);
+  const [openCenterTabs, setOpenCenterTabs] = useState<Array<"schedules" | "mobile" | "connectors" | "settings">>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [openSessionTabs, setOpenSessionTabs] = useState<Array<{ sessionId: string; title: string }>>([]);
   const [showLeft, setShowLeft] = useState(true);
@@ -73,6 +76,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", darkMode);
+    void window.dancoderDesktop?.setTitleBarTheme?.(darkMode);
   }, [darkMode]);
 
   const idSeq = useRef(0);
@@ -141,6 +145,12 @@ export const App: React.FC = () => {
       .then((r) => r.json())
       .then((d: { notifications?: AppNotification[] }) => {
         if (Array.isArray(d.notifications)) setNotifications(d.notifications);
+      })
+      .catch(() => {});
+    void fetch("/api/workspaces")
+      .then((r) => r.json())
+      .then((d: { workspaces?: WorkspaceEntry[] }) => {
+        if (Array.isArray(d.workspaces)) setWorkspaces(d.workspaces);
       })
       .catch(() => {});
 
@@ -564,6 +574,115 @@ export const App: React.FC = () => {
     }
   };
 
+  const applySwitchedWorkspaceState = (nextState: AppState, nextWorkspaces?: WorkspaceEntry[]) => {
+    activeSessionIdRef.current = nextState.sessionId;
+    activeAssistantId.current = null;
+    activeThinkingId.current = null;
+    setAgentStatus({ state: "idle", step: 0 });
+    setQueuedSteers([]);
+    setState(nextState);
+    if (nextWorkspaces) setWorkspaces(nextWorkspaces);
+    const cur = nextState.sessions.find((s) => s.sessionId === nextState.sessionId);
+    setOpenSessionTabs([{ sessionId: nextState.sessionId, title: cur?.preview || "新对话" }]);
+    setSessionTimeline(nextState.sessionId, hydrateFromState(nextState));
+    setActiveView("chat");
+  };
+
+  const handleAddWorkspace = async () => {
+    let selectedPath: string | null = null;
+    if (window.dancoderDesktop?.pickFolder) {
+      selectedPath = await window.dancoderDesktop.pickFolder();
+    } else {
+      selectedPath = window.prompt("请输入项目文件夹的绝对路径：");
+    }
+    const trimmed = selectedPath?.trim();
+    if (!trimmed) return;
+    try {
+      const res = await fetch("/api/workspaces/add", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: trimmed, switchTo: true }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        state?: AppState;
+        workspaces?: WorkspaceEntry[];
+        workspace?: WorkspaceEntry;
+      };
+      if (!res.ok || !data.ok) {
+        toast.error(data.error || "添加项目文件夹失败");
+        return;
+      }
+      if (data.state) {
+        applySwitchedWorkspaceState(data.state, data.workspaces);
+      } else if (data.workspaces) {
+        setWorkspaces(data.workspaces);
+      }
+      toast.success(`已添加并切换到项目：${data.workspace?.name || trimmed}`);
+    } catch (err) {
+      toast.error(`添加项目失败：${(err as Error).message}`);
+    }
+  };
+
+  const handleSwitchWorkspace = async (dirPath: string) => {
+    try {
+      const res = await fetch("/api/workspaces/switch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: dirPath }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        state?: AppState;
+        workspaces?: WorkspaceEntry[];
+      };
+      if (!res.ok || !data.ok || !data.state) {
+        toast.error(data.error || "切换项目失败");
+        return;
+      }
+      applySwitchedWorkspaceState(data.state, data.workspaces);
+      const name = dirPath.split(/[\\/]/).filter(Boolean).pop() || dirPath;
+      toast.success(`已切换项目：${name}`);
+    } catch (err) {
+      toast.error(`切换项目失败：${(err as Error).message}`);
+    }
+  };
+
+  const handlePinWorkspace = async (dirPath: string) => {
+    try {
+      const res = await fetch("/api/workspaces/pin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: dirPath }),
+      });
+      const data = (await res.json()) as { ok?: boolean; workspaces?: WorkspaceEntry[] };
+      if (res.ok && data.workspaces) {
+        setWorkspaces(data.workspaces);
+      }
+    } catch {
+      toast.error("置顶操作失败");
+    }
+  };
+
+  const handleRemoveWorkspace = async (dirPath: string) => {
+    try {
+      const res = await fetch("/api/workspaces", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: dirPath }),
+      });
+      const data = (await res.json()) as { ok?: boolean; workspaces?: WorkspaceEntry[] };
+      if (res.ok && data.workspaces) {
+        setWorkspaces(data.workspaces);
+        toast.success("已从侧边栏隐藏该项目");
+      }
+    } catch {
+      toast.error("移除项目失败");
+    }
+  };
+
   if (!state) {
     return (
       <div className="flex h-screen items-center justify-center bg-white text-sm text-zinc-400">
@@ -584,18 +703,23 @@ export const App: React.FC = () => {
             <Panel defaultSize={13} minSize={10} maxSize={22}>
               <Sidebar
                 workspaceRoot={state.workspaceRoot}
+                workspaces={workspaces}
                 activeSessionId={state.sessionId}
                 sessions={state.sessions}
                 notifications={notifications}
                 activeView={activeView}
                 onSelectView={(v) => {
-                  if (v === "schedules" || v === "connectors" || v === "settings") {
+                  if (v === "schedules" || v === "mobile" || v === "connectors" || v === "settings") {
                     setOpenCenterTabs((prev) => (prev.includes(v) ? prev : [...prev, v]));
                   }
                   setActiveView(v);
                 }}
                 onNewSession={() => void handleNewSession()}
                 onResumeSession={(id) => void handleResumeSession(id)}
+                onAddWorkspace={() => void handleAddWorkspace()}
+                onSwitchWorkspace={(p) => void handleSwitchWorkspace(p)}
+                onPinWorkspace={(p) => void handlePinWorkspace(p)}
+                onRemoveWorkspace={(p) => void handleRemoveWorkspace(p)}
                 onOpenCommandPalette={() => setShowPalette(true)}
                 onMarkAllRead={() => void handleMarkAllRead()}
                 onCollapse={() => setShowLeft(false)}
@@ -609,8 +733,8 @@ export const App: React.FC = () => {
         <Panel defaultSize={showLeft && showRight ? 61 : 78} minSize={35}>
           <div className="flex h-full flex-col overflow-hidden">
             {/* CC-Haha Top Multi-Tab Strip */}
-            <header className="flex h-11 shrink-0 items-center justify-between border-b border-[#EAEAEA] bg-[#FAFAFA] px-3">
-              <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
+            <header className={`flex h-11 shrink-0 items-center justify-between border-b border-[#EAEAEA] bg-[#FAFAFA] px-3 ${isElectron ? "electron-drag pr-36" : ""}`}>
+              <div className={`flex min-w-0 items-center gap-1 overflow-x-auto ${isElectron ? "electron-no-drag" : ""}`}>
                 {!showLeft && (
                   <button
                     onClick={() => setShowLeft(true)}
@@ -690,6 +814,31 @@ export const App: React.FC = () => {
                   </div>
                 )}
 
+                {openCenterTabs.includes("mobile") && (
+                  <div
+                    onClick={() => setActiveView("mobile")}
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
+                      activeView === "mobile"
+                        ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
+                        : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
+                    }`}
+                  >
+                    <Smartphone className="h-3.5 w-3.5" />
+                    <span>手机连接</span>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setOpenCenterTabs((prev) => prev.filter((t) => t !== "mobile"));
+                        if (activeView === "mobile") setActiveView("chat");
+                      }}
+                      title="关闭标签页"
+                      className="rounded p-0.5 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                )}
+
                 {openCenterTabs.includes("connectors") && (
                   <div
                     onClick={() => setActiveView("connectors")}
@@ -741,7 +890,7 @@ export const App: React.FC = () => {
                 )}
               </div>
 
-              <div className="flex shrink-0 items-center gap-1">
+              <div className={`flex shrink-0 items-center gap-1 ${isElectron ? "electron-no-drag" : ""}`}>
                 <button
                   onClick={() => setShowTerminal((v) => !v)}
                   className={`rounded-md p-1.5 transition-colors cursor-pointer ${
@@ -813,6 +962,8 @@ export const App: React.FC = () => {
                         models={models}
                         onNotificationsSync={setNotifications}
                       />
+                    ) : activeView === "mobile" ? (
+                      <MobileConnectView />
                     ) : activeView === "connectors" ? (
                       <ConnectorsView state={state} onQuickCommand={(cmd) => void handleQuickCommand(cmd)} />
                     ) : (

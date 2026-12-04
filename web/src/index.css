@@ -131,3 +131,11 @@ html.dark .bg-blue-50 { background-color: rgba(56, 139, 253, 0.14) !important; c
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-thumb { background: rgba(161, 161, 170, 0.35); border-radius: 9999px; }
 ::-webkit-scrollbar-thumb:hover { background: rgba(113, 113, 122, 0.55); }
+
+/* Electron fused title bar drag regions */
+.electron-drag {
+  -webkit-app-region: drag;
+}
+.electron-no-drag {
+  -webkit-app-region: no-drag;
+}
