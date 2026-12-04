@@ -275,7 +275,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }`}
         >
           <Store className="h-4 w-4 text-zinc-500" />
-          <span>技能 · 连接器 · 插件</span>
+          <span>技能·连接器</span>
         </button>
       </div>
 
