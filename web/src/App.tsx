@@ -336,6 +336,9 @@ export const App: React.FC = () => {
         }
         case "system_notice": {
           const msg = String(ev.message ?? "");
+          if (msg.includes("上下文") && msg.includes("压缩")) {
+            toast.info(msg);
+          }
           if (/^Switched (permission mode|model|reasoning effort|sandbox)/i.test(msg)) {
             break;
           }

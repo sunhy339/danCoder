@@ -158,7 +158,7 @@ export async function startDesktopBridgeServer(
       recentMessages.length === 0 && usage.totalTokens === 0
         ? 0
         : (sessionContextTokens.get(controller.getSessionId()) ??
-          (usage.promptTokens || usage.totalTokens || 0));
+          controller.getEstimatedContextTokens());
 
     // Compute realistic breakdown of the current context window
     const mcpGroups = new Map<string, number>();

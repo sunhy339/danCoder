@@ -331,6 +331,17 @@ export class AgentController {
     return this.reactLoop.getCumulativeUsage();
   }
 
+  getEstimatedContextTokens(): number {
+    try {
+      return this.contextManager.buildPayload(
+        this.session,
+        this.toolPipeline.getToolSchemas(),
+      ).estimatedTokens;
+    } catch {
+      return 0;
+    }
+  }
+
   listSavedSessions() {
     return SessionStore.listSessions(this.config.sessionsDir, false);
   }

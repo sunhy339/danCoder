@@ -128,14 +128,22 @@ export class ReActLoop {
 
       // Auto-Compaction check before calling LLM
       if (this.contextManager.shouldCompact(built.estimatedTokens)) {
-        this.emitStatus("compacting", step, built.estimatedTokens);
+        const beforeTokens = built.estimatedTokens;
+        this.emitStatus("compacting", step, beforeTokens);
         this.eventBus.emit({
           type: "system_notice",
           level: "info",
-          message: `Context ~${built.estimatedTokens} tokens reached threshold; running Auto-Compaction...`,
+          message: `上下文约 ${beforeTokens.toLocaleString()} tokens 达到自动压缩阈值，正在压缩历史对话...`,
         });
         await this.contextManager.compact(session, this.provider, undefined, abortSignal);
         built = this.contextManager.buildPayload(session, toolSchemas, reminders, abortSignal);
+        const savedPct =
+          beforeTokens > 0 ? Math.max(0, Math.round(((beforeTokens - built.estimatedTokens) / beforeTokens) * 100)) : 0;
+        this.eventBus.emit({
+          type: "system_notice",
+          level: "info",
+          message: `上下文自动压缩完成：${beforeTokens.toLocaleString()} → ${built.estimatedTokens.toLocaleString()} tokens（释放约 ${savedPct}% 窗口）。`,
+        });
       }
 
       this.emitStatus("thinking", step, built.estimatedTokens);
