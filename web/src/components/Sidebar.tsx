@@ -22,6 +22,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { AppNotification, SessionSummary, WorkspaceEntry } from "../types";
+import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
+import { Hint } from "./ui/tooltip";
 
 export type MainView = "chat" | "schedules" | "mobile" | "connectors" | "settings";
 
@@ -119,60 +121,63 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   return (
-    <aside className="flex h-full w-full flex-col bg-[#F7F7F8] select-none">
+    <aside className="flex h-full w-full flex-col bg-[var(--dc-sidebar)] select-none">
       {/* Brand Row */}
       <div className={`flex h-11 items-center justify-between px-3.5 ${isElectron ? "electron-drag" : ""}`}>
         <button
           onClick={() => onSelectView("chat")}
-          className={`text-[15px] font-bold tracking-tight text-blue-600 cursor-pointer ${isElectron ? "electron-no-drag" : ""}`}
+          className={`text-[15px] font-bold tracking-tight text-zinc-900 cursor-pointer ${isElectron ? "electron-no-drag" : ""}`}
         >
-          dancoder
+          dan<span className="text-blue-600">coder</span>
         </button>
-        <button
-          onClick={onCollapse}
-          className={`rounded-md p-1 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700 cursor-pointer ${isElectron ? "electron-no-drag" : ""}`}
-          title="收起侧边栏"
-        >
-          <ChevronLeft className="h-4 w-4" />
-        </button>
+        <Hint label="收起侧边栏">
+          <button
+            onClick={onCollapse}
+            className={`flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer ${isElectron ? "electron-no-drag" : ""}`}
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+        </Hint>
       </div>
 
       {/* Search + Notifications + New Chat */}
       <div className="flex items-center gap-1.5 px-3 pb-2.5">
         <button
           onClick={onOpenCommandPalette}
-          className="flex min-w-0 flex-1 items-center justify-between rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1.5 text-[12.5px] text-zinc-400 hover:border-zinc-300 transition-colors cursor-pointer"
+          className="flex h-8 min-w-0 flex-1 items-center justify-between rounded-xl border border-[var(--dc-border)] bg-white px-2.5 text-[12.5px] text-zinc-400 shadow-[var(--dc-shadow-sm)] hover:border-[var(--dc-border-strong)] cursor-pointer"
         >
           <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
             <Search className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">搜索聊天</span>
           </span>
-          <span className="ml-1 shrink-0 rounded border border-zinc-200 bg-zinc-50 px-1 py-0.5 font-mono text-[10px] text-zinc-400">
+          <span className="ml-1 shrink-0 rounded-md bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
             Ctrl+K
           </span>
         </button>
 
-        <div className="relative shrink-0" ref={notifRef}>
-          <button
-            onClick={() => setShowNotifPopover((v) => !v)}
-            title="通知中心"
-            className={`relative flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200/90 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-900 transition-colors cursor-pointer ${
-              showNotifPopover ? "border-zinc-300 text-zinc-900" : ""
-            }`}
-          >
-            <Bell className="h-3.5 w-3.5" />
-            {unreadCount > 0 && (
-              <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-blue-600 ring-2 ring-white" />
-            )}
-          </button>
+        <Popover open={showNotifPopover} onOpenChange={setShowNotifPopover}>
+          <Hint label="通知中心">
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--dc-border)] bg-white text-zinc-600 shadow-[var(--dc-shadow-sm)] hover:border-[var(--dc-border-strong)] hover:text-zinc-900 cursor-pointer outline-none ${
+                  showNotifPopover ? "border-[var(--dc-border-strong)] text-zinc-900" : ""
+                }`}
+              >
+                <Bell className="h-3.5 w-3.5" />
+                {unreadCount > 0 && (
+                  <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-blue-600 ring-2 ring-white" />
+                )}
+              </button>
+            </PopoverTrigger>
+          </Hint>
 
-          {showNotifPopover && (
-            <div className="absolute left-0 top-10 z-50 w-76 rounded-2xl border border-zinc-200/90 bg-white shadow-xl">
-              <div className="flex items-center justify-between border-b border-zinc-100 px-3.5 py-2.5">
-                <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-zinc-900">
-                  <span>通知</span>
-                  {unreadCount > 0 && (
-                    <span className="rounded-full bg-blue-50 px-1.5 py-0.5 text-[10.5px] font-medium text-blue-600">
+          <PopoverContent align="start" className="w-76 p-0 overflow-hidden">
+            <div className="flex items-center justify-between border-b border-[var(--dc-border)] px-3.5 py-2.5">
+              <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-zinc-900">
+                <span>通知</span>
+                {unreadCount > 0 && (
+                  <span className="rounded-full bg-blue-50 px-1.5 py-0.5 text-[10.5px] font-medium text-blue-600">
                       {unreadCount}
                     </span>
                   )}
@@ -229,17 +234,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   ))
                 )}
               </div>
-            </div>
-          )}
-        </div>
+          </PopoverContent>
+        </Popover>
 
-        <button
-          onClick={onNewSession}
-          title="新建对话"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-200/90 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-900 transition-colors cursor-pointer"
-        >
-          <Plus className="h-4 w-4" />
-        </button>
+        <Hint label="新建对话">
+          <button
+            onClick={onNewSession}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--dc-border)] bg-white text-zinc-600 shadow-[var(--dc-shadow-sm)] hover:border-[var(--dc-border-strong)] hover:text-zinc-900 cursor-pointer"
+          >
+            <Plus className="h-4 w-4" />
+          </button>
+        </Hint>
       </div>
 
       {/* Primary Nav */}

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Bot,
   CheckCircle2,
@@ -18,6 +18,10 @@ import {
 import { toast } from "sonner";
 import type { AppState } from "../types";
 import { MarkdownView } from "./MarkdownView";
+import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
+import { Hint } from "./ui/tooltip";
 
 interface SubagentDetailData {
   id: string;
@@ -75,24 +79,18 @@ const SubagentDetailModal: React.FC<{
     : "—";
 
   return (
-    <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/35 backdrop-blur-[1px] p-4"
-      onClick={onClose}
-    >
-      <div
-        className="dc-pop flex flex-col w-full max-w-[760px] max-h-[85vh] rounded-2xl border border-zinc-200 bg-white shadow-2xl overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
+      <DialogContent className="flex max-h-[85vh] max-w-[760px] flex-col overflow-hidden p-0">
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-zinc-100">
+        <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-[var(--dc-border)]">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <span className="flex h-7 w-7 items-center justify-center rounded-full bg-zinc-100 text-zinc-700">
                 <Bot className="h-4 w-4" />
               </span>
-              <h3 className="text-[15.5px] font-semibold text-zinc-900 truncate">
+              <DialogTitle className="text-[15.5px] font-semibold text-zinc-900 truncate">
                 {detail?.role || subagentId}
-              </h3>
+              </DialogTitle>
               <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] text-zinc-500">
                 {subagentId}
               </span>
@@ -218,88 +216,57 @@ const SubagentDetailModal: React.FC<{
             </div>
           )}
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   );
 };
 
 export const OpenInEditorButton: React.FC = () => {
-  const [open, setOpen] = useState(false);
-  const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
-  const [detailAgentId, setDetailAgentId] = useState<string | null>(null);
-  const wrapRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
-  }, [open]);
-
   const launch = async (target: "vscode" | "cursor" | "explorer" | "terminal", label: string) => {
-    setOpen(false);
     try {
       const res = await fetch("/api/open-in-editor", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ target }),
       });
-      if (res.ok) {
-        toast.success(`已在 ${label} 中打开工作区`);
-      } else {
-        toast.error(`无法启动 ${label}`);
-      }
+      if (!res.ok) toast.error(`无法启动 ${label}`);
     } catch {
       toast.error(`无法启动 ${label}`);
     }
   };
 
   return (
-    <div className="relative" ref={wrapRef}>
-      <button
-        onClick={() => setOpen((v) => !v)}
-        title="在外部编辑器 / 终端打开当前工作区"
-        className="inline-flex h-7 items-center gap-1 rounded-lg border border-zinc-200/80 bg-white px-2 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 transition-colors cursor-pointer"
-      >
-        <Code2 className="h-3.5 w-3.5 text-blue-600" />
-        <ChevronDown className="h-3 w-3 text-zinc-400" />
-      </button>
-
-      {open && (
-        <div className="absolute right-0 top-9 z-50 w-48 rounded-2xl border border-zinc-200/90 bg-white p-1.5 shadow-xl text-[12.5px]">
+    <DropdownMenu>
+      <Hint label="在外部编辑器 / 终端打开">
+        <DropdownMenuTrigger asChild>
           <button
-            onClick={() => void launch("vscode", "VS Code")}
-            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-zinc-800 hover:bg-zinc-100 cursor-pointer"
+            type="button"
+            className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--dc-border)] bg-white px-2 text-zinc-600 shadow-[var(--dc-shadow-sm)] hover:border-[var(--dc-border-strong)] hover:text-zinc-900 cursor-pointer outline-none"
           >
             <Code2 className="h-3.5 w-3.5 text-blue-600" />
-            <span>在 VS Code 中打开</span>
+            <ChevronDown className="h-3 w-3 text-zinc-400" />
           </button>
-          <button
-            onClick={() => void launch("cursor", "Cursor")}
-            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-zinc-800 hover:bg-zinc-100 cursor-pointer"
-          >
-            <Code2 className="h-3.5 w-3.5 text-zinc-700" />
-            <span>在 Cursor 中打开</span>
-          </button>
-          <button
-            onClick={() => void launch("explorer", "文件资源管理器")}
-            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-zinc-800 hover:bg-zinc-100 cursor-pointer"
-          >
-            <FolderOpen className="h-3.5 w-3.5 text-amber-600" />
-            <span>文件资源管理器</span>
-          </button>
-          <button
-            onClick={() => void launch("terminal", "系统终端")}
-            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-zinc-800 hover:bg-zinc-100 cursor-pointer"
-          >
-            <Terminal className="h-3.5 w-3.5 text-zinc-500" />
-            <span>系统终端 (PowerShell)</span>
-          </button>
-        </div>
-      )}
-    </div>
+        </DropdownMenuTrigger>
+      </Hint>
+      <DropdownMenuContent align="end" className="w-48">
+        <DropdownMenuItem onSelect={() => void launch("vscode", "VS Code")}>
+          <Code2 className="h-3.5 w-3.5 text-blue-600" />
+          <span>在 VS Code 中打开</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void launch("cursor", "Cursor")}>
+          <Code2 className="h-3.5 w-3.5 text-zinc-700" />
+          <span>在 Cursor 中打开</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void launch("explorer", "文件资源管理器")}>
+          <FolderOpen className="h-3.5 w-3.5 text-amber-600" />
+          <span>文件资源管理器</span>
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => void launch("terminal", "系统终端")}>
+          <Terminal className="h-3.5 w-3.5 text-zinc-500" />
+          <span>系统终端 (PowerShell)</span>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 };
 
@@ -311,16 +278,6 @@ export const ActivityPopoverButton: React.FC<{
   const [open, setOpen] = useState(false);
   const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
   const [detailAgentId, setDetailAgentId] = useState<string | null>(null);
-  const wrapRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
-  }, [open]);
 
   const steps = state.plan?.steps ?? [];
   const doneSteps = steps.filter((s) => s.status === "done").length;
@@ -353,29 +310,34 @@ export const ActivityPopoverButton: React.FC<{
   };
 
   return (
-    <div className="relative" ref={wrapRef}>
-      <button
-        onClick={() => {
-          const next = !open;
+    <>
+      <Popover
+        open={open}
+        onOpenChange={(next) => {
           setOpen(next);
           if (next) onRefreshState();
         }}
-        title="活动：任务进度、SubAgent 与后台任务"
-        className={`relative rounded-md p-1.5 transition-colors cursor-pointer ${
-          open ? "bg-zinc-200/80 text-zinc-900" : "text-zinc-500 hover:bg-zinc-200/60 hover:text-zinc-900"
-        }`}
       >
-        <ListChecks className="h-4 w-4" />
-        {hasRunning && (
-          <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-blue-600 animate-pulse" />
-        )}
-      </button>
+        <Hint label="活动：任务、SubAgent 与时光机">
+          <PopoverTrigger asChild>
+            <button
+              type="button"
+              className={`relative flex h-7 w-7 items-center justify-center rounded-lg cursor-pointer outline-none ${
+                open ? "bg-[var(--dc-active)] text-zinc-900" : "text-zinc-500 hover:bg-[var(--dc-hover)] hover:text-zinc-900"
+              }`}
+            >
+              <ListChecks className="h-4 w-4" />
+              {hasRunning && (
+                <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-blue-600 animate-pulse" />
+              )}
+            </button>
+          </PopoverTrigger>
+        </Hint>
 
-      {open && (
-        <div className="absolute right-0 top-9 z-50 w-[340px] max-h-[75vh] overflow-y-auto rounded-2xl border border-zinc-200/90 bg-white shadow-2xl">
+        <PopoverContent align="end" className="w-[344px] max-h-[75vh] overflow-y-auto p-0">
           {/* Header */}
-          <div className="flex items-center justify-between border-b border-zinc-100 px-4 py-3">
-            <span className="text-[14px] font-semibold text-zinc-900">活动</span>
+          <div className="flex items-center justify-between border-b border-[var(--dc-border)] px-4 py-3">
+            <span className="text-[13.5px] font-semibold text-zinc-900">活动</span>
             <button
               onClick={() => setOpen(false)}
               className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
@@ -598,12 +560,12 @@ export const ActivityPopoverButton: React.FC<{
               </div>
             )}
           </div>
-        </div>
-      )}
+        </PopoverContent>
+      </Popover>
 
       {detailAgentId && (
         <SubagentDetailModal subagentId={detailAgentId} onClose={() => setDetailAgentId(null)} />
       )}
-    </div>
+    </>
   );
 };

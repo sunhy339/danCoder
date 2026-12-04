@@ -11,6 +11,7 @@ import { SchedulesView } from "./components/SchedulesView";
 import { MobileConnectView } from "./components/MobileConnectView";
 import { TerminalDrawer } from "./components/TerminalDrawer";
 import { ActivityPopoverButton, OpenInEditorButton } from "./components/TopBarExtras";
+import { TooltipProvider, Hint } from "./components/ui/tooltip";
 
 export const App: React.FC = () => {
   const isElectron = Boolean(window.dancoderDesktop?.isElectron);
@@ -833,7 +834,8 @@ export const App: React.FC = () => {
   const currentSess = state.sessions.find((s) => s.sessionId === state.sessionId);
 
   return (
-    <div className="h-screen w-screen overflow-hidden bg-white text-zinc-900">
+    <TooltipProvider delayDuration={350}>
+    <div className="h-screen w-screen overflow-hidden bg-[var(--dc-bg)] text-[var(--dc-text)]">
       <Toaster position="bottom-right" richColors />
       <PanelGroup direction="horizontal" autoSaveId="dancoder-layout-h-v2">
         {showLeft && (
@@ -1047,31 +1049,34 @@ export const App: React.FC = () => {
                   onRefreshState={() => void refreshState()}
                   onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
                 />
-                <button
-                  onClick={() => setShowTerminal((v) => !v)}
-                  className={`rounded-md p-1.5 transition-colors cursor-pointer ${
-                    showTerminal ? "bg-zinc-200/80 text-zinc-900" : "text-zinc-500 hover:bg-zinc-200/60"
-                  }`}
-                  title="切换底部内置终端"
-                >
-                  <Terminal className="h-4 w-4" />
-                </button>
-                <button
-                  onClick={() => setDarkMode((v) => !v)}
-                  className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-200/60 hover:text-zinc-900 transition-colors cursor-pointer"
-                  title={darkMode ? "切换亮色主题" : "切换暗色主题"}
-                >
-                  {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-                </button>
-                <button
-                  onClick={() => setShowRight((v) => !v)}
-                  className={`rounded-md p-1.5 transition-colors cursor-pointer ${
-                    showRight ? "bg-zinc-200/80 text-zinc-900" : "text-zinc-500 hover:bg-zinc-200/60"
-                  }`}
-                  title="切换右侧工作区面板"
-                >
-                  <PanelRight className="h-4 w-4" />
-                </button>
+                <Hint label="切换底部内置终端">
+                  <button
+                    onClick={() => setShowTerminal((v) => !v)}
+                    className={`flex h-7 w-7 items-center justify-center rounded-lg cursor-pointer ${
+                      showTerminal ? "bg-[var(--dc-active)] text-zinc-900" : "text-zinc-500 hover:bg-[var(--dc-hover)] hover:text-zinc-900"
+                    }`}
+                  >
+                    <Terminal className="h-4 w-4" />
+                  </button>
+                </Hint>
+                <Hint label={darkMode ? "切换亮色主题" : "切换暗色主题"}>
+                  <button
+                    onClick={() => setDarkMode((v) => !v)}
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 hover:bg-[var(--dc-hover)] hover:text-zinc-900 cursor-pointer"
+                  >
+                    {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                  </button>
+                </Hint>
+                <Hint label="切换右侧工作区">
+                  <button
+                    onClick={() => setShowRight((v) => !v)}
+                    className={`flex h-7 w-7 items-center justify-center rounded-lg cursor-pointer ${
+                      showRight ? "bg-[var(--dc-active)] text-zinc-900" : "text-zinc-500 hover:bg-[var(--dc-hover)] hover:text-zinc-900"
+                    }`}
+                  >
+                    <PanelRight className="h-4 w-4" />
+                  </button>
+                </Hint>
               </div>
             </header>
 
@@ -1275,5 +1280,6 @@ export const App: React.FC = () => {
         </div>
       )}
     </div>
+    </TooltipProvider>
   );
 };

@@ -3,43 +3,132 @@
 
 :root {
   --dc-bg: #ffffff;
+  --dc-sidebar: #f8f8f7;
   --dc-surface: #ffffff;
-  --dc-surface-2: #f7f7f8;
-  --dc-border: #eaeaea;
+  --dc-surface-2: #f6f6f5;
+  --dc-border: rgba(0, 0, 0, 0.075);
+  --dc-border-strong: rgba(0, 0, 0, 0.135);
   --dc-text: #18181b;
   --dc-text-2: #3f3f46;
   --dc-muted: #71717a;
-  --dc-hover: #f4f4f5;
-  --dc-active: #e4e4e7;
-  --dc-bubble: #f4f4f5;
+  --dc-subtle: #a1a1aa;
+  --dc-hover: rgba(0, 0, 0, 0.04);
+  --dc-active: rgba(0, 0, 0, 0.065);
+  --dc-bubble: #f4f4f3;
+  --dc-accent: #18181b;
+  --dc-accent-fg: #ffffff;
+  --dc-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --dc-shadow-md: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px -4px rgba(0, 0, 0, 0.08);
+  --dc-shadow-lg: 0 2px 6px rgba(0, 0, 0, 0.05), 0 18px 44px -8px rgba(0, 0, 0, 0.14);
 }
 
 html.dark {
-  --dc-bg: #0d1117;
-  --dc-surface: #131822;
-  --dc-surface-2: #181f2c;
-  --dc-border: #252d3d;
-  --dc-text: #e6edf3;
-  --dc-text-2: #c9d1d9;
-  --dc-muted: #8b949e;
-  --dc-hover: #1e2636;
-  --dc-active: #273145;
-  --dc-bubble: #1b2434;
+  --dc-bg: #111318;
+  --dc-sidebar: #0d0f13;
+  --dc-surface: #161920;
+  --dc-surface-2: #1c2029;
+  --dc-border: rgba(255, 255, 255, 0.085);
+  --dc-border-strong: rgba(255, 255, 255, 0.16);
+  --dc-text: #eceef2;
+  --dc-text-2: #c5cbd6;
+  --dc-muted: #8b93a2;
+  --dc-subtle: #646c7a;
+  --dc-hover: rgba(255, 255, 255, 0.055);
+  --dc-active: rgba(255, 255, 255, 0.095);
+  --dc-bubble: #1d222c;
+  --dc-accent: #3b82f6;
+  --dc-accent-fg: #ffffff;
+  --dc-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --dc-shadow-md: 0 2px 8px rgba(0, 0, 0, 0.35), 0 12px 28px -4px rgba(0, 0, 0, 0.45);
+  --dc-shadow-lg: 0 4px 12px rgba(0, 0, 0, 0.4), 0 20px 48px -8px rgba(0, 0, 0, 0.55);
 }
 
 @layer base {
   * {
     scrollbar-width: thin;
-    scrollbar-color: rgba(161, 161, 170, 0.35) transparent;
+    scrollbar-color: rgba(161, 161, 170, 0.25) transparent;
   }
   body {
     background-color: var(--dc-bg);
     color: var(--dc-text);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-family:
+      "Inter",
+      -apple-system,
+      BlinkMacSystemFont,
+      "Segoe UI Variable",
+      "Segoe UI",
+      "PingFang SC",
+      "Hiragino Sans GB",
+      "Microsoft YaHei UI",
+      sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
   }
+  code,
+  pre,
+  .font-mono {
+    font-family:
+      "JetBrains Mono",
+      "Cascadia Code",
+      ui-monospace,
+      SFMono-Regular,
+      Menlo,
+      Consolas,
+      monospace;
+  }
+  button:not(:disabled) {
+    transition:
+      background-color 140ms ease,
+      border-color 140ms ease,
+      color 140ms ease,
+      box-shadow 140ms ease,
+      transform 100ms ease,
+      opacity 140ms ease;
+  }
+  button:not(:disabled):active {
+    transform: scale(0.985);
+  }
+}
+
+/* Surface & Hairline utilities */
+.dc-surface {
+  background-color: var(--dc-surface);
+  border-color: var(--dc-border);
+}
+.dc-surface-2 {
+  background-color: var(--dc-surface-2);
+  border-color: var(--dc-border);
+}
+.dc-sidebar {
+  background-color: var(--dc-sidebar);
+  border-color: var(--dc-border);
+}
+.dc-card {
+  background-color: var(--dc-surface);
+  border: 1px solid var(--dc-border);
+  box-shadow: var(--dc-shadow-sm);
+}
+.dc-popover {
+  background-color: var(--dc-surface);
+  border: 1px solid var(--dc-border);
+  box-shadow: var(--dc-shadow-md);
+}
+.dc-dialog {
+  background-color: var(--dc-surface);
+  border: 1px solid var(--dc-border);
+  box-shadow: var(--dc-shadow-lg);
+}
+
+/* Soften legacy hardcoded hairline borders globally for a natural, lightweight desktop feel */
+.border-\[\#EAEAEA\],
+.border-\[\#E5E5E5\],
+.border-\[\#EFEFEF\],
+.border-zinc-200\/90,
+.border-zinc-200\/80,
+.border-zinc-200 {
+  border-color: var(--dc-border);
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -50,25 +139,25 @@ html.dark {
   scrollbar-width: none;
 }
 
-/* True Dark Mode semantic overrides (zero filter:invert distortion!) */
+/* True Dark Mode semantic overrides */
 html.dark .bg-white { background-color: var(--dc-surface) !important; }
 html.dark .bg-\[\#FAFAFA\], html.dark .bg-\[\#FCFCFC\] { background-color: var(--dc-surface-2) !important; }
-html.dark .bg-\[\#F7F7F8\], html.dark .bg-\[\#F5F5F5\] { background-color: #10151e !important; }
-html.dark .bg-\[\#F4F4F5\] { background-color: var(--dc-bubble) !important; }
+html.dark .bg-\[\#F7F7F8\], html.dark .bg-\[\#F8F8F7\], html.dark .bg-\[\#F5F5F5\] { background-color: var(--dc-sidebar) !important; }
+html.dark .bg-\[\#F4F4F5\], html.dark .bg-\[\#F4F4F3\] { background-color: var(--dc-bubble) !important; }
 html.dark .bg-zinc-50, html.dark .bg-zinc-100 { background-color: var(--dc-surface-2) !important; }
 html.dark .bg-zinc-200\/70, html.dark .bg-zinc-200\/75, html.dark .bg-zinc-200\/80 { background-color: var(--dc-active) !important; }
 html.dark .border-\[\#EAEAEA\], html.dark .border-\[\#EFEFEF\], html.dark .border-\[\#E4E4E7\], html.dark .border-zinc-100, html.dark .border-zinc-200, html.dark .border-zinc-200\/70, html.dark .border-zinc-200\/80, html.dark .border-zinc-200\/90, html.dark .border-zinc-300 {
   border-color: var(--dc-border) !important;
 }
 html.dark .ring-zinc-200\/70, html.dark .ring-zinc-200\/80 { --tw-ring-color: var(--dc-border) !important; }
-html.dark .text-zinc-900, html.dark .text-zinc-800 { color: var(--dc-text) !important; }
-html.dark .text-zinc-700, html.dark .text-zinc-600 { color: var(--dc-text-2) !important; }
-html.dark .text-zinc-500, html.dark .text-zinc-400 { color: var(--dc-muted) !important; }
-html.dark .hover\:bg-zinc-100:hover, html.dark .hover\:bg-zinc-50:hover, html.dark .hover\:bg-zinc-200\/50:hover, html.dark .hover\:bg-zinc-200\/60:hover, html.dark .hover\:bg-zinc-200\/70:hover {
+html.dark .text-zinc-900, html.dark .text-zinc-800, html.dark .text-\[\#111\], html.dark .text-\[\#222\] { color: var(--dc-text) !important; }
+html.dark .text-zinc-700, html.dark .text-zinc-600, html.dark .text-\[\#333\], html.dark .text-\[\#444\], html.dark .text-\[\#555\] { color: var(--dc-text-2) !important; }
+html.dark .text-zinc-500, html.dark .text-zinc-400, html.dark .text-\[\#666\], html.dark .text-\[\#777\], html.dark .text-\[\#888\] { color: var(--dc-muted) !important; }
+html.dark .hover\:bg-zinc-100:hover, html.dark .hover\:bg-zinc-50:hover, html.dark .hover\:bg-zinc-200\/50:hover, html.dark .hover\:bg-zinc-200\/60:hover, html.dark .hover\:bg-zinc-200\/70:hover, html.dark .hover\:bg-\[\#F5F5F5\]:hover, html.dark .hover\:bg-\[\#F7F7F7\]:hover {
   background-color: var(--dc-hover) !important;
 }
-html.dark .bg-zinc-900 { background-color: #2563eb !important; color: #ffffff !important; }
-html.dark .hover\:bg-zinc-800:hover { background-color: #1d4ed8 !important; }
+html.dark .bg-zinc-900, html.dark .bg-\[\#111\] { background-color: var(--dc-accent) !important; color: var(--dc-accent-fg) !important; }
+html.dark .hover\:bg-zinc-800:hover, html.dark .hover\:bg-\[\#2B2B2B\]:hover { background-color: #2563eb !important; }
 
 /* Dark mode highlight.js palette */
 html.dark .hljs { color: #c9d1d9; background: transparent; }
@@ -80,15 +169,20 @@ html.dark .hljs-comment, html.dark .hljs-quote { color: #8b949e; }
 html.dark .bg-emerald-50 { background-color: rgba(46, 160, 67, 0.14) !important; color: #56d364 !important; }
 html.dark .bg-rose-50 { background-color: rgba(248, 81, 73, 0.14) !important; color: #ff7b72 !important; }
 html.dark .bg-blue-50 { background-color: rgba(56, 139, 253, 0.14) !important; color: #79c0ff !important; }
+html.dark .bg-amber-50, html.dark .bg-amber-50\/60 { background-color: rgba(210, 153, 34, 0.14) !important; color: #e3b341 !important; }
 
 /* Markdown GFM polish */
+.dc-md {
+  line-height: 1.68;
+  letter-spacing: -0.004em;
+}
 .dc-md hr {
   border: none;
   border-top: 1px solid var(--dc-border);
   margin: 1.25rem 0;
 }
 .dc-md p {
-  margin: 0.4rem 0;
+  margin: 0.45rem 0;
 }
 .dc-md li {
   margin: 0.32rem 0;
@@ -110,7 +204,7 @@ html.dark .bg-blue-50 { background-color: rgba(56, 139, 253, 0.14) !important; c
   font-weight: 600;
 }
 .dc-md blockquote {
-  border-left: 3px solid #d4d4d8;
+  border-left: 2.5px solid var(--dc-border-strong);
   background: var(--dc-surface-2);
   border-radius: 0 8px 8px 0;
   padding: 8px 14px;
@@ -122,27 +216,28 @@ html.dark .bg-blue-50 { background-color: rgba(56, 139, 253, 0.14) !important; c
 .dc-md h1, .dc-md h2, .dc-md h3 {
   font-weight: 600;
   color: var(--dc-text);
-  margin-top: 0.85rem;
+  letter-spacing: -0.015em;
+  margin-top: 0.95rem;
   margin-bottom: 0.35rem;
 }
 .dc-md h1 { font-size: 1.18rem; }
-.dc-md h2 { font-size: 1.08rem; }
-.dc-md h3 { font-size: 1rem; }
-.dc-md a { color: #3b82f6; text-decoration: underline; text-underline-offset: 2px; }
+.dc-md h2 { font-size: 1.07rem; }
+.dc-md h3 { font-size: 0.98rem; }
+.dc-md a { color: #2563eb; text-decoration: underline; text-underline-offset: 2px; }
 .dc-md pre code.hljs { background: transparent; padding: 0; }
 
 /* Resizable split handle hover feedback */
 [data-panel-resize-handle-id] {
-  transition: background-color 0.15s ease;
+  transition: background-color 0.16s ease;
 }
 [data-panel-resize-handle-id]:hover,
 [data-panel-resize-handle-id][data-resize-handle-state="drag"] {
-  background-color: #3b82f6 !important;
+  background-color: rgba(59, 130, 246, 0.55) !important;
 }
 
-::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-thumb { background: rgba(161, 161, 170, 0.35); border-radius: 9999px; }
-::-webkit-scrollbar-thumb:hover { background: rgba(113, 113, 122, 0.55); }
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-thumb { background: rgba(161, 161, 170, 0.24); border-radius: 9999px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(113, 113, 122, 0.45); }
 
 /* Electron fused title bar drag regions */
 .electron-drag {
@@ -152,10 +247,11 @@ html.dark .bg-blue-50 { background-color: rgba(56, 139, 253, 0.14) !important; c
   -webkit-app-region: no-drag;
 }
 
+/* Smooth macOS-grade entry/exit motion for popovers & dialogs */
 @keyframes dc-pop {
   from {
     opacity: 0;
-    transform: translateY(-4px) scale(0.985);
+    transform: translateY(-4px) scale(0.98);
   }
   to {
     opacity: 1;
@@ -163,6 +259,46 @@ html.dark .bg-blue-50 { background-color: rgba(56, 139, 253, 0.14) !important; c
   }
 }
 
+@keyframes dc-pop-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.98);
+  }
+}
+
+@keyframes dc-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes dc-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -48%) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
 .dc-pop {
-  animation: dc-pop 0.14s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: dc-pop 140ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.dc-radix-pop[data-state="open"] {
+  animation: dc-pop 140ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.dc-radix-pop[data-state="closed"] {
+  animation: dc-pop-out 100ms ease-in;
+}
+.dc-radix-overlay[data-state="open"] {
+  animation: dc-fade-in 140ms ease-out;
+}
+.dc-radix-dialog[data-state="open"] {
+  animation: dc-dialog-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
 }

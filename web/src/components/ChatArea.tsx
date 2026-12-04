@@ -38,6 +38,7 @@ import { toast } from "sonner";
 import type { AppState, ImageChip, TimelineItem, WorkspaceEntry } from "../types";
 import { DiffView, MarkdownView } from "./MarkdownView";
 import { Dropdown, type DropdownOption } from "./Dropdown";
+import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { ActivityGroup, type ActivityTimelineItem } from "./ActivityGroup";
 import { TraceView } from "./TraceView";
 
@@ -123,92 +124,70 @@ const PermissionModePopover: React.FC<{
   onChange: (v: "default" | "auto-edit" | "plan" | "bypass") => void;
 }> = ({ value, direction = "up", onChange }) => {
   const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
 
   const current = PERMISSION_ITEMS.find((p) => p.value === value) ?? PERMISSION_ITEMS[0];
   const renderIcon = (v: string) => {
-    if (v === "auto-edit") return <Zap className="h-4 w-4 text-emerald-600" />;
-    if (v === "plan") return <Sparkles className="h-4 w-4 text-purple-600" />;
-    if (v === "bypass") return <Gavel className="h-4 w-4 text-rose-600" />;
-    return <Shield className="h-4 w-4 text-zinc-600" />;
+    if (v === "auto-edit") return <Zap className="h-3.5 w-3.5 text-emerald-600" />;
+    if (v === "plan") return <Sparkles className="h-3.5 w-3.5 text-purple-600" />;
+    if (v === "bypass") return <Gavel className="h-3.5 w-3.5 text-rose-600" />;
+    return <Shield className="h-3.5 w-3.5 text-zinc-500" />;
   };
 
   return (
-    <div ref={wrapRef} className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] font-medium transition-colors cursor-pointer ${
-          value === "bypass"
-            ? "border-rose-200 bg-rose-50/60 text-rose-700 hover:bg-rose-50"
-            : "border-zinc-200/90 bg-white text-zinc-700 hover:bg-zinc-50"
-        }`}
-      >
-        {renderIcon(value)}
-        <span>{current.shortLabel}</span>
-        <ChevronDown className="h-3 w-3 text-zinc-400" />
-      </button>
-
-      {open && (
-        <div
-          className={`dc-pop absolute right-0 z-50 w-[310px] rounded-2xl border border-zinc-200/90 bg-white p-2 shadow-[0_14px_40px_rgba(0,0,0,0.12)] ${
-            direction === "down" ? "top-full mt-2" : "bottom-full mb-2"
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className={`inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-medium cursor-pointer outline-none ${
+            value === "bypass"
+              ? "border-rose-200/90 bg-rose-50/70 text-rose-700 hover:bg-rose-50"
+              : "border-[var(--dc-border)] bg-white text-zinc-700 hover:bg-[var(--dc-hover)]"
           }`}
         >
-          <div className="px-2.5 pt-1 pb-1.5 text-[11.5px] font-medium text-zinc-400">执行权限</div>
-          <div className="space-y-0.5">
-            {PERMISSION_ITEMS.map((item) => {
-              const active = item.value === value;
-              return (
-                <button
-                  key={item.value}
-                  type="button"
-                  onClick={() => {
-                    onChange(item.value);
-                    setOpen(false);
-                  }}
-                  className={`flex w-full items-start justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer ${
-                    active ? "bg-zinc-100/90" : "hover:bg-zinc-50"
-                  }`}
-                >
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <span className="mt-0.5 shrink-0">{renderIcon(item.value)}</span>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[13px] font-medium text-zinc-900">{item.label}</span>
-                        {item.riskTag && (
-                          <span className="rounded bg-rose-50 px-1.5 py-0.2 text-[10.5px] font-medium text-rose-600">
-                            {item.riskTag}
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-0.5 text-[11.5px] text-zinc-500">{item.desc}</div>
+          {renderIcon(value)}
+          <span>{current.shortLabel}</span>
+          <ChevronDown className="h-3 w-3 text-zinc-400" />
+        </button>
+      </PopoverTrigger>
+
+      <PopoverContent side={direction === "down" ? "bottom" : "top"} align="end" className="w-[310px] p-2">
+        <div className="px-2.5 pt-1 pb-1.5 text-[11.5px] font-medium text-zinc-400">执行权限</div>
+        <div className="space-y-0.5">
+          {PERMISSION_ITEMS.map((item) => {
+            const active = item.value === value;
+            return (
+              <button
+                key={item.value}
+                type="button"
+                onClick={() => {
+                  onChange(item.value);
+                  setOpen(false);
+                }}
+                className={`flex w-full items-start justify-between gap-2 rounded-xl px-2.5 py-2 text-left cursor-pointer ${
+                  active ? "bg-[var(--dc-active)]" : "hover:bg-[var(--dc-hover)]"
+                }`}
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <span className="mt-0.5 shrink-0">{renderIcon(item.value)}</span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[13px] font-medium text-zinc-900">{item.label}</span>
+                      {item.riskTag && (
+                        <span className="rounded bg-rose-50 px-1.5 py-0.2 text-[10.5px] font-medium text-rose-600">
+                          {item.riskTag}
+                        </span>
+                      )}
                     </div>
+                    <div className="mt-0.5 text-[11.5px] text-zinc-500">{item.desc}</div>
                   </div>
-                  {active && <Check className="mt-1 h-4 w-4 shrink-0 text-blue-600" />}
-                </button>
-              );
-            })}
-          </div>
+                </div>
+                {active && <Check className="mt-1 h-4 w-4 shrink-0 text-blue-600" />}
+              </button>
+            );
+          })}
         </div>
-      )}
-    </div>
+      </PopoverContent>
+    </Popover>
   );
 };
 
@@ -299,25 +278,6 @@ const ContextRing: React.FC<{
 }> = ({ state, pct, tokensPerSec = 0, direction = "up", onCompact }) => {
   const [open, setOpen] = useState(false);
   const [showBreakdown, setShowBreakdown] = useState(true);
-  const wrapRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
 
   const r = 6.5;
   const c = 2 * Math.PI * r;
@@ -347,37 +307,33 @@ const ContextRing: React.FC<{
     : [{ label: "Messages", value: usedTokens, color: "bg-violet-500" }];
 
   return (
-    <div ref={wrapRef} className="relative">
-      <button
-        onClick={() => setOpen((v) => !v)}
-        title="查看上下文占用与构成明细"
-        className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[12px] transition-colors cursor-pointer ${
-          open ? "bg-zinc-100 text-zinc-900" : "text-zinc-600 hover:bg-zinc-100"
-        }`}
-      >
-        <svg className="h-4 w-4 -rotate-90" viewBox="0 0 18 18">
-          <circle cx="9" cy="9" r={r} fill="none" stroke="currentColor" strokeOpacity="0.2" strokeWidth="2" />
-          <circle
-            cx="9"
-            cy="9"
-            r={r}
-            fill="none"
-            stroke={stroke}
-            strokeWidth="2"
-            strokeDasharray={c}
-            strokeDashoffset={offset}
-            strokeLinecap="round"
-          />
-        </svg>
-        <span className="font-mono text-[11.5px]">{clamped}%</span>
-      </button>
-
-      {open && (
-        <div
-          className={`absolute right-0 z-50 w-[330px] overflow-hidden rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-[0_14px_40px_rgba(0,0,0,0.12)] ${
-            direction === "down" ? "top-full mt-2" : "bottom-full mb-2"
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2 text-[12px] cursor-pointer outline-none ${
+            open ? "bg-[var(--dc-active)] text-zinc-900" : "text-zinc-600 hover:bg-[var(--dc-hover)]"
           }`}
         >
+          <svg className="h-4 w-4 -rotate-90" viewBox="0 0 18 18">
+            <circle cx="9" cy="9" r={r} fill="none" stroke="currentColor" strokeOpacity="0.2" strokeWidth="2" />
+            <circle
+              cx="9"
+              cy="9"
+              r={r}
+              fill="none"
+              stroke={stroke}
+              strokeWidth="2"
+              strokeDasharray={c}
+              strokeDashoffset={offset}
+              strokeLinecap="round"
+            />
+          </svg>
+          <span className="font-mono text-[11.5px] tabular-nums">{clamped}%</span>
+        </button>
+      </PopoverTrigger>
+
+      <PopoverContent side={direction === "down" ? "bottom" : "top"} align="end" className="w-[330px] p-4">
           {/* Header */}
           <div className="space-y-0.5">
             <div className="text-[12px] text-zinc-400">上下文</div>
@@ -476,14 +432,13 @@ const ContextRing: React.FC<{
                 setOpen(false);
                 onCompact();
               }}
-              className="rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+              className="rounded-lg border border-[var(--dc-border)] bg-white px-2.5 py-1 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
             >
               压缩上下文
             </button>
           </div>
-        </div>
-      )}
-    </div>
+      </PopoverContent>
+    </Popover>
   );
 };
 
