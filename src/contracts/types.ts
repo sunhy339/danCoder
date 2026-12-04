@@ -40,7 +40,7 @@ export interface PermissionRules {
   deny: string[];
 }
 
-export type ProviderProtocol = "openai" | "anthropic";
+export type ProviderProtocol = "openai" | "openai-responses" | "anthropic" | "gemini" | "azure-openai";
 
 export interface ProviderProfile {
   name: string;
@@ -48,6 +48,9 @@ export interface ProviderProfile {
   baseUrl: string;
   apiKey?: string;
   defaultModel?: string;
+  apiVersion?: string;
+  imageGenEnabled?: boolean;
+  imageGenModel?: string;
 }
 
 export interface LspServerConfig {
@@ -68,6 +71,9 @@ export interface DanCoderConfig {
   apiKey: string;
   baseUrl: string;
   protocol?: ProviderProtocol;
+  apiVersion?: string;
+  imageGenEnabled?: boolean;
+  imageGenModel?: string;
   model: string;
   reasoningEffort: ReasoningEffort;
   permissionMode: PermissionMode;

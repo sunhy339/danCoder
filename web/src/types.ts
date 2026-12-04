@@ -54,12 +54,17 @@ export interface AppState {
   sessionId: string;
   model: string;
   baseUrl: string;
-  protocol?: "openai" | "anthropic";
+  protocol?: "openai" | "openai-responses" | "anthropic" | "gemini" | "azure-openai";
+  imageGenEnabled?: boolean;
+  imageGenModel?: string;
   providers?: Array<{
     name: string;
-    protocol: "openai" | "anthropic";
+    protocol: "openai" | "openai-responses" | "anthropic" | "gemini" | "azure-openai";
     baseUrl: string;
     defaultModel?: string;
+    apiVersion?: string;
+    imageGenEnabled?: boolean;
+    imageGenModel?: string;
   }>;
   reasoningEffort: "none" | "low" | "medium" | "high";
   permissionMode: "default" | "auto-edit" | "plan" | "bypass";

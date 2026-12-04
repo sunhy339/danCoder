@@ -116,7 +116,12 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
         const baseUrl = String(body.baseUrl ?? "").trim();
         const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
         const model = String(body.model ?? "").trim();
-        const protocol = body.protocol === "anthropic" ? "anthropic" : "openai";
+        const rawProto = String(body.protocol ?? "openai");
+        const allowedProtos = new Set(["openai", "openai-responses", "anthropic", "gemini", "azure-openai"]);
+        const protocol = (allowedProtos.has(rawProto) ? rawProto : "openai") as import("../../contracts/types.js").ProviderProtocol;
+        const apiVersion = typeof body.apiVersion === "string" ? body.apiVersion.trim() : undefined;
+        const imageGenEnabled = typeof body.imageGenEnabled === "boolean" ? body.imageGenEnabled : undefined;
+        const imageGenModel = typeof body.imageGenModel === "string" ? body.imageGenModel.trim() : undefined;
         if (!baseUrl) {
           sendJson(res, 400, { error: "baseUrl is required" });
           return true;
@@ -126,6 +131,9 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
           apiKey: apiKey || controller.config.apiKey,
           model: model || controller.config.model,
           protocol,
+          apiVersion,
+          imageGenEnabled,
+          imageGenModel,
         });
         saveUserProviderProfile({
           name,
@@ -133,7 +141,25 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
           baseUrl,
           apiKey: apiKey || controller.config.apiKey,
           defaultModel: model || controller.config.model,
+          apiVersion,
+          imageGenEnabled,
+          imageGenModel,
         });
+        const existingIdx = controller.config.providers.findIndex(
+          (p) => p.name.toLowerCase() === name.toLowerCase(),
+        );
+        const updatedProfile = {
+          name,
+          protocol,
+          baseUrl,
+          apiKey: apiKey || controller.config.apiKey,
+          defaultModel: model || controller.config.model,
+          apiVersion,
+          imageGenEnabled,
+          imageGenModel,
+        };
+        if (existingIdx >= 0) controller.config.providers[existingIdx] = updatedProfile;
+        else controller.config.providers.push(updatedProfile);
         sendJson(res, 200, { ok: true, state: buildStateSnapshot() });
         return true;
       }
@@ -141,7 +167,9 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
       if (method === "POST" && (pathname === "/api/provider/test" || pathname === "/api/provider/fetch-models")) {
         const body = await readJsonBody(req);
         const baseUrl = String(body.baseUrl ?? controller.config.baseUrl).trim().replace(/\/+$/, "");
-        const protocol = body.protocol === "anthropic" ? "anthropic" : "openai";
+        const rawProto = String(body.protocol ?? "openai");
+        const allowedProtos = new Set(["openai", "openai-responses", "anthropic", "gemini", "azure-openai"]);
+        const protocol = allowedProtos.has(rawProto) ? rawProto : "openai";
         const rawKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
         const apiKey = rawKey || controller.config.apiKey;
         if (!baseUrl) {
@@ -150,11 +178,19 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
         }
         const startedAt = Date.now();
         try {
-          const modelsUrl = baseUrl.endsWith("/models") ? baseUrl : `${baseUrl}/models`;
+          const cleanBase = baseUrl.replace(/\/responses$/, "");
+          let modelsUrl = cleanBase.endsWith("/models") ? cleanBase : `${cleanBase}/models`;
           const headers: Record<string, string> = { Accept: "application/json" };
           if (protocol === "anthropic") {
             if (apiKey) headers["x-api-key"] = apiKey;
             headers["anthropic-version"] = "2023-06-01";
+          } else if (protocol === "gemini") {
+            modelsUrl = `${modelsUrl}${modelsUrl.includes("?") ? "&" : "?"}key=${encodeURIComponent(apiKey)}`;
+          } else if (protocol === "azure-openai") {
+            if (apiKey) headers["api-key"] = apiKey;
+            if (!modelsUrl.includes("api-version=")) {
+              modelsUrl += `${modelsUrl.includes("?") ? "&" : "?"}api-version=2024-10-21`;
+            }
           } else if (apiKey) {
             headers["Authorization"] = `Bearer ${apiKey}`;
           }
@@ -174,10 +210,15 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
             });
             return true;
           }
-          const data = (await resp.json().catch(() => ({}))) as { data?: Array<{ id?: string }> };
+          const data = (await resp.json().catch(() => ({}))) as {
+            data?: Array<{ id?: string }>;
+            models?: Array<{ name?: string }>;
+          };
           const list = Array.isArray(data.data)
             ? data.data.map((m) => String(m.id ?? "").trim()).filter(Boolean)
-            : [];
+            : Array.isArray(data.models)
+              ? data.models.map((m) => String(m.name ?? "").replace(/^models\//, "").trim()).filter(Boolean)
+              : [];
           sendJson(res, 200, {
             ok: true,
             latencyMs,

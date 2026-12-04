@@ -90,13 +90,20 @@ export class OpenAICompatProvider implements LLMProvider {
     private readonly options: {
       apiKey: string;
       baseUrl: string;
+      azureMode?: boolean;
+      apiVersion?: string;
       maxRetries?: number;
       baseRetryDelayMs?: number;
     },
   ) {}
 
   async *stream(payload: LLMRequestPayload): AsyncIterable<StreamChunk> {
-    const endpoint = `${this.options.baseUrl.replace(/\/+$/, "")}/chat/completions`;
+    const cleanBase = this.options.baseUrl.replace(/\/+$/, "");
+    let endpoint = cleanBase.endsWith("/chat/completions") ? cleanBase : `${cleanBase}/chat/completions`;
+    if (this.options.azureMode && !endpoint.includes("api-version=")) {
+      const ver = this.options.apiVersion || "2024-10-21";
+      endpoint += `${endpoint.includes("?") ? "&" : "?"}api-version=${encodeURIComponent(ver)}`;
+    }
     const body: Record<string, unknown> = {
       model: payload.model,
       stream: true,
@@ -248,11 +255,14 @@ export class OpenAICompatProvider implements LLMProvider {
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       try {
+        const authHeaders: Record<string, string> = this.options.azureMode
+          ? { "api-key": this.options.apiKey }
+          : { Authorization: `Bearer ${this.options.apiKey}` };
         const res = await fetch(endpoint, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            Authorization: `Bearer ${this.options.apiKey}`,
+            ...authHeaders,
           },
           body: JSON.stringify(body),
           signal: abortSignal,

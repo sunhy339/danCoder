@@ -220,6 +220,35 @@ export const MarkdownView: React.FC<{ content: string }> = ({ content }) => {
               </a>
             );
           },
+          img: ({ src, alt, ...props }) => {
+            const rawSrc = (src ?? "").trim();
+            const isRemoteOrData = /^(https?:|data:|blob:|\/workspace-preview\/)/i.test(rawSrc);
+            let resolvedSrc = rawSrc;
+            if (rawSrc && !isRemoteOrData) {
+              const cleaned = rawSrc
+                .replace(/^file:\/\/\/?/i, "")
+                .replace(/\\/g, "/")
+                .replace(/^\.\//, "")
+                .replace(/^\/+/, "");
+              resolvedSrc = `/workspace-preview/${cleaned
+                .split("/")
+                .map((seg) => encodeURIComponent(seg))
+                .join("/")}`;
+            }
+            return (
+              <img
+                src={resolvedSrc}
+                alt={alt || "image"}
+                loading="lazy"
+                onClick={() => {
+                  if (resolvedSrc) window.open(resolvedSrc, "_blank", "noopener,noreferrer");
+                }}
+                title={alt ? `${alt}（点击查看大图）` : "点击查看大图"}
+                className="my-2 max-h-[420px] max-w-full rounded-xl border border-zinc-200/80 bg-zinc-50 object-contain shadow-2xs cursor-zoom-in"
+                {...props}
+              />
+            );
+          },
           pre: ({ children }) => <PreBlock>{children}</PreBlock>,
           code: ({ className, children, ...props }) => {
             const isBlock = Boolean(className && className.includes("hljs"));

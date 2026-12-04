@@ -1,0 +1,163 @@
+import fs from "node:fs";
+import path from "node:path";
+import { z } from "zod";
+import type { DanCoderConfig, ToolDefinition } from "../contracts/types.js";
+
+function sanitizeOutputPath(workspaceRoot: string, rawPath?: string): { abs: string; rel: string } {
+  const defaultRel = `assets/generated-${Date.now()}.png`;
+  const targetRel = (rawPath && rawPath.trim() ? rawPath.trim() : defaultRel).replace(/\\/g, "/");
+  const abs = path.resolve(workspaceRoot, targetRel);
+  const rootResolved = path.resolve(workspaceRoot);
+  if (!abs.startsWith(rootResolved)) {
+    throw new Error(`Refusing to write image outside workspace: ${targetRel}`);
+  }
+  const rel = path.relative(rootResolved, abs).replace(/\\/g, "/");
+  return { abs, rel };
+}
+
+/**
+ * Native image generation tool.
+ * Reuses the active provider's baseUrl + apiKey (never leaks credentials into skills)
+ * and supports both OpenAI-compatible /images/generations and Google Gemini native image output.
+ */
+export function createImageGenTool(getConfig: () => DanCoderConfig): ToolDefinition<{
+  prompt: string;
+  output_path?: string;
+  size?: string;
+}> {
+  return {
+    name: "generate_image",
+    description:
+      "Generate an image from a text prompt using the configured provider's image generation endpoint, save it to the workspace, and return a Markdown image link to display inline. Only works when image generation is enabled in Model Settings.",
+    readOnly: false,
+    riskLevel: "moderate",
+    schema: z.object({
+      prompt: z.string().min(1),
+      output_path: z.string().optional(),
+      size: z.string().optional(),
+    }),
+    jsonSchema: {
+      type: "object",
+      properties: {
+        prompt: { type: "string", description: "Detailed visual description of the image to generate" },
+        output_path: {
+          type: "string",
+          description: "Optional workspace-relative path to save the PNG/WebP image (default: assets/generated-<ts>.png)",
+        },
+        size: {
+          type: "string",
+          description: "Optional image dimensions (e.g. 1024x1024, 1536x1024, 1024x1536)",
+        },
+      },
+      required: ["prompt"],
+    },
+    async execute(args, ctx) {
+      const cfg = getConfig();
+      const activeProfile = cfg.providers.find(
+        (p) => p.baseUrl === cfg.baseUrl && (p.protocol ?? "openai") === (cfg.protocol ?? "openai"),
+      );
+      const enabled = cfg.imageGenEnabled ?? activeProfile?.imageGenEnabled ?? false;
+      if (!enabled) {
+        return {
+          output:
+            "图片生成功能未在当前模型服务商中启用。请前往「设置 → 模型配置 → 编辑当前模型」开启「启用图片生成」并填写生图模型名称。",
+          isError: true,
+        };
+      }
+      if (!cfg.apiKey) {
+        return { output: "当前服务商未配置 API Key，无法调用图片生成接口。", isError: true };
+      }
+
+      const imageModel =
+        (cfg.imageGenModel || activeProfile?.imageGenModel || "").trim() ||
+        (cfg.protocol === "gemini" ? "gemini-2.5-flash-image-preview" : "gpt-image-1");
+
+      const { abs, rel } = sanitizeOutputPath(ctx.workspaceRoot, args.output_path);
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+
+      try {
+        let imgBuf: Buffer | null = null;
+
+        if (cfg.protocol === "gemini" || /^gemini-/i.test(imageModel)) {
+          // Gemini native image generation
+          const base = (cfg.baseUrl || "https://generativelanguage.googleapis.com/v1beta").replace(/\/+$/, "");
+          const modelPath = imageModel.startsWith("models/") ? imageModel : `models/${imageModel}`;
+          const endpoint = `${base}/${modelPath}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+          const res = await fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [{ role: "user", parts: [{ text: args.prompt }] }],
+              generationConfig: { responseModalities: ["TEXT", "IMAGE"] },
+            }),
+            signal: ctx.abortSignal,
+          });
+          if (!res.ok) {
+            const errText = await res.text().catch(() => "");
+            return { output: `Gemini 生图失败 (HTTP ${res.status}): ${errText.slice(0, 400)}`, isError: true };
+          }
+          const json = (await res.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ inlineData?: { data?: string } }> } }>;
+          };
+          const parts = json.candidates?.[0]?.content?.parts ?? [];
+          const inline = parts.find((p) => p.inlineData?.data)?.inlineData?.data;
+          if (inline) {
+            imgBuf = Buffer.from(inline, "base64");
+          }
+        } else {
+          // OpenAI-compatible /images/generations
+          const base = cfg.baseUrl.replace(/\/+$/, "").replace(/\/responses$/, "");
+          const endpoint = `${base}/images/generations`;
+          const headers: Record<string, string> = {
+            "Content-Type": "application/json",
+            ...(cfg.protocol === "azure-openai"
+              ? { "api-key": cfg.apiKey }
+              : { Authorization: `Bearer ${cfg.apiKey}` }),
+          };
+          const res = await fetch(endpoint, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              model: imageModel,
+              prompt: args.prompt,
+              size: args.size || "1024x1024",
+              n: 1,
+            }),
+            signal: ctx.abortSignal,
+          });
+          if (!res.ok) {
+            const errText = await res.text().catch(() => "");
+            return { output: `生图接口返回错误 (HTTP ${res.status}): ${errText.slice(0, 400)}`, isError: true };
+          }
+          const json = (await res.json()) as {
+            data?: Array<{ b64_json?: string; url?: string }>;
+          };
+          const first = json.data?.[0];
+          if (first?.b64_json) {
+            imgBuf = Buffer.from(first.b64_json, "base64");
+          } else if (first?.url) {
+            const dl = await fetch(first.url, { signal: ctx.abortSignal });
+            if (dl.ok) {
+              imgBuf = Buffer.from(await dl.arrayBuffer());
+            }
+          }
+        }
+
+        if (!imgBuf || imgBuf.length === 0) {
+          return { output: "生图接口未返回有效图片数据，请检查服务商与生图模型名称。", isError: true };
+        }
+
+        fs.writeFileSync(abs, imgBuf);
+        const kb = Math.max(1, Math.round(imgBuf.length / 1024));
+        return {
+          output: `Image generated successfully (${kb} KB) and saved to \`${rel}\`.\n\nInclude this Markdown in your reply to display it inline:\n![${args.prompt.slice(0, 60).replace(/[\[\]\r\n]/g, "")}](${rel})`,
+        };
+      } catch (err) {
+        return {
+          output: `图片生成异常: ${(err as Error).message}`,
+          isError: true,
+        };
+      }
+    },
+  };
+}

@@ -17,16 +17,26 @@ import type { AppState } from "../types";
 import { Dropdown } from "./Dropdown";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 
+type ProviderProtocol = "openai" | "openai-responses" | "anthropic" | "gemini" | "azure-openai";
+
 interface ProviderPreset {
   id: string;
   label: string;
   name: string;
-  protocol: "openai" | "anthropic";
+  protocol: ProviderProtocol;
   baseUrl: string;
   defaultModel: string;
   keyUrl?: string;
   badge?: string;
 }
+
+const PROTOCOL_OPTIONS: Array<{ value: ProviderProtocol; label: string; description: string }> = [
+  { value: "openai", label: "OpenAI Chat Completions", description: "/v1/chat/completions（DeepSeek / GLM / Kimi / 通用中转）" },
+  { value: "openai-responses", label: "OpenAI Responses API", description: "/v1/responses（GPT-5 / GPT-6 / Codex / o3 / o4 原生）" },
+  { value: "anthropic", label: "Anthropic Messages", description: "/v1/messages（Claude 3.7 / 4 原生思考与缓存）" },
+  { value: "gemini", label: "Google Gemini", description: "streamGenerateContent（Gemini 2.5 / 3 原生思考流）" },
+  { value: "azure-openai", label: "Azure OpenAI / Foundry", description: "api-key 鉴权 + api-version 参数" },
+];
 
 const PROVIDER_PRESETS: ProviderPreset[] = [
   {
@@ -94,6 +104,15 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     keyUrl: "https://console.anthropic.com/settings/keys",
   },
   {
+    id: "gemini",
+    label: "Google Gemini",
+    name: "Google Gemini",
+    protocol: "gemini",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    defaultModel: "gemini-2.5-pro",
+    keyUrl: "https://aistudio.google.com/apikey",
+  },
+  {
     id: "lmstudio",
     label: "LM Studio",
     name: "LM Studio",
@@ -121,9 +140,12 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
 
 interface ProviderRow {
   name: string;
-  protocol: "openai" | "anthropic";
+  protocol: ProviderProtocol;
   baseUrl: string;
   defaultModel?: string;
+  apiVersion?: string;
+  imageGenEnabled?: boolean;
+  imageGenModel?: string;
 }
 
 interface TestState {
@@ -151,11 +173,13 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
   const [editingOriginalName, setEditingOriginalName] = useState<string | null>(null);
   const [selectedPresetId, setSelectedPresetId] = useState<string>("deepseek");
   const [provName, setProvName] = useState("DeepSeek");
-  const [provProtocol, setProvProtocol] = useState<"openai" | "anthropic">("openai");
+  const [provProtocol, setProvProtocol] = useState<ProviderProtocol>("openai");
   const [provUrl, setProvUrl] = useState("https://api.deepseek.com/v1");
   const [provKey, setProvKey] = useState("");
   const [showKey, setShowKey] = useState(false);
   const [provModel, setProvModel] = useState("deepseek-chat");
+  const [provImageGen, setProvImageGen] = useState(false);
+  const [provImageModel, setProvImageModel] = useState("");
   const [saving, setSaving] = useState(false);
 
   const [fetchingModels, setFetchingModels] = useState(false);
@@ -179,6 +203,8 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
         protocol: state.protocol ?? "openai",
         baseUrl: state.baseUrl,
         defaultModel: state.model,
+        imageGenEnabled: state.imageGenEnabled,
+        imageGenModel: state.imageGenModel,
       });
     }
     return list;
@@ -204,6 +230,8 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
     setEditingOriginalName(null);
     setProvKey("");
     setShowKey(false);
+    setProvImageGen(false);
+    setProvImageModel("");
     setFetchedModels([]);
     applyPreset(PROVIDER_PRESETS[0]);
     setModalOpen(true);
@@ -221,6 +249,8 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
     setProvProtocol(row.protocol);
     setProvUrl(row.baseUrl);
     setProvModel(row.defaultModel || state.model);
+    setProvImageGen(Boolean(row.imageGenEnabled));
+    setProvImageModel(row.imageGenModel || "");
     setProvKey("");
     setShowKey(false);
     setFetchedModels([]);
@@ -243,6 +273,8 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
           baseUrl: provUrl.trim(),
           apiKey: provKey.trim() || undefined,
           model: provModel.trim() || state.model,
+          imageGenEnabled: provImageGen,
+          imageGenModel: provImageModel.trim() || undefined,
         }),
       });
       const data = (await res.json()) as { ok?: boolean; error?: string };
@@ -271,6 +303,8 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
           protocol: row.protocol,
           baseUrl: row.baseUrl,
           model: row.defaultModel || state.model,
+          imageGenEnabled: row.imageGenEnabled,
+          imageGenModel: row.imageGenModel,
         }),
       });
       if (res.ok) {
@@ -598,33 +632,15 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
               />
             </div>
 
-            {/* Protocol Segmented Control */}
+            {/* API Protocol Dropdown */}
             <div>
-              <label className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">通信协议</label>
-              <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-zinc-100 p-1 text-[12.5px]">
-                <button
-                  type="button"
-                  onClick={() => setProvProtocol("openai")}
-                  className={`rounded-lg py-1.5 font-medium transition-all cursor-pointer ${
-                    provProtocol === "openai"
-                      ? "bg-white text-zinc-900 shadow-2xs"
-                      : "text-zinc-500 hover:text-zinc-800"
-                  }`}
-                >
-                  OpenAI 兼容 (/v1/chat/completions)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setProvProtocol("anthropic")}
-                  className={`rounded-lg py-1.5 font-medium transition-all cursor-pointer ${
-                    provProtocol === "anthropic"
-                      ? "bg-white text-zinc-900 shadow-2xs"
-                      : "text-zinc-500 hover:text-zinc-800"
-                  }`}
-                >
-                  Anthropic 原生 (/v1/messages)
-                </button>
-              </div>
+              <label className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">API 协议格式</label>
+              <Dropdown
+                value={provProtocol}
+                options={PROTOCOL_OPTIONS}
+                onChange={(v) => setProvProtocol(v as ProviderProtocol)}
+                maxWidthClass="max-w-none"
+              />
             </div>
 
             {/* Base URL */}
@@ -722,6 +738,46 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
                       </button>
                     ))}
                   </div>
+                </div>
+              )}
+            </div>
+
+            {/* Image Generation Toggle */}
+            <div className="rounded-xl border border-zinc-200/90 bg-[#FAFAFA] px-3.5 py-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-[12.5px] font-medium text-zinc-900">启用图片生成</div>
+                  <div className="text-[11.5px] text-zinc-500">
+                    允许对话通过该服务商生成图片（复用上方 API 密钥，不写进 Skill）
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={provImageGen}
+                  onClick={() => setProvImageGen((v) => !v)}
+                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                    provImageGen ? "bg-zinc-900" : "bg-zinc-300"
+                  }`}
+                >
+                  <span
+                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                      provImageGen ? "translate-x-5" : "translate-x-0.5"
+                    }`}
+                  />
+                </button>
+              </div>
+              {provImageGen && (
+                <div>
+                  <label className="mb-1 block text-[11.5px] font-medium text-zinc-600">
+                    生图模型名（留空默认 {provProtocol === "gemini" ? "gemini-2.5-flash-image-preview" : "gpt-image-1"}）
+                  </label>
+                  <input
+                    value={provImageModel}
+                    onChange={(e) => setProvImageModel(e.target.value)}
+                    placeholder={provProtocol === "gemini" ? "gemini-2.5-flash-image-preview" : "gpt-image-1 / dall-e-3 / flux"}
+                    className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
+                  />
                 </div>
               )}
             </div>

@@ -18,11 +18,14 @@ import { AgentEventBus } from "../core/eventBus.js";
 import { ContextManager } from "../core/contextManager.js";
 import { OpenAICompatProvider } from "../core/llmProvider.js";
 import { AnthropicNativeProvider } from "../core/anthropicProvider.js";
+import { OpenAIResponsesProvider } from "../core/responsesProvider.js";
+import { GeminiNativeProvider } from "../core/geminiProvider.js";
 import { estimateUsageCostUsd } from "../core/costEstimator.js";
 import { ReActLoop } from "../core/reactLoop.js";
 import { SessionStore } from "../core/sessionStore.js";
 import { createBuiltinTools } from "../tools/builtinTools.js";
 import { createWebTools } from "../tools/webTools.js";
+import { createImageGenTool } from "../tools/imageGenTool.js";
 import { HookEngine } from "../tools/hookEngine.js";
 import { PermissionGate } from "../tools/permissionGate.js";
 import { createSandboxBackend } from "../tools/sandbox.js";
@@ -210,6 +213,26 @@ export class AgentController {
     const isAnthropic =
       this.config.protocol === "anthropic" ||
       this.config.baseUrl.toLowerCase().includes("anthropic.com");
+    if (this.config.protocol === "openai-responses") {
+      return new OpenAIResponsesProvider({
+        apiKey: this.config.apiKey,
+        baseUrl: this.config.baseUrl,
+      });
+    }
+    if (this.config.protocol === "gemini") {
+      return new GeminiNativeProvider({
+        apiKey: this.config.apiKey,
+        baseUrl: this.config.baseUrl,
+      });
+    }
+    if (this.config.protocol === "azure-openai") {
+      return new OpenAICompatProvider({
+        apiKey: this.config.apiKey,
+        baseUrl: this.config.baseUrl,
+        azureMode: true,
+        apiVersion: this.config.apiVersion,
+      });
+    }
     if (isAnthropic) {
       return new AnthropicNativeProvider({
         apiKey: this.config.apiKey,
@@ -226,6 +249,7 @@ export class AgentController {
     const tools = [
       ...createBuiltinTools(),
       ...createWebTools(this.config.webSearch),
+      createImageGenTool(() => this.config),
       ...this.repoMapEngine.createTools(),
       ...this.persistentLsp.createTools(),
       this.skillLoader.createTool(),
@@ -868,12 +892,18 @@ export class AgentController {
     baseUrl?: string;
     apiKey?: string;
     model?: string;
-    protocol?: "openai" | "anthropic";
+    protocol?: import("../contracts/types.js").ProviderProtocol;
+    apiVersion?: string;
+    imageGenEnabled?: boolean;
+    imageGenModel?: string;
   }): void {
     if (opts.baseUrl) this.config.baseUrl = opts.baseUrl;
     if (opts.apiKey !== undefined) this.config.apiKey = opts.apiKey;
     if (opts.model) this.config.model = opts.model;
     if (opts.protocol) this.config.protocol = opts.protocol;
+    if (opts.apiVersion !== undefined) this.config.apiVersion = opts.apiVersion;
+    if (opts.imageGenEnabled !== undefined) this.config.imageGenEnabled = opts.imageGenEnabled;
+    if (opts.imageGenModel !== undefined) this.config.imageGenModel = opts.imageGenModel;
     this.cachedModels = null;
     this.provider = this.buildProvider();
     this.reactLoop = this.createLoop();
