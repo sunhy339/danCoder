@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { MarkdownView } from "./MarkdownView";
+import { Dropdown } from "./Dropdown";
 
 export interface SkillRiskItem {
   level: "high" | "medium" | "low";
@@ -334,15 +335,15 @@ export const SkillDetailView: React.FC<SkillDetailViewProps> = ({
               </>
             ) : (
               <div className="flex items-center gap-1.5">
-                <select
+                <Dropdown
                   value={installScope}
-                  onChange={(e) => setInstallScope(e.target.value as "user" | "project")}
-                  className="h-9 rounded-xl border border-[#E5E5E5] bg-[#FAFAFA] px-2.5 text-[12px] text-[#444] outline-none"
-                  title="选择安装范围"
-                >
-                  <option value="user">全局 ~/.dancoder</option>
-                  <option value="project">当前项目 .dancoder</option>
-                </select>
+                  align="right"
+                  options={[
+                    { value: "user", label: "全局 ~/.dancoder", description: "所有项目通用" },
+                    { value: "project", label: "当前项目 .dancoder", description: "仅当前工作区生效" },
+                  ]}
+                  onChange={(v) => setInstallScope(v as "user" | "project")}
+                />
                 <button
                   disabled={installing}
                   onClick={() => void onInstall(installScope)}
