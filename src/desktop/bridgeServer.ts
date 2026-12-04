@@ -1440,15 +1440,45 @@ export async function startDesktopBridgeServer(
       if (method === "POST" && pathname === "/api/open-in-editor") {
         const body = await readJsonBody(req).catch(() => ({}));
         const target = String((body as Record<string, unknown>).target ?? "vscode");
+        const rawPath = typeof (body as Record<string, unknown>).path === "string"
+          ? String((body as Record<string, unknown>).path).trim()
+          : "";
         const ws = controller.config.workspaceRoot;
+        const resolvedPath = rawPath
+          ? (path.isAbsolute(rawPath) ? path.resolve(rawPath) : path.resolve(ws, rawPath))
+          : ws;
+        const openTarget = fs.existsSync(resolvedPath) ? resolvedPath : ws;
         try {
-          if (target === "explorer") {
+          if (target === "default") {
             if (process.platform === "win32") {
-              spawn("explorer.exe", [ws], { detached: true, stdio: "ignore" }).unref();
+              spawn("cmd.exe", ["/c", "start", "", openTarget], {
+                detached: true,
+                stdio: "ignore",
+                windowsHide: true,
+              }).unref();
             } else if (process.platform === "darwin") {
-              spawn("open", [ws], { detached: true, stdio: "ignore" }).unref();
+              spawn("open", [openTarget], { detached: true, stdio: "ignore" }).unref();
             } else {
-              spawn("xdg-open", [ws], { detached: true, stdio: "ignore" }).unref();
+              spawn("xdg-open", [openTarget], { detached: true, stdio: "ignore" }).unref();
+            }
+          } else if (target === "explorer") {
+            if (process.platform === "win32") {
+              const isFile = fs.existsSync(openTarget) && fs.statSync(openTarget).isFile();
+              spawn("explorer.exe", isFile ? [`/select,${openTarget}`] : [openTarget], {
+                detached: true,
+                stdio: "ignore",
+              }).unref();
+            } else if (process.platform === "darwin") {
+              const isFile = fs.existsSync(openTarget) && fs.statSync(openTarget).isFile();
+              spawn("open", isFile ? ["-R", openTarget] : [openTarget], {
+                detached: true,
+                stdio: "ignore",
+              }).unref();
+            } else {
+              const dir = fs.existsSync(openTarget) && fs.statSync(openTarget).isFile()
+                ? path.dirname(openTarget)
+                : openTarget;
+              spawn("xdg-open", [dir], { detached: true, stdio: "ignore" }).unref();
             }
           } else if (target === "terminal") {
             if (process.platform === "win32") {
@@ -1463,13 +1493,13 @@ export async function startDesktopBridgeServer(
               spawn("x-terminal-emulator", [], { cwd: ws, detached: true, stdio: "ignore" }).unref();
             }
           } else if (target === "cursor") {
-            spawn(process.platform === "win32" ? "cursor.cmd" : "cursor", [ws], {
+            spawn(process.platform === "win32" ? "cursor.cmd" : "cursor", [openTarget], {
               detached: true,
               stdio: "ignore",
               shell: process.platform === "win32",
             }).unref();
           } else {
-            spawn(process.platform === "win32" ? "code.cmd" : "code", [ws], {
+            spawn(process.platform === "win32" ? "code.cmd" : "code", [openTarget], {
               detached: true,
               stdio: "ignore",
               shell: process.platform === "win32",
@@ -1601,12 +1631,19 @@ export async function startDesktopBridgeServer(
           : "";
         const target = requested && fs.existsSync(requested) ? path.resolve(requested) : controller.config.workspaceRoot;
         try {
+          const isFile = fs.existsSync(target) && fs.statSync(target).isFile();
           if (process.platform === "win32") {
-            spawn("explorer.exe", [target], { detached: true, stdio: "ignore" }).unref();
+            spawn("explorer.exe", isFile ? [`/select,${target}`] : [target], {
+              detached: true,
+              stdio: "ignore",
+            }).unref();
           } else if (process.platform === "darwin") {
-            spawn("open", [target], { detached: true, stdio: "ignore" }).unref();
+            spawn("open", isFile ? ["-R", target] : [target], { detached: true, stdio: "ignore" }).unref();
           } else {
-            spawn("xdg-open", [target], { detached: true, stdio: "ignore" }).unref();
+            spawn("xdg-open", [isFile ? path.dirname(target) : target], {
+              detached: true,
+              stdio: "ignore",
+            }).unref();
           }
           sendJson(res, 200, { ok: true });
         } catch (err) {

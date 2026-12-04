@@ -10,10 +10,12 @@ import {
   Circle,
   Code2,
   Columns2,
+  Copy,
   ExternalLink,
   Eye,
   FileText,
   Folder,
+  FolderOpen,
   GitBranch,
   GitCompare,
   Globe,
@@ -22,6 +24,7 @@ import {
   MessageSquare,
   Mic,
   MicOff,
+  PanelRightClose,
   Pencil,
   Plus,
   RefreshCw,
@@ -192,6 +195,8 @@ export const Inspector: React.FC<InspectorProps> = ({
   const [treeMap, setTreeMap] = useState<Record<string, FileEntry[]>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [fileFilter, setFileFilter] = useState("");
+  const [showFileDrawer, setShowFileDrawer] = useState(false);
+  const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; entry: FileEntry } | null>(null);
   const [fileViewMode, setFileViewMode] = useState<Record<string, "preview" | "source" | "edit">>({});
   const [editDrafts, setEditDrafts] = useState<Record<string, string>>({});
   const [savingFile, setSavingFile] = useState(false);
@@ -589,12 +594,28 @@ export const Inspector: React.FC<InspectorProps> = ({
     }
   };
 
-  const openFileExternally = async (editor: "vscode" | "explorer", relPath?: string) => {
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setCtxMenu(null);
+    };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [ctxMenu]);
+
+  const openFileExternally = async (editor: "vscode" | "explorer" | "default", relPath?: string) => {
     try {
+      const fullPath = relPath
+        ? `${state.workspaceRoot.replace(/[\\/]+$/, "")}/${relPath.replace(/^\/+/, "")}`
+        : state.workspaceRoot;
       if (editor === "explorer") {
-        const fullPath = relPath
-          ? `${state.workspaceRoot.replace(/[\\/]+$/, "")}/${relPath.replace(/^\/+/, "")}`
-          : state.workspaceRoot;
         await fetch("/api/open-explorer", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -604,7 +625,7 @@ export const Inspector: React.FC<InspectorProps> = ({
         await fetch("/api/open-in-editor", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ editor: "vscode" }),
+          body: JSON.stringify({ target: editor, path: fullPath }),
         });
       }
     } catch {
@@ -612,16 +633,45 @@ export const Inspector: React.FC<InspectorProps> = ({
     }
   };
 
-  const renderTree = (dir: string, depth = 0): React.ReactNode => {
+  const copyFileContentToClipboard = async (relPath: string) => {
+    try {
+      const res = await fetch(`/api/file-content?path=${encodeURIComponent(relPath)}`);
+      const data = (await res.json()) as { content?: string; error?: string };
+      if (!res.ok || typeof data.content !== "string") {
+        toast.error(data.error || "读取文件内容失败");
+        return;
+      }
+      await navigator.clipboard?.writeText(data.content);
+      toast.success("已复制文件内容");
+    } catch {
+      toast.error("复制文件内容失败");
+    }
+  };
+
+  const renderTree = (dir: string, depth = 0, highlightPath?: string): React.ReactNode => {
     const entries = dir === "" ? filteredRootEntries : treeMap[dir] ?? [];
     return entries.map((ent) => {
       const isOpen = Boolean(expanded[ent.path]);
+      const isCurrent = Boolean(highlightPath && ent.path === highlightPath);
       return (
         <div key={ent.path}>
           <div
             style={{ paddingLeft: `${8 + depth * 16}px` }}
-            className="group flex items-center justify-between rounded-md py-[5px] pr-2 text-[13px] text-zinc-700 hover:bg-zinc-100/90 cursor-pointer"
+            className={`group flex items-center justify-between rounded-md py-[5px] pr-2 text-[13px] cursor-pointer transition-colors ${
+              isCurrent
+                ? "bg-zinc-100 font-medium text-zinc-900"
+                : "text-zinc-700 hover:bg-zinc-100/90"
+            }`}
             onClick={() => (ent.isDir ? toggleDir(ent.path) : onOpenFileTab(ent.path))}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              const menuW = 196;
+              const menuH = ent.isDir ? 210 : 270;
+              const x = Math.min(e.clientX, window.innerWidth - menuW - 12);
+              const y = Math.min(e.clientY, window.innerHeight - menuH - 12);
+              setCtxMenu({ x: Math.max(8, x), y: Math.max(8, y), entry: ent });
+            }}
           >
             <div className="flex min-w-0 items-center gap-2">
               {ent.isDir ? (
@@ -666,7 +716,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                 style={{ left: `${14 + depth * 16}px` }}
                 className="pointer-events-none absolute top-0 bottom-0 w-px bg-zinc-200/75"
               />
-              {renderTree(ent.path, depth + 1)}
+              {renderTree(ent.path, depth + 1, highlightPath)}
             </div>
           )}
         </div>
@@ -1326,25 +1376,6 @@ export const Inspector: React.FC<InspectorProps> = ({
                         <span>{mode === "edit" ? "完成" : "编辑"}</span>
                       </button>
                     )}
-                    {isMd && mode !== "edit" && (
-                      <button
-                        onClick={() =>
-                          setFileViewMode((prev) => ({
-                            ...prev,
-                            [currentOpenTab.id]: mode === "preview" ? "source" : "preview",
-                          }))
-                        }
-                        title={mode === "preview" ? "查看 Markdown 源码" : "切换为富文本预览"}
-                        className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[12px] transition-colors cursor-pointer ${
-                          mode === "source"
-                            ? "bg-zinc-100 font-medium text-zinc-900"
-                            : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
-                        }`}
-                      >
-                        {mode === "preview" ? <Code2 className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                        <span>{mode === "preview" ? "源码" : "预览"}</span>
-                      </button>
-                    )}
                     {isHtml && (
                       <button
                         onClick={() => openPreviewInBrowser(currentOpenTab.path)}
@@ -1354,15 +1385,40 @@ export const Inspector: React.FC<InspectorProps> = ({
                       </button>
                     )}
                     <button
-                      onClick={() => void openFileExternally("explorer", currentOpenTab.path)}
-                      title="在文件资源管理器中打开"
-                      className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
+                      onClick={() => {
+                        setShowFileDrawer((v) => !v);
+                        if (!treeMap[""]) void loadDir("");
+                      }}
+                      title={showFileDrawer ? "关闭文件树抽屉" : "展开工作区文件树"}
+                      className={`rounded-lg p-1.5 transition-colors cursor-pointer ${
+                        showFileDrawer
+                          ? "bg-zinc-100 text-zinc-900 ring-1 ring-zinc-200/80"
+                          : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+                      }`}
                     >
                       <Folder className="h-3.5 w-3.5" />
                     </button>
+                    {isMd && (
+                      <button
+                        onClick={() =>
+                          setFileViewMode((prev) => ({
+                            ...prev,
+                            [currentOpenTab.id]: mode === "preview" ? "source" : "preview",
+                          }))
+                        }
+                        title={mode === "preview" ? "隐藏预览（切换源码）" : "显示 Markdown 预览"}
+                        className={`rounded-lg p-1.5 transition-colors cursor-pointer ${
+                          mode === "preview"
+                            ? "bg-zinc-100 text-zinc-900 ring-1 ring-zinc-200/80"
+                            : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+                        }`}
+                      >
+                        <PanelRightClose className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                     <button
-                      onClick={() => void openFileExternally("vscode")}
-                      title="在 VS Code 中打开工作区"
+                      onClick={() => void openFileExternally("vscode", currentOpenTab.path)}
+                      title="在 VS Code 中打开此文件"
                       className="inline-flex items-center gap-1 rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1 text-[12px] text-zinc-700 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
                     >
                       <ExternalLink className="h-3 w-3 text-blue-600" />
@@ -1371,7 +1427,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                   </div>
                 </div>
 
-                <div className="flex-1 overflow-hidden">
+                <div className="relative flex-1 overflow-hidden">
                   {currentOpenTab.kind === "diff" ? (
                     <div className="h-full overflow-y-auto p-3.5">
                       <DiffView diff={currentOpenTab.content} filePath={currentOpenTab.path} maxLines={500} />
@@ -1415,6 +1471,37 @@ export const Inspector: React.FC<InspectorProps> = ({
                       readOnly
                     />
                   )}
+
+                  {/* Floating In-App File Tree Drawer Overlay */}
+                  {showFileDrawer && (
+                    <div className="absolute top-0 right-0 bottom-0 z-30 flex w-64 flex-col border-l border-[var(--dc-border)] bg-white shadow-[-8px_0_24px_rgba(0,0,0,0.06)]">
+                      <div className="flex h-9 shrink-0 items-center justify-between border-b border-zinc-100 px-3">
+                        <span className="text-[12px] font-medium text-zinc-600">工作区文件</span>
+                        <button
+                          type="button"
+                          onClick={() => setShowFileDrawer(false)}
+                          title="关闭文件树"
+                          className="rounded-md p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 cursor-pointer"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      <div className="px-2.5 pt-2 pb-1.5">
+                        <div className="flex items-center gap-1.5 rounded-lg border border-zinc-200/90 bg-[#FAFAFA] px-2.5 py-1 focus-within:border-zinc-300 focus-within:bg-white transition-colors">
+                          <Search className="h-3.5 w-3.5 text-zinc-400" />
+                          <input
+                            value={fileFilter}
+                            onChange={(e) => setFileFilter(e.target.value)}
+                            placeholder="筛选文件..."
+                            className="w-full bg-transparent text-[12px] text-zinc-800 outline-none placeholder:text-zinc-400"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex-1 overflow-y-auto px-1.5 py-1">
+                        {renderTree("", 0, currentOpenTab.path)}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -1451,6 +1538,101 @@ export const Inspector: React.FC<InspectorProps> = ({
           </div>
         ) : null}
       </div>
+      {/* Native-style Custom Context Menu for File Tree */}
+      {ctxMenu && (
+        <div
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          onMouseDown={(e) => e.stopPropagation()}
+          onContextMenu={(e) => e.preventDefault()}
+          className="fixed z-50 w-48 rounded-2xl border border-[var(--dc-border)] bg-white p-1.5 shadow-[var(--dc-shadow-lg)] text-[13px] text-zinc-700"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              onAttachFile(ctxMenu.entry.isDir ? `${ctxMenu.entry.path}/` : ctxMenu.entry.path);
+              setCtxMenu(null);
+            }}
+            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
+          >
+            <span>添加到对话</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void openFileExternally("default", ctxMenu.entry.path);
+              setCtxMenu(null);
+            }}
+            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
+          >
+            <ExternalLink className="h-3.5 w-3.5 text-zinc-500" />
+            <span>系统默认应用</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void openFileExternally("vscode", ctxMenu.entry.path);
+              setCtxMenu(null);
+            }}
+            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
+          >
+            <Code2 className="h-3.5 w-3.5 text-blue-600" />
+            <span>VS Code</span>
+          </button>
+
+          <div className="my-1 h-px bg-zinc-100" />
+
+          <button
+            type="button"
+            onClick={() => {
+              void openFileExternally("explorer", ctxMenu.entry.path);
+              setCtxMenu(null);
+            }}
+            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
+          >
+            <FolderOpen className="h-3.5 w-3.5 text-zinc-500" />
+            <span>打开所在文件夹</span>
+          </button>
+          {!ctxMenu.entry.isDir && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenFileTab(ctxMenu.entry.path);
+                setCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
+            >
+              <Eye className="h-3.5 w-3.5 text-zinc-500" />
+              <span>工作台预览</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              const full = `${state.workspaceRoot.replace(/[\\/]+$/, "")}/${ctxMenu.entry.path.replace(/^\/+/, "")}`;
+              navigator.clipboard?.writeText(full);
+              toast.success("已复制路径");
+              setCtxMenu(null);
+            }}
+            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
+          >
+            <Copy className="h-3.5 w-3.5 text-zinc-500" />
+            <span>复制路径</span>
+          </button>
+          {!ctxMenu.entry.isDir && (
+            <button
+              type="button"
+              onClick={() => {
+                void copyFileContentToClipboard(ctxMenu.entry.path);
+                setCtxMenu(null);
+              }}
+              className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
+            >
+              <FileText className="h-3.5 w-3.5 text-zinc-500" />
+              <span>复制文件内容</span>
+            </button>
+          )}
+        </div>
+      )}
     </aside>
   );
 };
