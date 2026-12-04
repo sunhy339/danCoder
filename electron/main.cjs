@@ -32,13 +32,16 @@ async function shutdownBackend() {
 
 async function startLocalBridge() {
   const distDir = path.join(__dirname, "..", "dist");
-  const [{ loadConfig }, { AgentController }, { startDesktopBridgeServer }] = await Promise.all([
+  const [{ loadConfig }, { AgentController }, { startDesktopBridgeServer }, { WorkspaceRegistry }] = await Promise.all([
     import(pathToFileURL(path.join(distDir, "input", "configLoader.js")).href),
     import(pathToFileURL(path.join(distDir, "input", "agentController.js")).href),
     import(pathToFileURL(path.join(distDir, "desktop", "bridgeServer.js")).href),
+    import(pathToFileURL(path.join(distDir, "desktop", "workspaceRegistry.js")).href),
   ]);
 
-  const config = loadConfig();
+  // Restore the most recently opened project instead of always re-adding the Electron launch directory
+  const recent = new WorkspaceRegistry().list()[0];
+  const config = loadConfig(recent?.path ? { workspaceRoot: recent.path } : {});
   controller = new AgentController(config);
   bridgeHandle = await startDesktopBridgeServer(controller, {
     host: "127.0.0.1",
