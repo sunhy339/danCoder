@@ -20,6 +20,8 @@ import {
   History,
   Loader2,
   MessageSquare,
+  Mic,
+  MicOff,
   Pencil,
   Plus,
   RefreshCw,
@@ -27,7 +29,9 @@ import {
   Rows2,
   Save,
   Search,
+  Sparkles,
   Terminal,
+  Trash2,
   Undo2,
   Wand2,
   X,
@@ -219,7 +223,83 @@ export const Inspector: React.FC<InspectorProps> = ({
   const [sideBusy, setSideBusy] = useState(false);
   const [sidePolishing, setSidePolishing] = useState(false);
   const [sideModel, setSideModel] = useState(state.model);
-  const [sideEffort, setSideEffort] = useState<"none" | "low" | "medium" | "high">("low");
+  const [sideEffort, setSideEffort] = useState<"none" | "low" | "medium" | "high">("medium");
+  const [sideListening, setSideListening] = useState(false);
+  const [showSidePlusMenu, setShowSidePlusMenu] = useState(false);
+  const sideRecognitionRef = useRef<any>(null);
+  const sidePlusRef = useRef<HTMLDivElement>(null);
+  const activeTabElRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    activeTabElRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+  }, [activeTab, openTabs.length]);
+
+  useEffect(() => {
+    if (!showSidePlusMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (sidePlusRef.current && !sidePlusRef.current.contains(e.target as Node)) setShowSidePlusMenu(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [showSidePlusMenu]);
+
+  useEffect(() => {
+    return () => {
+      try {
+        sideRecognitionRef.current?.stop();
+      } catch {
+        // ignore
+      }
+    };
+  }, []);
+
+  const toggleSideVoice = () => {
+    if (sideListening) {
+      try {
+        sideRecognitionRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      setSideListening(false);
+      return;
+    }
+    const SpeechRec =
+      (window as unknown as { SpeechRecognition?: any; webkitSpeechRecognition?: any }).SpeechRecognition ||
+      (window as unknown as { webkitSpeechRecognition?: any }).webkitSpeechRecognition;
+    if (!SpeechRec) {
+      toast.error("当前环境不支持 Web Speech 语音输入");
+      return;
+    }
+    try {
+      const rec = new SpeechRec();
+      rec.lang = "zh-CN";
+      rec.continuous = true;
+      rec.interimResults = false;
+      rec.onresult = (event: any) => {
+        let transcript = "";
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          if (event.results[i].isFinal) {
+            transcript += event.results[i][0]?.transcript || "";
+          }
+        }
+        if (transcript.trim()) {
+          setSideInput((prev) => (prev ? `${prev} ${transcript.trim()}` : transcript.trim()));
+        }
+      };
+      rec.onerror = () => setSideListening(false);
+      rec.onend = () => setSideListening(false);
+      sideRecognitionRef.current = rec;
+      rec.start();
+      setSideListening(true);
+    } catch {
+      setSideListening(false);
+    }
+  };
+
+  const sideEstimatedTokens = useMemo(() => {
+    const chars = sideMsgs.reduce((acc, m) => acc + m.content.length, 0) + sideInput.length;
+    return Math.ceil(chars / 3.2);
+  }, [sideMsgs, sideInput]);
 
   const plusMenuRef = useRef<HTMLDivElement>(null);
 
@@ -625,10 +705,11 @@ export const Inspector: React.FC<InspectorProps> = ({
             return (
               <div
                 key={ot.id}
+                ref={isAct ? activeTabElRef : null}
                 onClick={() => setActiveTab(ot.id)}
-                className={`group inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px] transition-colors cursor-pointer ${
+                className={`group inline-flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1 text-[12px] transition-colors cursor-pointer ${
                   isAct
-                    ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
+                    ? "bg-white font-medium text-zinc-900 shadow-[var(--dc-shadow-sm)] ring-1 ring-[var(--dc-border)]"
                     : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
                 }`}
               >
@@ -804,7 +885,7 @@ export const Inspector: React.FC<InspectorProps> = ({
             </div>
 
             <div className="p-3 pt-1">
-              <div className="rounded-2xl border border-[#E4E4E7] bg-white px-3.5 py-2.5 shadow-[0_2px_10px_rgba(0,0,0,0.03)] focus-within:border-zinc-400 transition-colors">
+              <div className="rounded-[20px] border border-[var(--dc-border)] bg-white px-4 pt-3.5 pb-2.5 shadow-[0_2px_12px_rgba(0,0,0,0.035)] focus-within:border-[var(--dc-border-strong)] transition-all">
                 <textarea
                   value={sideInput}
                   onChange={(e) => setSideInput(e.target.value)}
@@ -814,35 +895,114 @@ export const Inspector: React.FC<InspectorProps> = ({
                       void sendSideChat();
                     }
                   }}
-                  rows={1}
-                  placeholder="随时提问（独立临时上下文）..."
-                  className="max-h-28 w-full resize-none bg-transparent text-[13px] leading-relaxed text-zinc-900 placeholder-zinc-400 outline-none"
+                  rows={2}
+                  placeholder="让 DanCoder 编辑、调试或解释代码..."
+                  className="min-h-[44px] max-h-36 w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-zinc-900 placeholder:text-zinc-400 outline-none"
                 />
-                <div className="mt-2 flex items-center justify-between gap-1.5">
-                  <span className="font-mono text-[10.5px] text-zinc-400">临时会话</span>
-                  <div className="flex items-center gap-1">
-                    <Dropdown
-                      ghost
-                      direction="up"
-                      align="right"
-                      searchable
-                      maxWidthClass="max-w-[140px]"
-                      value={sideModel || state.model}
-                      options={modelOptions}
-                      onChange={setSideModel}
-                    />
-                    <Dropdown
-                      ghost
-                      direction="up"
-                      align="right"
-                      value={sideEffort}
-                      options={SIDE_EFFORT_OPTIONS}
-                      onChange={(v) => setSideEffort(v as "none" | "low" | "medium" | "high")}
-                    />
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="relative flex items-center gap-1" ref={sidePlusRef}>
                     <button
+                      type="button"
+                      onClick={() => setShowSidePlusMenu((v) => !v)}
+                      title="更多操作"
+                      className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 transition-colors cursor-pointer"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                    {showSidePlusMenu && (
+                      <div className="absolute bottom-9 left-0 z-30 w-44 rounded-xl border border-[var(--dc-border)] bg-white p-1 shadow-[var(--dc-shadow-lg)] text-[12px]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowSidePlusMenu(false);
+                            setSideInput((prev) =>
+                              prev ? `${prev}\n工作区: ${state.workspaceRoot}` : `工作区: ${state.workspaceRoot}\n`,
+                            );
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                        >
+                          <Folder className="h-3.5 w-3.5 text-zinc-400" />
+                          <span>插入工作区路径</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={sideMsgs.length === 0}
+                          onClick={() => {
+                            setShowSidePlusMenu(false);
+                            setSideMsgs([]);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-rose-600 hover:bg-rose-50 disabled:opacity-40 cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>清空临时对话</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span
+                      title="独立临时上下文，关闭标签页后自动清空"
+                      className="inline-flex h-7 items-center gap-1.5 rounded-xl border border-[var(--dc-border)] bg-white px-2.5 text-[11.5px] font-medium text-zinc-700"
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                      <span>临时对话</span>
+                    </span>
+
+                    <span
+                      title={
+                        sideEstimatedTokens > 0
+                          ? `当前临时上下文约 ${fmtK(sideEstimatedTokens)} tokens`
+                          : "当前临时上下文为空"
+                      }
+                      className="inline-flex h-7 items-center gap-1 rounded-lg px-1.5 font-mono text-[11px] text-zinc-400"
+                    >
+                      <Circle className="h-3.5 w-3.5 stroke-[2.2] text-zinc-300" />
+                      <span>{sideEstimatedTokens > 0 ? fmtK(sideEstimatedTokens) : "--"}</span>
+                    </span>
+
+                    <div className="inline-flex items-center">
+                      <Sparkles className="mr-0.5 h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                      <Dropdown
+                        ghost
+                        direction="up"
+                        align="right"
+                        searchable
+                        maxWidthClass="max-w-[130px]"
+                        value={sideModel || state.model}
+                        options={modelOptions}
+                        onChange={setSideModel}
+                      />
+                      <span className="mx-0.5 h-3.5 w-px bg-zinc-200" />
+                      <Dropdown
+                        ghost
+                        direction="up"
+                        align="right"
+                        value={sideEffort}
+                        options={SIDE_EFFORT_OPTIONS}
+                        onChange={(v) => setSideEffort(v as "none" | "low" | "medium" | "high")}
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={toggleSideVoice}
+                      disabled={sideBusy}
+                      title={sideListening ? "点击停止语音输入" : "语音输入"}
+                      className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer disabled:opacity-35 ${
+                        sideListening
+                          ? "bg-rose-50 text-rose-600 ring-1 ring-rose-300 animate-pulse"
+                          : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800"
+                      }`}
+                    >
+                      {sideListening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => void polishSidePrompt()}
                       disabled={!sideInput.trim() || sidePolishing || sideBusy}
-                      title="润色提示词"
+                      title="AI 润色提示词"
                       className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 disabled:opacity-35 cursor-pointer"
                     >
                       {sidePolishing ? (
@@ -851,12 +1011,15 @@ export const Inspector: React.FC<InspectorProps> = ({
                         <Wand2 className="h-3.5 w-3.5" />
                       )}
                     </button>
+
                     <button
+                      type="button"
                       onClick={() => void sendSideChat()}
                       disabled={!sideInput.trim() || sideBusy}
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 cursor-pointer"
+                      title="发送 (Enter)"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-white hover:bg-zinc-800 disabled:bg-zinc-100 disabled:text-zinc-400 transition-colors cursor-pointer"
                     >
-                      <ArrowUp className="h-3.5 w-3.5" />
+                      <ArrowUp className="h-4 w-4" />
                     </button>
                   </div>
                 </div>
