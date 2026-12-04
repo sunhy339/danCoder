@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
+import path from "node:path";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import QRCode from "qrcode";
 
@@ -63,17 +65,38 @@ export function detectPrimaryLanIp(): string {
   return candidates[0]?.address ?? "127.0.0.1";
 }
 
-function checkCloudflaredAvailable(): boolean {
-  try {
-    execFileSync("cloudflared", ["--version"], {
-      stdio: "ignore",
-      timeout: 2500,
-      windowsHide: true,
-    });
-    return true;
-  } catch {
-    return false;
+function getLocalCloudflaredPath(): string {
+  const binName = process.platform === "win32" ? "cloudflared.exe" : "cloudflared";
+  return path.join(os.homedir(), ".dancoder", "bin", binName);
+}
+
+function resolveCloudflaredBin(): string | null {
+  const localBin = getLocalCloudflaredPath();
+  const candidates: string[] = [localBin, "cloudflared"];
+  if (process.platform === "win32") {
+    candidates.push(
+      "C:\\Program Files (x86)\\cloudflared\\cloudflared.exe",
+      "C:\\Program Files\\cloudflared\\cloudflared.exe",
+    );
   }
+  for (const bin of candidates) {
+    if (bin !== "cloudflared" && !fs.existsSync(bin)) continue;
+    try {
+      execFileSync(bin, ["--version"], {
+        stdio: "ignore",
+        timeout: 2500,
+        windowsHide: true,
+      });
+      return bin;
+    } catch {
+      // try next candidate
+    }
+  }
+  return null;
+}
+
+function checkCloudflaredAvailable(): boolean {
+  return resolveCloudflaredBin() !== null;
 }
 
 function parseCookies(cookieHeader: string | undefined): Record<string, string> {
@@ -304,14 +327,78 @@ export class MobileGateway {
     return this.getStatus();
   }
 
+  async installCloudflared(): Promise<MobileGatewayStatus> {
+    this.tunnelError = null;
+    if (resolveCloudflaredBin()) {
+      this.cloudflaredAvailable = true;
+      return this.getStatus();
+    }
+    const targetPath = getLocalCloudflaredPath();
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+
+    const downloadUrl =
+      process.platform === "win32"
+        ? "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
+        : process.platform === "linux"
+          ? `https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-${process.arch === "arm64" ? "arm64" : "amd64"}`
+          : null;
+
+    if (downloadUrl) {
+      try {
+        const res = await fetch(downloadUrl, { redirect: "follow" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const buf = Buffer.from(await res.arrayBuffer());
+        fs.writeFileSync(targetPath, buf);
+        if (process.platform !== "win32") {
+          fs.chmodSync(targetPath, 0o755);
+        }
+        this.cloudflaredAvailable = checkCloudflaredAvailable();
+        if (this.cloudflaredAvailable) return this.getStatus();
+      } catch (err) {
+        this.tunnelError = `直连下载失败 (${(err as Error).message})，尝试系统包管理器安装...`;
+      }
+    }
+
+    // Fallback: winget on Windows or brew on macOS
+    try {
+      if (process.platform === "win32") {
+        await new Promise<void>((resolve, reject) => {
+          const child = spawn(
+            "winget",
+            ["install", "--id", "Cloudflare.cloudflared", "--accept-package-agreements", "--accept-source-agreements", "--silent"],
+            { stdio: "ignore", windowsHide: true },
+          );
+          child.on("error", reject);
+          child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`winget exit ${code}`))));
+        });
+      } else if (process.platform === "darwin") {
+        await new Promise<void>((resolve, reject) => {
+          const child = spawn("brew", ["install", "cloudflared"], { stdio: "ignore" });
+          child.on("error", reject);
+          child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`brew exit ${code}`))));
+        });
+      }
+      this.cloudflaredAvailable = checkCloudflaredAvailable();
+      if (this.cloudflaredAvailable) {
+        this.tunnelError = null;
+      } else if (!this.tunnelError) {
+        this.tunnelError = "自动安装未检测到 cloudflared，请尝试手动安装。";
+      }
+    } catch (err) {
+      this.tunnelError = `自动安装失败: ${(err as Error).message}`;
+    }
+    return this.getStatus();
+  }
+
   async startTunnel(): Promise<MobileGatewayStatus> {
     if (!this.isRunning()) {
       await this.start();
     }
     this.tunnelError = null;
-    this.cloudflaredAvailable = checkCloudflaredAvailable();
-    if (!this.cloudflaredAvailable) {
-      this.tunnelError = "未检测到 cloudflared，请先安装: winget install Cloudflare.cloudflared";
+    const bin = resolveCloudflaredBin();
+    this.cloudflaredAvailable = bin !== null;
+    if (!bin) {
+      this.tunnelError = "未检测到 cloudflared，请点击「一键安装 cloudflared」";
       return this.getStatus();
     }
     if (this.tunnelProc && this.tunnelBaseUrl) {
@@ -321,7 +408,7 @@ export class MobileGateway {
     await this.stopTunnel();
 
     const targetUrl = `http://127.0.0.1:${this.port}`;
-    const child = spawn("cloudflared", ["tunnel", "--url", targetUrl, "--no-autoupdate"], {
+    const child = spawn(bin, ["tunnel", "--url", targetUrl, "--no-autoupdate"], {
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });

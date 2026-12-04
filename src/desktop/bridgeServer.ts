@@ -658,6 +658,11 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      if (method === "POST" && pathname === "/api/mobile/cloudflared/install") {
+        sendJson(res, 200, await mobileGateway.installCloudflared());
+        return;
+      }
+
       if (method === "POST" && pathname === "/api/mobile/tunnel/start") {
         sendJson(res, 200, await mobileGateway.startTunnel());
         return;

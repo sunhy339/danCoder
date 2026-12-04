@@ -286,12 +286,32 @@ export const MobileConnectView: React.FC = () => {
               </div>
 
               {!status.cloudflaredAvailable && (
-                <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-[12.5px] text-amber-900 space-y-1.5">
-                  <div className="font-medium">尚未在系统 PATH 中检测到 cloudflared</div>
-                  <div className="text-[12px] text-amber-800">
-                    在 Windows 终端中运行以下命令安装后刷新即可使用一键公网隧道：
+                <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-[12.5px] text-amber-900 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-medium">尚未检测到 cloudflared</div>
+                      <div className="mt-0.5 text-[12px] text-amber-800">
+                        一键下载官方二进制至 ~/.dancoder/bin（免重启立即生效）
+                      </div>
+                    </div>
+                    <button
+                      onClick={() =>
+                        void runAction(
+                          "install-cf",
+                          "/api/mobile/cloudflared/install",
+                          "cloudflared 安装成功，现在可以直接开启公网隧道",
+                        )
+                      }
+                      disabled={busyAction !== null}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+                    >
+                      {busyAction === "install-cf" ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : null}
+                      {busyAction === "install-cf" ? "正在安装..." : "一键安装 cloudflared"}
+                    </button>
                   </div>
-                  <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white px-3 py-1.5 font-mono text-[12px] text-zinc-800">
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white px-3 py-1.5 font-mono text-[11.5px] text-zinc-700">
                     <span className="inline-flex items-center gap-1.5 truncate">
                       <Terminal className="h-3.5 w-3.5 shrink-0 text-amber-600" />
                       <span>winget install Cloudflare.cloudflared</span>
