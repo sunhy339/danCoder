@@ -155,7 +155,11 @@ export interface TaskRunRecord {
 export interface ScheduledTask {
   id: string;
   name: string;
+  description?: string;
   prompt: string;
+  model?: string;
+  timezone?: string;
+  notifyOnComplete?: boolean;
   scheduleType: "interval" | "cron";
   intervalMinutes?: number;
   cronExpr?: string;

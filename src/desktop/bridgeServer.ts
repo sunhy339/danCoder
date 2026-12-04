@@ -221,7 +221,8 @@ export async function startDesktopBridgeServer(
 
   // Zero-dependency scheduled tasks & notification engine
   const schedulerEngine = new SchedulerEngine({
-    runPrompt: (prompt) => controller.runEphemeralChat([{ role: "user", content: prompt }]),
+    runPrompt: (prompt, task) =>
+      controller.runEphemeralChat([{ role: "user", content: prompt }], { model: task?.model }),
     onNotification: (notification) => {
       broadcast({ type: "notification", notification });
     },
@@ -561,7 +562,11 @@ export async function startDesktopBridgeServer(
         }
         const task = schedulerEngine.createTask({
           name: name || "定时任务",
+          description: typeof body.description === "string" ? body.description : undefined,
           prompt,
+          model: typeof body.model === "string" ? body.model : undefined,
+          timezone: typeof body.timezone === "string" ? body.timezone : undefined,
+          notifyOnComplete: body.notifyOnComplete !== undefined ? Boolean(body.notifyOnComplete) : true,
           scheduleType,
           intervalMinutes: Number.isFinite(intervalMinutes) ? intervalMinutes : undefined,
           cronExpr,

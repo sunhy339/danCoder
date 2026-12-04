@@ -807,7 +807,12 @@ export const App: React.FC = () => {
                         onResolvePlan={(id, d) => void handleResolvePlan(id, d)}
                       />
                     ) : activeView === "schedules" ? (
-                      <SchedulesView onNotificationsSync={setNotifications} />
+                      <SchedulesView
+                        workspaceRoot={state.workspaceRoot}
+                        defaultModel={state.model}
+                        models={models}
+                        onNotificationsSync={setNotifications}
+                      />
                     ) : activeView === "connectors" ? (
                       <ConnectorsView state={state} onQuickCommand={(cmd) => void handleQuickCommand(cmd)} />
                     ) : (

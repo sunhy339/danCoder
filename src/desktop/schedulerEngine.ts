@@ -13,7 +13,11 @@ export interface TaskRunRecord {
 export interface ScheduledTask {
   id: string;
   name: string;
+  description?: string;
   prompt: string;
+  model?: string;
+  timezone?: string;
+  notifyOnComplete?: boolean;
   scheduleType: "interval" | "cron";
   intervalMinutes?: number;
   cronExpr?: string;
@@ -37,7 +41,11 @@ export interface AppNotification {
 
 export interface CreateScheduledTaskInput {
   name: string;
+  description?: string;
   prompt: string;
+  model?: string;
+  timezone?: string;
+  notifyOnComplete?: boolean;
   scheduleType: "interval" | "cron";
   intervalMinutes?: number;
   cronExpr?: string;
@@ -45,12 +53,15 @@ export interface CreateScheduledTaskInput {
 }
 
 export type UpdateScheduledTaskInput = Partial<
-  Pick<ScheduledTask, "name" | "prompt" | "scheduleType" | "intervalMinutes" | "cronExpr" | "enabled">
+  Pick<
+    ScheduledTask,
+    "name" | "description" | "prompt" | "model" | "timezone" | "notifyOnComplete" | "scheduleType" | "intervalMinutes" | "cronExpr" | "enabled"
+  >
 >;
 
 export interface SchedulerEngineOptions {
   filePath?: string;
-  runPrompt: (prompt: string) => Promise<string>;
+  runPrompt: (prompt: string, task?: ScheduledTask) => Promise<string>;
   onNotification?: (notification: AppNotification) => void;
   tickMs?: number;
 }
@@ -138,7 +149,7 @@ const MAX_HISTORY_PER_TASK = 20;
  */
 export class SchedulerEngine {
   private readonly filePath: string;
-  private readonly runPrompt: (prompt: string) => Promise<string>;
+  private readonly runPrompt: (prompt: string, task?: ScheduledTask) => Promise<string>;
   private readonly onNotification?: (n: AppNotification) => void;
   private readonly tickMs: number;
 
@@ -220,7 +231,11 @@ export class SchedulerEngine {
     const task: ScheduledTask = {
       id: `sched_${crypto.randomBytes(4).toString("hex")}`,
       name,
+      description: input.description?.trim() || undefined,
       prompt,
+      model: input.model?.trim() || undefined,
+      timezone: input.timezone?.trim() || "Asia/Shanghai",
+      notifyOnComplete: input.notifyOnComplete ?? true,
       scheduleType,
       intervalMinutes,
       cronExpr,
@@ -309,7 +324,7 @@ export class SchedulerEngine {
     const startedAt = Date.now();
     this.runningTaskIds.add(task.id);
     try {
-      const output = await this.runPrompt(task.prompt);
+      const output = await this.runPrompt(task.prompt, task);
       const durationMs = Date.now() - startedAt;
       const trimmedOutput = String(output ?? "").trim();
       const summary = (trimmedOutput.split(/\r?\n/).find((l) => l.trim()) || "执行完成").slice(0, 160);
@@ -328,12 +343,18 @@ export class SchedulerEngine {
       }
       this.save();
 
-      const notification = this.pushNotification(
-        `定时任务完成: ${task.name}`,
-        summary,
-        "success",
-        task.id,
-      );
+      const notification =
+        task.notifyOnComplete !== false
+          ? this.pushNotification(`定时任务完成: ${task.name}`, summary, "success", task.id)
+          : {
+              id: `notif_${crypto.randomBytes(4).toString("hex")}`,
+              title: `定时任务完成: ${task.name}`,
+              body: summary,
+              level: "success" as const,
+              createdAt: Date.now(),
+              read: true,
+              taskId: task.id,
+            };
       return { task: { ...task, runHistory: [...task.runHistory] }, notification };
     } catch (err) {
       const durationMs = Date.now() - startedAt;
