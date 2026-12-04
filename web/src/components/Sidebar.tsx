@@ -11,6 +11,7 @@ import {
   Folder,
   FolderOpen,
   MoreHorizontal,
+  Pencil,
   Pin,
   PinOff,
   Plus,
@@ -19,9 +20,11 @@ import {
   Smartphone,
   SquarePen,
   Store,
+  Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { AppNotification, SessionSummary, WorkspaceEntry } from "../types";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Hint } from "./ui/tooltip";
 
@@ -37,6 +40,8 @@ interface SidebarProps {
   onSelectView: (v: MainView) => void;
   onNewSession: () => void;
   onResumeSession: (id: string) => void;
+  onRenameSession?: (id: string, title: string) => void;
+  onDeleteSession?: (id: string) => void;
   onAddWorkspace: () => void;
   onSwitchWorkspace: (path: string) => void;
   onPinWorkspace: (path: string) => void;
@@ -72,6 +77,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectView,
   onNewSession,
   onResumeSession,
+  onRenameSession,
+  onDeleteSession,
   onAddWorkspace,
   onSwitchWorkspace,
   onPinWorkspace,
@@ -89,6 +96,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [openMenuPath, setOpenMenuPath] = useState<string | null>(null);
   const [showNotifPopover, setShowNotifPopover] = useState(false);
   const [collapsedWs, setCollapsedWs] = useState<Record<string, boolean>>({});
+  const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
   const projMenuRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const unreadCount = notifications.filter((n) => !n.read).length;
@@ -445,24 +454,94 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     ) : (
                       sessions.map((s) => {
                         const isActive = activeView === "chat" && s.sessionId === activeSessionId;
+                        const isRenaming = renamingSessionId === s.sessionId;
+                        const submitRename = () => {
+                          const trimmed = renameDraft.trim();
+                          setRenamingSessionId(null);
+                          if (trimmed && trimmed !== s.preview) {
+                            onRenameSession?.(s.sessionId, trimmed);
+                          }
+                        };
                         return (
-                          <button
+                          <div
                             key={s.sessionId}
-                            onClick={() => onResumeSession(s.sessionId)}
-                            className={`group relative flex w-full items-center justify-between gap-2 rounded-lg py-1.5 pl-3 pr-2.5 text-left transition-all cursor-pointer ${
+                            onClick={() => {
+                              if (!isRenaming) onResumeSession(s.sessionId);
+                            }}
+                            className={`group relative flex w-full items-center justify-between gap-1.5 rounded-lg py-1.5 pl-3 pr-2 text-left transition-all cursor-pointer ${
                               isActive
                                 ? "bg-white text-zinc-900 font-medium shadow-2xs ring-1 ring-zinc-200/70"
-                                : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900"
+                                : "text-zinc-600 hover:bg-[var(--dc-hover)] hover:text-zinc-900"
                             }`}
                           >
                             {isActive && (
                               <span className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r-full bg-blue-600" />
                             )}
-                            <span className="truncate text-[12.5px]">{s.preview}</span>
-                            <span className="shrink-0 text-[11px] text-zinc-400">
-                              {formatRelTime(s.createdAt)}
-                            </span>
-                          </button>
+                            {isRenaming ? (
+                              <input
+                                autoFocus
+                                value={renameDraft}
+                                onClick={(e) => e.stopPropagation()}
+                                onChange={(e) => setRenameDraft(e.target.value)}
+                                onBlur={submitRename}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter") submitRename();
+                                  if (e.key === "Escape") setRenamingSessionId(null);
+                                }}
+                                className="flex-1 min-w-0 rounded border border-blue-400 bg-white px-1.5 py-0.5 text-[12px] text-zinc-900 outline-none"
+                              />
+                            ) : (
+                              <>
+                                <span className="truncate text-[12.5px] flex-1 min-w-0">{s.preview}</span>
+                                <span className="shrink-0 text-[11px] text-zinc-400 group-hover:hidden">
+                                  {formatRelTime(s.createdAt)}
+                                </span>
+                                <div
+                                  className="hidden shrink-0 items-center group-hover:flex"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <DropdownMenu>
+                                    <DropdownMenuTrigger asChild>
+                                      <button
+                                        type="button"
+                                        className="flex h-5 w-5 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-800 cursor-pointer outline-none"
+                                      >
+                                        <MoreHorizontal className="h-3.5 w-3.5" />
+                                      </button>
+                                    </DropdownMenuTrigger>
+                                    <DropdownMenuContent align="end" className="w-36">
+                                      <DropdownMenuItem
+                                        onSelect={() => {
+                                          setRenameDraft(s.preview);
+                                          setRenamingSessionId(s.sessionId);
+                                        }}
+                                      >
+                                        <Pencil className="h-3.5 w-3.5 text-zinc-500" />
+                                        <span>重命名</span>
+                                      </DropdownMenuItem>
+                                      <DropdownMenuItem
+                                        onSelect={() => {
+                                          navigator.clipboard?.writeText(s.sessionId);
+                                          toast.success("已复制会话 ID");
+                                        }}
+                                      >
+                                        <Copy className="h-3.5 w-3.5 text-zinc-500" />
+                                        <span>复制 ID</span>
+                                      </DropdownMenuItem>
+                                      <DropdownMenuSeparator />
+                                      <DropdownMenuItem
+                                        onSelect={() => onDeleteSession?.(s.sessionId)}
+                                        className="text-rose-600 focus:bg-rose-50 focus:text-rose-700"
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" />
+                                        <span>删除会话</span>
+                                      </DropdownMenuItem>
+                                    </DropdownMenuContent>
+                                  </DropdownMenu>
+                                </div>
+                              </>
+                            )}
+                          </div>
                         );
                       })
                     )}

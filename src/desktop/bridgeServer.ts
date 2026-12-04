@@ -18,6 +18,7 @@ import type { AgentController } from "../input/agentController.js";
 import { estimateUsageCostUsd } from "../core/costEstimator.js";
 import { resolveSafePath } from "../tools/sandbox.js";
 import { saveProjectSettings, saveUserProviderProfile } from "../input/configLoader.js";
+import { SessionStore } from "../core/sessionStore.js";
 import { renderDesktopHtml } from "./desktopHtml.js";
 import { PtyManager } from "./ptyManager.js";
 import { SchedulerEngine } from "./schedulerEngine.js";
@@ -1377,6 +1378,39 @@ export async function startDesktopBridgeServer(
         } catch (err) {
           sendJson(res, 500, { error: (err as Error).message });
         }
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/sessions/rename") {
+        const body = await readJsonBody(req);
+        const sessionId = String(body.sessionId ?? "").trim();
+        const title = String(body.title ?? "").trim();
+        if (!sessionId || !title) {
+          sendJson(res, 400, { error: "sessionId and title are required" });
+          return;
+        }
+        const ok = SessionStore.renameSession(controller.config.sessionsDir, sessionId, title);
+        if (!ok) {
+          sendJson(res, 404, { error: "Session not found" });
+          return;
+        }
+        sendJson(res, 200, { ok: true, state: buildStateSnapshot() });
+        return;
+      }
+
+      if (method === "DELETE" && pathname === "/api/sessions") {
+        const body = await readJsonBody(req);
+        const sessionId = String(body.sessionId ?? "").trim();
+        if (!sessionId) {
+          sendJson(res, 400, { error: "sessionId is required" });
+          return;
+        }
+        const ok = SessionStore.deleteSession(controller.config.sessionsDir, sessionId);
+        if (!ok) {
+          sendJson(res, 404, { error: "Session not found" });
+          return;
+        }
+        sendJson(res, 200, { ok: true, state: buildStateSnapshot() });
         return;
       }
 

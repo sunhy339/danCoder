@@ -224,18 +224,48 @@ export class SessionStore {
           }
         }
         if (!includeEmpty && messageCount === 0) continue;
+        let customTitle = "";
+        const titlePath = path.join(sessionsRoot, ent.name, "title.txt");
+        if (fs.existsSync(titlePath)) {
+          try {
+            customTitle = fs.readFileSync(titlePath, "utf8").trim();
+          } catch {
+            // ignore
+          }
+        }
         list.push({
           sessionId: ent.name,
           filePath: jsonlPath,
           createdAt,
           messageCount,
-          preview: preview || "(empty session)",
+          preview: customTitle || preview || "(empty session)",
         });
       } catch {
         // Ignore unreadable session dir
       }
     }
     return list.sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  static renameSession(sessionsRoot: string, sessionId: string, title: string): boolean {
+    const cleanId = path.basename(sessionId.trim());
+    const cleanTitle = title.trim().slice(0, 80);
+    if (!cleanId || !cleanTitle) return false;
+    const dir = path.resolve(sessionsRoot, cleanId);
+    const root = path.resolve(sessionsRoot);
+    if (!dir.startsWith(root + path.sep) || !fs.existsSync(dir)) return false;
+    fs.writeFileSync(path.join(dir, "title.txt"), cleanTitle, "utf8");
+    return true;
+  }
+
+  static deleteSession(sessionsRoot: string, sessionId: string): boolean {
+    const cleanId = path.basename(sessionId.trim());
+    if (!cleanId) return false;
+    const dir = path.resolve(sessionsRoot, cleanId);
+    const root = path.resolve(sessionsRoot);
+    if (!dir.startsWith(root + path.sep) || !fs.existsSync(dir)) return false;
+    fs.rmSync(dir, { recursive: true, force: true });
+    return true;
   }
 
   static getLatestSessionId(sessionsRoot: string): string | null {

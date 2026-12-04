@@ -471,47 +471,52 @@ const ApprovalCard: React.FC<{
   }
 
   return (
-    <div className="rounded-2xl border border-amber-300/80 bg-amber-50/70 p-4 space-y-3">
-      <div className="flex items-center justify-between">
-        <div className="inline-flex items-center gap-2 text-[13px] font-semibold text-amber-700">
+    <div className="dc-card overflow-hidden rounded-2xl">
+      <div className="flex items-center justify-between border-b border-[var(--dc-border)] bg-amber-50/55 px-4 py-2.5">
+        <div className="inline-flex items-center gap-2 text-[12.5px] font-semibold text-amber-800">
           <ShieldAlert className="h-4 w-4 text-amber-600" />
-          需要权限确认 · {item.request.riskLevel}
+          <span>需要权限确认</span>
         </div>
+        <span className="rounded-md bg-amber-100/80 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-amber-800">
+          {item.request.riskLevel}
+        </span>
       </div>
-      <div className="rounded-xl border border-zinc-200 bg-white px-3 py-2 font-mono text-[12px] text-zinc-800">
-        {item.request.summary}
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          onClick={() => onResolve(item.request.callId, "allow")}
-          className="rounded-lg bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
-        >
-          允许一次
-        </button>
-        <button
-          onClick={() => onResolve(item.request.callId, "allow_session")}
-          className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-[12px] font-medium text-zinc-800 hover:bg-zinc-50 cursor-pointer"
-        >
-          本会话放行 ({item.request.scopeRule})
-        </button>
-        <button
-          onClick={() => onResolve(item.request.callId, "allow_always")}
-          className="rounded-lg border border-amber-400/70 bg-white px-3 py-1.5 text-[12px] font-medium text-amber-700 hover:bg-amber-50 cursor-pointer"
-        >
-          永久保存规则
-        </button>
-        <input
-          value={reason}
-          onChange={(e) => setReason(e.target.value)}
-          placeholder="拒绝理由（可选，会反馈给模型）"
-          className="min-w-[160px] flex-1 rounded-lg border border-zinc-300 bg-white px-2.5 py-1.5 text-[12px] text-zinc-800 outline-none focus:border-zinc-500"
-        />
-        <button
-          onClick={() => onResolve(item.request.callId, "deny", reason.trim() || undefined)}
-          className="rounded-lg border border-rose-300 bg-white px-3 py-1.5 text-[12px] font-medium text-rose-600 hover:bg-rose-50 cursor-pointer"
-        >
-          拒绝
-        </button>
+      <div className="p-4 space-y-3">
+        <div className="rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-2 font-mono text-[12px] text-zinc-800 break-all">
+          {item.request.summary}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => onResolve(item.request.callId, "allow")}
+            className="rounded-xl bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+          >
+            允许一次
+          </button>
+          <button
+            onClick={() => onResolve(item.request.callId, "allow_session")}
+            className="rounded-xl border border-[var(--dc-border)] bg-white px-3 py-1.5 text-[12px] font-medium text-zinc-800 hover:bg-[var(--dc-hover)] cursor-pointer"
+          >
+            本会话放行 ({item.request.scopeRule})
+          </button>
+          <button
+            onClick={() => onResolve(item.request.callId, "allow_always")}
+            className="rounded-xl border border-amber-300/80 bg-white px-3 py-1.5 text-[12px] font-medium text-amber-700 hover:bg-amber-50 cursor-pointer"
+          >
+            永久保存规则
+          </button>
+          <input
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="拒绝理由（可选，会反馈给模型）"
+            className="min-w-[160px] flex-1 rounded-xl border border-[var(--dc-border)] bg-white px-2.5 py-1.5 text-[12px] text-zinc-800 outline-none focus:border-[var(--dc-border-strong)]"
+          />
+          <button
+            onClick={() => onResolve(item.request.callId, "deny", reason.trim() || undefined)}
+            className="rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-[12px] font-medium text-rose-600 hover:bg-rose-50 cursor-pointer"
+          >
+            拒绝
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -1242,7 +1247,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     }}
                     className="group flex flex-col items-end gap-1"
                   >
-                    <div className="max-w-[82%] rounded-2xl rounded-br-md bg-[#F4F4F5] px-4 py-2.5 text-[14.5px] leading-relaxed text-zinc-900 whitespace-pre-wrap">
+                    <div className="max-w-[82%] rounded-2xl rounded-br-md bg-[var(--dc-bubble)] px-4 py-2.5 text-[14.5px] leading-relaxed text-zinc-900 whitespace-pre-wrap">
                       {item.images && item.images.length > 0 ? (
                         <div className="mb-2 flex flex-wrap gap-2">
                           {item.images.map((src, idx) => (
@@ -1272,16 +1277,35 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                         复制
                       </button>
                       <button
-                        onClick={() => setInput(item.text)}
-                        className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
+                        onClick={() => {
+                          setInput(item.text);
+                          setTimeout(() => textareaRef.current?.focus(), 0);
+                        }}
+                        className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
                       >
                         重新编辑
                       </button>
+                      {!busy && (
+                        <button
+                          onClick={() => onSend(item.text)}
+                          className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
+                        >
+                          重新发送
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
               }
               if (item.kind === "assistant") {
+                const prevUserMsg = (() => {
+                  const idxInTl = timeline.findIndex((t) => t.id === item.id);
+                  for (let k = idxInTl - 1; k >= 0; k--) {
+                    const prev = timeline[k];
+                    if (prev.kind === "user" && prev.text.trim()) return prev.text;
+                  }
+                  return "";
+                })();
                 return (
                   <div key={item.id} className="group">
                     <MarkdownView content={item.text} />
@@ -1291,10 +1315,18 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                           navigator.clipboard?.writeText(item.text);
                           toast.success("已复制回复全文");
                         }}
-                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
                       >
                         <Copy className="h-3 w-3" /> 复制全文
                       </button>
+                      {prevUserMsg && !busy && (
+                        <button
+                          onClick={() => onSend(prevUserMsg)}
+                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
+                        >
+                          <RotateCcw className="h-3 w-3" /> 重新生成
+                        </button>
+                      )}
                     </div>
                   </div>
                 );

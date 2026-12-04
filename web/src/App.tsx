@@ -472,6 +472,45 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleRenameSession = async (sessionId: string, title: string) => {
+    try {
+      const res = await fetch("/api/sessions/rename", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId, title }),
+      });
+      const data = (await res.json()) as { ok?: boolean; state?: AppState };
+      if (res.ok && data.state) {
+        setState(data.state);
+        setOpenSessionTabs((prev) =>
+          prev.map((t) => (t.sessionId === sessionId ? { ...t, title } : t)),
+        );
+      }
+    } catch {
+      toast.error("重命名会话失败");
+    }
+  };
+
+  const handleDeleteSession = async (sessionId: string) => {
+    try {
+      const res = await fetch("/api/sessions", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId }),
+      });
+      const data = (await res.json()) as { ok?: boolean; state?: AppState };
+      if (res.ok && data.state) {
+        setState(data.state);
+        setOpenSessionTabs((prev) => prev.filter((t) => t.sessionId !== sessionId));
+        if (state?.sessionId === sessionId) {
+          await handleNewSession();
+        }
+      }
+    } catch {
+      toast.error("删除会话失败");
+    }
+  };
+
   const handleCloseSessionTab = async (sessionId: string) => {
     const remaining = openSessionTabs.filter((t) => t.sessionId !== sessionId);
     setOpenSessionTabs(remaining);
@@ -859,6 +898,8 @@ export const App: React.FC = () => {
                 }}
                 onNewSession={() => void handleNewSession()}
                 onResumeSession={(id) => void handleResumeSession(id)}
+                onRenameSession={(id, title) => void handleRenameSession(id, title)}
+                onDeleteSession={(id) => void handleDeleteSession(id)}
                 onAddWorkspace={() => void handleAddWorkspace()}
                 onSwitchWorkspace={(p) => void handleSwitchWorkspace(p)}
                 onPinWorkspace={(p) => void handlePinWorkspace(p)}
