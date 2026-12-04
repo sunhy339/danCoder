@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import fs from "node:fs";
-import React from "react";
 import { render } from "ink";
 import type { PermissionMode, ReasoningEffort, SandboxMode } from "./contracts/types.js";
 import { loadConfig } from "./input/configLoader.js";

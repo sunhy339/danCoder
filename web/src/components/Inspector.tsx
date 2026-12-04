@@ -26,7 +26,6 @@ import {
   MicOff,
   PanelLeftClose,
   PanelLeftOpen,
-  PanelRightClose,
   Pencil,
   Plus,
   RefreshCw,
@@ -44,7 +43,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { AppState, FileEntry, GitChange } from "../types";
-import { CodeFileView, DiffView, MarkdownView } from "./MarkdownView";
+import { DiffView, MarkdownView } from "./MarkdownView";
 import { CodeEditor } from "./CodeEditor";
 import { Dropdown, type DropdownOption } from "./Dropdown";
 import { TerminalDrawer } from "./TerminalDrawer";

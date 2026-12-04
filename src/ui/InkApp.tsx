@@ -93,15 +93,6 @@ function formatCompactTokens(n: number): string {
   return String(n);
 }
 
-function formatDuration(ms: number): string {
-  if (ms < 1000) return `${ms}ms`;
-  const totalSec = ms / 1000;
-  if (totalSec < 60) return `${totalSec.toFixed(1)}s`;
-  const mins = Math.floor(totalSec / 60);
-  const remSec = Math.round(totalSec % 60);
-  return `${mins}m ${remSec}s`;
-}
-
 function moveCursorVertical(text: string, pos: number, dir: -1 | 1): number | null {
   if (!text.includes("\n")) return null;
   const lines = text.split("\n");
