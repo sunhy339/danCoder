@@ -1,0 +1,752 @@
+import React, { useMemo, useState } from "react";
+import {
+  Check,
+  CheckCircle2,
+  Cpu,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Loader2,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  XCircle,
+} from "lucide-react";
+import { toast } from "sonner";
+import type { AppState } from "../types";
+import { Dropdown } from "./Dropdown";
+import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
+
+interface ProviderPreset {
+  id: string;
+  label: string;
+  name: string;
+  protocol: "openai" | "anthropic";
+  baseUrl: string;
+  defaultModel: string;
+  keyUrl?: string;
+  badge?: string;
+}
+
+const PROVIDER_PRESETS: ProviderPreset[] = [
+  {
+    id: "deepseek",
+    label: "DeepSeek",
+    name: "DeepSeek",
+    protocol: "openai",
+    baseUrl: "https://api.deepseek.com/v1",
+    defaultModel: "deepseek-chat",
+    keyUrl: "https://platform.deepseek.com/api_keys",
+  },
+  {
+    id: "zhipu",
+    label: "智谱 GLM",
+    name: "智谱 GLM",
+    protocol: "openai",
+    baseUrl: "https://open.bigmodel.cn/api/paas/v4",
+    defaultModel: "glm-4.5",
+    keyUrl: "https://open.bigmodel.cn/usercenter/apikeys",
+  },
+  {
+    id: "kimi",
+    label: "Kimi",
+    name: "Kimi",
+    protocol: "openai",
+    baseUrl: "https://api.moonshot.cn/v1",
+    defaultModel: "kimi-k2-0711-preview",
+    keyUrl: "https://platform.moonshot.cn/console/api-keys",
+  },
+  {
+    id: "minimax",
+    label: "MiniMax",
+    name: "MiniMax",
+    protocol: "anthropic",
+    baseUrl: "https://api.minimax.chat/anthropic",
+    defaultModel: "MiniMax-M1",
+    keyUrl: "https://platform.minimaxi.com/user-center/basic-information/interface-key",
+  },
+  {
+    id: "openrouter",
+    label: "OpenRouter",
+    name: "OpenRouter",
+    protocol: "openai",
+    baseUrl: "https://openrouter.ai/api/v1",
+    defaultModel: "anthropic/claude-sonnet-4",
+    keyUrl: "https://openrouter.ai/keys",
+    badge: "聚合",
+  },
+  {
+    id: "openai",
+    label: "OpenAI",
+    name: "OpenAI",
+    protocol: "openai",
+    baseUrl: "https://api.openai.com/v1",
+    defaultModel: "gpt-4.1",
+    keyUrl: "https://platform.openai.com/api-keys",
+  },
+  {
+    id: "anthropic",
+    label: "Anthropic",
+    name: "Anthropic",
+    protocol: "anthropic",
+    baseUrl: "https://api.anthropic.com",
+    defaultModel: "claude-sonnet-4-20250514",
+    keyUrl: "https://console.anthropic.com/settings/keys",
+  },
+  {
+    id: "lmstudio",
+    label: "LM Studio",
+    name: "LM Studio",
+    protocol: "openai",
+    baseUrl: "http://127.0.0.1:1234/v1",
+    defaultModel: "local-model",
+  },
+  {
+    id: "ollama",
+    label: "Ollama",
+    name: "Ollama",
+    protocol: "openai",
+    baseUrl: "http://127.0.0.1:11434/v1",
+    defaultModel: "qwen2.5-coder:14b",
+  },
+  {
+    id: "custom",
+    label: "自定义模型 API",
+    name: "自定义模型 API",
+    protocol: "openai",
+    baseUrl: "",
+    defaultModel: "",
+  },
+];
+
+interface ProviderRow {
+  name: string;
+  protocol: "openai" | "anthropic";
+  baseUrl: string;
+  defaultModel?: string;
+}
+
+interface TestState {
+  loading: boolean;
+  ok?: boolean;
+  latencyMs?: number;
+  modelCount?: number;
+  error?: string;
+}
+
+interface ModelSettingsSectionProps {
+  state: AppState;
+  models: string[];
+  onQuickCommand: (cmd: string) => void;
+  onRefreshState?: () => void;
+}
+
+export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
+  state,
+  models,
+  onQuickCommand,
+  onRefreshState,
+}) => {
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingOriginalName, setEditingOriginalName] = useState<string | null>(null);
+  const [selectedPresetId, setSelectedPresetId] = useState<string>("deepseek");
+  const [provName, setProvName] = useState("DeepSeek");
+  const [provProtocol, setProvProtocol] = useState<"openai" | "anthropic">("openai");
+  const [provUrl, setProvUrl] = useState("https://api.deepseek.com/v1");
+  const [provKey, setProvKey] = useState("");
+  const [showKey, setShowKey] = useState(false);
+  const [provModel, setProvModel] = useState("deepseek-chat");
+  const [saving, setSaving] = useState(false);
+
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [fetchedModels, setFetchedModels] = useState<string[]>([]);
+  const [testMap, setTestMap] = useState<Record<string, TestState>>({});
+
+  const providerRows: ProviderRow[] = useMemo(() => {
+    const list: ProviderRow[] = [];
+    const seen = new Set<string>();
+    const activeUrl = (state.baseUrl || "").replace(/\/+$/, "").toLowerCase();
+    for (const p of state.providers ?? []) {
+      const key = `${p.name.toLowerCase()}::${p.baseUrl.replace(/\/+$/, "").toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push(p);
+    }
+    const hasCurrentUrl = list.some((p) => p.baseUrl.replace(/\/+$/, "").toLowerCase() === activeUrl);
+    if (!hasCurrentUrl && state.baseUrl) {
+      list.unshift({
+        name: "自定义模型 API",
+        protocol: state.protocol ?? "openai",
+        baseUrl: state.baseUrl,
+        defaultModel: state.model,
+      });
+    }
+    return list;
+  }, [state.providers, state.baseUrl, state.protocol, state.model]);
+
+  const modelOpts = useMemo(() => {
+    const merged = models.includes(state.model) ? models : [state.model, ...models];
+    return merged.map((m) => ({ value: m, label: m }));
+  }, [models, state.model]);
+
+  const activePreset = PROVIDER_PRESETS.find((p) => p.id === selectedPresetId);
+
+  const applyPreset = (preset: ProviderPreset) => {
+    setSelectedPresetId(preset.id);
+    setProvName(preset.name);
+    setProvProtocol(preset.protocol);
+    setProvUrl(preset.baseUrl);
+    setProvModel(preset.defaultModel);
+    setFetchedModels([]);
+  };
+
+  const openAddModal = () => {
+    setEditingOriginalName(null);
+    setProvKey("");
+    setShowKey(false);
+    setFetchedModels([]);
+    applyPreset(PROVIDER_PRESETS[0]);
+    setModalOpen(true);
+  };
+
+  const openEditModal = (row: ProviderRow) => {
+    setEditingOriginalName(row.name);
+    const matchedPreset = PROVIDER_PRESETS.find(
+      (p) =>
+        p.name.toLowerCase() === row.name.toLowerCase() ||
+        (p.baseUrl && p.baseUrl.replace(/\/+$/, "").toLowerCase() === row.baseUrl.replace(/\/+$/, "").toLowerCase()),
+    );
+    setSelectedPresetId(matchedPreset?.id ?? "custom");
+    setProvName(row.name);
+    setProvProtocol(row.protocol);
+    setProvUrl(row.baseUrl);
+    setProvModel(row.defaultModel || state.model);
+    setProvKey("");
+    setShowKey(false);
+    setFetchedModels([]);
+    setModalOpen(true);
+  };
+
+  const handleSaveProvider = async () => {
+    if (!provUrl.trim()) {
+      toast.error("请填写接口地址");
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await fetch("/api/provider", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: provName.trim() || "自定义模型 API",
+          protocol: provProtocol,
+          baseUrl: provUrl.trim(),
+          apiKey: provKey.trim() || undefined,
+          model: provModel.trim() || state.model,
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (res.ok) {
+        toast.success(`已保存并启用「${provName.trim() || "自定义模型 API"}」`);
+        setModalOpen(false);
+        setProvKey("");
+        onRefreshState?.();
+      } else {
+        toast.error(data.error || "保存失败");
+      }
+    } catch (err) {
+      toast.error(`保存失败: ${(err as Error).message}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleActivateProvider = async (row: ProviderRow) => {
+    try {
+      const res = await fetch("/api/provider", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: row.name,
+          protocol: row.protocol,
+          baseUrl: row.baseUrl,
+          model: row.defaultModel || state.model,
+        }),
+      });
+      if (res.ok) {
+        onRefreshState?.();
+      } else {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        toast.error(d.error || "切换失败");
+      }
+    } catch (err) {
+      toast.error(`切换失败: ${(err as Error).message}`);
+    }
+  };
+
+  const handleTestProvider = async (row: ProviderRow) => {
+    const key = row.name;
+    setTestMap((prev) => ({ ...prev, [key]: { loading: true } }));
+    try {
+      const res = await fetch("/api/provider/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          baseUrl: row.baseUrl,
+          protocol: row.protocol,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        latencyMs?: number;
+        modelCount?: number;
+        error?: string;
+      };
+      setTestMap((prev) => ({
+        ...prev,
+        [key]: {
+          loading: false,
+          ok: Boolean(data.ok),
+          latencyMs: data.latencyMs,
+          modelCount: data.modelCount,
+          error: data.error,
+        },
+      }));
+      if (!data.ok && data.error) {
+        toast.error(`测试失败: ${data.error}`);
+      }
+    } catch (err) {
+      setTestMap((prev) => ({
+        ...prev,
+        [key]: { loading: false, ok: false, error: (err as Error).message },
+      }));
+    }
+  };
+
+  const handleFetchModels = async () => {
+    if (!provUrl.trim()) {
+      toast.error("请先填写接口地址");
+      return;
+    }
+    setFetchingModels(true);
+    try {
+      const res = await fetch("/api/provider/fetch-models", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          baseUrl: provUrl.trim(),
+          protocol: provProtocol,
+          apiKey: provKey.trim() || undefined,
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; models?: string[]; error?: string };
+      if (data.ok && Array.isArray(data.models) && data.models.length > 0) {
+        setFetchedModels(data.models);
+        if (!provModel.trim()) setProvModel(data.models[0]);
+        toast.success(`已获取 ${data.models.length} 个可用模型`);
+      } else {
+        toast.error(data.error || "未能获取到模型列表，请检查接口地址与 API Key");
+      }
+    } catch (err) {
+      toast.error(`获取模型失败: ${(err as Error).message}`);
+    } finally {
+      setFetchingModels(false);
+    }
+  };
+
+  const normalizedActiveUrl = (state.baseUrl || "").replace(/\/+$/, "").toLowerCase();
+
+  return (
+    <>
+      {/* Top Header with + 添加模型 CTA */}
+      <div className="flex items-start justify-between gap-4 border-b border-zinc-100 pb-5">
+        <div>
+          <h1 className="text-[20px] font-semibold tracking-tight text-zinc-900">模型配置</h1>
+          <p className="mt-1 text-[13px] text-zinc-500">
+            配置模型供应商、API 接口与访问凭证，自动持久化至 ~/.dancoder/settings.json。
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={openAddModal}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-[13px] font-medium text-white shadow-[var(--dc-shadow-sm)] hover:bg-zinc-800 transition-colors cursor-pointer"
+        >
+          <Plus className="h-4 w-4" />
+          <span>添加模型</span>
+        </button>
+      </div>
+
+      {/* Filter Pill Count */}
+      <div className="flex items-center gap-2">
+        <div className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-100/90 p-1 text-[12.5px]">
+          <span className="inline-flex items-center gap-1.5 rounded-lg bg-white px-3 py-1 font-medium text-zinc-900 shadow-2xs">
+            <span>API Key</span>
+            <span className="font-mono text-[11px] text-zinc-400">{providerRows.length}</span>
+          </span>
+        </div>
+      </div>
+
+      {/* Configured Provider Cards */}
+      <div className="space-y-2.5">
+        {providerRows.map((row) => {
+          const isActive = row.baseUrl.replace(/\/+$/, "").toLowerCase() === normalizedActiveUrl;
+          const test = testMap[row.name];
+          return (
+            <div
+              key={`${row.name}-${row.baseUrl}`}
+              className={`flex items-center justify-between gap-4 rounded-2xl border bg-white px-4 py-3.5 transition-all ${
+                isActive
+                  ? "border-zinc-300 shadow-[var(--dc-shadow-sm)]"
+                  : "border-[var(--dc-border)] hover:border-zinc-300"
+              }`}
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => !isActive && void handleActivateProvider(row)}
+                  title={isActive ? "当前激活的供应商" : "点击切换为此供应商"}
+                  className="flex h-5 w-5 shrink-0 items-center justify-center cursor-pointer"
+                >
+                  <span
+                    className={`h-2.5 w-2.5 rounded-full transition-colors ${
+                      isActive ? "bg-emerald-500 ring-4 ring-emerald-50" : "bg-zinc-300 hover:bg-zinc-400"
+                    }`}
+                  />
+                </button>
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-zinc-200/80 bg-[#FAFAFA] text-zinc-700">
+                  <Sparkles className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="truncate text-[14px] font-semibold text-zinc-900">{row.name}</span>
+                    <span className="rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] uppercase text-zinc-500">
+                      {row.protocol}
+                    </span>
+                    {isActive && (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-medium text-emerald-700">
+                        <Check className="h-2.5 w-2.5" /> 当前使用
+                      </span>
+                    )}
+                    {test && !test.loading && test.ok && (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-1.5 py-0.5 font-mono text-[10.5px] text-emerald-700">
+                        <CheckCircle2 className="h-3 w-3" />
+                        {test.latencyMs}ms{test.modelCount ? ` · ${test.modelCount} 模型` : ""}
+                      </span>
+                    )}
+                    {test && !test.loading && test.ok === false && (
+                      <span
+                        title={test.error}
+                        className="inline-flex items-center gap-1 rounded-md bg-rose-50 px-1.5 py-0.5 text-[10.5px] text-rose-600"
+                      >
+                        <XCircle className="h-3 w-3" /> 连接失败
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-0.5 truncate font-mono text-[12px] text-zinc-400">
+                    {row.baseUrl} · {row.defaultModel || state.model}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1 text-[12.5px]">
+                {!isActive && (
+                  <button
+                    type="button"
+                    onClick={() => void handleActivateProvider(row)}
+                    className="rounded-lg px-2.5 py-1.5 font-medium text-blue-600 hover:bg-blue-50 transition-colors cursor-pointer"
+                  >
+                    启用
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={test?.loading}
+                  onClick={() => void handleTestProvider(row)}
+                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-50 transition-colors cursor-pointer"
+                >
+                  {test?.loading && <Loader2 className="h-3 w-3 animate-spin" />}
+                  <span>测试</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openEditModal(row)}
+                  className="rounded-lg px-2.5 py-1.5 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 transition-colors cursor-pointer"
+                >
+                  编辑
+                </button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Active Runtime Model & Effort Settings Card (macOS Grouped Style) */}
+      <div className="pt-2">
+        <div className="mb-2.5">
+          <h2 className="text-[14px] font-semibold text-zinc-900">当前会话默认模型</h2>
+          <p className="mt-0.5 text-[12px] text-zinc-500">
+            控制当前工作区使用的默认模型与推理思考深度，实时生效无需重启。
+          </p>
+        </div>
+        <div className="divide-y divide-zinc-100 rounded-2xl border border-[var(--dc-border)] bg-white shadow-[var(--dc-shadow-sm)]">
+          <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+            <div>
+              <div className="text-[13.5px] font-medium text-zinc-900">当前活动模型</div>
+              <div className="mt-0.5 text-[12px] text-zinc-400">
+                可从当前供应商拉取的模型列表中快速切换。
+              </div>
+            </div>
+            <div className="w-56 shrink-0">
+              <Dropdown
+                searchable
+                value={state.model}
+                options={modelOpts}
+                onChange={(v) => onQuickCommand(`/config set model ${v}`)}
+                maxWidthClass="max-w-none"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+            <div>
+              <div className="text-[13.5px] font-medium text-zinc-900">推理思考强度</div>
+              <div className="mt-0.5 text-[12px] text-zinc-400">
+                支持深度思考的模型将按此档位分配推理预算。
+              </div>
+            </div>
+            <div className="w-56 shrink-0">
+              <Dropdown
+                value={state.reasoningEffort}
+                options={[
+                  { value: "none", label: "无 (关闭思考)" },
+                  { value: "low", label: "低 (快速响应)" },
+                  { value: "medium", label: "中 (均衡推荐)" },
+                  { value: "high", label: "高 (深度推理)" },
+                ]}
+                onChange={(v) => onQuickCommand(`/config set effort ${v}`)}
+                maxWidthClass="max-w-none"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+            <div className="flex items-center gap-2.5">
+              <Cpu className="h-4 w-4 text-zinc-400" />
+              <div>
+                <div className="text-[13.5px] font-medium text-zinc-900">当前通信协议与窗口</div>
+                <div className="mt-0.5 font-mono text-[11.5px] text-zinc-400">
+                  {state.protocol || "openai"} · 最大上下文 {(state.maxContextTokens / 1000).toFixed(0)}k tokens
+                </div>
+              </div>
+            </div>
+            <span className="rounded-lg bg-zinc-100 px-2.5 py-1 font-mono text-[11.5px] text-zinc-600">
+              已就绪
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Add / Edit Model Provider Dialog */}
+      <Dialog open={modalOpen} onOpenChange={setModalOpen}>
+        <DialogContent className="max-w-[560px] p-0 overflow-hidden">
+          <div className="border-b border-zinc-100 px-6 py-4">
+            <DialogTitle className="text-[16px] font-semibold text-zinc-900">
+              {editingOriginalName ? "编辑模型配置" : "添加模型"}
+            </DialogTitle>
+          </div>
+
+          <div className="max-h-[75vh] overflow-y-auto px-6 py-4 space-y-4">
+            {/* Presets */}
+            <div>
+              <div className="mb-2 text-[12px] font-medium text-zinc-600">预设</div>
+              <div className="flex flex-wrap gap-1.5">
+                {PROVIDER_PRESETS.map((preset) => {
+                  const active = selectedPresetId === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => applyPreset(preset)}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[12px] transition-all cursor-pointer ${
+                        active
+                          ? "border-blue-500 bg-blue-50/70 font-medium text-blue-700"
+                          : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50"
+                      }`}
+                    >
+                      <span>{preset.label}</span>
+                      {preset.badge && (
+                        <span className="rounded bg-amber-100 px-1 text-[9.5px] font-medium text-amber-700">
+                          {preset.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Config Name */}
+            <div>
+              <label className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">
+                配置名称 <span className="text-rose-500">*</span>
+              </label>
+              <input
+                value={provName}
+                onChange={(e) => setProvName(e.target.value)}
+                placeholder="例如：DeepSeek / 自定义中转"
+                className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-[13px] text-zinc-900 outline-none focus:border-blue-500"
+              />
+            </div>
+
+            {/* Protocol Segmented Control */}
+            <div>
+              <label className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">通信协议</label>
+              <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-zinc-100 p-1 text-[12.5px]">
+                <button
+                  type="button"
+                  onClick={() => setProvProtocol("openai")}
+                  className={`rounded-lg py-1.5 font-medium transition-all cursor-pointer ${
+                    provProtocol === "openai"
+                      ? "bg-white text-zinc-900 shadow-2xs"
+                      : "text-zinc-500 hover:text-zinc-800"
+                  }`}
+                >
+                  OpenAI 兼容 (/v1/chat/completions)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProvProtocol("anthropic")}
+                  className={`rounded-lg py-1.5 font-medium transition-all cursor-pointer ${
+                    provProtocol === "anthropic"
+                      ? "bg-white text-zinc-900 shadow-2xs"
+                      : "text-zinc-500 hover:text-zinc-800"
+                  }`}
+                >
+                  Anthropic 原生 (/v1/messages)
+                </button>
+              </div>
+            </div>
+
+            {/* Base URL */}
+            <div>
+              <label className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">
+                接口地址 <span className="text-rose-500">*</span>
+              </label>
+              <input
+                value={provUrl}
+                onChange={(e) => setProvUrl(e.target.value)}
+                placeholder="https://api.deepseek.com/v1"
+                className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 font-mono text-[12.5px] text-zinc-900 outline-none focus:border-blue-500"
+              />
+            </div>
+
+            {/* API Key */}
+            <div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <label className="text-[12.5px] font-medium text-zinc-700">
+                  API 密钥 {editingOriginalName ? <span className="font-normal text-zinc-400">(留空保持当前)</span> : <span className="text-rose-500">*</span>}
+                </label>
+                {activePreset?.keyUrl && (
+                  <a
+                    href={activePreset.keyUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[12px] text-blue-600 hover:underline"
+                  >
+                    <span>获取 API Key</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+              </div>
+              <div className="relative">
+                <input
+                  type={showKey ? "text" : "password"}
+                  value={provKey}
+                  onChange={(e) => setProvKey(e.target.value)}
+                  placeholder="sk-..."
+                  className="w-full rounded-xl border border-zinc-200 bg-white py-2 pl-3.5 pr-10 font-mono text-[12.5px] text-zinc-900 outline-none focus:border-blue-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowKey((v) => !v)}
+                  title={showKey ? "隐藏密钥" : "显示密钥"}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-zinc-400 hover:text-zinc-700 cursor-pointer"
+                >
+                  {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+
+            {/* Default Model + Fetch Models */}
+            <div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <label className="text-[12.5px] font-medium text-zinc-700">
+                  主模型 <span className="text-rose-500">*</span>
+                </label>
+                <button
+                  type="button"
+                  disabled={fetchingModels || !provUrl.trim()}
+                  onClick={() => void handleFetchModels()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-45 cursor-pointer"
+                >
+                  {fetchingModels ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3 w-3" />
+                  )}
+                  <span>获取模型</span>
+                </button>
+              </div>
+              <input
+                value={provModel}
+                onChange={(e) => setProvModel(e.target.value)}
+                placeholder="例如：deepseek-chat / gpt-4.1"
+                className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 font-mono text-[12.5px] text-zinc-900 outline-none focus:border-blue-500"
+              />
+              {fetchedModels.length > 0 && (
+                <div className="mt-2 max-h-28 overflow-y-auto rounded-xl border border-zinc-200/80 bg-[#FAFAFA] p-2">
+                  <div className="mb-1 text-[11px] text-zinc-400">点击选择接口返回的模型：</div>
+                  <div className="flex flex-wrap gap-1">
+                    {fetchedModels.map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setProvModel(m)}
+                        className={`rounded-md border px-2 py-0.5 font-mono text-[11px] cursor-pointer ${
+                          provModel === m
+                            ? "border-blue-500 bg-blue-50 text-blue-700 font-medium"
+                            : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300"
+                        }`}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 border-t border-zinc-100 bg-[#FAFAFA] px-6 py-3.5">
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className="rounded-xl border border-zinc-200 bg-white px-4 py-1.5 text-[13px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={saving || !provUrl.trim()}
+              onClick={() => void handleSaveProvider()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-4 py-1.5 text-[13px] font-medium text-white hover:bg-zinc-800 disabled:opacity-45 cursor-pointer"
+            >
+              {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              <span>{editingOriginalName ? "保存并启用" : "添加"}</span>
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+};

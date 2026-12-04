@@ -500,6 +500,63 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      if (method === "POST" && (pathname === "/api/provider/test" || pathname === "/api/provider/fetch-models")) {
+        const body = await readJsonBody(req);
+        const baseUrl = String(body.baseUrl ?? controller.config.baseUrl).trim().replace(/\/+$/, "");
+        const protocol = body.protocol === "anthropic" ? "anthropic" : "openai";
+        const rawKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
+        const apiKey = rawKey || controller.config.apiKey;
+        if (!baseUrl) {
+          sendJson(res, 400, { ok: false, error: "接口地址不能为空" });
+          return;
+        }
+        const startedAt = Date.now();
+        try {
+          const modelsUrl = baseUrl.endsWith("/models") ? baseUrl : `${baseUrl}/models`;
+          const headers: Record<string, string> = { Accept: "application/json" };
+          if (protocol === "anthropic") {
+            if (apiKey) headers["x-api-key"] = apiKey;
+            headers["anthropic-version"] = "2023-06-01";
+          } else if (apiKey) {
+            headers["Authorization"] = `Bearer ${apiKey}`;
+          }
+          const resp = await fetch(modelsUrl, {
+            method: "GET",
+            headers,
+            signal: AbortSignal.timeout(8000),
+          });
+          const latencyMs = Date.now() - startedAt;
+          if (!resp.ok) {
+            const errText = (await resp.text().catch(() => "")).slice(0, 200);
+            sendJson(res, 200, {
+              ok: false,
+              latencyMs,
+              models: [],
+              error: `HTTP ${resp.status}: ${errText || resp.statusText}`,
+            });
+            return;
+          }
+          const data = (await resp.json().catch(() => ({}))) as { data?: Array<{ id?: string }> };
+          const list = Array.isArray(data.data)
+            ? data.data.map((m) => String(m.id ?? "").trim()).filter(Boolean)
+            : [];
+          sendJson(res, 200, {
+            ok: true,
+            latencyMs,
+            modelCount: list.length,
+            models: list.slice(0, 120),
+          });
+        } catch (err) {
+          sendJson(res, 200, {
+            ok: false,
+            latencyMs: Date.now() - startedAt,
+            models: [],
+            error: (err as Error).message,
+          });
+        }
+        return;
+      }
+
       if (method === "GET" && pathname === "/api/marketplace/clawhub") {
         const q = (parsedUrl.searchParams.get("q") ?? "").trim();
         try {

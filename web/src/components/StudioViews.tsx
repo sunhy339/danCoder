@@ -21,6 +21,7 @@ import {
 import { toast } from "sonner";
 import type { AppState, SessionSummary } from "../types";
 import { Dropdown } from "./Dropdown";
+import { ModelSettingsSection } from "./ModelSettingsSection";
 export { ConnectorsMarketplace as ConnectorsView } from "./ConnectorsMarketplace";
 
 type SettingsTabId = "model" | "general" | "browser" | "mcp" | "plugins" | "usage" | "diagnostics" | "about";
@@ -50,12 +51,6 @@ export const SettingsView: React.FC<{
 
   const [maxCtx, setMaxCtx] = useState(String(state.maxContextTokens));
   const [ratio, setRatio] = useState(String(Math.round(state.compactThresholdRatio * 100)));
-
-  const [provName, setProvName] = useState("custom");
-  const [provProtocol, setProvProtocol] = useState<"openai" | "anthropic">(state.protocol ?? "openai");
-  const [provUrl, setProvUrl] = useState(state.baseUrl);
-  const [provKey, setProvKey] = useState("");
-  const [provModel, setProvModel] = useState(state.model);
 
   // Browser automation state
   const [browserStatus, setBrowserStatus] = useState<BrowserAutomationStatus>({
@@ -125,33 +120,6 @@ export const SettingsView: React.FC<{
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const handleSaveProvider = async () => {
-    const res = await fetch("/api/provider", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: provName.trim() || "custom",
-        protocol: provProtocol,
-        baseUrl: provUrl.trim(),
-        apiKey: provKey.trim() || undefined,
-        model: provModel.trim() || state.model,
-      }),
-    });
-    const data = (await res.json()) as { ok?: boolean; error?: string };
-    if (res.ok) {
-      toast.success(`Provider "${provName}" 已热切换并保存`);
-      setProvKey("");
-      onRefreshState?.();
-    } else {
-      toast.error(data.error || "保存失败");
-    }
-  };
-
-  const modelOpts = (models.includes(state.model) ? models : [state.model, ...models]).map((m) => ({
-    value: m,
-    label: m,
-  }));
-
   const navItems: Array<{ id: SettingsTabId; label: string; icon: React.ReactNode }> = [
     { id: "model", label: "模型配置", icon: <KeyRound className="h-4 w-4" /> },
     { id: "general", label: "通用", icon: <Sliders className="h-4 w-4" /> },
@@ -210,124 +178,12 @@ export const SettingsView: React.FC<{
       <div className="flex-1 overflow-y-auto px-10 py-8">
         <div className="mx-auto max-w-3xl space-y-6">
           {section === "model" && (
-            <>
-              <div>
-                <h1 className="text-[20px] font-semibold text-zinc-900">模型配置</h1>
-                <p className="mt-1 text-[13px] text-zinc-500">
-                  管理多协议 LLM 供应商（OpenAI 兼容 / Anthropic 原生）、API Key 与默认模型，修改自动持久化至 ~/.dancoder/settings.json
-                </p>
-              </div>
-
-              <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-4">
-                <div className="inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
-                  <KeyRound className="h-4 w-4 text-blue-600" /> 供应商与 API Key
-                </div>
-                {state.providers && state.providers.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {state.providers.map((p) => (
-                      <button
-                        key={p.name}
-                        onClick={() => {
-                          setProvName(p.name);
-                          setProvProtocol(p.protocol);
-                          setProvUrl(p.baseUrl);
-                          if (p.defaultModel) setProvModel(p.defaultModel);
-                        }}
-                        className="rounded-full border border-zinc-200 bg-white px-3 py-1 text-[12px] text-zinc-700 hover:border-blue-400 hover:text-blue-600 cursor-pointer"
-                      >
-                        {p.name} ({p.protocol})
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-[12px] font-medium text-zinc-600">配置名称</label>
-                    <input
-                      value={provName}
-                      onChange={(e) => setProvName(e.target.value)}
-                      className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[13px] outline-none focus:border-blue-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[12px] font-medium text-zinc-600">通信协议</label>
-                    <Dropdown
-                      value={provProtocol}
-                      options={[
-                        { value: "openai", label: "OpenAI 兼容协议 (/v1/chat/completions)" },
-                        { value: "anthropic", label: "Anthropic 原生协议 (/v1/messages + Cache)" },
-                      ]}
-                      onChange={(v) => setProvProtocol(v as "openai" | "anthropic")}
-                      maxWidthClass="max-w-none"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="mb-1 block text-[12px] font-medium text-zinc-600">Base URL</label>
-                    <input
-                      value={provUrl}
-                      onChange={(e) => setProvUrl(e.target.value)}
-                      className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12.5px] outline-none focus:border-blue-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[12px] font-medium text-zinc-600">API Key（留空保持当前）</label>
-                    <input
-                      type="password"
-                      value={provKey}
-                      onChange={(e) => setProvKey(e.target.value)}
-                      placeholder="sk-..."
-                      className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12.5px] outline-none focus:border-blue-500"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[12px] font-medium text-zinc-600">默认模型</label>
-                    <input
-                      value={provModel}
-                      onChange={(e) => setProvModel(e.target.value)}
-                      className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12.5px] outline-none focus:border-blue-500"
-                    />
-                  </div>
-                </div>
-                <div className="flex justify-end">
-                  <button
-                    onClick={() => void handleSaveProvider()}
-                    className="rounded-lg bg-zinc-900 px-4 py-1.5 text-[12.5px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
-                  >
-                    热切换并保存 Provider
-                  </button>
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-4">
-                <div className="text-[14px] font-semibold text-zinc-900">快速切换当前活动模型</div>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-[12px] font-medium text-zinc-600">当前模型</label>
-                    <Dropdown
-                      searchable
-                      value={state.model}
-                      options={modelOpts}
-                      onChange={(v) => onQuickCommand(`/config set model ${v}`)}
-                      maxWidthClass="max-w-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[12px] font-medium text-zinc-600">推理强度</label>
-                    <Dropdown
-                      value={state.reasoningEffort}
-                      options={[
-                        { value: "none", label: "none (关闭)" },
-                        { value: "low", label: "low (快速)" },
-                        { value: "medium", label: "medium (均衡)" },
-                        { value: "high", label: "high (深度推理)" },
-                      ]}
-                      onChange={(v) => onQuickCommand(`/config set effort ${v}`)}
-                      maxWidthClass="max-w-none"
-                    />
-                  </div>
-                </div>
-              </div>
-            </>
+            <ModelSettingsSection
+              state={state}
+              models={models}
+              onQuickCommand={onQuickCommand}
+              onRefreshState={onRefreshState}
+            />
           )}
 
           {section === "general" && (
