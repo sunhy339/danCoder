@@ -36,19 +36,31 @@ html.dark {
     background-color: var(--dc-bg);
     color: var(--dc-text);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
   }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 /* True Dark Mode semantic overrides (zero filter:invert distortion!) */
 html.dark .bg-white { background-color: var(--dc-surface) !important; }
-html.dark .bg-\[\#FAFAFA\] { background-color: var(--dc-surface-2) !important; }
-html.dark .bg-\[\#F7F7F8\] { background-color: #10151e !important; }
+html.dark .bg-\[\#FAFAFA\], html.dark .bg-\[\#FCFCFC\] { background-color: var(--dc-surface-2) !important; }
+html.dark .bg-\[\#F7F7F8\], html.dark .bg-\[\#F5F5F5\] { background-color: #10151e !important; }
 html.dark .bg-\[\#F4F4F5\] { background-color: var(--dc-bubble) !important; }
 html.dark .bg-zinc-50, html.dark .bg-zinc-100 { background-color: var(--dc-surface-2) !important; }
-html.dark .bg-zinc-200\/75, html.dark .bg-zinc-200\/80 { background-color: var(--dc-active) !important; }
-html.dark .border-\[\#EAEAEA\], html.dark .border-\[\#EFEFEF\], html.dark .border-\[\#E4E4E7\], html.dark .border-zinc-200, html.dark .border-zinc-200\/80, html.dark .border-zinc-200\/90, html.dark .border-zinc-300 {
+html.dark .bg-zinc-200\/70, html.dark .bg-zinc-200\/75, html.dark .bg-zinc-200\/80 { background-color: var(--dc-active) !important; }
+html.dark .border-\[\#EAEAEA\], html.dark .border-\[\#EFEFEF\], html.dark .border-\[\#E4E4E7\], html.dark .border-zinc-100, html.dark .border-zinc-200, html.dark .border-zinc-200\/70, html.dark .border-zinc-200\/80, html.dark .border-zinc-200\/90, html.dark .border-zinc-300 {
   border-color: var(--dc-border) !important;
 }
+html.dark .ring-zinc-200\/70, html.dark .ring-zinc-200\/80 { --tw-ring-color: var(--dc-border) !important; }
 html.dark .text-zinc-900, html.dark .text-zinc-800 { color: var(--dc-text) !important; }
 html.dark .text-zinc-700, html.dark .text-zinc-600 { color: var(--dc-text-2) !important; }
 html.dark .text-zinc-500, html.dark .text-zinc-400 { color: var(--dc-muted) !important; }

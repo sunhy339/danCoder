@@ -734,8 +734,12 @@ export const App: React.FC = () => {
         <Panel defaultSize={showLeft && showRight ? 61 : 78} minSize={35}>
           <div className="flex h-full flex-col overflow-hidden">
             {/* CC-Haha Top Multi-Tab Strip */}
-            <header className={`flex h-11 shrink-0 items-center justify-between border-b border-[#EAEAEA] bg-[#FAFAFA] px-3 ${isElectron ? "electron-drag pr-36" : ""}`}>
-              <div className={`flex min-w-0 items-center gap-1 overflow-x-auto ${isElectron ? "electron-no-drag" : ""}`}>
+            <header
+              className={`flex h-11 shrink-0 items-center justify-between border-b border-[#EAEAEA] bg-[#FAFAFA] px-3 ${
+                isElectron ? (showRight ? "electron-drag" : "electron-drag pr-36") : ""
+              }`}
+            >
+              <div className={`no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto ${isElectron ? "electron-no-drag" : ""}`}>
                 {!showLeft && (
                   <button
                     onClick={() => setShowLeft(true)}
@@ -889,6 +893,14 @@ export const App: React.FC = () => {
                     </button>
                   </div>
                 )}
+
+                <button
+                  onClick={() => void handleNewSession()}
+                  title="新建对话标签"
+                  className="ml-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-200/60 hover:text-zinc-800 transition-colors cursor-pointer"
+                >
+                  <span className="text-[16px] leading-none font-normal">+</span>
+                </button>
               </div>
 
               <div className={`flex shrink-0 items-center gap-1 ${isElectron ? "electron-no-drag" : ""}`}>

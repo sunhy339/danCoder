@@ -3,12 +3,13 @@ import {
   Bell,
   CalendarClock,
   CheckCheck,
+  ChevronDown,
   ChevronLeft,
+  ChevronRight,
   Copy,
   EyeOff,
   Folder,
   FolderOpen,
-  GitBranch,
   MoreHorizontal,
   Pin,
   PinOff,
@@ -85,6 +86,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       : [{ path: workspaceRoot, name: wsName, lastOpenedAt: Date.now() }];
   const [openMenuPath, setOpenMenuPath] = useState<string | null>(null);
   const [showNotifPopover, setShowNotifPopover] = useState(false);
+  const [collapsedWs, setCollapsedWs] = useState<Record<string, boolean>>({});
   const projMenuRef = useRef<HTMLDivElement>(null);
   const notifRef = useRef<HTMLDivElement>(null);
   const unreadCount = notifications.filter((n) => !n.read).length;
@@ -244,10 +246,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="space-y-0.5 px-2 pb-3">
         <button
           onClick={() => onSelectView("schedules")}
-          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors cursor-pointer ${
+          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-all cursor-pointer ${
             activeView === "schedules"
-              ? "bg-zinc-200/80 font-medium text-zinc-900"
-              : "text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900"
+              ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/70"
+              : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900"
           }`}
         >
           <CalendarClock className="h-4 w-4 text-zinc-500" />
@@ -255,10 +257,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
         <button
           onClick={() => onSelectView("mobile")}
-          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors cursor-pointer ${
+          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-all cursor-pointer ${
             activeView === "mobile"
-              ? "bg-zinc-200/80 font-medium text-zinc-900"
-              : "text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900"
+              ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/70"
+              : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900"
           }`}
         >
           <Smartphone className="h-4 w-4 text-zinc-500" />
@@ -266,10 +268,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </button>
         <button
           onClick={() => onSelectView("connectors")}
-          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors cursor-pointer ${
+          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-all cursor-pointer ${
             activeView === "connectors"
-              ? "bg-zinc-200/80 font-medium text-zinc-900"
-              : "text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900"
+              ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/70"
+              : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900"
           }`}
         >
           <Store className="h-4 w-4 text-zinc-500" />
@@ -293,20 +295,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="space-y-1">
           {workspaceList.map((ws) => {
             const isActiveWs = sameWorkspacePath(ws.path, workspaceRoot);
+            const isFolded = Boolean(collapsedWs[ws.path]);
             const menuOpen = openMenuPath === ws.path;
             return (
               <div key={ws.path} className="space-y-0.5">
                 <div
                   onClick={() => {
-                    if (!isActiveWs) onSwitchWorkspace(ws.path);
+                    if (!isActiveWs) {
+                      onSwitchWorkspace(ws.path);
+                    } else {
+                      setCollapsedWs((prev) => ({ ...prev, [ws.path]: !prev[ws.path] }));
+                    }
                   }}
-                  className={`group relative flex items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
+                  className={`group relative flex items-center justify-between rounded-lg px-2 py-1.5 text-[12.5px] transition-all cursor-pointer ${
                     isActiveWs
-                      ? "bg-zinc-200/70 font-medium text-zinc-900"
-                      : "font-normal text-zinc-700 hover:bg-zinc-200/45 hover:text-zinc-900"
+                      ? "bg-zinc-200/60 font-medium text-zinc-900"
+                      : "font-normal text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900"
                   }`}
                 >
                   <span className="inline-flex min-w-0 items-center gap-1.5">
+                    {isActiveWs ? (
+                      isFolded ? (
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                      ) : (
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                      )
+                    ) : (
+                      <span className="w-3.5 shrink-0" />
+                    )}
                     {isActiveWs ? (
                       <FolderOpen className="h-3.5 w-3.5 shrink-0 text-blue-600" />
                     ) : (
@@ -417,10 +433,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </div>
                 </div>
 
-                {isActiveWs && (
-                  <div className="space-y-0.5 pl-2">
+                {isActiveWs && !isFolded && (
+                  <div className="space-y-0.5 pl-2.5">
                     {sessions.length === 0 ? (
-                      <div className="px-3 py-2.5 text-[12px] text-zinc-400">暂无历史会话，开始新对话吧</div>
+                      <div className="px-3 py-2 text-[12px] text-zinc-400">暂无历史会话</div>
                     ) : (
                       sessions.map((s) => {
                         const isActive = activeView === "chat" && s.sessionId === activeSessionId;
@@ -428,14 +444,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           <button
                             key={s.sessionId}
                             onClick={() => onResumeSession(s.sessionId)}
-                            className={`group relative flex w-full items-center justify-between gap-2 rounded-lg py-1.5 pl-3 pr-2.5 text-left transition-colors cursor-pointer ${
+                            className={`group relative flex w-full items-center justify-between gap-2 rounded-lg py-1.5 pl-3 pr-2.5 text-left transition-all cursor-pointer ${
                               isActive
-                                ? "bg-zinc-200/75 text-zinc-900 font-medium"
+                                ? "bg-white text-zinc-900 font-medium shadow-2xs ring-1 ring-zinc-200/70"
                                 : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900"
                             }`}
                           >
                             {isActive && (
-                              <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-blue-600" />
+                              <span className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r-full bg-blue-600" />
                             )}
                             <span className="truncate text-[12.5px]">{s.preview}</span>
                             <span className="shrink-0 text-[11px] text-zinc-400">
@@ -457,17 +473,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="flex items-center justify-between border-t border-[#EAEAEA] px-3 py-2.5">
         <button
           onClick={() => onSelectView("settings")}
-          className={`inline-flex items-center gap-2 rounded-lg px-2 py-1 text-[13px] transition-colors cursor-pointer ${
+          className={`inline-flex items-center gap-2 rounded-lg px-2.5 py-1 text-[13px] transition-all cursor-pointer ${
             activeView === "settings"
-              ? "bg-zinc-200/80 font-medium text-zinc-900"
-              : "text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900"
+              ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/70"
+              : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900"
           }`}
         >
           <Settings className="h-4 w-4 text-zinc-500" />
           <span>设置</span>
         </button>
-        <span className="inline-flex items-center gap-1 font-mono text-[11px] text-zinc-400">
-          <GitBranch className="h-3 w-3" /> v0.1.0
+        <span className="rounded-md bg-zinc-200/50 px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-500">
+          v2.0
         </span>
       </div>
     </aside>

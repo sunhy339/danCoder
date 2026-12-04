@@ -483,14 +483,14 @@ export const SettingsView: React.FC<{
               <button
                 key={it.id}
                 onClick={() => setSection(it.id)}
-                className={`relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-colors cursor-pointer ${
+                className={`relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-all cursor-pointer ${
                   active
-                    ? "bg-zinc-200/75 font-medium text-zinc-900"
+                    ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/70"
                     : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900"
                 }`}
               >
                 {active && (
-                  <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-blue-600" />
+                  <span className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r-full bg-blue-600" />
                 )}
                 <span className={active ? "text-zinc-800" : "text-zinc-400"}>{it.icon}</span>
                 <span>{it.label}</span>

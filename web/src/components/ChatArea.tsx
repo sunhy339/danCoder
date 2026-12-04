@@ -759,30 +759,32 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           </div>
         </div>
 
-        {/* 对话 | 轨迹 Segmented Pill + Quick Side Chat Trigger */}
+        {/* 对话 | 轨迹 Segmented Pill (shown once conversation has content) + Quick Side Chat Trigger */}
         <div className="relative flex shrink-0 items-center gap-1.5">
-          <div className="inline-flex rounded-lg border border-zinc-200 bg-[#F4F4F5] p-0.5 text-[12px]">
-            <button
-              onClick={() => setViewMode("chat")}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-all cursor-pointer ${
-                viewMode === "chat"
-                  ? "bg-white font-medium text-zinc-900 shadow-2xs"
-                  : "text-zinc-500 hover:text-zinc-800"
-              }`}
-            >
-              <MessageSquare className="h-3.5 w-3.5" /> 对话
-            </button>
-            <button
-              onClick={() => setViewMode("trace")}
-              className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-all cursor-pointer ${
-                viewMode === "trace"
-                  ? "bg-white font-medium text-zinc-900 shadow-2xs"
-                  : "text-zinc-500 hover:text-zinc-800"
-              }`}
-            >
-              <Activity className="h-3.5 w-3.5" /> 轨迹
-            </button>
-          </div>
+          {timeline.length > 0 && (
+            <div className="inline-flex rounded-lg border border-zinc-200/80 bg-[#F4F4F5] p-0.5 text-[12px]">
+              <button
+                onClick={() => setViewMode("chat")}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-all cursor-pointer ${
+                  viewMode === "chat"
+                    ? "bg-white font-medium text-zinc-900 shadow-2xs"
+                    : "text-zinc-500 hover:text-zinc-800"
+                }`}
+              >
+                <MessageSquare className="h-3.5 w-3.5" /> 对话
+              </button>
+              <button
+                onClick={() => setViewMode("trace")}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-all cursor-pointer ${
+                  viewMode === "trace"
+                    ? "bg-white font-medium text-zinc-900 shadow-2xs"
+                    : "text-zinc-500 hover:text-zinc-800"
+                }`}
+              >
+                <Activity className="h-3.5 w-3.5" /> 轨迹
+              </button>
+            </div>
+          )}
           <button
             onClick={() => (onOpenSideChat ? onOpenSideChat() : setShowHelpPopover((v) => !v))}
             title="打开右侧临时侧边聊天（不污染主会话）"
@@ -888,7 +890,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     }}
                     className="group flex flex-col items-end gap-1"
                   >
-                    <div className="max-w-[82%] rounded-2xl bg-[#F4F4F5] px-4 py-2.5 text-[14.5px] leading-relaxed text-zinc-900 whitespace-pre-wrap">
+                    <div className="max-w-[82%] rounded-2xl rounded-br-md bg-[#F4F4F5] px-4 py-2.5 text-[14.5px] leading-relaxed text-zinc-900 whitespace-pre-wrap">
                       {item.images && item.images.length > 0 ? (
                         <div className="mb-2 flex flex-wrap gap-2">
                           {item.images.map((src, idx) => (
@@ -1177,7 +1179,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             </div>
           )}
 
-          <div className="rounded-2xl border border-[#E4E4E7] bg-white px-4 py-3 shadow-[0_2px_14px_rgba(0,0,0,0.04)] focus-within:border-zinc-400 transition-colors">
+          <div className="rounded-2xl border border-zinc-200/90 bg-white px-4 py-3 shadow-[0_2px_16px_rgba(0,0,0,0.04)] focus-within:border-zinc-300 focus-within:shadow-[0_4px_20px_rgba(0,0,0,0.06)] transition-all">
             {images.length > 0 && (
               <div className="mb-2 flex flex-wrap gap-2">
                 {images.map((img, i) => (
