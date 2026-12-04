@@ -1,10 +1,103 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import hljs from "highlight.js";
-import { Check, Copy, FileCode2, WrapText } from "lucide-react";
+import { Check, Code2, Copy, Eye, FileCode2, GitBranch, WrapText } from "lucide-react";
 import { toast } from "sonner";
+
+let mermaidInitialized = false;
+
+const MermaidBlock: React.FC<{ code: string }> = ({ code }) => {
+  const uid = useId().replace(/[:]/g, "");
+  const [svg, setSvg] = useState<string>("");
+  const [failed, setFailed] = useState(false);
+  const [showSource, setShowSource] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    const trimmed = code.trim();
+    if (!trimmed) return;
+    const timer = window.setTimeout(async () => {
+      try {
+        const mod = await import("mermaid");
+        const mermaid = mod.default;
+        const isDark = document.documentElement.classList.contains("dark");
+        if (!mermaidInitialized) {
+          mermaid.initialize({
+            startOnLoad: false,
+            securityLevel: "strict",
+            theme: isDark ? "dark" : "neutral",
+            fontFamily: "var(--font-sans)",
+          });
+          mermaidInitialized = true;
+        }
+        const renderId = `dc-mermaid-${uid}-${Date.now().toString(36)}`;
+        const { svg: rendered } = await mermaid.render(renderId, trimmed);
+        if (!cancelled) {
+          setSvg(rendered);
+          setFailed(false);
+        }
+      } catch {
+        if (!cancelled) setFailed(true);
+      }
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [code, uid]);
+
+  const onCopy = () => {
+    navigator.clipboard?.writeText(code);
+    setCopied(true);
+    toast.success("已复制 Mermaid 源码");
+    setTimeout(() => setCopied(false), 1500);
+  };
+
+  return (
+    <div className="my-3 overflow-hidden rounded-xl border border-zinc-200/90 bg-white shadow-[var(--dc-shadow-sm)]">
+      <div className="flex items-center justify-between border-b border-zinc-200/80 bg-[#F7F7F8] px-3 py-1.5 text-[11.5px] font-mono text-zinc-500">
+        <span className="inline-flex items-center gap-1.5">
+          <GitBranch className="h-3.5 w-3.5 text-blue-600" />
+          <span className="font-medium text-zinc-700">mermaid</span>
+          {svg && !failed && <span className="rounded bg-blue-50 px-1.5 py-0.2 text-[10px] text-blue-600">图表</span>}
+        </span>
+        <div className="flex items-center gap-1">
+          {svg && !failed && (
+            <button
+              type="button"
+              onClick={() => setShowSource((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-md border border-zinc-200/80 bg-white px-2 py-0.5 text-[11px] text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+            >
+              {showSource ? <Eye className="h-3 w-3" /> : <Code2 className="h-3 w-3" />}
+              {showSource ? "图表" : "源码"}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onCopy}
+            className="inline-flex items-center gap-1 rounded-md border border-zinc-200/80 bg-white px-2 py-0.5 text-[11px] text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+          >
+            {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+            {copied ? "已复制" : "复制"}
+          </button>
+        </div>
+      </div>
+      {svg && !failed && !showSource ? (
+        <div
+          className="overflow-x-auto bg-white p-5 flex justify-center [&>svg]:max-w-full [&>svg]:h-auto"
+          dangerouslySetInnerHTML={{ __html: svg }}
+        />
+      ) : (
+        <pre className="overflow-x-auto bg-[#FAFAFA] p-3.5 font-mono text-[12.5px] leading-relaxed text-zinc-800">
+          {code}
+        </pre>
+      )}
+    </div>
+  );
+};
 
 function extractText(node: React.ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
@@ -28,6 +121,9 @@ const PreBlock: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
     if (m) lang = m[1];
   }
   const rawCode = extractText(children).replace(/\n$/, "");
+  if (lang.toLowerCase() === "mermaid") {
+    return <MermaidBlock code={rawCode} />;
+  }
   const lineCount = rawCode ? rawCode.split(/\r?\n/).length : 0;
   const isLong = lineCount > COLLAPSE_LINE_LIMIT;
   const hiddenLines = lineCount - COLLAPSE_LINE_LIMIT;
