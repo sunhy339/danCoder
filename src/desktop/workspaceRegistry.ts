@@ -27,6 +27,12 @@ function deriveWorkspaceName(absPath: string): string {
   return base || absPath;
 }
 
+function isInsideTempDir(absPath: string): boolean {
+  const tmpRoot = normalizeKey(os.tmpdir());
+  const norm = normalizeKey(absPath);
+  return norm === tmpRoot || norm.startsWith(tmpRoot + path.sep);
+}
+
 /**
  * Node: electron_desktop_shell
  * Persistent multi-workspace registry shared by Electron, `--app`, and `--web` modes.
@@ -34,9 +40,11 @@ function deriveWorkspaceName(absPath: string): string {
  */
 export class WorkspaceRegistry {
   readonly filePath: string;
+  private readonly isDefaultFile: boolean;
   private entries: WorkspaceEntry[] = [];
 
   constructor(options: WorkspaceRegistryOptions = {}) {
+    this.isDefaultFile = !options.filePath;
     this.filePath =
       options.filePath ?? path.join(os.homedir(), ".dancoder", "workspaces.json");
     this.load();
@@ -52,11 +60,23 @@ export class WorkspaceRegistry {
       const list = Array.isArray(raw.workspaces) ? raw.workspaces : [];
       const seen = new Set<string>();
       const cleaned: WorkspaceEntry[] = [];
+      let pruned = false;
       for (const item of list) {
-        if (!item || typeof item.path !== "string" || !item.path.trim()) continue;
+        if (!item || typeof item.path !== "string" || !item.path.trim()) {
+          pruned = true;
+          continue;
+        }
         const abs = path.resolve(item.path);
         const key = normalizeKey(abs);
-        if (seen.has(key)) continue;
+        if (seen.has(key)) {
+          pruned = true;
+          continue;
+        }
+        // Automatically prune deleted directories or accidental OS temp directories from default registry
+        if (!fs.existsSync(abs) || (this.isDefaultFile && !item.pinned && isInsideTempDir(abs))) {
+          pruned = true;
+          continue;
+        }
         seen.add(key);
         cleaned.push({
           path: abs,
@@ -68,6 +88,9 @@ export class WorkspaceRegistry {
         });
       }
       this.entries = cleaned;
+      if (pruned) {
+        this.save();
+      }
     } catch {
       this.entries = [];
     }
@@ -91,8 +114,16 @@ export class WorkspaceRegistry {
 
   add(dirPath: string): WorkspaceEntry {
     const abs = path.resolve(dirPath);
-    const key = normalizeKey(abs);
     const now = Date.now();
+    // Never pollute the global user workspace list with ephemeral OS temp dirs (e.g. from automated tests)
+    if (this.isDefaultFile && isInsideTempDir(abs)) {
+      return {
+        path: abs,
+        name: deriveWorkspaceName(abs),
+        lastOpenedAt: now,
+      };
+    }
+    const key = normalizeKey(abs);
     const existingIdx = this.entries.findIndex((e) => normalizeKey(e.path) === key);
     let entry: WorkspaceEntry;
     if (existingIdx >= 0) {

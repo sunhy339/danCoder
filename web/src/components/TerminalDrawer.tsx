@@ -18,6 +18,7 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, t
   const fitRef = useRef<FitAddon | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const modeRef = useRef<TermMode>("connecting");
+  const prevWorkspaceRef = useRef(workspaceRoot);
   const [mode, setMode] = useState<TermMode>("connecting");
 
   // Local line buffer state — ONLY used when mode === "pipe"
@@ -300,19 +301,15 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, t
     };
   }, [termId]);
 
-  const runQuick = (cmd: string) => {
-    const term = termRef.current;
-    if (modeRef.current === "pty") {
-      sendWs({ type: "input", data: `${cmd}\r` });
-      term?.focus();
-      return;
+  useEffect(() => {
+    if (prevWorkspaceRef.current !== workspaceRoot) {
+      prevWorkspaceRef.current = workspaceRoot;
+      lineBufRef.current = "";
+      cursorIdxRef.current = 0;
+      termRef.current?.clear();
+      sendWs({ type: "reset" });
     }
-    if (term) {
-      term.write(`\r\n\x1b[34m$\x1b[0m ${cmd}\r\n`);
-      term.focus();
-    }
-    sendPipeLine(cmd);
-  };
+  }, [workspaceRoot]);
 
   return (
     <div className="flex h-full flex-col border-t border-[#EAEAEA] bg-white">
@@ -331,16 +328,7 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, t
           )}
           <span className="truncate font-mono text-[11px] text-zinc-400">{workspaceRoot}</span>
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          {["git status", "npm test", "npm run typecheck"].map((q) => (
-            <button
-              key={q}
-              onClick={() => runQuick(q)}
-              className="rounded border border-zinc-200 bg-white px-2 py-0.5 font-mono text-[11px] text-zinc-600 hover:bg-zinc-100 cursor-pointer"
-            >
-              {q}
-            </button>
-          ))}
+        <div className="flex shrink-0 items-center gap-1">
           <button
             onClick={() => void interruptShell()}
             title="中断当前运行 (Ctrl+C)"

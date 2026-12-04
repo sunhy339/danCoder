@@ -12,14 +12,17 @@ import {
   FileDiff,
   Folder,
   GitBranch,
+  Globe,
   HelpCircle,
   Loader2,
   MessageCircleQuestion,
   MessageSquare,
   MoreHorizontal,
+  Paperclip,
   Pencil,
   Plus,
   RotateCcw,
+  Search,
   ShieldAlert,
   Sparkles,
   Square,
@@ -435,7 +438,70 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
   const [branches, setBranches] = useState<string[]>([]);
   const [showBranchMenu, setShowBranchMenu] = useState(false);
+  const [showPlusMenu, setShowPlusMenu] = useState(false);
+  const [plusSearch, setPlusSearch] = useState("");
+  const [browserEnabled, setBrowserEnabled] = useState(false);
+  const [browserToggling, setBrowserToggling] = useState(false);
+  const plusMenuRef = useRef<HTMLDivElement>(null);
   const userMsgRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  useEffect(() => {
+    fetch("/api/browser/status")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { enabled?: boolean } | null) => {
+        if (d && typeof d.enabled === "boolean") setBrowserEnabled(d.enabled);
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!showPlusMenu) return;
+    fetch("/api/browser/status")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { enabled?: boolean } | null) => {
+        if (d && typeof d.enabled === "boolean") setBrowserEnabled(d.enabled);
+      })
+      .catch(() => {});
+    const onDown = (e: MouseEvent) => {
+      if (plusMenuRef.current && !plusMenuRef.current.contains(e.target as Node)) {
+        setShowPlusMenu(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowPlusMenu(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [showPlusMenu]);
+
+  const toggleBrowserControl = async () => {
+    if (browserToggling) return;
+    const next = !browserEnabled;
+    setBrowserToggling(true);
+    try {
+      const res = await fetch("/api/browser/toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: next }),
+      });
+      if (res.ok) {
+        const d = (await res.json()) as { enabled?: boolean };
+        const actual = Boolean(d.enabled);
+        setBrowserEnabled(actual);
+        toast.success(actual ? "已开启浏览器操控（5 个浏览器工具已挂载）" : "已关闭浏览器操控（零工具 Token 开销）");
+      } else {
+        toast.error("切换浏览器操控失败");
+      }
+    } catch {
+      toast.error("无法连接到后端服务");
+    } finally {
+      setBrowserToggling(false);
+    }
+  };
 
   const openBranchPicker = async () => {
     const next = !showBranchMenu;
@@ -755,46 +821,53 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         }
       >
         <div className="mx-auto max-w-[780px] space-y-5">
-          {viewMode === "trace" && (() => {
+          {viewMode === "trace" && timeline.length > 0 && (() => {
             const tools = timeline.filter((it): it is Extract<TimelineItem, { kind: "tool" }> => it.kind === "tool");
             const thinks = timeline.filter((it) => it.kind === "thinking");
             const totalToolMs = tools.reduce((s, t) => s + (t.durationMs ?? 0), 0);
             const errCount = tools.filter((t) => t.status === "error").length;
             return (
-              <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] px-4 py-3 text-[12.5px]">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="inline-flex items-center gap-2 font-medium text-zinc-800">
-                    <Activity className="h-4 w-4 text-blue-600" />
-                    <span>执行轨迹视图（已展开全部推理与工具详情）</span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-3 font-mono text-[11.5px] text-zinc-500">
-                    <span>思考 {thinks.length}</span>
-                    <span>工具 {tools.length}{errCount > 0 ? ` (${errCount} 失败)` : ""}</span>
-                    <span>总耗时 {(totalToolMs / 1000).toFixed(2)}s</span>
-                    <span>缓存命中 {state.cacheHitRate}%</span>
-                  </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-[#FAFAFA] px-3.5 py-2 text-[12px]">
+                <div className="inline-flex items-center gap-1.5 font-medium text-zinc-700">
+                  <Activity className="h-3.5 w-3.5 text-blue-600" />
+                  <span>执行轨迹</span>
                 </div>
-                {tools.length === 0 && thinks.length === 0 && (
-                  <div className="mt-1.5 text-[12px] text-zinc-400">
-                    当前会话尚无工具调用或推理轨迹；发送任意任务后，每一步思考、工具参数与输出都会实时展开在这里。
-                  </div>
-                )}
+                <div className="flex flex-wrap items-center gap-3 font-mono text-[11.5px] text-zinc-500">
+                  <span>思考 {thinks.length}</span>
+                  <span>工具 {tools.length}{errCount > 0 ? ` (${errCount} 失败)` : ""}</span>
+                  <span>总耗时 {(totalToolMs / 1000).toFixed(2)}s</span>
+                  <span>缓存命中 {state.cacheHitRate}%</span>
+                </div>
               </div>
             );
           })()}
 
           {timeline.length === 0 ? (
-            <div className="text-center">
-              <div className="mx-auto mb-3.5 flex h-11 w-11 items-center justify-center rounded-2xl border border-zinc-200 bg-[#F7F7F8]">
-                <Sparkles className="h-5 w-5 text-blue-600" />
+            viewMode === "trace" ? (
+              <div className="text-center">
+                <div className="mx-auto mb-3.5 flex h-11 w-11 items-center justify-center rounded-2xl border border-zinc-200 bg-[#F7F7F8]">
+                  <Activity className="h-5 w-5 text-blue-600" />
+                </div>
+                <h1 className="text-[20px] font-semibold tracking-tight text-zinc-900">
+                  暂无执行轨迹
+                </h1>
+                <p className="mt-1.5 text-[13px] text-zinc-500">
+                  在下方发送任务后，每一步推理、工具参数与执行耗时都会实时展开在这里。
+                </p>
               </div>
-              <h1 className="text-[22px] font-semibold tracking-tight text-zinc-900">
-                今天想在 {wsName} 里做点什么？
-              </h1>
-              <p className="mt-1.5 text-[13px] text-zinc-500">
-                DanCoder 可以读取项目、修改代码并运行命令。
-              </p>
-            </div>
+            ) : (
+              <div className="text-center">
+                <div className="mx-auto mb-3.5 flex h-11 w-11 items-center justify-center rounded-2xl border border-zinc-200 bg-[#F7F7F8]">
+                  <Sparkles className="h-5 w-5 text-blue-600" />
+                </div>
+                <h1 className="text-[22px] font-semibold tracking-tight text-zinc-900">
+                  今天想在 {wsName} 里做点什么？
+                </h1>
+                <p className="mt-1.5 text-[13px] text-zinc-500">
+                  DanCoder 可以读取项目、修改代码并运行命令。
+                </p>
+              </div>
+            )
           ) : (
             groupedTimeline.map((entry) => {
               if (entry.kind === "activity_group") {
@@ -1186,7 +1259,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
             {/* Bottom Controls — 100% Custom Popovers (Zero native <select>!) */}
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1">
+              <div ref={plusMenuRef} className="relative flex items-center gap-1">
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -1196,12 +1269,183 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   onChange={(e) => handleImageFiles(e.target.files)}
                 />
                 <button
-                  onClick={() => fileInputRef.current?.click()}
-                  title="附加图片 (也可直接 Ctrl+V 粘贴截图)"
-                  className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
+                  onClick={() => {
+                    setPlusSearch("");
+                    setShowPlusMenu((v) => !v);
+                  }}
+                  title="添加文件、运行方式与斜杠命令"
+                  className={`relative flex h-7 w-7 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+                    showPlusMenu
+                      ? "border-zinc-300 bg-zinc-100 text-zinc-900"
+                      : "border-zinc-200/80 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+                  }`}
                 >
                   <Plus className="h-4 w-4" />
+                  {browserEnabled && (
+                    <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-blue-500 ring-2 ring-white" />
+                  )}
                 </button>
+
+                {showPlusMenu && (() => {
+                  const q = plusSearch.trim().toLowerCase();
+                  const filteredCmds = q
+                    ? SLASH_HINTS.filter(
+                        (h) => h.cmd.toLowerCase().includes(q) || h.desc.toLowerCase().includes(q),
+                      )
+                    : [];
+                  return (
+                    <div className="absolute bottom-full left-0 z-50 mb-2 w-[290px] overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-[0_12px_36px_rgba(0,0,0,0.12)]">
+                      {/* Search bar */}
+                      <div className="flex items-center gap-2 border-b border-zinc-100 px-3 py-2.5">
+                        <Search className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                        <input
+                          autoFocus
+                          value={plusSearch}
+                          onChange={(e) => setPlusSearch(e.target.value)}
+                          placeholder="搜索斜杠命令、运行方式..."
+                          className="min-w-0 flex-1 bg-transparent text-[13px] text-zinc-800 placeholder-zinc-400 outline-none"
+                        />
+                        <kbd className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                          Esc
+                        </kbd>
+                      </div>
+
+                      {q ? (
+                        <div className="max-h-56 overflow-y-auto p-1.5">
+                          {filteredCmds.length === 0 ? (
+                            <div className="px-2.5 py-3 text-center text-[12px] text-zinc-400">无匹配命令</div>
+                          ) : (
+                            filteredCmds.map((h) => (
+                              <button
+                                key={h.cmd}
+                                onClick={() => {
+                                  setInput(`${h.cmd} `);
+                                  setShowPlusMenu(false);
+                                  textareaRef.current?.focus();
+                                }}
+                                className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] hover:bg-zinc-100 cursor-pointer"
+                              >
+                                <span className="font-mono font-medium text-blue-600">{h.cmd}</span>
+                                <span className="truncate text-[11.5px] text-zinc-500">{h.desc}</span>
+                              </button>
+                            ))
+                          )}
+                        </div>
+                      ) : (
+                        <>
+                          {/* 给这次任务用 */}
+                          <div className="p-2">
+                            <div className="px-2 pb-1 text-[11px] font-medium text-zinc-400">给这次任务用</div>
+                            <button
+                              onClick={() => {
+                                setShowPlusMenu(false);
+                                fileInputRef.current?.click();
+                              }}
+                              className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] text-zinc-800 hover:bg-zinc-100 transition-colors cursor-pointer"
+                            >
+                              <Paperclip className="h-4 w-4 text-zinc-500" />
+                              <span>添加文件或图片</span>
+                            </button>
+                          </div>
+
+                          {/* 运行方式 */}
+                          <div className="border-t border-zinc-100 p-2">
+                            <div className="px-2 pb-1 text-[11px] font-medium text-zinc-400">运行方式</div>
+                            <button
+                              onClick={() => void toggleBrowserControl()}
+                              disabled={browserToggling}
+                              className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] text-zinc-800 hover:bg-zinc-100 transition-colors cursor-pointer"
+                            >
+                              <span className="inline-flex items-center gap-2.5">
+                                <Globe className="h-4 w-4 text-zinc-500" />
+                                <span>浏览器操控</span>
+                              </span>
+                              <span
+                                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                                  browserEnabled ? "bg-blue-600" : "bg-zinc-200"
+                                }`}
+                              >
+                                <span
+                                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                                    browserEnabled ? "translate-x-4.5" : "translate-x-0.5"
+                                  }`}
+                                />
+                              </span>
+                            </button>
+                            <button
+                              onClick={() => {
+                                const next = state.permissionMode === "auto-edit" ? "default" : "auto-edit";
+                                onQuickCommand(`/mode ${next}`);
+                              }}
+                              className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] text-zinc-800 hover:bg-zinc-100 transition-colors cursor-pointer"
+                            >
+                              <span className="inline-flex items-center gap-2.5">
+                                <Pencil className="h-4 w-4 text-zinc-500" />
+                                <span>自动编辑代码</span>
+                              </span>
+                              <span
+                                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                                  state.permissionMode === "auto-edit" ? "bg-blue-600" : "bg-zinc-200"
+                                }`}
+                              >
+                                <span
+                                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                                    state.permissionMode === "auto-edit" ? "translate-x-4.5" : "translate-x-0.5"
+                                  }`}
+                                />
+                              </span>
+                            </button>
+                            <button
+                              onClick={() => {
+                                const next = state.permissionMode === "plan" ? "default" : "plan";
+                                onQuickCommand(`/mode ${next}`);
+                              }}
+                              className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] text-zinc-800 hover:bg-zinc-100 transition-colors cursor-pointer"
+                            >
+                              <span className="inline-flex items-center gap-2.5">
+                                <Sparkles className="h-4 w-4 text-zinc-500" />
+                                <span>Plan 只读规划</span>
+                              </span>
+                              <span
+                                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                                  state.permissionMode === "plan" ? "bg-blue-600" : "bg-zinc-200"
+                                }`}
+                              >
+                                <span
+                                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                                    state.permissionMode === "plan" ? "translate-x-4.5" : "translate-x-0.5"
+                                  }`}
+                                />
+                              </span>
+                            </button>
+                          </div>
+
+                          {/* Footer: / 斜杠命令 */}
+                          <div className="border-t border-zinc-100 p-1.5">
+                            <button
+                              onClick={() => {
+                                setShowPlusMenu(false);
+                                setInput("/");
+                                setTimeout(() => textareaRef.current?.focus(), 0);
+                              }}
+                              className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] text-zinc-700 hover:bg-zinc-100 transition-colors cursor-pointer"
+                            >
+                              <span className="inline-flex items-center gap-2.5">
+                                <span className="inline-flex h-4 w-4 items-center justify-center font-mono text-[13px] text-zinc-500">
+                                  /
+                                </span>
+                                <span>斜杠命令</span>
+                              </span>
+                              <kbd className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] text-zinc-400">
+                                /
+                              </kbd>
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">

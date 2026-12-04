@@ -1133,7 +1133,10 @@ describe("extensions: skill_loader, memory_store, mcp_client", () => {
     };
 
     const ctrl = new AgentController(cfg, { provider: mockProvider });
-    const bridge = await startDesktopBridgeServer(ctrl, { port: 0 });
+    const bridge = await startDesktopBridgeServer(ctrl, {
+      port: 0,
+      workspacesFilePath: path.join(tmp, "workspaces.json"),
+    });
 
     try {
       // 1. Built React+Tailwind SPA (or fallback HTML) served cleanly
