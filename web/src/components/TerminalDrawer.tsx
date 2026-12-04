@@ -7,12 +7,18 @@ import "@xterm/xterm/css/xterm.css";
 interface TerminalDrawerProps {
   workspaceRoot: string;
   termId?: string;
+  embedded?: boolean;
   onClose: () => void;
 }
 
 type TermMode = "connecting" | "pty" | "pipe";
 
-export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, termId = "bottom", onClose }) => {
+export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
+  workspaceRoot,
+  termId = "bottom",
+  embedded = false,
+  onClose,
+}) => {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -312,58 +318,54 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({ workspaceRoot, t
   }, [workspaceRoot]);
 
   return (
-    <div className="flex h-full flex-col border-t border-[#EAEAEA] bg-white">
-      <div className="flex h-9 shrink-0 items-center justify-between border-b border-[#EAEAEA] bg-[#FAFAFA] px-3">
-        <div className="flex min-w-0 items-center gap-2 text-[12px] font-medium text-zinc-700">
-          <TerminalIcon className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-          <span className="shrink-0">交互终端</span>
-          {mode === "pty" ? (
-            <span className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-700">
-              ConPTY
-            </span>
-          ) : (
-            <span className="shrink-0 rounded-full border border-zinc-200 bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-600">
-              {mode === "pipe" ? "Pipe" : "..."}
-            </span>
-          )}
-          <span className="truncate font-mono text-[11px] text-zinc-400">{workspaceRoot}</span>
+    <div className={`flex h-full flex-col bg-white ${embedded ? "" : "border-t border-[#EAEAEA]"}`}>
+      {!embedded && (
+        <div className="flex h-8 shrink-0 items-center justify-between border-b border-[#EAEAEA] bg-[#FAFAFA] px-3">
+          <div className="flex min-w-0 items-center gap-2 text-[12px] text-zinc-600">
+            <TerminalIcon className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+            <span className="shrink-0 font-medium text-zinc-700">终端</span>
+            <span className="truncate font-mono text-[11px] text-zinc-400">{workspaceRoot}</span>
+            {mode === "pipe" && (
+              <span className="shrink-0 font-mono text-[10px] text-zinc-400">(Pipe)</span>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              onClick={() => void interruptShell()}
+              title="中断当前运行 (Ctrl+C)"
+              className="rounded p-1 text-zinc-400 hover:bg-zinc-200/70 hover:text-rose-600 cursor-pointer"
+            >
+              <Square className="h-3 w-3" />
+            </button>
+            <button
+              onClick={() => termRef.current?.clear()}
+              title="清屏 (Ctrl+L)"
+              className="rounded p-1 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700 cursor-pointer"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={resetShell}
+              title="重启 Shell 会话"
+              className="rounded p-1 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700 cursor-pointer"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={onClose}
+              title="关闭终端"
+              className="rounded p-1 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            onClick={() => void interruptShell()}
-            title="中断当前运行 (Ctrl+C)"
-            className="rounded p-1 text-zinc-400 hover:bg-zinc-200/70 hover:text-rose-600 cursor-pointer"
-          >
-            <Square className="h-3.5 w-3.5" />
-          </button>
-          <button
-            onClick={() => termRef.current?.clear()}
-            title="清屏 (Ctrl+L)"
-            className="rounded p-1 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700 cursor-pointer"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            onClick={resetShell}
-            title="重启 Shell 会话"
-            className="rounded p-1 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700 cursor-pointer"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-          </button>
-          <button
-            onClick={onClose}
-            title="关闭终端"
-            className="rounded p-1 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700 cursor-pointer"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </div>
+      )}
 
       <div
         ref={hostRef}
         onClick={() => termRef.current?.focus()}
-        className="flex-1 overflow-hidden p-2 bg-white cursor-text"
+        className="flex-1 overflow-hidden p-2.5 bg-white cursor-text"
       />
     </div>
   );

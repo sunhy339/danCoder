@@ -8,11 +8,12 @@ import {
   ChevronDown,
   ChevronRight,
   Circle,
+  Code2,
   Columns2,
   ExternalLink,
-  FileCode2,
+  Eye,
+  FileText,
   Folder,
-  FolderOpen,
   GitBranch,
   GitCompare,
   Globe,
@@ -70,6 +71,59 @@ function fmtK(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
   return String(n || 0);
+}
+
+function renderFileTypeIcon(fileName: string): React.ReactNode {
+  const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
+  switch (ext) {
+    case "ts":
+    case "tsx":
+      return (
+        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] bg-blue-50 font-mono text-[8.5px] font-bold tracking-tighter text-blue-600">
+          TS
+        </span>
+      );
+    case "js":
+    case "jsx":
+    case "mjs":
+    case "cjs":
+      return (
+        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] bg-amber-50 font-mono text-[8.5px] font-bold tracking-tighter text-amber-600">
+          JS
+        </span>
+      );
+    case "json":
+      return (
+        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center font-mono text-[11px] font-semibold text-orange-500">
+          {"{}"}
+        </span>
+      );
+    case "py":
+      return (
+        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] bg-emerald-50 font-mono text-[8.5px] font-bold tracking-tighter text-emerald-600">
+          PY
+        </span>
+      );
+    case "css":
+    case "scss":
+      return (
+        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] bg-sky-50 font-mono text-[8.5px] font-bold tracking-tighter text-sky-600">
+          #
+        </span>
+      );
+    case "html":
+    case "htm":
+      return (
+        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center font-mono text-[10px] font-bold text-orange-500">
+          &lt;&gt;
+        </span>
+      );
+    case "md":
+    case "markdown":
+      return <FileText className="h-3.5 w-3.5 shrink-0 text-zinc-500" />;
+    default:
+      return <FileText className="h-3.5 w-3.5 shrink-0 text-zinc-400" />;
+  }
 }
 
 function fileBadge(filePath: string, kind: OpenWorkbenchTab["kind"]): { label: string; colorClass: string } {
@@ -130,9 +184,12 @@ export const Inspector: React.FC<InspectorProps> = ({
   const [treeMap, setTreeMap] = useState<Record<string, FileEntry[]>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [fileFilter, setFileFilter] = useState("");
+  const [fileViewMode, setFileViewMode] = useState<Record<string, "preview" | "source">>({});
   const [gitChanges, setGitChanges] = useState<GitChange[]>([]);
   const [isGitRepo, setIsGitRepo] = useState(true);
   const [showPlusMenu, setShowPlusMenu] = useState(false);
+  const termCounterRef = useRef(1);
+  const wsName = state.workspaceRoot.split(/[\\/]/).filter(Boolean).pop() || "workspace";
 
   // Review tab states
   const [reviewLayout, setReviewLayout] = useState<"inline" | "split">("inline");
@@ -340,6 +397,37 @@ export const Inspector: React.FC<InspectorProps> = ({
     return list.filter((e) => e.name.toLowerCase().includes(q) || e.path.toLowerCase().includes(q));
   }, [treeMap, fileFilter]);
 
+  const openNewTerminalTab = () => {
+    const idx = termCounterRef.current++;
+    const id = `terminal:${idx}`;
+    const title = idx === 1 ? "终端" : `终端 ${idx}`;
+    setOpenTabs((prev) => [...prev, { id, title, kind: "terminal", path: "", content: "" }]);
+    setActiveTab(id);
+  };
+
+  const openFileExternally = async (editor: "vscode" | "explorer", relPath?: string) => {
+    try {
+      if (editor === "explorer") {
+        const fullPath = relPath
+          ? `${state.workspaceRoot.replace(/[\\/]+$/, "")}/${relPath.replace(/^\/+/, "")}`
+          : state.workspaceRoot;
+        await fetch("/api/open-explorer", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ path: fullPath }),
+        });
+      } else {
+        await fetch("/api/open-in-editor", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ editor: "vscode" }),
+        });
+      }
+    } catch {
+      toast.error("打开外部应用失败");
+    }
+  };
+
   const renderTree = (dir: string, depth = 0): React.ReactNode => {
     const entries = dir === "" ? filteredRootEntries : treeMap[dir] ?? [];
     return entries.map((ent) => {
@@ -347,29 +435,19 @@ export const Inspector: React.FC<InspectorProps> = ({
       return (
         <div key={ent.path}>
           <div
-            style={{ paddingLeft: `${8 + depth * 14}px` }}
-            className="group flex items-center justify-between rounded-md py-1 pr-2 text-[12.5px] text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+            style={{ paddingLeft: `${8 + depth * 16}px` }}
+            className="group flex items-center justify-between rounded-md py-[5px] pr-2 text-[13px] text-zinc-700 hover:bg-zinc-100/90 cursor-pointer"
             onClick={() => (ent.isDir ? toggleDir(ent.path) : onOpenFileTab(ent.path))}
           >
-            <div className="flex min-w-0 items-center gap-1.5">
+            <div className="flex min-w-0 items-center gap-2">
               {ent.isDir ? (
-                <>
-                  {isOpen ? (
-                    <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                  ) : (
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                  )}
-                  {isOpen ? (
-                    <FolderOpen className="h-3.5 w-3.5 shrink-0 text-blue-500" />
-                  ) : (
-                    <Folder className="h-3.5 w-3.5 shrink-0 text-blue-500/80" />
-                  )}
-                </>
+                isOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                )
               ) : (
-                <>
-                  <span className="w-3.5 shrink-0" />
-                  <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                </>
+                renderFileTypeIcon(ent.name)
               )}
               <span className="truncate">{ent.name}</span>
             </div>
@@ -398,7 +476,15 @@ export const Inspector: React.FC<InspectorProps> = ({
               </button>
             </div>
           </div>
-          {ent.isDir && isOpen && renderTree(ent.path, depth + 1)}
+          {ent.isDir && isOpen && (
+            <div className="relative">
+              <span
+                style={{ left: `${14 + depth * 16}px` }}
+                className="pointer-events-none absolute top-0 bottom-0 w-px bg-zinc-200/75"
+              />
+              {renderTree(ent.path, depth + 1)}
+            </div>
+          )}
         </div>
       );
     });
@@ -522,7 +608,7 @@ export const Inspector: React.FC<InspectorProps> = ({
               <button
                 onClick={() => {
                   setShowPlusMenu(false);
-                  openSingletonTab("terminal", "终端");
+                  openNewTerminalTab();
                 }}
                 className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-zinc-800 hover:bg-zinc-100 cursor-pointer"
               >
@@ -594,8 +680,9 @@ export const Inspector: React.FC<InspectorProps> = ({
           </div>
         ) : currentOpenTab.kind === "terminal" ? (
           <TerminalDrawer
+            embedded
             workspaceRoot={state.workspaceRoot}
-            termId="workbench"
+            termId={currentOpenTab.id}
             onClose={() => onCloseTab(currentOpenTab.id)}
           />
         ) : currentOpenTab.kind === "side_chat" ? (
@@ -845,39 +932,113 @@ export const Inspector: React.FC<InspectorProps> = ({
             </div>
           </div>
         ) : currentOpenTab.kind === "diff" || currentOpenTab.kind === "file" ? (
-          <div className="h-full overflow-y-auto p-3.5">
-            {currentOpenTab.kind === "diff" ? (
-              <DiffView diff={currentOpenTab.content} filePath={currentOpenTab.path} maxLines={500} />
-            ) : (
-              <div className="space-y-2">
-                {/\.(html?|htm)$/i.test(currentOpenTab.path) && (
-                  <div className="flex justify-end">
+          (() => {
+            const isMd = currentOpenTab.kind === "file" && /\.(md|markdown)$/i.test(currentOpenTab.path);
+            const isHtml = currentOpenTab.kind === "file" && /\.(html?|htm)$/i.test(currentOpenTab.path);
+            const mode = fileViewMode[currentOpenTab.id] ?? (isMd ? "preview" : "source");
+            const segments = currentOpenTab.path.split(/[\\/]/).filter(Boolean);
+            return (
+              <div className="flex h-full flex-col bg-white">
+                {/* File Breadcrumb & Action Bar */}
+                <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[#EFEFEF] px-4 text-[12.5px]">
+                  <div className="flex min-w-0 items-center gap-1 text-zinc-500">
+                    <span className="shrink-0">{wsName}</span>
+                    {segments.map((seg, idx) => (
+                      <React.Fragment key={idx}>
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-300" />
+                        <span
+                          className={
+                            idx === segments.length - 1
+                              ? "truncate font-medium text-zinc-900"
+                              : "truncate text-zinc-500"
+                          }
+                        >
+                          {seg}
+                        </span>
+                      </React.Fragment>
+                    ))}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {isMd && (
+                      <button
+                        onClick={() =>
+                          setFileViewMode((prev) => ({
+                            ...prev,
+                            [currentOpenTab.id]: mode === "preview" ? "source" : "preview",
+                          }))
+                        }
+                        title={mode === "preview" ? "查看 Markdown 源码" : "切换为富文本预览"}
+                        className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[12px] transition-colors cursor-pointer ${
+                          mode === "source"
+                            ? "bg-zinc-100 font-medium text-zinc-900"
+                            : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+                        }`}
+                      >
+                        {mode === "preview" ? <Code2 className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                        <span>{mode === "preview" ? "源码" : "预览"}</span>
+                      </button>
+                    )}
+                    {isHtml && (
+                      <button
+                        onClick={() => openPreviewInBrowser(currentOpenTab.path)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-2 py-1 text-[11.5px] font-medium text-orange-700 hover:bg-orange-100 cursor-pointer"
+                      >
+                        <Globe className="h-3.5 w-3.5" /> 预览
+                      </button>
+                    )}
                     <button
-                      onClick={() => openPreviewInBrowser(currentOpenTab.path)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1 text-[12px] font-medium text-orange-700 hover:bg-orange-100 cursor-pointer"
+                      onClick={() => void openFileExternally("explorer", currentOpenTab.path)}
+                      title="在文件资源管理器中打开"
+                      className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
                     >
-                      <Globe className="h-3.5 w-3.5" /> 在内置浏览器中预览运行
+                      <Folder className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      onClick={() => void openFileExternally("vscode")}
+                      title="在 VS Code 中打开工作区"
+                      className="inline-flex items-center gap-1 rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1 text-[12px] text-zinc-700 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+                    >
+                      <ExternalLink className="h-3 w-3 text-blue-600" />
+                      <span>打开</span>
                     </button>
                   </div>
-                )}
-                <CodeFileView filePath={currentOpenTab.path} content={currentOpenTab.content} />
+                </div>
+
+                <div className="flex-1 overflow-y-auto">
+                  {currentOpenTab.kind === "diff" ? (
+                    <div className="p-3.5">
+                      <DiffView diff={currentOpenTab.content} filePath={currentOpenTab.path} maxLines={500} />
+                    </div>
+                  ) : isMd && mode === "preview" ? (
+                    <div className="mx-auto max-w-3xl px-7 py-6">
+                      <MarkdownView content={currentOpenTab.content} />
+                    </div>
+                  ) : (
+                    <div className="p-3.5">
+                      <CodeFileView filePath={currentOpenTab.path} content={currentOpenTab.content} />
+                    </div>
+                  )}
+                </div>
               </div>
-            )}
-          </div>
+            );
+          })()
         ) : currentOpenTab.kind === "files" ? (
-          <div className="flex h-full flex-col">
-            <div className="border-b border-[#F0F0F0] px-3 py-2">
-              <div className="flex items-center gap-2 rounded-lg border border-zinc-200 bg-[#FAFAFA] px-2.5 py-1">
+          <div className="flex h-full flex-col bg-white">
+            <div className="flex h-9 shrink-0 items-center border-b border-[#EFEFEF] px-3.5 font-mono text-[12px] text-zinc-500">
+              /
+            </div>
+            <div className="px-3 pt-2.5 pb-1.5">
+              <div className="flex items-center gap-2 rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1.5 focus-within:border-zinc-300 transition-colors">
                 <Search className="h-3.5 w-3.5 text-zinc-400" />
                 <input
                   value={fileFilter}
                   onChange={(e) => setFileFilter(e.target.value)}
-                  placeholder="过滤工作区文件..."
-                  className="w-full bg-transparent text-[12px] text-zinc-800 outline-none placeholder:text-zinc-400"
+                  placeholder="筛选文件..."
+                  className="w-full bg-transparent text-[12.5px] text-zinc-800 outline-none placeholder:text-zinc-400"
                 />
               </div>
             </div>
-            <div className="flex-1 overflow-y-auto p-2.5">
+            <div className="flex-1 overflow-y-auto px-2 py-1">
               {(treeMap[""] ?? []).length === 0 ? (
                 <div className="flex h-full flex-col items-center justify-center py-20 text-center text-zinc-400">
                   <Folder className="mb-2.5 h-8 w-8 stroke-[1.5] text-zinc-300" />

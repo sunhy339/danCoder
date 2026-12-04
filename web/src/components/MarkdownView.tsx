@@ -3,7 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import hljs from "highlight.js";
-import { Check, Copy } from "lucide-react";
+import { Check, Copy, FileCode2, WrapText } from "lucide-react";
 import { toast } from "sonner";
 
 function extractText(node: React.ReactNode): string {
@@ -15,15 +15,22 @@ function extractText(node: React.ReactNode): string {
   return "";
 }
 
+const COLLAPSE_LINE_LIMIT = 20;
+
 const PreBlock: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
   const [copied, setCopied] = useState(false);
-  let lang = "code";
+  const [wrapped, setWrapped] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  let lang = "text";
   if (React.isValidElement(children)) {
     const cls = String((children.props as { className?: string }).className ?? "");
     const m = /language-([a-zA-Z0-9_-]+)/.exec(cls);
     if (m) lang = m[1];
   }
   const rawCode = extractText(children).replace(/\n$/, "");
+  const lineCount = rawCode ? rawCode.split(/\r?\n/).length : 0;
+  const isLong = lineCount > COLLAPSE_LINE_LIMIT;
+  const hiddenLines = lineCount - COLLAPSE_LINE_LIMIT;
 
   const onCopy = () => {
     navigator.clipboard?.writeText(rawCode);
@@ -33,20 +40,49 @@ const PreBlock: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
   };
 
   return (
-    <div className="my-3 overflow-hidden rounded-xl border border-zinc-200 bg-[#FAFAFA]">
-      <div className="flex items-center justify-between border-b border-zinc-200/80 bg-zinc-100/70 px-3.5 py-1.5 text-[11.5px] font-mono text-zinc-500">
-        <span>{lang}</span>
-        <button
-          onClick={onCopy}
-          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900 transition-colors cursor-pointer"
-        >
-          {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-          {copied ? "已复制" : "复制"}
-        </button>
+    <div className="my-3 overflow-hidden rounded-xl border border-zinc-200/90 bg-[#FAFAFA]">
+      <div className="flex items-center justify-between border-b border-zinc-200/80 bg-[#F4F4F5]/70 px-3 py-1.5 text-[11.5px] font-mono text-zinc-500">
+        <span className="inline-flex items-center gap-1.5">
+          <FileCode2 className="h-3.5 w-3.5 text-zinc-400" />
+          <span>{lang}</span>
+          {lineCount > 1 && <span className="text-zinc-400">· {lineCount} 行</span>}
+        </span>
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => setWrapped((v) => !v)}
+            title={wrapped ? "取消自动换行" : "自动换行"}
+            className={`rounded-md p-1 transition-colors cursor-pointer ${
+              wrapped ? "bg-zinc-200/80 text-zinc-900" : "text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-800"
+            }`}
+          >
+            <WrapText className="h-3.5 w-3.5" />
+          </button>
+          <button
+            onClick={onCopy}
+            className="inline-flex items-center gap-1 rounded-md border border-zinc-200/80 bg-white px-2 py-0.5 text-[11px] text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 transition-colors cursor-pointer"
+          >
+            {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+            {copied ? "已复制" : "复制"}
+          </button>
+        </div>
       </div>
-      <pre className="overflow-x-auto p-3.5 font-mono text-[12.5px] leading-relaxed text-zinc-800">
-        {children}
-      </pre>
+      <div className={isLong && !expanded ? "max-h-[410px] overflow-hidden" : ""}>
+        <pre
+          className={`overflow-x-auto p-3.5 font-mono text-[12.5px] leading-relaxed text-zinc-800 ${
+            wrapped ? "whitespace-pre-wrap break-all" : ""
+          }`}
+        >
+          {children}
+        </pre>
+      </div>
+      {isLong && (
+        <button
+          onClick={() => setExpanded((v) => !v)}
+          className="flex w-full items-center justify-center border-t border-zinc-200/80 bg-[#F4F4F5]/60 py-1.5 text-[11.5px] text-zinc-500 hover:bg-zinc-200/60 hover:text-zinc-800 transition-colors cursor-pointer"
+        >
+          {expanded ? "收起代码" : `显示其余 ${hiddenLines} 行`}
+        </button>
+      )}
     </div>
   );
 };
