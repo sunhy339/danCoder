@@ -1316,8 +1316,8 @@ export const Inspector: React.FC<InspectorProps> = ({
           </div>
         ) : (
           /* Harness Telemetry + Time Machine Tab */
-          <div className="h-full overflow-y-auto p-3.5 space-y-3.5">
-            <div className="rounded-xl border border-zinc-200 bg-[#FAFAFA] p-3.5">
+          <div className="h-full min-w-0 overflow-y-auto overflow-x-hidden p-3 space-y-3">
+            <div className="min-w-0 rounded-xl border border-zinc-200 bg-[#FAFAFA] p-3">
               <div className="mb-2 flex items-center justify-between text-[12.5px]">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-800">
                   <Activity className="h-3.5 w-3.5 text-blue-600" /> 上下文与缓存透视
@@ -1342,12 +1342,12 @@ export const Inspector: React.FC<InspectorProps> = ({
                 <div className="absolute top-0 bottom-0 w-0.5 bg-white" style={{ left: "65%" }} />
                 <div className="absolute top-0 bottom-0 w-0.5 bg-amber-600" style={{ left: `${compactPct}%` }} />
               </div>
-              <div className="mt-1.5 flex justify-between font-mono text-[10.5px] text-zinc-500">
-                <span>
+              <div className="mt-1.5 flex items-center justify-between gap-1 font-mono text-[10.5px] text-zinc-500">
+                <span className="truncate">
                   {fmtK(state.contextTokens)} ({pct}%)
                 </span>
-                <span>65%微压缩 · {compactPct}%摘要</span>
-                <span>{fmtK(state.maxContextTokens)}</span>
+                <span className="shrink-0 text-zinc-400">{compactPct}% 自动压缩</span>
+                <span className="shrink-0">{fmtK(state.maxContextTokens)}</span>
               </div>
               <div className="mt-3 grid grid-cols-2 gap-2">
                 <div className="rounded-lg border border-zinc-200/80 bg-white p-2">
@@ -1414,7 +1414,11 @@ export const Inspector: React.FC<InspectorProps> = ({
                     >
                       <div className="min-w-0">
                         <div className="truncate text-[12px] text-zinc-800">
-                          <span className="font-mono text-zinc-400">T{cp.turnIndex}</span> {cp.promptPreview}
+                          <span className="font-mono text-zinc-400">T{cp.turnIndex}</span>{" "}
+                          {(cp.promptPreview || "")
+                            .replace(/<attached_(?:file|directory)[\s\S]*?(?:<\/attached_(?:file|directory)>|$)/gi, "")
+                            .replace(/<att[^\n]*$/i, "")
+                            .trim() || "本轮对话"}
                         </div>
                         <div className="font-mono text-[10.5px] text-zinc-400">
                           {Object.keys(cp.files || {}).length} 个文件快照
@@ -1433,9 +1437,9 @@ export const Inspector: React.FC<InspectorProps> = ({
             </div>
 
             {/* Runtime Summary */}
-            <div className="rounded-xl border border-zinc-200 bg-[#FAFAFA] p-3.5 space-y-2">
+            <div className="min-w-0 rounded-xl border border-zinc-200 bg-[#FAFAFA] p-3 space-y-2">
               <div className="text-[12.5px] font-semibold text-zinc-800">LSP / MCP / 后台任务</div>
-              <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-zinc-500">
+              <pre className="whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-zinc-500">
                 {state.lspSummary}
                 {"\n\n"}
                 {state.mcpSummary}
