@@ -603,7 +603,7 @@ export const App: React.FC = () => {
       raw = raw.replace(/^file:\/+/i, "").replace(/#.*$/, "").replace(/\\/g, "/");
       // If Windows path lost leading slash/has leading slash before drive letter (e.g. /D:/...)
       if (/^\/[a-zA-Z]:\//.test(raw)) raw = raw.slice(1);
-      const wsNorm = state.workspaceRoot.replace(/\\/g, "/").replace(/\/+$/, "");
+      const wsNorm = (state?.workspaceRoot ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
       if (wsNorm && raw.toLowerCase().startsWith(wsNorm.toLowerCase() + "/")) {
         raw = raw.slice(wsNorm.length + 1);
       } else {
@@ -613,7 +613,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener("dancoder:open-file", onOpenFileEvent);
     return () => window.removeEventListener("dancoder:open-file", onOpenFileEvent);
-  }, [state.workspaceRoot]);
+  }, [state?.workspaceRoot]);
 
   const handleOpenDiffTab = async (relPath: string) => {
     const tabId = `diff:${relPath || "all"}`;
