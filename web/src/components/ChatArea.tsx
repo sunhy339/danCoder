@@ -94,34 +94,195 @@ function fmtK(n: number): string {
   return String(n || 0);
 }
 
-const ContextRing: React.FC<{ pct: number; onClick: () => void }> = ({ pct, onClick }) => {
+const ContextRing: React.FC<{
+  state: AppState;
+  pct: number;
+  direction?: "up" | "down";
+  onCompact: () => void;
+  onOpenHarness: () => void;
+}> = ({ state, pct, direction = "up", onCompact, onOpenHarness }) => {
+  const [open, setOpen] = useState(false);
+  const [showBreakdown, setShowBreakdown] = useState(true);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
   const r = 6.5;
   const c = 2 * Math.PI * r;
   const clamped = Math.min(100, Math.max(0, pct));
+  const remainPct = Math.max(0, 100 - clamped);
   const offset = c - (clamped / 100) * c;
-  const stroke = clamped >= 80 ? "#e11d48" : clamped >= 65 ? "#d97706" : "#52525b";
+  const stroke = clamped >= 80 ? "#e11d48" : clamped >= 65 ? "#d97706" : "#2563eb";
+  const barColor = clamped >= 80 ? "bg-rose-500" : clamped >= 65 ? "bg-amber-500" : "bg-blue-600";
+
+  const maxTokens = Math.max(1, state.maxContextTokens || 128000);
+  const usedTokens = Math.max(0, state.contextTokens || 0);
+  const cachedTokens = Math.max(0, state.usage.cachedTokens || 0);
+  const completionTokens = Math.max(0, state.usage.completionTokens || 0);
+  const promptNetTokens = Math.max(0, usedTokens - completionTokens);
+  const compactPct = Math.round((state.compactThresholdRatio || 0.8) * 100);
+
+  const breakdownRows = [
+    { label: "Messages", value: promptNetTokens, color: "bg-violet-500" },
+    { label: "Output", value: completionTokens, color: "bg-blue-500" },
+    { label: "Prompt Cache", value: cachedTokens, color: "bg-emerald-500" },
+  ];
+
   return (
-    <button
-      onClick={onClick}
-      title="点击查看 Context / Cache / 压缩透视"
-      className="inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-100 transition-colors cursor-pointer"
-    >
-      <svg className="h-4 w-4 -rotate-90" viewBox="0 0 18 18">
-        <circle cx="9" cy="9" r={r} fill="none" stroke="currentColor" strokeOpacity="0.2" strokeWidth="2" />
-        <circle
-          cx="9"
-          cy="9"
-          r={r}
-          fill="none"
-          stroke={stroke}
-          strokeWidth="2"
-          strokeDasharray={c}
-          strokeDashoffset={offset}
-          strokeLinecap="round"
-        />
-      </svg>
-      <span className="font-mono text-[11.5px]">{clamped}%</span>
-    </button>
+    <div ref={wrapRef} className="relative">
+      <button
+        onClick={() => setOpen((v) => !v)}
+        title="查看上下文占用与构成明细"
+        className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-[12px] transition-colors cursor-pointer ${
+          open ? "bg-zinc-100 text-zinc-900" : "text-zinc-600 hover:bg-zinc-100"
+        }`}
+      >
+        <svg className="h-4 w-4 -rotate-90" viewBox="0 0 18 18">
+          <circle cx="9" cy="9" r={r} fill="none" stroke="currentColor" strokeOpacity="0.2" strokeWidth="2" />
+          <circle
+            cx="9"
+            cy="9"
+            r={r}
+            fill="none"
+            stroke={stroke}
+            strokeWidth="2"
+            strokeDasharray={c}
+            strokeDashoffset={offset}
+            strokeLinecap="round"
+          />
+        </svg>
+        <span className="font-mono text-[11.5px]">{clamped}%</span>
+      </button>
+
+      {open && (
+        <div
+          className={`absolute right-0 z-50 w-[330px] overflow-hidden rounded-2xl border border-zinc-200/90 bg-white p-4 shadow-[0_14px_40px_rgba(0,0,0,0.12)] ${
+            direction === "down" ? "top-full mt-2" : "bottom-full mb-2"
+          }`}
+        >
+          {/* Header */}
+          <div className="space-y-0.5">
+            <div className="text-[12px] text-zinc-400">上下文</div>
+            <div className="truncate font-mono text-[13.5px] font-medium text-zinc-900">{state.model}</div>
+          </div>
+
+          {/* Remaining hero metric + progress bar */}
+          <div className="mt-3.5">
+            <div className="flex items-baseline justify-between">
+              <span className="text-[12.5px] text-zinc-500">剩余</span>
+              <span className="font-mono text-[26px] font-semibold leading-none tracking-tight text-zinc-900 tabular-nums">
+                {remainPct}%
+              </span>
+            </div>
+            <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-100">
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${barColor}`}
+                style={{ width: `${Math.max(clamped > 0 ? 3 : 0, clamped)}%` }}
+              />
+            </div>
+            <div className="mt-2 font-mono text-[11.5px] text-zinc-400">
+              已使用 {usedTokens.toLocaleString()} · 窗口 {maxTokens.toLocaleString()}
+            </div>
+          </div>
+
+          {/* 3-Column Metrics */}
+          <div className="mt-3.5 grid grid-cols-3 gap-2 border-t border-zinc-100 pt-3">
+            <div>
+              <div className="text-[11.5px] text-zinc-400">缓存命中</div>
+              <div className="mt-0.5 font-mono text-[13.5px] font-medium text-zinc-900">
+                {state.cacheHitRate.toFixed(1)}%
+              </div>
+            </div>
+            <div>
+              <div className="text-[11.5px] text-zinc-400">会话费用</div>
+              <div className="mt-0.5 font-mono text-[13.5px] font-medium text-zinc-900">
+                ${state.estimatedCostUsd.toFixed(state.estimatedCostUsd > 0 && state.estimatedCostUsd < 0.01 ? 4 : 2)}
+              </div>
+            </div>
+            <div>
+              <div className="text-[11.5px] text-zinc-400">压缩阈值</div>
+              <div className="mt-0.5 font-mono text-[13.5px] font-medium text-zinc-900">{compactPct}%</div>
+            </div>
+          </div>
+
+          {/* Collapsible Breakdown */}
+          <div className="mt-3 border-t border-zinc-100 pt-2.5">
+            <button
+              onClick={() => setShowBreakdown((v) => !v)}
+              className="flex w-full items-center justify-between text-[12px] text-zinc-500 hover:text-zinc-800 cursor-pointer"
+            >
+              <span className="inline-flex items-center gap-1">
+                {showBreakdown ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                <span>构成明细</span>
+              </span>
+              <span className="font-mono text-[11.5px] text-zinc-400">{fmtK(usedTokens).toUpperCase()}</span>
+            </button>
+
+            {showBreakdown && (
+              <div className="mt-2.5 space-y-2.5">
+                {breakdownRows.map((row) => {
+                  const ratio = Math.min(100, Math.round((row.value / maxTokens) * 100));
+                  return (
+                    <div key={row.label} className="space-y-1">
+                      <div className="flex items-center justify-between text-[12.5px]">
+                        <span className="text-zinc-800">{row.label}</span>
+                        <span className="font-mono text-[12px] text-zinc-500 tabular-nums">
+                          {row.value.toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="h-1 w-full overflow-hidden rounded-full bg-zinc-100">
+                        <div
+                          className={`h-full rounded-full ${row.color}`}
+                          style={{ width: `${row.value > 0 ? Math.max(2, ratio) : 0}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Footer Quick Actions */}
+          <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-zinc-100 pt-2.5">
+            <button
+              onClick={() => {
+                setOpen(false);
+                onCompact();
+              }}
+              className="rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+            >
+              压缩上下文
+            </button>
+            <button
+              onClick={() => {
+                setOpen(false);
+                onOpenHarness();
+              }}
+              className="text-[11.5px] text-zinc-400 hover:text-blue-600 transition-colors cursor-pointer"
+            >
+              Harness 详情 →
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 };
 
@@ -1460,7 +1621,13 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   onChange={(v) => onQuickCommand(`/mode ${v}`)}
                 />
 
-                <ContextRing pct={ctxPct} onClick={onOpenHarnessTab} />
+                <ContextRing
+                  state={state}
+                  pct={ctxPct}
+                  direction={timeline.length === 0 ? "down" : "up"}
+                  onCompact={() => onQuickCommand("/compact")}
+                  onOpenHarness={onOpenHarnessTab}
+                />
 
                 <Dropdown
                   ghost
