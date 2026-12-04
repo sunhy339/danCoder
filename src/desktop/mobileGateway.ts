@@ -408,7 +408,8 @@ export class MobileGateway {
     await this.stopTunnel();
 
     const targetUrl = `http://127.0.0.1:${this.port}`;
-    const child = spawn(bin, ["tunnel", "--url", targetUrl, "--no-autoupdate"], {
+    // Use --protocol http2 so TCP/443 works reliably behind proxies/firewalls (QUIC UDP 7844 often hangs)
+    const child = spawn(bin, ["tunnel", "--protocol", "http2", "--url", targetUrl, "--no-autoupdate"], {
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -416,6 +417,7 @@ export class MobileGateway {
 
     await new Promise<void>((resolve) => {
       let settled = false;
+      let outputBuf = "";
       const done = () => {
         if (!settled) {
           settled = true;
@@ -426,7 +428,8 @@ export class MobileGateway {
 
       const onChunk = (buf: Buffer) => {
         const text = buf.toString("utf8");
-        const match = text.match(/https:\/\/[a-zA-Z0-9-]+\.trycloudflare\.com/);
+        outputBuf = (outputBuf + text).slice(-8192);
+        const match = outputBuf.match(/https:\/\/[a-zA-Z0-9-]+\.trycloudflare\.com/);
         if (match && !this.tunnelBaseUrl) {
           this.tunnelBaseUrl = match[0];
           this.tunnelError = null;
@@ -453,10 +456,18 @@ export class MobileGateway {
 
       const timer = setTimeout(() => {
         if (!this.tunnelBaseUrl) {
-          this.tunnelError = "等待 Cloudflare Tunnel 分配公网地址超时，请检查网络连接";
+          this.tunnelError = "等待 Cloudflare Tunnel 分配公网地址超时，请检查网络连接或代理设置";
+          try {
+            child.kill();
+          } catch {
+            // ignore
+          }
+          if (this.tunnelProc === child) {
+            this.tunnelProc = null;
+          }
         }
         done();
-      }, 15_000);
+      }, 25_000);
     });
 
     return this.getStatus();
