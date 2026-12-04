@@ -1,10 +1,20 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import QRCode from "qrcode";
+
+export interface SshRelayConfig {
+  host: string;
+  sshPort: number;
+  username: string;
+  keyPath: string;
+  remotePort: number;
+  publicBaseUrl?: string;
+}
 
 export interface MobileGatewayStatus {
   enabled: boolean;
@@ -15,8 +25,10 @@ export interface MobileGatewayStatus {
   qrDataUrl: string | null;
   cloudflaredAvailable: boolean;
   tunnelRunning: boolean;
+  tunnelMode: "none" | "cloudflare" | "ssh";
   tunnelError: string | null;
   tokenPreview: string;
+  sshRelayConfig: SshRelayConfig | null;
 }
 
 export interface MobileGatewayOptions {
@@ -125,9 +137,82 @@ function safeTokenEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+function getSshRelayConfigPath(): string {
+  return path.join(os.homedir(), ".dancoder", "mobile-relay.json");
+}
+
+function loadSavedSshRelayConfig(): SshRelayConfig | null {
+  try {
+    const filePath = getSshRelayConfigPath();
+    if (!fs.existsSync(filePath)) return null;
+    const raw = JSON.parse(fs.readFileSync(filePath, "utf8")) as Partial<SshRelayConfig>;
+    if (!raw.host || !raw.username || !raw.remotePort) return null;
+    return {
+      host: String(raw.host).trim(),
+      sshPort: Number(raw.sshPort) || 22,
+      username: String(raw.username).trim(),
+      keyPath: String(raw.keyPath ?? "").trim(),
+      remotePort: Number(raw.remotePort),
+      publicBaseUrl: raw.publicBaseUrl ? String(raw.publicBaseUrl).trim() : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveSshRelayConfigToDisk(cfg: SshRelayConfig): void {
+  const filePath = getSshRelayConfigPath();
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, JSON.stringify(cfg, null, 2), "utf8");
+}
+
+function prepareSshKeyPath(rawKeyPath: string): string {
+  const trimmed = rawKeyPath.trim().replace(/^["']|["']$/g, "");
+  if (!trimmed) return "";
+  const expanded = trimmed.startsWith("~/") || trimmed.startsWith("~\\")
+    ? path.join(os.homedir(), trimmed.slice(2))
+    : trimmed;
+  if (!fs.existsSync(expanded)) {
+    throw new Error(`找不到私钥文件: ${expanded}`);
+  }
+  if (process.platform !== "win32") {
+    return expanded;
+  }
+  // Copy into ~/.dancoder/keys with strict Windows ACLs so OpenSSH never rejects loose Desktop permissions
+  const keysDir = path.join(os.homedir(), ".dancoder", "keys");
+  fs.mkdirSync(keysDir, { recursive: true });
+  const hash = crypto.createHash("sha256").update(expanded).digest("hex").slice(0, 10);
+  const managedPath = path.join(keysDir, `relay-${hash}.pem`);
+  fs.copyFileSync(expanded, managedPath);
+  const username = process.env.USERNAME || os.userInfo().username;
+  spawnSync("icacls", [managedPath, "/inheritance:r", "/grant:r", `${username}:R`], {
+    stdio: "ignore",
+    windowsHide: true,
+  });
+  return managedPath;
+}
+
+function probeTcpReachable(host: string, port: number, timeoutMs = 1200): Promise<boolean> {
+  return new Promise<boolean>((resolve) => {
+    const sock = net.createConnection({ host, port });
+    let done = false;
+    const finish = (ok: boolean) => {
+      if (!done) {
+        done = true;
+        sock.destroy();
+        resolve(ok);
+      }
+    };
+    sock.setTimeout(timeoutMs);
+    sock.once("connect", () => finish(true));
+    sock.once("timeout", () => finish(false));
+    sock.once("error", () => finish(false));
+  });
+}
+
 /**
  * Node: mobile_remote_gateway
- * Dedicated LAN HTTP reverse proxy + optional Cloudflare Quick Tunnel + mobile H5 UI
+ * Dedicated LAN HTTP reverse proxy + optional Cloudflare Quick Tunnel / Self-Hosted SSH Relay + mobile H5 UI
  * forwarding authenticated mobile requests & SSE streams to local 127.0.0.1 bridgeServer.
  */
 export class MobileGateway {
@@ -138,7 +223,11 @@ export class MobileGateway {
   private cloudflaredAvailable: boolean;
   private tunnelProc: ChildProcess | null = null;
   private tunnelBaseUrl: string | null = null;
+  private tunnelMode: "none" | "cloudflare" | "ssh" = "none";
   private tunnelError: string | null = null;
+  private sshRelayConfig: SshRelayConfig | null = null;
+  private sshReconnectTimer: NodeJS.Timeout | null = null;
+  private sshAutoReconnect = false;
   private readonly localHost: string;
   private readonly getLocalPort: () => number;
   private readonly activeSockets = new Set<import("node:net").Socket>();
@@ -149,6 +238,7 @@ export class MobileGateway {
     this.token = crypto.randomBytes(24).toString("base64url");
     this.lanIp = detectPrimaryLanIp();
     this.cloudflaredAvailable = checkCloudflaredAvailable();
+    this.sshRelayConfig = loadSavedSshRelayConfig();
   }
 
   getToken(): string {
@@ -447,6 +537,7 @@ export class MobileGateway {
           const match = outputBuf.match(/https:\/\/[a-zA-Z0-9-]+\.trycloudflare\.com/);
           if (match && !this.tunnelBaseUrl) {
             this.tunnelBaseUrl = match[0];
+            this.tunnelMode = "cloudflare";
             this.tunnelError = null;
             done(true);
           }
@@ -548,6 +639,7 @@ export class MobileGateway {
         const m = buf.match(/https:\/\/[a-zA-Z0-9.-]+\.lhr\.life/);
         if (m && !this.tunnelBaseUrl) {
           this.tunnelBaseUrl = m[0];
+          this.tunnelMode = "cloudflare";
           this.tunnelError = null;
           finish(true);
         }
@@ -577,10 +669,204 @@ export class MobileGateway {
     });
   }
 
+  async saveSshRelayConfig(input: Partial<SshRelayConfig>): Promise<MobileGatewayStatus> {
+    const host = String(input.host ?? "").trim();
+    const username = String(input.username ?? "root").trim() || "root";
+    const sshPort = Number(input.sshPort) || 22;
+    const remotePort = Number(input.remotePort) || 18084;
+    const keyPath = String(input.keyPath ?? "").trim();
+    const publicBaseUrl = String(input.publicBaseUrl ?? "").trim().replace(/\/+$/, "");
+
+    if (!host) {
+      throw new Error("请填写服务器 IP 或域名");
+    }
+    if (!Number.isInteger(remotePort) || remotePort < 1 || remotePort > 65535) {
+      throw new Error("远程端口必须在 1-65535 之间");
+    }
+
+    const cfg: SshRelayConfig = {
+      host,
+      sshPort,
+      username,
+      keyPath,
+      remotePort,
+      publicBaseUrl,
+    };
+    this.sshRelayConfig = cfg;
+    saveSshRelayConfigToDisk(cfg);
+    return this.getStatus();
+  }
+
+  async startSshRelayTunnel(override?: Partial<SshRelayConfig>): Promise<MobileGatewayStatus> {
+    if (override && (override.host || override.remotePort || override.keyPath || override.username)) {
+      await this.saveSshRelayConfig({ ...(this.sshRelayConfig ?? {}), ...override });
+    }
+    const cfg = this.sshRelayConfig;
+    if (!cfg || !cfg.host) {
+      this.tunnelError = "请先填写自有服务器 IP、端口和私钥路径";
+      return this.getStatus();
+    }
+
+    if (!this.isRunning()) {
+      await this.start();
+    }
+    await this.stopTunnel();
+    this.tunnelError = null;
+
+    let preparedKey = "";
+    try {
+      preparedKey = cfg.keyPath ? prepareSshKeyPath(cfg.keyPath) : "";
+    } catch (err) {
+      this.tunnelError = (err as Error).message;
+      return this.getStatus();
+    }
+
+    const baseUrl = cfg.publicBaseUrl
+      ? cfg.publicBaseUrl.replace(/\/+$/, "")
+      : `http://${cfg.host}:${cfg.remotePort}`;
+
+    const args = [
+      "-N",
+      "-o",
+      "BatchMode=yes",
+      "-o",
+      "ExitOnForwardFailure=yes",
+      "-o",
+      "StrictHostKeyChecking=accept-new",
+      "-o",
+      "ConnectTimeout=10",
+      "-o",
+      "ServerAliveInterval=20",
+      "-o",
+      "ServerAliveCountMax=3",
+      "-p",
+      String(cfg.sshPort || 22),
+    ];
+    if (preparedKey) {
+      args.push("-i", preparedKey);
+    }
+    args.push("-R", `0.0.0.0:${cfg.remotePort}:127.0.0.1:${this.port}`, `${cfg.username}@${cfg.host}`);
+
+    const started = await new Promise<boolean>((resolve) => {
+      let settled = false;
+      let errBuf = "";
+      let child: ChildProcess;
+
+      const finish = (ok: boolean) => {
+        if (!settled) {
+          settled = true;
+          clearInterval(probeTimer);
+          clearTimeout(maxTimer);
+          resolve(ok);
+        }
+      };
+
+      try {
+        child = spawn("ssh", args, {
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+        });
+      } catch (err) {
+        this.tunnelError = `启动 ssh 失败: ${(err as Error).message}`;
+        finish(false);
+        return;
+      }
+
+      this.tunnelProc = child;
+
+      const onData = (chunk: Buffer) => {
+        errBuf = (errBuf + chunk.toString("utf8")).slice(-4096);
+      };
+      child.stdout?.on("data", onData);
+      child.stderr?.on("data", onData);
+
+      child.once("error", (err) => {
+        this.tunnelError = `SSH 进程启动失败: ${err.message}`;
+        if (this.tunnelProc === child) this.tunnelProc = null;
+        finish(false);
+      });
+
+      child.once("exit", (code) => {
+        const cleanErr = errBuf
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean)
+          .slice(-2)
+          .join(" | ");
+        if (!settled) {
+          this.tunnelError = cleanErr
+            ? `SSH 隧道建立失败 (code ${code ?? "null"}): ${cleanErr}`
+            : `SSH 隧道提前退出 (code ${code ?? "null"})`;
+          if (this.tunnelProc === child) this.tunnelProc = null;
+          finish(false);
+        } else if (this.tunnelProc === child) {
+          this.tunnelProc = null;
+          if (this.sshAutoReconnect && this.isRunning()) {
+            this.scheduleSshReconnect();
+          } else {
+            this.tunnelBaseUrl = null;
+            this.tunnelMode = "none";
+          }
+        }
+      });
+
+      const probeTimer = setInterval(() => {
+        if (settled || this.tunnelProc !== child) return;
+        void probeTcpReachable(cfg.host, cfg.remotePort, 900).then((ok) => {
+          if (ok && !settled && this.tunnelProc === child) {
+            this.tunnelBaseUrl = baseUrl;
+            this.tunnelMode = "ssh";
+            this.tunnelError = null;
+            this.sshAutoReconnect = true;
+            finish(true);
+          }
+        });
+      }, 450);
+
+      const maxTimer = setTimeout(() => {
+        if (!settled && this.tunnelProc === child) {
+          // Process stayed alive (SSH authenticated & forwarding accepted), accept even if direct TCP probe is behind reverse proxy
+          this.tunnelBaseUrl = baseUrl;
+          this.tunnelMode = "ssh";
+          this.tunnelError = cfg.publicBaseUrl
+            ? null
+            : `SSH 隧道已连接，但外网探测 ${cfg.host}:${cfg.remotePort} 未响应，请确认云服务器安全组已放行 ${cfg.remotePort} 端口。`;
+          this.sshAutoReconnect = true;
+          finish(true);
+        }
+      }, 4500);
+    });
+
+    if (!started) {
+      this.tunnelBaseUrl = null;
+      this.tunnelMode = "none";
+      this.sshAutoReconnect = false;
+    }
+    return this.getStatus();
+  }
+
+  private scheduleSshReconnect(): void {
+    if (this.sshReconnectTimer) {
+      clearTimeout(this.sshReconnectTimer);
+    }
+    this.sshReconnectTimer = setTimeout(() => {
+      this.sshReconnectTimer = null;
+      if (this.sshAutoReconnect && this.isRunning() && !this.tunnelProc && this.sshRelayConfig) {
+        void this.startSshRelayTunnel();
+      }
+    }, 3000);
+  }
+
   async stopTunnel(): Promise<MobileGatewayStatus> {
+    this.sshAutoReconnect = false;
+    if (this.sshReconnectTimer) {
+      clearTimeout(this.sshReconnectTimer);
+      this.sshReconnectTimer = null;
+    }
     const proc = this.tunnelProc;
     this.tunnelProc = null;
     this.tunnelBaseUrl = null;
+    this.tunnelMode = "none";
     this.tunnelError = null;
 
     if (proc && proc.pid) {
@@ -644,8 +930,10 @@ export class MobileGateway {
       qrDataUrl,
       cloudflaredAvailable: this.cloudflaredAvailable,
       tunnelRunning: Boolean(this.tunnelProc && this.tunnelBaseUrl),
+      tunnelMode: this.tunnelProc && this.tunnelBaseUrl ? this.tunnelMode : "none",
       tunnelError: this.tunnelError,
       tokenPreview,
+      sshRelayConfig: this.sshRelayConfig,
     };
   }
 }

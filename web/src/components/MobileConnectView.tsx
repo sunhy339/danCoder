@@ -7,12 +7,22 @@ import {
   Loader2,
   QrCode,
   RefreshCw,
+  Server,
   ShieldCheck,
   Smartphone,
   Terminal,
   Wifi,
 } from "lucide-react";
 import { toast } from "sonner";
+
+interface SshRelayConfig {
+  host: string;
+  sshPort: number;
+  username: string;
+  keyPath: string;
+  remotePort: number;
+  publicBaseUrl?: string;
+}
 
 interface MobileGatewayStatus {
   enabled: boolean;
@@ -23,8 +33,10 @@ interface MobileGatewayStatus {
   qrDataUrl: string | null;
   cloudflaredAvailable: boolean;
   tunnelRunning: boolean;
+  tunnelMode: "none" | "cloudflare" | "ssh";
   tunnelError: string | null;
   tokenPreview: string;
+  sshRelayConfig: SshRelayConfig | null;
 }
 
 export const MobileConnectView: React.FC = () => {
@@ -32,12 +44,30 @@ export const MobileConnectView: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [sshHost, setSshHost] = useState("");
+  const [sshPort, setSshPort] = useState("22");
+  const [sshUser, setSshUser] = useState("root");
+  const [sshKeyPath, setSshKeyPath] = useState("");
+  const [sshRemotePort, setSshRemotePort] = useState("18084");
+  const [sshPublicBaseUrl, setSshPublicBaseUrl] = useState("");
+
+  const syncSshForm = (cfg: SshRelayConfig | null | undefined) => {
+    if (!cfg) return;
+    setSshHost(cfg.host || "");
+    setSshPort(String(cfg.sshPort || 22));
+    setSshUser(cfg.username || "root");
+    setSshKeyPath(cfg.keyPath || "");
+    setSshRemotePort(String(cfg.remotePort || 18084));
+    setSshPublicBaseUrl(cfg.publicBaseUrl || "");
+  };
 
   const loadStatus = async () => {
     try {
       const res = await fetch("/api/mobile/status");
       if (res.ok) {
-        setStatus((await res.json()) as MobileGatewayStatus);
+        const data = (await res.json()) as MobileGatewayStatus;
+        setStatus(data);
+        syncSshForm(data.sshRelayConfig);
       }
     } catch {
       // ignore
@@ -50,17 +80,29 @@ export const MobileConnectView: React.FC = () => {
     void loadStatus();
   }, []);
 
-  const postAction = async (endpoint: string, actionKey: string, successMsg?: string) => {
+  const postAction = async (
+    endpoint: string,
+    actionKey: string,
+    successMsg?: string,
+    body?: Record<string, unknown>,
+  ) => {
     setBusyAction(actionKey);
     try {
-      const res = await fetch(endpoint, { method: "POST" });
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: body ? { "Content-Type": "application/json" } : undefined,
+        body: body ? JSON.stringify(body) : undefined,
+      });
       const data = (await res.json()) as MobileGatewayStatus & { error?: string };
       if (!res.ok) {
         toast.error(data.error || "操作失败");
         return;
       }
       setStatus(data);
-      if (data.tunnelError && actionKey === "tunnel_start") {
+      if (data.sshRelayConfig) {
+        syncSshForm(data.sshRelayConfig);
+      }
+      if (data.tunnelError && (actionKey === "tunnel_start" || actionKey === "ssh_start")) {
         toast.error(data.tunnelError);
       } else if (successMsg) {
         toast.success(successMsg);
@@ -176,7 +218,12 @@ export const MobileConnectView: React.FC = () => {
                     )}
                   </div>
                   <span className="mt-2 inline-flex items-center gap-1 text-[11.5px] font-medium text-zinc-500">
-                    {status.tunnelRunning ? (
+                    {status.tunnelRunning && status.tunnelMode === "ssh" ? (
+                      <>
+                        <Server className="h-3.5 w-3.5 text-emerald-600" />
+                        <span>当前扫码地址：自有服务器公网</span>
+                      </>
+                    ) : status.tunnelRunning ? (
                       <>
                         <Cloud className="h-3.5 w-3.5 text-blue-600" />
                         <span>当前扫码地址：Cloudflare 公网</span>
@@ -243,19 +290,152 @@ export const MobileConnectView: React.FC = () => {
               </div>
             </section>
 
+            {/* Self-Hosted SSH Relay Card */}
+            <section className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
+                    <Server className="h-4 w-4 text-emerald-600" /> 自有服务器公网隧道 (SSH)
+                    <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-medium text-emerald-700 ring-1 ring-emerald-200">
+                      国内直连 · 不限流
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[12px] text-zinc-500">
+                    通过自有 Linux 服务器建立 SSH 反向隧道并自动保活重连，4G/5G 随时扫码访问
+                  </p>
+                </div>
+
+                {status.tunnelRunning && status.tunnelMode === "ssh" ? (
+                  <button
+                    disabled={busyAction !== null}
+                    onClick={() => void postAction("/api/mobile/tunnel/stop", "tunnel_stop", "已关闭自有服务器隧道")}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-1.5 text-[12.5px] font-medium text-rose-700 hover:bg-rose-100 cursor-pointer disabled:opacity-60"
+                  >
+                    {busyAction === "tunnel_stop" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>关闭公网隧道</span>
+                  </button>
+                ) : (
+                  <button
+                    disabled={busyAction !== null || !sshHost.trim()}
+                    onClick={() =>
+                      void postAction(
+                        "/api/mobile/ssh-relay/start",
+                        "ssh_start",
+                        "自有服务器公网隧道已开启",
+                        {
+                          host: sshHost.trim(),
+                          sshPort: Number(sshPort) || 22,
+                          username: sshUser.trim() || "root",
+                          keyPath: sshKeyPath.trim(),
+                          remotePort: Number(sshRemotePort) || 18084,
+                          publicBaseUrl: sshPublicBaseUrl.trim(),
+                        },
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3.5 py-1.5 text-[12.5px] font-medium text-white hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
+                  >
+                    {busyAction === "ssh_start" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Server className="h-3.5 w-3.5" />
+                    )}
+                    <span>开启自有服务器隧道</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+                <label className="sm:col-span-5 space-y-1">
+                  <span className="block text-[11px] font-medium text-zinc-500">服务器 IP / 域名</span>
+                  <input
+                    value={sshHost}
+                    onChange={(e) => setSshHost(e.target.value)}
+                    placeholder="例如 1.2.3.4 或 relay.example.com"
+                    className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
+                  />
+                </label>
+                <label className="sm:col-span-3 space-y-1">
+                  <span className="block text-[11px] font-medium text-zinc-500">公网访问端口</span>
+                  <input
+                    value={sshRemotePort}
+                    onChange={(e) => setSshRemotePort(e.target.value)}
+                    placeholder="18084"
+                    className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
+                  />
+                </label>
+                <label className="sm:col-span-2 space-y-1">
+                  <span className="block text-[11px] font-medium text-zinc-500">SSH 端口</span>
+                  <input
+                    value={sshPort}
+                    onChange={(e) => setSshPort(e.target.value)}
+                    placeholder="22"
+                    className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
+                  />
+                </label>
+                <label className="sm:col-span-2 space-y-1">
+                  <span className="block text-[11px] font-medium text-zinc-500">用户名</span>
+                  <input
+                    value={sshUser}
+                    onChange={(e) => setSshUser(e.target.value)}
+                    placeholder="root"
+                    className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
+                  />
+                </label>
+                <label className="sm:col-span-7 space-y-1">
+                  <span className="block text-[11px] font-medium text-zinc-500">私钥文件路径 (.pem)</span>
+                  <input
+                    value={sshKeyPath}
+                    onChange={(e) => setSshKeyPath(e.target.value)}
+                    placeholder="例如 C:\Users\you\.ssh\server.pem"
+                    className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
+                  />
+                </label>
+                <label className="sm:col-span-5 space-y-1">
+                  <span className="block text-[11px] font-medium text-zinc-500">自定义域名（可选，HTTPS 反代）</span>
+                  <input
+                    value={sshPublicBaseUrl}
+                    onChange={(e) => setSshPublicBaseUrl(e.target.value)}
+                    placeholder="留空则使用 http://IP:端口"
+                    className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
+                  />
+                </label>
+              </div>
+
+              {status.tunnelRunning && status.tunnelMode === "ssh" && status.publicUrl && (
+                <div className="flex items-center gap-2">
+                  <input
+                    readOnly
+                    value={status.publicUrl}
+                    className="min-w-0 flex-1 rounded-lg border border-emerald-200 bg-white px-3 py-1.5 font-mono text-[12px] text-emerald-700 outline-none"
+                  />
+                  <button
+                    onClick={() => copyText(status.publicUrl!, "public_ssh", "公网链接")}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                  >
+                    {copiedField === "public_ssh" ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    <span>复制公网链接</span>
+                  </button>
+                </div>
+              )}
+            </section>
+
             {/* Cloudflare Tunnel Public Access Card */}
             <section className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
-                    <Cloud className="h-4 w-4 text-blue-600" /> Cloudflare Tunnel 公网访问
+                    <Cloud className="h-4 w-4 text-blue-600" /> Cloudflare Tunnel 临时公网
                   </div>
                   <p className="mt-0.5 text-[12px] text-zinc-500">
-                    一键建立临时 HTTPS 加密隧道，出门用 4G/5G 也能安全访问本地 DanCoder
+                    免服务器一键建立临时 HTTPS 加密隧道（公共节点高峰期可能限流）
                   </p>
                 </div>
 
-                {status.tunnelRunning ? (
+                {status.tunnelRunning && status.tunnelMode === "cloudflare" ? (
                   <button
                     disabled={busyAction !== null}
                     onClick={() => void postAction("/api/mobile/tunnel/stop", "tunnel_stop")}
@@ -275,7 +455,7 @@ export const MobileConnectView: React.FC = () => {
                     ) : (
                       <Cloud className="h-3.5 w-3.5" />
                     )}
-                    <span>开启公网访问</span>
+                    <span>开启临时公网</span>
                   </button>
                 )}
               </div>
@@ -291,9 +471,9 @@ export const MobileConnectView: React.FC = () => {
                     </div>
                     <button
                       onClick={() =>
-                        void runAction(
-                          "install-cf",
+                        void postAction(
                           "/api/mobile/cloudflared/install",
+                          "install-cf",
                           "cloudflared 安装成功，现在可以直接开启公网隧道",
                         )
                       }
@@ -327,7 +507,7 @@ export const MobileConnectView: React.FC = () => {
                 </div>
               )}
 
-              {status.publicUrl && (
+              {status.publicUrl && status.tunnelMode === "cloudflare" && (
                 <div className="flex items-center gap-2">
                   <input
                     readOnly

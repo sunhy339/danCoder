@@ -660,6 +660,26 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      if (method === "POST" && pathname === "/api/mobile/ssh-relay/config") {
+        const body = (await readJsonBody(req)) as Record<string, unknown>;
+        try {
+          sendJson(res, 200, await mobileGateway.saveSshRelayConfig(body));
+        } catch (err) {
+          sendJson(res, 400, { error: (err as Error).message });
+        }
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/mobile/ssh-relay/start") {
+        const body = (await readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+        try {
+          sendJson(res, 200, await mobileGateway.startSshRelayTunnel(body));
+        } catch (err) {
+          sendJson(res, 400, { error: (err as Error).message });
+        }
+        return;
+      }
+
       if (method === "POST" && pathname === "/api/mobile/rotate-token") {
         sendJson(res, 200, await mobileGateway.rotateToken());
         return;
