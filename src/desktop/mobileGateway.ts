@@ -14,6 +14,8 @@ export interface SshRelayConfig {
   keyPath: string;
   remotePort: number;
   publicBaseUrl?: string;
+  autoStart?: boolean;
+  preventSleep?: boolean;
 }
 
 export interface MobileGatewayStatus {
@@ -154,6 +156,8 @@ function loadSavedSshRelayConfig(): SshRelayConfig | null {
       keyPath: String(raw.keyPath ?? "").trim(),
       remotePort: Number(raw.remotePort),
       publicBaseUrl: raw.publicBaseUrl ? String(raw.publicBaseUrl).trim() : "",
+      autoStart: Boolean(raw.autoStart),
+      preventSleep: Boolean(raw.preventSleep),
     };
   } catch {
     return null;
@@ -691,10 +695,20 @@ export class MobileGateway {
       keyPath,
       remotePort,
       publicBaseUrl,
+      autoStart: input.autoStart ?? this.sshRelayConfig?.autoStart ?? false,
+      preventSleep: input.preventSleep ?? this.sshRelayConfig?.preventSleep ?? false,
     };
     this.sshRelayConfig = cfg;
     saveSshRelayConfigToDisk(cfg);
     return this.getStatus();
+  }
+
+  autoStartIfConfigured(): void {
+    if (this.sshRelayConfig?.autoStart && this.sshRelayConfig.host && !this.tunnelProc) {
+      void this.startSshRelayTunnel().catch(() => {
+        // non-fatal background auto-start
+      });
+    }
   }
 
   async startSshRelayTunnel(override?: Partial<SshRelayConfig>): Promise<MobileGatewayStatus> {

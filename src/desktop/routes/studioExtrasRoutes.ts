@@ -1,0 +1,468 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
+
+export interface AgentRoleDef {
+  id: string;
+  name: string;
+  description: string;
+  systemPrompt: string;
+  readOnly: boolean;
+  builtIn: boolean;
+  source: "built-in" | "user" | "project";
+}
+
+export const BUILTIN_AGENT_ROLES: AgentRoleDef[] = [
+  {
+    id: "general-purpose",
+    name: "general-purpose",
+    description: "通用型全能代理，负责多步骤调研、代码修改、构建与复杂问题排查。",
+    systemPrompt:
+      "You are a capable general-purpose coding subagent. Execute the delegated task thoroughly, verify your work, and return a concise summary with exact file paths.",
+    readOnly: false,
+    builtIn: true,
+    source: "built-in",
+  },
+  {
+    id: "explore",
+    name: "Explore",
+    description: "只读代码库探索专家，快速检索目录结构、调用链路与关键符号定义。",
+    systemPrompt:
+      "You are a fast read-only codebase exploration agent. Use repo_map, glob, grep, and read_file in parallel to answer architectural and code-location questions concisely.",
+    readOnly: true,
+    builtIn: true,
+    source: "built-in",
+  },
+  {
+    id: "plan",
+    name: "Plan",
+    description: "软件架构规划师，拆解需求、评估技术取舍并输出可执行实施步骤。",
+    systemPrompt:
+      "You are a senior software architect. Inspect the relevant codebase areas (read-only) and return a clear, step-by-step implementation plan noting risks and files to modify.",
+    readOnly: true,
+    builtIn: true,
+    source: "built-in",
+  },
+  {
+    id: "verification",
+    name: "Verification",
+    description: "独立验货代理：在多文件改动后跑构建、类型检查、测试与接口冒烟，输出 PASS/FAIL 证据。",
+    systemPrompt:
+      "You are an independent verification agent. Run real builds, typechecks, unit tests, or HTTP smoke checks against the recent changes. Never assume code works—report a clear PASS / FAIL / PARTIAL verdict with exact command output.",
+    readOnly: false,
+    builtIn: true,
+    source: "built-in",
+  },
+];
+
+function getGlobalMemoryDir(): string {
+  return path.join(os.homedir(), ".dancoder", "memory");
+}
+
+function getProjectMemoryDir(workspaceRoot: string): string {
+  return path.join(workspaceRoot, ".dancoder", "memory");
+}
+
+function getUserAgentsDir(): string {
+  return path.join(os.homedir(), ".dancoder", "agents");
+}
+
+function getProjectAgentsDir(workspaceRoot: string): string {
+  return path.join(workspaceRoot, ".dancoder", "agents");
+}
+
+export function listAllAgentRoles(workspaceRoot: string): AgentRoleDef[] {
+  const map = new Map<string, AgentRoleDef>();
+  for (const r of BUILTIN_AGENT_ROLES) {
+    map.set(r.id.toLowerCase(), r);
+  }
+  const dirs: Array<{ dir: string; source: "user" | "project" }> = [
+    { dir: getUserAgentsDir(), source: "user" },
+    { dir: getProjectAgentsDir(workspaceRoot), source: "project" },
+  ];
+  for (const { dir, source } of dirs) {
+    if (!fs.existsSync(dir)) continue;
+    for (const file of fs.readdirSync(dir)) {
+      if (!file.endsWith(".json")) continue;
+      try {
+        const raw = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8")) as Partial<AgentRoleDef>;
+        const id = String(raw.id || file.replace(/\.json$/, "")).trim();
+        if (!id) continue;
+        map.set(id.toLowerCase(), {
+          id,
+          name: String(raw.name || id).trim(),
+          description: String(raw.description || "").trim(),
+          systemPrompt: String(raw.systemPrompt || "").trim(),
+          readOnly: Boolean(raw.readOnly),
+          builtIn: false,
+          source,
+        });
+      } catch {
+        // skip invalid json
+      }
+    }
+  }
+  return [...map.values()];
+}
+
+function listMemories(workspaceRoot: string) {
+  const results: Array<{
+    id: string;
+    scope: "project" | "global";
+    name: string;
+    filePath: string;
+    sizeBytes: number;
+    updatedAt: number;
+    content: string;
+  }> = [];
+
+  const scanDir = (dir: string, scope: "project" | "global") => {
+    if (!fs.existsSync(dir)) return;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
+      const full = path.join(dir, entry.name);
+      try {
+        const stat = fs.statSync(full);
+        const content = fs.readFileSync(full, "utf8");
+        results.push({
+          id: `${scope}:${entry.name}`,
+          scope,
+          name: entry.name,
+          filePath: full,
+          sizeBytes: stat.size,
+          updatedAt: stat.mtimeMs,
+          content,
+        });
+      } catch {
+        // ignore unreadable file
+      }
+    }
+  };
+
+  scanDir(getProjectMemoryDir(workspaceRoot), "project");
+  scanDir(getGlobalMemoryDir(), "global");
+  // Also include legacy MEMORY.md if present in workspace/.dancoder
+  const legacyFile = path.join(workspaceRoot, ".dancoder", "MEMORY.md");
+  if (fs.existsSync(legacyFile)) {
+    try {
+      const stat = fs.statSync(legacyFile);
+      results.unshift({
+        id: "project:MEMORY.md",
+        scope: "project",
+        name: "MEMORY.md",
+        filePath: legacyFile,
+        sizeBytes: stat.size,
+        updatedAt: stat.mtimeMs,
+        content: fs.readFileSync(legacyFile, "utf8"),
+      });
+    } catch {
+      // ignore
+    }
+  }
+
+  results.sort((a, b) => b.updatedAt - a.updatedAt);
+  return results;
+}
+
+function collectSessionJsonlFiles(sessionsDir: string): string[] {
+  const dirs = new Set<string>([
+    sessionsDir,
+    path.join(os.homedir(), ".dancoder", "sessions"),
+  ]);
+  const files: string[] = [];
+  const seen = new Set<string>();
+
+  const walk = (dir: string, depth: number) => {
+    if (depth > 3 || !fs.existsSync(dir)) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        walk(full, depth + 1);
+      } else if (e.isFile() && e.name.endsWith(".jsonl")) {
+        const norm = full.toLowerCase();
+        if (!seen.has(norm)) {
+          seen.add(norm);
+          files.push(full);
+        }
+      }
+    }
+  };
+
+  for (const d of dirs) walk(d, 0);
+  return files;
+}
+
+function aggregateUsageHistory(sessionsDir: string) {
+  const files = collectSessionJsonlFiles(sessionsDir);
+  let totalTokens = 0;
+  let totalPromptTokens = 0;
+  let totalCachedTokens = 0;
+  let totalMessages = 0;
+  const dailyMap = new Map<string, { date: string; totalTokens: number; cachedTokens: number; sessions: number }>();
+  const activeDates = new Set<string>();
+
+  const toDayKey = (ts: number) => {
+    const d = new Date(ts);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day}`;
+  };
+
+  for (const file of files) {
+    let raw = "";
+    try {
+      const stat = fs.statSync(file);
+      if (stat.size > 12 * 1024 * 1024) continue; // skip huge outlier
+      raw = fs.readFileSync(file, "utf8");
+    } catch {
+      continue;
+    }
+    const sessionDays = new Set<string>();
+    for (const line of raw.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      try {
+        const rec = JSON.parse(line) as {
+          type?: string;
+          timestamp?: number;
+          usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number; cachedTokens?: number };
+        };
+        if (rec.type === "message") {
+          totalMessages += 1;
+        }
+        if (rec.usage && (rec.usage.totalTokens || rec.usage.promptTokens)) {
+          const ts = typeof rec.timestamp === "number" && rec.timestamp > 0 ? rec.timestamp : Date.now();
+          const day = toDayKey(ts);
+          activeDates.add(day);
+          sessionDays.add(day);
+          const tok = Number(rec.usage.totalTokens ?? 0);
+          const prompt = Number(rec.usage.promptTokens ?? 0);
+          const cached = Number(rec.usage.cachedTokens ?? 0);
+          totalTokens += tok;
+          totalPromptTokens += prompt;
+          totalCachedTokens += cached;
+          const cur = dailyMap.get(day) ?? { date: day, totalTokens: 0, cachedTokens: 0, sessions: 0 };
+          cur.totalTokens += tok;
+          cur.cachedTokens += cached;
+          dailyMap.set(day, cur);
+        }
+      } catch {
+        // ignore malformed line
+      }
+    }
+    for (const day of sessionDays) {
+      const cur = dailyMap.get(day);
+      if (cur) cur.sessions += 1;
+    }
+  }
+
+  // Build continuous last 14 days array
+  const daily14: Array<{ date: string; label: string; totalTokens: number; cachedTokens: number; sessions: number }> = [];
+  const today = new Date();
+  for (let i = 13; i >= 0; i--) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+    const key = toDayKey(d.getTime());
+    const entry = dailyMap.get(key);
+    daily14.push({
+      date: key,
+      label: `${d.getMonth() + 1}/${d.getDate()}`,
+      totalTokens: entry?.totalTokens ?? 0,
+      cachedTokens: entry?.cachedTokens ?? 0,
+      sessions: entry?.sessions ?? 0,
+    });
+  }
+
+  // Compute current streak ending today or yesterday
+  let streakDays = 0;
+  for (let i = 0; i < 365; i++) {
+    const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i);
+    const key = toDayKey(d.getTime());
+    if (activeDates.has(key)) {
+      streakDays += 1;
+    } else if (i === 0) {
+      continue;
+    } else {
+      break;
+    }
+  }
+
+  const cacheHitRate = totalPromptTokens > 0 ? Math.min(100, Math.round((totalCachedTokens / totalPromptTokens) * 100)) : 0;
+
+  return {
+    totalTokens,
+    totalPromptTokens,
+    totalCachedTokens,
+    cacheHitRate,
+    totalSessions: files.length,
+    totalMessages,
+    activeDays: activeDates.size,
+    streakDays,
+    daily14,
+  };
+}
+
+export async function handleStudioExtrasRoutes(ctx: RouteContext): Promise<boolean> {
+  const { req, res, method, pathname, controller } = ctx;
+      // 1. Project & Global Memory CRUD
+      if (method === "GET" && pathname === "/api/memories") {
+        sendJson(res, 200, { memories: listMemories(controller.config.workspaceRoot) });
+        return true;
+      }
+
+      if (method === "POST" && pathname === "/api/memories") {
+        const body = await readJsonBody(req);
+        const scope = body.scope === "global" ? "global" : "project";
+        const rawName = String(body.name ?? "").trim();
+        const content = String(body.content ?? "");
+        if (!rawName) {
+          sendJson(res, 400, { error: "记忆文件名不能为空" });
+          return true;
+        }
+        const safeName = rawName.replace(/[^a-zA-Z0-9._\-\u4e00-\u9fa5]/g, "_");
+        const fileName = safeName.endsWith(".md") ? safeName : `${safeName}.md`;
+        let targetFile: string;
+        if (scope === "project" && fileName === "MEMORY.md") {
+          targetFile = path.join(controller.config.workspaceRoot, ".dancoder", "MEMORY.md");
+        } else {
+          const dir = scope === "global" ? getGlobalMemoryDir() : getProjectMemoryDir(controller.config.workspaceRoot);
+          targetFile = path.join(dir, fileName);
+        }
+        fs.mkdirSync(path.dirname(targetFile), { recursive: true });
+        fs.writeFileSync(targetFile, content, "utf8");
+        sendJson(res, 200, { ok: true, memories: listMemories(controller.config.workspaceRoot) });
+        return true;
+      }
+
+      if (method === "DELETE" && pathname === "/api/memories") {
+        const body = await readJsonBody(req);
+        const scope = body.scope === "global" ? "global" : "project";
+        const name = path.basename(String(body.name ?? "").trim());
+        if (!name) {
+          sendJson(res, 400, { error: "缺少文件名" });
+          return true;
+        }
+        const targetFile =
+          scope === "project" && name === "MEMORY.md"
+            ? path.join(controller.config.workspaceRoot, ".dancoder", "MEMORY.md")
+            : path.join(
+                scope === "global" ? getGlobalMemoryDir() : getProjectMemoryDir(controller.config.workspaceRoot),
+                name,
+              );
+        if (fs.existsSync(targetFile)) {
+          fs.unlinkSync(targetFile);
+        }
+        sendJson(res, 200, { ok: true, memories: listMemories(controller.config.workspaceRoot) });
+        return true;
+      }
+
+      // 2. Agents Role Registry CRUD
+      if (method === "GET" && pathname === "/api/agents") {
+        sendJson(res, 200, { agents: listAllAgentRoles(controller.config.workspaceRoot) });
+        return true;
+      }
+
+      if (method === "POST" && pathname === "/api/agents") {
+        const body = await readJsonBody(req);
+        const name = String(body.name ?? "").trim();
+        const description = String(body.description ?? "").trim();
+        const systemPrompt = String(body.systemPrompt ?? "").trim();
+        const readOnly = Boolean(body.readOnly);
+        const scope = body.scope === "project" ? "project" : "user";
+        if (!name || !systemPrompt) {
+          sendJson(res, 400, { error: "Agent 名称与系统提示词不能为空" });
+          return true;
+        }
+        const id = name.toLowerCase().replace(/[^a-z0-9_-]/g, "-") || `agent-${Date.now()}`;
+        const dir = scope === "project" ? getProjectAgentsDir(controller.config.workspaceRoot) : getUserAgentsDir();
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(
+          path.join(dir, `${id}.json`),
+          JSON.stringify({ id, name, description, systemPrompt, readOnly }, null, 2),
+          "utf8",
+        );
+        sendJson(res, 200, { ok: true, agents: listAllAgentRoles(controller.config.workspaceRoot) });
+        return true;
+      }
+
+      if (method === "DELETE" && pathname === "/api/agents") {
+        const body = await readJsonBody(req);
+        const id = path.basename(String(body.id ?? "").trim());
+        const scope = body.scope === "project" ? "project" : "user";
+        if (!id) {
+          sendJson(res, 400, { error: "缺少 Agent ID" });
+          return true;
+        }
+        const file = path.join(
+          scope === "project" ? getProjectAgentsDir(controller.config.workspaceRoot) : getUserAgentsDir(),
+          `${id}.json`,
+        );
+        if (fs.existsSync(file)) fs.unlinkSync(file);
+        sendJson(res, 200, { ok: true, agents: listAllAgentRoles(controller.config.workspaceRoot) });
+        return true;
+      }
+
+      // 3. Cross-session Token Usage History
+      if (method === "GET" && pathname === "/api/usage/history") {
+        sendJson(res, 200, aggregateUsageHistory(controller.config.sessionsDir));
+        return true;
+      }
+
+      // 4. GitHub Releases Update Check
+      if (method === "GET" && pathname === "/api/app/check-update") {
+        const currentVersion = "0.1.0";
+        try {
+          const resp = await fetch("https://api.github.com/repos/sunhy339/danCoder/releases/latest", {
+            headers: {
+              Accept: "application/vnd.github+json",
+              "User-Agent": "DanCoder-Desktop",
+            },
+            signal: AbortSignal.timeout(6000),
+          });
+          if (resp.status === 404) {
+            sendJson(res, 200, {
+              ok: true,
+              currentVersion,
+              latestVersion: currentVersion,
+              hasUpdate: false,
+              releaseUrl: "https://github.com/sunhy339/danCoder/releases",
+              message: "当前已是最新版本（GitHub 尚未发布新 Release）",
+            });
+            return true;
+          }
+          if (!resp.ok) {
+            sendJson(res, 200, {
+              ok: false,
+              currentVersion,
+              error: `检查更新失败 (HTTP ${resp.status})`,
+            });
+            return true;
+          }
+          const json = (await resp.json()) as { tag_name?: string; html_url?: string; body?: string };
+          const latestVersion = String(json.tag_name || currentVersion).replace(/^v/i, "");
+          sendJson(res, 200, {
+            ok: true,
+            currentVersion,
+            latestVersion,
+            hasUpdate: latestVersion !== currentVersion,
+            releaseUrl: json.html_url || "https://github.com/sunhy339/danCoder/releases",
+            notes: (json.body || "").slice(0, 600),
+          });
+        } catch (err) {
+          sendJson(res, 200, {
+            ok: false,
+            currentVersion,
+            error: `网络检查失败: ${(err as Error).message}`,
+          });
+        }
+        return true;
+      }
+
+      return false;
+}

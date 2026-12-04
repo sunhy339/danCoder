@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   BarChart3,
   BookOpen,
+  Bot,
   Check,
   ChevronDown,
   Copy,
@@ -21,9 +22,15 @@ import { toast } from "sonner";
 import type { AppState, SessionSummary } from "../types";
 import { Dropdown } from "./Dropdown";
 import { ModelSettingsSection } from "./ModelSettingsSection";
+import {
+  AgentsSettingsSection,
+  MemorySettingsSection,
+  UpdateCheckCard,
+  UsageHistorySection,
+} from "./SettingsExtrasSections";
 export { ConnectorsMarketplace as ConnectorsView } from "./ConnectorsMarketplace";
 
-type SettingsTabId = "model" | "general" | "browser" | "usage" | "about";
+type SettingsTabId = "model" | "general" | "agents" | "memory" | "browser" | "usage" | "about";
 
 interface BrowserAutomationStatus {
   enabled: boolean;
@@ -124,6 +131,8 @@ export const SettingsView: React.FC<{
   const navItems: Array<{ id: SettingsTabId; label: string; icon: React.ReactNode }> = [
     { id: "model", label: "模型配置", icon: <KeyRound className="h-4 w-4" /> },
     { id: "general", label: "通用与安全", icon: <Sliders className="h-4 w-4" /> },
+    { id: "agents", label: "Agents", icon: <Bot className="h-4 w-4" /> },
+    { id: "memory", label: "项目记忆", icon: <BookOpen className="h-4 w-4" /> },
     { id: "browser", label: "浏览器操控", icon: <Globe className="h-4 w-4" /> },
     { id: "usage", label: "Token 用量", icon: <BarChart3 className="h-4 w-4" /> },
     { id: "about", label: "关于与诊断", icon: <Info className="h-4 w-4" /> },
@@ -453,27 +462,11 @@ export const SettingsView: React.FC<{
             </>
           )}
 
-          {section === "usage" && (
-            <>
-              <div>
-                <h1 className="text-[20px] font-semibold text-zinc-900">Token 用量与缓存</h1>
-                <p className="mt-1 text-[13px] text-zinc-500">实时统计当前会话 Prompt / Completion / 缓存命中与参考费用</p>
-              </div>
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                {[
-                  ["总 Tokens", state.usage.totalTokens.toLocaleString()],
-                  ["缓存命中率", `${state.cacheHitRate}%`],
-                  ["当前上下文", state.contextTokens.toLocaleString()],
-                  ["参考费用", `$${state.estimatedCostUsd.toFixed(4)}`],
-                ].map(([label, val]) => (
-                  <div key={label} className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-4">
-                    <div className="text-[11.5px] text-zinc-400">{label}</div>
-                    <div className="mt-1 font-mono text-[18px] font-bold text-zinc-900">{val}</div>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
+          {section === "agents" && <AgentsSettingsSection />}
+
+          {section === "memory" && <MemorySettingsSection />}
+
+          {section === "usage" && <UsageHistorySection state={state} />}
 
           {section === "about" && (
             <>
@@ -494,6 +487,8 @@ export const SettingsView: React.FC<{
                   <span className="truncate font-mono text-[12px] text-zinc-800">{state.workspaceRoot}</span>
                 </div>
               </div>
+
+              <UpdateCheckCard />
 
               <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-3">
                 <div className="text-[13.5px] font-semibold text-zinc-900">常用快捷键</div>

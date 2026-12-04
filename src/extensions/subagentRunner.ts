@@ -14,6 +14,7 @@ import { ContextManager } from "../core/contextManager.js";
 import { ReActLoop } from "../core/reactLoop.js";
 import { SessionStore } from "../core/sessionStore.js";
 import { createBuiltinTools } from "../tools/builtinTools.js";
+import { listAllAgentRoles } from "../desktop/routes/studioExtrasRoutes.js";
 import type { HookEngine } from "../tools/hookEngine.js";
 import { PermissionGate } from "../tools/permissionGate.js";
 import { ToolPipeline } from "../tools/toolPipeline.js";
@@ -264,7 +265,12 @@ export class SubagentRunner {
         required: ["role", "task"],
       },
       execute: async (args, ctx) => {
-        const readOnly = args.read_only ?? true;
+        const matchedRole = listAllAgentRoles(this.deps.config.workspaceRoot).find(
+          (r) =>
+            r.id.toLowerCase() === args.role.trim().toLowerCase() ||
+            r.name.toLowerCase() === args.role.trim().toLowerCase(),
+        );
+        const readOnly = args.read_only ?? matchedRole?.readOnly ?? true;
         const maxSteps = Math.min(args.max_steps ?? 10, 20);
         const agentId = `sub_${crypto.randomBytes(3).toString("hex")}`;
 
@@ -345,7 +351,7 @@ export class SubagentRunner {
         );
 
         const childContext = new ContextManager(childConfig, [
-          `Subagent Role: ${args.role}\nYou are running in an isolated subagent context (${readOnly ? "READ-ONLY" : "READ-WRITE"}${worktreePath ? `, isolated git worktree: ${worktreePath}` : ""}). Only inspect local workspace files if the delegated task explicitly concerns the local codebase; for general industry/conceptual research, do NOT read unrelated local files. Focus strictly on the delegated task and return a concise, high-density structured summary (STRICTLY under 100 lines / 1500 words).`,
+          `Subagent Role: ${matchedRole?.name || args.role}${matchedRole?.systemPrompt ? `\nRole Instructions: ${matchedRole.systemPrompt}` : ""}\nYou are running in an isolated subagent context (${readOnly ? "READ-ONLY" : "READ-WRITE"}${worktreePath ? `, isolated git worktree: ${worktreePath}` : ""}). Only inspect local workspace files if the delegated task explicitly concerns the local codebase; for general industry/conceptual research, do NOT read unrelated local files. Focus strictly on the delegated task and return a concise, high-density structured summary (STRICTLY under 100 lines / 1500 words).`,
         ]);
 
         const childLoop = new ReActLoop(

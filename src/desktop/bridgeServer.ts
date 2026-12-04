@@ -25,6 +25,7 @@ import { WorkspaceRegistry } from "./workspaceRegistry.js";
 import { readJsonBody, sendJson, type RouteContext } from "./routes/routeContext.js";
 import { handleMarketplaceRoutes } from "./routes/marketplaceRoutes.js";
 import { handleGitAndWorkspaceRoutes } from "./routes/gitAndWorkspaceRoutes.js";
+import { handleStudioExtrasRoutes } from "./routes/studioExtrasRoutes.js";
 
 const IGNORED_TREE_DIRS = new Set(["node_modules", ".git", "dist", ".arch", ".dancoder", "build", ".next"]);
 
@@ -365,6 +366,7 @@ export async function startDesktopBridgeServer(
       };
       if (await handleMarketplaceRoutes(routeCtx)) return;
       if (await handleGitAndWorkspaceRoutes(routeCtx)) return;
+      if (await handleStudioExtrasRoutes(routeCtx)) return;
 
 
       if (method === "GET" && pathname === "/api/file") {
@@ -1139,6 +1141,7 @@ export async function startDesktopBridgeServer(
   const addr = server.address() as { port: number };
   boundPort = addr.port;
   const url = `http://${host}:${addr.port}`;
+  mobileGateway.autoStartIfConfigured();
 
   return {
     url,

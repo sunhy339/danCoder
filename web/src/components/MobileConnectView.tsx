@@ -22,6 +22,8 @@ interface SshRelayConfig {
   keyPath: string;
   remotePort: number;
   publicBaseUrl?: string;
+  autoStart?: boolean;
+  preventSleep?: boolean;
 }
 
 interface MobileGatewayStatus {
@@ -50,6 +52,8 @@ export const MobileConnectView: React.FC = () => {
   const [sshKeyPath, setSshKeyPath] = useState("");
   const [sshRemotePort, setSshRemotePort] = useState("18084");
   const [sshPublicBaseUrl, setSshPublicBaseUrl] = useState("");
+  const [sshAutoStart, setSshAutoStart] = useState(false);
+  const [sshPreventSleep, setSshPreventSleep] = useState(false);
   const [showCfFallback, setShowCfFallback] = useState(false);
 
   const syncSshForm = (cfg: SshRelayConfig | null | undefined) => {
@@ -60,7 +64,16 @@ export const MobileConnectView: React.FC = () => {
     setSshKeyPath(cfg.keyPath || "");
     setSshRemotePort(String(cfg.remotePort || 18084));
     setSshPublicBaseUrl(cfg.publicBaseUrl || "");
+    setSshAutoStart(Boolean(cfg.autoStart));
+    setSshPreventSleep(Boolean(cfg.preventSleep));
   };
+
+  useEffect(() => {
+    const desk = (window as unknown as { dancoderDesktop?: { setPreventSleep?: (v: boolean) => Promise<boolean> } }).dancoderDesktop;
+    if (desk?.setPreventSleep) {
+      void desk.setPreventSleep(Boolean(status?.tunnelRunning && sshPreventSleep));
+    }
+  }, [status?.tunnelRunning, sshPreventSleep]);
 
   const loadStatus = async () => {
     try {
@@ -330,6 +343,8 @@ export const MobileConnectView: React.FC = () => {
                           keyPath: sshKeyPath.trim(),
                           remotePort: Number(sshRemotePort) || 18084,
                           publicBaseUrl: sshPublicBaseUrl.trim(),
+                          autoStart: sshAutoStart,
+                          preventSleep: sshPreventSleep,
                         },
                       )
                     }
@@ -428,6 +443,81 @@ export const MobileConnectView: React.FC = () => {
                   </button>
                 </div>
               )}
+
+              {/* Persistence & Keep-Awake Toggles */}
+              <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-zinc-200/80 bg-white px-3.5 py-2.5">
+                  <div>
+                    <div className="text-[12px] font-medium text-zinc-800">随应用启动自动重连</div>
+                    <div className="text-[11px] text-zinc-400">打开桌面端自动拉起自有服务器隧道</div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={sshAutoStart}
+                    disabled={!sshHost.trim() || busyAction !== null}
+                    onClick={() => {
+                      const next = !sshAutoStart;
+                      setSshAutoStart(next);
+                      void postAction("/api/mobile/ssh-relay/config", "ssh_pref", undefined, {
+                        host: sshHost.trim(),
+                        sshPort: Number(sshPort) || 22,
+                        username: sshUser.trim() || "root",
+                        keyPath: sshKeyPath.trim(),
+                        remotePort: Number(sshRemotePort) || 18084,
+                        publicBaseUrl: sshPublicBaseUrl.trim(),
+                        autoStart: next,
+                        preventSleep: sshPreventSleep,
+                      });
+                    }}
+                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-45 ${
+                      sshAutoStart ? "bg-zinc-900" : "bg-zinc-300"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                        sshAutoStart ? "translate-x-5" : "translate-x-0.5"
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-zinc-200/80 bg-white px-3.5 py-2.5">
+                  <div>
+                    <div className="text-[12px] font-medium text-zinc-800">外出时防止电脑休眠</div>
+                    <div className="text-[11px] text-zinc-400">隧道开启期间阻止系统自动休眠断联</div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={sshPreventSleep}
+                    disabled={!sshHost.trim() || busyAction !== null}
+                    onClick={() => {
+                      const next = !sshPreventSleep;
+                      setSshPreventSleep(next);
+                      void postAction("/api/mobile/ssh-relay/config", "ssh_pref", undefined, {
+                        host: sshHost.trim(),
+                        sshPort: Number(sshPort) || 22,
+                        username: sshUser.trim() || "root",
+                        keyPath: sshKeyPath.trim(),
+                        remotePort: Number(sshRemotePort) || 18084,
+                        publicBaseUrl: sshPublicBaseUrl.trim(),
+                        autoStart: sshAutoStart,
+                        preventSleep: next,
+                      });
+                    }}
+                    className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-45 ${
+                      sshPreventSleep ? "bg-zinc-900" : "bg-zinc-300"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                        sshPreventSleep ? "translate-x-5" : "translate-x-0.5"
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
             </section>
 
             {/* Cloudflare Tunnel Fallback (collapsible when SSH relay is configured) */}

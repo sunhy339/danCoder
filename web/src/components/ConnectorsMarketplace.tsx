@@ -1200,14 +1200,25 @@ export const ConnectorsMarketplace: React.FC<{
             {mineSubTab === "skills" && (
               <div className="space-y-3.5">
                 {skills.length > 0 && (
-                  <div className="flex items-center gap-2 rounded-xl border border-zinc-200/90 bg-white px-3.5 py-2 focus-within:border-zinc-400">
-                    <Search className="h-4 w-4 text-zinc-400" />
-                    <input
-                      value={mineSkillQuery}
-                      onChange={(e) => setMineSkillQuery(e.target.value)}
-                      placeholder="搜索已发现的全局或项目技能（~/.agents/skills、~/.claude/skills、.dancoder/skills）..."
-                      className="w-full bg-transparent text-[13px] text-zinc-800 outline-none placeholder-zinc-400"
-                    />
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <div className="flex min-w-[240px] flex-1 items-center gap-2 rounded-xl border border-zinc-200/90 bg-white px-3.5 py-2 focus-within:border-zinc-400">
+                      <Search className="h-4 w-4 text-zinc-400" />
+                      <input
+                        value={mineSkillQuery}
+                        onChange={(e) => setMineSkillQuery(e.target.value)}
+                        placeholder="搜索已发现的全局或项目技能（~/.agents/skills、~/.claude/skills、.dancoder/skills）..."
+                        className="w-full bg-transparent text-[13px] text-zinc-800 outline-none placeholder-zinc-400"
+                      />
+                    </div>
+                    <div className="shrink-0 rounded-xl border border-zinc-200/80 bg-[#FAFAFA] px-3.5 py-2 text-[12px] text-zinc-500">
+                      共 <span className="font-mono font-semibold text-zinc-900">{skills.length}</span> 个技能 · 索引约{" "}
+                      <span className="font-mono font-semibold text-zinc-900">
+                        {Math.ceil(
+                          skills.reduce((sum, s) => sum + (s.name.length + (s.description || "").length + 24) / 3.5, 0),
+                        ).toLocaleString()}
+                      </span>{" "}
+                      tokens
+                    </div>
                   </div>
                 )}
 
@@ -1259,9 +1270,12 @@ export const ConnectorsMarketplace: React.FC<{
                             </div>
                           </div>
                           <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-relaxed text-zinc-500">{s.description}</p>
-                          {s.source && (
-                            <div className="mt-2 truncate font-mono text-[11px] text-zinc-400">{s.source}</div>
-                          )}
+                          <div className="mt-2 flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+                            <span className="truncate font-mono">{s.source || ""}</span>
+                            <span className="shrink-0 font-mono">
+                              约 {Math.max(12, Math.ceil((s.name.length + (s.description || "").length + 24) / 3.5))} tokens
+                            </span>
+                          </div>
                         </div>
                       ))}
                   </div>

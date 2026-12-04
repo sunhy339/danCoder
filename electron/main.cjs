@@ -4,12 +4,13 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
-const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell } = require("electron");
 
 let mainWindow = null;
 let bridgeHandle = null;
 let controller = null;
 let shuttingDown = false;
+let sleepBlockerId = null;
 
 async function shutdownBackend() {
   if (shuttingDown) return;
@@ -132,6 +133,20 @@ function registerIpcHandlers() {
         symbolColor: dark ? "#a1a1aa" : "#52525b",
       });
     }
+  });
+
+  ipcMain.handle("dancoder:set-prevent-sleep", (_event, enabled) => {
+    if (enabled) {
+      if (sleepBlockerId === null || !powerSaveBlocker.isStarted(sleepBlockerId)) {
+        sleepBlockerId = powerSaveBlocker.start("prevent-app-suspension");
+      }
+      return true;
+    }
+    if (sleepBlockerId !== null && powerSaveBlocker.isStarted(sleepBlockerId)) {
+      powerSaveBlocker.stop(sleepBlockerId);
+    }
+    sleepBlockerId = null;
+    return false;
   });
 }
 

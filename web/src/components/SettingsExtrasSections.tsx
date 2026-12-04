@@ -1,0 +1,716 @@
+import React, { useEffect, useState } from "react";
+import {
+  Bot,
+  BookOpen,
+  ExternalLink,
+  Loader2,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Save,
+  Search,
+  Trash2,
+} from "lucide-react";
+import { toast } from "sonner";
+import type { AppState } from "../types";
+import { MarkdownView } from "./MarkdownView";
+
+interface MemoryItem {
+  id: string;
+  scope: "project" | "global";
+  name: string;
+  filePath: string;
+  sizeBytes: number;
+  updatedAt: number;
+  content: string;
+}
+
+interface AgentRoleItem {
+  id: string;
+  name: string;
+  description: string;
+  systemPrompt: string;
+  readOnly: boolean;
+  builtIn: boolean;
+  source: "built-in" | "user" | "project";
+}
+
+interface UsageHistoryData {
+  totalTokens: number;
+  totalPromptTokens: number;
+  totalCachedTokens: number;
+  cacheHitRate: number;
+  totalSessions: number;
+  totalMessages: number;
+  activeDays: number;
+  streakDays: number;
+  daily14: Array<{ date: string; label: string; totalTokens: number; cachedTokens: number; sessions: number }>;
+}
+
+function fmtCompactTokens(n: number): string {
+  if (n >= 100_000_000) return `${(n / 100_000_000).toFixed(2)} 亿`;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(n);
+}
+
+export const MemorySettingsSection: React.FC = () => {
+  const [items, setItems] = useState<MemoryItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState("");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [draftContent, setDraftContent] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newScope, setNewScope] = useState<"project" | "global">("project");
+  const [saving, setSaving] = useState(false);
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const res = await fetch("/api/memories");
+      if (res.ok) {
+        const data = (await res.json()) as { memories: MemoryItem[] };
+        setItems(data.memories || []);
+        if (!selectedId && data.memories.length > 0) {
+          setSelectedId(data.memories[0].id);
+        }
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const filtered = items.filter(
+    (m) =>
+      !query.trim() ||
+      m.name.toLowerCase().includes(query.trim().toLowerCase()) ||
+      m.content.toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  const selected = items.find((m) => m.id === selectedId) ?? filtered[0] ?? null;
+
+  const handleSaveExisting = async () => {
+    if (!selected) return;
+    setSaving(true);
+    try {
+      const res = await fetch("/api/memories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scope: selected.scope, name: selected.name, content: draftContent }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { memories: MemoryItem[] };
+        setItems(data.memories || []);
+        setEditing(false);
+        toast.success("记忆已保存");
+      } else {
+        toast.error("保存失败");
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCreate = async () => {
+    if (!newName.trim()) {
+      toast.error("请输入记忆文件名");
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await fetch("/api/memories", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          scope: newScope,
+          name: newName.trim(),
+          content: `# ${newName.trim().replace(/\.md$/i, "")}\n\n- 在此记录项目约定、偏好或踩坑经验。\n`,
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { memories: MemoryItem[] };
+        setItems(data.memories || []);
+        const fname = newName.trim().endsWith(".md") ? newName.trim() : `${newName.trim()}.md`;
+        setSelectedId(`${newScope}:${fname}`);
+        setCreating(false);
+        setNewName("");
+        setEditing(true);
+        setDraftContent(`# ${fname.replace(/\.md$/i, "")}\n\n- 在此记录项目约定、偏好或踩坑经验。\n`);
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (m: MemoryItem) => {
+    const res = await fetch("/api/memories", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ scope: m.scope, name: m.name }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { memories: MemoryItem[] };
+      setItems(data.memories || []);
+      setSelectedId(data.memories?.[0]?.id ?? null);
+      setEditing(false);
+      toast.success("已删除记忆文件");
+    }
+  };
+
+  return (
+    <>
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-[20px] font-semibold text-zinc-900">项目记忆</h1>
+          <p className="mt-1 text-[13px] text-zinc-500">
+            查看和编辑 DanCoder 写入的项目/全局 Markdown 记忆文件（自动注入后续对话上下文）
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            <span>刷新</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setCreating((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>新建记忆</span>
+          </button>
+        </div>
+      </div>
+
+      {creating && (
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-4">
+          <select
+            value={newScope}
+            onChange={(e) => setNewScope(e.target.value as "project" | "global")}
+            className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[12.5px] text-zinc-800 outline-none"
+          >
+            <option value="project">当前项目</option>
+            <option value="global">全局记忆</option>
+          </select>
+          <input
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void handleCreate();
+            }}
+            placeholder="例如 architecture-notes.md"
+            className="min-w-[200px] flex-1 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12.5px] text-zinc-800 outline-none focus:border-zinc-400"
+          />
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void handleCreate()}
+            className="rounded-lg bg-zinc-900 px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+          >
+            创建
+          </button>
+        </div>
+      )}
+
+      <div className="grid min-h-[420px] grid-cols-1 overflow-hidden rounded-2xl border border-zinc-200 bg-white sm:grid-cols-12">
+        {/* Left memory list */}
+        <div className="border-b border-zinc-200 bg-[#FAFAFA] p-3 sm:col-span-4 sm:border-r sm:border-b-0">
+          <div className="mb-2.5 flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5">
+            <Search className="h-3.5 w-3.5 text-zinc-400" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="搜索记忆文件..."
+              className="w-full bg-transparent text-[12px] text-zinc-800 outline-none placeholder:text-zinc-400"
+            />
+          </div>
+          <div className="space-y-1 max-h-[360px] overflow-y-auto">
+            {filtered.length === 0 ? (
+              <div className="py-10 text-center text-[12px] text-zinc-400">暂无记忆文件</div>
+            ) : (
+              filtered.map((m) => {
+                const active = selected?.id === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedId(m.id);
+                      setEditing(false);
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors cursor-pointer ${
+                      active
+                        ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
+                        : "text-zinc-600 hover:bg-zinc-200/45"
+                    }`}
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+                      <BookOpen className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                      <span className="truncate font-mono text-[12px]">{m.name}</span>
+                    </span>
+                    <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] text-zinc-500">
+                      {m.scope === "global" ? "全局" : "项目"}
+                    </span>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Right preview/editor */}
+        <div className="flex flex-col sm:col-span-8">
+          {selected ? (
+            <>
+              <div className="flex items-center justify-between gap-2 border-b border-zinc-200 px-4 py-3">
+                <div className="min-w-0">
+                  <div className="truncate font-mono text-[13px] font-semibold text-zinc-900">{selected.name}</div>
+                  <div className="truncate font-mono text-[11px] text-zinc-400">{selected.filePath}</div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {editing ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setEditing(false)}
+                        className="rounded-lg px-2.5 py-1 text-[12px] text-zinc-500 hover:bg-zinc-100 cursor-pointer"
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => void handleSaveExisting()}
+                        className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-3 py-1 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        <span>保存</span>
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDraftContent(selected.content);
+                          setEditing(true);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                      >
+                        <Pencil className="h-3 w-3" />
+                        <span>编辑</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDelete(selected)}
+                        title="删除记忆"
+                        className="rounded-lg p-1.5 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+              <div className="flex-1 overflow-y-auto p-4">
+                {editing ? (
+                  <textarea
+                    value={draftContent}
+                    onChange={(e) => setDraftContent(e.target.value)}
+                    className="h-[340px] w-full resize-none rounded-xl border border-zinc-200 bg-[#FAFAFA] p-3 font-mono text-[12.5px] leading-relaxed text-zinc-800 outline-none focus:border-zinc-400 focus:bg-white"
+                  />
+                ) : (
+                  <MarkdownView content={selected.content || "_（空白记忆文件）_"} />
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="flex flex-1 items-center justify-center text-[13px] text-zinc-400">
+              选择左侧记忆文件预览，或点击右上角「新建记忆」
+            </div>
+          )}
+        </div>
+      </div>
+    </>
+  );
+};
+
+export const AgentsSettingsSection: React.FC = () => {
+  const [agents, setAgents] = useState<AgentRoleItem[]>([]);
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState("");
+  const [desc, setDesc] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [readOnly, setReadOnly] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  const load = async () => {
+    const res = await fetch("/api/agents");
+    if (res.ok) {
+      const data = (await res.json()) as { agents: AgentRoleItem[] };
+      setAgents(data.agents || []);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const handleCreate = async () => {
+    if (!name.trim() || !prompt.trim()) {
+      toast.error("请填写 Agent 名称和系统提示词");
+      return;
+    }
+    setSaving(true);
+    try {
+      const res = await fetch("/api/agents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: name.trim(),
+          description: desc.trim(),
+          systemPrompt: prompt.trim(),
+          readOnly,
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { agents: AgentRoleItem[] };
+        setAgents(data.agents || []);
+        setCreating(false);
+        setName("");
+        setDesc("");
+        setPrompt("");
+        toast.success("已创建自定义 Agent");
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (a: AgentRoleItem) => {
+    const res = await fetch("/api/agents", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: a.id, scope: a.source === "project" ? "project" : "user" }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { agents: AgentRoleItem[] };
+      setAgents(data.agents || []);
+      toast.success("已删除 Agent");
+    }
+  };
+
+  return (
+    <>
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-[20px] font-semibold text-zinc-900">Agents 子代理角色</h1>
+          <p className="mt-1 text-[13px] text-zinc-500">
+            管理主 Agent 通过 delegate_subagent 调度的内置与自定义角色（含独立 Verification 验货代理）
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setCreating((v) => !v)}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-zinc-900 px-3.5 py-1.5 text-[12.5px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          <span>创建 Agent</span>
+        </button>
+      </div>
+
+      {creating && (
+        <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-[12px] font-medium text-zinc-600">角色名称 *</label>
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="例如 Security-Reviewer"
+                className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[12.5px] outline-none focus:border-zinc-400"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[12px] font-medium text-zinc-600">简短描述</label>
+              <input
+                value={desc}
+                onChange={(e) => setDesc(e.target.value)}
+                placeholder="审查鉴权与 SQL 注入隐患"
+                className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[12.5px] outline-none focus:border-zinc-400"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="mb-1 block text-[12px] font-medium text-zinc-600">角色系统提示词 *</label>
+            <textarea
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              rows={3}
+              placeholder="输入该子代理的职责、检查清单与输出格式要求..."
+              className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-[12.5px] outline-none focus:border-zinc-400"
+            />
+          </div>
+          <div className="flex items-center justify-between">
+            <label className="inline-flex items-center gap-2 text-[12.5px] text-zinc-600 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={readOnly}
+                onChange={(e) => setReadOnly(e.target.checked)}
+                className="rounded border-zinc-300"
+              />
+              <span>默认只读模式（仅允许检索与读取文件）</span>
+            </label>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setCreating(false)}
+                className="rounded-lg px-3 py-1.5 text-[12px] text-zinc-500 hover:bg-zinc-200/60 cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void handleCreate()}
+                className="rounded-lg bg-zinc-900 px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+              >
+                保存角色
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="space-y-2.5">
+        {agents.map((a) => (
+          <div
+            key={a.id}
+            className="flex items-start justify-between gap-3 rounded-2xl border border-zinc-200 bg-[#FAFAFA] px-4 py-3.5"
+          >
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Bot className="h-4 w-4 shrink-0 text-zinc-500" />
+                <span className="font-mono text-[13.5px] font-semibold text-zinc-900">{a.name}</span>
+                <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-medium text-emerald-700">
+                  已生效
+                </span>
+                <span className="rounded-md bg-zinc-200/70 px-1.5 py-0.5 text-[10.5px] text-zinc-600">
+                  {a.readOnly ? "只读" : "可读写"}
+                </span>
+                <span className="text-[11px] text-zinc-400">
+                  {a.builtIn ? "内置" : a.source === "project" ? "项目自定义" : "全局自定义"}
+                </span>
+              </div>
+              <p className="text-[12.5px] leading-relaxed text-zinc-600">{a.description || a.systemPrompt}</p>
+            </div>
+            {!a.builtIn && (
+              <button
+                type="button"
+                onClick={() => void handleDelete(a)}
+                title="删除角色"
+                className="rounded-lg p-1.5 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+    </>
+  );
+};
+
+export const UsageHistorySection: React.FC<{ state: AppState }> = ({ state }) => {
+  const [history, setHistory] = useState<UsageHistoryData | null>(null);
+
+  useEffect(() => {
+    fetch("/api/usage/history")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d) setHistory(d as UsageHistoryData);
+      })
+      .catch(() => {});
+  }, []);
+
+  const maxDayTokens = Math.max(1, ...(history?.daily14.map((d) => d.totalTokens) ?? [1]));
+
+  return (
+    <>
+      <div>
+        <h1 className="text-[20px] font-semibold text-zinc-900">Token 用量与缓存</h1>
+        <p className="mt-1 text-[13px] text-zinc-500">
+          汇总本机全部历史会话消耗与当前会话上下文状态
+        </p>
+      </div>
+
+      {/* All-time Hero Card */}
+      <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-5">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <div className="text-[12px] text-zinc-500">本机累计总 Token</div>
+            <div className="mt-1 font-mono text-[32px] font-bold tracking-tight text-zinc-900">
+              {history ? fmtCompactTokens(history.totalTokens) : "—"}
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-3 text-[12px]">
+            <div className="rounded-xl border border-zinc-200/80 bg-white px-3.5 py-2">
+              <div className="text-[11px] text-zinc-400">连续活跃</div>
+              <div className="font-mono text-[15px] font-semibold text-zinc-900">{history?.streakDays ?? 0} 天</div>
+            </div>
+            <div className="rounded-xl border border-zinc-200/80 bg-white px-3.5 py-2">
+              <div className="text-[11px] text-zinc-400">历史会话</div>
+              <div className="font-mono text-[15px] font-semibold text-zinc-900">{history?.totalSessions ?? 0} 次</div>
+            </div>
+            <div className="rounded-xl border border-zinc-200/80 bg-white px-3.5 py-2">
+              <div className="text-[11px] text-zinc-400">历史缓存命中</div>
+              <div className="font-mono text-[15px] font-semibold text-emerald-700">{history?.cacheHitRate ?? 0}%</div>
+            </div>
+          </div>
+        </div>
+
+        {/* 14-day Bar Chart */}
+        {history && (
+          <div>
+            <div className="mb-2 flex items-center justify-between text-[11.5px] text-zinc-400">
+              <span>近 14 天 Token 消耗趋势</span>
+              <span>峰值 {fmtCompactTokens(maxDayTokens)}</span>
+            </div>
+            <div className="flex h-32 items-end gap-1.5 rounded-xl border border-zinc-200/80 bg-white px-3 pt-4 pb-2">
+              {history.daily14.map((d) => {
+                const pct = d.totalTokens > 0 ? Math.max(6, Math.round((d.totalTokens / maxDayTokens) * 100)) : 2;
+                return (
+                  <div
+                    key={d.date}
+                    className="group flex flex-1 flex-col items-center gap-1"
+                    title={`${d.date}: ${d.totalTokens.toLocaleString()} tokens (${d.sessions} 会话)`}
+                  >
+                    <div className="flex h-20 w-full items-end justify-center">
+                      <div
+                        style={{ height: `${pct}%` }}
+                        className={`w-full max-w-[20px] rounded-t-md transition-all ${
+                          d.totalTokens > 0
+                            ? "bg-zinc-800 group-hover:bg-blue-600"
+                            : "bg-zinc-100"
+                        }`}
+                      />
+                    </div>
+                    <span className="font-mono text-[9.5px] text-zinc-400">{d.label}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Current Session Summary */}
+      <div>
+        <div className="mb-2.5 text-[13px] font-semibold text-zinc-800">当前会话实时统计</div>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[
+            ["当前会话 Tokens", state.usage.totalTokens.toLocaleString()],
+            ["缓存命中率", `${state.cacheHitRate}%`],
+            ["当前上下文", state.contextTokens.toLocaleString()],
+            ["参考费用", `$${state.estimatedCostUsd.toFixed(4)}`],
+          ].map(([label, val]) => (
+            <div key={label} className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-4">
+              <div className="text-[11.5px] text-zinc-400">{label}</div>
+              <div className="mt-1 font-mono text-[17px] font-bold text-zinc-900">{val}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </>
+  );
+};
+
+export const UpdateCheckCard: React.FC = () => {
+  const [checking, setChecking] = useState(false);
+  const [result, setResult] = useState<{
+    ok?: boolean;
+    hasUpdate?: boolean;
+    latestVersion?: string;
+    releaseUrl?: string;
+    message?: string;
+    error?: string;
+  } | null>(null);
+
+  const checkUpdate = async () => {
+    setChecking(true);
+    try {
+      const res = await fetch("/api/app/check-update");
+      const data = await res.json();
+      setResult(data);
+    } catch (err) {
+      setResult({ ok: false, error: (err as Error).message });
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  return (
+    <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="text-[13.5px] font-semibold text-zinc-900">应用更新与项目仓库</div>
+          <div className="mt-0.5 text-[12px] text-zinc-500">检查 GitHub Releases 最新版本</div>
+        </div>
+        <div className="flex items-center gap-2">
+          <a
+            href="https://github.com/sunhy339/danCoder"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50"
+          >
+            <span>GitHub</span>
+            <ExternalLink className="h-3 w-3" />
+          </a>
+          <button
+            type="button"
+            disabled={checking}
+            onClick={() => void checkUpdate()}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+          >
+            {checking ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+            <span>检查更新</span>
+          </button>
+        </div>
+      </div>
+
+      {result && (
+        <div
+          className={`rounded-xl border px-3.5 py-2.5 text-[12px] ${
+            result.error
+              ? "border-rose-200 bg-rose-50 text-rose-700"
+              : result.hasUpdate
+                ? "border-blue-200 bg-blue-50 text-blue-700"
+                : "border-emerald-200 bg-emerald-50 text-emerald-700"
+          }`}
+        >
+          {result.error ? (
+            result.error
+          ) : result.hasUpdate ? (
+            <span>
+              发现新版本 <strong>v{result.latestVersion}</strong> —{" "}
+              <a href={result.releaseUrl} target="_blank" rel="noreferrer" className="underline">
+                前往下载安装包 ↗
+              </a>
+            </span>
+          ) : (
+            result.message || `当前已是最新版本 v${result.latestVersion}`
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
