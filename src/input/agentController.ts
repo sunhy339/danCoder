@@ -26,6 +26,7 @@ import { SessionStore } from "../core/sessionStore.js";
 import { createBuiltinTools } from "../tools/builtinTools.js";
 import { createWebTools } from "../tools/webTools.js";
 import { createImageGenTool } from "../tools/imageGenTool.js";
+import { createComputerUseTools, loadComputerUseConfig } from "../tools/computerUseTool.js";
 import { HookEngine } from "../tools/hookEngine.js";
 import { PermissionGate } from "../tools/permissionGate.js";
 import { createSandboxBackend } from "../tools/sandbox.js";
@@ -259,6 +260,7 @@ export class AgentController {
       ...createBuiltinTools(),
       ...createWebTools(this.config.webSearch),
       createImageGenTool(() => this.config),
+      ...(loadComputerUseConfig().enabled ? createComputerUseTools() : []),
       ...this.repoMapEngine.createTools(),
       ...this.persistentLsp.createTools(),
       this.skillLoader.createTool(),
@@ -919,6 +921,11 @@ export class AgentController {
     if (opts.proxyUrl !== undefined) this.config.proxyUrl = opts.proxyUrl;
     this.cachedModels = null;
     this.provider = this.buildProvider();
+    this.reactLoop = this.createLoop();
+  }
+
+  refreshToolPipeline(): void {
+    this.toolPipeline = this.createPipeline();
     this.reactLoop = this.createLoop();
   }
 

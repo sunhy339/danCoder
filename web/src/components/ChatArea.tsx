@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Copy,
   CornerDownRight,
+  Download,
   FileCode2,
   FileDiff,
   Folder,
@@ -19,6 +20,7 @@ import {
   Loader2,
   MessageCircleQuestion,
   MessageSquare,
+  Monitor,
   MoreHorizontal,
   Paperclip,
   Pencil,
@@ -142,6 +144,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [dragOver, setDragOver] = useState(false);
   const [browserEnabled, setBrowserEnabled] = useState(false);
   const [browserToggling, setBrowserToggling] = useState(false);
+  const [computerUseEnabled, setComputerUseEnabled] = useState(false);
+  const [computerUseToggling, setComputerUseToggling] = useState(false);
   const [agentTeamEnabled, setAgentTeamEnabled] = useState<boolean>(() => {
     try {
       return localStorage.getItem("dc_agent_team_enabled") === "1";
@@ -190,6 +194,12 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         if (d && typeof d.enabled === "boolean") setBrowserEnabled(d.enabled);
       })
       .catch(() => {});
+    fetch("/api/computer-use/status")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { enabled?: boolean } | null) => {
+        if (d && typeof d.enabled === "boolean") setComputerUseEnabled(d.enabled);
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -198,6 +208,12 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { enabled?: boolean } | null) => {
         if (d && typeof d.enabled === "boolean") setBrowserEnabled(d.enabled);
+      })
+      .catch(() => {});
+    fetch("/api/computer-use/status")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { enabled?: boolean } | null) => {
+        if (d && typeof d.enabled === "boolean") setComputerUseEnabled(d.enabled);
       })
       .catch(() => {});
     const onDown = (e: MouseEvent) => {
@@ -231,6 +247,30 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     }, 120);
     return () => clearTimeout(timer);
   }, [showPlusMenu, plusSearch]);
+
+  const toggleComputerUse = async () => {
+    if (computerUseToggling) return;
+    const next = !computerUseEnabled;
+    setComputerUseToggling(true);
+    try {
+      const res = await fetch("/api/computer-use/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: next }),
+      });
+      if (res.ok) {
+        const d = (await res.json()) as { enabled?: boolean };
+        setComputerUseEnabled(Boolean(d.enabled));
+        toast.success(d.enabled ? "已开启操作电脑" : "已关闭操作电脑");
+      } else {
+        toast.error("切换操作电脑失败");
+      }
+    } catch {
+      toast.error("无法连接到后端服务");
+    } finally {
+      setComputerUseToggling(false);
+    }
+  };
 
   const toggleBrowserControl = async () => {
     if (browserToggling) return;
@@ -595,31 +635,60 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           </div>
         </div>
 
-        {/* 对话 | 轨迹 Segmented Pill (shown once conversation has content) + Quick Side Chat Trigger */}
+        {/* 对话 | 轨迹 Segmented Pill (shown once conversation has content) + Export + Quick Side Chat Trigger */}
         <div className="relative flex shrink-0 items-center gap-1.5">
           {timeline.length > 0 && (
-            <div className="inline-flex rounded-lg border border-zinc-200/80 bg-[#F4F4F5] p-0.5 text-[12px]">
+            <>
+              <div className="inline-flex rounded-lg border border-zinc-200/80 bg-[#F4F4F5] p-0.5 text-[12px]">
+                <button
+                  onClick={() => setViewMode("chat")}
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-all cursor-pointer ${
+                    viewMode === "chat"
+                      ? "bg-white font-medium text-zinc-900 shadow-2xs"
+                      : "text-zinc-500 hover:text-zinc-800"
+                  }`}
+                >
+                  <MessageSquare className="h-3.5 w-3.5" /> 对话
+                </button>
+                <button
+                  onClick={() => setViewMode("trace")}
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-all cursor-pointer ${
+                    viewMode === "trace"
+                      ? "bg-white font-medium text-zinc-900 shadow-2xs"
+                      : "text-zinc-500 hover:text-zinc-800"
+                  }`}
+                >
+                  <Activity className="h-3.5 w-3.5" /> 轨迹
+                </button>
+              </div>
               <button
-                onClick={() => setViewMode("chat")}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-all cursor-pointer ${
-                  viewMode === "chat"
-                    ? "bg-white font-medium text-zinc-900 shadow-2xs"
-                    : "text-zinc-500 hover:text-zinc-800"
-                }`}
+                type="button"
+                onClick={async () => {
+                  try {
+                    const res = await fetch(`/api/sessions/${encodeURIComponent(state.sessionId)}/export`);
+                    const data = (await res.json()) as { markdown?: string; title?: string; error?: string };
+                    if (!res.ok || !data.markdown) {
+                      toast.error(data.error || "导出对话失败");
+                      return;
+                    }
+                    const blob = new Blob([data.markdown], { type: "text/markdown;charset=utf-8" });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = `${(data.title || state.sessionId).replace(/[\\/:*?"<>|]+/g, "_").slice(0, 48)}.md`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    toast.success("已导出当前对话为 Markdown");
+                  } catch (err) {
+                    toast.error(`导出失败: ${(err as Error).message}`);
+                  }
+                }}
+                title="导出当前对话为 Markdown"
+                className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
               >
-                <MessageSquare className="h-3.5 w-3.5" /> 对话
+                <Download className="h-4 w-4" />
               </button>
-              <button
-                onClick={() => setViewMode("trace")}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-all cursor-pointer ${
-                  viewMode === "trace"
-                    ? "bg-white font-medium text-zinc-900 shadow-2xs"
-                    : "text-zinc-500 hover:text-zinc-800"
-                }`}
-              >
-                <Activity className="h-3.5 w-3.5" /> 轨迹
-              </button>
-            </div>
+            </>
           )}
           <button
             onClick={() => (onOpenSideChat ? onOpenSideChat() : setShowHelpPopover((v) => !v))}
@@ -1161,7 +1230,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   }`}
                 >
                   <Plus className="h-4 w-4" />
-                  {(browserEnabled || agentTeamEnabled) && (
+                  {(browserEnabled || agentTeamEnabled || computerUseEnabled) && (
                     <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-blue-500 ring-2 ring-white" />
                   )}
                 </button>
@@ -1320,6 +1389,27 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                                 <span
                                   className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
                                     browserEnabled ? "translate-x-4.5" : "translate-x-0.5"
+                                  }`}
+                                />
+                              </span>
+                            </button>
+                            <button
+                              onClick={() => void toggleComputerUse()}
+                              disabled={computerUseToggling}
+                              className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] text-zinc-800 hover:bg-zinc-100 transition-colors cursor-pointer"
+                            >
+                              <span className="inline-flex items-center gap-2.5">
+                                <Monitor className="h-4 w-4 text-zinc-500" />
+                                <span>操作电脑</span>
+                              </span>
+                              <span
+                                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                                  computerUseEnabled ? "bg-blue-600" : "bg-zinc-200"
+                                }`}
+                              >
+                                <span
+                                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                                    computerUseEnabled ? "translate-x-4.5" : "translate-x-0.5"
                                   }`}
                                 />
                               </span>

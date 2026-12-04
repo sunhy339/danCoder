@@ -2,6 +2,7 @@ import http from "node:http";
 import type { AgentController } from "../../input/agentController.js";
 import type { PtyManager } from "../ptyManager.js";
 import type { WorkspaceRegistry } from "../workspaceRegistry.js";
+import type { ImBotManager } from "../imBotManager.js";
 
 export interface RouteContext {
   req: http.IncomingMessage;
@@ -12,6 +13,7 @@ export interface RouteContext {
   controller: AgentController;
   workspaceRegistry: WorkspaceRegistry;
   ptyManager: PtyManager;
+  imBotManager: ImBotManager;
   sessionContextTokens: Map<string, number>;
   buildStateSnapshot: () => Record<string, unknown>;
 }

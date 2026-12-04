@@ -21,6 +21,7 @@ import { renderDesktopHtml } from "./desktopHtml.js";
 import { PtyManager } from "./ptyManager.js";
 import { SchedulerEngine } from "./schedulerEngine.js";
 import { MobileGateway } from "./mobileGateway.js";
+import { ImBotManager } from "./imBotManager.js";
 import { WorkspaceRegistry } from "./workspaceRegistry.js";
 import { readJsonBody, sendJson, type RouteContext } from "./routes/routeContext.js";
 import { handleMarketplaceRoutes } from "./routes/marketplaceRoutes.js";
@@ -259,12 +260,31 @@ export async function startDesktopBridgeServer(
   const workspaceRegistry = new WorkspaceRegistry({ filePath: options.workspacesFilePath });
   workspaceRegistry.add(controller.config.workspaceRoot);
 
+  // Multi-channel IM Bot & Webhook notification manager
+  const imBotManager = new ImBotManager({
+    getStatusText: () =>
+      `DanCoder 运行状态\n工作区: ${controller.config.workspaceRoot}\n当前模型: ${controller.config.model}\n会话 ID: ${controller.getSessionId()}\n状态: ${controller.isRunning() ? "任务执行中" : "空闲就绪"}`,
+    interruptCurrent: () => controller.interrupt(),
+    startNewSession: () => {
+      void controller.submitInput("/clear").then(() => {
+        broadcast({ type: "state", state: buildStateSnapshot() });
+      });
+      return controller.getSessionId();
+    },
+    runPromptAndGetReply: async (prompt: string) => {
+      return controller.runEphemeralChat([{ role: "user", content: prompt }], {
+        systemPrompt: `You are DanCoder responding via IM remote control. Current workspace: ${controller.config.workspaceRoot}. Be concise, clear, and helpful.`,
+      });
+    },
+  });
+
   // Zero-dependency scheduled tasks & notification engine
   const schedulerEngine = new SchedulerEngine({
     runPrompt: (prompt, task) =>
       controller.runEphemeralChat([{ role: "user", content: prompt }], { model: task?.model }),
     onNotification: (notification) => {
       broadcast({ type: "notification", notification });
+      void imBotManager.broadcastTaskNotification(notification.title, notification.body).catch(() => {});
     },
   });
   schedulerEngine.start();
@@ -365,6 +385,7 @@ export async function startDesktopBridgeServer(
         controller,
         workspaceRegistry,
         ptyManager,
+        imBotManager,
         sessionContextTokens,
         buildStateSnapshot,
       };
@@ -1157,6 +1178,7 @@ export async function startDesktopBridgeServer(
     port: addr.port,
     close: async () => {
       unsubscribe();
+      imBotManager.dispose();
       await mobileGateway.stop();
       schedulerEngine.stop();
       ptyManager.disposeAll();

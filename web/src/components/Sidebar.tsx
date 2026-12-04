@@ -118,6 +118,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
     return () => window.removeEventListener("mousedown", onDown);
   }, [openMenuPath, showNotifPopover]);
 
+  const [pinnedSessions, setPinnedSessions] = useState<string[]>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem("dc_pinned_sessions") || "[]");
+      return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const togglePinSession = (sessionId: string) => {
+    setPinnedSessions((prev) => {
+      const exists = prev.includes(sessionId);
+      const next = exists ? prev.filter((id) => id !== sessionId) : [sessionId, ...prev];
+      try {
+        localStorage.setItem("dc_pinned_sessions", JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
   const openInExplorer = async (targetPath: string) => {
     setOpenMenuPath(null);
     try {
@@ -456,7 +478,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     {sessions.length === 0 ? (
                       <div className="px-3 py-2 text-[12px] text-zinc-400">暂无历史会话</div>
                     ) : (
-                      sessions.map((s) => {
+                      [...sessions]
+                        .sort((a, b) => {
+                          const pa = pinnedSessions.includes(a.sessionId) ? 1 : 0;
+                          const pb = pinnedSessions.includes(b.sessionId) ? 1 : 0;
+                          return pb - pa;
+                        })
+                        .map((s) => {
+                        const isPinned = pinnedSessions.includes(s.sessionId);
                         const isActive = activeView === "chat" && s.sessionId === activeSessionId;
                         const isRenaming = renamingSessionId === s.sessionId;
                         const isMenuOpen = openSessionMenuId === s.sessionId;
@@ -502,7 +531,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               />
                             ) : (
                               <>
-                                <span className="truncate text-[12.5px] flex-1 min-w-0">{s.preview}</span>
+                                <span className="inline-flex min-w-0 flex-1 items-center gap-1">
+                                  {isPinned && <Pin className="h-3 w-3 shrink-0 text-blue-500" />}
+                                  <span className="truncate text-[12.5px]">{s.preview}</span>
+                                </span>
                                 <span className={`shrink-0 text-[11px] text-zinc-400 ${isMenuOpen ? "hidden" : "group-hover:hidden"}`}>
                                   {formatRelTime(s.createdAt)}
                                 </span>
@@ -527,6 +559,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                       </button>
                                     </DropdownMenuTrigger>
                                     <DropdownMenuContent align="end" sideOffset={4} className="w-40">
+                                      <DropdownMenuItem onSelect={() => togglePinSession(s.sessionId)}>
+                                        {isPinned ? (
+                                          <>
+                                            <PinOff className="h-3.5 w-3.5 text-zinc-500" />
+                                            <span>取消置顶</span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <Pin className="h-3.5 w-3.5 text-zinc-500" />
+                                            <span>置顶对话</span>
+                                          </>
+                                        )}
+                                      </DropdownMenuItem>
                                       <DropdownMenuItem
                                         onSelect={() => {
                                           setRenameDraft(s.preview);

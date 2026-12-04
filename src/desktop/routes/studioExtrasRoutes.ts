@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { proxyFetch } from "../../core/proxyFetch.js";
+import { loadComputerUseConfig, saveComputerUseConfig } from "../../tools/computerUseTool.js";
 import {
   detectAvailableShells,
   loadTerminalConfig,
@@ -619,6 +620,62 @@ export async function handleStudioExtrasRoutes(ctx: RouteContext): Promise<boole
           ok: checks.every((c) => c.status !== "fail"),
           checkedAt: Date.now(),
           checks,
+        });
+        return true;
+      }
+
+      // 7. IM Integration (Telegram Bot + Feishu / DingTalk / WeCom Webhooks)
+      if (method === "GET" && pathname === "/api/im/status") {
+        sendJson(res, 200, ctx.imBotManager.getStatus());
+        return true;
+      }
+
+      if (method === "POST" && pathname === "/api/im/config") {
+        const body = await readJsonBody(req);
+        const status = await ctx.imBotManager.updateConfig(body as Record<string, unknown>);
+        sendJson(res, 200, status);
+        return true;
+      }
+
+      if (method === "POST" && pathname === "/api/im/test") {
+        const body = await readJsonBody(req);
+        const ch = String(body.channel ?? "");
+        if (ch !== "telegram" && ch !== "feishu" && ch !== "dingtalk" && ch !== "wecom") {
+          sendJson(res, 400, { ok: false, error: "Unsupported IM channel" });
+          return true;
+        }
+        const result = await ctx.imBotManager.testChannel(ch);
+        sendJson(res, 200, { ...result, status: ctx.imBotManager.getStatus() });
+        return true;
+      }
+
+      if (method === "POST" && pathname === "/api/im/telegram/stop") {
+        ctx.imBotManager.stopTelegram();
+        sendJson(res, 200, { ok: true, status: ctx.imBotManager.getStatus() });
+        return true;
+      }
+
+      // 8. Computer Use (Native Windows Desktop Control)
+      if (method === "GET" && pathname === "/api/computer-use/status") {
+        sendJson(res, 200, {
+          ...loadComputerUseConfig(),
+          platform: process.platform,
+          supported: process.platform === "win32",
+        });
+        return true;
+      }
+
+      if (method === "POST" && pathname === "/api/computer-use/config") {
+        const body = await readJsonBody(req);
+        const updated = saveComputerUseConfig({
+          enabled: typeof body.enabled === "boolean" ? body.enabled : undefined,
+          requireApproval: typeof body.requireApproval === "boolean" ? body.requireApproval : undefined,
+        });
+        controller.refreshToolPipeline();
+        sendJson(res, 200, {
+          ...updated,
+          platform: process.platform,
+          supported: process.platform === "win32",
         });
         return true;
       }

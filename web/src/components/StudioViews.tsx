@@ -12,6 +12,7 @@ import {
   Info,
   KeyRound,
   MessageSquare,
+  Monitor,
   Plus,
   Search,
   Shield,
@@ -30,9 +31,10 @@ import {
   UpdateCheckCard,
   UsageHistorySection,
 } from "./SettingsExtrasSections";
+import { ComputerUseSettingsSection, ImSettingsSection } from "./ImSettingsSection";
 export { ConnectorsMarketplace as ConnectorsView } from "./ConnectorsMarketplace";
 
-type SettingsTabId = "model" | "general" | "agents" | "memory" | "browser" | "usage" | "about";
+type SettingsTabId = "model" | "general" | "im" | "agents" | "memory" | "browser" | "computer" | "usage" | "about";
 
 interface BrowserAutomationStatus {
   enabled: boolean;
@@ -133,9 +135,11 @@ export const SettingsView: React.FC<{
   const navItems: Array<{ id: SettingsTabId; label: string; icon: React.ReactNode }> = [
     { id: "model", label: "模型配置", icon: <KeyRound className="h-4 w-4" /> },
     { id: "general", label: "通用与安全", icon: <Sliders className="h-4 w-4" /> },
+    { id: "im", label: "IM 接入", icon: <MessageSquare className="h-4 w-4" /> },
     { id: "agents", label: "Agents", icon: <Bot className="h-4 w-4" /> },
     { id: "memory", label: "项目记忆", icon: <BookOpen className="h-4 w-4" /> },
     { id: "browser", label: "浏览器操控", icon: <Globe className="h-4 w-4" /> },
+    { id: "computer", label: "操作电脑", icon: <Monitor className="h-4 w-4" /> },
     { id: "usage", label: "Token 用量", icon: <BarChart3 className="h-4 w-4" /> },
     { id: "about", label: "关于与诊断", icon: <Info className="h-4 w-4" /> },
   ].filter((it) => !navFilter.trim() || it.label.toLowerCase().includes(navFilter.trim().toLowerCase()));
@@ -466,9 +470,13 @@ export const SettingsView: React.FC<{
             </>
           )}
 
+          {section === "im" && <ImSettingsSection />}
+
           {section === "agents" && <AgentsSettingsSection />}
 
           {section === "memory" && <MemorySettingsSection />}
+
+          {section === "computer" && <ComputerUseSettingsSection />}
 
           {section === "usage" && <UsageHistorySection state={state} />}
 
