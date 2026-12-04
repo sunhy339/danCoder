@@ -345,6 +345,7 @@ type ToolCategory = "edit" | "shell" | "read" | "search" | "plan" | "web" | "sub
 function classifyTool(toolName: string): ToolCategory {
   const n = toolName.toLowerCase();
   if (n.includes("subagent")) return "subagent";
+  if (n.includes("background_task") || n.includes("task_output")) return "shell";
   if (n.includes("edit") || n.includes("write") || n.includes("patch") || n.includes("create_file")) return "edit";
   if (n.includes("shell") || n.includes("bash") || n.includes("exec") || n.includes("command")) return "shell";
   if (n.includes("read") || n.includes("list_dir") || n.includes("ls") || n.includes("repomap") || n.includes("repo_map")) {
@@ -377,6 +378,27 @@ function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
     return { category: cat, label: file ? `${verb} ${file}` : `${verb}文件`, filePath: rawPath || undefined };
   }
   if (cat === "shell") {
+    const n = item.toolName.toLowerCase();
+    if (n.includes("start_background_task")) {
+      const label =
+        (typeof args.label === "string" && args.label.trim()) ||
+        (typeof args.command === "string" && args.command.trim().slice(0, 48)) ||
+        "后台进程";
+      return { category: cat, label: `后台启动 · ${label}` };
+    }
+    if (n.includes("read_task_output")) {
+      const tid = typeof args.task_id === "string" ? args.task_id : "";
+      const lines = countOutputLines(item.output);
+      return {
+        category: cat,
+        label: tid ? `查看后台输出 · ${tid}` : "查看后台输出",
+        metaRight: lines > 0 ? `${lines} 行` : undefined,
+      };
+    }
+    if (n.includes("stop_background_task")) {
+      const tid = typeof args.task_id === "string" ? args.task_id : "";
+      return { category: cat, label: tid ? `停止后台任务 · ${tid}` : "停止后台任务" };
+    }
     const cmd =
       (typeof args.command === "string" && args.command) ||
       (typeof args.cmd === "string" && args.cmd) ||

@@ -384,6 +384,7 @@ export type AgentEvent =
       toolName: string;
       isError: boolean;
       summary: string;
+      output?: string;
       durationMs: number;
       truncatedRef?: string;
       diff?: string;

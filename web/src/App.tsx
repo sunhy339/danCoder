@@ -241,23 +241,29 @@ export const App: React.FC = () => {
           const tid = activeThinkingId.current;
           activeThinkingId.current = null;
           const now = Date.now();
-          updateTarget((prev) => [
-            ...prev.map((it) =>
+          updateTarget((prev) => {
+            const cleaned = prev.map((it) =>
               (tid && it.id === tid && it.kind === "thinking") || (it.kind === "thinking" && it.streaming)
                 ? { ...it, streaming: false, durationMs: it.startedAt ? now - it.startedAt : it.durationMs }
                 : it,
-            ),
-            {
-              id: nextId(),
-              kind: "tool",
-              callId: ev.callId,
-              toolName: ev.toolName,
-              args: ev.args ?? {},
-              status: "running",
-              output: "",
-              startedAt: now,
-            },
-          ]);
+            );
+            if (cleaned.some((it) => it.kind === "tool" && it.callId === ev.callId)) {
+              return cleaned;
+            }
+            return [
+              ...cleaned,
+              {
+                id: nextId(),
+                kind: "tool",
+                callId: ev.callId,
+                toolName: ev.toolName,
+                args: ev.args ?? {},
+                status: "running",
+                output: "",
+                startedAt: now,
+              },
+            ];
+          });
           break;
         }
         case "tool_output_delta": {
@@ -276,7 +282,7 @@ export const App: React.FC = () => {
                 ? {
                     ...it,
                     status: ev.isError ? "error" : "ok",
-                    output: ev.summary,
+                    output: ev.output || ev.summary,
                     diff: ev.diff,
                     durationMs:
                       typeof ev.durationMs === "number" && ev.durationMs > 0
@@ -674,7 +680,7 @@ export const App: React.FC = () => {
 
   const handleResolveApproval = async (callId: string, decision: string, reason?: string) => {
     setTimeline((prev) =>
-      prev.map((it) => (it.kind === "approval" && it.request.callId === callId ? { ...it, resolved: decision } : it)),
+      prev.filter((it) => !(it.kind === "approval" && it.request.callId === callId)),
     );
     await fetch("/api/approval", {
       method: "POST",

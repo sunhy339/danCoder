@@ -194,6 +194,7 @@ export class ToolPipeline implements ToolPipelineExecutor {
         toolName: result.toolName,
         isError: result.isError,
         summary: firstLine,
+        output: result.content.slice(0, 16_000),
         durationMs: result.durationMs,
         truncatedRef: result.truncatedRef,
         diff: result.diff,
