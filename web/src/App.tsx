@@ -589,6 +589,32 @@ export const App: React.FC = () => {
     setRightTab(tabId);
   };
 
+  useEffect(() => {
+    const onOpenFileEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ path?: string }>).detail;
+      if (!detail?.path) return;
+      let raw = detail.path.trim();
+      try {
+        raw = decodeURIComponent(raw);
+      } catch {
+        // ignore invalid URI encoding
+      }
+      // Strip file:// scheme and #L... line anchors
+      raw = raw.replace(/^file:\/+/i, "").replace(/#.*$/, "").replace(/\\/g, "/");
+      // If Windows path lost leading slash/has leading slash before drive letter (e.g. /D:/...)
+      if (/^\/[a-zA-Z]:\//.test(raw)) raw = raw.slice(1);
+      const wsNorm = state.workspaceRoot.replace(/\\/g, "/").replace(/\/+$/, "");
+      if (wsNorm && raw.toLowerCase().startsWith(wsNorm.toLowerCase() + "/")) {
+        raw = raw.slice(wsNorm.length + 1);
+      } else {
+        raw = raw.replace(/^\.\//, "").replace(/^\/+/, "");
+      }
+      if (raw) void handleOpenFileTab(raw);
+    };
+    window.addEventListener("dancoder:open-file", onOpenFileEvent);
+    return () => window.removeEventListener("dancoder:open-file", onOpenFileEvent);
+  }, [state.workspaceRoot]);
+
   const handleOpenDiffTab = async (relPath: string) => {
     const tabId = `diff:${relPath || "all"}`;
     const res = await fetch(`/api/git-diff?path=${encodeURIComponent(relPath)}`);

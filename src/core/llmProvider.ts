@@ -186,8 +186,13 @@ export class OpenAICompatProvider implements LLMProvider {
           const delta = choice.delta as Record<string, unknown> | undefined;
           if (!delta) continue;
 
-          if (typeof delta.reasoning_content === "string" && delta.reasoning_content) {
-            yield { type: "thinking_delta", delta: delta.reasoning_content };
+          const reasoningChunk =
+            (typeof delta.reasoning_content === "string" && delta.reasoning_content) ||
+            (typeof delta.reasoning === "string" && delta.reasoning) ||
+            (typeof delta.thinking === "string" && delta.thinking) ||
+            "";
+          if (reasoningChunk) {
+            yield { type: "thinking_delta", delta: reasoningChunk };
           }
           if (typeof delta.content === "string" && delta.content) {
             yield { type: "text_delta", delta: delta.content };

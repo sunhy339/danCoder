@@ -190,6 +190,38 @@ export const MarkdownView: React.FC<{ content: string }> = ({ content }) => {
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[[rehypeHighlight, { detect: true, ignoreMissing: true }]]}
         components={{
+          a: ({ href, children, ...props }) => {
+            const rawHref = (href ?? "").trim();
+            const isExternal = /^(https?:|mailto:|tel:)/i.test(rawHref);
+            const isAnchor = rawHref.startsWith("#");
+            if (rawHref && !isExternal && !isAnchor) {
+              return (
+                <a
+                  href={rawHref}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    window.dispatchEvent(new CustomEvent("dancoder:open-file", { detail: { path: rawHref } }));
+                  }}
+                  title={`在工作台打开 ${rawHref}`}
+                  className="text-blue-600 underline decoration-blue-300 underline-offset-2 hover:text-blue-700 hover:decoration-blue-500 cursor-pointer"
+                  {...props}
+                >
+                  {children}
+                </a>
+              );
+            }
+            return (
+              <a
+                href={rawHref}
+                target={isExternal ? "_blank" : undefined}
+                rel={isExternal ? "noreferrer" : undefined}
+                className="text-blue-600 underline decoration-blue-300 underline-offset-2 hover:text-blue-700"
+                {...props}
+              >
+                {children}
+              </a>
+            );
+          },
           pre: ({ children }) => <PreBlock>{children}</PreBlock>,
           code: ({ className, children, ...props }) => {
             const isBlock = Boolean(className && className.includes("hljs"));
