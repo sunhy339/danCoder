@@ -313,11 +313,32 @@ export async function searchClawHubSkills(query: string, limit = 24): Promise<Cl
   }));
 }
 
+const DETAIL_CACHE_TTL_MS = 10 * 60 * 1000;
+const detailCache = new Map<string, { expiresAt: number; payload: SkillDetailPayload }>();
+
+function getCachedDetail(key: string): SkillDetailPayload | null {
+  const hit = detailCache.get(key);
+  if (!hit) return null;
+  if (Date.now() > hit.expiresAt) {
+    detailCache.delete(key);
+    return null;
+  }
+  return hit.payload;
+}
+
+function setCachedDetail(key: string, payload: SkillDetailPayload): SkillDetailPayload {
+  detailCache.set(key, { expiresAt: Date.now() + DETAIL_CACHE_TTL_MS, payload });
+  return payload;
+}
+
 export async function fetchClawHubSkillDetail(slug: string): Promise<SkillDetailPayload> {
   const safeSlug = slug.trim();
   if (!safeSlug || !/^[a-zA-Z0-9._-]+$/.test(safeSlug)) {
     throw new Error("Invalid ClawHub skill slug");
   }
+  const cacheKey = `clawhub:${safeSlug}`;
+  const cached = getCachedDetail(cacheKey);
+  if (cached) return cached;
 
   const [metaRes, versionsRes, skillMdRes] = await Promise.all([
     fetch(`${CLAWHUB_BASE}/skills/${encodeURIComponent(safeSlug)}`, { signal: AbortSignal.timeout(9000) }),
@@ -429,7 +450,7 @@ export async function fetchClawHubSkillDetail(slug: string): Promise<SkillDetail
     ? `https://clawhub.ai/${ownerHandle}/${safeSlug}`
     : `https://clawhub.ai/skills/${safeSlug}`;
 
-  return {
+  const payload: SkillDetailPayload = {
     sourceKind: "clawhub",
     slug: safeSlug,
     displayName: meta.skill?.displayName || safeSlug,
@@ -465,6 +486,7 @@ export async function fetchClawHubSkillDetail(slug: string): Promise<SkillDetail
       localRisks,
     },
   };
+  return setCachedDetail(cacheKey, payload);
 }
 
 export async function fetchClawHubSkillFile(slug: string, relPath: string): Promise<string> {
@@ -541,27 +563,40 @@ export async function fetchSkillsShDetail(source: string, skillId: string, insta
   if (!source || !skillId || !/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(source)) {
     throw new Error("Invalid Skills.sh source or skillId");
   }
+  const cacheKey = `skillsh:${source}:${skillId}`;
+  const cached = getCachedDetail(cacheKey);
+  if (cached) return cached;
+
   const candidates = [
+    `https://cdn.jsdelivr.net/gh/${source}@main/skills/${skillId}/SKILL.md`,
+    `https://cdn.jsdelivr.net/gh/${source}@main/${skillId}/SKILL.md`,
     `https://raw.githubusercontent.com/${source}/main/skills/${skillId}/SKILL.md`,
     `https://raw.githubusercontent.com/${source}/main/${skillId}/SKILL.md`,
+    `https://cdn.jsdelivr.net/gh/${source}@master/skills/${skillId}/SKILL.md`,
     `https://raw.githubusercontent.com/${source}/master/skills/${skillId}/SKILL.md`,
     `https://raw.githubusercontent.com/${source}/master/${skillId}/SKILL.md`,
+    `https://cdn.jsdelivr.net/gh/${source}@main/SKILL.md`,
     `https://raw.githubusercontent.com/${source}/main/SKILL.md`,
   ];
+
+  const ac = new AbortController();
+  const timeout = setTimeout(() => ac.abort(), 7000);
   let rawMd = "";
-  for (const url of candidates) {
-    try {
-      const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
-      if (r.ok) {
+  try {
+    rawMd = await Promise.any(
+      candidates.map(async (url) => {
+        const r = await fetch(url, { signal: ac.signal });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const text = await r.text();
-        if (text.trim().length > 10) {
-          rawMd = text;
-          break;
-        }
-      }
-    } catch {
-      // next candidate
-    }
+        if (text.trim().length <= 10) throw new Error("Empty SKILL.md");
+        ac.abort();
+        return text;
+      }),
+    );
+  } catch {
+    rawMd = "";
+  } finally {
+    clearTimeout(timeout);
   }
   if (!rawMd) {
     throw new Error(`未能在 GitHub 仓库 ${source} 找到 ${skillId}/SKILL.md`);
@@ -571,7 +606,7 @@ export async function fetchSkillsShDetail(source: string, skillId: string, insta
   const localRisks = analyzeSkillStaticRisks(rawMd, ["SKILL.md"]);
   const author = source.split("/")[0] || source;
 
-  return {
+  const payload: SkillDetailPayload = {
     sourceKind: "skillsh",
     slug: skillId,
     displayName: frontmatter.name || skillId,
@@ -599,6 +634,7 @@ export async function fetchSkillsShDetail(source: string, skillId: string, insta
       localRisks,
     },
   };
+  return setCachedDetail(cacheKey, payload);
 }
 
 export function buildLocalSkillDetail(
