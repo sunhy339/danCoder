@@ -36,6 +36,7 @@ import {
 import { toast } from "sonner";
 import type { AppState, FileEntry, GitChange } from "../types";
 import { CodeFileView, DiffView, MarkdownView } from "./MarkdownView";
+import { CodeEditor } from "./CodeEditor";
 import { Dropdown, type DropdownOption } from "./Dropdown";
 import { TerminalDrawer } from "./TerminalDrawer";
 
@@ -1214,40 +1215,28 @@ export const Inspector: React.FC<InspectorProps> = ({
                     </div>
                   ) : mode === "edit" ? (
                     isMd ? (
-                      /* Markdown Split-Screen Live Editor */
+                      /* Markdown Split-Screen Live Editor (CodeMirror 6 + Live Preview) */
                       <div className="grid h-full grid-cols-2 divide-x divide-[#EFEFEF]">
-                        <textarea
+                        <CodeEditor
                           value={draft ?? currentOpenTab.content}
-                          onChange={(e) =>
-                            setEditDrafts((prev) => ({ ...prev, [currentOpenTab.id]: e.target.value }))
+                          filePath={currentOpenTab.path}
+                          onChange={(val) =>
+                            setEditDrafts((prev) => ({ ...prev, [currentOpenTab.id]: val }))
                           }
-                          onKeyDown={(e) => {
-                            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
-                              e.preventDefault();
-                              void saveEditedFile(currentOpenTab);
-                            }
-                          }}
-                          spellCheck={false}
-                          className="h-full w-full resize-none bg-[#FAFAFA] p-4 font-mono text-[12.5px] leading-relaxed text-zinc-800 outline-none"
+                          onSave={() => void saveEditedFile(currentOpenTab)}
                         />
                         <div className="h-full overflow-y-auto bg-white px-6 py-5">
                           <MarkdownView content={draft ?? currentOpenTab.content} />
                         </div>
                       </div>
                     ) : (
-                      <textarea
+                      <CodeEditor
                         value={draft ?? currentOpenTab.content}
-                        onChange={(e) =>
-                          setEditDrafts((prev) => ({ ...prev, [currentOpenTab.id]: e.target.value }))
+                        filePath={currentOpenTab.path}
+                        onChange={(val) =>
+                          setEditDrafts((prev) => ({ ...prev, [currentOpenTab.id]: val }))
                         }
-                        onKeyDown={(e) => {
-                          if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
-                            e.preventDefault();
-                            void saveEditedFile(currentOpenTab);
-                          }
-                        }}
-                        spellCheck={false}
-                        className="h-full w-full resize-none bg-white p-4 font-mono text-[12.5px] leading-relaxed text-zinc-800 outline-none"
+                        onSave={() => void saveEditedFile(currentOpenTab)}
                       />
                     )
                   ) : isMd && mode === "preview" ? (
@@ -1257,9 +1246,11 @@ export const Inspector: React.FC<InspectorProps> = ({
                       </div>
                     </div>
                   ) : (
-                    <div className="h-full overflow-y-auto p-3.5">
-                      <CodeFileView filePath={currentOpenTab.path} content={currentOpenTab.content} />
-                    </div>
+                    <CodeEditor
+                      value={currentOpenTab.content}
+                      filePath={currentOpenTab.path}
+                      readOnly
+                    />
                   )}
                 </div>
               </div>

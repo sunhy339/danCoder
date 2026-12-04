@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Download,
   EyeOff,
   Folder,
   FolderOpen,
@@ -518,6 +519,37 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                       >
                                         <Pencil className="h-3.5 w-3.5 text-zinc-500" />
                                         <span>重命名</span>
+                                      </DropdownMenuItem>
+                                      <DropdownMenuItem
+                                        onSelect={async () => {
+                                          try {
+                                            const res = await fetch(
+                                              `/api/sessions/${encodeURIComponent(s.sessionId)}/export`,
+                                            );
+                                            const data = await res.json();
+                                            if (!res.ok || !data.markdown) {
+                                              toast.error(data.error || "导出失败");
+                                              return;
+                                            }
+                                            const blob = new Blob([data.markdown], {
+                                              type: "text/markdown;charset=utf-8",
+                                            });
+                                            const url = URL.createObjectURL(blob);
+                                            const a = document.createElement("a");
+                                            const safeName = (data.title || s.sessionId)
+                                              .replace(/[\\/:*?"<>|]+/g, "_")
+                                              .slice(0, 48);
+                                            a.href = url;
+                                            a.download = `${safeName}.md`;
+                                            a.click();
+                                            URL.revokeObjectURL(url);
+                                          } catch (err) {
+                                            toast.error(`导出失败: ${(err as Error).message}`);
+                                          }
+                                        }}
+                                      >
+                                        <Download className="h-3.5 w-3.5 text-zinc-500" />
+                                        <span>导出 Markdown</span>
                                       </DropdownMenuItem>
                                       <DropdownMenuItem
                                         onSelect={() => {

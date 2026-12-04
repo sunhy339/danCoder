@@ -19,6 +19,8 @@ import {
   Loader2,
   MessageCircleQuestion,
   MessageSquare,
+  Mic,
+  MicOff,
   MoreHorizontal,
   Paperclip,
   Pencil,
@@ -763,6 +765,9 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [polishing, setPolishing] = useState(false);
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
   const [branches, setBranches] = useState<string[]>([]);
+  const [worktrees, setWorktrees] = useState<Array<{ path: string; head: string; branch: string; isMain: boolean }>>([]);
+  const [newWorktreeName, setNewWorktreeName] = useState("");
+  const [creatingWorktree, setCreatingWorktree] = useState(false);
   const [showBranchMenu, setShowBranchMenu] = useState(false);
   const [showWsMenu, setShowWsMenu] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
@@ -869,12 +874,63 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     setShowBranchMenu(next);
     if (next) {
       try {
-        const res = await fetch("/api/git-branches");
-        const data = (await res.json()) as { branches?: string[] };
-        setBranches(data.branches ?? []);
+        const [brRes, wtRes] = await Promise.all([
+          fetch("/api/git-branches"),
+          fetch("/api/git-worktrees"),
+        ]);
+        const brData = (await brRes.json()) as { branches?: string[] };
+        setBranches(brData.branches ?? []);
+        const wtData = (await wtRes.json()) as {
+          worktrees?: Array<{ path: string; head: string; branch: string; isMain: boolean }>;
+        };
+        setWorktrees(wtData.worktrees ?? []);
       } catch {
         setBranches([]);
+        setWorktrees([]);
       }
+    }
+  };
+
+  const createWorktree = async () => {
+    if (creatingWorktree) return;
+    setCreatingWorktree(true);
+    try {
+      const res = await fetch("/api/git-worktrees/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: newWorktreeName.trim() }),
+      });
+      const data = (await res.json()) as { ok?: boolean; path?: string; branch?: string; error?: string };
+      if (!res.ok || !data.path) {
+        toast.error(data.error || "创建 Worktree 失败");
+        return;
+      }
+      setNewWorktreeName("");
+      setShowBranchMenu(false);
+      toast.success(`已创建隔离工作树: ${data.branch}`);
+      onSwitchWorkspace?.(data.path);
+    } catch (err) {
+      toast.error(`创建 Worktree 失败: ${(err as Error).message}`);
+    } finally {
+      setCreatingWorktree(false);
+    }
+  };
+
+  const removeWorktree = async (wtPath: string) => {
+    try {
+      const res = await fetch("/api/git-worktrees/remove", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: wtPath }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok) {
+        toast.error(data.error || "移除 Worktree 失败");
+        return;
+      }
+      setWorktrees((prev) => prev.filter((w) => w.path !== wtPath));
+    } catch (err) {
+      toast.error(`移除失败: ${(err as Error).message}`);
     }
   };
 
@@ -902,6 +958,70 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     () => timeline.filter((it): it is Extract<TimelineItem, { kind: "user" }> => it.kind === "user"),
     [timeline],
   );
+
+  const [listening, setListening] = useState(false);
+  const recognitionRef = useRef<any>(null);
+
+  const toggleVoiceInput = () => {
+    if (listening) {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      setListening(false);
+      return;
+    }
+    const SpeechRec =
+      (window as unknown as { SpeechRecognition?: any; webkitSpeechRecognition?: any }).SpeechRecognition ||
+      (window as unknown as { webkitSpeechRecognition?: any }).webkitSpeechRecognition;
+    if (!SpeechRec) {
+      toast.error("当前环境不支持 Web Speech 语音输入（建议使用 Chrome / Edge）");
+      return;
+    }
+    try {
+      const rec = new SpeechRec();
+      rec.lang = "zh-CN";
+      rec.continuous = true;
+      rec.interimResults = false;
+      rec.onresult = (event: any) => {
+        let transcript = "";
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          if (event.results[i].isFinal) {
+            transcript += event.results[i][0]?.transcript || "";
+          }
+        }
+        if (transcript.trim()) {
+          setInput((prev) => (prev ? `${prev} ${transcript.trim()}` : transcript.trim()));
+        }
+      };
+      rec.onerror = (event: any) => {
+        setListening(false);
+        if (event?.error && event.error !== "aborted" && event.error !== "no-speech") {
+          toast.error(`语音识别出错: ${event.error}`);
+        }
+      };
+      rec.onend = () => {
+        setListening(false);
+      };
+      recognitionRef.current = rec;
+      rec.start();
+      setListening(true);
+    } catch (err) {
+      setListening(false);
+      toast.error(`无法启动语音输入: ${(err as Error).message}`);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // ignore
+      }
+    };
+  }, []);
 
   const handlePolishPrompt = async () => {
     const raw = input.trim();
@@ -1944,6 +2064,20 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 />
 
                 <button
+                  type="button"
+                  onClick={toggleVoiceInput}
+                  disabled={busy}
+                  title={listening ? "点击停止语音输入" : "语音输入 (Web Speech)"}
+                  className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer disabled:opacity-35 ${
+                    listening
+                      ? "bg-rose-50 text-rose-600 ring-1 ring-rose-300 animate-pulse"
+                      : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800"
+                  }`}
+                >
+                  {listening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+                </button>
+
+                <button
                   onClick={() => void handlePolishPrompt()}
                   disabled={!input.trim() || polishing || busy}
                   title="AI 润色当前输入提示词"
@@ -2081,25 +2215,98 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       <ChevronDown className="h-3 w-3 text-zinc-400" />
                     </button>
                     {showBranchMenu && (
-                      <div className="absolute bottom-7 left-0 z-40 max-h-48 w-44 overflow-y-auto rounded-xl border border-zinc-200 bg-white p-1 shadow-xl text-[12px]">
-                        {branches.length === 0 ? (
-                          <div className="px-2.5 py-1.5 text-zinc-400">暂无其他分支</div>
-                        ) : (
-                          branches.map((b) => (
+                      <div className="absolute bottom-7 left-0 z-40 w-64 rounded-2xl border border-[var(--dc-border)] bg-white p-2 shadow-[var(--dc-shadow-lg)] text-[12px]">
+                        <div className="px-2 pb-1 text-[10.5px] font-medium text-zinc-400">本地分支</div>
+                        <div className="max-h-36 overflow-y-auto space-y-0.5">
+                          {branches.length === 0 ? (
+                            <div className="px-2 py-1 text-zinc-400">暂无其他分支</div>
+                          ) : (
+                            branches.map((b) => (
+                              <button
+                                key={b}
+                                onClick={() => void checkoutBranch(b)}
+                                className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left font-mono cursor-pointer ${
+                                  b === state.gitBranch
+                                    ? "bg-zinc-100 font-semibold text-zinc-900"
+                                    : "text-zinc-600 hover:bg-zinc-50"
+                                }`}
+                              >
+                                <span className="truncate">{b}</span>
+                                {b === state.gitBranch && <Check className="h-3 w-3 shrink-0 text-blue-600" />}
+                              </button>
+                            ))
+                          )}
+                        </div>
+
+                        <div className="my-2 border-t border-zinc-100 pt-2">
+                          <div className="px-2 pb-1 text-[10.5px] font-medium text-zinc-400">
+                            独立 Worktree 工作树
+                          </div>
+                          {worktrees.length > 0 && (
+                            <div className="mb-2 max-h-28 overflow-y-auto space-y-0.5">
+                              {worktrees.map((wt) => {
+                                const isCur = wt.path.toLowerCase() === state.workspaceRoot.toLowerCase();
+                                return (
+                                  <div
+                                    key={wt.path}
+                                    className={`group flex items-center justify-between gap-1 rounded-lg px-2 py-1 ${
+                                      isCur ? "bg-blue-50/70 text-blue-900" : "hover:bg-zinc-50 text-zinc-700"
+                                    }`}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setShowBranchMenu(false);
+                                        if (!isCur) onSwitchWorkspace?.(wt.path);
+                                      }}
+                                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
+                                      title={wt.path}
+                                    >
+                                      <span className="truncate font-mono text-[11.5px]">{wt.branch}</span>
+                                      {wt.isMain && (
+                                        <span className="shrink-0 rounded bg-zinc-100 px-1 py-0.2 text-[9.5px] text-zinc-500">
+                                          主树
+                                        </span>
+                                      )}
+                                    </button>
+                                    {!wt.isMain && !isCur && (
+                                      <button
+                                        type="button"
+                                        onClick={() => void removeWorktree(wt.path)}
+                                        title="清理此 Worktree"
+                                        className="rounded p-0.5 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                                      >
+                                        <Trash2 className="h-3 w-3" />
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                          <div className="flex items-center gap-1 px-1">
+                            <input
+                              value={newWorktreeName}
+                              onChange={(e) => setNewWorktreeName(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") {
+                                  e.preventDefault();
+                                  void createWorktree();
+                                }
+                              }}
+                              placeholder="隔离分支名（可选）..."
+                              className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-[#FAFAFA] px-2 py-1 text-[11.5px] text-zinc-800 outline-none focus:border-blue-500 focus:bg-white"
+                            />
                             <button
-                              key={b}
-                              onClick={() => void checkoutBranch(b)}
-                              className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left font-mono cursor-pointer ${
-                                b === state.gitBranch
-                                  ? "bg-zinc-100 font-semibold text-zinc-900"
-                                  : "text-zinc-600 hover:bg-zinc-50"
-                              }`}
+                              type="button"
+                              disabled={creatingWorktree}
+                              onClick={() => void createWorktree()}
+                              className="shrink-0 rounded-lg bg-zinc-900 px-2 py-1 text-[11px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
                             >
-                              <span className="truncate">{b}</span>
-                              {b === state.gitBranch && <Check className="h-3 w-3 text-blue-600" />}
+                              {creatingWorktree ? "..." : "新建"}
                             </button>
-                          ))
-                        )}
+                          </div>
+                        </div>
                       </div>
                     )}
                   </div>

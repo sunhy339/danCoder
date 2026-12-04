@@ -1132,6 +1132,107 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      if (method === "GET" && pathname === "/api/git-worktrees") {
+        try {
+          const out = execFileSync("git", ["worktree", "list", "--porcelain"], {
+            cwd: controller.config.workspaceRoot,
+            encoding: "utf8",
+            timeout: 5000,
+          });
+          const worktrees: Array<{ path: string; head: string; branch: string; isMain: boolean }> = [];
+          const blocks = out.trim().split(/\r?\n\r?\n/);
+          for (let idx = 0; idx < blocks.length; idx++) {
+            const block = blocks[idx];
+            if (!block.trim()) continue;
+            let wtPath = "";
+            let head = "";
+            let branch = "";
+            for (const line of block.split(/\r?\n/)) {
+              if (line.startsWith("worktree ")) wtPath = path.resolve(line.slice("worktree ".length).trim());
+              else if (line.startsWith("HEAD ")) head = line.slice("HEAD ".length).trim().slice(0, 7);
+              else if (line.startsWith("branch ")) {
+                branch = line.slice("branch ".length).trim().replace(/^refs\/heads\//, "");
+              }
+            }
+            if (wtPath) {
+              worktrees.push({ path: wtPath, head, branch: branch || "(detached)", isMain: idx === 0 });
+            }
+          }
+          sendJson(res, 200, {
+            ok: true,
+            isGit: true,
+            currentPath: path.resolve(controller.config.workspaceRoot),
+            worktrees,
+          });
+        } catch {
+          sendJson(res, 200, {
+            ok: true,
+            isGit: false,
+            currentPath: path.resolve(controller.config.workspaceRoot),
+            worktrees: [],
+          });
+        }
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/git-worktrees/create") {
+        const body = await readJsonBody(req);
+        const rawName = String(body.name ?? "").trim();
+        const safeSlug = (rawName || `wt-${Date.now().toString(36).slice(-5)}`)
+          .replace(/[^a-zA-Z0-9._-]+/g, "-")
+          .replace(/^-+|-+$/g, "");
+        if (!safeSlug) {
+          sendJson(res, 400, { error: "无效的 worktree 名称" });
+          return;
+        }
+        try {
+          const toplevel = path.resolve(
+            execFileSync("git", ["rev-parse", "--show-toplevel"], {
+              cwd: controller.config.workspaceRoot,
+              encoding: "utf8",
+              timeout: 4000,
+            }).trim(),
+          );
+          const repoName = path.basename(toplevel);
+          const wtBaseDir = path.join(path.dirname(toplevel), ".dancoder-worktrees");
+          fs.mkdirSync(wtBaseDir, { recursive: true });
+          const targetDir = path.join(wtBaseDir, `${repoName}-${safeSlug}`);
+          const branchName = `dancoder/${safeSlug}`;
+          execFileSync("git", ["worktree", "add", "-b", branchName, targetDir], {
+            cwd: toplevel,
+            encoding: "utf8",
+            timeout: 15000,
+          });
+          workspaceRegistry.add(targetDir);
+          sendJson(res, 200, { ok: true, path: targetDir, branch: branchName });
+        } catch (err) {
+          sendJson(res, 500, { error: (err as Error).message });
+        }
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/git-worktrees/remove") {
+        const body = await readJsonBody(req);
+        const targetPath = String(body.path ?? "").trim();
+        if (!targetPath) {
+          sendJson(res, 400, { error: "path is required" });
+          return;
+        }
+        try {
+          const resolvedTarget = path.resolve(targetPath);
+          execFileSync("git", ["worktree", "remove", "--force", resolvedTarget], {
+            cwd: controller.config.workspaceRoot,
+            encoding: "utf8",
+            timeout: 10000,
+          });
+          workspaceRegistry.remove(resolvedTarget);
+          sendJson(res, 200, { ok: true });
+        } catch (err) {
+          sendJson(res, 500, { error: (err as Error).message });
+        }
+        return;
+      }
+
       // Multi-workspace management endpoints
       if (method === "GET" && pathname === "/api/workspaces") {
         sendJson(res, 200, {
@@ -1411,6 +1512,68 @@ export async function startDesktopBridgeServer(
           return;
         }
         sendJson(res, 200, { ok: true, state: buildStateSnapshot() });
+        return;
+      }
+
+      if (method === "GET" && pathname.startsWith("/api/sessions/") && pathname.endsWith("/export")) {
+        const sessionId = decodeURIComponent(
+          pathname.slice("/api/sessions/".length, -"/export".length),
+        ).trim();
+        if (!sessionId) {
+          sendJson(res, 400, { error: "sessionId is required" });
+          return;
+        }
+        const store = new SessionStore(
+          controller.config.sessionsDir,
+          controller.config.workspaceRoot,
+          controller.config.model,
+          sessionId,
+        );
+        if (!store.isPersisted()) {
+          sendJson(res, 404, { error: "Session not found" });
+          return;
+        }
+        const titlePath = path.join(controller.config.sessionsDir, sessionId, "title.txt");
+        let title = sessionId;
+        try {
+          if (fs.existsSync(titlePath)) {
+            const custom = fs.readFileSync(titlePath, "utf8").trim();
+            if (custom) title = custom;
+          }
+        } catch {
+          // ignore
+        }
+        const msgs = store.getActiveViewMessages();
+        const lines: string[] = [
+          `# ${title}`,
+          "",
+          `- **Session ID**: \`${sessionId}\``,
+          `- **Workspace**: \`${controller.config.workspaceRoot}\``,
+          `- **Exported**: ${new Date().toISOString()}`,
+          "",
+          "---",
+          "",
+        ];
+        for (const m of msgs) {
+          if (m.role === "user") {
+            lines.push("## 用户", "", m.content || "", "");
+          } else if (m.role === "assistant") {
+            lines.push("## DanCoder", "");
+            if (m.thinking) {
+              lines.push("<details><summary>思考过程</summary>", "", m.thinking, "", "</details>", "");
+            }
+            if (m.content) {
+              lines.push(m.content, "");
+            }
+            if (m.toolCalls && m.toolCalls.length > 0) {
+              for (const tc of m.toolCalls) {
+                lines.push(`> **工具调用**: \`${tc.name}\``, "");
+              }
+            }
+          }
+        }
+        const markdown = lines.join("\n");
+        sendJson(res, 200, { ok: true, sessionId, title, markdown });
         return;
       }
 
