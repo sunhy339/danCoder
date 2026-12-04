@@ -546,7 +546,31 @@ export const App: React.FC = () => {
   const handleOpenDiffTab = async (relPath: string) => {
     const tabId = `diff:${relPath || "all"}`;
     const res = await fetch(`/api/git-diff?path=${encodeURIComponent(relPath)}`);
-    const data = (await res.json()) as { diff?: string };
+    const data = (await res.json()) as { diff?: string; synthetic?: boolean };
+
+    // Also look up the latest tool-captured diff for this file in the current timeline
+    const normTarget = relPath.replace(/\\/g, "/").replace(/^\.\//, "");
+    let timelineDiff = "";
+    if (normTarget) {
+      for (let i = timeline.length - 1; i >= 0; i--) {
+        const it = timeline[i];
+        if (it.kind !== "tool" || !it.diff) continue;
+        const a = it.args || {};
+        const p = String(a.path || a.file_path || a.filePath || a.target_file || "")
+          .replace(/\\/g, "/")
+          .replace(/^\.\//, "");
+        if (p === normTarget || p.endsWith(`/${normTarget}`) || normTarget.endsWith(`/${p}`)) {
+          timelineDiff = it.diff;
+          break;
+        }
+      }
+    }
+
+    const bestDiff =
+      data.diff?.trim() && !data.synthetic
+        ? data.diff
+        : timelineDiff.trim() || data.diff?.trim() || "(暂无未暂存改动)";
+
     const title = relPath ? relPath.split("/").pop() || relPath : "All Diff";
     setOpenTabs((prev) => {
       const exists = prev.some((t) => t.id === tabId);
@@ -555,7 +579,7 @@ export const App: React.FC = () => {
         title,
         kind: "diff",
         path: relPath,
-        content: data.diff?.trim() || "(暂无未暂存改动)",
+        content: bestDiff,
       };
       return exists ? prev.map((t) => (t.id === tabId ? nextTab : t)) : [...prev, nextTab];
     });

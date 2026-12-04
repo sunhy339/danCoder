@@ -831,18 +831,48 @@ export async function startDesktopBridgeServer(
 
       if (method === "GET" && pathname === "/api/git-diff") {
         const relPath = parsedUrl.searchParams.get("path") ?? "";
+        let diff = "";
+        let synthetic = false;
         try {
           const args = relPath ? ["diff", "--", relPath] : ["diff"];
-          const diff = execFileSync("git", args, {
+          diff = execFileSync("git", args, {
             cwd: controller.config.workspaceRoot,
             encoding: "utf8",
             timeout: 4000,
             maxBuffer: 1024 * 1024,
           });
-          sendJson(res, 200, { path: relPath, diff });
+          if (!diff.trim() && relPath) {
+            diff = execFileSync("git", ["diff", "--cached", "--", relPath], {
+              cwd: controller.config.workspaceRoot,
+              encoding: "utf8",
+              timeout: 4000,
+              maxBuffer: 1024 * 1024,
+            });
+          }
         } catch {
-          sendJson(res, 200, { path: relPath, diff: "" });
+          diff = "";
         }
+        // Fallback for untracked files or non-git workspaces: synthesize unified diff from current file content
+        if (!diff.trim() && relPath) {
+          try {
+            const abs = resolveSafePath(controller.config.workspaceRoot, relPath);
+            if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+              const raw = fs.readFileSync(abs, "utf8").slice(0, 80_000);
+              const lines = raw.split(/\r?\n/);
+              const normalizedRel = relPath.replace(/\\/g, "/");
+              diff = [
+                `--- /dev/null`,
+                `+++ b/${normalizedRel}`,
+                `@@ -0,0 +1,${lines.length} @@`,
+                ...lines.map((l) => `+${l}`),
+              ].join("\n");
+              synthetic = true;
+            }
+          } catch {
+            // ignore
+          }
+        }
+        sendJson(res, 200, { path: relPath, diff, synthetic });
         return;
       }
 
