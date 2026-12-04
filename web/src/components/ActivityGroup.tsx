@@ -59,6 +59,34 @@ function highlightCodeLine(code: string, lang?: string): string {
   }
 }
 
+function parseShellOutput(raw: string, isError: boolean): { cleanOutput: string; exitCode: number } {
+  const text = raw || "";
+  const exitMatch =
+    text.match(/(?:^|\n)EXIT_CODE:\s*(\d+)\s*$/m) ||
+    text.match(/exit(?:ed with)? code\s+(\d+)/i);
+  const exitCode = exitMatch ? Number(exitMatch[1]) : isError ? 1 : 0;
+
+  const cleaned = text
+    .replace(/\r\n/g, "\n")
+    .replace(/(?:^|\n)EXIT_CODE:\s*\d+\s*$/m, "")
+    .replace(/^STDOUT:\s*\n?/m, "")
+    .replace(/\nSTDERR:\s*\n?/m, "\n")
+    .replace(/^STDERR:\s*\n?/m, "")
+    .trim();
+
+  return { cleanOutput: cleaned, exitCode };
+}
+
+function detectShellLabel(command: string): string {
+  if (/(?:Get-|Set-|Stop-|Start-|Invoke-|ForEach-Object|Where-Object|\$env:|\$_|-ErrorAction|-LocalPort)/i.test(command)) {
+    return "powershell";
+  }
+  if (typeof navigator !== "undefined" && /win/i.test(navigator.platform || "")) {
+    return "powershell";
+  }
+  return "shell";
+}
+
 const ShellToolCard: React.FC<{
   command: string;
   output: string;
@@ -66,86 +94,81 @@ const ShellToolCard: React.FC<{
   running: boolean;
   durationMs?: number;
   args: Record<string, unknown>;
-}> = ({ command, output, isError, running, durationMs, args }) => {
+}> = ({ command, output, isError, running, durationMs }) => {
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const lines = (output || "").split(/\r?\n/);
+  const { cleanOutput, exitCode } = parseShellOutput(output, isError);
+  const lines = cleanOutput ? cleanOutput.split("\n") : [];
   const COLLAPSE_LIMIT = 10;
   const isLong = lines.length > COLLAPSE_LIMIT;
-  const visibleOutput = isLong && !expanded ? lines.slice(0, COLLAPSE_LIMIT).join("\n") : output;
+  const visibleOutput = isLong && !expanded ? lines.slice(0, COLLAPSE_LIMIT).join("\n") : cleanOutput;
   const hiddenCount = lines.length - COLLAPSE_LIMIT;
-
-  const exitMatch = output.match(/exit(?:ed with)? code\s+(\d+)/i);
-  const exitCode = exitMatch ? Number(exitMatch[1]) : isError ? 1 : 0;
+  const shellLabel = detectShellLabel(command);
 
   return (
-    <div className="space-y-2">
-      <div className="overflow-hidden rounded-xl border border-[var(--dc-border)] bg-white shadow-[var(--dc-shadow-sm)]">
-        <div className="flex items-center justify-between border-b border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-1.5 text-[11.5px] text-zinc-500">
-          <span className="inline-flex items-center gap-1.5 font-mono">
-            <Terminal className="h-3.5 w-3.5 text-zinc-400" />
-            <span>bash</span>
-          </span>
-          <div className="flex items-center gap-2">
-            {!running && (
-              <span
-                className={`rounded-md px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${
-                  exitCode === 0 && !isError
-                    ? "bg-emerald-50 text-emerald-700"
-                    : "bg-rose-50 text-rose-700"
-                }`}
-              >
-                退出码 {exitCode}
-              </span>
-            )}
-            {durationMs ? <span className="font-mono text-[11px] text-zinc-400">{fmtDuration(durationMs)}</span> : null}
-            <button
-              type="button"
-              onClick={() => {
-                navigator.clipboard?.writeText(output || command);
-                setCopied(true);
-                toast.success("已复制输出");
-                setTimeout(() => setCopied(false), 1400);
-              }}
-              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-zinc-500 hover:bg-[var(--dc-hover)] hover:text-zinc-900 cursor-pointer"
+    <div className="overflow-hidden rounded-xl border border-[var(--dc-border)] bg-white shadow-[var(--dc-shadow-sm)]">
+      <div className="flex items-center justify-between border-b border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-1.5 text-[11.5px] text-zinc-500">
+        <span className="inline-flex items-center gap-1.5 font-mono">
+          <Terminal className="h-3.5 w-3.5 text-zinc-400" />
+          <span>{shellLabel}</span>
+        </span>
+        <div className="flex items-center gap-2">
+          {!running && (
+            <span
+              className={`rounded-md px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${
+                exitCode === 0 && !isError
+                  ? "bg-emerald-50 text-emerald-700"
+                  : "bg-rose-50 text-rose-700"
+              }`}
             >
-              {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-              <span>{copied ? "已复制" : "复制"}</span>
-            </button>
-          </div>
-        </div>
-        <div className="p-3 font-mono text-[12px] leading-relaxed">
-          {command && (
-            <div className="mb-2 flex items-start gap-1.5 text-zinc-800 break-all">
-              <span className="select-none font-semibold text-blue-600">$</span>
-              <span>{command}</span>
-            </div>
+              退出码 {exitCode}
+            </span>
           )}
-          {visibleOutput ? (
-            <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words text-zinc-600">
-              {visibleOutput}
-            </pre>
-          ) : running ? (
-            <div className="flex items-center gap-1.5 text-blue-600">
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              <span>命令执行中...</span>
-            </div>
-          ) : (
-            <div className="text-zinc-400">(无输出)</div>
-          )}
-        </div>
-        {isLong && (
+          {durationMs ? <span className="font-mono text-[11px] text-zinc-400">{fmtDuration(durationMs)}</span> : null}
           <button
             type="button"
-            onClick={() => setExpanded((v) => !v)}
-            className="w-full border-t border-[var(--dc-border)] bg-[var(--dc-surface-2)] py-1.5 text-center text-[11.5px] font-medium text-zinc-500 hover:text-zinc-900 cursor-pointer"
+            onClick={() => {
+              navigator.clipboard?.writeText(cleanOutput || command);
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1400);
+            }}
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-zinc-500 hover:bg-[var(--dc-hover)] hover:text-zinc-900 cursor-pointer"
           >
-            {expanded ? "收起输出" : `展开其余 ${hiddenCount} 行`}
+            {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+            <span>{copied ? "已复制" : "复制"}</span>
           </button>
+        </div>
+      </div>
+      <div className="p-3 font-mono text-[12px] leading-relaxed">
+        {command && (
+          <div className="mb-2 flex items-start gap-1.5 text-zinc-800 whitespace-pre-wrap break-words">
+            <span className="select-none font-semibold text-zinc-400">$</span>
+            <span className="min-w-0 flex-1">{command}</span>
+          </div>
+        )}
+        {visibleOutput ? (
+          <pre className="max-h-72 overflow-auto border-t border-zinc-100 pt-2 whitespace-pre-wrap break-words text-zinc-600">
+            {visibleOutput}
+          </pre>
+        ) : running ? (
+          <div className="flex items-center gap-1.5 text-blue-600">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <span>命令执行中...</span>
+          </div>
+        ) : (
+          <div className="border-t border-zinc-100 pt-2 text-zinc-400">(无输出)</div>
         )}
       </div>
-      {Object.keys(args).length > 0 && <JsonCodeCard title="工具输入" data={args} defaultOpen={false} />}
+      {isLong && (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="w-full border-t border-[var(--dc-border)] bg-[var(--dc-surface-2)] py-1.5 text-center text-[11.5px] font-medium text-zinc-500 hover:text-zinc-900 cursor-pointer"
+        >
+          {expanded ? "收起输出" : `展开其余 ${hiddenCount} 行`}
+        </button>
+      )}
     </div>
   );
 };
@@ -166,9 +189,14 @@ const GenericToolCard: React.FC<{
     lang && lines.length > 1 && (/^File:\s+/i.test(lines[0]) || /^\s*\d+:\s/.test(lines[0])),
   );
 
+  const nonPathArgKeys = Object.keys(args).filter(
+    (k) => !["path", "file_path", "filePath", "target_file"].includes(k),
+  );
+  const showArgsCard = nonPathArgKeys.length > 0 || (!filePath && Object.keys(args).length > 0);
+
   return (
     <div className="space-y-2">
-      {Object.keys(args).length > 0 && <JsonCodeCard title="工具输入" data={args} defaultOpen={false} />}
+      {showArgsCard && <JsonCodeCard title="工具输入" data={args} defaultOpen={false} />}
       <div
         className={`overflow-hidden rounded-xl border bg-white shadow-[var(--dc-shadow-sm)] ${
           isError ? "border-rose-200" : "border-[var(--dc-border)]"
@@ -405,7 +433,8 @@ function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
       (typeof args.cmd === "string" && args.cmd) ||
       item.toolName;
     const shortCmd = cmd.trim().replace(/\s+/g, " ");
-    const lines = countOutputLines(item.output);
+    const { cleanOutput } = parseShellOutput(item.output || "", item.status === "error");
+    const lines = countOutputLines(cleanOutput);
     return {
       category: cat,
       label: shortCmd.length > 68 ? `${shortCmd.slice(0, 68)}…` : shortCmd,

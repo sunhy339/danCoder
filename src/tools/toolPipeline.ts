@@ -262,7 +262,8 @@ export class ToolPipeline implements ToolPipelineExecutor {
       });
     }
 
-    // 5. Execute inside tool_pipeline_core
+    // 5. Execute inside tool_pipeline_core (measure execution duration excluding user approval wait time)
+    const execStartMs = Date.now();
     let rawOutput = "";
     let isError = false;
     let diff: string | undefined;
@@ -307,7 +308,7 @@ export class ToolPipeline implements ToolPipelineExecutor {
       isError,
       truncatedRef: guarded.truncatedRef,
       diff,
-      durationMs: Date.now() - startMs,
+      durationMs: Date.now() - execStartMs,
     });
   }
 }
