@@ -441,10 +441,15 @@ export const App: React.FC = () => {
 
     setActiveView("chat");
     const isCurrentlyBusy = agentStatus.state !== "idle";
+    const isLocalInstantCmd = /^\/(lsp|cost|diff|status|help|permissions|mode|model|effort|sandbox|plugins|clear|rewind|repomap)\b/i.test(
+      text,
+    );
     if (isCurrentlyBusy) {
       setQueuedSteers((prev) => [...prev, { id: nextId(), text }]);
     } else {
-      setAgentStatus({ state: "thinking", step: 1 });
+      if (!isLocalInstantCmd) {
+        setAgentStatus({ state: "thinking", step: 1 });
+      }
       setTimeline((prev) => [
         ...prev,
         {

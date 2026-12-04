@@ -971,9 +971,21 @@ export async function startDesktopBridgeServer(
           return;
         }
         // Fire-and-forget so HTTP returns immediately while events stream over SSE
-        void controller.submitInput(text, images).catch((err) => {
-          broadcast({ type: "error", message: (err as Error).message || String(err) });
-        });
+        void controller
+          .submitInput(text, images)
+          .catch((err) => {
+            broadcast({ type: "error", message: (err as Error).message || String(err) });
+          })
+          .finally(() => {
+            if (!controller.isRunning()) {
+              broadcast({
+                type: "agent_status",
+                state: "idle",
+                step: 0,
+                sessionId: controller.getSessionId(),
+              });
+            }
+          });
         sendJson(res, 200, { ok: true });
         return;
       }
