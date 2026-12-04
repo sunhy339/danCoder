@@ -4,13 +4,17 @@ import type {
   LLMProvider,
   LLMRequestPayload,
   LLMToolSchema,
+  ProxyMode,
   StreamChunk,
 } from "../contracts/types.js";
 import { ContextLengthExceededError, ProviderHTTPError } from "./llmProvider.js";
+import { proxyFetch } from "./proxyFetch.js";
 
 export interface GeminiNativeProviderOptions {
   apiKey: string;
   baseUrl: string;
+  proxyMode?: ProxyMode;
+  proxyUrl?: string;
 }
 
 function sanitizeGeminiSchema(schema: unknown): unknown {
@@ -114,10 +118,14 @@ export class GeminiNativeProvider implements LLMProvider {
 
   async listModels(): Promise<string[]> {
     const base = (this.options.baseUrl || "https://generativelanguage.googleapis.com/v1beta").replace(/\/+$/, "");
-    const res = await fetch(`${base}/models?key=${encodeURIComponent(this.options.apiKey)}`, {
-      method: "GET",
-      signal: AbortSignal.timeout(8000),
-    });
+    const res = await proxyFetch(
+      `${base}/models?key=${encodeURIComponent(this.options.apiKey)}`,
+      {
+        method: "GET",
+        signal: AbortSignal.timeout(8000),
+      },
+      { proxyMode: this.options.proxyMode, proxyUrl: this.options.proxyUrl },
+    );
     if (!res.ok) {
       throw new ProviderHTTPError(res.status, await res.text().catch(() => ""));
     }
@@ -154,12 +162,16 @@ export class GeminiNativeProvider implements LLMProvider {
       body.tools = geminiTools;
     }
 
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: payload.abortSignal,
-    });
+    const res = await proxyFetch(
+      endpoint,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: payload.abortSignal,
+      },
+      { proxyMode: this.options.proxyMode, proxyUrl: this.options.proxyUrl },
+    );
 
     if (!res.ok || !res.body) {
       const errText = await res.text().catch(() => "");

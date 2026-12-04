@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { saveProjectSettings, saveUserProviderProfile } from "../../input/configLoader.js";
+import { proxyFetch } from "../../core/proxyFetch.js";
 import {
   buildLocalSkillDetail,
   fetchClawHubSkillDetail,
@@ -122,6 +123,11 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
         const apiVersion = typeof body.apiVersion === "string" ? body.apiVersion.trim() : undefined;
         const imageGenEnabled = typeof body.imageGenEnabled === "boolean" ? body.imageGenEnabled : undefined;
         const imageGenModel = typeof body.imageGenModel === "string" ? body.imageGenModel.trim() : undefined;
+        const rawProxyMode = String(body.proxyMode ?? "system");
+        const proxyMode = (
+          rawProxyMode === "direct" || rawProxyMode === "custom" ? rawProxyMode : "system"
+        ) as import("../../contracts/types.js").ProxyMode;
+        const proxyUrl = typeof body.proxyUrl === "string" ? body.proxyUrl.trim() : "";
         if (!baseUrl) {
           sendJson(res, 400, { error: "baseUrl is required" });
           return true;
@@ -134,6 +140,8 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
           apiVersion,
           imageGenEnabled,
           imageGenModel,
+          proxyMode,
+          proxyUrl: proxyMode === "custom" ? proxyUrl : "",
         });
         saveUserProviderProfile({
           name,
@@ -144,6 +152,8 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
           apiVersion,
           imageGenEnabled,
           imageGenModel,
+          proxyMode,
+          proxyUrl: proxyMode === "custom" ? proxyUrl : "",
         });
         const existingIdx = controller.config.providers.findIndex(
           (p) => p.name.toLowerCase() === name.toLowerCase(),
@@ -157,6 +167,8 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
           apiVersion,
           imageGenEnabled,
           imageGenModel,
+          proxyMode,
+          proxyUrl: proxyMode === "custom" ? proxyUrl : "",
         };
         if (existingIdx >= 0) controller.config.providers[existingIdx] = updatedProfile;
         else controller.config.providers.push(updatedProfile);
@@ -172,6 +184,11 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
         const protocol = allowedProtos.has(rawProto) ? rawProto : "openai";
         const rawKey = typeof body.apiKey === "string" ? body.apiKey.trim() : "";
         const apiKey = rawKey || controller.config.apiKey;
+        const rawProxyMode = String(body.proxyMode ?? "system");
+        const proxyMode = (
+          rawProxyMode === "direct" || rawProxyMode === "custom" ? rawProxyMode : "system"
+        ) as import("../../contracts/types.js").ProxyMode;
+        const proxyUrl = typeof body.proxyUrl === "string" ? body.proxyUrl.trim() : "";
         if (!baseUrl) {
           sendJson(res, 400, { ok: false, error: "接口地址不能为空" });
           return true;
@@ -194,11 +211,15 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
           } else if (apiKey) {
             headers["Authorization"] = `Bearer ${apiKey}`;
           }
-          const resp = await fetch(modelsUrl, {
-            method: "GET",
-            headers,
-            signal: AbortSignal.timeout(8000),
-          });
+          const resp = await proxyFetch(
+            modelsUrl,
+            {
+              method: "GET",
+              headers,
+              signal: AbortSignal.timeout(8000),
+            },
+            { proxyMode, proxyUrl },
+          );
           const latencyMs = Date.now() - startedAt;
           if (!resp.ok) {
             const errText = (await resp.text().catch(() => "")).slice(0, 200);

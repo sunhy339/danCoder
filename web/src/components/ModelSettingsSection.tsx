@@ -18,6 +18,7 @@ import { Dropdown } from "./Dropdown";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 
 type ProviderProtocol = "openai" | "openai-responses" | "anthropic" | "gemini" | "azure-openai";
+type ProxyMode = "system" | "direct" | "custom";
 
 interface ProviderPreset {
   id: string;
@@ -146,6 +147,8 @@ interface ProviderRow {
   apiVersion?: string;
   imageGenEnabled?: boolean;
   imageGenModel?: string;
+  proxyMode?: ProxyMode;
+  proxyUrl?: string;
 }
 
 interface TestState {
@@ -180,6 +183,8 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
   const [provModel, setProvModel] = useState("deepseek-chat");
   const [provImageGen, setProvImageGen] = useState(false);
   const [provImageModel, setProvImageModel] = useState("");
+  const [provProxyMode, setProvProxyMode] = useState<ProxyMode>("system");
+  const [provProxyUrl, setProvProxyUrl] = useState("");
   const [saving, setSaving] = useState(false);
 
   const [fetchingModels, setFetchingModels] = useState(false);
@@ -205,6 +210,8 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
         defaultModel: state.model,
         imageGenEnabled: state.imageGenEnabled,
         imageGenModel: state.imageGenModel,
+        proxyMode: state.proxyMode,
+        proxyUrl: state.proxyUrl,
       });
     }
     return list;
@@ -232,6 +239,8 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
     setShowKey(false);
     setProvImageGen(false);
     setProvImageModel("");
+    setProvProxyMode("system");
+    setProvProxyUrl("");
     setFetchedModels([]);
     applyPreset(PROVIDER_PRESETS[0]);
     setModalOpen(true);
@@ -251,6 +260,8 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
     setProvModel(row.defaultModel || state.model);
     setProvImageGen(Boolean(row.imageGenEnabled));
     setProvImageModel(row.imageGenModel || "");
+    setProvProxyMode(row.proxyMode ?? "system");
+    setProvProxyUrl(row.proxyUrl || "");
     setProvKey("");
     setShowKey(false);
     setFetchedModels([]);
@@ -275,6 +286,8 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
           model: provModel.trim() || state.model,
           imageGenEnabled: provImageGen,
           imageGenModel: provImageModel.trim() || undefined,
+          proxyMode: provProxyMode,
+          proxyUrl: provProxyMode === "custom" ? provProxyUrl.trim() : "",
         }),
       });
       const data = (await res.json()) as { ok?: boolean; error?: string };
@@ -305,6 +318,8 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
           model: row.defaultModel || state.model,
           imageGenEnabled: row.imageGenEnabled,
           imageGenModel: row.imageGenModel,
+          proxyMode: row.proxyMode ?? "system",
+          proxyUrl: row.proxyUrl ?? "",
         }),
       });
       if (res.ok) {
@@ -328,6 +343,8 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
         body: JSON.stringify({
           baseUrl: row.baseUrl,
           protocol: row.protocol,
+          proxyMode: row.proxyMode ?? "system",
+          proxyUrl: row.proxyUrl ?? "",
         }),
       });
       const data = (await res.json()) as {
@@ -371,6 +388,8 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
           baseUrl: provUrl.trim(),
           protocol: provProtocol,
           apiKey: provKey.trim() || undefined,
+          proxyMode: provProxyMode,
+          proxyUrl: provProxyMode === "custom" ? provProxyUrl.trim() : "",
         }),
       });
       const data = (await res.json()) as { ok?: boolean; models?: string[]; error?: string };
@@ -478,6 +497,17 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
                       <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-1.5 py-0.5 font-mono text-[10.5px] text-emerald-700">
                         <CheckCircle2 className="h-3 w-3" />
                         {test.latencyMs}ms{test.modelCount ? ` · ${test.modelCount} 模型` : ""}
+                      </span>
+                    )}
+                    {row.proxyMode === "direct" && (
+                      <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-[10.5px] text-zinc-600">直连</span>
+                    )}
+                    {row.proxyMode === "custom" && row.proxyUrl && (
+                      <span
+                        title={`代理: ${row.proxyUrl}`}
+                        className="rounded-md bg-indigo-50 px-1.5 py-0.5 text-[10.5px] text-indigo-700"
+                      >
+                        代理
                       </span>
                     )}
                     {test && !test.loading && test.ok === false && (
@@ -752,6 +782,53 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
                       </button>
                     ))}
                   </div>
+                </div>
+              )}
+            </div>
+
+            {/* Per-Provider Network Proxy */}
+            <div className="rounded-xl border border-zinc-200/90 bg-[#FAFAFA] px-3.5 py-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-[12.5px] font-medium text-zinc-900">网络代理</div>
+                  <div className="text-[11.5px] text-zinc-500">
+                    按服务商单独指定直连或代理（适合国内直连 + 海外代理混用）
+                  </div>
+                </div>
+                <div className="inline-flex shrink-0 rounded-lg border border-zinc-200 bg-white p-0.5 text-[11.5px]">
+                  {(
+                    [
+                      { id: "system", label: "跟随全局" },
+                      { id: "direct", label: "直连" },
+                      { id: "custom", label: "自定义" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setProvProxyMode(opt.id)}
+                      className={`rounded-md px-2 py-1 font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                        provProxyMode === opt.id
+                          ? "bg-zinc-900 text-white"
+                          : "text-zinc-600 hover:bg-zinc-100"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {provProxyMode === "custom" && (
+                <div>
+                  <label className="mb-1 block text-[11.5px] font-medium text-zinc-600">
+                    HTTP / HTTPS 代理地址
+                  </label>
+                  <input
+                    value={provProxyUrl}
+                    onChange={(e) => setProvProxyUrl(e.target.value)}
+                    placeholder="http://127.0.0.1:7890"
+                    className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
+                  />
                 </div>
               )}
             </div>

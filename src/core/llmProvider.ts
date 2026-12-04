@@ -3,10 +3,12 @@ import type {
   ChatMessage,
   LLMProvider,
   LLMRequestPayload,
+  ProxyMode,
   StreamChunk,
   TokenUsage,
   ToolCall,
 } from "../contracts/types.js";
+import { proxyFetch } from "./proxyFetch.js";
 
 export class ContextLengthExceededError extends Error {
   constructor(message: string) {
@@ -92,6 +94,8 @@ export class OpenAICompatProvider implements LLMProvider {
       baseUrl: string;
       azureMode?: boolean;
       apiVersion?: string;
+      proxyMode?: ProxyMode;
+      proxyUrl?: string;
       maxRetries?: number;
       baseRetryDelayMs?: number;
     },
@@ -228,13 +232,17 @@ export class OpenAICompatProvider implements LLMProvider {
 
   async listModels(): Promise<string[]> {
     const endpoint = `${this.options.baseUrl.replace(/\/+$/, "")}/models`;
-    const res = await fetch(endpoint, {
-      method: "GET",
-      headers: {
-        Authorization: `Bearer ${this.options.apiKey}`,
+    const res = await proxyFetch(
+      endpoint,
+      {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${this.options.apiKey}`,
+        },
+        signal: AbortSignal.timeout(8000),
       },
-      signal: AbortSignal.timeout(8000),
-    });
+      { proxyMode: this.options.proxyMode, proxyUrl: this.options.proxyUrl },
+    );
     if (!res.ok) {
       throw new ProviderHTTPError(res.status, await res.text().catch(() => ""));
     }
@@ -258,15 +266,19 @@ export class OpenAICompatProvider implements LLMProvider {
         const authHeaders: Record<string, string> = this.options.azureMode
           ? { "api-key": this.options.apiKey }
           : { Authorization: `Bearer ${this.options.apiKey}` };
-        const res = await fetch(endpoint, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...authHeaders,
+        const res = await proxyFetch(
+          endpoint,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              ...authHeaders,
+            },
+            body: JSON.stringify(body),
+            signal: abortSignal,
           },
-          body: JSON.stringify(body),
-          signal: abortSignal,
-        });
+          { proxyMode: this.options.proxyMode, proxyUrl: this.options.proxyUrl },
+        );
 
         if (res.ok) return res;
 

@@ -125,6 +125,34 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
     termRef.current = term;
     fitRef.current = fit;
 
+    const applyTermPrefs = (cfg?: { fontSize?: number; fontFamily?: string }) => {
+      if (!cfg) return;
+      if (typeof cfg.fontSize === "number" && Number.isFinite(cfg.fontSize)) {
+        term.options.fontSize = cfg.fontSize;
+      }
+      if (typeof cfg.fontFamily === "string" && cfg.fontFamily.trim()) {
+        term.options.fontFamily = cfg.fontFamily.trim();
+      }
+      try {
+        fit.fit();
+      } catch {
+        // ignore
+      }
+    };
+
+    fetch("/api/terminal/config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { config?: { fontSize?: number; fontFamily?: string } } | null) => {
+        applyTermPrefs(d?.config);
+      })
+      .catch(() => {});
+
+    const onTermConfigEvent = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ fontSize?: number; fontFamily?: string }>).detail;
+      applyTermPrefs(detail);
+    };
+    window.addEventListener("dc-terminal-config-changed", onTermConfigEvent);
+
     const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const initialCols = Math.max(20, term.cols || 80);
     const initialRows = Math.max(5, term.rows || 24);
@@ -297,6 +325,7 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
     }, 30);
 
     return () => {
+      window.removeEventListener("dc-terminal-config-changed", onTermConfigEvent);
       clearTimeout(fitTimer);
       ro.disconnect();
       onResizeDisposable.dispose();

@@ -1,6 +1,14 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { proxyFetch } from "../../core/proxyFetch.js";
+import {
+  detectAvailableShells,
+  loadTerminalConfig,
+  saveTerminalConfig,
+  type TerminalShellPref,
+} from "../ptyManager.js";
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 
 export interface AgentRoleDef {
@@ -464,6 +472,154 @@ export async function handleStudioExtrasRoutes(ctx: RouteContext): Promise<boole
             error: `网络检查失败: ${(err as Error).message}`,
           });
         }
+        return true;
+      }
+
+      // 5. Terminal Settings
+      if (method === "GET" && pathname === "/api/terminal/config") {
+        sendJson(res, 200, {
+          config: loadTerminalConfig(),
+          availableShells: detectAvailableShells(),
+        });
+        return true;
+      }
+
+      if (method === "POST" && pathname === "/api/terminal/config") {
+        const body = await readJsonBody(req);
+        const allowedShells = new Set<TerminalShellPref>(["auto", "powershell", "pwsh", "cmd", "git-bash"]);
+        const shell = allowedShells.has(body.shell as TerminalShellPref)
+          ? (body.shell as TerminalShellPref)
+          : undefined;
+        const fontSize = typeof body.fontSize === "number" ? body.fontSize : Number(body.fontSize);
+        const fontFamily = typeof body.fontFamily === "string" ? body.fontFamily : undefined;
+        const updated = saveTerminalConfig({
+          shell,
+          fontSize: Number.isFinite(fontSize) ? fontSize : undefined,
+          fontFamily,
+        });
+        sendJson(res, 200, {
+          ok: true,
+          config: updated,
+          availableShells: detectAvailableShells(),
+        });
+        return true;
+      }
+
+      // 6. Doctor 1-Click Environment & Connectivity Health Check
+      if (method === "GET" && pathname === "/api/doctor") {
+        const checks: Array<{
+          id: string;
+          label: string;
+          status: "pass" | "warn" | "fail";
+          detail: string;
+        }> = [];
+
+        // 1. Node runtime
+        checks.push({
+          id: "node",
+          label: "Node.js 运行时",
+          status: "pass",
+          detail: `${process.version} (${process.platform} ${process.arch})`,
+        });
+
+        // 2. Git CLI
+        try {
+          const gitVer = execFileSync("git", ["--version"], { encoding: "utf8", timeout: 3000 }).trim();
+          checks.push({ id: "git", label: "Git 版本控制", status: "pass", detail: gitVer });
+        } catch {
+          checks.push({ id: "git", label: "Git 版本控制", status: "warn", detail: "未检测到 git 命令（分支与 Worktree 功能将受限）" });
+        }
+
+        // 3. Workspace access
+        const ws = controller.config.workspaceRoot;
+        try {
+          fs.accessSync(ws, fs.constants.R_OK | fs.constants.W_OK);
+          checks.push({ id: "workspace", label: "工作区读写权限", status: "pass", detail: ws });
+        } catch {
+          checks.push({ id: "workspace", label: "工作区读写权限", status: "fail", detail: `无法读写目录: ${ws}` });
+        }
+
+        // 4. Local config storage (~/.dancoder)
+        const homeCfgDir = path.join(os.homedir(), ".dancoder");
+        try {
+          fs.mkdirSync(homeCfgDir, { recursive: true });
+          fs.accessSync(homeCfgDir, fs.constants.R_OK | fs.constants.W_OK);
+          checks.push({ id: "storage", label: "本地配置目录", status: "pass", detail: homeCfgDir });
+        } catch {
+          checks.push({ id: "storage", label: "本地配置目录", status: "fail", detail: `无法访问 ${homeCfgDir}` });
+        }
+
+        // 5. Active provider config
+        const hasKey = Boolean(controller.config.apiKey && controller.config.apiKey.trim());
+        const proxyLabel =
+          controller.config.proxyMode === "direct"
+            ? "直连"
+            : controller.config.proxyMode === "custom" && controller.config.proxyUrl
+              ? `代理 ${controller.config.proxyUrl}`
+              : "跟随系统";
+        checks.push({
+          id: "provider",
+          label: "模型服务配置",
+          status: hasKey && controller.config.baseUrl ? "pass" : "warn",
+          detail: hasKey
+            ? `${controller.config.protocol ?? "openai"} · ${controller.config.model} · ${proxyLabel}`
+            : "尚未配置 API Key，请在「模型配置」中填写",
+        });
+
+        // 6. Active provider live connectivity ping
+        if (controller.config.baseUrl) {
+          const startedAt = Date.now();
+          try {
+            const cleanBase = controller.config.baseUrl.replace(/\/+$/, "").replace(/\/responses$/, "");
+            let probeUrl = cleanBase.endsWith("/models") ? cleanBase : `${cleanBase}/models`;
+            const headers: Record<string, string> = { Accept: "application/json" };
+            const proto = controller.config.protocol ?? "openai";
+            if (proto === "anthropic") {
+              if (controller.config.apiKey) headers["x-api-key"] = controller.config.apiKey;
+              headers["anthropic-version"] = "2023-06-01";
+            } else if (proto === "gemini") {
+              probeUrl += `${probeUrl.includes("?") ? "&" : "?"}key=${encodeURIComponent(controller.config.apiKey || "")}`;
+            } else if (proto === "azure-openai") {
+              if (controller.config.apiKey) headers["api-key"] = controller.config.apiKey;
+            } else if (controller.config.apiKey) {
+              headers["Authorization"] = `Bearer ${controller.config.apiKey}`;
+            }
+            const resp = await proxyFetch(
+              probeUrl,
+              { method: "GET", headers, signal: AbortSignal.timeout(4500) },
+              { proxyMode: controller.config.proxyMode, proxyUrl: controller.config.proxyUrl },
+            );
+            const ms = Date.now() - startedAt;
+            if (resp.ok) {
+              checks.push({
+                id: "provider_ping",
+                label: "模型接口连通性",
+                status: "pass",
+                detail: `HTTP ${resp.status} · 延迟 ${ms}ms`,
+              });
+            } else {
+              checks.push({
+                id: "provider_ping",
+                label: "模型接口连通性",
+                status: "warn",
+                detail: `HTTP ${resp.status} (${ms}ms) — 请检查 API Key 或接口路径`,
+              });
+            }
+          } catch (err) {
+            checks.push({
+              id: "provider_ping",
+              label: "模型接口连通性",
+              status: "fail",
+              detail: `连接异常: ${(err as Error).message}`,
+            });
+          }
+        }
+
+        sendJson(res, 200, {
+          ok: checks.every((c) => c.status !== "fail"),
+          checkedAt: Date.now(),
+          checks,
+        });
         return true;
       }
 

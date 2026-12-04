@@ -176,6 +176,8 @@ export async function startDesktopBridgeServer(
       protocol: controller.config.protocol ?? "openai",
       imageGenEnabled: Boolean(controller.config.imageGenEnabled),
       imageGenModel: controller.config.imageGenModel ?? "",
+      proxyMode: controller.config.proxyMode ?? "system",
+      proxyUrl: controller.config.proxyUrl ?? "",
       providers: controller.config.providers.map((p) => ({
         name: p.name,
         protocol: p.protocol ?? "openai",
@@ -184,6 +186,8 @@ export async function startDesktopBridgeServer(
         apiVersion: p.apiVersion,
         imageGenEnabled: Boolean(p.imageGenEnabled),
         imageGenModel: p.imageGenModel ?? "",
+        proxyMode: p.proxyMode ?? "system",
+        proxyUrl: p.proxyUrl ?? "",
       })),
       reasoningEffort: controller.config.reasoningEffort,
       permissionMode: controller.permissionGate.getMode(),
@@ -934,12 +938,17 @@ export async function startDesktopBridgeServer(
 
       if (method === "POST" && pathname === "/api/chat") {
         const body = await readJsonBody(req);
-        const text = String(body.text ?? "").trim();
+        const rawText = String(body.text ?? "").trim();
+        const agentTeam = Boolean(body.agentTeam);
         const images = Array.isArray(body.images) ? (body.images as ImageAttachment[]) : undefined;
-        if (!text) {
+        if (!rawText) {
           sendJson(res, 400, { error: "text is required" });
           return;
         }
+        const text =
+          agentTeam && !rawText.startsWith("/")
+            ? `${rawText}\n\n<agent_team_directive>\nAgent Team Mode is ENABLED for this request:\n1. Break complex or multi-area work into independent sub-tasks and delegate them in parallel using \`spawn_subagent\` (roles: \`Explore\` for read-only discovery, \`Plan\` for architecture, \`general-purpose\` for implementation).\n2. Keep each subagent's scope focused and non-overlapping.\n3. After making code changes, dispatch a \`Verification\` subagent to independently run real builds, typechecks, tests, or smoke checks and report PASS/FAIL evidence before concluding.\n</agent_team_directive>`
+            : rawText;
         // Fire-and-forget so HTTP returns immediately while events stream over SSE
         void controller
           .submitInput(text, images)

@@ -2,9 +2,11 @@ import type {
   ChatMessage,
   LLMProvider,
   LLMRequestPayload,
+  ProxyMode,
   StreamChunk,
 } from "../contracts/types.js";
 import { ContextLengthExceededError, ProviderHTTPError } from "./llmProvider.js";
+import { proxyFetch } from "./proxyFetch.js";
 
 interface AnthropicMessage {
   role: "user" | "assistant";
@@ -77,6 +79,8 @@ export class AnthropicNativeProvider implements LLMProvider {
       apiKey: string;
       baseUrl?: string;
       maxTokens?: number;
+      proxyMode?: ProxyMode;
+      proxyUrl?: string;
     },
   ) {}
 
@@ -243,16 +247,20 @@ export class AnthropicNativeProvider implements LLMProvider {
   ): Promise<Response> {
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       if (abortSignal?.aborted) throw new Error("Request aborted.");
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-api-key": this.options.apiKey,
-          "anthropic-version": "2023-06-01",
+      const res = await proxyFetch(
+        endpoint,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-api-key": this.options.apiKey,
+            "anthropic-version": "2023-06-01",
+          },
+          body: JSON.stringify(body),
+          signal: abortSignal,
         },
-        body: JSON.stringify(body),
-        signal: abortSignal,
-      });
+        { proxyMode: this.options.proxyMode, proxyUrl: this.options.proxyUrl },
+      );
 
       if (res.ok) return res;
 
@@ -282,13 +290,17 @@ export class AnthropicNativeProvider implements LLMProvider {
     try {
       const base = (this.options.baseUrl ?? "https://api.anthropic.com").replace(/\/+$/, "");
       const endpoint = base.endsWith("/v1") ? `${base}/models` : `${base}/v1/models`;
-      const res = await fetch(endpoint, {
-        headers: {
-          "x-api-key": this.options.apiKey,
-          "anthropic-version": "2023-06-01",
+      const res = await proxyFetch(
+        endpoint,
+        {
+          headers: {
+            "x-api-key": this.options.apiKey,
+            "anthropic-version": "2023-06-01",
+          },
+          signal: AbortSignal.timeout(8000),
         },
-        signal: AbortSignal.timeout(8000),
-      });
+        { proxyMode: this.options.proxyMode, proxyUrl: this.options.proxyUrl },
+      );
       if (!res.ok) return fallback;
       const json = (await res.json()) as { data?: Array<{ id?: string }> };
       const ids = (json.data ?? [])

@@ -1,18 +1,25 @@
 import React, { useEffect, useState } from "react";
 import {
+  Activity,
+  AlertTriangle,
   Bot,
   BookOpen,
+  CheckCircle2,
   ExternalLink,
   Loader2,
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
   Search,
+  Terminal as TerminalIcon,
   Trash2,
+  XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { AppState } from "../types";
+import { Dropdown } from "./Dropdown";
 import { MarkdownView } from "./MarkdownView";
 
 interface MemoryItem {
@@ -709,6 +716,228 @@ export const UpdateCheckCard: React.FC = () => {
           ) : (
             result.message || `当前已是最新版本 v${result.latestVersion}`
           )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+// ============================================================
+// 5. Terminal Settings Card (Shell, Font Size, Font Family)
+// ============================================================
+
+const TERMINAL_FONT_OPTIONS = [
+  { value: "'Cascadia Code', 'JetBrains Mono', Consolas, monospace", label: "Cascadia Code / JetBrains Mono" },
+  { value: "'JetBrains Mono', Consolas, monospace", label: "JetBrains Mono" },
+  { value: "Consolas, 'Courier New', monospace", label: "Consolas (Windows 默认)" },
+  { value: "'Fira Code', Consolas, monospace", label: "Fira Code" },
+];
+
+const TERMINAL_SIZE_OPTIONS = [11, 12, 12.5, 13, 14, 15, 16].map((n) => ({
+  value: String(n),
+  label: `${n} px`,
+}));
+
+export const TerminalSettingsCard: React.FC = () => {
+  const [shell, setShell] = useState("auto");
+  const [fontSize, setFontSize] = useState(12.5);
+  const [fontFamily, setFontFamily] = useState(TERMINAL_FONT_OPTIONS[0].value);
+  const [shells, setShells] = useState<Array<{ id: string; label: string; available: boolean }>>([
+    { id: "auto", label: "自动选择 (PowerShell)", available: true },
+    { id: "powershell", label: "Windows PowerShell", available: true },
+    { id: "cmd", label: "命令提示符 (CMD)", available: true },
+  ]);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    fetch("/api/terminal/config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then(
+        (
+          d: {
+            config?: { shell?: string; fontSize?: number; fontFamily?: string };
+            availableShells?: Array<{ id: string; label: string; available: boolean }>;
+          } | null,
+        ) => {
+          if (d?.config) {
+            if (d.config.shell) setShell(d.config.shell);
+            if (typeof d.config.fontSize === "number") setFontSize(d.config.fontSize);
+            if (d.config.fontFamily) setFontFamily(d.config.fontFamily);
+          }
+          if (Array.isArray(d?.availableShells) && d.availableShells.length > 0) {
+            setShells(d.availableShells);
+          }
+        },
+      )
+      .catch(() => {});
+  }, []);
+
+  const updateConfig = async (patch: Partial<{ shell: string; fontSize: number; fontFamily: string }>) => {
+    setSaving(true);
+    try {
+      const res = await fetch("/api/terminal/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        config?: { shell: string; fontSize: number; fontFamily: string };
+      };
+      if (res.ok && data.config) {
+        setShell(data.config.shell);
+        setFontSize(data.config.fontSize);
+        setFontFamily(data.config.fontFamily);
+        window.dispatchEvent(new CustomEvent("dc-terminal-config-changed", { detail: data.config }));
+        toast.success(patch.shell ? "已更新默认 Shell（新开或重置终端后生效）" : "已更新终端外观");
+      } else {
+        toast.error("保存终端设置失败");
+      }
+    } catch {
+      toast.error("无法连接后端服务");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <div className="inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
+          <TerminalIcon className="h-4 w-4 text-zinc-500" /> 内置终端设置
+        </div>
+        {saving && <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-400" />}
+      </div>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <div>
+          <label className="mb-1 block text-[12px] font-medium text-zinc-600">默认 Shell</label>
+          <Dropdown
+            value={shell}
+            options={shells
+              .filter((s) => s.available)
+              .map((s) => ({ value: s.id, label: s.label }))}
+            onChange={(v) => void updateConfig({ shell: v })}
+            maxWidthClass="max-w-none"
+          />
+        </div>
+        <div>
+          <label className="mb-1 block text-[12px] font-medium text-zinc-600">字体大小</label>
+          <Dropdown
+            value={String(fontSize)}
+            options={TERMINAL_SIZE_OPTIONS}
+            onChange={(v) => void updateConfig({ fontSize: Number(v) })}
+            maxWidthClass="max-w-none"
+          />
+        </div>
+        <div>
+          <label className="mb-1 block text-[12px] font-medium text-zinc-600">等宽字体</label>
+          <Dropdown
+            value={fontFamily}
+            options={TERMINAL_FONT_OPTIONS}
+            onChange={(v) => void updateConfig({ fontFamily: v })}
+            maxWidthClass="max-w-none"
+          />
+        </div>
+      </div>
+      <p className="text-[11.5px] text-zinc-400">
+        字体大小与字体族实时应用于底部终端（Ctrl+`）；切换 Shell 后点击终端右上角「重置」即可生效。
+      </p>
+    </div>
+  );
+};
+
+// ============================================================
+// 6. Doctor 1-Click Health Check & Safe UI Cache Reset Card
+// ============================================================
+
+interface DoctorCheckItem {
+  id: string;
+  label: string;
+  status: "pass" | "warn" | "fail";
+  detail: string;
+}
+
+export const DoctorDiagnosticsCard: React.FC = () => {
+  const [running, setRunning] = useState(false);
+  const [checks, setChecks] = useState<DoctorCheckItem[] | null>(null);
+
+  const runDoctor = async () => {
+    setRunning(true);
+    try {
+      const res = await fetch("/api/doctor");
+      const data = (await res.json()) as { checks?: DoctorCheckItem[] };
+      setChecks(data.checks ?? []);
+    } catch (err) {
+      toast.error(`健康检查失败: ${(err as Error).message}`);
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const resetUiCache = () => {
+    try {
+      const keysToClear: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && (k.startsWith("dc_") || k.startsWith("dancoder"))) {
+          keysToClear.push(k);
+        }
+      }
+      for (const k of keysToClear) localStorage.removeItem(k);
+      toast.success("已清理界面布局缓存（模型、会话与记忆不受影响），正在刷新...");
+      setTimeout(() => window.location.reload(), 600);
+    } catch {
+      toast.error("清理缓存失败");
+    }
+  };
+
+  return (
+    <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
+            <Activity className="h-4 w-4 text-zinc-500" /> 环境健康检查 (Doctor)
+          </div>
+          <div className="mt-0.5 text-[12px] text-zinc-500">
+            一键排查 Node、Git、工作区权限、本地存储与当前模型接口连通性
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={resetUiCache}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-[12px] font-medium text-zinc-600 hover:bg-zinc-50 cursor-pointer whitespace-nowrap"
+          >
+            <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+            <span>重置界面缓存</span>
+          </button>
+          <button
+            type="button"
+            disabled={running}
+            onClick={() => void runDoctor()}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+          >
+            {running ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Activity className="h-3.5 w-3.5" />}
+            <span>{running ? "诊断中..." : "运行健康检查"}</span>
+          </button>
+        </div>
+      </div>
+
+      {checks && (
+        <div className="divide-y divide-zinc-100 rounded-xl border border-zinc-200/80 bg-white">
+          {checks.map((c) => (
+            <div key={c.id} className="flex items-start justify-between gap-3 px-3.5 py-2.5 text-[12.5px]">
+              <div className="flex items-center gap-2 shrink-0">
+                {c.status === "pass" && <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />}
+                {c.status === "warn" && <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0" />}
+                {c.status === "fail" && <XCircle className="h-4 w-4 text-rose-500 shrink-0" />}
+                <span className="font-medium text-zinc-800 whitespace-nowrap">{c.label}</span>
+              </div>
+              <span className="min-w-0 truncate text-right font-mono text-[11.5px] text-zinc-500" title={c.detail}>
+                {c.detail}
+              </span>
+            </div>
+          ))}
         </div>
       )}
     </div>

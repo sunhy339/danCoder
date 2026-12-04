@@ -528,7 +528,7 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleSend = async (overrideText?: string) => {
+  const handleSend = async (overrideText?: string, options?: { agentTeam?: boolean }) => {
     const text = (overrideText ?? input).trim();
     if (!text && images.length === 0) return;
     if (!overrideText) setInput("");
@@ -561,7 +561,11 @@ export const App: React.FC = () => {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: text || "Describe the attached image(s).", images: imgs }),
+        body: JSON.stringify({
+          text: text || "Describe the attached image(s).",
+          images: imgs,
+          agentTeam: Boolean(options?.agentTeam),
+        }),
       });
       if (!res.ok) {
         const errData = (await res.json().catch(() => ({}))) as { error?: string };
@@ -1192,7 +1196,7 @@ export const App: React.FC = () => {
                         setInput={setInput}
                         images={images}
                         setImages={setImages}
-                        onSend={(t) => void handleSend(t)}
+                        onSend={(t, opts) => void handleSend(t, opts)}
                         onStop={() => void fetch("/api/interrupt", { method: "POST" })}
                         onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
                         onOpenSideChat={() => openWorkbenchSingleton("side_chat", "侧边聊天")}

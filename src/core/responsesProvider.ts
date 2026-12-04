@@ -3,13 +3,17 @@ import type {
   LLMProvider,
   LLMRequestPayload,
   LLMToolSchema,
+  ProxyMode,
   StreamChunk,
 } from "../contracts/types.js";
 import { ContextLengthExceededError, ProviderHTTPError } from "./llmProvider.js";
+import { proxyFetch } from "./proxyFetch.js";
 
 export interface OpenAIResponsesProviderOptions {
   apiKey: string;
   baseUrl: string;
+  proxyMode?: ProxyMode;
+  proxyUrl?: string;
 }
 
 function toResponsesInput(messages: ChatMessage[]): Array<Record<string, unknown>> {
@@ -90,11 +94,15 @@ export class OpenAIResponsesProvider implements LLMProvider {
 
   async listModels(): Promise<string[]> {
     const base = this.options.baseUrl.replace(/\/+$/, "").replace(/\/responses$/, "");
-    const res = await fetch(`${base}/models`, {
-      method: "GET",
-      headers: { Authorization: `Bearer ${this.options.apiKey}` },
-      signal: AbortSignal.timeout(8000),
-    });
+    const res = await proxyFetch(
+      `${base}/models`,
+      {
+        method: "GET",
+        headers: { Authorization: `Bearer ${this.options.apiKey}` },
+        signal: AbortSignal.timeout(8000),
+      },
+      { proxyMode: this.options.proxyMode, proxyUrl: this.options.proxyUrl },
+    );
     if (!res.ok) {
       throw new ProviderHTTPError(res.status, await res.text().catch(() => ""));
     }
@@ -131,15 +139,19 @@ export class OpenAIResponsesProvider implements LLMProvider {
       body.prompt_cache_key = payload.promptCacheKey;
     }
 
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${this.options.apiKey}`,
+    const res = await proxyFetch(
+      endpoint,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${this.options.apiKey}`,
+        },
+        body: JSON.stringify(body),
+        signal: payload.abortSignal,
       },
-      body: JSON.stringify(body),
-      signal: payload.abortSignal,
-    });
+      { proxyMode: this.options.proxyMode, proxyUrl: this.options.proxyUrl },
+    );
 
     if (!res.ok || !res.body) {
       const errText = await res.text().catch(() => "");

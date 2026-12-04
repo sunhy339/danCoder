@@ -41,6 +41,7 @@ export interface PermissionRules {
 }
 
 export type ProviderProtocol = "openai" | "openai-responses" | "anthropic" | "gemini" | "azure-openai";
+export type ProxyMode = "system" | "direct" | "custom";
 
 export interface ProviderProfile {
   name: string;
@@ -51,6 +52,8 @@ export interface ProviderProfile {
   apiVersion?: string;
   imageGenEnabled?: boolean;
   imageGenModel?: string;
+  proxyMode?: ProxyMode;
+  proxyUrl?: string;
 }
 
 export interface LspServerConfig {
@@ -74,6 +77,8 @@ export interface DanCoderConfig {
   apiVersion?: string;
   imageGenEnabled?: boolean;
   imageGenModel?: string;
+  proxyMode?: ProxyMode;
+  proxyUrl?: string;
   model: string;
   reasoningEffort: ReasoningEffort;
   permissionMode: PermissionMode;

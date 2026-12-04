@@ -19,8 +19,6 @@ import {
   Loader2,
   MessageCircleQuestion,
   MessageSquare,
-  Mic,
-  MicOff,
   MoreHorizontal,
   Paperclip,
   Pencil,
@@ -32,6 +30,7 @@ import {
   Sparkles,
   Square,
   Trash2,
+  Users,
   Wand2,
   X,
   Zap,
@@ -64,7 +63,7 @@ interface ChatAreaProps {
   setInput: React.Dispatch<React.SetStateAction<string>>;
   images: ImageChip[];
   setImages: React.Dispatch<React.SetStateAction<ImageChip[]>>;
-  onSend: (text?: string) => void;
+  onSend: (text?: string, options?: { agentTeam?: boolean }) => void;
   onStop: () => void;
   onQuickCommand: (cmd: string) => void;
   onOpenSideChat?: () => void;
@@ -143,6 +142,25 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [dragOver, setDragOver] = useState(false);
   const [browserEnabled, setBrowserEnabled] = useState(false);
   const [browserToggling, setBrowserToggling] = useState(false);
+  const [agentTeamEnabled, setAgentTeamEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("dc_agent_team_enabled") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleAgentTeam = () => {
+    setAgentTeamEnabled((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("dc_agent_team_enabled", next ? "1" : "0");
+      } catch {
+        // ignore
+      }
+      toast.success(next ? "已开启智能体团队协作模式（并行子代理 + 独立验货）" : "已关闭智能体团队模式");
+      return next;
+    });
+  };
   const plusMenuRef = useRef<HTMLDivElement>(null);
   const userMsgRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
@@ -326,70 +344,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     () => timeline.filter((it): it is Extract<TimelineItem, { kind: "user" }> => it.kind === "user"),
     [timeline],
   );
-
-  const [listening, setListening] = useState(false);
-  const recognitionRef = useRef<any>(null);
-
-  const toggleVoiceInput = () => {
-    if (listening) {
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        // ignore
-      }
-      setListening(false);
-      return;
-    }
-    const SpeechRec =
-      (window as unknown as { SpeechRecognition?: any; webkitSpeechRecognition?: any }).SpeechRecognition ||
-      (window as unknown as { webkitSpeechRecognition?: any }).webkitSpeechRecognition;
-    if (!SpeechRec) {
-      toast.error("当前环境不支持 Web Speech 语音输入（建议使用 Chrome / Edge）");
-      return;
-    }
-    try {
-      const rec = new SpeechRec();
-      rec.lang = "zh-CN";
-      rec.continuous = true;
-      rec.interimResults = false;
-      rec.onresult = (event: any) => {
-        let transcript = "";
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          if (event.results[i].isFinal) {
-            transcript += event.results[i][0]?.transcript || "";
-          }
-        }
-        if (transcript.trim()) {
-          setInput((prev) => (prev ? `${prev} ${transcript.trim()}` : transcript.trim()));
-        }
-      };
-      rec.onerror = (event: any) => {
-        setListening(false);
-        if (event?.error && event.error !== "aborted" && event.error !== "no-speech") {
-          toast.error(`语音识别出错: ${event.error}`);
-        }
-      };
-      rec.onend = () => {
-        setListening(false);
-      };
-      recognitionRef.current = rec;
-      rec.start();
-      setListening(true);
-    } catch (err) {
-      setListening(false);
-      toast.error(`无法启动语音输入: ${(err as Error).message}`);
-    }
-  };
-
-  useEffect(() => {
-    return () => {
-      try {
-        recognitionRef.current?.stop();
-      } catch {
-        // ignore
-      }
-    };
-  }, []);
 
   const handlePolishPrompt = async () => {
     const raw = input.trim();
@@ -1157,7 +1111,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 }
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
-                  onSend();
+                  onSend(undefined, { agentTeam: agentTeamEnabled });
                 }
               }}
               onPaste={(e) => {
@@ -1207,10 +1161,22 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   }`}
                 >
                   <Plus className="h-4 w-4" />
-                  {browserEnabled && (
+                  {(browserEnabled || agentTeamEnabled) && (
                     <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-blue-500 ring-2 ring-white" />
                   )}
                 </button>
+                {agentTeamEnabled && (
+                  <button
+                    type="button"
+                    onClick={toggleAgentTeam}
+                    title="智能体团队已开启（点击关闭）"
+                    className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 ring-1 ring-blue-200/80 hover:bg-blue-100 cursor-pointer whitespace-nowrap"
+                  >
+                    <Users className="h-3 w-3 shrink-0" />
+                    <span>智能体团队</span>
+                    <X className="h-2.5 w-2.5 opacity-60" />
+                  </button>
+                )}
 
                 {showPlusMenu && (() => {
                   const q = plusSearch.trim().toLowerCase();
@@ -1318,6 +1284,26 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                           <div className="border-t border-zinc-100 p-2">
                             <div className="px-2 pb-1 text-[11px] font-medium text-zinc-400">运行方式</div>
                             <button
+                              onClick={toggleAgentTeam}
+                              className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] text-zinc-800 hover:bg-zinc-100 transition-colors cursor-pointer"
+                            >
+                              <span className="inline-flex items-center gap-2.5">
+                                <Users className="h-4 w-4 text-zinc-500" />
+                                <span>智能体团队</span>
+                              </span>
+                              <span
+                                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                                  agentTeamEnabled ? "bg-blue-600" : "bg-zinc-200"
+                                }`}
+                              >
+                                <span
+                                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                                    agentTeamEnabled ? "translate-x-4.5" : "translate-x-0.5"
+                                  }`}
+                                />
+                              </span>
+                            </button>
+                            <button
                               onClick={() => void toggleBrowserControl()}
                               disabled={browserToggling}
                               className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] text-zinc-800 hover:bg-zinc-100 transition-colors cursor-pointer"
@@ -1404,20 +1390,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 />
 
                 <button
-                  type="button"
-                  onClick={toggleVoiceInput}
-                  disabled={busy}
-                  title={listening ? "点击停止语音输入" : "语音输入 (Web Speech)"}
-                  className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer disabled:opacity-35 ${
-                    listening
-                      ? "bg-rose-50 text-rose-600 ring-1 ring-rose-300 animate-pulse"
-                      : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800"
-                  }`}
-                >
-                  {listening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-                </button>
-
-                <button
                   onClick={() => void handlePolishPrompt()}
                   disabled={!input.trim() || polishing || busy}
                   title="AI 润色当前输入提示词"
@@ -1436,7 +1408,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   </button>
                 ) : (
                   <button
-                    onClick={() => onSend()}
+                    onClick={() => onSend(undefined, { agentTeam: agentTeamEnabled })}
                     disabled={!input.trim() && images.length === 0}
                     title="发送 (Enter)"
                     className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 cursor-pointer"

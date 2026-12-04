@@ -57,6 +57,8 @@ export interface AppState {
   protocol?: "openai" | "openai-responses" | "anthropic" | "gemini" | "azure-openai";
   imageGenEnabled?: boolean;
   imageGenModel?: string;
+  proxyMode?: "system" | "direct" | "custom";
+  proxyUrl?: string;
   providers?: Array<{
     name: string;
     protocol: "openai" | "openai-responses" | "anthropic" | "gemini" | "azure-openai";
@@ -65,6 +67,8 @@ export interface AppState {
     apiVersion?: string;
     imageGenEnabled?: boolean;
     imageGenModel?: string;
+    proxyMode?: "system" | "direct" | "custom";
+    proxyUrl?: string;
   }>;
   reasoningEffort: "none" | "low" | "medium" | "high";
   permissionMode: "default" | "auto-edit" | "plan" | "bypass";

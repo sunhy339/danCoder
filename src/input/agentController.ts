@@ -213,16 +213,22 @@ export class AgentController {
     const isAnthropic =
       this.config.protocol === "anthropic" ||
       this.config.baseUrl.toLowerCase().includes("anthropic.com");
+    const proxy = {
+      proxyMode: this.config.proxyMode,
+      proxyUrl: this.config.proxyUrl,
+    };
     if (this.config.protocol === "openai-responses") {
       return new OpenAIResponsesProvider({
         apiKey: this.config.apiKey,
         baseUrl: this.config.baseUrl,
+        ...proxy,
       });
     }
     if (this.config.protocol === "gemini") {
       return new GeminiNativeProvider({
         apiKey: this.config.apiKey,
         baseUrl: this.config.baseUrl,
+        ...proxy,
       });
     }
     if (this.config.protocol === "azure-openai") {
@@ -231,17 +237,20 @@ export class AgentController {
         baseUrl: this.config.baseUrl,
         azureMode: true,
         apiVersion: this.config.apiVersion,
+        ...proxy,
       });
     }
     if (isAnthropic) {
       return new AnthropicNativeProvider({
         apiKey: this.config.apiKey,
         baseUrl: this.config.baseUrl,
+        ...proxy,
       });
     }
     return new OpenAICompatProvider({
       apiKey: this.config.apiKey,
       baseUrl: this.config.baseUrl,
+      ...proxy,
     });
   }
 
@@ -896,6 +905,8 @@ export class AgentController {
     apiVersion?: string;
     imageGenEnabled?: boolean;
     imageGenModel?: string;
+    proxyMode?: import("../contracts/types.js").ProxyMode;
+    proxyUrl?: string;
   }): void {
     if (opts.baseUrl) this.config.baseUrl = opts.baseUrl;
     if (opts.apiKey !== undefined) this.config.apiKey = opts.apiKey;
@@ -904,6 +915,8 @@ export class AgentController {
     if (opts.apiVersion !== undefined) this.config.apiVersion = opts.apiVersion;
     if (opts.imageGenEnabled !== undefined) this.config.imageGenEnabled = opts.imageGenEnabled;
     if (opts.imageGenModel !== undefined) this.config.imageGenModel = opts.imageGenModel;
+    if (opts.proxyMode !== undefined) this.config.proxyMode = opts.proxyMode;
+    if (opts.proxyUrl !== undefined) this.config.proxyUrl = opts.proxyUrl;
     this.cachedModels = null;
     this.provider = this.buildProvider();
     this.reactLoop = this.createLoop();

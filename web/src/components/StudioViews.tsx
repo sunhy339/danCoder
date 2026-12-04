@@ -24,7 +24,9 @@ import { Dropdown } from "./Dropdown";
 import { ModelSettingsSection } from "./ModelSettingsSection";
 import {
   AgentsSettingsSection,
+  DoctorDiagnosticsCard,
   MemorySettingsSection,
+  TerminalSettingsCard,
   UpdateCheckCard,
   UsageHistorySection,
 } from "./SettingsExtrasSections";
@@ -322,6 +324,8 @@ export const SettingsView: React.FC<{
                   </div>
                 </div>
               </div>
+
+              <TerminalSettingsCard />
             </>
           )}
 
@@ -487,6 +491,8 @@ export const SettingsView: React.FC<{
                   <span className="truncate font-mono text-[12px] text-zinc-800">{state.workspaceRoot}</span>
                 </div>
               </div>
+
+              <DoctorDiagnosticsCard />
 
               <UpdateCheckCard />
 
