@@ -359,13 +359,36 @@ export function createBuiltinTools(): ToolDefinition<any>[] {
         return { status: "not_found" };
       };
 
+      const findNearestSnippet = (haystack: string, needle: string): string => {
+        const firstNonEmpty = needle
+          .replace(/\r\n/g, "\n")
+          .split("\n")
+          .map((l) => l.trim())
+          .find((l) => l.length >= 4);
+        if (!firstNonEmpty) return "";
+        const lines = haystack.replace(/\r\n/g, "\n").split("\n");
+        const probe = firstNonEmpty.slice(0, 48).toLowerCase();
+        const hitIdx = lines.findIndex((l) => l.trim().toLowerCase().includes(probe));
+        if (hitIdx === -1) return "";
+        const from = Math.max(0, hitIdx - 2);
+        const to = Math.min(lines.length - 1, hitIdx + 4);
+        const snippet = lines
+          .slice(from, to + 1)
+          .map((l, i) => `  ${from + i + 1}: ${l}`)
+          .join("\n");
+        return `\n  Nearest match around line ${hitIdx + 1}:\n${snippet}`;
+      };
+
       const located: Array<{ start: number; end: number; old_str: string; new_str: string }> = [];
       const errors: string[] = [];
 
       batch.forEach((ed, idx) => {
         const res = locateUnique(original, ed.old_str);
         if (res.status === "not_found") {
-          errors.push(`Edit #${idx + 1}: old_str not found in ${args.path}.`);
+          const hint = findNearestSnippet(original, ed.old_str);
+          errors.push(
+            `Edit #${idx + 1}: old_str not found in ${args.path}. Re-read the target lines and match whitespace exactly.${hint}`,
+          );
           return;
         }
         if (res.status === "multiple") {

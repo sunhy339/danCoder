@@ -82,6 +82,7 @@ export class ReActLoop {
     let emergencyCompacted = false;
 
     const recentCallSignatures: string[] = [];
+    const recentErrorTools: string[] = [];
     let doomLoopWarned = false;
 
     while (true) {
@@ -245,24 +246,40 @@ export class ReActLoop {
         break;
       }
 
-      // 5. Soft Doom-Loop detection
+      // 5. Soft Doom-Loop detection (exact repeat 3x OR oscillating same-tool failure 4x)
       const batchSig = this.computeBatchSignature(stepResult.toolCalls, batchResult);
       recentCallSignatures.push(batchSig);
       if (recentCallSignatures.length > 6) recentCallSignatures.shift();
 
-      if (this.isDoomLoop(recentCallSignatures)) {
+      const failedToolKey = this.computeFailedToolKey(stepResult.toolCalls, batchResult);
+      if (failedToolKey) {
+        recentErrorTools.push(failedToolKey);
+        if (recentErrorTools.length > 6) recentErrorTools.shift();
+      } else {
+        recentErrorTools.length = 0;
+      }
+
+      const oscillatingFail =
+        recentErrorTools.length >= 4 &&
+        recentErrorTools.slice(-4).every((k) => k === recentErrorTools[recentErrorTools.length - 1]);
+
+      if (this.isDoomLoop(recentCallSignatures) || oscillatingFail) {
         if (!doomLoopWarned) {
           doomLoopWarned = true;
           session.appendMessage({
             role: "user",
-            content:
-              "<system-reminder>You have repeated the exact same failing tool call multiple times. Stop repeating it, diagnose the root cause, and try a different approach or ask the user for help.</system-reminder>",
+            content: oscillatingFail
+              ? "<system-reminder>The same tool has failed 4 consecutive steps with slightly varying arguments. Stop guessing, re-read the relevant files or command error output carefully, and switch strategy or ask the user for clarification.</system-reminder>"
+              : "<system-reminder>You have repeated the exact same failing tool call multiple times. Stop repeating it, diagnose the root cause, and try a different approach or ask the user for help.</system-reminder>",
           });
           this.eventBus.emit({
             type: "system_notice",
             level: "warn",
-            message: "Doom-loop detected: injected reflection hint to break repetition.",
+            message: oscillatingFail
+              ? "Oscillating failure loop detected: injected reflection hint to break retry spiral."
+              : "Doom-loop detected: injected reflection hint to break repetition.",
           });
+          recentErrorTools.length = 0;
         } else {
           const decision = await this.eventBus.requestContinue(
             "Repeated failing tool calls detected again (doom-loop). Continue anyway?",
@@ -274,6 +291,7 @@ export class ReActLoop {
             break;
           }
           recentCallSignatures.length = 0;
+          recentErrorTools.length = 0;
           doomLoopWarned = false;
         }
       }
@@ -308,6 +326,13 @@ export class ReActLoop {
     if (!anyErr) return `ok_${Date.now()}`;
     const raw = calls.map((c) => `${c.name}:${JSON.stringify(c.arguments)}`).join("|");
     return "err_" + crypto.createHash("sha1").update(raw).digest("hex").slice(0, 12);
+  }
+
+  private computeFailedToolKey(calls: ToolCall[], results: ToolResultBatch): string | null {
+    const failed = results.results.filter((r) => r.isError);
+    if (failed.length === 0) return null;
+    const names = [...new Set(failed.map((r) => r.toolName))].sort();
+    return names.join("+");
   }
 
   private isDoomLoop(sigs: string[]): boolean {

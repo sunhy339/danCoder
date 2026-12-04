@@ -213,6 +213,18 @@ describe("tool_pipeline subsystem", () => {
     expect(failRes.isError).toBe(true);
     expect(fs.readFileSync(file, "utf8")).toContain("const a = 1;");
 
+    // Near-miss edit returns nearest-line snippet to help self-correction
+    const nearMissRes = await editTool.execute(
+      {
+        path: "app.ts",
+        old_str: "const b = 2;\nconst wrong_next = 999;",
+        new_str: "const b = 20;",
+      },
+      ctx,
+    );
+    expect(nearMissRes.isError).toBe(true);
+    expect(nearMissRes.output).toContain("Nearest match around line 2");
+
     // Valid multi-edit applies both atomically
     const okRes = await editTool.execute(
       {
