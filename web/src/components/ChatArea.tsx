@@ -62,7 +62,6 @@ interface ChatAreaProps {
   onSend: (text?: string) => void;
   onStop: () => void;
   onQuickCommand: (cmd: string) => void;
-  onOpenHarnessTab: () => void;
   onOpenSideChat?: () => void;
   onOpenDiffTab?: (relPath: string) => void;
   onOpenFileTab?: (relPath: string) => void;
@@ -297,8 +296,7 @@ const ContextRing: React.FC<{
   tokensPerSec?: number;
   direction?: "up" | "down";
   onCompact: () => void;
-  onOpenHarness: () => void;
-}> = ({ state, pct, tokensPerSec = 0, direction = "up", onCompact, onOpenHarness }) => {
+}> = ({ state, pct, tokensPerSec = 0, direction = "up", onCompact }) => {
   const [open, setOpen] = useState(false);
   const [showBreakdown, setShowBreakdown] = useState(true);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -472,7 +470,7 @@ const ContextRing: React.FC<{
           </div>
 
           {/* Footer Quick Actions */}
-          <div className="mt-3.5 flex items-center justify-between gap-2 border-t border-zinc-100 pt-2.5">
+          <div className="mt-3.5 flex items-center justify-end gap-2 border-t border-zinc-100 pt-2.5">
             <button
               onClick={() => {
                 setOpen(false);
@@ -481,15 +479,6 @@ const ContextRing: React.FC<{
               className="rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
             >
               压缩上下文
-            </button>
-            <button
-              onClick={() => {
-                setOpen(false);
-                onOpenHarness();
-              }}
-              className="text-[11.5px] text-zinc-400 hover:text-blue-600 transition-colors cursor-pointer"
-            >
-              Harness 详情 →
             </button>
           </div>
         </div>
@@ -797,7 +786,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   onSend,
   onStop,
   onQuickCommand,
-  onOpenHarnessTab,
   onOpenSideChat,
   onOpenDiffTab,
   onOpenFileTab,
@@ -1946,7 +1934,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   tokensPerSec={tokensPerSec}
                   direction={timeline.length === 0 ? "down" : "up"}
                   onCompact={() => onQuickCommand("/compact")}
-                  onOpenHarness={onOpenHarnessTab}
                 />
 
                 <Dropdown

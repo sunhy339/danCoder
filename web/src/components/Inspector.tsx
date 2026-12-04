@@ -42,7 +42,7 @@ import { TerminalDrawer } from "./TerminalDrawer";
 export interface OpenWorkbenchTab {
   id: string;
   title: string;
-  kind: "files" | "harness" | "file" | "diff" | "review" | "browser" | "side_chat" | "terminal";
+  kind: "files" | "file" | "diff" | "review" | "browser" | "side_chat" | "terminal";
   path: string;
   content: string;
 }
@@ -366,7 +366,7 @@ export const Inspector: React.FC<InspectorProps> = ({
   }, [showPlusMenu]);
 
   const openSingletonTab = (
-    kind: "files" | "harness" | "review" | "browser" | "side_chat" | "terminal",
+    kind: "files" | "review" | "browser" | "side_chat" | "terminal",
     title: string,
   ) => {
     setOpenTabs((prev) =>
@@ -593,16 +593,12 @@ export const Inspector: React.FC<InspectorProps> = ({
     });
   };
 
-  const pct = Math.min(100, Math.round((state.contextTokens / Math.max(1, state.maxContextTokens)) * 100));
-  const compactPct = Math.round((state.compactThresholdRatio || 0.8) * 100);
   const currentOpenTab = openTabs.find((t) => t.id === activeTab) ?? openTabs[0];
 
   const renderTabIcon = (ot: OpenWorkbenchTab) => {
     switch (ot.kind) {
       case "files":
         return <Folder className="h-3.5 w-3.5 text-zinc-500" />;
-      case "harness":
-        return <Activity className="h-3.5 w-3.5 text-blue-600" />;
       case "browser":
         return <Globe className="h-3.5 w-3.5 text-zinc-500" />;
       case "review":
@@ -748,21 +744,6 @@ export const Inspector: React.FC<InspectorProps> = ({
                   <span>文件</span>
                 </span>
                 <span className="font-mono text-[11.5px] text-zinc-400">Ctrl+P</span>
-              </button>
-
-              <div className="my-1 h-[1px] bg-zinc-100" />
-
-              <button
-                onClick={() => {
-                  setShowPlusMenu(false);
-                  openSingletonTab("harness", "Harness 透视");
-                }}
-                className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
-              >
-                <span className="inline-flex items-center gap-2.5">
-                  <Activity className="h-4 w-4 text-blue-600" />
-                  <span>Harness 透视</span>
-                </span>
               </button>
             </div>
           )}
@@ -1314,141 +1295,7 @@ export const Inspector: React.FC<InspectorProps> = ({
               )}
             </div>
           </div>
-        ) : (
-          /* Harness Telemetry + Time Machine Tab */
-          <div className="h-full min-w-0 overflow-y-auto overflow-x-hidden p-3 space-y-3">
-            <div className="min-w-0 rounded-xl border border-zinc-200 bg-[#FAFAFA] p-3">
-              <div className="mb-2 flex items-center justify-between text-[12.5px]">
-                <span className="inline-flex items-center gap-1.5 font-semibold text-zinc-800">
-                  <Activity className="h-3.5 w-3.5 text-blue-600" /> 上下文与缓存透视
-                </span>
-                <button
-                  onClick={() => {
-                    onRefresh();
-                    void loadGitChanges();
-                  }}
-                  className="rounded p-1 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700 cursor-pointer"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              <div className="relative h-2 overflow-hidden rounded-full bg-zinc-200">
-                <div
-                  className={`h-full transition-all ${
-                    pct >= compactPct ? "bg-rose-500" : pct >= 65 ? "bg-amber-500" : "bg-blue-600"
-                  }`}
-                  style={{ width: `${pct}%` }}
-                />
-                <div className="absolute top-0 bottom-0 w-0.5 bg-white" style={{ left: "65%" }} />
-                <div className="absolute top-0 bottom-0 w-0.5 bg-amber-600" style={{ left: `${compactPct}%` }} />
-              </div>
-              <div className="mt-1.5 flex items-center justify-between gap-1 font-mono text-[10.5px] text-zinc-500">
-                <span className="truncate">
-                  {fmtK(state.contextTokens)} ({pct}%)
-                </span>
-                <span className="shrink-0 text-zinc-400">{compactPct}% 自动压缩</span>
-                <span className="shrink-0">{fmtK(state.maxContextTokens)}</span>
-              </div>
-              <div className="mt-3 grid grid-cols-2 gap-2">
-                <div className="rounded-lg border border-zinc-200/80 bg-white p-2">
-                  <div className="text-[10.5px] text-zinc-400">Prompt 缓存命中</div>
-                  <div className="font-mono text-[14px] font-bold text-emerald-600">{state.cacheHitRate}%</div>
-                </div>
-                <div className="rounded-lg border border-zinc-200/80 bg-white p-2">
-                  <div className="text-[10.5px] text-zinc-400">预估会话花费</div>
-                  <div className="font-mono text-[14px] font-bold text-zinc-900">
-                    ${state.estimatedCostUsd.toFixed(4)}
-                  </div>
-                </div>
-              </div>
-              <button
-                onClick={() => onQuickCommand("/compact")}
-                className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-zinc-200 bg-white py-1.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-              >
-                <Zap className="h-3.5 w-3.5 text-amber-500" /> 立即执行上下文压缩 (/compact)
-              </button>
-            </div>
-
-            {/* Live Plan */}
-            <div className="rounded-xl border border-zinc-200 bg-[#FAFAFA] p-3.5">
-              <div className="mb-2 text-[12.5px] font-semibold text-zinc-800">实时执行计划 (Plan)</div>
-              {state.plan && state.plan.steps.length > 0 ? (
-                <div className="space-y-1.5">
-                  <div className="text-[12px] font-medium text-zinc-900">{state.plan.goal}</div>
-                  {state.plan.steps.map((s) => (
-                    <div key={s.id} className="flex items-start gap-2 text-[12px]">
-                      {s.status === "done" ? (
-                        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                      ) : s.status === "in_progress" ? (
-                        <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-blue-600" />
-                      ) : (
-                        <Circle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-300" />
-                      )}
-                      <span className={s.status === "done" ? "text-zinc-400 line-through" : "text-zinc-700"}>
-                        {s.title}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="text-[12px] text-zinc-400">暂无活动计划，可输入 /plan 启动只读规划</div>
-              )}
-            </div>
-
-            {/* Rewind Time Machine */}
-            <div className="rounded-xl border border-zinc-200 bg-[#FAFAFA] p-3.5">
-              <div className="mb-2 flex items-center justify-between text-[12.5px] font-semibold text-zinc-800">
-                <span className="inline-flex items-center gap-1.5">
-                  <History className="h-3.5 w-3.5 text-amber-600" /> 时光机检查点 (/rewind)
-                </span>
-                <span className="font-mono text-[11px] text-zinc-400">{state.checkpoints.length}</span>
-              </div>
-              {state.checkpoints.length === 0 ? (
-                <div className="text-[12px] text-zinc-400">每轮对话修改文件前会自动留存无污染快照</div>
-              ) : (
-                <div className="space-y-1.5">
-                  {[...state.checkpoints].reverse().slice(0, 8).map((cp) => (
-                    <div
-                      key={cp.id}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate text-[12px] text-zinc-800">
-                          <span className="font-mono text-zinc-400">T{cp.turnIndex}</span>{" "}
-                          {(cp.promptPreview || "")
-                            .replace(/<attached_(?:file|directory)[\s\S]*?(?:<\/attached_(?:file|directory)>|$)/gi, "")
-                            .replace(/<att[^\n]*$/i, "")
-                            .trim() || "本轮对话"}
-                        </div>
-                        <div className="font-mono text-[10.5px] text-zinc-400">
-                          {Object.keys(cp.files || {}).length} 个文件快照
-                        </div>
-                      </div>
-                      <button
-                        onClick={() => onQuickCommand(`/rewind ${cp.id}`)}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 cursor-pointer"
-                      >
-                        <RotateCcw className="h-3 w-3" /> 回退
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Runtime Summary */}
-            <div className="min-w-0 rounded-xl border border-zinc-200 bg-[#FAFAFA] p-3 space-y-2">
-              <div className="text-[12.5px] font-semibold text-zinc-800">LSP / MCP / 后台任务</div>
-              <pre className="whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-zinc-500">
-                {state.lspSummary}
-                {"\n\n"}
-                {state.mcpSummary}
-                {"\n\n"}
-                {state.tasksSummary}
-              </pre>
-            </div>
-          </div>
-        )}
+        ) : null}
       </div>
     </aside>
   );

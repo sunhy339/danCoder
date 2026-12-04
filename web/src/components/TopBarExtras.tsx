@@ -7,8 +7,10 @@ import {
   Circle,
   Code2,
   FolderOpen,
+  History,
   ListChecks,
   Loader2,
+  RotateCcw,
   Terminal,
   X,
   XCircle,
@@ -304,8 +306,8 @@ export const OpenInEditorButton: React.FC = () => {
 export const ActivityPopoverButton: React.FC<{
   state: AppState;
   onRefreshState: () => void;
-  onOpenHarnessTab: () => void;
-}> = ({ state, onRefreshState, onOpenHarnessTab }) => {
+  onQuickCommand: (cmd: string) => void;
+}> = ({ state, onRefreshState, onQuickCommand }) => {
   const [open, setOpen] = useState(false);
   const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
   const [detailAgentId, setDetailAgentId] = useState<string | null>(null);
@@ -494,15 +496,6 @@ export const ActivityPopoverButton: React.FC<{
                               >
                                 查看对话细节 →
                               </button>
-                              <button
-                                onClick={() => {
-                                  setOpen(false);
-                                  onOpenHarnessTab();
-                                }}
-                                className="text-[11px] text-zinc-400 hover:text-zinc-700 cursor-pointer"
-                              >
-                                运行透视
-                              </button>
                             </div>
                           </div>
                         )}
@@ -539,13 +532,9 @@ export const ActivityPopoverButton: React.FC<{
                   {bgTasks.map((t) => {
                     const m = statusMeta(t.status);
                     return (
-                      <button
+                      <div
                         key={t.id}
-                        onClick={() => {
-                          setOpen(false);
-                          onOpenHarnessTab();
-                        }}
-                        className="flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left hover:bg-zinc-50 cursor-pointer"
+                        className="flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left"
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
                           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-zinc-200 bg-[#FAFAFA] text-zinc-500">
@@ -556,14 +545,58 @@ export const ActivityPopoverButton: React.FC<{
                         <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] text-zinc-500">
                           <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />
                           <span>{m.label}</span>
-                          <ChevronRight className="h-3.5 w-3.5 text-zinc-300" />
                         </span>
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
               )}
             </div>
+            {/* Section 4: Time Machine Checkpoints (/rewind) */}
+            {state.checkpoints.length > 0 && (
+              <div className="px-4 py-3.5 space-y-2.5">
+                <div className="inline-flex items-center gap-2 text-[12.5px] font-medium text-zinc-700">
+                  <History className="h-3.5 w-3.5 text-amber-600" />
+                  <span>时光机快照</span>
+                  <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] text-zinc-500">
+                    {state.checkpoints.length}
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  {[...state.checkpoints].reverse().slice(0, 6).map((cp) => {
+                    const cleanTitle =
+                      (cp.promptPreview || "")
+                        .replace(/<attached_(?:file|directory)[\s\S]*?(?:<\/attached_(?:file|directory)>|$)/gi, "")
+                        .replace(/<att[^\n]*$/i, "")
+                        .trim() || "本轮对话";
+                    return (
+                      <div
+                        key={cp.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-[#FAFAFA] px-2.5 py-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate text-[12px] text-zinc-800">
+                            <span className="font-mono text-zinc-400">T{cp.turnIndex}</span> {cleanTitle}
+                          </div>
+                          <div className="font-mono text-[10.5px] text-zinc-400">
+                            {Object.keys(cp.files || {}).length} 个文件快照
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => {
+                            setOpen(false);
+                            onQuickCommand(`/rewind ${cp.id}`);
+                          }}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                        >
+                          <RotateCcw className="h-3 w-3" /> 回退
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

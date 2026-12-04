@@ -73,7 +73,7 @@ export const App: React.FC = () => {
   const [folderModalLoading, setFolderModalLoading] = useState(false);
 
   const openWorkbenchSingleton = (
-    kind: "files" | "harness" | "review" | "browser" | "side_chat" | "terminal",
+    kind: "files" | "review" | "browser" | "side_chat" | "terminal",
     title: string,
   ) => {
     setOpenTabs((prev) =>
@@ -1045,7 +1045,7 @@ export const App: React.FC = () => {
                 <ActivityPopoverButton
                   state={state}
                   onRefreshState={() => void refreshState()}
-                  onOpenHarnessTab={() => openWorkbenchSingleton("harness", "Harness 透视")}
+                  onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
                 />
                 <button
                   onClick={() => setShowTerminal((v) => !v)}
@@ -1107,7 +1107,6 @@ export const App: React.FC = () => {
                         onSend={(t) => void handleSend(t)}
                         onStop={() => void fetch("/api/interrupt", { method: "POST" })}
                         onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
-                        onOpenHarnessTab={() => openWorkbenchSingleton("harness", "Harness 透视")}
                         onOpenSideChat={() => openWorkbenchSingleton("side_chat", "侧边聊天")}
                         onOpenDiffTab={(p) => void handleOpenDiffTab(p)}
                         onOpenFileTab={(p) => void handleOpenFileTab(p)}
