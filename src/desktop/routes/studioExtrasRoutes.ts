@@ -812,7 +812,7 @@ export async function handleStudioExtrasRoutes(ctx: RouteContext): Promise<boole
         return true;
       }
 
-      // 9. General Settings (Global Proxy, Send Key, Chat Font Size, Notifications, Default Editor, Keep Awake)
+      // 9. General Settings (Global Proxy, Send Key, Chat Font Size, Notifications, Default Editor, Keep Awake, WebSearch)
       const generalConfigPath = path.join(os.homedir(), ".dancoder", "general-config.json");
       const defaultGeneralConfig = {
         globalProxyUrl: "",
@@ -822,6 +822,10 @@ export async function handleStudioExtrasRoutes(ctx: RouteContext): Promise<boole
         soundNotify: false,
         defaultEditor: "vscode" as "vscode" | "cursor" | "windsurf" | "explorer",
         keepAwake: false,
+        autoLaunch: false,
+        tavilyApiKey: controller.config.webSearch?.tavilyApiKey ?? "",
+        braveApiKey: controller.config.webSearch?.braveApiKey ?? "",
+        searxngUrl: controller.config.webSearch?.searxngUrl ?? "",
       };
       const readGeneralConfig = () => {
         try {
@@ -843,6 +847,19 @@ export async function handleStudioExtrasRoutes(ctx: RouteContext): Promise<boole
                 ? raw.defaultEditor
                 : ("vscode" as const),
             keepAwake: typeof raw.keepAwake === "boolean" ? raw.keepAwake : false,
+            autoLaunch: typeof raw.autoLaunch === "boolean" ? raw.autoLaunch : false,
+            tavilyApiKey:
+              typeof raw.tavilyApiKey === "string"
+                ? raw.tavilyApiKey.trim()
+                : (controller.config.webSearch?.tavilyApiKey ?? ""),
+            braveApiKey:
+              typeof raw.braveApiKey === "string"
+                ? raw.braveApiKey.trim()
+                : (controller.config.webSearch?.braveApiKey ?? ""),
+            searxngUrl:
+              typeof raw.searxngUrl === "string"
+                ? raw.searxngUrl.trim()
+                : (controller.config.webSearch?.searxngUrl ?? ""),
           };
         } catch {
           return { ...defaultGeneralConfig };
@@ -881,10 +898,26 @@ export async function handleStudioExtrasRoutes(ctx: RouteContext): Promise<boole
               ? body.defaultEditor
               : cur.defaultEditor,
           keepAwake: typeof body.keepAwake === "boolean" ? body.keepAwake : cur.keepAwake,
+          autoLaunch: typeof body.autoLaunch === "boolean" ? body.autoLaunch : cur.autoLaunch,
+          tavilyApiKey: typeof body.tavilyApiKey === "string" ? body.tavilyApiKey.trim() : cur.tavilyApiKey,
+          braveApiKey: typeof body.braveApiKey === "string" ? body.braveApiKey.trim() : cur.braveApiKey,
+          searxngUrl: typeof body.searxngUrl === "string" ? body.searxngUrl.trim() : cur.searxngUrl,
         };
         fs.mkdirSync(path.dirname(generalConfigPath), { recursive: true });
         fs.writeFileSync(generalConfigPath, JSON.stringify(next, null, 2), "utf8");
         setGlobalProxyUrl(next.globalProxyUrl);
+        const wsChanged =
+          next.tavilyApiKey !== cur.tavilyApiKey ||
+          next.braveApiKey !== cur.braveApiKey ||
+          next.searxngUrl !== cur.searxngUrl;
+        if (wsChanged) {
+          controller.config.webSearch = {
+            tavilyApiKey: next.tavilyApiKey || undefined,
+            braveApiKey: next.braveApiKey || undefined,
+            searxngUrl: next.searxngUrl || undefined,
+          };
+          controller.refreshToolPipeline();
+        }
         sendJson(res, 200, next);
         return true;
       }

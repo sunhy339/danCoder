@@ -266,7 +266,26 @@ export const SubagentDetailView: React.FC<{
 };
 
 export const OpenInEditorButton: React.FC = () => {
-  const launch = async (target: "vscode" | "cursor" | "explorer" | "terminal", label: string) => {
+  const [defaultEditor, setDefaultEditor] = useState<"vscode" | "cursor" | "windsurf" | "explorer">(() => {
+    try {
+      const saved = localStorage.getItem("dc_default_editor");
+      if (saved === "cursor" || saved === "windsurf" || saved === "explorer") return saved;
+    } catch {
+      // ignore
+    }
+    return "vscode";
+  });
+
+  useEffect(() => {
+    const onCfg = (ev: Event) => {
+      const d = (ev as CustomEvent<{ defaultEditor?: "vscode" | "cursor" | "windsurf" | "explorer" }>).detail;
+      if (d?.defaultEditor) setDefaultEditor(d.defaultEditor);
+    };
+    window.addEventListener("dc-general-config-changed", onCfg);
+    return () => window.removeEventListener("dc-general-config-changed", onCfg);
+  }, []);
+
+  const launch = async (target: "vscode" | "cursor" | "windsurf" | "explorer" | "terminal", label: string) => {
     try {
       const res = await fetch("/api/open-in-editor", {
         method: "POST",
@@ -278,6 +297,22 @@ export const OpenInEditorButton: React.FC = () => {
       toast.error(`无法启动 ${label}`);
     }
   };
+
+  const editorItems: Array<{
+    id: "vscode" | "cursor" | "windsurf" | "explorer";
+    label: string;
+    short: string;
+    icon: React.ReactNode;
+  }> = [
+    { id: "vscode", label: "在 VS Code 中打开", short: "VS Code", icon: <Code2 className="h-3.5 w-3.5 text-blue-600" /> },
+    { id: "cursor", label: "在 Cursor 中打开", short: "Cursor", icon: <Code2 className="h-3.5 w-3.5 text-zinc-700" /> },
+    { id: "windsurf", label: "在 Windsurf 中打开", short: "Windsurf", icon: <Code2 className="h-3.5 w-3.5 text-emerald-600" /> },
+    { id: "explorer", label: "文件资源管理器", short: "文件资源管理器", icon: <FolderOpen className="h-3.5 w-3.5 text-amber-600" /> },
+  ];
+  const orderedEditors = [
+    ...editorItems.filter((e) => e.id === defaultEditor),
+    ...editorItems.filter((e) => e.id !== defaultEditor),
+  ];
 
   return (
     <DropdownMenu>
@@ -292,19 +327,16 @@ export const OpenInEditorButton: React.FC = () => {
           </button>
         </DropdownMenuTrigger>
       </Hint>
-      <DropdownMenuContent align="end" className="w-48">
-        <DropdownMenuItem onSelect={() => void launch("vscode", "VS Code")}>
-          <Code2 className="h-3.5 w-3.5 text-blue-600" />
-          <span>在 VS Code 中打开</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => void launch("cursor", "Cursor")}>
-          <Code2 className="h-3.5 w-3.5 text-zinc-700" />
-          <span>在 Cursor 中打开</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => void launch("explorer", "文件资源管理器")}>
-          <FolderOpen className="h-3.5 w-3.5 text-amber-600" />
-          <span>文件资源管理器</span>
-        </DropdownMenuItem>
+      <DropdownMenuContent align="end" className="w-52">
+        {orderedEditors.map((item) => (
+          <DropdownMenuItem key={item.id} onSelect={() => void launch(item.id, item.short)}>
+            {item.icon}
+            <span className="flex-1">{item.label}</span>
+            {item.id === defaultEditor && (
+              <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] text-zinc-500">默认</span>
+            )}
+          </DropdownMenuItem>
+        ))}
         <DropdownMenuItem onSelect={() => void launch("terminal", "系统终端")}>
           <Terminal className="h-3.5 w-3.5 text-zinc-500" />
           <span>系统终端 (PowerShell)</span>

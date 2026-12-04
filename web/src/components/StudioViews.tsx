@@ -213,7 +213,7 @@ export const SettingsView: React.FC<{
                 <div className="inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
                   <Shield className="h-4 w-4 text-zinc-500" /> 权限与命令沙箱
                 </div>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                   <div>
                     <label className="mb-1 block text-[12px] font-medium text-zinc-600">默认权限模式</label>
                     <Dropdown
@@ -225,6 +225,20 @@ export const SettingsView: React.FC<{
                         { value: "bypass", label: "Turbo 自动放行", description: "自动放行所有非高危操作", dotClass: "bg-rose-500" },
                       ]}
                       onChange={(v) => onQuickCommand(`/config set mode ${v}`)}
+                      maxWidthClass="max-w-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[12px] font-medium text-zinc-600">默认推理强度</label>
+                    <Dropdown
+                      value={state.reasoningEffort}
+                      options={[
+                        { value: "none", label: "关闭 (None)", description: "最快响应，不开启深度思考" },
+                        { value: "low", label: "低 (Low)", description: "轻度推理，兼顾速度" },
+                        { value: "medium", label: "中 (Medium)", description: "默认平衡档位" },
+                        { value: "high", label: "高 (High)", description: "复杂架构与疑难排错深度思考" },
+                      ]}
+                      onChange={(v) => onQuickCommand(`/effort ${v}`)}
                       maxWidthClass="max-w-none"
                     />
                   </div>

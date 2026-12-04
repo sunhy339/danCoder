@@ -183,7 +183,7 @@ const PreBlock: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
 
 export const MarkdownView: React.FC<{ content: string }> = ({ content }) => {
   return (
-    <div className="dc-md space-y-2 text-[14.5px] leading-[1.72] text-zinc-800">
+    <div className="dc-md dc-markdown space-y-2 leading-[1.72] text-zinc-800">
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[[rehypeHighlight, { detect: true, ignoreMissing: true }]]}

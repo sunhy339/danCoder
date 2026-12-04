@@ -151,6 +151,23 @@ function registerIpcHandlers() {
     sleepBlockerId = null;
     return false;
   });
+
+  ipcMain.handle("dancoder:get-auto-launch", () => {
+    try {
+      return Boolean(app.getLoginItemSettings().openAtLogin);
+    } catch {
+      return false;
+    }
+  });
+
+  ipcMain.handle("dancoder:set-auto-launch", (_event, enabled) => {
+    try {
+      app.setLoginItemSettings({ openAtLogin: Boolean(enabled) });
+      return Boolean(app.getLoginItemSettings().openAtLogin);
+    } catch {
+      return false;
+    }
+  });
 }
 
 app.whenReady().then(async () => {

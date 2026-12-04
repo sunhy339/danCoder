@@ -959,6 +959,10 @@ export interface GeneralPrefsConfig {
   soundNotify: boolean;
   defaultEditor: "vscode" | "cursor" | "windsurf" | "explorer";
   keepAwake: boolean;
+  autoLaunch: boolean;
+  tavilyApiKey: string;
+  braveApiKey: string;
+  searxngUrl: string;
 }
 
 export function playSoftNotificationTone(): void {
@@ -1017,8 +1021,23 @@ export function applyGeneralPrefsToDom(cfg: Partial<GeneralPrefsConfig>): void {
     }
   }
   if (typeof cfg.keepAwake === "boolean") {
-    const electronBridge = (window as unknown as { dancoderElectron?: { setKeepAwake?: (v: boolean) => Promise<unknown> } }).dancoderElectron;
-    void electronBridge?.setKeepAwake?.(cfg.keepAwake)?.catch?.(() => {});
+    const desktopBridge = (
+      window as unknown as {
+        dancoderDesktop?: {
+          setPreventSleep?: (v: boolean) => Promise<unknown>;
+          setAutoLaunch?: (v: boolean) => Promise<unknown>;
+        };
+      }
+    ).dancoderDesktop;
+    void desktopBridge?.setPreventSleep?.(cfg.keepAwake)?.catch?.(() => {});
+  }
+  if (typeof cfg.autoLaunch === "boolean") {
+    const desktopBridge = (
+      window as unknown as {
+        dancoderDesktop?: { setAutoLaunch?: (v: boolean) => Promise<unknown> };
+      }
+    ).dancoderDesktop;
+    void desktopBridge?.setAutoLaunch?.(cfg.autoLaunch)?.catch?.(() => {});
   }
   window.dispatchEvent(new CustomEvent("dc-general-config-changed", { detail: cfg }));
 }
@@ -1032,8 +1051,15 @@ export const GeneralPreferencesCard: React.FC = () => {
     soundNotify: false,
     defaultEditor: "vscode",
     keepAwake: false,
+    autoLaunch: false,
+    tavilyApiKey: "",
+    braveApiKey: "",
+    searxngUrl: "",
   });
   const [proxyDraft, setProxyDraft] = useState("");
+  const [tavilyDraft, setTavilyDraft] = useState("");
+  const [braveDraft, setBraveDraft] = useState("");
+  const [searxngDraft, setSearxngDraft] = useState("");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -1043,6 +1069,9 @@ export const GeneralPreferencesCard: React.FC = () => {
         if (d) {
           setCfg(d);
           setProxyDraft(d.globalProxyUrl || "");
+          setTavilyDraft(d.tavilyApiKey || "");
+          setBraveDraft(d.braveApiKey || "");
+          setSearxngDraft(d.searxngUrl || "");
           applyGeneralPrefsToDom(d);
         }
       })
@@ -1217,6 +1246,13 @@ export const GeneralPreferencesCard: React.FC = () => {
               checked: cfg.keepAwake,
               onToggle: () => void savePatch({ keepAwake: !cfg.keepAwake }),
             },
+            {
+              title: "开机自动启动 DanCoder",
+              desc: "登录系统后自动启动，方便开机自动恢复手机远程隧道、IM 机器人与定时任务",
+              checked: cfg.autoLaunch,
+              onToggle: () =>
+                void savePatch({ autoLaunch: !cfg.autoLaunch }, !cfg.autoLaunch ? "已开启开机自启" : "已关闭开机自启"),
+            },
           ].map((row) => (
             <div key={row.title} className="flex items-center justify-between gap-4 px-4 py-3">
               <div>
@@ -1241,6 +1277,66 @@ export const GeneralPreferencesCard: React.FC = () => {
             </div>
           ))}
         </div>
+      </div>
+
+      {/* WebSearch Providers */}
+      <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
+            <Search className="h-4 w-4 text-zinc-500" /> 联网搜索 (WebSearch)
+          </div>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() =>
+              void savePatch(
+                {
+                  tavilyApiKey: tavilyDraft.trim(),
+                  braveApiKey: braveDraft.trim(),
+                  searxngUrl: searxngDraft.trim(),
+                },
+                "已保存联网搜索配置并立即生效",
+              )
+            }
+            className="rounded-xl bg-zinc-900 px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+          >
+            保存搜索配置
+          </button>
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div>
+            <label className="mb-1 block text-[12px] font-medium text-zinc-600">Tavily API Key</label>
+            <input
+              type="password"
+              value={tavilyDraft}
+              onChange={(e) => setTavilyDraft(e.target.value)}
+              placeholder="tvly-..."
+              className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12px] text-zinc-900 outline-none focus:border-zinc-400"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[12px] font-medium text-zinc-600">Brave Search API Key</label>
+            <input
+              type="password"
+              value={braveDraft}
+              onChange={(e) => setBraveDraft(e.target.value)}
+              placeholder="BSA..."
+              className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12px] text-zinc-900 outline-none focus:border-zinc-400"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block text-[12px] font-medium text-zinc-600">自建 SearXNG 地址（可选）</label>
+            <input
+              value={searxngDraft}
+              onChange={(e) => setSearxngDraft(e.target.value)}
+              placeholder="https://searx.example.com"
+              className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12px] text-zinc-900 outline-none focus:border-zinc-400"
+            />
+          </div>
+        </div>
+        <p className="text-[11.5px] text-zinc-400">
+          留空时 DanCoder 默认使用内置免费网页搜索；配置 Tavily 或 Brave 后搜索质量与稳定性会显著提升。
+        </p>
       </div>
     </>
   );

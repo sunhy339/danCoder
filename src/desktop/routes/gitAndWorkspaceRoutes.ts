@@ -415,6 +415,12 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
             } else {
               spawn("x-terminal-emulator", [], { cwd: ws, detached: true, stdio: "ignore" }).unref();
             }
+          } else if (target === "windsurf") {
+            spawn(process.platform === "win32" ? "windsurf.cmd" : "windsurf", [openTarget], {
+              detached: true,
+              stdio: "ignore",
+              shell: process.platform === "win32",
+            }).unref();
           } else if (target === "cursor") {
             spawn(process.platform === "win32" ? "cursor.cmd" : "cursor", [openTarget], {
               detached: true,

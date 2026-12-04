@@ -8,4 +8,6 @@ contextBridge.exposeInMainWorld("dancoderDesktop", {
   pickFolder: () => ipcRenderer.invoke("dancoder:pick-folder"),
   setTitleBarTheme: (dark) => ipcRenderer.invoke("dancoder:set-titlebar-theme", Boolean(dark)),
   setPreventSleep: (enabled) => ipcRenderer.invoke("dancoder:set-prevent-sleep", Boolean(enabled)),
+  getAutoLaunch: () => ipcRenderer.invoke("dancoder:get-auto-launch"),
+  setAutoLaunch: (enabled) => ipcRenderer.invoke("dancoder:set-auto-launch", Boolean(enabled)),
 });
