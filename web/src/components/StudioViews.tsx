@@ -398,7 +398,6 @@ export const SettingsView: React.FC<{
         const data = (await res.json()) as BrowserAutomationStatus;
         setBrowserStatus(data);
         setBrowserCdpInput(data.cdpUrl || "");
-        if (msg) toast.success(msg);
       } else {
         toast.error("更新浏览器操控配置失败");
       }

@@ -116,7 +116,6 @@ export const MobileConnectView: React.FC = () => {
               void postAction(
                 status.enabled ? "/api/mobile/stop" : "/api/mobile/start",
                 "toggle",
-                status.enabled ? "已关闭手机连接网关" : "已开启手机连接网关",
               )
             }
             role="switch"
@@ -259,9 +258,7 @@ export const MobileConnectView: React.FC = () => {
                 {status.tunnelRunning ? (
                   <button
                     disabled={busyAction !== null}
-                    onClick={() =>
-                      void postAction("/api/mobile/tunnel/stop", "tunnel_stop", "已关闭 Cloudflare 公网隧道")
-                    }
+                    onClick={() => void postAction("/api/mobile/tunnel/stop", "tunnel_stop")}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-1.5 text-[12.5px] font-medium text-rose-700 hover:bg-rose-100 cursor-pointer disabled:opacity-60"
                   >
                     {busyAction === "tunnel_stop" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
@@ -270,9 +267,7 @@ export const MobileConnectView: React.FC = () => {
                 ) : (
                   <button
                     disabled={busyAction !== null || !status.cloudflaredAvailable}
-                    onClick={() =>
-                      void postAction("/api/mobile/tunnel/start", "tunnel_start", "Cloudflare 公网隧道已就绪")
-                    }
+                    onClick={() => void postAction("/api/mobile/tunnel/start", "tunnel_start")}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-[12.5px] font-medium text-white hover:bg-blue-700 cursor-pointer disabled:opacity-50"
                   >
                     {busyAction === "tunnel_start" ? (

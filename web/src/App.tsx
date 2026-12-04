@@ -366,8 +366,11 @@ export const App: React.FC = () => {
       }
     }
     if (data.output) {
-      const firstLine = data.output.split(/\r?\n/)[0]?.slice(0, 80) || "已执行";
-      toast.success(firstLine);
+      const isNoToastCmd = /^\/(mode|model|effort|sandbox|status)\b/.test(command.trim());
+      if (!isNoToastCmd) {
+        const firstLine = data.output.split(/\r?\n/)[0]?.slice(0, 80) || "已执行";
+        toast.success(firstLine);
+      }
       if (activeView === "chat" && !isSilentStateCmd) {
         setTimeline((prev) => {
           const last = prev[prev.length - 1];
@@ -644,8 +647,6 @@ export const App: React.FC = () => {
         return;
       }
       applySwitchedWorkspaceState(data.state, data.workspaces);
-      const name = dirPath.split(/[\\/]/).filter(Boolean).pop() || dirPath;
-      toast.success(`已切换项目：${name}`);
     } catch (err) {
       toast.error(`切换项目失败：${(err as Error).message}`);
     }
@@ -677,7 +678,6 @@ export const App: React.FC = () => {
       const data = (await res.json()) as { ok?: boolean; workspaces?: WorkspaceEntry[] };
       if (res.ok && data.workspaces) {
         setWorkspaces(data.workspaces);
-        toast.success("已从侧边栏隐藏该项目");
       }
     } catch {
       toast.error("移除项目失败");

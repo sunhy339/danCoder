@@ -490,9 +490,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       });
       if (res.ok) {
         const d = (await res.json()) as { enabled?: boolean };
-        const actual = Boolean(d.enabled);
-        setBrowserEnabled(actual);
-        toast.success(actual ? "已开启浏览器操控（5 个浏览器工具已挂载）" : "已关闭浏览器操控（零工具 Token 开销）");
+        setBrowserEnabled(Boolean(d.enabled));
       } else {
         toast.error("切换浏览器操控失败");
       }
@@ -527,7 +525,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         body: JSON.stringify({ branch }),
       });
       if (res.ok) {
-        toast.success(`已切换分支到 ${branch}`);
         onQuickCommand("/status");
       } else {
         const d = (await res.json().catch(() => ({}))) as { error?: string };
@@ -1294,7 +1291,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       )
                     : [];
                   return (
-                    <div className="absolute bottom-full left-0 z-50 mb-2 w-[290px] overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-[0_12px_36px_rgba(0,0,0,0.12)]">
+                    <div
+                      className={`absolute left-0 z-50 w-[290px] overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-[0_12px_36px_rgba(0,0,0,0.12)] ${
+                        timeline.length === 0 ? "top-full mt-2" : "bottom-full mb-2"
+                      }`}
+                    >
                       {/* Search bar */}
                       <div className="flex items-center gap-2 border-b border-zinc-100 px-3 py-2.5">
                         <Search className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
