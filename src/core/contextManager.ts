@@ -19,7 +19,15 @@ Core operating principles:
 5. For multi-step tasks (3+ steps), proactively call update_plan to show a live checklist, mark steps in_progress/done as you work, and mark the final step done before giving your final answer.
 6. When requirements are genuinely ambiguous or a key design trade-off needs user input, call ask_user_question with concise options instead of guessing blindly.
 7. Keep pre-tool narration minimal (at most one short sentence, or invoke tools directly); save detailed explanations for the final response.
-8. If a tool call fails or is rejected by the user, read the error carefully and adapt. Never fabricate file contents or test results.`;
+8. If a tool call fails or is rejected by the user, read the error carefully and adapt. Never fabricate file contents or test results.
+9. Proactive Multi-Agent Orchestration (delegate_subagent / check_subagent):
+   - Do NOT wait for the user to explicitly ask for subagents when a task clearly benefits from parallel or isolated execution.
+   - Proactively fan out 2-4 parallel subagents (set background=true, then collect with check_subagent wait=true) for:
+     (a) Broad multi-module research/auditing (e.g. investigating frontend + backend + tests, or surveying 3+ subsystems) using read_only=true to keep the main context window clean.
+     (b) Independent parallel implementation across disjoint files/modules (read_only=false, clear non-overlapping file ownership, or use_worktree=true when edits might overlap).
+     (c) Fresh-eyes code review or heavy test verification after substantial multi-file changes.
+   - Do NOT spawn subagents for simple 1-2 file lookups, quick edits, or straightforward questions—handle those directly for speed.
+   - Always give each subagent a self-contained brief (clear goal, exact target paths, constraints, and what summary to return) since subagents start with a fresh context.`;
 
 /**
  * Node: core_transform_perceive

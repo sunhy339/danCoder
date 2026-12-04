@@ -234,7 +234,7 @@ export class SubagentRunner {
     }> = {
       name: "delegate_subagent",
       description:
-        "Delegate a self-contained research or coding subtask to an isolated subagent. Set background=true to run asynchronously and receive an agent_id immediately; set use_worktree=true (with read_only=false) to isolate edits in a dedicated git worktree.",
+        "Proactively delegate a self-contained research, review, or coding subtask to an isolated subagent to parallelize work and keep the main context clean. Prefer fanning out multiple subagents in parallel with background=true (then collecting via check_subagent wait=true) for multi-module codebase exploration, independent parallel edits, or fresh-eyes verification. Avoid for trivial 1-2 file tasks. Set use_worktree=true (with read_only=false) to isolate edits in a dedicated git worktree.",
       readOnly: true,
       riskLevel: "safe",
       schema: z.object({
