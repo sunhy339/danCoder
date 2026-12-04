@@ -701,6 +701,31 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleCreateWorkspace = async (name: string) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    try {
+      const res = await fetch("/api/workspaces/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: trimmed }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        state?: AppState;
+        workspaces?: WorkspaceEntry[];
+      };
+      if (!res.ok || !data.ok || !data.state) {
+        toast.error(data.error || "新建文件夹失败");
+        return;
+      }
+      applySwitchedWorkspaceState(data.state, data.workspaces);
+    } catch (err) {
+      toast.error(`新建文件夹失败：${(err as Error).message}`);
+    }
+  };
+
   const handleRemoveWorkspace = async (dirPath: string) => {
     try {
       const res = await fetch("/api/workspaces", {
@@ -980,10 +1005,14 @@ export const App: React.FC = () => {
                       <ChatArea
                         state={state}
                         models={models}
+                        workspaces={workspaces}
                         timeline={timeline}
                         busy={busy}
                         tokensPerSec={tokensPerSec}
                         agentStatus={agentStatus}
+                        onSwitchWorkspace={(p) => void handleSwitchWorkspace(p)}
+                        onAddWorkspace={() => void handleAddWorkspace()}
+                        onCreateWorkspace={(name) => void handleCreateWorkspace(name)}
                         queuedSteers={queuedSteers}
                         onEditQueuedSteer={(id, text) => {
                           setQueuedSteers((prev) => prev.filter((q) => q.id !== id));

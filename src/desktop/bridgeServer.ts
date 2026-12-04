@@ -936,6 +936,34 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      if (method === "POST" && pathname === "/api/workspaces/create") {
+        const body = await readJsonBody(req);
+        const rawDir = String(body.path ?? "").trim();
+        const name = String(body.name ?? "").trim();
+        const parentDir = rawDir || path.dirname(controller.config.workspaceRoot);
+        if (!name || /[<>:"|?*]/.test(name)) {
+          sendJson(res, 400, { error: "请输入合法的文件夹名称" });
+          return;
+        }
+        const absPath = path.resolve(parentDir, name);
+        try {
+          fs.mkdirSync(absPath, { recursive: true });
+          const entry = workspaceRegistry.add(absPath);
+          controller.switchWorkspace(absPath);
+          ptyManager.setCwd(absPath);
+          lastContextTokens = 0;
+          sendJson(res, 200, {
+            ok: true,
+            workspace: entry,
+            workspaces: workspaceRegistry.list(),
+            state: buildStateSnapshot(),
+          });
+        } catch (err) {
+          sendJson(res, 500, { error: `创建文件夹失败: ${(err as Error).message}` });
+        }
+        return;
+      }
+
       if (method === "POST" && pathname === "/api/workspaces/switch") {
         const body = await readJsonBody(req);
         const rawPath = String(body.path ?? "").trim();

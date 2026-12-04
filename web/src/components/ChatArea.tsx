@@ -11,6 +11,8 @@ import {
   FileCode2,
   FileDiff,
   Folder,
+  FolderPlus,
+  Gavel,
   GitBranch,
   Globe,
   HelpCircle,
@@ -23,15 +25,17 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Shield,
   ShieldAlert,
   Sparkles,
   Square,
   Trash2,
   Wand2,
   X,
+  Zap,
 } from "lucide-react";
 import { toast } from "sonner";
-import type { AppState, ImageChip, TimelineItem } from "../types";
+import type { AppState, ImageChip, TimelineItem, WorkspaceEntry } from "../types";
 import { DiffView, MarkdownView } from "./MarkdownView";
 import { Dropdown, type DropdownOption } from "./Dropdown";
 import { ActivityGroup, type ActivityTimelineItem } from "./ActivityGroup";
@@ -40,10 +44,14 @@ import { TraceView } from "./TraceView";
 interface ChatAreaProps {
   state: AppState;
   models: string[];
+  workspaces?: WorkspaceEntry[];
   timeline: TimelineItem[];
   busy: boolean;
   tokensPerSec?: number;
   agentStatus: { state: string; step: number };
+  onSwitchWorkspace?: (path: string) => void;
+  onAddWorkspace?: () => void;
+  onCreateWorkspace?: (name: string) => void;
   queuedSteers?: Array<{ id: string; text: string }>;
   onEditQueuedSteer?: (id: string, text: string) => void;
   onRemoveQueuedSteer?: (id: string) => void;
@@ -76,12 +84,134 @@ const SLASH_HINTS = [
   { cmd: "/permissions", desc: "查看或撤销已放行的工具权限规则" },
 ];
 
-const MODE_OPTIONS: DropdownOption[] = [
-  { value: "default", label: "Default", description: "读写与 Shell 均需确认", dotClass: "bg-blue-500" },
-  { value: "auto-edit", label: "Auto-Edit", description: "自动改文件，Shell 需确认", dotClass: "bg-emerald-500" },
-  { value: "plan", label: "Plan", description: "只读规划模式", dotClass: "bg-purple-500" },
-  { value: "bypass", label: "Turbo", description: "自动放行所有非高危工具", dotClass: "bg-rose-500" },
+const PERMISSION_ITEMS: Array<{
+  value: "default" | "auto-edit" | "plan" | "bypass";
+  label: string;
+  shortLabel: string;
+  desc: string;
+  riskTag?: string;
+}> = [
+  {
+    value: "default",
+    label: "询问权限",
+    shortLabel: "询问权限",
+    desc: "请求时确认文件编辑和高风险命令",
+  },
+  {
+    value: "auto-edit",
+    label: "自动接受编辑",
+    shortLabel: "自动编辑",
+    desc: "无需询问即可写入磁盘，Shell 仍需确认",
+  },
+  {
+    value: "plan",
+    label: "计划模式",
+    shortLabel: "计划模式",
+    desc: "仅架构和推理，不操作文件",
+  },
+  {
+    value: "bypass",
+    label: "跳过权限",
+    shortLabel: "跳过权限",
+    desc: "对 Shell 和文件系统的完整工具访问",
+    riskTag: "高风险",
+  },
 ];
+
+const PermissionModePopover: React.FC<{
+  value: "default" | "auto-edit" | "plan" | "bypass";
+  direction?: "up" | "down";
+  onChange: (v: "default" | "auto-edit" | "plan" | "bypass") => void;
+}> = ({ value, direction = "up", onChange }) => {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const current = PERMISSION_ITEMS.find((p) => p.value === value) ?? PERMISSION_ITEMS[0];
+  const renderIcon = (v: string) => {
+    if (v === "auto-edit") return <Zap className="h-4 w-4 text-emerald-600" />;
+    if (v === "plan") return <Sparkles className="h-4 w-4 text-purple-600" />;
+    if (v === "bypass") return <Gavel className="h-4 w-4 text-rose-600" />;
+    return <Shield className="h-4 w-4 text-zinc-600" />;
+  };
+
+  return (
+    <div ref={wrapRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12px] font-medium transition-colors cursor-pointer ${
+          value === "bypass"
+            ? "border-rose-200 bg-rose-50/60 text-rose-700 hover:bg-rose-50"
+            : "border-zinc-200/90 bg-white text-zinc-700 hover:bg-zinc-50"
+        }`}
+      >
+        {renderIcon(value)}
+        <span>{current.shortLabel}</span>
+        <ChevronDown className="h-3 w-3 text-zinc-400" />
+      </button>
+
+      {open && (
+        <div
+          className={`dc-pop absolute right-0 z-50 w-[310px] rounded-2xl border border-zinc-200/90 bg-white p-2 shadow-[0_14px_40px_rgba(0,0,0,0.12)] ${
+            direction === "down" ? "top-full mt-2" : "bottom-full mb-2"
+          }`}
+        >
+          <div className="px-2.5 pt-1 pb-1.5 text-[11.5px] font-medium text-zinc-400">执行权限</div>
+          <div className="space-y-0.5">
+            {PERMISSION_ITEMS.map((item) => {
+              const active = item.value === value;
+              return (
+                <button
+                  key={item.value}
+                  type="button"
+                  onClick={() => {
+                    onChange(item.value);
+                    setOpen(false);
+                  }}
+                  className={`flex w-full items-start justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                    active ? "bg-zinc-100/90" : "hover:bg-zinc-50"
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <span className="mt-0.5 shrink-0">{renderIcon(item.value)}</span>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[13px] font-medium text-zinc-900">{item.label}</span>
+                        {item.riskTag && (
+                          <span className="rounded bg-rose-50 px-1.5 py-0.2 text-[10.5px] font-medium text-rose-600">
+                            {item.riskTag}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-0.5 text-[11.5px] text-zinc-500">{item.desc}</div>
+                    </div>
+                  </div>
+                  {active && <Check className="mt-1 h-4 w-4 shrink-0 text-blue-600" />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
 
 const EFFORT_OPTIONS: DropdownOption[] = [
   { value: "none", label: "无推理", description: "关闭显式 reasoning_effort" },
@@ -643,10 +773,14 @@ const TurnChangedFilesCard: React.FC<{
 export const ChatArea: React.FC<ChatAreaProps> = ({
   state,
   models,
+  workspaces = [],
   timeline,
   busy,
   tokensPerSec = 0,
   agentStatus,
+  onSwitchWorkspace,
+  onAddWorkspace,
+  onCreateWorkspace,
   queuedSteers = [],
   onEditQueuedSteer,
   onRemoveQueuedSteer,
@@ -676,6 +810,25 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
   const [branches, setBranches] = useState<string[]>([]);
   const [showBranchMenu, setShowBranchMenu] = useState(false);
+  const [showWsMenu, setShowWsMenu] = useState(false);
+  const [newFolderName, setNewFolderName] = useState("");
+  const wsMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!showWsMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (wsMenuRef.current && !wsMenuRef.current.contains(e.target as Node)) setShowWsMenu(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowWsMenu(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [showWsMenu]);
   const [showPlusMenu, setShowPlusMenu] = useState(false);
   const [plusSearch, setPlusSearch] = useState("");
   const [plusFileHits, setPlusFileHits] = useState<Array<{ path: string; isDir: boolean }>>([]);
@@ -1775,11 +1928,9 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                <Dropdown
-                  pill
-                  direction={timeline.length === 0 ? "down" : "up"}
+                <PermissionModePopover
                   value={state.permissionMode}
-                  options={MODE_OPTIONS}
+                  direction={timeline.length === 0 ? "down" : "up"}
                   onChange={(v) => onQuickCommand(`/mode ${v}`)}
                 />
 
@@ -1843,13 +1994,99 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             </div>
           </div>
 
-          {/* Subtle Workspace & Interactive Git Branch Bar under Composer */}
+          {/* Interactive Workspace / New-Folder & Git Branch Bar under Composer */}
           <div className="relative mt-2 flex items-center justify-between px-1.5 text-[11.5px] text-zinc-400">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="inline-flex items-center gap-1 truncate">
-                <Folder className="h-3 w-3 shrink-0" />
-                <span className="truncate">{wsName}</span>
-              </span>
+              <div ref={wsMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setShowWsMenu((v) => !v)}
+                  title="选择项目目录或新建文件夹"
+                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 transition-colors cursor-pointer"
+                >
+                  <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                  <span className="max-w-[160px] truncate font-medium">{wsName}</span>
+                  <ChevronDown className="h-3 w-3 text-zinc-400" />
+                </button>
+
+                {showWsMenu && (
+                  <div
+                    className={`dc-pop absolute left-0 z-50 w-[300px] rounded-2xl border border-zinc-200/90 bg-white p-2.5 shadow-[0_14px_40px_rgba(0,0,0,0.12)] ${
+                      timeline.length === 0 ? "top-full mt-1.5" : "bottom-full mb-1.5"
+                    }`}
+                  >
+                    <div className="px-2 pb-1.5 text-[11.5px] font-medium text-zinc-400">运行位置</div>
+                    <div className="max-h-44 overflow-y-auto space-y-0.5">
+                      {workspaces.map((ws) => {
+                        const isCur = ws.path.toLowerCase() === state.workspaceRoot.toLowerCase();
+                        return (
+                          <button
+                            key={ws.path}
+                            type="button"
+                            onClick={() => {
+                              setShowWsMenu(false);
+                              if (!isCur) onSwitchWorkspace?.(ws.path);
+                            }}
+                            className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12.5px] cursor-pointer ${
+                              isCur ? "bg-zinc-100 font-medium text-zinc-900" : "text-zinc-700 hover:bg-zinc-50"
+                            }`}
+                          >
+                            <span className="inline-flex min-w-0 items-center gap-2">
+                              <Folder className={`h-3.5 w-3.5 shrink-0 ${isCur ? "text-blue-600" : "text-zinc-400"}`} />
+                              <span className="truncate">{ws.name}</span>
+                            </span>
+                            {isCur && <Check className="h-3.5 w-3.5 shrink-0 text-blue-600" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="my-2 border-t border-zinc-100 pt-2 space-y-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowWsMenu(false);
+                          onAddWorkspace?.();
+                        }}
+                        className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12.5px] text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                      >
+                        <FolderPlus className="h-3.5 w-3.5 text-zinc-500" />
+                        <span>选择本地文件夹...</span>
+                      </button>
+
+                      <div className="flex items-center gap-1.5 px-1">
+                        <input
+                          value={newFolderName}
+                          onChange={(e) => setNewFolderName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && newFolderName.trim()) {
+                              e.preventDefault();
+                              onCreateWorkspace?.(newFolderName.trim());
+                              setNewFolderName("");
+                              setShowWsMenu(false);
+                            }
+                          }}
+                          placeholder="新建文件夹名称并选中..."
+                          className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-[#FAFAFA] px-2.5 py-1 text-[12px] text-zinc-800 outline-none focus:border-blue-500 focus:bg-white"
+                        />
+                        <button
+                          type="button"
+                          disabled={!newFolderName.trim()}
+                          onClick={() => {
+                            if (!newFolderName.trim()) return;
+                            onCreateWorkspace?.(newFolderName.trim());
+                            setNewFolderName("");
+                            setShowWsMenu(false);
+                          }}
+                          className="shrink-0 rounded-lg bg-zinc-900 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 cursor-pointer"
+                        >
+                          新建
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
               {state.gitBranch && (
                 <>
                   <span>/</span>

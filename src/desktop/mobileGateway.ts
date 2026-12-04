@@ -490,12 +490,91 @@ export class MobileGateway {
 
     const firstOk = await attemptStart();
     if (!firstOk && !this.tunnelBaseUrl) {
-      // One automatic retry for transient Cloudflare quick-tunnel edge failures
-      await new Promise((r) => setTimeout(r, 1200));
-      await attemptStart();
+      const isRateLimited = Boolean(this.tunnelError && /429|tunnelstore|rate.?limit/i.test(this.tunnelError));
+      if (isRateLimited) {
+        // Cloudflare quick-tunnel rate-limited on this egress IP -> try zero-install OpenSSH localhost.run fallback
+        const fallbackOk = await this.startSshFallbackTunnel(this.port!);
+        if (!fallbackOk) {
+          this.tunnelError =
+            "Cloudflare 临时隧道当前出口 IP 触发限流 (429)，请切换代理节点或稍等 1 分钟再试（局域网直连不受影响）。";
+        }
+      } else {
+        // One automatic retry for transient Cloudflare quick-tunnel edge failures
+        await new Promise((r) => setTimeout(r, 1200));
+        await attemptStart();
+      }
     }
 
     return this.getStatus();
+  }
+
+  private startSshFallbackTunnel(localPort: number): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      let buf = "";
+      const finish = (ok: boolean) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(ok);
+        }
+      };
+
+      let child: ChildProcess;
+      try {
+        child = spawn(
+          "ssh",
+          [
+            "-o",
+            "StrictHostKeyChecking=no",
+            "-o",
+            "UserKnownHostsFile=/dev/null",
+            "-o",
+            "ServerAliveInterval=30",
+            "-R",
+            `80:127.0.0.1:${localPort}`,
+            "nokey@localhost.run",
+          ],
+          { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
+        );
+      } catch {
+        finish(false);
+        return;
+      }
+
+      this.tunnelProc = child;
+      const onData = (chunk: Buffer) => {
+        buf = (buf + chunk.toString("utf8")).slice(-8192);
+        const m = buf.match(/https:\/\/[a-zA-Z0-9.-]+\.lhr\.life/);
+        if (m && !this.tunnelBaseUrl) {
+          this.tunnelBaseUrl = m[0];
+          this.tunnelError = null;
+          finish(true);
+        }
+      };
+      child.stdout?.on("data", onData);
+      child.stderr?.on("data", onData);
+      child.once("error", () => {
+        if (this.tunnelProc === child) this.tunnelProc = null;
+        finish(false);
+      });
+      child.once("exit", () => {
+        if (this.tunnelProc === child) this.tunnelProc = null;
+        if (!this.tunnelBaseUrl) finish(false);
+      });
+
+      const timer = setTimeout(() => {
+        if (!this.tunnelBaseUrl) {
+          try {
+            child.kill();
+          } catch {
+            // ignore
+          }
+          if (this.tunnelProc === child) this.tunnelProc = null;
+          finish(false);
+        }
+      }, 15_000);
+    });
   }
 
   async stopTunnel(): Promise<MobileGatewayStatus> {
