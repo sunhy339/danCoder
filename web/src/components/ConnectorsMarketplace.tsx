@@ -3,6 +3,7 @@ import {
   BookOpen,
   Check,
   Download,
+  ExternalLink,
   Globe,
   Info,
   Loader2,
@@ -13,11 +14,14 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Sparkles,
+  Star,
   Trash2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { AppState } from "../types";
+import { SkillDetailView, type SkillDetailPayload } from "./SkillDetailView";
 
 interface SkillEntry {
   name: string;
@@ -28,14 +32,43 @@ interface SkillEntry {
   body: string;
 }
 
+interface ConnectorEnvField {
+  key: string;
+  label: string;
+  placeholder: string;
+}
+
 interface ConnectorPreset {
   id: string;
   name: string;
   desc: string;
-  category: "开发协作" | "搜索检索" | "文档办公" | "数据与云";
+  category: "办公协作" | "开发协作" | "搜索地图" | "数据与云";
   badge: string;
   badgeBg: string;
   target: string;
+  protocol: "MCP" | "Remote MCP";
+  platforms?: string;
+  sourceLabel?: string;
+  homepage?: string;
+  authNote?: string;
+  envFields?: ConnectorEnvField[];
+  examplePrompt?: string;
+}
+
+interface ClawHubSkillCard {
+  slug: string;
+  displayName: string;
+  summary: string;
+  ownerHandle: string;
+  ownerName: string;
+  downloads: number;
+  installs: number;
+  stars: number;
+  version: string;
+  license?: string;
+  updatedAt: number;
+  categories: string[];
+  featured: boolean;
 }
 
 interface SkillPreset {
@@ -51,6 +84,107 @@ interface SkillPreset {
 
 const CONNECTOR_PRESETS: ConnectorPreset[] = [
   {
+    id: "feishu",
+    name: "飞书",
+    desc: "管理飞书云文档、多维表格、日程与团队办公协作。",
+    category: "办公协作",
+    badge: "飞",
+    badgeBg: "bg-[#3370FF] text-white",
+    target: "npx -y @larksuiteoapi/lark-mcp mcp",
+    protocol: "MCP",
+    platforms: "macOS, Windows, Linux",
+    sourceLabel: "@larksuiteoapi/lark-mcp",
+    homepage: "https://open.feishu.cn/",
+    authNote: "需要飞书开放平台应用 App ID 与 App Secret，并授予文档/日历对应接口权限。",
+    envFields: [
+      { key: "APP_ID", label: "飞书 App ID", placeholder: "cli_xxxxxxxxxxxx" },
+      { key: "APP_SECRET", label: "飞书 App Secret", placeholder: "输入应用密钥" },
+    ],
+    examplePrompt: "帮我搜索飞书文档里最近一周的项目周报并汇总要点。",
+  },
+  {
+    id: "dingtalk",
+    name: "钉钉",
+    desc: "连接钉钉日程、通讯录、在线文档与团队办公服务。",
+    category: "办公协作",
+    badge: "钉",
+    badgeBg: "bg-[#007FFF] text-white",
+    target: "npx -y dingtalk-mcp",
+    protocol: "MCP",
+    platforms: "macOS, Windows, Linux",
+    sourceLabel: "dingtalk-mcp",
+    homepage: "https://open.dingtalk.com/",
+    authNote: "需要钉钉开放平台凭证及企业管理员授予日程/文档权限；凭证仅保存在本地配置。",
+    envFields: [
+      { key: "DINGTALK_APP_KEY", label: "AppKey", placeholder: "dingxxxxxxxx" },
+      { key: "DINGTALK_APP_SECRET", label: "AppSecret", placeholder: "输入 AppSecret" },
+    ],
+    examplePrompt: "请查询我在钉钉中今天的日程安排。",
+  },
+  {
+    id: "wecom",
+    name: "企业微信",
+    desc: "使用企业微信群机器人、文档与团队通知能力开展协作。",
+    category: "办公协作",
+    badge: "企",
+    badgeBg: "bg-[#1989FA] text-white",
+    target: "npx -y wecom-mcp-server",
+    protocol: "MCP",
+    platforms: "macOS, Windows, Linux",
+    sourceLabel: "wecom-mcp-server",
+    homepage: "https://developer.work.weixin.qq.com/",
+    authNote: "需要配置企业微信群 Webhook Key 或自建应用凭证。",
+    envFields: [{ key: "WECOM_WEBHOOK_URL", label: "Webhook 地址", placeholder: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..." }],
+    examplePrompt: "把今天的构建结果整理成简报发到企业微信研发群。",
+  },
+  {
+    id: "amap",
+    name: "高德地图",
+    desc: "搜索地点 POI、规划出行路线、查询实时天气与地理编码。",
+    category: "搜索地图",
+    badge: "高",
+    badgeBg: "bg-[#1677FF] text-white",
+    target: "npx -y @amap/amap-maps-mcp-server",
+    protocol: "MCP",
+    platforms: "macOS, Windows, Linux",
+    sourceLabel: "@amap/amap-maps-mcp-server",
+    homepage: "https://lbs.amap.com/",
+    authNote: "需要高德开放平台 Web 服务 API Key（个人开发者可免费申请）。",
+    envFields: [{ key: "AMAP_MAPS_API_KEY", label: "高德 API Key", placeholder: "输入 AMAP_MAPS_API_KEY" }],
+    examplePrompt: "帮我查一下明天杭州西湖附近的天气并规划半日步行路线。",
+  },
+  {
+    id: "baidu-map",
+    name: "百度地图",
+    desc: "地址解析、周边检索、驾车/步行路线规划与城市气象查询。",
+    category: "搜索地图",
+    badge: "百",
+    badgeBg: "bg-[#2932E1] text-white",
+    target: "npx -y @baidumap/mcp-server-baidu-map",
+    protocol: "MCP",
+    platforms: "macOS, Windows, Linux",
+    sourceLabel: "@baidumap/mcp-server-baidu-map",
+    homepage: "https://lbsyun.baidu.com/",
+    authNote: "需要百度地图开放平台服务端 AK。",
+    envFields: [{ key: "BAIDU_MAP_API_KEY", label: "百度地图 AK", placeholder: "输入 BAIDU_MAP_API_KEY" }],
+    examplePrompt: "帮我查一下从虹桥火车站到陆家嘴打车大概需要多久。",
+  },
+  {
+    id: "zhipu-web-search",
+    name: "智谱联网搜索",
+    desc: "检索中文网页、技术资讯与实时信息，返回可追溯来源。",
+    category: "搜索地图",
+    badge: "Z",
+    badgeBg: "bg-zinc-900 text-white",
+    target: "https://open.bigmodel.cn/api/mcp/web_search/sse",
+    protocol: "Remote MCP",
+    platforms: "全平台 (Remote SSE)",
+    sourceLabel: "open.bigmodel.cn",
+    homepage: "https://open.bigmodel.cn/",
+    authNote: "需要在智谱开放平台获取 API Key 并拼接或配置鉴权头。",
+    examplePrompt: "帮我检索今天最新的 AI Coding Agent 开源动态。",
+  },
+  {
     id: "github",
     name: "GitHub",
     desc: "检索仓库代码、Issue、Pull Request 与 CI 工作流状态。",
@@ -58,6 +192,13 @@ const CONNECTOR_PRESETS: ConnectorPreset[] = [
     badge: "GH",
     badgeBg: "bg-zinc-900 text-white",
     target: "npx -y @modelcontextprotocol/server-github",
+    protocol: "MCP",
+    platforms: "macOS, Windows, Linux",
+    sourceLabel: "@modelcontextprotocol/server-github",
+    homepage: "https://github.com/modelcontextprotocol/servers",
+    authNote: "需要 GitHub Personal Access Token (repo / read:org 权限)。",
+    envFields: [{ key: "GITHUB_PERSONAL_ACCESS_TOKEN", label: "GitHub Token", placeholder: "ghp_xxxxxxxxxxxx" }],
+    examplePrompt: "查看我最近打开的 Pull Request 并总结 review 意见。",
   },
   {
     id: "context7",
@@ -67,15 +208,28 @@ const CONNECTOR_PRESETS: ConnectorPreset[] = [
     badge: "C7",
     badgeBg: "bg-emerald-600 text-white",
     target: "npx -y @upstash/context7-mcp@latest",
+    protocol: "MCP",
+    platforms: "macOS, Windows, Linux",
+    sourceLabel: "@upstash/context7-mcp",
+    homepage: "https://context7.com/",
+    authNote: "开箱即用，无需强制配置 API Key（可选配置以提升速率限额）。",
+    examplePrompt: "用 Context7 查一下 Tailwind CSS v4 最新的自定义主题写法。",
   },
   {
     id: "notion",
     name: "Notion",
     desc: "搜索工作区文档、整理需求页面与同步项目知识库。",
-    category: "文档办公",
+    category: "办公协作",
     badge: "N",
     badgeBg: "bg-zinc-800 text-white",
     target: "npx -y @notionhq/notion-mcp-server",
+    protocol: "MCP",
+    platforms: "macOS, Windows, Linux",
+    sourceLabel: "@notionhq/notion-mcp-server",
+    homepage: "https://developers.notion.com/",
+    authNote: "需要 Notion Internal Integration Token 并将目标页面授权给该集成。",
+    envFields: [{ key: "OPENAPI_MCP_HEADERS", label: "Notion Auth Header", placeholder: '{"Authorization":"Bearer ntn_...","Notion-Version":"2022-06-28"}' }],
+    examplePrompt: "在 Notion 中搜索产品路线图并整理本季度里程碑。",
   },
   {
     id: "linear",
@@ -85,6 +239,12 @@ const CONNECTOR_PRESETS: ConnectorPreset[] = [
     badge: "LN",
     badgeBg: "bg-indigo-600 text-white",
     target: "https://mcp.linear.app/sse",
+    protocol: "Remote MCP",
+    platforms: "全平台 (Remote SSE)",
+    sourceLabel: "mcp.linear.app",
+    homepage: "https://linear.app/",
+    authNote: "通过 Linear 官方远程 MCP 接入，首次连接将引导 OAuth 授权。",
+    examplePrompt: "列出 Linear 中指派给我且本周到期的高优先级 Issue。",
   },
   {
     id: "sentry",
@@ -94,24 +254,45 @@ const CONNECTOR_PRESETS: ConnectorPreset[] = [
     badge: "ST",
     badgeBg: "bg-violet-600 text-white",
     target: "npx -y @sentry/mcp-server",
+    protocol: "MCP",
+    platforms: "macOS, Windows, Linux",
+    sourceLabel: "@sentry/mcp-server",
+    homepage: "https://sentry.io/",
+    authNote: "需要 Sentry Auth Token 用于读取项目错误事件与堆栈信息。",
+    envFields: [{ key: "SENTRY_ACCESS_TOKEN", label: "Sentry Token", placeholder: "sntrys_xxxxxxxx" }],
+    examplePrompt: "拉取 Sentry 过去 24 小时报错最多的 3 个异常并定位代码位置。",
   },
   {
     id: "tavily",
     name: "Tavily",
     desc: "面向 AI 的高质量联网搜索与网页正文结构化提取。",
-    category: "搜索检索",
+    category: "搜索地图",
     badge: "TV",
     badgeBg: "bg-blue-600 text-white",
     target: "npx -y tavily-mcp@latest",
+    protocol: "MCP",
+    platforms: "macOS, Windows, Linux",
+    sourceLabel: "tavily-mcp",
+    homepage: "https://tavily.com/",
+    authNote: "需要 Tavily API Key（每月提供免费额度）。",
+    envFields: [{ key: "TAVILY_API_KEY", label: "Tavily API Key", placeholder: "tvly-xxxxxxxx" }],
+    examplePrompt: "用 Tavily 调研 Node.js 24 的核心新特性并给出迁移建议。",
   },
   {
     id: "exa",
     name: "Exa",
     desc: "语义级网页与技术代码资料检索，适合深度调研。",
-    category: "搜索检索",
+    category: "搜索地图",
     badge: "EX",
     badgeBg: "bg-blue-700 text-white",
     target: "npx -y exa-mcp-server",
+    protocol: "MCP",
+    platforms: "macOS, Windows, Linux",
+    sourceLabel: "exa-mcp-server",
+    homepage: "https://exa.ai/",
+    authNote: "需要 Exa API Key。",
+    envFields: [{ key: "EXA_API_KEY", label: "Exa API Key", placeholder: "输入 EXA_API_KEY" }],
+    examplePrompt: "用 Exa 查找关于 Agent 记忆压缩的最佳工程实践文章。",
   },
   {
     id: "supabase",
@@ -121,6 +302,13 @@ const CONNECTOR_PRESETS: ConnectorPreset[] = [
     badge: "SB",
     badgeBg: "bg-emerald-500 text-white",
     target: "npx -y @supabase/mcp-server-supabase@latest",
+    protocol: "MCP",
+    platforms: "macOS, Windows, Linux",
+    sourceLabel: "@supabase/mcp-server-supabase",
+    homepage: "https://supabase.com/",
+    authNote: "需要 Supabase Personal Access Token。",
+    envFields: [{ key: "SUPABASE_ACCESS_TOKEN", label: "Access Token", placeholder: "sbp_xxxxxxxx" }],
+    examplePrompt: "检查当前 Supabase 项目的表结构和 RLS 权限策略。",
   },
   {
     id: "postgres",
@@ -129,7 +317,13 @@ const CONNECTOR_PRESETS: ConnectorPreset[] = [
     category: "数据与云",
     badge: "PG",
     badgeBg: "bg-sky-700 text-white",
-    target: "npx -y @modelcontextprotocol/server-postgres",
+    target: "npx -y @modelcontextprotocol/server-postgres postgresql://localhost:5432/mydb",
+    protocol: "MCP",
+    platforms: "macOS, Windows, Linux",
+    sourceLabel: "@modelcontextprotocol/server-postgres",
+    homepage: "https://github.com/modelcontextprotocol/servers",
+    authNote: "请在启动命令末尾替换为你的数据库连接串（建议使用只读账号）。",
+    examplePrompt: "列出数据库里所有表的行数和索引情况。",
   },
   {
     id: "sqlite",
@@ -139,24 +333,39 @@ const CONNECTOR_PRESETS: ConnectorPreset[] = [
     badge: "SQ",
     badgeBg: "bg-cyan-600 text-white",
     target: "npx -y mcp-sqlite",
+    protocol: "MCP",
+    platforms: "macOS, Windows, Linux",
+    sourceLabel: "mcp-sqlite",
+    authNote: "本地文件直连，无需远程凭证。",
+    examplePrompt: "查看本地 SQLite 数据库的表结构并统计最近 100 条记录。",
   },
   {
     id: "filesystem",
     name: "Filesystem",
     desc: "安全挂载额外本地目录，支持跨项目文件读取与检索。",
-    category: "文档办公",
+    category: "办公协作",
     badge: "FS",
     badgeBg: "bg-amber-500 text-white",
     target: "npx -y @modelcontextprotocol/server-filesystem .",
+    protocol: "MCP",
+    platforms: "macOS, Windows, Linux",
+    sourceLabel: "@modelcontextprotocol/server-filesystem",
+    authNote: "可将命令末尾的 `.` 替换为需要额外授权读取的目录路径。",
+    examplePrompt: "读取挂载目录里的文档并总结架构差异。",
   },
   {
     id: "memory",
     name: "Knowledge Memory",
     desc: "基于知识图谱持久化跨会话记忆与项目约定。",
-    category: "文档办公",
+    category: "办公协作",
     badge: "MM",
     badgeBg: "bg-purple-600 text-white",
     target: "npx -y @modelcontextprotocol/server-memory",
+    protocol: "MCP",
+    platforms: "macOS, Windows, Linux",
+    sourceLabel: "@modelcontextprotocol/server-memory",
+    authNote: "纯本地存储，无需外部凭证。",
+    examplePrompt: "记住本项目的接口命名规范，后续写新模块时自动遵守。",
   },
   {
     id: "sequential-thinking",
@@ -166,15 +375,27 @@ const CONNECTOR_PRESETS: ConnectorPreset[] = [
     badge: "ST",
     badgeBg: "bg-teal-600 text-white",
     target: "npx -y @modelcontextprotocol/server-sequential-thinking",
+    protocol: "MCP",
+    platforms: "macOS, Windows, Linux",
+    sourceLabel: "@modelcontextprotocol/server-sequential-thinking",
+    authNote: "本地运行，开箱即用。",
+    examplePrompt: "用结构化分步推理分析这次内存泄漏的可能原因。",
   },
   {
     id: "brave-search",
     name: "Brave Search",
     desc: "轻量快速的独立网页与新闻搜索接口。",
-    category: "搜索检索",
+    category: "搜索地图",
     badge: "BR",
     badgeBg: "bg-orange-500 text-white",
     target: "npx -y @modelcontextprotocol/server-brave-search",
+    protocol: "MCP",
+    platforms: "macOS, Windows, Linux",
+    sourceLabel: "@modelcontextprotocol/server-brave-search",
+    homepage: "https://brave.com/search/api/",
+    authNote: "需要 Brave Search API Key。",
+    envFields: [{ key: "BRAVE_API_KEY", label: "Brave API Key", placeholder: "BSAxxxxxxxx" }],
+    examplePrompt: "搜索 Vite 6 与 Rollup 4 的最新兼容性说明。",
   },
   {
     id: "huggingface",
@@ -184,6 +405,12 @@ const CONNECTOR_PRESETS: ConnectorPreset[] = [
     badge: "HF",
     badgeBg: "bg-yellow-500 text-zinc-900",
     target: "https://huggingface.co/mcp",
+    protocol: "Remote MCP",
+    platforms: "全平台 (Remote MCP)",
+    sourceLabel: "huggingface.co/mcp",
+    homepage: "https://huggingface.co/",
+    authNote: "Hugging Face 官方远程 MCP，可直接检索公开模型与论文。",
+    examplePrompt: "在 Hugging Face 上查找最近热门的轻量级代码补全开源模型。",
   },
 ];
 
@@ -310,7 +537,7 @@ const SKILL_PRESETS: SkillPreset[] = [
   },
 ];
 
-const CONNECTOR_CATEGORIES = ["全部", "开发协作", "搜索检索", "文档办公", "数据与云"] as const;
+const CONNECTOR_CATEGORIES = ["全部", "办公协作", "开发协作", "搜索地图", "数据与云"] as const;
 const SKILL_CATEGORIES = ["全部", "开发编程", "代码审查", "架构规划", "测试调试", "Git 与发布", "文档写作"] as const;
 
 interface McpServerEntry {
@@ -351,7 +578,7 @@ export const ConnectorsMarketplace: React.FC<{
   const [tab, setTab] = useState<"connectors" | "skills" | "mine">("connectors");
   const [mineSubTab, setMineSubTab] = useState<"skills" | "mcp" | "plugins">("skills");
   const [connSource, setConnSource] = useState<"featured" | "registry">("featured");
-  const [skillSource, setSkillSource] = useState<"featured" | "skillsh">("featured");
+  const [skillSource, setSkillSource] = useState<"clawhub" | "skillsh" | "featured">("clawhub");
   const [search, setSearch] = useState("");
   const [connCat, setConnCat] = useState<string>("全部");
   const [skillCat, setSkillCat] = useState<string>("全部");
@@ -361,15 +588,30 @@ export const ConnectorsMarketplace: React.FC<{
   const [mcpServers, setMcpServers] = useState<McpServerEntry[]>([]);
   const [remoteMcps, setRemoteMcps] = useState<RemoteMcpItem[]>([]);
   const [remoteSkills, setRemoteSkills] = useState<RemoteSkillItem[]>([]);
+  const [clawhubSkills, setClawhubSkills] = useState<ClawHubSkillCard[]>([]);
   const [remoteLoading, setRemoteLoading] = useState(false);
   const [remoteError, setRemoteError] = useState<string | null>(null);
   const [mineSkillQuery, setMineSkillQuery] = useState("");
   const [mineSkillScope, setMineSkillScope] = useState<"all" | "user" | "project">("all");
   const [installingSkill, setInstallingSkill] = useState<string | null>(null);
-  const [expandedSkill, setExpandedSkill] = useState<string | null>(null);
+  const [activeSkillDetail, setActiveSkillDetail] = useState<SkillDetailPayload | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
 
-  // Add MCP Modal
-  const [mcpModal, setMcpModal] = useState<{ name: string; target: string; desc?: string } | null>(null);
+  // Connector Detail / Add MCP Modal
+  const [mcpModal, setMcpModal] = useState<{
+    name: string;
+    displayName?: string;
+    target: string;
+    desc?: string;
+    protocol?: string;
+    platforms?: string;
+    sourceLabel?: string;
+    homepage?: string;
+    authNote?: string;
+    envFields?: ConnectorEnvField[];
+    envValues?: Record<string, string>;
+    examplePrompt?: string;
+  } | null>(null);
   const [savingMcp, setSavingMcp] = useState(false);
 
   // Custom Skill Modal
@@ -435,6 +677,34 @@ export const ConnectorsMarketplace: React.FC<{
     };
   }, [tab, connSource, search]);
 
+  // Live online ClawHub search & popular list
+  useEffect(() => {
+    if (tab !== "skills" || skillSource !== "clawhub") return;
+    let cancelled = false;
+    setRemoteLoading(true);
+    setRemoteError(null);
+    const q = search.trim();
+    const t = setTimeout(() => {
+      fetch(`/api/marketplace/clawhub?q=${encodeURIComponent(q)}`)
+        .then((r) => r.json())
+        .then((d: { skills?: ClawHubSkillCard[]; error?: string }) => {
+          if (cancelled) return;
+          setClawhubSkills(d.skills ?? []);
+          setRemoteError(d.error || null);
+        })
+        .catch((err) => {
+          if (!cancelled) setRemoteError((err as Error).message);
+        })
+        .finally(() => {
+          if (!cancelled) setRemoteLoading(false);
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [tab, skillSource, search]);
+
   // Live online Skills.sh search
   useEffect(() => {
     if (tab !== "skills" || skillSource !== "skillsh") return;
@@ -463,18 +733,116 @@ export const ConnectorsMarketplace: React.FC<{
     };
   }, [tab, skillSource, search]);
 
-  const installRemoteSkill = async (item: RemoteSkillItem) => {
+  const openClawHubDetail = async (slug: string) => {
+    setDetailLoading(true);
+    try {
+      const r = await fetch(`/api/marketplace/clawhub/detail?slug=${encodeURIComponent(slug)}`);
+      const d = (await r.json()) as { detail?: SkillDetailPayload; error?: string };
+      if (r.ok && d.detail) {
+        setActiveSkillDetail(d.detail);
+      } else {
+        toast.error(d.error || "加载技能详情失败");
+      }
+    } catch {
+      toast.error("加载技能详情失败");
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const openSkillsShDetail = async (item: RemoteSkillItem) => {
+    setDetailLoading(true);
+    try {
+      const r = await fetch(
+        `/api/marketplace/skills/detail?source=${encodeURIComponent(item.source)}&skillId=${encodeURIComponent(item.skillId)}&installs=${item.installs ?? 0}`,
+      );
+      const d = (await r.json()) as { detail?: SkillDetailPayload; error?: string };
+      if (r.ok && d.detail) {
+        setActiveSkillDetail(d.detail);
+      } else {
+        toast.error(d.error || "加载技能详情失败");
+      }
+    } catch {
+      toast.error("加载技能详情失败");
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const openLocalSkillDetail = async (name: string) => {
+    setDetailLoading(true);
+    try {
+      const r = await fetch(`/api/skills/detail?name=${encodeURIComponent(name)}`);
+      const d = (await r.json()) as { detail?: SkillDetailPayload; error?: string };
+      if (r.ok && d.detail) {
+        setActiveSkillDetail(d.detail);
+      } else {
+        toast.error(d.error || "加载本地技能详情失败");
+      }
+    } catch {
+      toast.error("加载本地技能详情失败");
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const openPresetSkillDetail = (preset: SkillPreset) => {
+    setActiveSkillDetail({
+      sourceKind: "preset",
+      slug: preset.name,
+      displayName: preset.title,
+      summary: preset.desc,
+      version: preset.version,
+      author: preset.author,
+      sourceLabel: "DanCoder 官方精选",
+      license: "MIT",
+      category: preset.category,
+      tags: preset.tags,
+      featured: true,
+      stats: { downloads: 0, installs: 0, stars: 0, fileCount: 1 },
+      skillMd: preset.body,
+      frontmatter: { name: preset.name, description: preset.desc, userInvocable: true, extra: {} },
+      files: [{ path: "SKILL.md", size: preset.body.length }],
+      changelog: [],
+      security: { status: "clean", dimensions: [], localRisks: [] },
+    });
+  };
+
+  const installClawHubSkill = async (slug: string, scope: "user" | "project" = "user") => {
+    if (installingSkill) return;
+    setInstallingSkill(slug);
+    try {
+      const res = await fetch("/api/marketplace/clawhub/install", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ slug, scope }),
+      });
+      const data = (await res.json()) as { ok?: boolean; name?: string; filesInstalled?: number; error?: string };
+      if (res.ok && data.ok) {
+        toast.success(`已安装 /${data.name || slug}（共写入 ${data.filesInstalled ?? 1} 个文件）`);
+        await loadSkills();
+      } else {
+        toast.error(data.error || "安装失败");
+      }
+    } catch {
+      toast.error("安装请求失败");
+    } finally {
+      setInstallingSkill(null);
+    }
+  };
+
+  const installRemoteSkill = async (item: RemoteSkillItem, scope: "user" | "project" = "user") => {
     if (installingSkill) return;
     setInstallingSkill(item.id);
     try {
       const res = await fetch("/api/marketplace/skills/install", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ source: item.source, skillId: item.skillId, scope: "user" }),
+        body: JSON.stringify({ source: item.source, skillId: item.skillId, scope }),
       });
       const data = (await res.json()) as { ok?: boolean; name?: string; error?: string };
       if (res.ok && data.ok) {
-        toast.success(`已从 Skills.sh 安装全局技能 /${data.name || item.skillId}`);
+        toast.success(`已从 Skills.sh 安装技能 /${data.name || item.skillId}`);
         await loadSkills();
       } else {
         toast.error(data.error || "安装失败");
@@ -511,7 +879,7 @@ export const ConnectorsMarketplace: React.FC<{
     });
   }, [search, skillCat]);
 
-  const installSkillPreset = async (preset: SkillPreset) => {
+  const installSkillPreset = async (preset: SkillPreset, scope: "user" | "project" = "project") => {
     if (installingSkill) return;
     setInstallingSkill(preset.name);
     try {
@@ -522,6 +890,7 @@ export const ConnectorsMarketplace: React.FC<{
           name: preset.name,
           description: preset.desc,
           content: preset.body,
+          scope,
         }),
       });
       if (res.ok) {
@@ -565,9 +934,10 @@ export const ConnectorsMarketplace: React.FC<{
       const target = mcpModal.target.trim();
       const isUrl = /^https?:\/\//i.test(target);
       const parts = target.split(/\s+/);
+      const env = mcpModal.envValues && Object.keys(mcpModal.envValues).length > 0 ? mcpModal.envValues : undefined;
       const body = isUrl
         ? { name: mcpModal.name.trim(), url: target }
-        : { name: mcpModal.name.trim(), command: parts[0], args: parts.slice(1) };
+        : { name: mcpModal.name.trim(), command: parts[0], args: parts.slice(1), env };
       const res = await fetch("/api/mcp-add", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -575,7 +945,7 @@ export const ConnectorsMarketplace: React.FC<{
       });
       const data = (await res.json()) as { message?: string; error?: string };
       if (res.ok) {
-        toast.success(`已添加连接器 ${mcpModal.name.trim()}`);
+        toast.success(`已添加连接器 ${mcpModal.displayName || mcpModal.name.trim()}`);
         setMcpModal(null);
         await loadMcpList();
       } else {
@@ -615,8 +985,66 @@ export const ConnectorsMarketplace: React.FC<{
 
   const installedTotal = skills.length + mcpServers.length + state.plugins.length;
 
+  const installedMcpNames = useMemo(() => new Set(mcpServers.map((m) => m.name.toLowerCase())), [mcpServers]);
+
+  if (activeSkillDetail) {
+    const isInstalled = installedSkillNames.has(activeSkillDetail.slug.toLowerCase());
+    return (
+      <SkillDetailView
+        detail={activeSkillDetail}
+        installed={isInstalled}
+        installing={installingSkill === activeSkillDetail.slug}
+        onBack={() => setActiveSkillDetail(null)}
+        onInstall={async (scope) => {
+          if (activeSkillDetail.sourceKind === "clawhub") {
+            await installClawHubSkill(activeSkillDetail.slug, scope);
+          } else if (activeSkillDetail.sourceKind === "skillsh" && activeSkillDetail.repoSource) {
+            await installRemoteSkill(
+              {
+                id: `${activeSkillDetail.repoSource}/${activeSkillDetail.slug}`,
+                source: activeSkillDetail.repoSource,
+                skillId: activeSkillDetail.slug,
+                name: activeSkillDetail.displayName,
+              },
+              scope,
+            );
+          } else if (activeSkillDetail.sourceKind === "preset") {
+            const preset = SKILL_PRESETS.find((p) => p.name === activeSkillDetail.slug);
+            if (preset) await installSkillPreset(preset, scope);
+          }
+        }}
+        onUninstall={async () => {
+          const r = await fetch("/api/skills", {
+            method: "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: activeSkillDetail.slug }),
+          });
+          const d = (await r.json()) as { ok?: boolean; error?: string };
+          if (r.ok && d.ok) {
+            toast.success(`已卸载技能 /${activeSkillDetail.slug}`);
+            await loadSkills();
+            setActiveSkillDetail(null);
+          } else {
+            toast.error(d.error || "卸载失败");
+          }
+        }}
+        onUseSkill={(slug) => {
+          onQuickCommand(`/${slug}`);
+        }}
+      />
+    );
+  }
+
   return (
-    <div className="flex-1 overflow-y-auto bg-white px-8 py-7">
+    <div className="flex-1 overflow-y-auto bg-white px-8 py-7 relative">
+      {detailLoading && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-white/60 backdrop-blur-[1px]">
+          <div className="inline-flex items-center gap-2 rounded-xl border border-[#E5E5E5] bg-white px-4 py-2.5 text-[13px] font-medium text-[#222] shadow-lg">
+            <Loader2 className="w-4 h-4 animate-spin text-[#111]" />
+            <span>正在加载技能详情与安全报告...</span>
+          </div>
+        </div>
+      )}
       <div className="mx-auto max-w-6xl space-y-5">
         {/* Top Marketplace Header */}
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -744,33 +1172,62 @@ export const ConnectorsMarketplace: React.FC<{
                 </div>
 
                 <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3">
-                  {filteredConnectors.map((c) => (
-                    <div
-                      key={c.id}
-                      className="group flex flex-col justify-between rounded-2xl border border-zinc-200/90 bg-white p-4 transition-all hover:border-zinc-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.04)]"
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex min-w-0 items-start gap-3">
-                          <span
-                            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl font-mono text-[12px] font-bold shadow-2xs ${c.badgeBg}`}
-                          >
-                            {c.badge}
-                          </span>
-                          <div className="min-w-0">
-                            <div className="truncate text-[14.5px] font-semibold text-zinc-900">{c.name}</div>
-                            <p className="mt-1 line-clamp-2 text-[12.5px] leading-relaxed text-zinc-500">{c.desc}</p>
+                  {filteredConnectors.map((c) => {
+                    const added = installedMcpNames.has(c.id.toLowerCase());
+                    const openDetail = () =>
+                      setMcpModal({
+                        name: c.id,
+                        displayName: c.name,
+                        target: c.target,
+                        desc: c.desc,
+                        protocol: c.protocol,
+                        platforms: c.platforms,
+                        sourceLabel: c.sourceLabel,
+                        homepage: c.homepage,
+                        authNote: c.authNote,
+                        envFields: c.envFields,
+                        envValues: {},
+                        examplePrompt: c.examplePrompt,
+                      });
+                    return (
+                      <div
+                        key={c.id}
+                        onClick={openDetail}
+                        className="group flex flex-col justify-between rounded-2xl border border-zinc-200/90 bg-white p-4 transition-all hover:border-zinc-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.04)] cursor-pointer"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex min-w-0 items-start gap-3">
+                            <span
+                              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl font-mono text-[12px] font-bold shadow-2xs ${c.badgeBg}`}
+                            >
+                              {c.badge}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate text-[14.5px] font-semibold text-zinc-900">{c.name}</span>
+                                {added && (
+                                  <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+                                    已添加
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-1 line-clamp-2 text-[12.5px] leading-relaxed text-zinc-500">{c.desc}</p>
+                            </div>
                           </div>
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openDetail();
+                            }}
+                            title={`查看并添加 ${c.name}`}
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-zinc-200/90 bg-white text-zinc-500 hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-900 transition-colors cursor-pointer"
+                          >
+                            {added ? <Check className="h-4 w-4 text-emerald-600" /> : <Plus className="h-4 w-4" />}
+                          </button>
                         </div>
-                        <button
-                          onClick={() => setMcpModal({ name: c.id, target: c.target, desc: c.desc })}
-                          title={`添加 ${c.name} 连接器`}
-                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-zinc-200/90 bg-white text-zinc-500 hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-900 transition-colors cursor-pointer"
-                        >
-                          <Plus className="h-4 w-4" />
-                        </button>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </>
             ) : (
@@ -846,12 +1303,13 @@ export const ConnectorsMarketplace: React.FC<{
             <div className="flex flex-wrap items-center gap-2.5">
               <div className="inline-flex rounded-xl border border-zinc-200/90 bg-[#F4F4F5] p-0.5 text-[12px]">
                 <button
-                  onClick={() => setSkillSource("featured")}
-                  className={`rounded-lg px-3 py-1.5 transition-all cursor-pointer ${
-                    skillSource === "featured" ? "bg-white font-medium text-zinc-900 shadow-2xs" : "text-zinc-500 hover:text-zinc-800"
+                  onClick={() => setSkillSource("clawhub")}
+                  className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 transition-all cursor-pointer ${
+                    skillSource === "clawhub" ? "bg-white font-medium text-zinc-900 shadow-2xs" : "text-zinc-500 hover:text-zinc-800"
                   }`}
                 >
-                  精选技能
+                  <Sparkles className="h-3.5 w-3.5 text-blue-600" />
+                  <span>ClawHub 市场</span>
                 </button>
                 <button
                   onClick={() => setSkillSource("skillsh")}
@@ -860,7 +1318,15 @@ export const ConnectorsMarketplace: React.FC<{
                   }`}
                 >
                   <Globe className="h-3.5 w-3.5 text-emerald-600" />
-                  <span>Skills.sh 在线市场</span>
+                  <span>Skills.sh</span>
+                </button>
+                <button
+                  onClick={() => setSkillSource("featured")}
+                  className={`rounded-lg px-3 py-1.5 transition-all cursor-pointer ${
+                    skillSource === "featured" ? "bg-white font-medium text-zinc-900 shadow-2xs" : "text-zinc-500 hover:text-zinc-800"
+                  }`}
+                >
+                  官方精选
                 </button>
               </div>
               <div className="flex min-w-[220px] flex-1 items-center gap-2 rounded-xl border border-zinc-200/90 bg-white px-3.5 py-2 focus-within:border-zinc-400 transition-colors">
@@ -868,7 +1334,13 @@ export const ConnectorsMarketplace: React.FC<{
                 <input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder={skillSource === "skillsh" ? "实时搜索 Skills.sh 社区技能（如 react、python、docker、ui）..." : "按名称、关键词搜索技能..."}
+                  placeholder={
+                    skillSource === "clawhub"
+                      ? "搜索 ClawHub 技能市场（如 planning、browser、github、python）..."
+                      : skillSource === "skillsh"
+                        ? "实时搜索 Skills.sh 社区技能（如 react、python、docker、ui）..."
+                        : "按名称、关键词搜索技能..."
+                  }
                   className="w-full bg-transparent text-[13px] text-zinc-800 placeholder-zinc-400 outline-none"
                 />
               </div>
@@ -881,7 +1353,119 @@ export const ConnectorsMarketplace: React.FC<{
               </button>
             </div>
 
-            {skillSource === "featured" ? (
+            {skillSource === "clawhub" ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {["", "planning", "browser", "github", "coding", "design", "research", "security"].map((topic) => (
+                    <button
+                      key={topic || "hot"}
+                      onClick={() => setSearch(topic)}
+                      className={`rounded-lg px-2.5 py-1 text-[12px] transition-colors cursor-pointer ${
+                        search.trim().toLowerCase() === topic
+                          ? "bg-zinc-900 font-medium text-white"
+                          : "bg-[#F4F4F5] text-zinc-600 hover:bg-zinc-200/70"
+                      }`}
+                    >
+                      {topic || "热门推荐"}
+                    </button>
+                  ))}
+                </div>
+                {remoteError && (
+                  <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-[12.5px] text-rose-700">
+                    {remoteError}
+                  </div>
+                )}
+                {remoteLoading ? (
+                  <div className="flex items-center justify-center py-16 text-[13px] text-zinc-400">
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" /> 正在从 ClawHub 拉取在线技能...
+                  </div>
+                ) : clawhubSkills.length === 0 ? (
+                  <div className="py-16 text-center text-[13px] text-zinc-400">未找到匹配的 ClawHub 技能</div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3">
+                    {clawhubSkills.map((item) => {
+                      const isInstalled = installedSkillNames.has(item.slug.toLowerCase());
+                      const isBusy = installingSkill === item.slug;
+                      return (
+                        <div
+                          key={item.slug}
+                          onClick={() => void openClawHubDetail(item.slug)}
+                          className="flex flex-col justify-between rounded-2xl border border-zinc-200/90 bg-white p-4 transition-all hover:border-zinc-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.05)] cursor-pointer"
+                        >
+                          <div>
+                            <div className="flex items-start gap-3">
+                              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-200/80 bg-[#FAFAFA] font-mono text-[14px] font-semibold text-zinc-700">
+                                {(item.displayName || item.slug)[0].toUpperCase()}
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate text-[14px] font-semibold text-zinc-900">
+                                    {item.displayName}
+                                  </span>
+                                  {item.version && (
+                                    <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
+                                      v{item.version.replace(/^v/, "")}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="mt-0.5 truncate text-[11.5px] text-zinc-400">
+                                  {item.ownerName} · ClawHub
+                                </div>
+                              </div>
+                            </div>
+                            {item.summary && (
+                              <p className="mt-2.5 line-clamp-2 text-[12.5px] leading-relaxed text-zinc-600">
+                                {item.summary}
+                              </p>
+                            )}
+                            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                              {item.featured && (
+                                <span className="rounded-md bg-blue-50 px-1.5 py-0.5 text-[10.5px] font-medium text-blue-700">
+                                  精选
+                                </span>
+                              )}
+                              {item.categories.slice(0, 2).map((cat) => (
+                                <span key={cat} className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-[10.5px] text-zinc-500">
+                                  {cat}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+
+                          <div className="mt-3.5 flex items-center justify-between border-t border-zinc-100 pt-3">
+                            <div className="flex items-center gap-2.5 font-mono text-[11px] text-zinc-400">
+                              <span>↓ {fmtInstalls(item.downloads) || "0"}</span>
+                              {item.stars > 0 && (
+                                <span className="inline-flex items-center gap-0.5">
+                                  <Star className="w-3 h-3" /> {item.stars}
+                                </span>
+                              )}
+                            </div>
+                            {isInstalled ? (
+                              <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 px-2.5 py-1 text-[12px] font-medium text-emerald-700">
+                                <Check className="h-3.5 w-3.5" /> 已安装
+                              </span>
+                            ) : (
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void installClawHubSkill(item.slug, "user");
+                                }}
+                                disabled={isBusy}
+                                className="inline-flex items-center gap-1 rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1 text-[12px] font-medium text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
+                              >
+                                {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                                <span>安装</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            ) : skillSource === "featured" ? (
               <>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {SKILL_CATEGORIES.map((cat) => (
@@ -908,7 +1492,8 @@ export const ConnectorsMarketplace: React.FC<{
                     return (
                       <div
                         key={s.name}
-                        className="flex flex-col justify-between rounded-2xl border border-zinc-200/90 bg-white p-4 transition-all hover:border-zinc-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.04)]"
+                        onClick={() => openPresetSkillDetail(s)}
+                        className="flex flex-col justify-between rounded-2xl border border-zinc-200/90 bg-white p-4 transition-all hover:border-zinc-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.04)] cursor-pointer"
                       >
                         <div>
                           <div className="flex items-start gap-3">
@@ -948,7 +1533,10 @@ export const ConnectorsMarketplace: React.FC<{
                             </span>
                           ) : (
                             <button
-                              onClick={() => void installSkillPreset(s)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void installSkillPreset(s);
+                              }}
                               disabled={isBusy}
                               className="inline-flex items-center gap-1 rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1 text-[12px] font-medium text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
                             >
@@ -998,7 +1586,8 @@ export const ConnectorsMarketplace: React.FC<{
                       return (
                         <div
                           key={item.id}
-                          className="flex flex-col justify-between rounded-2xl border border-zinc-200/90 bg-white p-4 transition-all hover:border-zinc-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.04)]"
+                          onClick={() => void openSkillsShDetail(item)}
+                          className="flex flex-col justify-between rounded-2xl border border-zinc-200/90 bg-white p-4 transition-all hover:border-zinc-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.04)] cursor-pointer"
                         >
                           <div className="flex items-start gap-3">
                             <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-200/80 bg-[#FAFAFA] font-mono text-[14px] font-semibold text-zinc-700">
@@ -1022,7 +1611,10 @@ export const ConnectorsMarketplace: React.FC<{
                               </span>
                             ) : (
                               <button
-                                onClick={() => void installRemoteSkill(item)}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void installRemoteSkill(item);
+                                }}
                                 disabled={isBusy}
                                 className="inline-flex items-center gap-1 rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1 text-[12px] font-medium text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
                               >
@@ -1179,7 +1771,8 @@ export const ConnectorsMarketplace: React.FC<{
                       .map((s) => (
                         <div
                           key={s.name}
-                          className="rounded-2xl border border-zinc-200/90 bg-white p-4 transition-all hover:border-zinc-300"
+                          onClick={() => void openLocalSkillDetail(s.name)}
+                          className="rounded-2xl border border-zinc-200/90 bg-white p-4 transition-all hover:border-zinc-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.04)] cursor-pointer"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="truncate font-mono text-[13.5px] font-semibold text-zinc-900">/{s.name}</span>
@@ -1193,22 +1786,12 @@ export const ConnectorsMarketplace: React.FC<{
                               >
                                 {s.scope === "project" ? "项目" : "全局"}
                               </span>
-                              <button
-                                onClick={() => setExpandedSkill(expandedSkill === s.name ? null : s.name)}
-                                className="text-[11.5px] text-zinc-500 hover:text-zinc-900 cursor-pointer"
-                              >
-                                {expandedSkill === s.name ? "收起" : "详情"}
-                              </button>
+                              <span className="text-[11.5px] text-zinc-400">详情 →</span>
                             </div>
                           </div>
                           <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-relaxed text-zinc-500">{s.description}</p>
                           {s.source && (
                             <div className="mt-2 truncate font-mono text-[11px] text-zinc-400">{s.source}</div>
-                          )}
-                          {expandedSkill === s.name && (
-                            <pre className="mt-2.5 max-h-48 overflow-auto whitespace-pre-wrap rounded-xl border border-zinc-100 bg-[#FAFAFA] p-3 font-mono text-[11.5px] text-zinc-600">
-                              {s.body}
-                            </pre>
                           )}
                         </div>
                       ))}
@@ -1324,19 +1907,36 @@ export const ConnectorsMarketplace: React.FC<{
         )}
       </div>
 
-      {/* Add MCP Modal */}
+      {/* Structured Connector Detail / Add MCP Modal */}
       {mcpModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 backdrop-blur-xs p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-xs p-4"
           onClick={() => setMcpModal(null)}
         >
           <div
-            className="dc-pop w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-5 shadow-2xl space-y-4"
+            className="dc-pop w-full max-w-[540px] max-h-[86vh] overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between">
-              <div className="text-[15px] font-semibold text-zinc-900">
-                {mcpModal.name ? `添加连接器 · ${mcpModal.name}` : "添加自定义 MCP 连接器"}
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-[19px] font-bold text-zinc-900">
+                  {mcpModal.displayName || mcpModal.name || "添加自定义 MCP 连接器"}
+                </h2>
+                {mcpModal.desc && <p className="mt-1 text-[13px] text-zinc-500">{mcpModal.desc}</p>}
+                <div className="mt-2.5 flex items-center gap-1.5">
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                      installedMcpNames.has(mcpModal.name.toLowerCase())
+                        ? "bg-emerald-50 text-emerald-700"
+                        : "bg-zinc-100 text-zinc-600"
+                    }`}
+                  >
+                    {installedMcpNames.has(mcpModal.name.toLowerCase()) ? "已添加" : "未添加"}
+                  </span>
+                  <span className="rounded-md bg-zinc-100 px-2 py-0.5 font-mono text-[11px] text-zinc-600">
+                    {mcpModal.protocol || "MCP"}
+                  </span>
+                </div>
               </div>
               <button
                 onClick={() => setMcpModal(null)}
@@ -1345,42 +1945,141 @@ export const ConnectorsMarketplace: React.FC<{
                 <X className="h-4 w-4" />
               </button>
             </div>
-            {mcpModal.desc && <p className="text-[12.5px] text-zinc-500">{mcpModal.desc}</p>}
+
+            {mcpModal.authNote && (
+              <div className="text-[12.5px] leading-relaxed text-zinc-600">{mcpModal.authNote}</div>
+            )}
+
+            {/* Metadata table */}
+            {(mcpModal.platforms || mcpModal.sourceLabel) && (
+              <div className="border-y border-zinc-100 py-3 space-y-2 text-[12.5px]">
+                {mcpModal.platforms && (
+                  <div className="grid grid-cols-[92px_1fr] gap-2">
+                    <span className="text-zinc-400">支持平台</span>
+                    <span className="text-zinc-800">{mcpModal.platforms}</span>
+                  </div>
+                )}
+                {mcpModal.sourceLabel && (
+                  <div className="grid grid-cols-[92px_1fr] gap-2">
+                    <span className="text-zinc-400">来源</span>
+                    <span className="flex items-center gap-2 text-zinc-800 font-mono text-[12px]">
+                      <span>{mcpModal.sourceLabel}</span>
+                      {mcpModal.homepage && (
+                        <a
+                          href={mcpModal.homepage}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-0.5 font-sans text-zinc-500 hover:text-zinc-900 underline underline-offset-2"
+                        >
+                          项目主页 <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Config inputs */}
             <div className="space-y-3">
-              <div>
-                <label className="mb-1 block text-[12px] font-medium text-zinc-600">连接器名称</label>
-                <input
-                  value={mcpModal.name}
-                  onChange={(e) => setMcpModal({ ...mcpModal, name: e.target.value })}
-                  placeholder="如 github、notion"
-                  className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-[13px] outline-none focus:border-blue-500"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <label className="mb-1 block text-[11.5px] font-medium text-zinc-500">连接器标识</label>
+                  <input
+                    value={mcpModal.name}
+                    onChange={(e) => setMcpModal({ ...mcpModal, name: e.target.value })}
+                    placeholder="如 github"
+                    className="w-full rounded-xl border border-zinc-200 px-3 py-1.5 text-[12.5px] font-mono outline-none focus:border-zinc-900"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-[11.5px] font-medium text-zinc-500">启动命令或 Remote URL</label>
+                  <input
+                    value={mcpModal.target}
+                    onChange={(e) => setMcpModal({ ...mcpModal, target: e.target.value })}
+                    placeholder="npx -y ... 或 https://..."
+                    className="w-full rounded-xl border border-zinc-200 px-3 py-1.5 font-mono text-[12px] outline-none focus:border-zinc-900"
+                  />
+                </div>
               </div>
-              <div>
-                <label className="mb-1 block text-[12px] font-medium text-zinc-600">启动命令或 SSE/HTTP 地址</label>
-                <input
-                  value={mcpModal.target}
-                  onChange={(e) => setMcpModal({ ...mcpModal, target: e.target.value })}
-                  placeholder="npx -y @modelcontextprotocol/... 或 https://..."
-                  className="w-full rounded-xl border border-zinc-200 px-3 py-2 font-mono text-[12.5px] outline-none focus:border-blue-500"
-                />
-              </div>
+
+              {mcpModal.envFields && mcpModal.envFields.length > 0 && (
+                <div className="space-y-2 rounded-xl bg-[#FAFAFA] border border-zinc-100 p-3">
+                  <div className="text-[11.5px] font-medium text-zinc-500">环境变量 / API 凭证（仅保存在本地配置）</div>
+                  {mcpModal.envFields.map((field) => (
+                    <div key={field.key}>
+                      <label className="mb-1 block text-[11.5px] text-zinc-600">
+                        {field.label} <span className="font-mono text-zinc-400">({field.key})</span>
+                      </label>
+                      <input
+                        type="password"
+                        value={mcpModal.envValues?.[field.key] ?? ""}
+                        onChange={(e) =>
+                          setMcpModal({
+                            ...mcpModal,
+                            envValues: { ...(mcpModal.envValues ?? {}), [field.key]: e.target.value },
+                          })
+                        }
+                        placeholder={field.placeholder}
+                        className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12px] outline-none focus:border-zinc-900"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-            <div className="flex justify-end gap-2 pt-1">
-              <button
-                onClick={() => setMcpModal(null)}
-                className="rounded-xl border border-zinc-200 px-3.5 py-1.5 text-[12.5px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
-              >
-                取消
-              </button>
-              <button
-                onClick={() => void handleSaveMcp()}
-                disabled={savingMcp || !mcpModal.name.trim() || !mcpModal.target.trim()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-4 py-1.5 text-[12.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
-              >
-                {savingMcp && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                <span>确认添加</span>
-              </button>
+
+            {mcpModal.examplePrompt && (
+              <div className="border-t border-zinc-100 pt-3 space-y-1.5">
+                <div className="text-[12px] font-medium text-zinc-400">示例</div>
+                <div className="flex items-center justify-between gap-2 rounded-xl bg-[#FAFAFA] px-3 py-2 text-[12.5px] text-zinc-700">
+                  <span>{mcpModal.examplePrompt}</span>
+                  {installedMcpNames.has(mcpModal.name.toLowerCase()) && (
+                    <button
+                      onClick={() => {
+                        const prompt = mcpModal.examplePrompt!;
+                        setMcpModal(null);
+                        onQuickCommand(prompt);
+                      }}
+                      className="shrink-0 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                    >
+                      去试试
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between pt-2">
+              {installedMcpNames.has(mcpModal.name.toLowerCase()) ? (
+                <button
+                  onClick={async () => {
+                    await handleDeleteMcp(mcpModal.name);
+                    setMcpModal(null);
+                  }}
+                  className="rounded-xl border border-rose-200 px-3 py-1.5 text-[12.5px] text-rose-600 hover:bg-rose-50 cursor-pointer"
+                >
+                  移除连接器
+                </button>
+              ) : (
+                <span className="text-[11.5px] text-zinc-400">凭证仅独立保存在本机配置中</span>
+              )}
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setMcpModal(null)}
+                  className="rounded-xl border border-zinc-200 px-3.5 py-1.5 text-[12.5px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+                >
+                  取消
+                </button>
+                <button
+                  onClick={() => void handleSaveMcp()}
+                  disabled={savingMcp || !mcpModal.name.trim() || !mcpModal.target.trim()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-4 py-1.5 text-[12.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+                >
+                  {savingMcp && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  <span>{installedMcpNames.has(mcpModal.name.toLowerCase()) ? "保存更新" : "添加"}</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

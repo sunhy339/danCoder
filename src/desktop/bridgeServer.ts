@@ -23,6 +23,14 @@ import { PtyManager } from "./ptyManager.js";
 import { SchedulerEngine } from "./schedulerEngine.js";
 import { MobileGateway } from "./mobileGateway.js";
 import { WorkspaceRegistry } from "./workspaceRegistry.js";
+import {
+  buildLocalSkillDetail,
+  fetchClawHubSkillDetail,
+  fetchClawHubSkillFile,
+  fetchSkillsShDetail,
+  installClawHubSkillBundle,
+  searchClawHubSkills,
+} from "./skillMarketplace.js";
 
 const IGNORED_TREE_DIRS = new Set(["node_modules", ".git", "dist", ".arch", ".dancoder", "build", ".next"]);
 
@@ -343,21 +351,84 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      if (method === "GET" && pathname === "/api/skills/detail") {
+        const name = (parsedUrl.searchParams.get("name") ?? "").trim();
+        controller.skillLoader.reload();
+        const found = controller.skillLoader.listSkills().find((s) => s.name === name);
+        if (!found) {
+          sendJson(res, 404, { error: `Skill "${name}" not found` });
+          return;
+        }
+        const detail = buildLocalSkillDetail(found.name, found.description, found.scope, found.source, found.filePath);
+        sendJson(res, 200, { detail });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/skills/file") {
+        const name = (parsedUrl.searchParams.get("name") ?? "").trim();
+        const rel = (parsedUrl.searchParams.get("path") ?? "").trim();
+        controller.skillLoader.reload();
+        const found = controller.skillLoader.listSkills().find((s) => s.name === name);
+        if (!found || !rel || rel.includes("..")) {
+          sendJson(res, 404, { error: "Skill or file not found" });
+          return;
+        }
+        const dir = path.dirname(found.filePath);
+        const abs = path.resolve(dir, rel);
+        if (abs !== dir && !abs.startsWith(dir + path.sep) || !fs.existsSync(abs)) {
+          sendJson(res, 403, { error: "Invalid file path" });
+          return;
+        }
+        try {
+          const content = fs.readFileSync(abs, "utf8").slice(0, 120_000);
+          sendJson(res, 200, { path: rel, content });
+        } catch (err) {
+          sendJson(res, 500, { error: (err as Error).message });
+        }
+        return;
+      }
+
+      if (method === "DELETE" && pathname === "/api/skills") {
+        const body = await readJsonBody(req);
+        const name = String(body.name ?? "").trim();
+        controller.skillLoader.reload();
+        const found = controller.skillLoader.listSkills().find((s) => s.name === name);
+        if (!found) {
+          sendJson(res, 404, { error: "Skill not found" });
+          return;
+        }
+        const skillDir = path.dirname(found.filePath);
+        // Only allow deleting skills inside .dancoder/skills to avoid touching external tool directories unexpectedly
+        const normalized = skillDir.replace(/\\/g, "/").toLowerCase();
+        if (!normalized.includes("/.dancoder/skills/")) {
+          sendJson(res, 400, { error: `该技能来自外部目录 (${found.source || found.scope})，请手动在文件管理器中管理` });
+          return;
+        }
+        fs.rmSync(skillDir, { recursive: true, force: true });
+        controller.skillLoader.reload();
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
       if (method === "POST" && pathname === "/api/skills") {
         const body = await readJsonBody(req);
         const rawName = String(body.name ?? "").trim().replace(/[^a-zA-Z0-9_-]/g, "-").toLowerCase();
         const description = String(body.description ?? "Custom DanCoder skill").trim();
         const content = String(body.content ?? "# Instructions\n1. Follow project conventions.\n").trim();
+        const scope = body.scope === "user" ? "user" : "project";
         if (!rawName) {
           sendJson(res, 400, { error: "Skill name is required" });
           return;
         }
-        const skillDir = path.join(controller.config.workspaceRoot, ".dancoder", "skills", rawName);
+        const skillDir =
+          scope === "user"
+            ? path.join(os.homedir(), ".dancoder", "skills", rawName)
+            : path.join(controller.config.workspaceRoot, ".dancoder", "skills", rawName);
         fs.mkdirSync(skillDir, { recursive: true });
         const md = `---\nname: ${rawName}\ndescription: ${description}\n---\n\n${content}\n`;
         fs.writeFileSync(path.join(skillDir, "SKILL.md"), md, "utf8");
         controller.skillLoader.reload();
-        sendJson(res, 200, { ok: true, name: rawName });
+        sendJson(res, 200, { ok: true, name: rawName, filePath: path.join(skillDir, "SKILL.md") });
         return;
       }
 
@@ -386,6 +457,83 @@ export async function startDesktopBridgeServer(
           defaultModel: model || controller.config.model,
         });
         sendJson(res, 200, { ok: true, state: buildStateSnapshot() });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/marketplace/clawhub") {
+        const q = (parsedUrl.searchParams.get("q") ?? "").trim();
+        try {
+          const skills = await searchClawHubSkills(q, 24);
+          sendJson(res, 200, { skills, source: "clawhub.ai" });
+        } catch (err) {
+          sendJson(res, 502, { skills: [], error: `ClawHub 市场请求失败: ${(err as Error).message}` });
+        }
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/marketplace/clawhub/detail") {
+        const slug = (parsedUrl.searchParams.get("slug") ?? "").trim();
+        if (!slug) {
+          sendJson(res, 400, { error: "slug is required" });
+          return;
+        }
+        try {
+          const detail = await fetchClawHubSkillDetail(slug);
+          sendJson(res, 200, { detail });
+        } catch (err) {
+          sendJson(res, 502, { error: `获取 ClawHub 详情失败: ${(err as Error).message}` });
+        }
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/marketplace/clawhub/file") {
+        const slug = (parsedUrl.searchParams.get("slug") ?? "").trim();
+        const rel = (parsedUrl.searchParams.get("path") ?? "").trim();
+        if (!slug || !rel) {
+          sendJson(res, 400, { error: "slug and path are required" });
+          return;
+        }
+        try {
+          const content = await fetchClawHubSkillFile(slug, rel);
+          sendJson(res, 200, { path: rel, content });
+        } catch (err) {
+          sendJson(res, 502, { error: `读取技能文件失败: ${(err as Error).message}` });
+        }
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/marketplace/clawhub/install") {
+        const body = await readJsonBody(req);
+        const slug = String(body.slug ?? "").trim();
+        const scope = body.scope === "project" ? "project" : "user";
+        if (!slug) {
+          sendJson(res, 400, { error: "slug is required" });
+          return;
+        }
+        try {
+          const result = await installClawHubSkillBundle(slug, controller.config.workspaceRoot, scope);
+          controller.skillLoader.reload();
+          sendJson(res, 200, { ok: true, ...result });
+        } catch (err) {
+          sendJson(res, 500, { error: `安装 ClawHub 技能失败: ${(err as Error).message}` });
+        }
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/marketplace/skills/detail") {
+        const source = (parsedUrl.searchParams.get("source") ?? "").trim();
+        const skillId = (parsedUrl.searchParams.get("skillId") ?? "").trim();
+        const installs = Number(parsedUrl.searchParams.get("installs") ?? "0") || 0;
+        if (!source || !skillId) {
+          sendJson(res, 400, { error: "source and skillId are required" });
+          return;
+        }
+        try {
+          const detail = await fetchSkillsShDetail(source, skillId, installs);
+          sendJson(res, 200, { detail });
+        } catch (err) {
+          sendJson(res, 502, { error: (err as Error).message });
+        }
         return;
       }
 
@@ -542,7 +690,19 @@ export async function startDesktopBridgeServer(
           sendJson(res, 400, { error: "name and either url or command are required" });
           return;
         }
-        const entry = url ? { name, url } : { name, command, args };
+        const env =
+          body.env && typeof body.env === "object" && !Array.isArray(body.env)
+            ? Object.fromEntries(
+                Object.entries(body.env as Record<string, unknown>)
+                  .map(([k, v]) => [k.trim(), String(v ?? "").trim()])
+                  .filter(([k, v]) => k && v),
+              )
+            : undefined;
+        const entry = url
+          ? { name, url }
+          : env && Object.keys(env).length > 0
+            ? { name, command, args, env }
+            : { name, command, args };
         const nextList = [...controller.config.mcpServers.filter((m) => m.name !== name), entry];
         controller.config.mcpServers = nextList;
         saveProjectSettings(controller.config.workspaceRoot, { mcpServers: nextList });
