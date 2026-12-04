@@ -414,11 +414,11 @@ export const JsonCodeCard: React.FC<{
         </button>
       </div>
       {open && (
-        <pre className="max-h-56 overflow-auto p-3 font-mono text-[12px] leading-relaxed text-zinc-700">
+        <pre className="max-h-56 overflow-auto bg-white p-3 font-mono text-[12px] leading-relaxed text-zinc-700">
           {highlighted ? (
-            <code className="hljs" dangerouslySetInnerHTML={{ __html: highlighted }} />
+            <code className="block bg-transparent p-0" dangerouslySetInnerHTML={{ __html: highlighted }} />
           ) : (
-            <code>{formatted}</code>
+            <code className="block bg-transparent p-0">{formatted}</code>
           )}
         </pre>
       )}

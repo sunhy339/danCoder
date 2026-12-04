@@ -229,6 +229,8 @@ export class ReActLoop {
           content: res.content,
           isError: res.isError,
           truncatedRef: res.truncatedRef,
+          durationMs: res.durationMs,
+          diff: res.diff,
         });
       }
 

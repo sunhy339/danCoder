@@ -392,13 +392,28 @@ function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
   }
   if (cat === "read") {
     if (item.toolName.toLowerCase().includes("repo")) {
-      return { category: cat, label: "扫描项目代码结构图" };
+      const filesMatch = item.output?.match(/(\d+)\s+files/i);
+      return {
+        category: cat,
+        label: "扫描项目代码结构图",
+        metaRight: filesMatch ? `${filesMatch[1]} 文件` : undefined,
+      };
     }
     if (item.toolName.toLowerCase().includes("list")) {
       const dir = (typeof args.dir === "string" && args.dir) || rawPath || ".";
-      return { category: cat, label: `浏览目录 ${dir}` };
+      const count = countOutputLines(item.output);
+      return { category: cat, label: `浏览目录 ${dir}`, metaRight: count > 0 ? `${count} 项` : undefined };
     }
-    return { category: cat, label: file ? `读取 ${file}` : `读取文件`, filePath: rawPath || undefined };
+    let readMeta: string | undefined;
+    const rangeMatch = item.output?.match(/lines\s+(\d+)-(\d+)\s+of\s+(\d+)/i);
+    if (rangeMatch) {
+      const count = Math.max(1, Number(rangeMatch[2]) - Number(rangeMatch[1]) + 1);
+      readMeta = `${count} 行`;
+    } else {
+      const lines = countOutputLines(item.output);
+      if (lines > 0) readMeta = `${lines} 行`;
+    }
+    return { category: cat, label: file ? `读取 ${file}` : `读取文件`, filePath: rawPath || undefined, metaRight: readMeta };
   }
   if (cat === "search") {
     const q =
@@ -406,7 +421,12 @@ function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
       (typeof args.query === "string" && args.query) ||
       (typeof args.glob === "string" && args.glob) ||
       "";
-    return { category: cat, label: q ? `搜索 ${q.slice(0, 48)}` : `检索代码` };
+    const hits = countOutputLines(item.output);
+    return {
+      category: cat,
+      label: q ? `搜索 ${q.slice(0, 48)}` : `检索代码`,
+      metaRight: hits > 0 ? `${hits} 处` : undefined,
+    };
   }
   if (cat === "plan") {
     const goal = typeof args.goal === "string" ? args.goal : "";

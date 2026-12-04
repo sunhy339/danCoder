@@ -59,7 +59,7 @@ export const TraceView: React.FC<{
           detail: item.text,
         });
       } else if (item.kind === "thinking") {
-        const preview = item.text.replace(/\s+/g, " ").trim().slice(0, 110);
+        const preview = item.text.replace(/\*\*/g, "").replace(/\s+/g, " ").trim().slice(0, 110);
         out.push({
           id: item.id,
           lane: "model",

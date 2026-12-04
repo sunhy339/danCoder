@@ -139,6 +139,8 @@ export interface ChatMessage {
   toolName?: string;
   isError?: boolean;
   truncatedRef?: string;
+  durationMs?: number;
+  diff?: string;
   timestamp?: number;
 }
 

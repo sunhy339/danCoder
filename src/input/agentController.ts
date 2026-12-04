@@ -440,9 +440,16 @@ export class AgentController {
         if (target) {
           target.status = m.isError ? "error" : "ok";
           target.output = m.content || "";
-          const diffIdx = (m.content || "").indexOf("--- ");
-          if (diffIdx >= 0 && (m.content || "").includes("\n+++ ")) {
-            target.diff = (m.content || "").slice(diffIdx);
+          if (typeof m.durationMs === "number" && m.durationMs > 0) {
+            target.durationMs = m.durationMs;
+          }
+          if (m.diff) {
+            target.diff = m.diff;
+          } else {
+            const diffIdx = (m.content || "").indexOf("--- ");
+            if (diffIdx >= 0 && (m.content || "").includes("\n+++ ")) {
+              target.diff = (m.content || "").slice(diffIdx);
+            }
           }
         }
       }
