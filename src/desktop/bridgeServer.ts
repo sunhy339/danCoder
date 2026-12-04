@@ -384,6 +384,25 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      if (method === "GET" && pathname === "/api/mcp-list") {
+        sendJson(res, 200, { servers: controller.config.mcpServers ?? [] });
+        return;
+      }
+
+      if (method === "DELETE" && pathname === "/api/mcp") {
+        const body = await readJsonBody(req);
+        const name = String(body.name ?? "").trim();
+        if (!name) {
+          sendJson(res, 400, { error: "name is required" });
+          return;
+        }
+        const nextList = (controller.config.mcpServers ?? []).filter((m) => m.name !== name);
+        controller.config.mcpServers = nextList;
+        saveProjectSettings(controller.config.workspaceRoot, { mcpServers: nextList });
+        sendJson(res, 200, { ok: true, servers: nextList, state: buildStateSnapshot() });
+        return;
+      }
+
       if (method === "POST" && pathname === "/api/mcp-add") {
         const body = await readJsonBody(req);
         const name = String(body.name ?? "").trim();

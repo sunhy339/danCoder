@@ -12,6 +12,7 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Trash2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -311,17 +312,26 @@ const SKILL_PRESETS: SkillPreset[] = [
 const CONNECTOR_CATEGORIES = ["全部", "开发协作", "搜索检索", "文档办公", "数据与云"] as const;
 const SKILL_CATEGORIES = ["全部", "开发编程", "代码审查", "架构规划", "测试调试", "Git 与发布", "文档写作"] as const;
 
+interface McpServerEntry {
+  name: string;
+  url?: string;
+  command?: string;
+  args?: string[];
+}
+
 export const ConnectorsMarketplace: React.FC<{
   state: AppState;
   onQuickCommand: (cmd: string) => void;
 }> = ({ state, onQuickCommand }) => {
   const [tab, setTab] = useState<"connectors" | "skills" | "mine">("connectors");
+  const [mineSubTab, setMineSubTab] = useState<"skills" | "mcp" | "plugins">("skills");
   const [search, setSearch] = useState("");
   const [connCat, setConnCat] = useState<string>("全部");
   const [skillCat, setSkillCat] = useState<string>("全部");
   const [showTipBanner, setShowTipBanner] = useState(true);
 
   const [skills, setSkills] = useState<SkillEntry[]>([]);
+  const [mcpServers, setMcpServers] = useState<McpServerEntry[]>([]);
   const [mineSkillQuery, setMineSkillQuery] = useState("");
   const [mineSkillScope, setMineSkillScope] = useState<"all" | "user" | "project">("all");
   const [installingSkill, setInstallingSkill] = useState<string | null>(null);
@@ -337,7 +347,8 @@ export const ConnectorsMarketplace: React.FC<{
   const [skillDesc, setSkillDesc] = useState("");
   const [skillBody, setSkillBody] = useState("");
 
-  // Mini-Cordis plugin scaffold
+  // Mini-Cordis plugin scaffold modal
+  const [showPluginModal, setShowPluginModal] = useState(false);
   const [newPluginName, setNewPluginName] = useState("");
   const [newPluginDesc, setNewPluginDesc] = useState("");
 
@@ -351,9 +362,20 @@ export const ConnectorsMarketplace: React.FC<{
     }
   };
 
+  const loadMcpList = async () => {
+    try {
+      const res = await fetch("/api/mcp-list");
+      const data = (await res.json()) as { servers?: McpServerEntry[] };
+      setMcpServers(data.servers ?? []);
+    } catch {
+      // ignore
+    }
+  };
+
   useEffect(() => {
     void loadSkills();
-  }, []);
+    void loadMcpList();
+  }, [state.workspaceRoot, tab]);
 
   const installedSkillNames = useMemo(() => new Set(skills.map((s) => s.name.toLowerCase())), [skills]);
 
@@ -444,8 +466,9 @@ export const ConnectorsMarketplace: React.FC<{
       });
       const data = (await res.json()) as { message?: string; error?: string };
       if (res.ok) {
-        toast.success(data.message || `已添加连接器 ${mcpModal.name.trim()}`);
+        toast.success(`已添加连接器 ${mcpModal.name.trim()}`);
         setMcpModal(null);
+        await loadMcpList();
       } else {
         toast.error(data.error || "添加连接器失败");
       }
@@ -456,14 +479,32 @@ export const ConnectorsMarketplace: React.FC<{
     }
   };
 
+  const handleDeleteMcp = async (name: string) => {
+    try {
+      const res = await fetch("/api/mcp", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      if (res.ok) {
+        await loadMcpList();
+      } else {
+        toast.error("移除连接器失败");
+      }
+    } catch {
+      toast.error("移除连接器失败");
+    }
+  };
+
   const handleScaffoldPlugin = () => {
     if (!newPluginName.trim()) return;
     onQuickCommand(`/plugins scaffold ${newPluginName.trim()} ${newPluginDesc.trim()}`);
     setNewPluginName("");
     setNewPluginDesc("");
+    setShowPluginModal(false);
   };
 
-  const installedTotal = skills.length + state.plugins.length;
+  const installedTotal = skills.length + mcpServers.length + state.plugins.length;
 
   return (
     <div className="flex-1 overflow-y-auto bg-white px-8 py-7">
@@ -722,178 +763,285 @@ export const ConnectorsMarketplace: React.FC<{
           </>
         )}
 
-        {/* TAB 3: My Installed (Skills + Plugins + Configured MCP) */}
+        {/* TAB 3: My Installed — Clean Sub-Tabs (Skills / Connectors / Plugins) */}
         {tab === "mine" && (
-          <div className="space-y-6">
-            {/* Installed Skills */}
-            <section className="rounded-2xl border border-zinc-200/90 bg-[#FAFAFA] p-5 space-y-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-zinc-900">
-                  <BookOpen className="h-4 w-4 text-emerald-600" /> 本地与全局技能 (SKILL.md · {skills.length})
-                </div>
-                <div className="flex items-center gap-2">
-                  <div className="inline-flex rounded-lg border border-zinc-200 bg-white p-0.5 text-[11.5px]">
-                    {(["all", "user", "project"] as const).map((sc) => (
-                      <button
-                        key={sc}
-                        onClick={() => setMineSkillScope(sc)}
-                        className={`rounded-md px-2 py-0.5 cursor-pointer ${
-                          mineSkillScope === sc ? "bg-zinc-900 text-white font-medium" : "text-zinc-500 hover:text-zinc-800"
-                        }`}
-                      >
-                        {sc === "all" ? "全部" : sc === "user" ? "全局" : "项目"}
-                      </button>
-                    ))}
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="inline-flex items-center gap-1 rounded-xl border border-zinc-200/90 bg-[#F4F4F5] p-0.5 text-[12.5px]">
+                <button
+                  onClick={() => setMineSubTab("skills")}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all cursor-pointer ${
+                    mineSubTab === "skills"
+                      ? "bg-white font-medium text-zinc-900 shadow-2xs"
+                      : "text-zinc-500 hover:text-zinc-800"
+                  }`}
+                >
+                  <BookOpen className="h-3.5 w-3.5" />
+                  <span>技能</span>
+                  <span className="font-mono text-[11px] text-zinc-400">{skills.length}</span>
+                </button>
+                <button
+                  onClick={() => setMineSubTab("mcp")}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all cursor-pointer ${
+                    mineSubTab === "mcp"
+                      ? "bg-white font-medium text-zinc-900 shadow-2xs"
+                      : "text-zinc-500 hover:text-zinc-800"
+                  }`}
+                >
+                  <Plug className="h-3.5 w-3.5" />
+                  <span>连接器</span>
+                  <span className="font-mono text-[11px] text-zinc-400">{mcpServers.length}</span>
+                </button>
+                <button
+                  onClick={() => setMineSubTab("plugins")}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition-all cursor-pointer ${
+                    mineSubTab === "plugins"
+                      ? "bg-white font-medium text-zinc-900 shadow-2xs"
+                      : "text-zinc-500 hover:text-zinc-800"
+                  }`}
+                >
+                  <Puzzle className="h-3.5 w-3.5" />
+                  <span>运行时插件</span>
+                  <span className="font-mono text-[11px] text-zinc-400">{state.plugins.length}</span>
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {mineSubTab === "skills" && (
+                  <>
+                    <div className="inline-flex rounded-lg border border-zinc-200 bg-white p-0.5 text-[11.5px]">
+                      {(["all", "user", "project"] as const).map((sc) => (
+                        <button
+                          key={sc}
+                          onClick={() => setMineSkillScope(sc)}
+                          className={`rounded-md px-2.5 py-0.5 cursor-pointer ${
+                            mineSkillScope === sc ? "bg-zinc-900 text-white font-medium" : "text-zinc-500 hover:text-zinc-800"
+                          }`}
+                        >
+                          {sc === "all" ? "全部" : sc === "user" ? "全局" : "项目"}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      onClick={() => setShowSkillModal(true)}
+                      className="inline-flex items-center gap-1 rounded-xl bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> 新建技能
+                    </button>
+                  </>
+                )}
+                {mineSubTab === "mcp" && (
+                  <button
+                    onClick={() => setMcpModal({ name: "", target: "" })}
+                    className="inline-flex items-center gap-1 rounded-xl bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> 添加连接器
+                  </button>
+                )}
+                {mineSubTab === "plugins" && (
+                  <>
+                    <button
+                      onClick={() => onQuickCommand("/plugins reload")}
+                      className="inline-flex items-center gap-1 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" /> 热重载
+                    </button>
+                    <button
+                      onClick={() => setShowPluginModal(true)}
+                      className="inline-flex items-center gap-1 rounded-xl bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> 开发者脚手架
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Sub-tab 1: Installed Skills */}
+            {mineSubTab === "skills" && (
+              <div className="space-y-3.5">
+                {skills.length > 0 && (
+                  <div className="flex items-center gap-2 rounded-xl border border-zinc-200/90 bg-white px-3.5 py-2 focus-within:border-zinc-400">
+                    <Search className="h-4 w-4 text-zinc-400" />
+                    <input
+                      value={mineSkillQuery}
+                      onChange={(e) => setMineSkillQuery(e.target.value)}
+                      placeholder="搜索已发现的全局或项目技能（~/.agents/skills、~/.claude/skills、.dancoder/skills）..."
+                      className="w-full bg-transparent text-[13px] text-zinc-800 outline-none placeholder-zinc-400"
+                    />
+                  </div>
+                )}
+
+                {skills.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-zinc-200 bg-[#FAFAFA] py-14 text-center space-y-2.5">
+                    <div className="text-[13.5px] font-medium text-zinc-600">暂未发现本地或全局技能</div>
+                    <div className="text-[12px] text-zinc-400">
+                      可前往「技能」市场一键安装，或将 SKILL.md 放入 ~/.agents/skills / ~/.dancoder/skills
+                    </div>
+                    <button
+                      onClick={() => setTab("skills")}
+                      className="mt-1 rounded-xl border border-zinc-200 bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                    >
+                      浏览技能市场
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+                    {skills
+                      .filter((s) => {
+                        if (mineSkillScope !== "all" && s.scope !== mineSkillScope) return false;
+                        const q = mineSkillQuery.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          s.name.toLowerCase().includes(q) ||
+                          s.description.toLowerCase().includes(q) ||
+                          (s.source || "").toLowerCase().includes(q)
+                        );
+                      })
+                      .map((s) => (
+                        <div
+                          key={s.name}
+                          className="rounded-2xl border border-zinc-200/90 bg-white p-4 transition-all hover:border-zinc-300"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate font-mono text-[13.5px] font-semibold text-zinc-900">/{s.name}</span>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <span
+                                className={`rounded-md px-1.5 py-0.5 text-[10.5px] font-medium ${
+                                  s.scope === "project"
+                                    ? "bg-blue-50 text-blue-700"
+                                    : "bg-zinc-100 text-zinc-600"
+                                }`}
+                              >
+                                {s.scope === "project" ? "项目" : "全局"}
+                              </span>
+                              <button
+                                onClick={() => setExpandedSkill(expandedSkill === s.name ? null : s.name)}
+                                className="text-[11.5px] text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                              >
+                                {expandedSkill === s.name ? "收起" : "详情"}
+                              </button>
+                            </div>
+                          </div>
+                          <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-relaxed text-zinc-500">{s.description}</p>
+                          {s.source && (
+                            <div className="mt-2 truncate font-mono text-[11px] text-zinc-400">{s.source}</div>
+                          )}
+                          {expandedSkill === s.name && (
+                            <pre className="mt-2.5 max-h-48 overflow-auto whitespace-pre-wrap rounded-xl border border-zinc-100 bg-[#FAFAFA] p-3 font-mono text-[11.5px] text-zinc-600">
+                              {s.body}
+                            </pre>
+                          )}
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Sub-tab 2: Configured MCP Connectors */}
+            {mineSubTab === "mcp" && (
+              mcpServers.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-zinc-200 bg-[#FAFAFA] py-14 text-center space-y-2.5">
+                  <div className="text-[13.5px] font-medium text-zinc-600">尚未连接外部服务</div>
+                  <div className="text-[12px] text-zinc-400">
+                    在连接器市场添加 GitHub、Context7、Notion、Supabase 等 MCP 服务后，助手会在对话中自动按需调用
                   </div>
                   <button
-                    onClick={() => setShowSkillModal(true)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+                    onClick={() => setTab("connectors")}
+                    className="mt-1 rounded-xl border border-zinc-200 bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
                   >
-                    <Plus className="h-3.5 w-3.5" /> 新建技能
+                    浏览连接器市场
                   </button>
                 </div>
-              </div>
-              {skills.length > 0 && (
-                <div className="flex items-center gap-2 rounded-xl border border-zinc-200/90 bg-white px-3 py-1.5">
-                  <Search className="h-3.5 w-3.5 text-zinc-400" />
-                  <input
-                    value={mineSkillQuery}
-                    onChange={(e) => setMineSkillQuery(e.target.value)}
-                    placeholder="筛选已发现的全局/项目技能（如 ~/.agents/skills、~/.claude/skills）..."
-                    className="w-full bg-transparent text-[12.5px] text-zinc-800 outline-none placeholder-zinc-400"
-                  />
-                </div>
-              )}
-              {skills.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-zinc-300 bg-white p-6 text-center text-[12.5px] text-zinc-400">
-                  暂未发现技能。可前往「技能」市场一键安装，或将技能放入 ~/.agents/skills、~/.claude/skills、~/.dancoder/skills。
-                </div>
               ) : (
-                <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3">
-                  {skills
-                    .filter((s) => {
-                      if (mineSkillScope !== "all" && s.scope !== mineSkillScope) return false;
-                      const q = mineSkillQuery.trim().toLowerCase();
-                      if (!q) return true;
-                      return (
-                        s.name.toLowerCase().includes(q) ||
-                        s.description.toLowerCase().includes(q) ||
-                        (s.source || "").toLowerCase().includes(q)
-                      );
-                    })
-                    .map((s) => (
-                      <div key={s.name} className="rounded-xl border border-zinc-200/90 bg-white p-3.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="truncate font-mono text-[13px] font-semibold text-blue-600">/{s.name}</span>
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            <span
-                              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                                s.scope === "project"
-                                  ? "bg-blue-50 text-blue-700"
-                                  : "bg-zinc-100 text-zinc-600"
-                              }`}
-                            >
-                              {s.scope === "project" ? "项目" : "全局"}
-                            </span>
-                            <button
-                              onClick={() => setExpandedSkill(expandedSkill === s.name ? null : s.name)}
-                              className="text-[11.5px] text-zinc-500 hover:text-zinc-900 cursor-pointer"
-                            >
-                              {expandedSkill === s.name ? "收起" : "查看"}
-                            </button>
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+                  {mcpServers.map((m) => (
+                    <div
+                      key={m.name}
+                      className="flex flex-col justify-between rounded-2xl border border-zinc-200/90 bg-white p-4"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-zinc-900 font-mono text-[11px] font-bold text-white">
+                            {m.name.slice(0, 2).toUpperCase()}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="truncate text-[14px] font-semibold text-zinc-900">{m.name}</div>
+                            <div className="text-[11px] text-emerald-600">已配置 · {m.url ? "HTTP/SSE" : "Stdio"}</div>
                           </div>
                         </div>
-                        <div className="mt-1 line-clamp-2 text-[12px] text-zinc-500">{s.description}</div>
-                        {s.source && (
-                          <div className="mt-1.5 truncate font-mono text-[10.5px] text-zinc-400">{s.source}</div>
-                        )}
-                        {expandedSkill === s.name && (
-                          <pre className="mt-2 max-h-44 overflow-auto whitespace-pre-wrap rounded-lg bg-[#FAFAFA] p-2.5 font-mono text-[11.5px] text-zinc-600">
-                            {s.body}
-                          </pre>
-                        )}
+                        <button
+                          onClick={() => void handleDeleteMcp(m.name)}
+                          title="移除连接器"
+                          className="rounded-lg p-1.5 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
                       </div>
-                    ))}
+                      <div className="mt-3 truncate rounded-lg bg-[#FAFAFA] px-2.5 py-1.5 font-mono text-[11.5px] text-zinc-500">
+                        {m.url || [m.command, ...(m.args || [])].filter(Boolean).join(" ")}
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              )}
-            </section>
+              )
+            )}
 
-            {/* Configured MCP Servers */}
-            <section className="rounded-2xl border border-zinc-200/90 bg-[#FAFAFA] p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-zinc-900">
-                  <Plug className="h-4 w-4 text-blue-600" /> 已配置 MCP 连接器
+            {/* Sub-tab 3: Runtime Plugins (Mini-Cordis) */}
+            {mineSubTab === "plugins" && (
+              state.plugins.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-zinc-200 bg-[#FAFAFA] py-14 text-center space-y-2.5">
+                  <div className="text-[13.5px] font-medium text-zinc-600">暂无自定义运行时插件</div>
+                  <div className="text-[12px] text-zinc-400">
+                    运行时插件支持自动挂载工具、拦截工具调用（Pre/Post Hook）与服务注入，无需在提示词中手动提及
+                  </div>
+                  <button
+                    onClick={() => setShowPluginModal(true)}
+                    className="mt-1 rounded-xl border border-zinc-200 bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                  >
+                    + 生成插件脚手架
+                  </button>
                 </div>
-                <button
-                  onClick={() => setMcpModal({ name: "", target: "" })}
-                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" /> 添加 MCP
-                </button>
-              </div>
-              <pre className="whitespace-pre-wrap break-words rounded-xl border border-zinc-200/80 bg-white p-3.5 font-mono text-[12px] leading-relaxed text-zinc-600">
-                {state.mcpSummary}
-              </pre>
-            </section>
-
-            {/* Mini-Cordis Plugins */}
-            <section className="rounded-2xl border border-zinc-200/90 bg-[#FAFAFA] p-5 space-y-3.5">
-              <div className="flex items-center justify-between">
-                <div className="inline-flex items-center gap-2 text-[14.5px] font-semibold text-zinc-900">
-                  <Puzzle className="h-4 w-4 text-indigo-600" /> Mini-Cordis 热插拔插件 ({state.plugins.length})
-                </div>
-                <button
-                  onClick={() => onQuickCommand("/plugins reload")}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" /> 全部热重载
-                </button>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <input
-                  value={newPluginName}
-                  onChange={(e) => setNewPluginName(e.target.value)}
-                  placeholder="插件名称（如 sql-guard）"
-                  className="w-44 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[12.5px] outline-none focus:border-blue-500"
-                />
-                <input
-                  value={newPluginDesc}
-                  onChange={(e) => setNewPluginDesc(e.target.value)}
-                  placeholder="一句话描述插件用途..."
-                  className="min-w-[200px] flex-1 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[12.5px] outline-none focus:border-blue-500"
-                />
-                <button
-                  onClick={handleScaffoldPlugin}
-                  className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-3.5 py-1.5 text-[12.5px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" /> 生成脚手架
-                </button>
-              </div>
-              {state.plugins.length > 0 && (
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              ) : (
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
                   {state.plugins.map((p) => (
-                    <div key={p.name} className="rounded-xl border border-zinc-200 bg-white p-3.5">
+                    <div key={p.name} className="rounded-2xl border border-zinc-200/90 bg-white p-4 space-y-3">
                       <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="text-[13.5px] font-semibold text-zinc-900">{p.name}</div>
+                        <div className="min-w-0">
+                          <div className="truncate text-[14px] font-semibold text-zinc-900">{p.name}</div>
                           <div className="mt-0.5 text-[12px] text-zinc-500">{p.description || `${p.scope} plugin`}</div>
                         </div>
                         <button
                           onClick={() =>
                             onQuickCommand(p.enabled ? `/plugins disable ${p.name}` : `/plugins enable ${p.name}`)
                           }
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium cursor-pointer ${
-                            p.enabled ? "bg-emerald-50 text-emerald-700" : "bg-zinc-100 text-zinc-500"
+                          title={p.enabled ? "停用插件" : "启用插件"}
+                          className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                            p.enabled ? "bg-blue-600" : "bg-zinc-200"
                           }`}
                         >
-                          {p.enabled ? "已启用" : "已停用"}
+                          <span
+                            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                              p.enabled ? "translate-x-4.5" : "translate-x-0.5"
+                            }`}
+                          />
+                        </button>
+                      </div>
+                      <div className="flex items-center justify-between border-t border-zinc-100 pt-2.5 font-mono text-[11px] text-zinc-400">
+                        <span>{p.toolCount} 工具 · {p.commandCount} 命令</span>
+                        <button
+                          onClick={() => onQuickCommand(`/plugins reload ${p.name}`)}
+                          className="text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                        >
+                          热重载
                         </button>
                       </div>
                     </div>
                   ))}
                 </div>
-              )}
-            </section>
+              )
+            )}
           </div>
         )}
       </div>
@@ -1024,6 +1172,67 @@ export const ConnectorsMarketplace: React.FC<{
                 className="rounded-xl bg-zinc-900 px-4 py-1.5 text-[12.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
               >
                 保存技能
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Developer Plugin Scaffold Modal */}
+      {showPluginModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 backdrop-blur-xs p-4"
+          onClick={() => setShowPluginModal(false)}
+        >
+          <div
+            className="dc-pop w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="text-[15px] font-semibold text-zinc-900">生成运行时插件脚手架</div>
+              <button
+                onClick={() => setShowPluginModal(false)}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-[12.5px] text-zinc-500">
+              将在 .dancoder/plugins/&lt;name&gt;/index.mjs 生成可热插拔插件模板并自动加载。
+            </p>
+            <div className="space-y-3">
+              <div>
+                <label className="mb-1 block text-[12px] font-medium text-zinc-600">插件名称</label>
+                <input
+                  value={newPluginName}
+                  onChange={(e) => setNewPluginName(e.target.value)}
+                  placeholder="如 sql-guard"
+                  className="w-full rounded-xl border border-zinc-200 px-3 py-2 font-mono text-[12.5px] outline-none focus:border-blue-500"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[12px] font-medium text-zinc-600">用途描述</label>
+                <input
+                  value={newPluginDesc}
+                  onChange={(e) => setNewPluginDesc(e.target.value)}
+                  placeholder="一句话描述插件用途..."
+                  className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-[13px] outline-none focus:border-blue-500"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setShowPluginModal(false)}
+                className="rounded-xl border border-zinc-200 px-3.5 py-1.5 text-[12.5px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                onClick={handleScaffoldPlugin}
+                disabled={!newPluginName.trim()}
+                className="rounded-xl bg-zinc-900 px-4 py-1.5 text-[12.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+              >
+                生成并加载
               </button>
             </div>
           </div>
