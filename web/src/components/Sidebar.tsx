@@ -141,54 +141,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
         >
           dan<span className="text-blue-600">coder</span>
         </button>
-        <Hint label="收起侧边栏">
-          <button
-            onClick={onCollapse}
-            className={`flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer ${isElectron ? "electron-no-drag" : ""}`}
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
-        </Hint>
-      </div>
+        <div className={`flex items-center gap-0.5 ${isElectron ? "electron-no-drag" : ""}`}>
+          <Popover open={showNotifPopover} onOpenChange={setShowNotifPopover}>
+            <Hint label="通知中心">
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  className={`relative flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer outline-none ${
+                    showNotifPopover ? "bg-[var(--dc-hover)] text-zinc-900" : ""
+                  }`}
+                >
+                  <Bell className="h-3.5 w-3.5" />
+                  {unreadCount > 0 && (
+                    <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-blue-600 ring-2 ring-[var(--dc-sidebar)]" />
+                  )}
+                </button>
+              </PopoverTrigger>
+            </Hint>
 
-      {/* Search + Notifications + New Chat */}
-      <div className="flex items-center gap-1.5 px-3 pb-2.5">
-        <button
-          onClick={onOpenCommandPalette}
-          className="flex h-8 min-w-0 flex-1 items-center justify-between rounded-xl border border-[var(--dc-border)] bg-white px-2.5 text-[12.5px] text-zinc-400 shadow-[var(--dc-shadow-sm)] hover:border-[var(--dc-border-strong)] cursor-pointer"
-        >
-          <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
-            <Search className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">搜索聊天</span>
-          </span>
-          <span className="ml-1 shrink-0 rounded-md bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
-            Ctrl+K
-          </span>
-        </button>
-
-        <Popover open={showNotifPopover} onOpenChange={setShowNotifPopover}>
-          <Hint label="通知中心">
-            <PopoverTrigger asChild>
-              <button
-                type="button"
-                className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--dc-border)] bg-white text-zinc-600 shadow-[var(--dc-shadow-sm)] hover:border-[var(--dc-border-strong)] hover:text-zinc-900 cursor-pointer outline-none ${
-                  showNotifPopover ? "border-[var(--dc-border-strong)] text-zinc-900" : ""
-                }`}
-              >
-                <Bell className="h-3.5 w-3.5" />
-                {unreadCount > 0 && (
-                  <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-blue-600 ring-2 ring-white" />
-                )}
-              </button>
-            </PopoverTrigger>
-          </Hint>
-
-          <PopoverContent align="start" className="w-76 p-0 overflow-hidden">
-            <div className="flex items-center justify-between border-b border-[var(--dc-border)] px-3.5 py-2.5">
-              <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-zinc-900">
-                <span>通知</span>
-                {unreadCount > 0 && (
-                  <span className="rounded-full bg-blue-50 px-1.5 py-0.5 text-[10.5px] font-medium text-blue-600">
+            <PopoverContent align="start" className="w-76 p-0 overflow-hidden">
+              <div className="flex items-center justify-between border-b border-[var(--dc-border)] px-3.5 py-2.5">
+                <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-zinc-900">
+                  <span>通知</span>
+                  {unreadCount > 0 && (
+                    <span className="rounded-full bg-blue-50 px-1.5 py-0.5 text-[10.5px] font-medium text-blue-600">
                       {unreadCount}
                     </span>
                   )}
@@ -245,8 +221,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   ))
                 )}
               </div>
-          </PopoverContent>
-        </Popover>
+            </PopoverContent>
+          </Popover>
+
+          <Hint label="收起侧边栏">
+            <button
+              onClick={onCollapse}
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+          </Hint>
+        </div>
+      </div>
+
+      {/* Search + New Chat */}
+      <div className="flex items-center gap-1.5 px-3 pb-2.5">
+        <button
+          onClick={onOpenCommandPalette}
+          className="flex h-8 min-w-0 flex-1 items-center justify-between rounded-xl border border-[var(--dc-border)] bg-white px-2.5 text-[12.5px] text-zinc-400 shadow-[var(--dc-shadow-sm)] hover:border-[var(--dc-border-strong)] cursor-pointer"
+        >
+          <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+            <Search className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">搜索聊天</span>
+          </span>
+          <span className="ml-1 shrink-0 rounded-md bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+            Ctrl+K
+          </span>
+        </button>
 
         <Hint label="新建对话">
           <button
@@ -613,7 +615,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <span>设置</span>
         </button>
         <span className="rounded-md bg-zinc-200/50 px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-500">
-          v2.0
+          v0.1.0
         </span>
       </div>
     </aside>

@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { Toaster, toast } from "sonner";
-import { CalendarClock, Moon, PanelLeft, PanelRight, Settings, Smartphone, Store, Sun, Terminal, X } from "lucide-react";
+import { CalendarClock, PanelLeft, PanelRight, Settings, Smartphone, Store, Terminal, X } from "lucide-react";
 import type { AppNotification, AppState, ImageChip, TimelineItem, WorkspaceEntry } from "./types";
 import { Sidebar, type MainView } from "./components/Sidebar";
 import { ChatArea } from "./components/ChatArea";
@@ -61,7 +61,6 @@ export const App: React.FC = () => {
   const [showLeft, setShowLeft] = useState(true);
   const [showRight, setShowRight] = useState(true);
   const [showTerminal, setShowTerminal] = useState(false);
-  const [darkMode, setDarkMode] = useState(false);
   const [rightTab, setRightTab] = useState("files");
   const [openTabs, setOpenTabs] = useState<OpenWorkbenchTab[]>([
     { id: "files", title: "文件", kind: "files", path: "", content: "" },
@@ -86,9 +85,9 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
-    document.documentElement.classList.toggle("dark", darkMode);
-    void window.dancoderDesktop?.setTitleBarTheme?.(darkMode);
-  }, [darkMode]);
+    document.documentElement.classList.remove("dark");
+    void window.dancoderDesktop?.setTitleBarTheme?.(false);
+  }, []);
 
   const idSeq = useRef(0);
   const nextId = () => `t_${++idSeq.current}`;
@@ -1068,14 +1067,14 @@ export const App: React.FC = () => {
                 {openCenterTabs.includes("connectors") && (
                   <div
                     onClick={() => setActiveView("connectors")}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
+                    className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
                       activeView === "connectors"
                         ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
                         : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
                     }`}
                   >
-                    <Store className="h-3.5 w-3.5" />
-                    <span>技能·插件</span>
+                    <Store className="h-3.5 w-3.5 shrink-0" />
+                    <span>技能·连接器</span>
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
@@ -1093,13 +1092,13 @@ export const App: React.FC = () => {
                 {openCenterTabs.includes("settings") && (
                   <div
                     onClick={() => setActiveView("settings")}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
+                    className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
                       activeView === "settings"
                         ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
                         : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
                     }`}
                   >
-                    <Settings className="h-3.5 w-3.5" />
+                    <Settings className="h-3.5 w-3.5 shrink-0" />
                     <span>设置</span>
                     <button
                       onClick={(e) => {
@@ -1143,14 +1142,6 @@ export const App: React.FC = () => {
                     }`}
                   >
                     <Terminal className="h-4 w-4" />
-                  </button>
-                </Hint>
-                <Hint label={darkMode ? "切换亮色主题" : "切换暗色主题"}>
-                  <button
-                    onClick={() => setDarkMode((v) => !v)}
-                    className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 hover:bg-[var(--dc-hover)] hover:text-zinc-900 cursor-pointer"
-                  >
-                    {darkMode ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
                   </button>
                 </Hint>
                 <Hint label="切换右侧工作区">

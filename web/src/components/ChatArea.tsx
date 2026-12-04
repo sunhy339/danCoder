@@ -623,16 +623,21 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             <span className="inline-flex items-center gap-1">
               <Folder className="h-3.5 w-3.5 text-zinc-400" /> {wsName}
             </span>
-            <span>·</span>
-            <span className={busy ? "font-medium text-blue-600" : "text-emerald-600"}>
-              {busy ? "会话活跃中" : "就绪"}
-            </span>
-            <span>·</span>
-            <span className="font-mono text-[11.5px]">
-              {fmtK(state.usage.totalTokens)} tokens (缓存 {state.cacheHitRate}%)
-            </span>
-            <span>·</span>
-            <span className="font-mono text-[11.5px]">${state.estimatedCostUsd.toFixed(4)}</span>
+            {busy && (
+              <>
+                <span>·</span>
+                <span className="font-medium text-blue-600">会话活跃中</span>
+              </>
+            )}
+            {state.usage.totalTokens > 0 && (
+              <>
+                <span>·</span>
+                <span className="font-mono text-[11.5px] text-zinc-400">
+                  {fmtK(state.usage.totalTokens)} tokens
+                  {state.cacheHitRate > 0 ? ` (缓存 ${state.cacheHitRate}%)` : ""}
+                </span>
+              </>
+            )}
           </div>
         </div>
 
@@ -1693,14 +1698,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   </div>
                 </>
               )}
-            </div>
-            <div className="flex items-center gap-1.5">
-              <span className="rounded-md border border-zinc-200/80 bg-[#FAFAFA] px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-500">
-                {state.sandboxMode}
-              </span>
-              <span className="rounded-md border border-zinc-200/80 bg-[#FAFAFA] px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-500">
-                {state.protocol || "openai"}
-              </span>
             </div>
           </div>
 

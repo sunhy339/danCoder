@@ -50,6 +50,7 @@ export const MobileConnectView: React.FC = () => {
   const [sshKeyPath, setSshKeyPath] = useState("");
   const [sshRemotePort, setSshRemotePort] = useState("18084");
   const [sshPublicBaseUrl, setSshPublicBaseUrl] = useState("");
+  const [showCfFallback, setShowCfFallback] = useState(false);
 
   const syncSshForm = (cfg: SshRelayConfig | null | undefined) => {
     if (!cfg) return;
@@ -401,6 +402,12 @@ export const MobileConnectView: React.FC = () => {
                 </label>
               </div>
 
+              {status.tunnelError && (!showCfFallback || status.tunnelMode !== "cloudflare") && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-[12px] text-rose-700">
+                  {status.tunnelError}
+                </div>
+              )}
+
               {status.tunnelRunning && status.tunnelMode === "ssh" && status.publicUrl && (
                 <div className="flex items-center gap-2">
                   <input
@@ -423,42 +430,52 @@ export const MobileConnectView: React.FC = () => {
               )}
             </section>
 
-            {/* Cloudflare Tunnel Public Access Card */}
-            <section className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
+            {/* Cloudflare Tunnel Fallback (collapsible when SSH relay is configured) */}
+            <section className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] overflow-hidden">
+              <div
+                onClick={() => setShowCfFallback((v) => !v)}
+                className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 cursor-pointer hover:bg-zinc-100/50 transition-colors"
+              >
                 <div>
-                  <div className="inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
-                    <Cloud className="h-4 w-4 text-blue-600" /> Cloudflare Tunnel 临时公网
+                  <div className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-zinc-800">
+                    <Cloud className="h-4 w-4 text-zinc-500" /> 备用方案：Cloudflare 临时公网
                   </div>
                   <p className="mt-0.5 text-[12px] text-zinc-500">
-                    免服务器一键建立临时 HTTPS 加密隧道（公共节点高峰期可能限流）
+                    无自有服务器时的免费临时 HTTPS 隧道（公共节点高峰期可能限流）
                   </p>
                 </div>
-
-                {status.tunnelRunning && status.tunnelMode === "cloudflare" ? (
-                  <button
-                    disabled={busyAction !== null}
-                    onClick={() => void postAction("/api/mobile/tunnel/stop", "tunnel_stop")}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-1.5 text-[12.5px] font-medium text-rose-700 hover:bg-rose-100 cursor-pointer disabled:opacity-60"
-                  >
-                    {busyAction === "tunnel_stop" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                    <span>关闭公网隧道</span>
-                  </button>
-                ) : (
-                  <button
-                    disabled={busyAction !== null || !status.cloudflaredAvailable}
-                    onClick={() => void postAction("/api/mobile/tunnel/start", "tunnel_start")}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-[12.5px] font-medium text-white hover:bg-blue-700 cursor-pointer disabled:opacity-50"
-                  >
-                    {busyAction === "tunnel_start" ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Cloud className="h-3.5 w-3.5" />
-                    )}
-                    <span>开启临时公网</span>
-                  </button>
-                )}
+                <span className="text-[12px] text-zinc-400">
+                  {showCfFallback || (status.tunnelRunning && status.tunnelMode === "cloudflare") ? "收起" : "展开"}
+                </span>
               </div>
+
+              {(showCfFallback || (status.tunnelRunning && status.tunnelMode === "cloudflare")) && (
+                <div className="border-t border-zinc-200 px-5 py-4 space-y-3.5">
+                  <div className="flex justify-end">
+                    {status.tunnelRunning && status.tunnelMode === "cloudflare" ? (
+                      <button
+                        disabled={busyAction !== null}
+                        onClick={() => void postAction("/api/mobile/tunnel/stop", "tunnel_stop")}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-1.5 text-[12.5px] font-medium text-rose-700 hover:bg-rose-100 cursor-pointer disabled:opacity-60"
+                      >
+                        {busyAction === "tunnel_stop" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        <span>关闭公网隧道</span>
+                      </button>
+                    ) : (
+                      <button
+                        disabled={busyAction !== null || !status.cloudflaredAvailable}
+                        onClick={() => void postAction("/api/mobile/tunnel/start", "tunnel_start")}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-zinc-800 hover:bg-zinc-50 cursor-pointer disabled:opacity-50"
+                      >
+                        {busyAction === "tunnel_start" ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Cloud className="h-3.5 w-3.5" />
+                        )}
+                        <span>开启临时公网</span>
+                      </button>
+                    )}
+                  </div>
 
               {!status.cloudflaredAvailable && (
                 <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-[12.5px] text-amber-900 space-y-2.5">
@@ -525,6 +542,8 @@ export const MobileConnectView: React.FC = () => {
                     )}
                     <span>复制公网链接</span>
                   </button>
+                </div>
+              )}
                 </div>
               )}
             </section>
