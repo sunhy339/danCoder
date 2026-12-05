@@ -401,6 +401,50 @@ function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
     (typeof args.target_file === "string" && args.target_file) ||
     "";
   const file = baseName(rawPath);
+  const lowerName = item.toolName.toLowerCase();
+
+  if (lowerName === "codebase_search") {
+    const q = typeof args.query === "string" ? args.query.trim() : "";
+    const hitsMatch = item.output?.match(/\((\d+)\s+hits/i);
+    return {
+      category: "search",
+      label: q ? `语义检索代码 · ${q.slice(0, 48)}` : "语义检索代码库",
+      metaRight: hitsMatch ? `${hitsMatch[1]} 处命中` : undefined,
+    };
+  }
+  if (lowerName === "tool_search" || lowerName === "search_tools") {
+    const q = typeof args.query === "string" ? args.query.trim() : "";
+    return {
+      category: "search",
+      label: q ? `发现扩展工具 · ${q.slice(0, 40)}` : "发现扩展工具",
+    };
+  }
+  if (lowerName === "delegate_subagent" || lowerName === "spawn_subagent") {
+    const role = typeof args.role === "string" ? args.role : "general-purpose";
+    const task =
+      (typeof args.task === "string" && args.task) ||
+      (typeof args.description === "string" && args.description) ||
+      "";
+    return {
+      category: "other",
+      label: task ? `派发子代理 [${role}] · ${task.slice(0, 42)}` : `派发子代理 [${role}]`,
+    };
+  }
+  if (lowerName === "check_subagent") {
+    const id = (typeof args.agent_id === "string" && args.agent_id) || "";
+    return { category: "other", label: id ? `查看子代理 ${id.slice(0, 18)}` : "查看子代理状态" };
+  }
+  if (lowerName === "send_subagent_message") {
+    const id = (typeof args.agent_id === "string" && args.agent_id) || "";
+    return { category: "other", label: id ? `向子代理 ${id.slice(0, 18)} 发送追问` : "向子代理发送消息" };
+  }
+  if (lowerName === "list_sessions") {
+    return { category: "read", label: "检索历史会话列表" };
+  }
+  if (lowerName === "read_session") {
+    const sid = typeof args.sessionId === "string" ? args.sessionId : "";
+    return { category: "read", label: sid ? `读取历史会话 ${sid.slice(0, 20)}` : "读取历史会话" };
+  }
 
   if (cat === "edit") {
     const verb = item.toolName.toLowerCase().includes("write") ? "写入" : "编辑";
