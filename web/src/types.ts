@@ -251,17 +251,4 @@ declare global {
   interface Window {
     dancoderDesktop?: DanCoderDesktopBridge;
   }
-  namespace JSX {
-    interface IntrinsicElements {
-      webview: React.DetailedHTMLProps<
-        React.HTMLAttributes<HTMLElement> & {
-          src?: string;
-          allowpopups?: string;
-          partition?: string;
-          preload?: string;
-        },
-        HTMLElement
-      >;
-    }
-  }
 }

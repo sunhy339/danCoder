@@ -984,6 +984,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   </div>
                 );
               }
+              if (item.kind !== "notice") return null;
               const isDiff = item.text.includes("diff --git ") || item.text.includes("\n@@ ");
               return (
                 <div

@@ -146,7 +146,7 @@ export const SettingsView: React.FC<{
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const navItems: Array<{ id: SettingsTabId; label: string; icon: React.ReactNode }> = [
+  const allNavItems: Array<{ id: SettingsTabId; label: string; icon: React.ReactNode }> = [
     { id: "model", label: "模型配置", icon: <KeyRound className="h-4 w-4" /> },
     { id: "general", label: "通用与安全", icon: <Sliders className="h-4 w-4" /> },
     { id: "im", label: "IM 接入", icon: <MessageSquare className="h-4 w-4" /> },
@@ -156,7 +156,10 @@ export const SettingsView: React.FC<{
     { id: "computer", label: "操作电脑", icon: <Monitor className="h-4 w-4" /> },
     { id: "usage", label: "Token 用量", icon: <BarChart3 className="h-4 w-4" /> },
     { id: "about", label: "关于与诊断", icon: <Info className="h-4 w-4" /> },
-  ].filter((it) => !navFilter.trim() || it.label.toLowerCase().includes(navFilter.trim().toLowerCase()));
+  ];
+  const navItems = allNavItems.filter(
+    (it) => !navFilter.trim() || it.label.toLowerCase().includes(navFilter.trim().toLowerCase()),
+  );
 
   return (
     <div className="flex flex-1 overflow-hidden bg-white">

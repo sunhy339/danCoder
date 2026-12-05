@@ -20,6 +20,7 @@ export const App: React.FC = () => {
   const [workspaces, setWorkspaces] = useState<WorkspaceEntry[]>([]);
   const [models, setModels] = useState<string[]>([]);
   const [timelinesBySession, setTimelinesBySession] = useState<Record<string, TimelineItem[]>>({});
+  const timelinesBySessionRef = useRef<Record<string, TimelineItem[]>>({});
   const activeSessionIdRef = useRef<string>("");
   const prevBusyRef = useRef<boolean>(false);
 
@@ -54,7 +55,9 @@ export const App: React.FC = () => {
     setTimelinesBySession((prev) => {
       const cur = prev[sid] ?? [];
       const next = typeof updater === "function" ? updater(cur) : updater;
-      return { ...prev, [sid]: next };
+      const merged = { ...prev, [sid]: next };
+      timelinesBySessionRef.current = merged;
+      return merged;
     });
   };
 
@@ -556,7 +559,8 @@ export const App: React.FC = () => {
   };
 
   const handleResumeSession = async (id: string) => {
-    if (state && state.sessionId === id && activeView === "chat") return;
+    const cachedLen = (timelinesBySessionRef.current[id] ?? []).length;
+    if (state && state.sessionId === id && activeView === "chat" && cachedLen > 0) return;
     const res = await fetch("/api/action", {
       method: "POST",
       headers: { "Content-Type": "application/json" },

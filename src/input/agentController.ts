@@ -955,6 +955,8 @@ export class AgentController {
   }
 
   interrupt(): void {
+    this.steerQueue = [];
+    this.followUpQueue = [];
     if (this.activeAbort && !this.activeAbort.signal.aborted) {
       this.activeAbort.abort();
       this.eventBus.emit({
