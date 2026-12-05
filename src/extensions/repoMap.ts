@@ -4,13 +4,149 @@ import { z } from "zod";
 import type { ToolDefinition } from "../contracts/types.js";
 import { resolveSafePath } from "../tools/sandbox.js";
 
-const IGNORED_DIRS = new Set(["node_modules", ".git", "dist", ".arch", ".dancoder", "__pycache__"]);
-const CODE_EXTS = new Set([".ts", ".tsx", ".js", ".mjs", ".py", ".go", ".rs"]);
+const IGNORED_DIRS = new Set([
+  "node_modules",
+  ".git",
+  "dist",
+  "build",
+  "out",
+  ".next",
+  ".arch",
+  ".dancoder",
+  "__pycache__",
+  "target",
+  "vendor",
+  "release",
+]);
+const CODE_EXTS = new Set([
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".py",
+  ".go",
+  ".rs",
+  ".java",
+  ".cs",
+]);
+
+const CODE_STOP_WORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "into", "when", "where",
+  "what", "how", "are", "was", "were", "have", "has", "been", "not", "but", "can",
+  "return", "const", "let", "var", "import", "export", "default", "true", "false",
+  "null", "undefined", "void", "async", "await", "function", "class", "def", "self",
+]);
 
 export interface FileSymbolEntry {
   relPath: string;
   symbols: Array<{ line: number; kind: string; name: string; signature: string }>;
   refScore: number;
+}
+
+export interface CodeChunk {
+  relPath: string;
+  startLine: number;
+  endLine: number;
+  symbolName: string;
+  signature: string;
+  preview: string;
+  termFreqs: Map<string, number>;
+  tokenCount: number;
+  pathTokens: Set<string>;
+  symbolTokens: Set<string>;
+}
+
+interface CachedIndexedFile {
+  mtimeMs: number;
+  size: number;
+  relPath: string;
+  text: string;
+  symbols: FileSymbolEntry["symbols"];
+  chunks: CodeChunk[];
+}
+
+export interface CodebaseSearchHit {
+  relPath: string;
+  startLine: number;
+  endLine: number;
+  symbolName: string;
+  signature: string;
+  score: number;
+  preview: string;
+}
+
+/**
+ * Code-aware semantic tokenizer: splits camelCase, PascalCase, snake_case, kebab-case,
+ * and path segments so natural-language queries match code identifiers accurately.
+ */
+export function tokenizeCode(text: string): string[] {
+  const expanded = text
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .replace(/[_\-/.:\\()[\]{}<>,;:'"`~!@#$%^&*+=?|]+/g, " ")
+    .toLowerCase();
+  const raw = expanded.split(/\s+/);
+  const out: string[] = [];
+  for (const tok of raw) {
+    if (tok.length < 2 || tok.length > 48) continue;
+    if (CODE_STOP_WORDS.has(tok)) continue;
+    out.push(tok);
+  }
+  return out;
+}
+
+function buildChunksForFile(
+  relPath: string,
+  text: string,
+  symbols: FileSymbolEntry["symbols"],
+): CodeChunk[] {
+  const lines = text.split(/\r?\n/);
+  const pathTokens = new Set(tokenizeCode(relPath));
+  const chunks: CodeChunk[] = [];
+
+  const makeChunk = (startIdx: number, endIdx: number, symbolName: string, signature: string) => {
+    const slice = lines.slice(startIdx, endIdx + 1);
+    const body = slice.join("\n");
+    const tokens = tokenizeCode(`${relPath} ${symbolName} ${body}`);
+    const termFreqs = new Map<string, number>();
+    for (const t of tokens) {
+      termFreqs.set(t, (termFreqs.get(t) ?? 0) + 1);
+    }
+    const previewLines = slice.slice(0, 12).map((l, idx) => `  ${startIdx + idx + 1}: ${l.slice(0, 140)}`);
+    chunks.push({
+      relPath,
+      startLine: startIdx + 1,
+      endLine: endIdx + 1,
+      symbolName,
+      signature: signature || slice[0]?.trim().slice(0, 100) || relPath,
+      preview: previewLines.join("\n"),
+      termFreqs,
+      tokenCount: Math.max(1, tokens.length),
+      pathTokens,
+      symbolTokens: new Set(tokenizeCode(symbolName)),
+    });
+  };
+
+  if (symbols.length > 0) {
+    for (let i = 0; i < symbols.length; i++) {
+      const sym = symbols[i];
+      const startIdx = Math.max(0, sym.line - 1);
+      const nextLine = i + 1 < symbols.length ? symbols[i + 1].line - 2 : lines.length - 1;
+      const endIdx = Math.min(lines.length - 1, Math.max(startIdx, Math.min(nextLine, startIdx + 55)));
+      makeChunk(startIdx, endIdx, sym.name, sym.signature);
+    }
+  } else {
+    const step = 45;
+    for (let startIdx = 0; startIdx < lines.length; startIdx += step) {
+      const endIdx = Math.min(lines.length - 1, startIdx + step - 1);
+      makeChunk(startIdx, endIdx, path.basename(relPath), lines[startIdx]?.trim().slice(0, 100) ?? relPath);
+    }
+  }
+  return chunks;
 }
 
 function extractSymbols(content: string, ext: string): FileSymbolEntry["symbols"] {
@@ -58,12 +194,15 @@ function extractSymbols(content: string, ext: string): FileSymbolEntry["symbols"
 
 /**
  * Node: repomap_persistent_lsp
- * Builds a reference-ranked structural RepoMap (inspired by Aider) and fast symbol definition/reference lookup.
+ * Incremental local semantic codebase index (code-aware BM25 + symbol chunking)
+ * and reference-ranked structural RepoMap (inspired by Aider / Cursor).
  */
 export class RepoMapEngine {
+  private fileCache = new Map<string, CachedIndexedFile>();
+
   constructor(private readonly workspaceRoot: string) {}
 
-  private collectCodeFiles(dirAbs: string, limit = 400): string[] {
+  private collectCodeFiles(dirAbs: string, limit = 1500): string[] {
     const out: string[] = [];
     const walk = (cur: string) => {
       if (out.length >= limit) return;
@@ -86,6 +225,140 @@ export class RepoMapEngine {
     };
     walk(dirAbs);
     return out;
+  }
+
+  private refreshIndex(dirAbs: string): CachedIndexedFile[] {
+    const files = this.collectCodeFiles(dirAbs);
+    const liveSet = new Set(files);
+    // Prune deleted files only when indexing full workspace
+    if (path.resolve(dirAbs) === path.resolve(this.workspaceRoot)) {
+      for (const key of this.fileCache.keys()) {
+        if (!liveSet.has(key)) this.fileCache.delete(key);
+      }
+    }
+
+    const indexed: CachedIndexedFile[] = [];
+    for (const abs of files) {
+      try {
+        const stat = fs.statSync(abs);
+        if (stat.size > 256 * 1024) continue;
+        const cached = this.fileCache.get(abs);
+        if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+          indexed.push(cached);
+          continue;
+        }
+        const text = fs.readFileSync(abs, "utf8");
+        const relPath = path.relative(this.workspaceRoot, abs).replace(/\\/g, "/");
+        const symbols = extractSymbols(text, path.extname(abs).toLowerCase());
+        const chunks = buildChunksForFile(relPath, text, symbols);
+        const rec: CachedIndexedFile = {
+          mtimeMs: stat.mtimeMs,
+          size: stat.size,
+          relPath,
+          text,
+          symbols,
+          chunks,
+        };
+        this.fileCache.set(abs, rec);
+        indexed.push(rec);
+      } catch {
+        // skip unreadable file
+      }
+    }
+    return indexed;
+  }
+
+  /**
+   * Semantic code search over symbol-aware chunks using Okapi BM25 + symbol/path boosting.
+   */
+  searchCodebase(query: string, topK = 8, subDir?: string): CodebaseSearchHit[] {
+    const rootAbs = subDir
+      ? resolveSafePath(this.workspaceRoot, subDir)
+      : path.resolve(this.workspaceRoot);
+    const indexedFiles = this.refreshIndex(rootAbs);
+    const queryTokens = [...new Set(tokenizeCode(query))];
+    if (queryTokens.length === 0 || indexedFiles.length === 0) return [];
+
+    const allChunks: CodeChunk[] = [];
+    for (const f of indexedFiles) {
+      for (const c of f.chunks) allChunks.push(c);
+    }
+    if (allChunks.length === 0) return [];
+
+    const N = allChunks.length;
+    const avgDocLen = allChunks.reduce((s, c) => s + c.tokenCount, 0) / N;
+    const docFreq = new Map<string, number>();
+    for (const q of queryTokens) {
+      let df = 0;
+      for (const c of allChunks) {
+        if (c.termFreqs.has(q)) df += 1;
+      }
+      docFreq.set(q, df);
+    }
+
+    const k1 = 1.5;
+    const b = 0.75;
+    const scored: CodebaseSearchHit[] = [];
+
+    for (const c of allChunks) {
+      let score = 0;
+      let matchedTerms = 0;
+      for (const q of queryTokens) {
+        const tf = c.termFreqs.get(q) ?? 0;
+        const df = docFreq.get(q) ?? 0;
+        if (tf > 0) {
+          matchedTerms += 1;
+          const idf = Math.log(1 + (N - df + 0.5) / (df + 0.5));
+          const bm25 = idf * ((tf * (k1 + 1)) / (tf + k1 * (1 - b + (b * c.tokenCount) / avgDocLen)));
+          score += bm25;
+        }
+        if (c.symbolTokens.has(q)) score += 3.0;
+        if (c.pathTokens.has(q)) score += 2.2;
+      }
+      if (score <= 0) continue;
+      // Reward multi-term query coverage
+      const coverageBoost = 1 + (matchedTerms / queryTokens.length) * 0.6;
+      scored.push({
+        relPath: c.relPath,
+        startLine: c.startLine,
+        endLine: c.endLine,
+        symbolName: c.symbolName,
+        signature: c.signature,
+        score: Math.round(score * coverageBoost * 100) / 100,
+        preview: c.preview,
+      });
+    }
+
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, topK);
+  }
+
+  /**
+   * Compact 1-line-per-module architectural hint for large repositories (>45 files)
+   * where the flat 2-level file tree is truncated.
+   */
+  buildCompactArchitectureHint(maxModules = 12): string {
+    const indexedFiles = this.refreshIndex(path.resolve(this.workspaceRoot));
+    if (indexedFiles.length <= 20) return "";
+    const allText = indexedFiles.map((f) => f.text).join("\n");
+    const ranked = indexedFiles.map((f) => {
+      const base = path.basename(f.relPath, path.extname(f.relPath));
+      let score = f.symbols.length;
+      if (base.length > 2) {
+        const matches = allText.match(new RegExp(`\\b${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "g"));
+        score += Math.min(30, matches?.length ?? 0);
+      }
+      return { f, score };
+    });
+    ranked.sort((a, b) => b.score - a.score);
+    const lines = ranked.slice(0, maxModules).map(({ f }) => {
+      const syms = f.symbols
+        .slice(0, 5)
+        .map((s) => `${s.name}@L${s.line}`)
+        .join(", ");
+      return `  ${f.relPath}${syms ? `: ${syms}` : ""}`;
+    });
+    return `Key Codebase Modules (${indexedFiles.length} code files indexed; use codebase_search for semantic lookup):\n${lines.join("\n")}`;
   }
 
   buildRepoMap(subDir?: string, maxFiles = 25): string {
@@ -232,6 +505,44 @@ export class RepoMapEngine {
       }),
     };
 
-    return [repoMapTool, findSymbolTool];
+    const codebaseSearchTool: ToolDefinition<{ query: string; dir?: string; top_k?: number }> = {
+      name: "codebase_search",
+      description:
+        "Semantic code search over the workspace using local incremental BM25 + symbol-aware chunking. Use this in medium/large repos to locate features, bug sources, or concepts by natural language or identifier intent (returns ranked file paths, line ranges, symbol signatures, and code previews).",
+      readOnly: true,
+      riskLevel: "safe",
+      schema: z.object({
+        query: z.string().min(1),
+        dir: z.string().optional(),
+        top_k: z.number().int().positive().max(15).optional(),
+      }),
+      jsonSchema: {
+        type: "object",
+        properties: {
+          query: {
+            type: "string",
+            description: "Natural-language or concept query (e.g. 'JWT token refresh expiration check')",
+          },
+          dir: { type: "string", description: "Optional subdirectory to restrict search" },
+          top_k: { type: "integer", description: "Max ranked code chunks to return (default 8, max 15)" },
+        },
+        required: ["query"],
+      },
+      execute: async (args) => {
+        const hits = this.searchCodebase(args.query, args.top_k ?? 8, args.dir);
+        if (hits.length === 0) {
+          return { output: `No semantic codebase matches for "${args.query}". Try broader terms or grep.` };
+        }
+        const formatted = hits
+          .map(
+            (h, i) =>
+              `[${i + 1}] ${h.relPath}:${h.startLine}-${h.endLine} (${h.symbolName}, score=${h.score})\n${h.preview}`,
+          )
+          .join("\n\n");
+        return { output: `Codebase semantic search (${hits.length} hits for "${args.query}"):\n\n${formatted}` };
+      },
+    };
+
+    return [codebaseSearchTool, repoMapTool, findSymbolTool];
   }
 }

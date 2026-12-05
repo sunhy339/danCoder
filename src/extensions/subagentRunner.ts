@@ -265,6 +265,14 @@ export class SubagentRunner {
         required: ["role", "task"],
       },
       execute: async (args, ctx) => {
+        const maxConcurrent = 4;
+        const runningCount = [...this.agents.values()].filter((a) => a.status === "running").length;
+        if (runningCount >= maxConcurrent) {
+          return {
+            output: `Subagent concurrency limit reached (${runningCount}/${maxConcurrent} running). Call check_subagent(wait=true) to collect finished subagents before spawning more.`,
+            isError: true,
+          };
+        }
         const matchedRole = listAllAgentRoles(this.deps.config.workspaceRoot).find(
           (r) =>
             r.id.toLowerCase() === args.role.trim().toLowerCase() ||

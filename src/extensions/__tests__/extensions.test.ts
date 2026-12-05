@@ -1198,4 +1198,38 @@ describe("extensions: skill_loader, memory_store, mcp_client", () => {
       ctrl.dispose();
     }
   });
+
+  it("ranks semantic codebase_search hits accurately and builds compact architecture hint for large repos", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-semsearch-"));
+    for (let i = 1; i <= 25; i++) {
+      fs.mkdirSync(path.join(tmp, "src", "noise"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmp, "src", "noise", `worker_${i}.ts`),
+        `export function processNoiseItem${i}(x: number) { return x + ${i}; }\n`,
+        "utf8",
+      );
+    }
+    fs.mkdirSync(path.join(tmp, "src", "auth"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, "src", "auth", "jwtRefresh.ts"),
+      [
+        "export function verifyJwtRefreshToken(token: string, secret: string): boolean {",
+        "  // Checks expiration timestamp and HMAC signature for refresh token rotation",
+        "  return Boolean(token && secret);",
+        "}",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const engine = new RepoMapEngine(tmp);
+    const hits = engine.searchCodebase("JWT refresh token expiration verification", 5);
+    expect(hits.length).toBeGreaterThan(0);
+    expect(hits[0].relPath).toBe("src/auth/jwtRefresh.ts");
+    expect(hits[0].symbolName).toBe("verifyJwtRefreshToken");
+
+    const archHint = engine.buildCompactArchitectureHint(8);
+    expect(archHint).toContain("Key Codebase Modules");
+    expect(archHint).toContain("codebase_search");
+  });
 });

@@ -98,6 +98,7 @@ export class OpenAICompatProvider implements LLMProvider {
       proxyUrl?: string;
       maxRetries?: number;
       baseRetryDelayMs?: number;
+      streamIdleTimeoutMs?: number;
     },
   ) {}
 
@@ -139,13 +140,32 @@ export class OpenAICompatProvider implements LLMProvider {
 
     const reader = response.body.getReader();
     const decoder = new TextDecoder("utf-8");
+    const idleTimeoutMs = this.options.streamIdleTimeoutMs ?? 90_000;
     let buffer = "";
     let finishReason = "stop";
+
+    const readChunkWithWatchdog = async () => {
+      if (idleTimeoutMs <= 0) return reader.read();
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        return await Promise.race([
+          reader.read(),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => {
+              void reader.cancel().catch(() => {});
+              reject(new Error(`LLM stream idle timeout after ${Math.round(idleTimeoutMs / 1000)}s without data`));
+            }, idleTimeoutMs);
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
 
     try {
       while (true) {
         if (payload.abortSignal?.aborted) break;
-        const { done, value } = await reader.read();
+        const { done, value } = await readChunkWithWatchdog();
         if (done) break;
 
         buffer += decoder.decode(value, { stream: true });

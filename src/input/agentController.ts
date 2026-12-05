@@ -122,9 +122,11 @@ export class AgentController {
     this.skillLoader = new SkillLoader(config.workspaceRoot);
     this.memoryStore = new MemoryStore(config.workspaceRoot);
     this.mcpClient = new McpClientManager(config.mcpServers);
+    this.repoMapEngine = new RepoMapEngine(config.workspaceRoot);
     this.contextManager = new ContextManager(config, [
       this.skillLoader.buildPromptSection(),
       this.memoryStore.buildPromptSection(),
+      this.repoMapEngine.buildCompactArchitectureHint(12),
     ]);
     this.sandbox = createSandboxBackend(config);
     this.session = new SessionStore(
@@ -152,7 +154,6 @@ export class AgentController {
     });
     this.diagnosticsEngine = new DiagnosticsEngine(config.workspaceRoot);
     this.backgroundTasks = new BackgroundTaskManager(config.workspaceRoot);
-    this.repoMapEngine = new RepoMapEngine(config.workspaceRoot);
     this.persistentLsp = new PersistentLspManager(config.workspaceRoot, config.lspServers ?? []);
 
     // Expose core host services to Mini-Cordis plugins via ctx.getService(...)
@@ -346,7 +347,9 @@ export class AgentController {
     const lspTools = this.persistentLsp.createTools().map((t) => ({ ...t, deferred: true }));
     const managePluginsTool = { ...this.pluginLoader.createManageTool(), deferred: true };
     const webTools = createWebTools(this.config.webSearch).map((t) => ({ ...t, deferred: true }));
-    const repoMapTools = this.repoMapEngine.createTools().map((t) => ({ ...t, deferred: true }));
+    const repoMapTools = this.repoMapEngine
+      .createTools()
+      .map((t) => (t.name === "codebase_search" ? t : { ...t, deferred: true }));
     const memoryTools = this.memoryStore.createTools().map((t) => ({ ...t, deferred: true }));
     const bgTaskTools = this.backgroundTasks.createTools().map((t) => ({ ...t, deferred: true }));
     const exitPlanTool = {

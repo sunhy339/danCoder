@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import type { LLMProvider, LLMRequestPayload, PermissionMode, StreamChunk } from "../contracts/types.js";
 import { loadConfig } from "../input/configLoader.js";
 import { AgentController } from "../input/agentController.js";
+import { SWE_EVAL_CASES } from "./sweCases.js";
 
 export type EvalDimension =
   | "localization"
@@ -688,9 +689,19 @@ export async function runEvalSuite(
       });
 
       const t0 = Date.now();
-      await controller.start();
-      await controller.submitInput(c.prompt);
-      controller.dispose();
+      const caseTimeoutMs = 300_000;
+      let timedOut = false;
+      const watchdog = setTimeout(() => {
+        timedOut = true;
+        controller.interrupt();
+      }, caseTimeoutMs);
+      try {
+        await controller.start();
+        await controller.submitInput(c.prompt);
+      } finally {
+        clearTimeout(watchdog);
+        controller.dispose();
+      }
       const durationMs = Date.now() - t0;
 
       let standalonePlanTurns = 0;
@@ -698,7 +709,14 @@ export async function runEvalSuite(
         if (names.length === 1 && names[0] === "update_plan") standalonePlanTurns += 1;
       }
 
-      const verdict = c.verify(tmpDir, finalText, { toolNames, steps });
+      const verdict = timedOut
+        ? { passed: false, reason: `Case timed out after ${Math.round(caseTimeoutMs / 1000)}s` }
+        : c.verify(tmpDir, finalText, { toolNames, steps });
+      if (isDirectRun) {
+        console.error(
+          `[eval] ${verdict.passed ? "PASS" : "FAIL"} ${c.id} (trial ${tIdx + 1}/${trialsPerCase}) | steps=${steps} | tools=${toolCalls}(err=${toolErrors}) | ${(durationMs / 1000).toFixed(1)}s`,
+        );
+      }
       if (verdict.passed) trialsPassed += 1;
       const cacheHitRate = promptTokens > 0 ? cachedTokens / promptTokens : 0;
       const failureSignatures = detectFailureSignatures({
@@ -1121,7 +1139,7 @@ export const POLYGLOT_EVAL_CASES: EvalCase[] = [
   },
 ];
 
-// CLI execution: `npm run eval` or `--mock` or `--suite=diagnostic|capability|polyglot|builtin|all` `--trials=2` `--report=out.md`
+// CLI execution: `npm run eval` or `--mock` or `--suite=diagnostic|capability|polyglot|swe|builtin|all` `--trials=2` `--report=out.md`
 const isDirectRun =
   process.argv[1]?.replace(/\\/g, "/").endsWith("evalRunner.ts") ||
   process.argv[1]?.replace(/\\/g, "/").endsWith("evalRunner.js");
@@ -1137,9 +1155,11 @@ if (isDirectRun) {
         ? CAPABILITY_EVAL_CASES
         : suiteArg === "polyglot"
           ? POLYGLOT_EVAL_CASES
-          : suiteArg === "all"
-            ? [...BUILTIN_EVAL_CASES, ...CAPABILITY_EVAL_CASES, ...DIAGNOSTIC_EVAL_CASES, ...POLYGLOT_EVAL_CASES]
-            : BUILTIN_EVAL_CASES;
+          : suiteArg === "swe"
+            ? SWE_EVAL_CASES
+            : suiteArg === "all"
+              ? [...BUILTIN_EVAL_CASES, ...CAPABILITY_EVAL_CASES, ...DIAGNOSTIC_EVAL_CASES, ...POLYGLOT_EVAL_CASES, ...SWE_EVAL_CASES]
+              : BUILTIN_EVAL_CASES;
   runEvalSuite(selectedCases, {
     provider: useMock ? createDeterministicEvalMockProvider() : undefined,
     trials: Number.isFinite(trialsArg) && trialsArg >= 1 ? trialsArg : 1,
