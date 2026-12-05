@@ -53,6 +53,7 @@ export class ContextManager {
   constructor(
     private readonly config: DanCoderConfig,
     extraStableSections: string[] = [],
+    private readonly promptCacheKeyOverride?: string,
   ) {
     this.stablePrefix = this.buildStablePrefix(extraStableSections);
   }
@@ -327,7 +328,7 @@ export class ContextManager {
       payload: {
         model: this.config.model,
         reasoningEffort: this.config.reasoningEffort,
-        promptCacheKey: session.sessionId,
+        promptCacheKey: this.promptCacheKeyOverride || session.sessionId,
         stablePrefix: this.stablePrefix,
         messages: normalized,
         tools,
