@@ -6,6 +6,11 @@ import { css } from "@codemirror/lang-css";
 import { html } from "@codemirror/lang-html";
 import { markdown } from "@codemirror/lang-markdown";
 import { python } from "@codemirror/lang-python";
+import { java } from "@codemirror/lang-java";
+import { xml } from "@codemirror/lang-xml";
+import { sql } from "@codemirror/lang-sql";
+import { yaml } from "@codemirror/lang-yaml";
+import { cpp } from "@codemirror/lang-cpp";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { tags as t } from "@lezer/highlight";
@@ -15,6 +20,7 @@ import type { Extension } from "@codemirror/state";
 const lightHighlightStyle = HighlightStyle.define([
   { tag: [t.keyword, t.controlKeyword, t.operatorKeyword, t.definitionKeyword, t.moduleKeyword], color: "#cf222e", fontWeight: "500" },
   { tag: [t.typeName, t.className, t.namespace], color: "#953800" },
+  { tag: [t.meta, t.annotation], color: "#8250df" },
   { tag: [t.function(t.variableName), t.function(t.propertyName), t.definition(t.function(t.variableName))], color: "#8250df" },
   { tag: [t.string, t.special(t.string), t.regexp], color: "#0a3069" },
   { tag: [t.number, t.bool, t.null, t.atom, t.constant(t.variableName)], color: "#0550ae" },
@@ -62,6 +68,31 @@ function getLanguageExtension(filePath: string): Extension[] {
       return [markdown()];
     case "py":
       return [python()];
+    case "java":
+    case "kt":
+    case "kts":
+    case "groovy":
+      return [java()];
+    case "xml":
+    case "svg":
+    case "pom":
+    case "plist":
+      return [xml()];
+    case "sql":
+      return [sql()];
+    case "yml":
+    case "yaml":
+      return [yaml()];
+    case "c":
+    case "h":
+    case "cpp":
+    case "cc":
+    case "cxx":
+    case "hpp":
+    case "cs":
+    case "go":
+    case "rs":
+      return [cpp()];
     default:
       return [];
   }
