@@ -455,7 +455,9 @@ export const App: React.FC = () => {
     });
     const data = (await res.json()) as { output?: string; state?: AppState };
     const isRewind = command.trim().startsWith("/rewind");
-    const isSilentStateCmd = /^\/(mode|model|effort|sandbox|status|compact|rewind)\b/.test(command.trim());
+    const isSilentStateCmd = /^\/(mode|model|effort|sandbox|status|compact|rewind|config|resume)\b/.test(
+      command.trim(),
+    );
     if (data.state) {
       activeSessionIdRef.current = data.state.sessionId;
       setState(data.state);

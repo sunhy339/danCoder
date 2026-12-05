@@ -374,9 +374,12 @@ export const SettingsView: React.FC<{
                     <input
                       value={fastModelInput}
                       onChange={(e) => setFastModelInput(e.target.value)}
-                      onBlur={() =>
-                        onQuickCommand(`/config set fastModel ${fastModelInput.trim() || "off"}`)
-                      }
+                      onBlur={() => {
+                        const next = fastModelInput.trim();
+                        if (next !== (state.fastModel ?? "")) {
+                          onQuickCommand(`/config set fastModel ${next || "off"}`);
+                        }
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
                           onQuickCommand(`/config set fastModel ${fastModelInput.trim() || "off"}`);
@@ -411,7 +414,8 @@ export const SettingsView: React.FC<{
                       onChange={(e) => setStreamTimeoutSec(e.target.value)}
                       onBlur={() => {
                         const sec = Number(streamTimeoutSec);
-                        if (Number.isFinite(sec) && sec >= 10 && sec <= 600) {
+                        const curSec = Math.round((state.streamIdleTimeoutMs ?? 90_000) / 1000);
+                        if (Number.isFinite(sec) && sec >= 10 && sec <= 600 && sec !== curSec) {
                           onQuickCommand(`/config set streamIdleTimeoutMs ${sec}s`);
                         }
                       }}
@@ -431,7 +435,7 @@ export const SettingsView: React.FC<{
                         onChange={(e) => setMaxSubagents(e.target.value)}
                         onBlur={() => {
                           const n = Number(maxSubagents);
-                          if (Number.isFinite(n) && n >= 1 && n <= 16) {
+                          if (Number.isFinite(n) && n >= 1 && n <= 16 && n !== (state.maxConcurrentSubagents ?? 4)) {
                             onQuickCommand(`/config set maxConcurrentSubagents ${n}`);
                           }
                         }}
@@ -450,7 +454,7 @@ export const SettingsView: React.FC<{
                         onChange={(e) => setRetentionDays(e.target.value)}
                         onBlur={() => {
                           const n = Number(retentionDays);
-                          if (Number.isFinite(n) && n >= 0 && n <= 3650) {
+                          if (Number.isFinite(n) && n >= 0 && n <= 3650 && n !== (state.sessionRetentionDays ?? 0)) {
                             onQuickCommand(`/config set sessionRetentionDays ${n}`);
                           }
                         }}
@@ -465,9 +469,12 @@ export const SettingsView: React.FC<{
                     <input
                       value={customShellInput}
                       onChange={(e) => setCustomShellInput(e.target.value)}
-                      onBlur={() =>
-                        onQuickCommand(`/config set customShellPath ${customShellInput.trim() || "default"}`)
-                      }
+                      onBlur={() => {
+                        const next = customShellInput.trim();
+                        if (next !== (state.customShellPath ?? "")) {
+                          onQuickCommand(`/config set customShellPath ${next || "default"}`);
+                        }
+                      }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
                           onQuickCommand(`/config set customShellPath ${customShellInput.trim() || "default"}`);
