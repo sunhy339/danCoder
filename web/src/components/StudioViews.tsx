@@ -62,6 +62,13 @@ export const SettingsView: React.FC<{
 
   const [maxCtx, setMaxCtx] = useState(String(state.maxContextTokens));
   const [ratio, setRatio] = useState(String(Math.round(state.compactThresholdRatio * 100)));
+  const [fastModelInput, setFastModelInput] = useState(state.fastModel ?? "");
+  const [streamTimeoutSec, setStreamTimeoutSec] = useState(
+    String(Math.round((state.streamIdleTimeoutMs ?? 90_000) / 1000)),
+  );
+  const [maxSubagents, setMaxSubagents] = useState(String(state.maxConcurrentSubagents ?? 4));
+  const [customShellInput, setCustomShellInput] = useState(state.customShellPath ?? "");
+  const [retentionDays, setRetentionDays] = useState(String(state.sessionRetentionDays ?? 0));
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [copiedDiag, setCopiedDiag] = useState(false);
 
@@ -340,6 +347,127 @@ export const SettingsView: React.FC<{
                         className="w-16 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
                       />
                     </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-4">
+                <div>
+                  <div className="text-[14px] font-semibold text-zinc-900">Agent 引擎与运行高级参数</div>
+                  <p className="mt-0.5 text-[12px] text-zinc-500">
+                    快慢模型分层加速、SSE 假死看门狗、子代理并发闸门、自定义 Shell（如 Git Bash）与回复风格
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-[12px] font-medium text-zinc-600">
+                      快模型路由（压缩摘要 & 只读子代理）
+                    </label>
+                    <input
+                      value={fastModelInput}
+                      onChange={(e) => setFastModelInput(e.target.value)}
+                      onBlur={() =>
+                        onQuickCommand(`/config set fastModel ${fastModelInput.trim() || "off"}`)
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          onQuickCommand(`/config set fastModel ${fastModelInput.trim() || "off"}`);
+                        }
+                      }}
+                      placeholder="留空则继承主模型（如 gpt-4o-mini / deepseek-chat）"
+                      className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[12px] font-medium text-zinc-600">输出风格（Output Style）</label>
+                    <Dropdown
+                      value={state.outputStyle ?? "default"}
+                      options={[
+                        { value: "default", label: "默认均衡", description: "兼顾简洁与必要说明" },
+                        { value: "concise", label: "极简精炼", description: "短句要点直出结论" },
+                        { value: "detailed", label: "详细讲解", description: "附带逐步推演与架构说明" },
+                      ]}
+                      onChange={(v) => onQuickCommand(`/config set outputStyle ${v}`)}
+                      maxWidthClass="max-w-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[12px] font-medium text-zinc-600">
+                      流式空闲看门狗超时（秒，10–600）
+                    </label>
+                    <input
+                      type="number"
+                      min={10}
+                      max={600}
+                      value={streamTimeoutSec}
+                      onChange={(e) => setStreamTimeoutSec(e.target.value)}
+                      onBlur={() => {
+                        const sec = Number(streamTimeoutSec);
+                        if (Number.isFinite(sec) && sec >= 10 && sec <= 600) {
+                          onQuickCommand(`/config set streamIdleTimeoutMs ${sec}s`);
+                        }
+                      }}
+                      className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="mb-1 block text-[12px] font-medium text-zinc-600">
+                        子代理最大并发（1–16）
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={16}
+                        value={maxSubagents}
+                        onChange={(e) => setMaxSubagents(e.target.value)}
+                        onBlur={() => {
+                          const n = Number(maxSubagents);
+                          if (Number.isFinite(n) && n >= 1 && n <= 16) {
+                            onQuickCommand(`/config set maxConcurrentSubagents ${n}`);
+                          }
+                        }}
+                        className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[12px] font-medium text-zinc-600">
+                        会话保留天数（0=永久）
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={3650}
+                        value={retentionDays}
+                        onChange={(e) => setRetentionDays(e.target.value)}
+                        onBlur={() => {
+                          const n = Number(retentionDays);
+                          if (Number.isFinite(n) && n >= 0 && n <= 3650) {
+                            onQuickCommand(`/config set sessionRetentionDays ${n}`);
+                          }
+                        }}
+                        className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
+                      />
+                    </div>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-[12px] font-medium text-zinc-600">
+                      自定义 Shell 路径（可选，如 Windows Git Bash: C:\Program Files\Git\bin\bash.exe）
+                    </label>
+                    <input
+                      value={customShellInput}
+                      onChange={(e) => setCustomShellInput(e.target.value)}
+                      onBlur={() =>
+                        onQuickCommand(`/config set customShellPath ${customShellInput.trim() || "default"}`)
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          onQuickCommand(`/config set customShellPath ${customShellInput.trim() || "default"}`);
+                        }
+                      }}
+                      placeholder="留空使用系统默认（Windows PowerShell / macOS & Linux sh）"
+                      className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
+                    />
                   </div>
                 </div>
               </div>

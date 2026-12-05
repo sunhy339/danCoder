@@ -28,6 +28,11 @@ interface PartialSettingsFile {
   baseUrl?: string;
   model?: string;
   fastModel?: string;
+  streamIdleTimeoutMs?: number;
+  maxConcurrentSubagents?: number;
+  customShellPath?: string;
+  outputStyle?: "default" | "concise" | "detailed";
+  sessionRetentionDays?: number;
   reasoningEffort?: ReasoningEffort;
   permissionMode?: PermissionMode;
   sandboxMode?: SandboxMode;
@@ -61,6 +66,11 @@ export interface CliConfigOverrides {
   workspaceRoot?: string;
   model?: string;
   fastModel?: string;
+  streamIdleTimeoutMs?: number;
+  maxConcurrentSubagents?: number;
+  customShellPath?: string;
+  outputStyle?: "default" | "concise" | "detailed";
+  sessionRetentionDays?: number;
   reasoningEffort?: ReasoningEffort;
   baseUrl?: string;
   apiKey?: string;
@@ -172,6 +182,30 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
       projectSettings.fastModel ??
       userSettings.fastModel ??
       undefined,
+    streamIdleTimeoutMs:
+      (process.env.DANCODER_STREAM_IDLE_TIMEOUT_MS
+        ? Number(process.env.DANCODER_STREAM_IDLE_TIMEOUT_MS)
+        : undefined) ??
+      projectSettings.streamIdleTimeoutMs ??
+      userSettings.streamIdleTimeoutMs ??
+      90_000,
+    maxConcurrentSubagents:
+      projectSettings.maxConcurrentSubagents ??
+      userSettings.maxConcurrentSubagents ??
+      4,
+    customShellPath:
+      process.env.DANCODER_CUSTOM_SHELL ??
+      projectSettings.customShellPath ??
+      userSettings.customShellPath ??
+      undefined,
+    outputStyle:
+      projectSettings.outputStyle ??
+      userSettings.outputStyle ??
+      "default",
+    sessionRetentionDays:
+      projectSettings.sessionRetentionDays ??
+      userSettings.sessionRetentionDays ??
+      0,
     reasoningEffort:
       overrides.reasoningEffort ??
       envEffort ??

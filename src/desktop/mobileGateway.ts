@@ -1496,10 +1496,11 @@ function renderMobileH5Html(): string {
       const a = (args && typeof args === "object") ? args : {};
       const rawPath = a.path || a.file_path || a.filePath || a.target_file || "";
       const file = rawPath ? String(rawPath).replace(/\\\\/g, "/").split("/").filter(Boolean).pop() : "";
-      if (n === "search_tools") return a.query ? "发现工具 · " + String(a.query).slice(0, 28) : "列出可用扩展工具";
+      if (n === "codebase_search") return a.query ? "语义检索 · " + String(a.query).slice(0, 30) : "语义检索代码库";
+      if (n === "search_tools" || n === "tool_search") return a.query ? "发现工具 · " + String(a.query).slice(0, 28) : "列出可用扩展工具";
       if (n === "list_sessions") return "列出历史会话";
       if (n === "read_session") return "读取历史会话";
-      if (n === "spawn_subagent") return "派发子代理 [" + (a.role || "general") + "]";
+      if (n === "spawn_subagent" || n === "delegate_subagent") return "派发子代理 [" + (a.role || "general") + "]";
       if (n === "check_subagent") return "查看子代理状态";
       if (n.startsWith("browser_")) {
         const map = { browser_navigate: "浏览器打开网页", browser_snapshot: "浏览器页面快照", browser_click: "浏览器点击", browser_type: "浏览器输入", browser_console: "浏览器控制台", browser_network: "浏览器网络请求", browser_eval: "执行页面脚本" };

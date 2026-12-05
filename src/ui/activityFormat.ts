@@ -86,7 +86,15 @@ export function describeToolCall(
   const n = toolName.toLowerCase();
 
   // Specific new Harness / Browser / Desktop / Session / Subagent tools
-  if (n === "search_tools") {
+  if (n === "codebase_search") {
+    const q = (typeof args.query === "string" && args.query) || "";
+    const dir = (typeof args.dir === "string" && args.dir) || "";
+    return {
+      category: "search",
+      label: q ? `语义检索代码 · ${q.slice(0, 44)}${dir ? ` (${dir})` : ""}` : "语义检索代码库",
+    };
+  }
+  if (n === "search_tools" || n === "tool_search") {
     const q = (typeof args.query === "string" && args.query) || "";
     return { category: "search", label: q ? `发现扩展工具 · ${q.slice(0, 40)}` : "列出可用扩展工具" };
   }
@@ -98,13 +106,21 @@ export function describeToolCall(
     const sid = (typeof args.sessionId === "string" && args.sessionId) || "";
     return { category: "read", label: sid ? `读取历史会话 ${sid.slice(0, 24)}` : "读取历史会话" };
   }
-  if (n === "spawn_subagent") {
+  if (n === "spawn_subagent" || n === "delegate_subagent") {
     const role = (typeof args.role === "string" && args.role) || "general-purpose";
-    const desc = (typeof args.description === "string" && args.description) || (typeof args.prompt === "string" && args.prompt) || "";
+    const desc =
+      (typeof args.task === "string" && args.task) ||
+      (typeof args.description === "string" && args.description) ||
+      (typeof args.prompt === "string" && args.prompt) ||
+      "";
     return { category: "other", label: desc ? `派发子代理 [${role}] · ${desc.slice(0, 38)}` : `派发子代理 [${role}]` };
   }
   if (n === "check_subagent") {
-    const id = (typeof args.subagentId === "string" && args.subagentId) || (typeof args.id === "string" && args.id) || "";
+    const id =
+      (typeof args.agent_id === "string" && args.agent_id) ||
+      (typeof args.subagentId === "string" && args.subagentId) ||
+      (typeof args.id === "string" && args.id) ||
+      "";
     return { category: "other", label: id ? `查看子代理 ${id.slice(0, 20)}` : "查看子代理状态" };
   }
   if (n.startsWith("browser_")) {

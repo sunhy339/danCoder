@@ -120,6 +120,8 @@ function runSpawned(
 export class LocalGuardedSandbox implements SandboxBackend {
   readonly mode = "local" as const;
 
+  constructor(private readonly customShellPath?: string) {}
+
   async exec(command: string, options: SandboxExecOptions): Promise<SandboxExecResult> {
     if (isCatastrophicCommand(command)) {
       return {
@@ -128,6 +130,16 @@ export class LocalGuardedSandbox implements SandboxBackend {
         exitCode: 126,
         timedOut: false,
       };
+    }
+
+    const customShell = this.customShellPath?.trim();
+    if (customShell && fs.existsSync(customShell)) {
+      const lower = path.basename(customShell).toLowerCase();
+      if (lower.includes("pwsh") || lower.includes("powershell")) {
+        const utf8Wrapped = `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; ${command}`;
+        return runSpawned(customShell, ["-NoProfile", "-NonInteractive", "-Command", utf8Wrapped], options);
+      }
+      return runSpawned(customShell, ["-c", command], options);
     }
 
     if (process.platform === "win32") {
@@ -417,5 +429,5 @@ export function createSandboxBackend(config: DanCoderConfig): SandboxBackend {
   if (config.sandboxMode === "os-sandbox") {
     return new NativeOsSandbox();
   }
-  return new LocalGuardedSandbox();
+  return new LocalGuardedSandbox(config.customShellPath);
 }

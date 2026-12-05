@@ -250,6 +250,7 @@ export class McpClientManager {
     let toolCount = 0;
 
     for (const cfg of this.serverConfigs) {
+      if (cfg.disabled) continue;
       const conn: McpConnection = cfg.url
         ? new HttpMcpConnection(cfg)
         : new StdioMcpConnection(cfg);

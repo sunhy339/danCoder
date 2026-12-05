@@ -520,6 +520,7 @@ export interface McpServerEntry {
   url?: string;
   command?: string;
   args?: string[];
+  disabled?: boolean;
 }
 
 export interface RemoteMcpItem {

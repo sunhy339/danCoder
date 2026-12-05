@@ -241,6 +241,7 @@ export class AgentController {
         baseUrl: this.config.baseUrl,
         azureMode: true,
         apiVersion: this.config.apiVersion,
+        streamIdleTimeoutMs: this.config.streamIdleTimeoutMs,
         ...proxy,
       });
     }
@@ -254,6 +255,7 @@ export class AgentController {
     return new OpenAICompatProvider({
       apiKey: this.config.apiKey,
       baseUrl: this.config.baseUrl,
+      streamIdleTimeoutMs: this.config.streamIdleTimeoutMs,
       ...proxy,
     });
   }
@@ -1052,6 +1054,11 @@ export class AgentController {
         `  dockerImage           : ${this.config.dockerImage}`,
         `  model / effort        : ${this.config.model} / ${this.config.reasoningEffort}`,
         `  fastModel             : ${this.config.fastModel ?? "(inherit main model)"}`,
+        `  streamIdleTimeoutMs   : ${this.config.streamIdleTimeoutMs ?? 90000}ms`,
+        `  maxConcurrentSubagents: ${this.config.maxConcurrentSubagents ?? 4}`,
+        `  customShellPath       : ${this.config.customShellPath ?? "(OS default)"}`,
+        `  outputStyle           : ${this.config.outputStyle ?? "default"}`,
+        `  sessionRetentionDays  : ${this.config.sessionRetentionDays ?? 0} (0 = keep forever)`,
         `  mode / sandbox        : ${this.permissionGate.getMode()} / ${this.config.sandboxMode}`,
         "",
         "Usage:",
@@ -1098,6 +1105,17 @@ export class AgentController {
         model: "model",
         fastmodel: "fastModel",
         fast_model: "fastModel",
+        streamidletimeoutms: "streamIdleTimeoutMs",
+        stream_timeout: "streamIdleTimeoutMs",
+        maxconcurrentsubagents: "maxConcurrentSubagents",
+        subagent_concurrency: "maxConcurrentSubagents",
+        customshellpath: "customShellPath",
+        shell_path: "customShellPath",
+        bash_path: "customShellPath",
+        outputstyle: "outputStyle",
+        output_style: "outputStyle",
+        sessionretentiondays: "sessionRetentionDays",
+        retention_days: "sessionRetentionDays",
         effort: "reasoningEffort",
         reasoningeffort: "reasoningEffort",
         mode: "permissionMode",
@@ -1185,6 +1203,52 @@ export class AgentController {
           this.config.fastModel = rawVal;
           patch.fastModel = rawVal;
         }
+      } else if (canonical === "streamIdleTimeoutMs") {
+        const n = this.parseShorthandInt(rawVal);
+        if (!Number.isFinite(n) || n < 10_000 || n > 600_000) {
+          return `Invalid streamIdleTimeoutMs "${rawVal}". Must be between 10s and 600s.`;
+        }
+        this.config.streamIdleTimeoutMs = n;
+        patch.streamIdleTimeoutMs = n;
+        this.provider = this.buildProvider();
+        this.reactLoop = this.createLoop();
+        displayVal = `${n}ms`;
+      } else if (canonical === "maxConcurrentSubagents") {
+        const n = Math.round(Number(rawVal));
+        if (!Number.isFinite(n) || n < 1 || n > 16) {
+          return `Invalid maxConcurrentSubagents "${rawVal}". Must be between 1 and 16.`;
+        }
+        this.config.maxConcurrentSubagents = n;
+        patch.maxConcurrentSubagents = n;
+        displayVal = String(n);
+      } else if (canonical === "customShellPath") {
+        const lower = rawVal.toLowerCase();
+        if (lower === "off" || lower === "none" || lower === "default" || lower === "clear") {
+          this.config.customShellPath = undefined;
+          patch.customShellPath = undefined;
+          displayVal = "(OS default)";
+        } else {
+          this.config.customShellPath = rawVal;
+          patch.customShellPath = rawVal;
+        }
+        this.sandbox.dispose?.();
+        this.sandbox = createSandboxBackend(this.config);
+        this.toolPipeline = this.createPipeline();
+        this.reactLoop = this.createLoop();
+      } else if (canonical === "outputStyle") {
+        if (!["default", "concise", "detailed"].includes(rawVal)) {
+          return `Invalid outputStyle "${rawVal}". Use: default | concise | detailed.`;
+        }
+        this.config.outputStyle = rawVal as "default" | "concise" | "detailed";
+        patch.outputStyle = rawVal;
+      } else if (canonical === "sessionRetentionDays") {
+        const n = Math.round(Number(rawVal));
+        if (!Number.isFinite(n) || n < 0 || n > 3650) {
+          return `Invalid sessionRetentionDays "${rawVal}". Must be between 0 (forever) and 3650.`;
+        }
+        this.config.sessionRetentionDays = n;
+        patch.sessionRetentionDays = n;
+        displayVal = n === 0 ? "0 (keep forever)" : `${n} days`;
       } else if (canonical === "reasoningEffort") {
         if (!["none", "low", "medium", "high"].includes(rawVal)) {
           return `Invalid reasoningEffort "${rawVal}". Use: none | low | medium | high.`;
@@ -1290,6 +1354,7 @@ export class AgentController {
     this.contextManager = new ContextManager(this.config, [
       this.skillLoader.buildPromptSection(),
       this.memoryStore.buildPromptSection(),
+      this.repoMapEngine.buildCompactArchitectureHint(12),
     ]);
 
     this.sandbox.dispose?.();

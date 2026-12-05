@@ -265,7 +265,7 @@ export class SubagentRunner {
         required: ["role", "task"],
       },
       execute: async (args, ctx) => {
-        const maxConcurrent = 4;
+        const maxConcurrent = Math.max(1, Math.min(16, this.deps.config.maxConcurrentSubagents ?? 4));
         const runningCount = [...this.agents.values()].filter((a) => a.status === "running").length;
         if (runningCount >= maxConcurrent) {
           return {

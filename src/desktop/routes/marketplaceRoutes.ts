@@ -459,6 +459,23 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
         return true;
       }
 
+      if (method === "POST" && pathname === "/api/mcp-toggle") {
+        const body = await readJsonBody(req);
+        const name = String(body.name ?? "").trim();
+        if (!name) {
+          sendJson(res, 400, { error: "name is required" });
+          return true;
+        }
+        const disabled = typeof body.disabled === "boolean" ? body.disabled : undefined;
+        const nextList = (controller.config.mcpServers ?? []).map((m) =>
+          m.name === name ? { ...m, disabled: disabled ?? !m.disabled } : m,
+        );
+        controller.config.mcpServers = nextList;
+        saveProjectSettings(controller.config.workspaceRoot, { mcpServers: nextList });
+        sendJson(res, 200, { ok: true, servers: nextList, state: buildStateSnapshot() });
+        return true;
+      }
+
       if (method === "DELETE" && pathname === "/api/mcp") {
         const body = await readJsonBody(req);
         const name = String(body.name ?? "").trim();

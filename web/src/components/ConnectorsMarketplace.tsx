@@ -427,6 +427,24 @@ export const ConnectorsMarketplace: React.FC<{
     }
   };
 
+  const handleToggleMcp = async (name: string, nextDisabled: boolean) => {
+    try {
+      const res = await fetch("/api/mcp-toggle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, disabled: nextDisabled }),
+      });
+      if (res.ok) {
+        await loadMcpList();
+        toast.success(nextDisabled ? `已停用 MCP: ${name}` : `已启用 MCP: ${name}`);
+      } else {
+        toast.error("切换 MCP 状态失败");
+      }
+    } catch {
+      toast.error("切换 MCP 状态失败");
+    }
+  };
+
   const handleDeleteMcp = async (name: string) => {
     try {
       const res = await fetch("/api/mcp", {
@@ -1105,6 +1123,58 @@ export const ConnectorsMarketplace: React.FC<{
         {/* TAB 3: My Installed — Clean Sub-Tabs (Skills / Connectors / Plugins) */}
         {tab === "mine" && (
           <div className="space-y-4">
+            {/* 3 Summary Stat Cards */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <button
+                type="button"
+                onClick={() => setMineSubTab("skills")}
+                className={`rounded-2xl border p-4 text-left transition-all cursor-pointer ${
+                  mineSubTab === "skills"
+                    ? "border-zinc-900 bg-white shadow-2xs"
+                    : "border-zinc-200/90 bg-[#FAFAFA] hover:bg-white"
+                }`}
+              >
+                <div className="text-[11.5px] font-medium text-zinc-500">已安装技能 (Skills)</div>
+                <div className="mt-1 flex items-baseline gap-2">
+                  <span className="font-mono text-[22px] font-semibold text-zinc-900">{skills.length}</span>
+                  <span className="text-[11.5px] text-zinc-400">按需注入专业工作流</span>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMineSubTab("mcp")}
+                className={`rounded-2xl border p-4 text-left transition-all cursor-pointer ${
+                  mineSubTab === "mcp"
+                    ? "border-zinc-900 bg-white shadow-2xs"
+                    : "border-zinc-200/90 bg-[#FAFAFA] hover:bg-white"
+                }`}
+              >
+                <div className="text-[11.5px] font-medium text-zinc-500">MCP 连接器（已启用 / 总计）</div>
+                <div className="mt-1 flex items-baseline gap-2">
+                  <span className="font-mono text-[22px] font-semibold text-zinc-900">
+                    {mcpServers.filter((m) => !m.disabled).length}
+                    <span className="text-[14px] font-normal text-zinc-400"> / {mcpServers.length}</span>
+                  </span>
+                  <span className="text-[11.5px] text-zinc-400">支持单个启停</span>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMineSubTab("plugins")}
+                className={`rounded-2xl border p-4 text-left transition-all cursor-pointer ${
+                  mineSubTab === "plugins"
+                    ? "border-zinc-900 bg-white shadow-2xs"
+                    : "border-zinc-200/90 bg-[#FAFAFA] hover:bg-white"
+                }`}
+              >
+                <div className="text-[11.5px] font-medium text-zinc-500">运行时插件 (Mini-Cordis)</div>
+                <div className="mt-1 flex items-baseline gap-2">
+                  <span className="font-mono text-[22px] font-semibold text-zinc-900">{state.plugins.length}</span>
+                  <span className="text-[11.5px] text-zinc-400">热加载自定义工具与命令</span>
+                </div>
+              </button>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="inline-flex items-center gap-1 rounded-xl border border-zinc-200/90 bg-[#F4F4F5] p-0.5 text-[12.5px]">
                 <button
@@ -1307,21 +1377,39 @@ export const ConnectorsMarketplace: React.FC<{
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-2.5">
-                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-zinc-900 font-mono text-[11px] font-bold text-white">
+                          <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl font-mono text-[11px] font-bold text-white ${m.disabled ? "bg-zinc-400" : "bg-zinc-900"}`}>
                             {m.name.slice(0, 2).toUpperCase()}
                           </span>
                           <div className="min-w-0">
                             <div className="truncate text-[14px] font-semibold text-zinc-900">{m.name}</div>
-                            <div className="text-[11px] text-emerald-600">已配置 · {m.url ? "HTTP/SSE" : "Stdio"}</div>
+                            <div className={`text-[11px] ${m.disabled ? "text-zinc-400" : "text-emerald-600"}`}>
+                              {m.disabled ? "已停用" : "已启用"} · {m.url ? "HTTP/SSE" : "Stdio"}
+                            </div>
                           </div>
                         </div>
-                        <button
-                          onClick={() => void handleDeleteMcp(m.name)}
-                          title="移除连接器"
-                          className="rounded-lg p-1.5 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleMcp(m.name, !m.disabled)}
+                            title={m.disabled ? "启用此 MCP 连接器" : "停用此 MCP 连接器"}
+                            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer ${
+                              m.disabled ? "bg-zinc-200" : "bg-emerald-500"
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                                m.disabled ? "translate-x-1" : "translate-x-4.5"
+                              }`}
+                            />
+                          </button>
+                          <button
+                            onClick={() => void handleDeleteMcp(m.name)}
+                            title="移除连接器"
+                            className="rounded-lg p-1.5 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
                       <div className="mt-3 truncate rounded-lg bg-[#FAFAFA] px-2.5 py-1.5 font-mono text-[11.5px] text-zinc-500">
                         {m.url || [m.command, ...(m.args || [])].filter(Boolean).join(" ")}

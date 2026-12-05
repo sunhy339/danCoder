@@ -32,6 +32,8 @@ export interface McpServerConfig {
   /** Remote Streamable HTTP JSON-RPC MCP endpoint */
   url?: string;
   headers?: Record<string, string>;
+  /** When true, server config is retained but skipped on connectAll(). */
+  disabled?: boolean;
   timeoutMs?: number;
 }
 
@@ -82,6 +84,16 @@ export interface DanCoderConfig {
   model: string;
   /** Optional low-latency model used for compaction summarization and read-only exploration subagents. */
   fastModel?: string;
+  /** Idle watchdog timeout (ms) for LLM SSE streaming before aborting hung connections (default 90000). */
+  streamIdleTimeoutMs?: number;
+  /** Max simultaneously running subagents (default 4). */
+  maxConcurrentSubagents?: number;
+  /** Optional custom shell binary path for run_shell (e.g. Git Bash on Windows). */
+  customShellPath?: string;
+  /** Assistant response verbosity style. */
+  outputStyle?: "default" | "concise" | "detailed";
+  /** Auto-prune saved sessions older than N days (0 = keep forever). */
+  sessionRetentionDays?: number;
   reasoningEffort: ReasoningEffort;
   permissionMode: PermissionMode;
   sandboxMode: SandboxMode;

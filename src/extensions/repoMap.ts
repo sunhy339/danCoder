@@ -199,8 +199,102 @@ function extractSymbols(content: string, ext: string): FileSymbolEntry["symbols"
  */
 export class RepoMapEngine {
   private fileCache = new Map<string, CachedIndexedFile>();
+  private diskLoaded = false;
 
   constructor(private readonly workspaceRoot: string) {}
+
+  private getDiskCachePath(): string {
+    return path.join(this.workspaceRoot, ".dancoder", "code-index.json");
+  }
+
+  private loadDiskCache(): void {
+    if (this.diskLoaded) return;
+    this.diskLoaded = true;
+    const cachePath = this.getDiskCachePath();
+    if (!fs.existsSync(cachePath)) return;
+    try {
+      const raw = JSON.parse(fs.readFileSync(cachePath, "utf8")) as {
+        version?: number;
+        files?: Array<{
+          relPath: string;
+          mtimeMs: number;
+          size: number;
+          symbols: FileSymbolEntry["symbols"];
+          chunks: Array<{
+            relPath: string;
+            startLine: number;
+            endLine: number;
+            symbolName: string;
+            signature: string;
+            preview: string;
+            termFreqs: Record<string, number>;
+            tokenCount: number;
+            pathTokens: string[];
+            symbolTokens: string[];
+          }>;
+        }>;
+      };
+      if (raw?.version !== 1 || !Array.isArray(raw.files)) return;
+      for (const f of raw.files) {
+        const abs = path.resolve(this.workspaceRoot, f.relPath);
+        const chunks: CodeChunk[] = (f.chunks ?? []).map((c) => ({
+          relPath: c.relPath,
+          startLine: c.startLine,
+          endLine: c.endLine,
+          symbolName: c.symbolName,
+          signature: c.signature,
+          preview: c.preview,
+          termFreqs: new Map(Object.entries(c.termFreqs ?? {})),
+          tokenCount: c.tokenCount,
+          pathTokens: new Set(c.pathTokens ?? []),
+          symbolTokens: new Set(c.symbolTokens ?? []),
+        }));
+        this.fileCache.set(abs, {
+          mtimeMs: f.mtimeMs,
+          size: f.size,
+          relPath: f.relPath,
+          text: "",
+          symbols: f.symbols ?? [],
+          chunks,
+        });
+      }
+    } catch {
+      // Ignore corrupt cache; will rebuild cleanly
+    }
+  }
+
+  private saveDiskCache(): void {
+    const dotDir = path.join(this.workspaceRoot, ".dancoder");
+    // Only persist when workspace is a real medium/large repo or already has .dancoder/
+    if (this.fileCache.size < 25 && !fs.existsSync(dotDir)) return;
+    try {
+      fs.mkdirSync(dotDir, { recursive: true });
+      const files = [...this.fileCache.values()].map((f) => ({
+        relPath: f.relPath,
+        mtimeMs: f.mtimeMs,
+        size: f.size,
+        symbols: f.symbols,
+        chunks: f.chunks.map((c) => ({
+          relPath: c.relPath,
+          startLine: c.startLine,
+          endLine: c.endLine,
+          symbolName: c.symbolName,
+          signature: c.signature,
+          preview: c.preview,
+          termFreqs: Object.fromEntries(c.termFreqs.entries()),
+          tokenCount: c.tokenCount,
+          pathTokens: [...c.pathTokens],
+          symbolTokens: [...c.symbolTokens],
+        })),
+      }));
+      const cachePath = this.getDiskCachePath();
+      const tmpPath = `${cachePath}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify({ version: 1, files }), "utf8");
+      fs.renameSync(tmpPath, cachePath);
+    } catch {
+      // Best-effort cache write
+    }
+  }
 
   private collectCodeFiles(dirAbs: string, limit = 1500): string[] {
     const out: string[] = [];
@@ -228,12 +322,17 @@ export class RepoMapEngine {
   }
 
   private refreshIndex(dirAbs: string): CachedIndexedFile[] {
+    this.loadDiskCache();
     const files = this.collectCodeFiles(dirAbs);
     const liveSet = new Set(files);
+    let dirty = false;
     // Prune deleted files only when indexing full workspace
     if (path.resolve(dirAbs) === path.resolve(this.workspaceRoot)) {
       for (const key of this.fileCache.keys()) {
-        if (!liveSet.has(key)) this.fileCache.delete(key);
+        if (!liveSet.has(key)) {
+          this.fileCache.delete(key);
+          dirty = true;
+        }
       }
     }
 
@@ -261,9 +360,13 @@ export class RepoMapEngine {
         };
         this.fileCache.set(abs, rec);
         indexed.push(rec);
+        dirty = true;
       } catch {
         // skip unreadable file
       }
+    }
+    if (dirty && path.resolve(dirAbs) === path.resolve(this.workspaceRoot)) {
+      this.saveDiskCache();
     }
     return indexed;
   }
@@ -340,7 +443,9 @@ export class RepoMapEngine {
   buildCompactArchitectureHint(maxModules = 12): string {
     const indexedFiles = this.refreshIndex(path.resolve(this.workspaceRoot));
     if (indexedFiles.length <= 20) return "";
-    const allText = indexedFiles.map((f) => f.text).join("\n");
+    const allText = indexedFiles
+      .map((f) => f.text || f.chunks.map((c) => c.preview).join("\n"))
+      .join("\n");
     const ranked = indexedFiles.map((f) => {
       const base = path.basename(f.relPath, path.extname(f.relPath));
       let score = f.symbols.length;

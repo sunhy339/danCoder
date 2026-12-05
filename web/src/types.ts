@@ -73,6 +73,12 @@ export interface AppState {
   reasoningEffort: "none" | "low" | "medium" | "high";
   permissionMode: "default" | "auto-edit" | "plan" | "bypass";
   sandboxMode: "local" | "os-sandbox" | "docker";
+  fastModel?: string;
+  streamIdleTimeoutMs?: number;
+  maxConcurrentSubagents?: number;
+  customShellPath?: string;
+  outputStyle?: "default" | "concise" | "detailed";
+  sessionRetentionDays?: number;
   maxContextTokens: number;
   compactThresholdRatio: number;
   contextTokens: number;

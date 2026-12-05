@@ -117,7 +117,16 @@ export class ContextManager {
     } catch {
       // ignore unreadable workspace root
     }
-    const osInfo = `Runtime Environment:\n- OS: ${process.platform} (${process.arch})\n- Workspace Root: ${this.config.workspaceRoot}\n- Sandbox Mode: ${this.config.sandboxMode}${topLevelHint}`;
+    const shellNote = this.config.customShellPath
+      ? `\n- Custom Shell Binary: ${this.config.customShellPath}`
+      : "";
+    const styleNote =
+      this.config.outputStyle === "concise"
+        ? "\n- Output Style: Concise — keep final replies brief, bulleted, and focused on outcomes."
+        : this.config.outputStyle === "detailed"
+          ? "\n- Output Style: Detailed — include clear step-by-step explanations and architectural rationale in final replies."
+          : "";
+    const osInfo = `Runtime Environment:\n- OS: ${process.platform} (${process.arch})\n- Workspace Root: ${this.config.workspaceRoot}\n- Sandbox Mode: ${this.config.sandboxMode}${shellNote}${styleNote}${topLevelHint}`;
     sections.push(osInfo);
 
     // Discover project instruction files (AGENTS.md or CLAUDE.md)
