@@ -82,7 +82,8 @@ export async function startDesktopBridgeServer(
   const sessionContextTokens = new Map<string, number>();
 
   const broadcast = (payload: Record<string, unknown>) => {
-    const enriched = payload.sessionId ? payload : { ...payload, sessionId: controller.getSessionId() };
+    const targetSid = controller.getRunningSessionId() ?? controller.getSessionId();
+    const enriched = payload.sessionId ? payload : { ...payload, sessionId: targetSid };
     const line = `data: ${JSON.stringify(enriched)}\n\n`;
     for (const res of sseClients) {
       try {
@@ -173,6 +174,7 @@ export async function startDesktopBridgeServer(
       workspaceRoot: controller.config.workspaceRoot,
       gitBranch,
       sessionId: controller.getSessionId(),
+      runningSessionId: controller.getRunningSessionId(),
       model: controller.config.model,
       baseUrl: controller.config.baseUrl,
       protocol: controller.config.protocol ?? "openai",
@@ -990,7 +992,7 @@ export async function startDesktopBridgeServer(
         }
         const text =
           agentTeam && !rawText.startsWith("/")
-            ? `${rawText}\n\n<agent_team_directive>\nAgent Team Mode is ENABLED for this request:\n1. Break complex or multi-area work into independent sub-tasks and delegate them in parallel using \`spawn_subagent\` (roles: \`Explore\` for read-only discovery, \`Plan\` for architecture, \`general-purpose\` for implementation).\n2. Keep each subagent's scope focused and non-overlapping.\n3. After making code changes, dispatch a \`Verification\` subagent to independently run real builds, typechecks, tests, or smoke checks and report PASS/FAIL evidence before concluding.\n</agent_team_directive>`
+            ? `${rawText}\n\n<agent_team_directive>\nAgent Team Mode is ENABLED for this request:\n1. Break complex or multi-area work into independent sub-tasks and delegate them in parallel using \`delegate_subagent\` (roles: \`Explore\` for read-only discovery, \`Plan\` for architecture, \`general-purpose\` for implementation).\n2. Keep each subagent's scope focused and non-overlapping.\n3. After making code changes, dispatch a \`Verification\` subagent to independently run real builds, typechecks, tests, or smoke checks and report PASS/FAIL evidence before concluding.\n</agent_team_directive>`
             : rawText;
         // Fire-and-forget so HTTP returns immediately while events stream over SSE
         void controller
@@ -1005,6 +1007,7 @@ export async function startDesktopBridgeServer(
                 state: "idle",
                 step: 0,
                 sessionId: controller.getSessionId(),
+      runningSessionId: controller.getRunningSessionId(),
               });
             }
           });

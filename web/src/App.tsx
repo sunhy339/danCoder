@@ -416,7 +416,9 @@ export const App: React.FC = () => {
           break;
         }
         case "error": {
-          updateTarget((prev) => [...prev, { id: nextId(), kind: "notice", text: ev.message, isError: true }]);
+          const errMsg = String(ev.message || "请求异常");
+          toast.error(errMsg.length > 68 ? `${errMsg.slice(0, 68)}…` : errMsg);
+          updateTarget((prev) => [...prev, { id: nextId(), kind: "notice", text: errMsg, isError: true }]);
           break;
         }
         case "turn_end": {
@@ -548,11 +550,23 @@ export const App: React.FC = () => {
     streamMetricsRef.current = { startedAt: 0, lastDeltaAt: 0, chars: 0 };
     setTokensPerSec(0);
     if (data.state) {
-      activeSessionIdRef.current = data.state.sessionId;
+      const nextSid = data.state.sessionId;
+      activeSessionIdRef.current = nextSid;
       setState(data.state);
-      const sess = data.state.sessions.find((s) => s.sessionId === data.state!.sessionId);
-      upsertSessionTab(data.state.sessionId, sess?.preview || "会话");
-      setSessionTimeline(data.state.sessionId, hydrateFromState(data.state));
+      const sess = data.state.sessions.find((s) => s.sessionId === nextSid);
+      upsertSessionTab(nextSid, sess?.preview || "会话");
+      const isThisSessionRunning = data.state.runningSessionId === nextSid;
+      const existingCached = timelinesBySessionRef.current[nextSid];
+      if (!isThisSessionRunning || !existingCached || existingCached.length === 0) {
+        setSessionTimeline(nextSid, hydrateFromState(data.state));
+      }
+      if (isThisSessionRunning) {
+        setAgentStatus((prev) =>
+          prev.state !== "idle" && prev.sessionId === nextSid
+            ? prev
+            : { state: "thinking", step: prev.step || 1, sessionId: nextSid },
+        );
+      }
     }
   };
 

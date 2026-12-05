@@ -29,6 +29,7 @@ export interface CheckpointEntry {
 
 export interface SessionSummary {
   sessionId: string;
+  runningSessionId?: string | null;
   createdAt: number;
   messageCount: number;
   preview: string;
@@ -52,6 +53,7 @@ export interface AppState {
   workspaceRoot: string;
   gitBranch?: string;
   sessionId: string;
+  runningSessionId?: string | null;
   model: string;
   baseUrl: string;
   protocol?: "openai" | "openai-responses" | "anthropic" | "gemini" | "azure-openai";

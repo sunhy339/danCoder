@@ -96,6 +96,7 @@ export class AgentController {
   private session: SessionStore;
 
   private running = false;
+  private activeTurnSessionId: string | null = null;
   private agentTeamEnabled = false;
   private activeAbort: AbortController | null = null;
   private steerQueue: string[] = [];
@@ -517,6 +518,10 @@ export class AgentController {
 
   isRunning(): boolean {
     return this.running;
+  }
+
+  getRunningSessionId(): string | null {
+    return this.running ? this.activeTurnSessionId : null;
   }
 
   getSessionId(): string {
@@ -1336,6 +1341,7 @@ export class AgentController {
 
   private async executeEnvelope(envelope: InputEnvelope): Promise<void> {
     this.running = true;
+    this.activeTurnSessionId = envelope.sessionId;
     this.activeAbort = new AbortController();
     this.checkpointManager.beginTurn(envelope.content, this.session.getRecordCount());
 
@@ -1380,6 +1386,7 @@ export class AgentController {
       });
     } finally {
       this.running = false;
+      this.activeTurnSessionId = null;
       this.activeAbort = null;
 
       // Consume any remaining steer/follow-up messages that arrived near turn end

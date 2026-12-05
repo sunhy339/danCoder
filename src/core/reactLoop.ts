@@ -225,6 +225,13 @@ export class ReActLoop {
         }
         aborted = true;
         finalText = stepResult.text;
+        if (!finalText.trim() && !stepResult.thinking.trim() && step === 1) {
+          this.eventBus.emit({
+            type: "error",
+            message: "上游模型返回了空响应（0 token），可能是中转站分组不可用、限流或连接中断，请检查渠道后重试。",
+            recoverable: true,
+          });
+        }
         break;
       }
 
@@ -281,6 +288,13 @@ export class ReActLoop {
           continue;
         }
         finalText = stepResult.text;
+        if (!finalText.trim() && !stepResult.thinking.trim() && step === 1) {
+          this.eventBus.emit({
+            type: "error",
+            message: "上游模型返回了空响应（0 token），可能是中转站分组不可用、限流或连接中断，请检查渠道后重试。",
+            recoverable: true,
+          });
+        }
         break;
       }
 
