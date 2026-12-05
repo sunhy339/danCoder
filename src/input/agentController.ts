@@ -55,6 +55,17 @@ import {
 } from "./configLoader.js";
 import { expandFileMentions } from "./mentionExpander.js";
 import { handleSlashCommand } from "./slashCommands.js";
+import {
+  buildDoctorSummary,
+  buildPreflightContext,
+  runAutoVerificationSensor,
+} from "./harnessSensors.js";
+import {
+  buildCommitPrompt,
+  handleConfigCommand,
+  handleDiffCommand,
+  handlePermissionsCommand,
+} from "./controllerCommands.js";
 
 /**
  * Node: entry_input (Full-Duplex Input Router, Queue & Agent Controller)
@@ -394,179 +405,16 @@ export class AgentController {
     );
   }
 
-  private async runAutoVerificationSensor(
-    modifiedPaths: string[],
-    abortSignal?: AbortSignal,
-  ): Promise<{ ran: boolean; command?: string; passed: boolean; output?: string }> {
-    const mode = this.permissionGate.getMode();
-    if (mode !== "bypass" && mode !== "auto-edit") {
-      return { ran: false, passed: true };
-    }
-    const root = this.config.workspaceRoot;
-    const cmds: string[] = [];
-
-    const hasJs = modifiedPaths.some((p) => /\.(mjs|cjs|js)$/i.test(p));
-    const hasTs = modifiedPaths.some((p) => /\.(ts|tsx|mts|cts)$/i.test(p));
-    const hasPy = modifiedPaths.some((p) => /\.py$/i.test(p));
-    const hasGo = modifiedPaths.some((p) => /\.go$/i.test(p));
-    const hasRs = modifiedPaths.some((p) => /\.rs$/i.test(p));
-
-    // 1. Targeted Node native tests (*.test.mjs/js/cjs)
-    if (hasJs || hasTs) {
-      const candidateNodeTests = new Set<string>();
-      for (const rel of modifiedPaths) {
-        const base = path.basename(rel).replace(/\.(mjs|cjs|js|ts|tsx|jsx)$/i, "");
-        for (const ext of ["mjs", "js", "cjs"]) {
-          for (const p of [
-            `${base}.test.${ext}`,
-            `tests/${base}.test.${ext}`,
-            `test/${base}.test.${ext}`,
-            `src/${base}.test.${ext}`,
-          ]) {
-            if (fs.existsSync(path.join(root, p))) candidateNodeTests.add(p);
-          }
-        }
-      }
-      if (candidateNodeTests.size === 0 && hasJs) {
-        for (const dir of ["tests", "."]) {
-          const fullDir = path.join(root, dir);
-          if (!fs.existsSync(fullDir)) continue;
-          try {
-            const found = fs
-              .readdirSync(fullDir)
-              .filter((f) => /\.test\.(mjs|js|cjs)$/i.test(f))
-              .slice(0, 2);
-            for (const f of found) {
-              candidateNodeTests.add(dir === "." ? f : `${dir}/${f}`);
-            }
-          } catch {
-            // ignore
-          }
-          if (candidateNodeTests.size > 0) break;
-        }
-      }
-      for (const t of [...candidateNodeTests].slice(0, 2)) {
-        cmds.push(`node ${t}`);
-      }
-    }
-
-    // 2. Targeted Vitest / TypeScript check
-    if (hasTs && cmds.length === 0) {
-      const candidateTsTests = new Set<string>();
-      for (const rel of modifiedPaths) {
-        if (/\.test\.(ts|tsx)$/i.test(rel) && fs.existsSync(path.join(root, rel))) {
-          candidateTsTests.add(rel.replace(/\\/g, "/"));
-          continue;
-        }
-        const dir = path.dirname(rel);
-        const base = path.basename(rel).replace(/\.(ts|tsx|mts|cts)$/i, "");
-        for (const p of [
-          path.join(dir, "__tests__", `${base}.test.ts`),
-          path.join(dir, `${base}.test.ts`),
-          `tests/${base}.test.ts`,
-        ]) {
-          const norm = p.replace(/\\/g, "/");
-          if (fs.existsSync(path.join(root, norm))) candidateTsTests.add(norm);
-        }
-      }
-      let hasVitest = false;
-      try {
-        const pkgPath = path.join(root, "package.json");
-        if (fs.existsSync(pkgPath)) {
-          const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as Record<string, Record<string, string>>;
-          hasVitest = Boolean(pkg.devDependencies?.vitest || pkg.dependencies?.vitest);
-        }
-      } catch {
-        // ignore
-      }
-      if (hasVitest && candidateTsTests.size > 0) {
-        cmds.push(`npx vitest run ${[...candidateTsTests].slice(0, 2).join(" ")}`);
-      } else if (fs.existsSync(path.join(root, "tsconfig.json"))) {
-        cmds.push("npx tsc --noEmit");
-      }
-    }
-
-    // 3. Targeted Python tests (pytest / unittest)
-    if (hasPy && cmds.length === 0) {
-      const candidatePyTests = new Set<string>();
-      for (const rel of modifiedPaths) {
-        if (/(?:^|\/)test_.*\.py$|_test\.py$/i.test(rel.replace(/\\/g, "/")) && fs.existsSync(path.join(root, rel))) {
-          candidatePyTests.add(rel.replace(/\\/g, "/"));
-          continue;
-        }
-        const base = path.basename(rel).replace(/\.py$/i, "");
-        for (const p of [
-          `test_${base}.py`,
-          `tests/test_${base}.py`,
-          `test/test_${base}.py`,
-          `${base}_test.py`,
-        ]) {
-          if (fs.existsSync(path.join(root, p))) candidatePyTests.add(p);
-        }
-      }
-      if (candidatePyTests.size > 0) {
-        const pyTarget = [...candidatePyTests].slice(0, 2).join(" ");
-        cmds.push(`python -m pytest -q ${pyTarget}`);
-      }
-    }
-
-    // 4. Go / Rust fast checks
-    if (hasGo && cmds.length === 0 && fs.existsSync(path.join(root, "go.mod"))) {
-      cmds.push("go test ./...");
-    }
-    if (hasRs && cmds.length === 0 && fs.existsSync(path.join(root, "Cargo.toml"))) {
-      cmds.push("cargo check --quiet");
-    }
-
-    if (cmds.length === 0) {
-      return { ran: false, passed: true };
-    }
-
-    const outputs: string[] = [];
-    for (const cmd of cmds.slice(0, 2)) {
-      const res = await this.sandbox.exec(cmd, {
-        cwd: root,
-        timeoutMs: 15_000,
-        abortSignal,
-      });
-      if (res.timedOut) {
-        // Don't block agent on slow repo-wide checks; fall back to verbal verification gate
-        return { ran: false, passed: true };
-      }
-      const out = [res.stdout.trim(), res.stderr.trim()].filter(Boolean).join("\n");
-      // If pytest isn't installed, fall back cleanly to unittest
-      if (res.exitCode !== 0 && cmd.startsWith("python -m pytest") && /No module named pytest/i.test(out)) {
-        const targets = cmd.replace(/^python -m pytest -q\s+/, "").trim();
-        const fallbackCmd = `python -m unittest ${targets}`;
-        const fbRes = await this.sandbox.exec(fallbackCmd, { cwd: root, timeoutMs: 15_000, abortSignal });
-        const fbOut = [fbRes.stdout.trim(), fbRes.stderr.trim()].filter(Boolean).join("\n");
-        if (fbRes.exitCode !== 0) {
-          return {
-            ran: true,
-            command: fallbackCmd,
-            passed: false,
-            output: fbOut || `Exited with code ${fbRes.exitCode}`,
-          };
-        }
-        if (fbOut) outputs.push(`${fallbackCmd}: ${fbOut}`);
-        continue;
-      }
-      if (res.exitCode !== 0) {
-        return {
-          ran: true,
-          command: cmd,
-          passed: false,
-          output: out || `Exited with code ${res.exitCode}`,
-        };
-      }
-      if (out) outputs.push(`${cmd}: ${out}`);
-    }
-    return {
-      ran: true,
-      command: cmds.slice(0, 2).join("; "),
-      passed: true,
-      output: outputs.join("\n"),
-    };
+  private runAutoVerificationSensor(modifiedPaths: string[], abortSignal?: AbortSignal) {
+    return runAutoVerificationSensor(
+      {
+        workspaceRoot: this.config.workspaceRoot,
+        permissionMode: this.permissionGate.getMode(),
+        sandbox: this.sandbox,
+      },
+      modifiedPaths,
+      abortSignal,
+    );
   }
 
   private buildDurableProgressAnchor(): string | null {
@@ -928,364 +776,37 @@ export class AgentController {
     };
   }
 
+  private getCommandContext() {
+    return {
+      config: this.config,
+      permissionGate: this.permissionGate,
+      rebuildProviderAndLoop: () => {
+        this.provider = this.buildProvider();
+        this.reactLoop = this.createLoop();
+      },
+      rebuildSandboxPipelineAndLoop: () => {
+        this.sandbox.dispose?.();
+        this.sandbox = createSandboxBackend(this.config);
+        this.toolPipeline = this.createPipeline();
+        this.reactLoop = this.createLoop();
+      },
+    };
+  }
+
   handlePermissionsCommand(arg: string): string {
-    const trimmed = arg.trim();
-    const spaceIdx = trimmed.indexOf(" ");
-    const sub = (spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx)).toLowerCase();
-    const rest = spaceIdx === -1 ? "" : trimmed.slice(spaceIdx + 1).trim();
-
-    if (sub === "clear") {
-      this.permissionGate.clearSessionAllowed();
-      return "Cleared all session-only allow rules.";
-    }
-
-    if ((sub === "remove" || sub === "revoke" || sub === "rm") && rest) {
-      const removedLive = this.permissionGate.removeAllowRule(rest);
-      const removedDisk = removeProjectAllowRule(this.config.workspaceRoot, rest);
-      if (!removedLive && !removedDisk) {
-        return `Permission rule "${rest}" not found. Run /permissions to list active rules.`;
-      }
-      return `Removed allow rule "${rest}"${removedDisk ? " (and updated .dancoder/settings.json)" : " (session)"}.`;
-    }
-
-    const staticRules = this.permissionGate.getStaticRules();
-    const sessionRules = this.permissionGate.getSessionAllowed();
-    return [
-      `Permission Mode: ${this.permissionGate.getMode()}`,
-      `Persisted Allow Rules (${staticRules.allow.length}):`,
-      staticRules.allow.length > 0 ? staticRules.allow.map((r) => `  + ${r}`).join("\n") : "  (none)",
-      `Session Allow Rules (${sessionRules.length}):`,
-      sessionRules.length > 0 ? sessionRules.map((r) => `  ~ ${r}`).join("\n") : "  (none)",
-      `Deny Rules (${staticRules.deny.length}):`,
-      staticRules.deny.length > 0 ? staticRules.deny.map((r) => `  - ${r}`).join("\n") : "  (none)",
-      "",
-      "Usage: /permissions [remove <rule> | clear]",
-    ].join("\n");
+    return handlePermissionsCommand(this.getCommandContext(), arg);
   }
 
   handleDiffCommand(arg: string): string {
-    const trimmed = arg.trim();
-    const gitArgs = ["diff"];
-    if (trimmed === "staged" || trimmed === "--staged" || trimmed === "--cached") {
-      gitArgs.push("--staged");
-    } else if (trimmed) {
-      gitArgs.push("--", trimmed);
-    }
-
-    try {
-      const statusOut = execFileSync("git", ["status", "-s"], {
-        cwd: this.config.workspaceRoot,
-        encoding: "utf8",
-        timeout: 5000,
-      }).trim();
-      const diffOut = execFileSync("git", gitArgs, {
-        cwd: this.config.workspaceRoot,
-        encoding: "utf8",
-        timeout: 5000,
-        maxBuffer: 2 * 1024 * 1024,
-      }).trim();
-
-      if (!diffOut && !statusOut) {
-        return "Working tree clean — no uncommitted changes.";
-      }
-      const sections: string[] = [];
-      if (statusOut) sections.push(`Git Status:\n${statusOut}`);
-      if (diffOut) {
-        sections.push(diffOut);
-      } else {
-        sections.push("(No diff for the selected scope. Try `/diff staged` for staged changes.)");
-      }
-      return sections.join("\n\n");
-    } catch (err) {
-      const msg = (err as Error).message || "";
-      if (msg.includes("not a git repository")) {
-        return "当前工作区不是 Git 仓库，无法执行 git diff。";
-      }
-      return `Unable to run git diff: ${msg}`;
-    }
+    return handleDiffCommand(this.config.workspaceRoot, arg);
   }
 
   buildCommitPrompt(arg: string): string {
-    const hint = arg.trim();
-    const diffPreview = this.handleDiffCommand("").slice(0, 6000);
-    return [
-      "Review the current git changes below, draft a concise Conventional Commit message, stage the appropriate files, and run `git commit` (ask approval via run_shell).",
-      hint ? `User hint: ${hint}` : "",
-      "Current git status & diff:",
-      "```diff",
-      diffPreview,
-      "```",
-    ]
-      .filter(Boolean)
-      .join("\n\n");
-  }
-
-  private parseShorthandInt(raw: string): number {
-    const s = raw.trim().toLowerCase();
-    if (/^\d+(?:\.\d+)?k$/.test(s)) return Math.round(parseFloat(s.slice(0, -1)) * 1000);
-    if (/^\d+(?:\.\d+)?m$/.test(s)) return Math.round(parseFloat(s.slice(0, -1)) * 1_000_000);
-    if (/^\d+(?:\.\d+)?s$/.test(s)) return Math.round(parseFloat(s.slice(0, -1)) * 1000);
-    if (/^\d+(?:\.\d+)?ms$/.test(s)) return Math.round(parseFloat(s.slice(0, -2)));
-    return Math.round(Number(s));
-  }
-
-  private parseShorthandRatio(raw: string): number {
-    const s = raw.trim();
-    if (s.endsWith("%")) return Number(s.slice(0, -1)) / 100;
-    const n = Number(s);
-    return n > 1 && n <= 100 ? n / 100 : n;
+    return buildCommitPrompt(this.config.workspaceRoot, arg);
   }
 
   handleConfigCommand(arg: string): string {
-    const tokens = arg.trim().split(/\s+/).filter(Boolean);
-    const sub = (tokens[0] ?? "").toLowerCase();
-
-    if (!sub || sub === "list" || sub === "show") {
-      const microTokens = Math.round(this.config.maxContextTokens * 0.65);
-      const fullTokens = Math.round(this.config.maxContextTokens * this.config.compactThresholdRatio);
-      return [
-        "Current Runtime Settings:",
-        `  maxContextTokens      : ${this.config.maxContextTokens.toLocaleString()}  (micro-compact @ 65% = ${microTokens.toLocaleString()}, full-compact @ ${Math.round(this.config.compactThresholdRatio * 100)}% = ${fullTokens.toLocaleString()})`,
-        `  compactThresholdRatio : ${this.config.compactThresholdRatio} (${Math.round(this.config.compactThresholdRatio * 100)}%)`,
-        `  maxStepsPerTurn       : ${this.config.maxStepsPerTurn}`,
-        `  toolTimeoutMs         : ${this.config.toolTimeoutMs}ms (${(this.config.toolTimeoutMs / 1000).toFixed(1)}s)`,
-        `  toolOutputMaxLines    : ${this.config.toolOutputMaxLines}`,
-        `  toolOutputMaxBytes    : ${this.config.toolOutputMaxBytes} bytes`,
-        `  dockerImage           : ${this.config.dockerImage}`,
-        `  model / effort        : ${this.config.model} / ${this.config.reasoningEffort}`,
-        `  fastModel             : ${this.config.fastModel ?? "(inherit main model)"}`,
-        `  streamIdleTimeoutMs   : ${this.config.streamIdleTimeoutMs ?? 90000}ms`,
-        `  maxConcurrentSubagents: ${this.config.maxConcurrentSubagents ?? 4}`,
-        `  customShellPath       : ${this.config.customShellPath ?? "(OS default)"}`,
-        `  outputStyle           : ${this.config.outputStyle ?? "default"}`,
-        `  sessionRetentionDays  : ${this.config.sessionRetentionDays ?? 0} (0 = keep forever)`,
-        `  mode / sandbox        : ${this.permissionGate.getMode()} / ${this.config.sandboxMode}`,
-        "",
-        "Usage:",
-        "  /config set <key> <value> [--project|--session]",
-        "Examples:",
-        "  /config set maxContextTokens 128k",
-        "  /config set compactThresholdRatio 85%",
-        "  /config set maxStepsPerTurn 50",
-        "  /config set toolTimeoutMs 60s",
-        "  /config set dockerImage python:3.12-slim",
-        "(Defaults to saving globally in ~/.dancoder/settings.json; add --project for workspace or --session for memory only.)",
-      ].join("\n");
-    }
-
-    if (sub === "set") {
-      const flagSet = new Set(tokens.slice(1).filter((t) => t.startsWith("--")));
-      const positional = tokens.slice(1).filter((t) => !t.startsWith("--"));
-      if (positional.length < 2) {
-        return "Usage: /config set <key> <value> [--project|--session]";
-      }
-      const rawKey = positional[0].toLowerCase();
-      const rawVal = positional[1];
-      const scope = flagSet.has("--session") ? "session" : flagSet.has("--project") ? "project" : "user";
-
-      const keyAliases: Record<string, string> = {
-        maxcontexttokens: "maxContextTokens",
-        context: "maxContextTokens",
-        max_context: "maxContextTokens",
-        compactthresholdratio: "compactThresholdRatio",
-        compact: "compactThresholdRatio",
-        compact_ratio: "compactThresholdRatio",
-        maxstepsperturn: "maxStepsPerTurn",
-        steps: "maxStepsPerTurn",
-        max_steps: "maxStepsPerTurn",
-        tooltimeoutms: "toolTimeoutMs",
-        timeout: "toolTimeoutMs",
-        tool_timeout: "toolTimeoutMs",
-        tooloutputmaxlines: "toolOutputMaxLines",
-        max_lines: "toolOutputMaxLines",
-        tooloutputmaxbytes: "toolOutputMaxBytes",
-        max_bytes: "toolOutputMaxBytes",
-        dockerimage: "dockerImage",
-        docker_image: "dockerImage",
-        model: "model",
-        fastmodel: "fastModel",
-        fast_model: "fastModel",
-        streamidletimeoutms: "streamIdleTimeoutMs",
-        stream_timeout: "streamIdleTimeoutMs",
-        maxconcurrentsubagents: "maxConcurrentSubagents",
-        subagent_concurrency: "maxConcurrentSubagents",
-        customshellpath: "customShellPath",
-        shell_path: "customShellPath",
-        bash_path: "customShellPath",
-        outputstyle: "outputStyle",
-        output_style: "outputStyle",
-        sessionretentiondays: "sessionRetentionDays",
-        retention_days: "sessionRetentionDays",
-        effort: "reasoningEffort",
-        reasoningeffort: "reasoningEffort",
-        mode: "permissionMode",
-        permissionmode: "permissionMode",
-        sandbox: "sandboxMode",
-        sandboxmode: "sandboxMode",
-      };
-
-      const canonical = keyAliases[rawKey];
-      if (!canonical) {
-        return `Unknown config key "${positional[0]}". Run /config to see supported keys.`;
-      }
-
-      const patch: Record<string, unknown> = {};
-      let displayVal = rawVal;
-
-      if (canonical === "maxContextTokens") {
-        const n = this.parseShorthandInt(rawVal);
-        if (!Number.isFinite(n) || n < 4000 || n > 2_000_000) {
-          return `Invalid maxContextTokens "${rawVal}". Must be between 4000 and 2000000 (e.g. 128k).`;
-        }
-        this.config.maxContextTokens = n;
-        patch.maxContextTokens = n;
-        displayVal = `${n.toLocaleString()} tokens`;
-      } else if (canonical === "compactThresholdRatio") {
-        const r = this.parseShorthandRatio(rawVal);
-        if (!Number.isFinite(r) || r < 0.3 || r > 0.95) {
-          return `Invalid compactThresholdRatio "${rawVal}". Must be between 0.3 and 0.95 (or 30%..95%).`;
-        }
-        const rounded = Math.round(r * 1000) / 1000;
-        this.config.compactThresholdRatio = rounded;
-        patch.compactThresholdRatio = rounded;
-        displayVal = `${rounded} (${Math.round(rounded * 100)}%)`;
-      } else if (canonical === "maxStepsPerTurn") {
-        const n = Math.round(Number(rawVal));
-        if (!Number.isFinite(n) || n < 1 || n > 200) {
-          return `Invalid maxStepsPerTurn "${rawVal}". Must be between 1 and 200.`;
-        }
-        this.config.maxStepsPerTurn = n;
-        patch.maxStepsPerTurn = n;
-        displayVal = String(n);
-      } else if (canonical === "toolTimeoutMs") {
-        const n = this.parseShorthandInt(rawVal);
-        if (!Number.isFinite(n) || n < 1000 || n > 600_000) {
-          return `Invalid toolTimeoutMs "${rawVal}". Must be between 1000 and 600000 ms (e.g. 60s).`;
-        }
-        this.config.toolTimeoutMs = n;
-        patch.toolTimeoutMs = n;
-        displayVal = `${n}ms`;
-      } else if (canonical === "toolOutputMaxLines") {
-        const n = Math.round(Number(rawVal));
-        if (!Number.isFinite(n) || n < 20 || n > 5000) {
-          return `Invalid toolOutputMaxLines "${rawVal}". Must be between 20 and 5000.`;
-        }
-        this.config.toolOutputMaxLines = n;
-        patch.toolOutputMaxLines = n;
-        displayVal = String(n);
-      } else if (canonical === "toolOutputMaxBytes") {
-        const n = this.parseShorthandInt(rawVal);
-        if (!Number.isFinite(n) || n < 2048 || n > 524_288) {
-          return `Invalid toolOutputMaxBytes "${rawVal}". Must be between 2048 and 524288 bytes (e.g. 32k).`;
-        }
-        this.config.toolOutputMaxBytes = n;
-        patch.toolOutputMaxBytes = n;
-        displayVal = `${n} bytes`;
-      } else if (canonical === "dockerImage") {
-        this.config.dockerImage = rawVal;
-        patch.dockerImage = rawVal;
-        if (this.config.sandboxMode === "docker") {
-          this.sandbox.dispose?.();
-          this.sandbox = createSandboxBackend(this.config);
-          this.toolPipeline = this.createPipeline();
-          this.reactLoop = this.createLoop();
-        }
-      } else if (canonical === "model") {
-        this.config.model = rawVal;
-        patch.model = rawVal;
-      } else if (canonical === "fastModel") {
-        const lower = rawVal.toLowerCase();
-        if (lower === "off" || lower === "none" || lower === "inherit" || lower === "clear") {
-          this.config.fastModel = undefined;
-          patch.fastModel = undefined;
-          displayVal = "(inherit main model)";
-        } else {
-          this.config.fastModel = rawVal;
-          patch.fastModel = rawVal;
-        }
-      } else if (canonical === "streamIdleTimeoutMs") {
-        const n = this.parseShorthandInt(rawVal);
-        if (!Number.isFinite(n) || n < 10_000 || n > 600_000) {
-          return `Invalid streamIdleTimeoutMs "${rawVal}". Must be between 10s and 600s.`;
-        }
-        this.config.streamIdleTimeoutMs = n;
-        patch.streamIdleTimeoutMs = n;
-        this.provider = this.buildProvider();
-        this.reactLoop = this.createLoop();
-        displayVal = `${n}ms`;
-      } else if (canonical === "maxConcurrentSubagents") {
-        const n = Math.round(Number(rawVal));
-        if (!Number.isFinite(n) || n < 1 || n > 16) {
-          return `Invalid maxConcurrentSubagents "${rawVal}". Must be between 1 and 16.`;
-        }
-        this.config.maxConcurrentSubagents = n;
-        patch.maxConcurrentSubagents = n;
-        displayVal = String(n);
-      } else if (canonical === "customShellPath") {
-        const lower = rawVal.toLowerCase();
-        if (lower === "off" || lower === "none" || lower === "default" || lower === "clear") {
-          this.config.customShellPath = undefined;
-          patch.customShellPath = undefined;
-          displayVal = "(OS default)";
-        } else {
-          this.config.customShellPath = rawVal;
-          patch.customShellPath = rawVal;
-        }
-        this.sandbox.dispose?.();
-        this.sandbox = createSandboxBackend(this.config);
-        this.toolPipeline = this.createPipeline();
-        this.reactLoop = this.createLoop();
-      } else if (canonical === "outputStyle") {
-        if (!["default", "concise", "detailed"].includes(rawVal)) {
-          return `Invalid outputStyle "${rawVal}". Use: default | concise | detailed.`;
-        }
-        this.config.outputStyle = rawVal as "default" | "concise" | "detailed";
-        patch.outputStyle = rawVal;
-      } else if (canonical === "sessionRetentionDays") {
-        const n = Math.round(Number(rawVal));
-        if (!Number.isFinite(n) || n < 0 || n > 3650) {
-          return `Invalid sessionRetentionDays "${rawVal}". Must be between 0 (forever) and 3650.`;
-        }
-        this.config.sessionRetentionDays = n;
-        patch.sessionRetentionDays = n;
-        displayVal = n === 0 ? "0 (keep forever)" : `${n} days`;
-      } else if (canonical === "reasoningEffort") {
-        if (!["none", "low", "medium", "high"].includes(rawVal)) {
-          return `Invalid reasoningEffort "${rawVal}". Use: none | low | medium | high.`;
-        }
-        this.config.reasoningEffort = rawVal as ReasoningEffort;
-        patch.reasoningEffort = rawVal;
-      } else if (canonical === "permissionMode") {
-        if (!["default", "auto-edit", "plan", "bypass"].includes(rawVal)) {
-          return `Invalid permissionMode "${rawVal}". Use: default | auto-edit | plan | bypass.`;
-        }
-        this.config.permissionMode = rawVal as PermissionMode;
-        this.permissionGate.setMode(rawVal as PermissionMode);
-        patch.permissionMode = rawVal;
-      } else if (canonical === "sandboxMode") {
-        if (!["local", "os-sandbox", "docker"].includes(rawVal)) {
-          return `Invalid sandboxMode "${rawVal}". Use: local | os-sandbox | docker.`;
-        }
-        this.config.sandboxMode = rawVal as SandboxMode;
-        this.sandbox.dispose?.();
-        this.sandbox = createSandboxBackend(this.config);
-        this.toolPipeline = this.createPipeline();
-        this.reactLoop = this.createLoop();
-        patch.sandboxMode = rawVal;
-      }
-
-      if (scope === "user") {
-        const savedPath = saveUserSettings(patch);
-        return `Updated ${canonical} = ${displayVal} (saved globally to ${savedPath}).`;
-      }
-      if (scope === "project") {
-        const savedPath = saveProjectSettings(this.config.workspaceRoot, patch);
-        return `Updated ${canonical} = ${displayVal} (saved to project ${savedPath}).`;
-      }
-      return `Updated ${canonical} = ${displayVal} (current session only).`;
-    }
-
-    return "Usage: /config [list | set <key> <value> [--project|--session]]";
+    return handleConfigCommand(this.getCommandContext(), arg);
   }
 
   updateProviderRuntime(opts: {
@@ -1721,77 +1242,19 @@ export class AgentController {
   }
 
   private runDoctorSummary(): string {
-    const probe = (cmd: string, args: string[]): string => {
-      try {
-        const out = execFileSync(cmd, args, { encoding: "utf8", timeout: 2500, stdio: ["ignore", "pipe", "pipe"] });
-        return `OK (${out.trim().split(/\r?\n/)[0]?.slice(0, 48) || "installed"})`;
-      } catch {
-        return "MISSING";
-      }
-    };
     const tools = this.toolPipeline.listTools();
-    const activeCnt = tools.filter((t) => !t.deferred).length;
-    const deferredCnt = tools.length - activeCnt;
-    return [
-      "DanCoder Environment Diagnostics (/doctor):",
-      `  Node.js       : ${process.version} (${process.platform} ${process.arch})`,
-      `  Git           : ${probe("git", ["--version"])}`,
-      `  ripgrep (rg)  : ${probe("rg", ["--version"])}`,
-      `  Python        : ${probe("python", ["--version"])}`,
-      `  Docker        : ${probe("docker", ["--version"])}`,
-      `  Provider      : ${this.provider.name} | model=${this.config.model} | effort=${this.config.reasoningEffort}`,
-      `  Proxy         : ${this.config.proxyMode ?? "system"}${this.config.proxyUrl ? ` (${this.config.proxyUrl})` : ""}`,
-      `  Tools         : ${activeCnt} active, ${deferredCnt} deferred`,
-      `  Agent Team    : ${this.agentTeamEnabled ? "ON" : "OFF"}`,
-      `  Workspace     : ${this.config.workspaceRoot}`,
-      `  Sessions Dir  : ${this.config.sessionsDir}`,
-    ].join("\n");
+    const activeToolsCount = tools.filter((t) => !t.deferred).length;
+    return buildDoctorSummary({
+      config: this.config,
+      providerName: this.provider.name,
+      activeToolsCount,
+      deferredToolsCount: tools.length - activeToolsCount,
+      agentTeamEnabled: this.agentTeamEnabled,
+    });
   }
 
-  /**
-   * Pre-flight deterministic context assembly (zero LLM cost):
-   * Detects explicit workspace file paths mentioned in the user's prompt (e.g. `src/router.mjs`,
-   * `tests/order.test.mjs`) and preloads up to 4 small files (<=8KB each, <=20KB total) with line numbers
-   * so the agent can skip 1–2 pure discovery round trips.
-   */
   private buildPreflightContext(promptText: string, alreadyAttached: string[]): string {
-    const attachedSet = new Set(alreadyAttached.map((p) => p.replace(/\\/g, "/").toLowerCase()));
-    const candidates = new Set<string>();
-    const pathRe = /(?:^|[\s`'("([])((?:[\w.-]+\/)*[\w.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|json|py|go|rs|java|css|html|md|yaml|yml|toml|env|sh|ps1))(?=$|[\s`'")\].,:;!?])/gi;
-    let m: RegExpExecArray | null;
-    while ((m = pathRe.exec(promptText)) !== null) {
-      const rel = m[1].replace(/\\/g, "/").replace(/^\.\//, "");
-      if (!rel || rel.includes("..") || attachedSet.has(rel.toLowerCase())) continue;
-      candidates.add(rel);
-      if (candidates.size >= 8) break;
-    }
-    if (candidates.size === 0) return "";
-
-    const blocks: string[] = [];
-    let totalBytes = 0;
-    const rootAbs = path.resolve(this.config.workspaceRoot);
-    for (const rel of candidates) {
-      if (blocks.length >= 4 || totalBytes >= 20_000) break;
-      const abs = path.resolve(rootAbs, rel);
-      if (!abs.startsWith(rootAbs)) continue;
-      try {
-        if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) continue;
-        const size = fs.statSync(abs).size;
-        if (size === 0 || size > 8_192 || totalBytes + size > 20_000) continue;
-        const raw = fs.readFileSync(abs, "utf8");
-        if (raw.includes("\u0000")) continue; // skip binary
-        const numbered = raw
-          .split(/\r?\n/)
-          .map((ln, idx) => `${idx + 1}: ${ln}`)
-          .join("\n");
-        blocks.push(`--- ${rel} ---\n${numbered}`);
-        totalBytes += size;
-      } catch {
-        // ignore unreadable candidate
-      }
-    }
-    if (blocks.length === 0) return "";
-    return `\n\n<preflight-files note="Preloaded referenced workspace files to save initial read turns">\n${blocks.join("\n\n")}\n</preflight-files>`;
+    return buildPreflightContext(this.config.workspaceRoot, promptText, alreadyAttached);
   }
 
   private async enqueueOrRunPrompt(rawPrompt: string, extraImages?: ImageAttachment[]): Promise<void> {
