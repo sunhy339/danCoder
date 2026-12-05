@@ -591,7 +591,7 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
   const runShellTool: ToolDefinition<{ command: string; timeout_ms?: number }> = {
     name: "run_shell",
     description:
-      "Execute a shell command inside the configured SandboxBackend (PowerShell on Windows local mode, sh in Docker mode).",
+      "Execute a short-lived shell command inside the configured SandboxBackend (PowerShell on Windows local mode, sh in Docker mode). NEVER run long-running blocking dev servers (e.g. mvn spring-boot:run, npm run dev, vite, uvicorn) directly here—activate start_background_task via tool_search for background daemons.",
     readOnly: false,
     riskLevel: "high",
     schema: z.object({

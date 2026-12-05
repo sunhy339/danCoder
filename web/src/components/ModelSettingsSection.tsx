@@ -298,6 +298,7 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: provName.trim() || "自定义模型 API",
+          activate: !editingName,
           protocol: provProtocol,
           baseUrl: provUrl.trim(),
           apiKey: provKey.trim() || undefined,
@@ -313,7 +314,11 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
       });
       const data = (await res.json()) as { ok?: boolean; error?: string };
       if (res.ok) {
-        toast.success(`已保存并启用「${provName.trim() || "自定义模型 API"}」`);
+        toast.success(
+          editingName
+            ? `已保存服务商「${provName.trim() || "自定义模型 API"}」`
+            : `已保存并启用「${provName.trim() || "自定义模型 API"}」`,
+        );
         setModalOpen(false);
         setProvKey("");
         onRefreshState?.();

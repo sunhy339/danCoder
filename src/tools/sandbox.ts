@@ -51,7 +51,18 @@ function runSpawned(
     let timedOut = false;
     let settled = false;
 
-    const killTree = () => {
+    const killTree = (forceSettleCode?: number) => {
+      if (process.platform === "win32" && child.pid) {
+        try {
+          execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+            stdio: "ignore",
+            timeout: 3000,
+            windowsHide: true,
+          });
+        } catch {
+          // process may have already exited
+        }
+      }
       try {
         child.kill("SIGTERM");
       } catch {
@@ -63,16 +74,26 @@ function runSpawned(
         } catch {
           // ignore
         }
+        // Guarantee promise settles even if a grandchild keeps stdio pipes open
+        if (forceSettleCode !== undefined && !settled) {
+          try {
+            child.stdout?.destroy();
+            child.stderr?.destroy();
+          } catch {
+            // ignore
+          }
+          finish(forceSettleCode);
+        }
       }, 1500).unref();
     };
 
     const timer = setTimeout(() => {
       timedOut = true;
-      killTree();
+      killTree(124);
     }, options.timeoutMs);
 
     const onAbort = () => {
-      killTree();
+      killTree(130);
     };
     if (options.abortSignal?.aborted) {
       onAbort();

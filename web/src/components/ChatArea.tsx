@@ -62,6 +62,7 @@ interface ChatAreaProps {
   queuedSteers?: Array<{ id: string; text: string }>;
   onEditQueuedSteer?: (id: string, text: string) => void;
   onRemoveQueuedSteer?: (id: string) => void;
+  onSteerNow?: (id: string, text: string) => void;
   input: string;
   setInput: React.Dispatch<React.SetStateAction<string>>;
   images: ImageChip[];
@@ -100,6 +101,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   queuedSteers = [],
   onEditQueuedSteer,
   onRemoveQueuedSteer,
+  onSteerNow,
   input,
   setInput,
   images,
@@ -1110,9 +1112,14 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     <span className="truncate text-zinc-700">{q.text}</span>
                   </div>
                   <div className="flex shrink-0 items-center gap-2 text-zinc-400">
-                    <span className="inline-flex items-center gap-1 text-[12px] text-zinc-500">
+                    <button
+                      type="button"
+                      onClick={() => onSteerNow?.(q.id, q.text)}
+                      title="中断当前步骤并立即发送此引导"
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[12px] text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-900 cursor-pointer"
+                    >
                       <CornerDownRight className="h-3.5 w-3.5" /> 引导
-                    </span>
+                    </button>
                     <button
                       onClick={() => onEditQueuedSteer?.(q.id, q.text)}
                       title="重新编辑"

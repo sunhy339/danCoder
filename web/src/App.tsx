@@ -1308,6 +1308,15 @@ export const App: React.FC = () => {
                         onRemoveQueuedSteer={(id) => {
                           setQueuedSteers((prev) => prev.filter((q) => q.id !== id));
                         }}
+                        onSteerNow={(id, text) => {
+                          setQueuedSteers((prev) => prev.filter((q) => q.id !== id));
+                          void (async () => {
+                            await fetch("/api/interrupt", { method: "POST" });
+                            setTimeout(() => {
+                              void handleSend(text);
+                            }, 350);
+                          })();
+                        }}
                         input={input}
                         setInput={setInput}
                         images={images}

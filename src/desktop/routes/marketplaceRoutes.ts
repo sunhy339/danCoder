@@ -143,20 +143,41 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
         );
         const prevProfile = existingIdx >= 0 ? controller.config.providers[existingIdx] : undefined;
         const resolvedImgKey = imageGenApiKey || prevProfile?.imageGenApiKey || undefined;
-        controller.updateProviderRuntime({
-          baseUrl,
-          apiKey: apiKey || controller.config.apiKey,
-          model: model || controller.config.model,
-          protocol,
-          apiVersion,
-          imageGenEnabled,
-          imageGenProtocol,
-          imageGenModel,
-          imageGenBaseUrl,
-          imageGenApiKey: resolvedImgKey,
-          proxyMode,
-          proxyUrl: proxyMode === "custom" ? proxyUrl : "",
-        });
+        const shouldActivate = body.activate !== false;
+        const isEditingCurrent =
+          controller.config.baseUrl.replace(/\/+$/, "") === baseUrl.replace(/\/+$/, "") &&
+          (controller.config.protocol ?? "openai") === protocol;
+        if (shouldActivate) {
+          controller.updateProviderRuntime({
+            baseUrl,
+            apiKey: apiKey || controller.config.apiKey,
+            model: model || controller.config.model,
+            protocol,
+            apiVersion,
+            imageGenEnabled,
+            imageGenProtocol,
+            imageGenModel,
+            imageGenBaseUrl,
+            imageGenApiKey: resolvedImgKey,
+            proxyMode,
+            proxyUrl: proxyMode === "custom" ? proxyUrl : "",
+          });
+        } else if (isEditingCurrent) {
+          // Editing the currently active provider: update keys/imageGen/proxy without hijacking the active chat model
+          controller.updateProviderRuntime({
+            baseUrl,
+            apiKey: apiKey || controller.config.apiKey,
+            protocol,
+            apiVersion,
+            imageGenEnabled,
+            imageGenProtocol,
+            imageGenModel,
+            imageGenBaseUrl,
+            imageGenApiKey: resolvedImgKey,
+            proxyMode,
+            proxyUrl: proxyMode === "custom" ? proxyUrl : "",
+          });
+        }
         saveUserProviderProfile({
           name,
           protocol,
