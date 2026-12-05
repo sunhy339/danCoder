@@ -341,13 +341,18 @@ export class AgentController {
     if (!this.config.imageGenEnabled) {
       imageGenTool.deferred = true;
     }
+    // Mature Flagship Harness Core: keep only essential daily tools always-on (~12 tools),
+    // and defer specialized/low-frequency tools behind `tool_search` to slash static prompt tokens.
     const lspTools = this.persistentLsp.createTools().map((t) => ({ ...t, deferred: true }));
     const managePluginsTool = { ...this.pluginLoader.createManageTool(), deferred: true };
-    const webTools = createWebTools(this.config.webSearch).map((t) =>
-      t.name === "web_fetch" ? { ...t, deferred: true } : t,
-    );
+    const webTools = createWebTools(this.config.webSearch).map((t) => ({ ...t, deferred: true }));
+    const repoMapTools = this.repoMapEngine.createTools().map((t) => ({ ...t, deferred: true }));
     const memoryTools = this.memoryStore.createTools().map((t) => ({ ...t, deferred: true }));
     const bgTaskTools = this.backgroundTasks.createTools().map((t) => ({ ...t, deferred: true }));
+    const exitPlanTool = {
+      ...this.planTracker.createExitPlanTool(),
+      deferred: this.permissionGate.getMode() !== "plan",
+    };
     const skillTool = this.skillLoader.createTool();
     if (this.skillLoader.listSkills().length === 0) {
       skillTool.deferred = true;
@@ -358,12 +363,12 @@ export class AgentController {
       ...webTools,
       imageGenTool,
       ...(loadComputerUseConfig().enabled ? createComputerUseTools() : []),
-      ...this.repoMapEngine.createTools(),
+      ...repoMapTools,
       ...lspTools,
       skillTool,
       ...memoryTools,
       this.planTracker.createTool(),
-      this.planTracker.createExitPlanTool(),
+      exitPlanTool,
       ...this.subagentRunner.createTools(),
       ...bgTaskTools,
       this.createAskUserQuestionTool(),
