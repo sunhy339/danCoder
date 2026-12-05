@@ -892,8 +892,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 );
               }
               if (item.kind === "assistant") {
+                const idxInTl = timeline.findIndex((t) => t.id === item.id);
+                const nextItem = idxInTl >= 0 ? timeline[idxInTl + 1] : undefined;
+                const isFinalAssistantInTurn = !nextItem || nextItem.kind === "user";
                 const prevUserMsg = (() => {
-                  const idxInTl = timeline.findIndex((t) => t.id === item.id);
                   for (let k = idxInTl - 1; k >= 0; k--) {
                     const prev = timeline[k];
                     if (prev.kind === "user" && prev.text.trim()) return prev.text;
@@ -903,31 +905,33 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 return (
                   <div key={item.id} className="group">
                     <MarkdownView content={item.text} />
-                    <div className="mt-1 flex items-center gap-2">
-                      {item.timestamp ? (
-                        <span className="text-[11px] text-zinc-400 select-none tabular-nums">
-                          {formatMsgTime(item.timestamp)}
-                        </span>
-                      ) : null}
-                      <div className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-                        <button
-                          onClick={() => {
-                            navigator.clipboard?.writeText(item.text);
-                          }}
-                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
-                        >
-                          <Copy className="h-3 w-3" /> 复制全文
-                        </button>
-                        {prevUserMsg && !busy && (
+                    {isFinalAssistantInTurn ? (
+                      <div className="mt-1.5 flex items-center gap-2">
+                        {item.timestamp ? (
+                          <span className="text-[11px] text-zinc-400 select-none tabular-nums">
+                            {formatMsgTime(item.timestamp)}
+                          </span>
+                        ) : null}
+                        <div className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
                           <button
-                            onClick={() => onSend(prevUserMsg)}
+                            onClick={() => {
+                              navigator.clipboard?.writeText(item.text);
+                            }}
                             className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
                           >
-                            <RotateCcw className="h-3 w-3" /> 重新生成
+                            <Copy className="h-3 w-3" /> 复制全文
                           </button>
-                        )}
+                          {prevUserMsg && !busy && (
+                            <button
+                              onClick={() => onSend(prevUserMsg)}
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
+                            >
+                              <RotateCcw className="h-3 w-3" /> 重新生成
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    </div>
+                    ) : null}
                   </div>
                 );
               }

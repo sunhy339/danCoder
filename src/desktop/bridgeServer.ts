@@ -219,7 +219,7 @@ export async function startDesktopBridgeServer(
       checkpoints: controller.checkpointManager.listCheckpoints(),
       sessions: controller.listSavedSessions(),
       recentMessages,
-      timeline: controller.getSessionTimeline(120),
+      timeline: controller.getSessionTimeline(400),
       plugins: controller.pluginLoader.getLoadedPlugins(),
       pluginsSummary: controller.pluginLoader.getStatusSummary(),
       lspSummary: controller.persistentLsp.getStatusSummary(),

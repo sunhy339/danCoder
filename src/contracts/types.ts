@@ -205,6 +205,12 @@ export type SessionRecord =
       summary: string;
       compactedUpToIndex: number;
       timestamp: number;
+    }
+  | {
+      type: "notice";
+      text: string;
+      isError?: boolean;
+      timestamp: number;
     };
 
 // core_transform_perceive -> core_transform_decide

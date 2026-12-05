@@ -112,6 +112,17 @@ export class SessionStore {
     });
   }
 
+  appendNotice(text: string, isError = false): void {
+    const clean = text.trim();
+    if (!clean) return;
+    this.appendRecord({
+      type: "notice",
+      text: clean,
+      isError,
+      timestamp: Date.now(),
+    });
+  }
+
   getRecords(): readonly SessionRecord[] {
     return this.records;
   }

@@ -569,7 +569,42 @@ export class SubagentRunner {
       },
       execute: async (args, ctx) => {
         const rec = this.agents.get(args.agent_id);
-        if (!rec) return { output: `Subagent "${args.agent_id}" not found.`, isError: true };
+        if (!rec) {
+          const persisted = this.loadPersistedSummaries().find((s) => s.id === args.agent_id);
+          if (persisted) {
+            let savedReply = "";
+            try {
+              const subSessionFile = path.join(
+                this.deps.getParentSessionDir(),
+                "subagents",
+                persisted.id,
+                "session.jsonl",
+              );
+              if (fs.existsSync(subSessionFile)) {
+                const lines = fs.readFileSync(subSessionFile, "utf8").trim().split(/\r?\n/);
+                for (let i = lines.length - 1; i >= 0; i--) {
+                  const row = JSON.parse(lines[i]) as { type?: string; message?: { role?: string; content?: string } };
+                  if (row.type === "message" && row.message?.role === "assistant" && row.message.content?.trim()) {
+                    savedReply = row.message.content.trim().slice(0, 3000);
+                    break;
+                  }
+                }
+              }
+            } catch {
+              // best-effort fallback
+            }
+            const statusText = persisted.status === "running" ? "interrupted (previous session restarted)" : persisted.status;
+            const summaryLines = [
+              `Subagent #${persisted.id} (${persisted.role}) [restored from disk]`,
+              `Status: ${statusText} | Tokens: ${persisted.tokens} | Steps: ${persisted.traceCount}`,
+              `Task: ${persisted.task}`,
+            ];
+            if (persisted.lastStep) summaryLines.push(`Last step: ${persisted.lastStep}`);
+            if (savedReply) summaryLines.push(`\nLast assistant output:\n${savedReply}`);
+            return { output: summaryLines.join("\n") };
+          }
+          return { output: `Subagent "${args.agent_id}" not found.`, isError: true };
+        }
         if (args.wait && rec.activePromise) {
           let lastTraceLen = rec.trace.length;
           ctx.onOutput?.(`正在等待子 Agent「${rec.role}」(#${rec.id}) 完成...\n`);
@@ -614,7 +649,16 @@ export class SubagentRunner {
       },
       execute: async (args, ctx) => {
         const rec = this.agents.get(args.agent_id);
-        if (!rec) return { output: `Subagent "${args.agent_id}" not found.`, isError: true };
+        if (!rec) {
+          const persisted = this.loadPersistedSummaries().find((s) => s.id === args.agent_id);
+          if (persisted) {
+            return {
+              output: `Subagent "${args.agent_id}" (${persisted.role}) belongs to a previous process run and is no longer active. Use check_subagent("${args.agent_id}") to read its saved output, or delegate_subagent to start a fresh one.`,
+              isError: true,
+            };
+          }
+          return { output: `Subagent "${args.agent_id}" not found.`, isError: true };
+        }
         if (rec.activePromise) {
           await rec.activePromise;
         }

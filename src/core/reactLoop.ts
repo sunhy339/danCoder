@@ -86,6 +86,7 @@ export class ReActLoop {
     let finalText = "";
     let aborted = false;
     let emergencyCompacted = false;
+    let emptyRetryUsed = false;
 
     const recentCallSignatures: string[] = [];
     const recentErrorTools: string[] = [];
@@ -197,6 +198,8 @@ export class ReActLoop {
           step -= 1;
           continue;
         }
+        const errMsg = err instanceof Error ? err.message : String(err);
+        if (errMsg) session.appendNotice(errMsg, true);
         throw err;
       }
 
@@ -225,12 +228,16 @@ export class ReActLoop {
         }
         aborted = true;
         finalText = stepResult.text;
-        if (!finalText.trim() && !stepResult.thinking.trim() && step === 1) {
+        if (!finalText.trim() && !stepResult.thinking.trim() && !abortSignal.aborted) {
+          const emptyMsg = "上游模型返回了空响应（0 token），可能是中转站分组不可用、限流或连接中断，请检查渠道后重试。";
+          session.appendNotice(emptyMsg, true);
           this.eventBus.emit({
             type: "error",
-            message: "上游模型返回了空响应（0 token），可能是中转站分组不可用、限流或连接中断，请检查渠道后重试。",
+            message: emptyMsg,
             recoverable: true,
           });
+        } else if (abortSignal.aborted) {
+          session.appendNotice("已中断当前步骤", false);
         }
         break;
       }
@@ -288,10 +295,18 @@ export class ReActLoop {
           continue;
         }
         finalText = stepResult.text;
-        if (!finalText.trim() && !stepResult.thinking.trim() && step === 1) {
+        if (!finalText.trim() && !stepResult.thinking.trim()) {
+          if (!emptyRetryUsed && !abortSignal.aborted) {
+            emptyRetryUsed = true;
+            await new Promise((r) => setTimeout(r, 800));
+            step -= 1;
+            continue;
+          }
+          const emptyMsg = "上游模型返回了空响应（0 token），可能是中转站分组不可用、限流或连接中断，请检查渠道后重试。";
+          session.appendNotice(emptyMsg, true);
           this.eventBus.emit({
             type: "error",
-            message: "上游模型返回了空响应（0 token），可能是中转站分组不可用、限流或连接中断，请检查渠道后重试。",
+            message: emptyMsg,
             recoverable: true,
           });
         }

@@ -566,6 +566,10 @@ function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
 function buildGroupSummary(items: ActivityTimelineItem[]): { title: string; totalMs: number; running: boolean } {
   let edits = 0;
   let shells = 0;
+  let bgStarts = 0;
+  let bgStops = 0;
+  let bgReads = 0;
+  let subagents = 0;
   let reads = 0;
   let searches = 0;
   let plans = 0;
@@ -587,12 +591,28 @@ function buildGroupSummary(items: ActivityTimelineItem[]): { title: string; tota
     if (it.status === "running") running = true;
     if (it.durationMs) totalMs += it.durationMs;
 
+    const tn = it.toolName.toLowerCase();
+    if (tn.includes("start_background_task")) {
+      bgStarts++;
+      continue;
+    }
+    if (tn.includes("stop_background_task")) {
+      bgStops++;
+      continue;
+    }
+    if (tn.includes("read_task_output")) {
+      bgReads++;
+      continue;
+    }
+
     const info = describeTool(it);
     if (info.category === "edit") {
       edits++;
       if (info.filePath) editedFiles.add(info.filePath);
     } else if (info.category === "shell") {
       shells++;
+    } else if (info.category === "subagent") {
+      subagents++;
     } else if (info.category === "read") {
       reads++;
     } else if (info.category === "search") {
@@ -608,13 +628,17 @@ function buildGroupSummary(items: ActivityTimelineItem[]): { title: string; tota
 
   const parts: string[] = [];
   if (edits > 0) parts.push(`编辑 ${editedFiles.size || edits} 个文件`);
-  if (hasThinking) parts.push("思考");
+  if (bgStarts > 0) parts.push(`启动 ${bgStarts} 个后台服务`);
+  if (bgStops > 0) parts.push(`停止 ${bgStops} 个后台服务`);
+  if (bgReads > 0) parts.push(`查看 ${bgReads} 次任务日志`);
   if (shells > 0) parts.push(`运行 ${shells} 条命令`);
+  if (subagents > 0) parts.push(`子代理协作 ${subagents} 次`);
   if (reads > 0) parts.push(`查看 ${reads} 项代码`);
   if (searches > 0) parts.push(`搜索 ${searches} 次`);
   if (webs > 0) parts.push(`网页检索 ${webs} 次`);
   if (plans > 0) parts.push(`更新计划`);
   if (others > 0) parts.push(`调用 ${others} 个工具`);
+  if (parts.length === 0 && hasThinking) parts.push("已思考");
 
   return {
     title: parts.length > 0 ? parts.join("、") : "执行步骤",

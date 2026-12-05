@@ -365,7 +365,7 @@ export class AgentController {
       .createTools()
       .map((t) => (t.name === "codebase_search" ? t : { ...t, deferred: true }));
     const memoryTools = this.memoryStore.createTools().map((t) => ({ ...t, deferred: true }));
-    const bgTaskTools = this.backgroundTasks.createTools().map((t) => ({ ...t, deferred: true }));
+    const bgTaskTools = this.backgroundTasks.createTools();
     const exitPlanTool = {
       ...this.planTracker.createExitPlanTool(),
       deferred: this.permissionGate.getMode() !== "plan",
@@ -564,7 +564,7 @@ export class AgentController {
     return out.slice(-limit);
   }
 
-  getSessionTimeline(limit = 120): Array<Record<string, unknown>> {
+  getSessionTimeline(limit = 400): Array<Record<string, unknown>> {
     const sanitizeUser = (raw: string): string => {
       const steerMatch = raw.match(
         /<system-reminder>\s*User sent mid-turn steering update\(s\):\s*([\s\S]*?)\s*<\/system-reminder>/i,
@@ -584,6 +584,15 @@ export class AgentController {
     let seq = 0;
 
     for (const rec of this.session.getRecords()) {
+      if (rec.type === "notice") {
+        items.push({
+          id: `hist_${++seq}`,
+          kind: "notice",
+          text: rec.text,
+          isError: Boolean(rec.isError),
+        });
+        continue;
+      }
       if (rec.type !== "message") continue;
       const m = rec.message;
       const ts = rec.timestamp;

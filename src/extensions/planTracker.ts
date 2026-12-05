@@ -150,7 +150,7 @@ export class PlanTracker {
     return {
       name: "update_plan",
       description:
-        "Create or update a structured step-by-step plan (persisted to plan.md and shown live in UI). SKIP this tool for simple 1–2 file fixes or direct questions. When used on multi-stage tasks (3+ phases), ALWAYS call update_plan in parallel in the SAME turn alongside your next working tool (read_file/edit_file/run_shell) so it adds zero extra turns. Always send the full ordered list of steps.",
+        "Create or dynamically revise a structured step-by-step plan (persisted to plan.md and shown live in UI). SKIP for simple 1–2 file fixes or direct questions. For greenfield apps or complex tasks, decompose into 5–12 concrete engineering milestones (never collapse an entire app into 2–3 vague items). The plan is a LIVING checklist: whenever you discover missing work, bugs, finer subtasks, or receive new user follow-up requirements, proactively add, split, reorder, or revise steps by sending the updated full ordered list. Batch update_plan in parallel with your next working tool call.",
       readOnly: true,
       riskLevel: "safe",
       schema: z.object({
@@ -164,7 +164,7 @@ export class PlanTracker {
             }),
           )
           .min(1)
-          .max(15),
+          .max(20),
       }),
       jsonSchema: {
         type: "object",
@@ -172,7 +172,7 @@ export class PlanTracker {
           goal: { type: "string", description: "Short summary of the overall task goal" },
           steps: {
             type: "array",
-            description: "Full ordered list of steps (1-15 items)",
+            description: "Full ordered list of steps (1-20 items; freely add, split, or revise as work evolves)",
             items: {
               type: "object",
               properties: {

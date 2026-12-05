@@ -157,14 +157,14 @@ export class LocalGuardedSandbox implements SandboxBackend {
     if (customShell && fs.existsSync(customShell)) {
       const lower = path.basename(customShell).toLowerCase();
       if (lower.includes("pwsh") || lower.includes("powershell")) {
-        const utf8Wrapped = `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; ${command}`;
+        const utf8Wrapped = `chcp 65001 >$null; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; ${command}`;
         return runSpawned(customShell, ["-NoProfile", "-NonInteractive", "-Command", utf8Wrapped], options);
       }
       return runSpawned(customShell, ["-c", command], options);
     }
 
     if (process.platform === "win32") {
-      const utf8Wrapped = `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; ${command}`;
+      const utf8Wrapped = `chcp 65001 >$null; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; ${command}`;
       return runSpawned(
         "powershell.exe",
         ["-NoProfile", "-NonInteractive", "-Command", utf8Wrapped],
