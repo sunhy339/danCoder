@@ -343,20 +343,29 @@ export class AgentController {
     }
     const lspTools = this.persistentLsp.createTools().map((t) => ({ ...t, deferred: true }));
     const managePluginsTool = { ...this.pluginLoader.createManageTool(), deferred: true };
+    const webTools = createWebTools(this.config.webSearch).map((t) =>
+      t.name === "web_fetch" ? { ...t, deferred: true } : t,
+    );
+    const memoryTools = this.memoryStore.createTools().map((t) => ({ ...t, deferred: true }));
+    const bgTaskTools = this.backgroundTasks.createTools().map((t) => ({ ...t, deferred: true }));
+    const skillTool = this.skillLoader.createTool();
+    if (this.skillLoader.listSkills().length === 0) {
+      skillTool.deferred = true;
+    }
 
     const tools = [
       ...createBuiltinTools(),
-      ...createWebTools(this.config.webSearch),
+      ...webTools,
       imageGenTool,
       ...(loadComputerUseConfig().enabled ? createComputerUseTools() : []),
       ...this.repoMapEngine.createTools(),
       ...lspTools,
-      this.skillLoader.createTool(),
-      ...this.memoryStore.createTools(),
+      skillTool,
+      ...memoryTools,
       this.planTracker.createTool(),
       this.planTracker.createExitPlanTool(),
       ...this.subagentRunner.createTools(),
-      ...this.backgroundTasks.createTools(),
+      ...bgTaskTools,
       this.createAskUserQuestionTool(),
       ...this.createSessionReferenceTools(),
       managePluginsTool,

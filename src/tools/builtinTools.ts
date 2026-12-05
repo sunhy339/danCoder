@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { z } from "zod";
 import type { ToolDefinition } from "../contracts/types.js";
 import { resolveSafePath } from "./sandbox.js";
@@ -197,6 +198,33 @@ export function createBuiltinTools(): ToolDefinition<any>[] {
     },
   };
 
+function quickSyntaxCheck(absPath: string, content: string): string | null {
+  const ext = path.extname(absPath).toLowerCase();
+  if (ext === ".json") {
+    try {
+      JSON.parse(content);
+      return null;
+    } catch (err) {
+      return `JSON syntax error: ${(err as Error).message}`;
+    }
+  }
+  if (ext === ".js" || ext === ".mjs" || ext === ".cjs") {
+    try {
+      execFileSync(process.execPath, ["--check", absPath], {
+        encoding: "utf8",
+        timeout: 3000,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      return null;
+    } catch (err: unknown) {
+      const e = err as { stderr?: string; message?: string };
+      const msg = (e.stderr || e.message || "syntax error").trim().split(/\r?\n/).slice(0, 5).join("\n");
+      return `JS syntax error:\n${msg}`;
+    }
+  }
+  return null;
+}
+
   const writeFileTool: ToolDefinition<{ path: string; content: string }> = {
     name: "write_file",
     description: "Create or overwrite a file inside the workspace.",
@@ -233,8 +261,12 @@ export function createBuiltinTools(): ToolDefinition<any>[] {
         args.content.length <= 120_000
           ? buildSimpleDiff(args.path, prevContent, args.content)
           : undefined;
+      const syntaxErr = quickSyntaxCheck(abs, args.content);
+      const syntaxNote = syntaxErr
+        ? `\n\n[SYNTAX ERROR detected by post-edit check — fix immediately]:\n${syntaxErr}`
+        : "";
       return {
-        output: `Wrote ${args.path} (${lines} lines, ${Buffer.byteLength(args.content)} bytes).`,
+        output: `Wrote ${args.path} (${lines} lines, ${Buffer.byteLength(args.content)} bytes).${syntaxNote}`,
         diff,
       };
     },
@@ -438,8 +470,12 @@ export function createBuiltinTools(): ToolDefinition<any>[] {
       const diff = located
         .map((h) => buildSimpleDiff(args.path, h.old_str, h.new_str))
         .join("\n");
+      const syntaxErr = quickSyntaxCheck(abs, updated);
+      const syntaxNote = syntaxErr
+        ? `\n\n[SYNTAX ERROR detected by post-edit check — fix immediately]:\n${syntaxErr}`
+        : "";
       return {
-        output: `Edited ${args.path} successfully (${located.length} edit${located.length > 1 ? "s" : ""}).\n${diff}`,
+        output: `Edited ${args.path} successfully (${located.length} edit${located.length > 1 ? "s" : ""}).\n${diff}${syntaxNote}`,
         diff,
       };
     },
