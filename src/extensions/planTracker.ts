@@ -124,7 +124,7 @@ export class PlanTracker {
     }
 
     const parts: string[] = [
-      "PLAN MODE ACTIVE (read-only): Do NOT attempt to edit files, write files, or run shell commands. First inspect only relevant files, call update_plan(goal, steps) to create a clear, ordered, verifiable step-by-step plan, and then call exit_plan_mode so the user can approve the plan and immediately start execution.",
+      "PLAN MODE ACTIVE (read-only): Do NOT edit files, write files, or run shell commands. First inspect only relevant files, call update_plan(goal, steps) in parallel with your final inspection or once ready, and then call exit_plan_mode so the user can approve the plan and start execution.",
     ];
 
     if (this.current && this.current.steps.length > 0) {

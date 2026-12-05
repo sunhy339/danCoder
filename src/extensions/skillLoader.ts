@@ -130,7 +130,7 @@ export class SkillLoader {
     return {
       name: "load_skill",
       description:
-        "Load the full SKILL.md instructions for an available skill by name before following its workflow.",
+        "Load the full SKILL.md instructions for a listed skill ONLY when the user's request directly matches that skill's specialized workflow. Do NOT call load_skill for ordinary coding, debugging, refactoring, or testing tasks.",
       readOnly: true,
       riskLevel: "safe",
       schema: z.object({
