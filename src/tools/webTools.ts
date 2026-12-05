@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ToolDefinition, WebSearchConfig } from "../contracts/types.js";
+import { proxyFetch } from "../core/proxyFetch.js";
 
 export interface SearchHit {
   title: string;
@@ -31,7 +32,7 @@ async function searchTavily(
   apiKey: string,
   signal?: AbortSignal,
 ): Promise<SearchHit[]> {
-  const res = await fetch("https://api.tavily.com/search", {
+  const res = await proxyFetch("https://api.tavily.com/search", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -60,7 +61,7 @@ async function searchBrave(
   signal?: AbortSignal,
 ): Promise<SearchHit[]> {
   const url = `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(query)}&count=${limit}`;
-  const res = await fetch(url, {
+  const res = await proxyFetch(url, {
     headers: {
       Accept: "application/json",
       "X-Subscription-Token": apiKey,
@@ -88,7 +89,7 @@ async function searchSearxng(
   const endpoint = cleanBase.endsWith("/search")
     ? `${cleanBase}?format=json&q=${encodeURIComponent(query)}`
     : `${cleanBase}/search?format=json&q=${encodeURIComponent(query)}`;
-  const res = await fetch(endpoint, {
+  const res = await proxyFetch(endpoint, {
     headers: { Accept: "application/json", "User-Agent": "DanCoder/0.1" },
     signal: signal ?? AbortSignal.timeout(12000),
   });
@@ -109,7 +110,7 @@ async function searchDuckDuckGo(
   signal?: AbortSignal,
 ): Promise<SearchHit[]> {
   const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-  const res = await fetch(url, {
+  const res = await proxyFetch(url, {
     headers: {
       "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) DanCoder/0.1",
       Accept: "text/html",
@@ -244,7 +245,7 @@ export function createWebTools(searchConfig: WebSearchConfig = {}): ToolDefiniti
       }
       const maxChars = args.max_chars ?? 10000;
       try {
-        const res = await fetch(args.url, {
+        const res = await proxyFetch(args.url, {
           headers: {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) DanCoder/0.1",
             Accept: "text/html,application/json,text/plain",
