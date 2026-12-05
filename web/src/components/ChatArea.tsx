@@ -120,6 +120,50 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [popoverIdx, setPopoverIdx] = useState(0);
   const [atFiles, setAtFiles] = useState<Array<{ path: string; isDir: boolean }>>([]);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const historyIdxRef = useRef<number>(-1);
+  const draftBeforeHistoryRef = useRef<string>("");
+
+  const getSentHistory = (): string[] => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const pushUnique = (raw: string) => {
+      const s = raw.trim();
+      if (!s || seen.has(s)) return;
+      seen.add(s);
+      out.push(s);
+    };
+    // Current session timeline (newest first)
+    for (let i = timeline.length - 1; i >= 0; i--) {
+      const it = timeline[i];
+      if (it.kind === "user" && it.text) pushUnique(it.text);
+    }
+    // Cross-session localStorage history fallback
+    try {
+      const saved = JSON.parse(localStorage.getItem("dancoder_input_history") || "[]");
+      if (Array.isArray(saved)) {
+        for (const item of saved) {
+          if (typeof item === "string") pushUnique(item);
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return out;
+  };
+
+  const recordInputHistory = (text: string) => {
+    const clean = text.trim();
+    if (!clean) return;
+    historyIdxRef.current = -1;
+    draftBeforeHistoryRef.current = "";
+    try {
+      const prev = JSON.parse(localStorage.getItem("dancoder_input_history") || "[]");
+      const list = Array.isArray(prev) ? prev.filter((x): x is string => typeof x === "string" && x !== clean) : [];
+      localStorage.setItem("dancoder_input_history", JSON.stringify([clean, ...list].slice(0, 50)));
+    } catch {
+      // ignore
+    }
+  };
   const [showHelpPopover, setShowHelpPopover] = useState(false);
   const [polishing, setPolishing] = useState(false);
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
@@ -1192,7 +1236,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             <textarea
               ref={textareaRef}
               value={input}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => {
+                historyIdxRef.current = -1;
+                setInput(e.target.value);
+              }}
               onKeyDown={(e) => {
                 if (activePopoverMode) {
                   const len = activePopoverMode === "at" ? atFiles.length : slashMatches.length;
@@ -1217,13 +1264,58 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     return;
                   }
                 }
+                if (e.key === "ArrowUp" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+                  const ta = e.currentTarget;
+                  const onFirstLine = !input.slice(0, ta.selectionStart ?? 0).includes("\n");
+                  if (input.length === 0 || historyIdxRef.current >= 0 || onFirstLine) {
+                    const hist = getSentHistory();
+                    if (hist.length > 0) {
+                      e.preventDefault();
+                      if (historyIdxRef.current === -1) {
+                        draftBeforeHistoryRef.current = input;
+                      }
+                      const nextIdx = Math.min(historyIdxRef.current + 1, hist.length - 1);
+                      historyIdxRef.current = nextIdx;
+                      const nextVal = hist[nextIdx];
+                      setInput(nextVal);
+                      requestAnimationFrame(() => {
+                        if (textareaRef.current) {
+                          textareaRef.current.selectionStart = nextVal.length;
+                          textareaRef.current.selectionEnd = nextVal.length;
+                        }
+                      });
+                      return;
+                    }
+                  }
+                }
+                if (e.key === "ArrowDown" && historyIdxRef.current >= 0 && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
+                  const ta = e.currentTarget;
+                  const onLastLine = !input.slice(ta.selectionEnd ?? input.length).includes("\n");
+                  if (onLastLine) {
+                    const hist = getSentHistory();
+                    e.preventDefault();
+                    const nextIdx = historyIdxRef.current - 1;
+                    historyIdxRef.current = nextIdx;
+                    const nextVal = nextIdx < 0 ? draftBeforeHistoryRef.current : (hist[nextIdx] ?? "");
+                    setInput(nextVal);
+                    requestAnimationFrame(() => {
+                      if (textareaRef.current) {
+                        textareaRef.current.selectionStart = nextVal.length;
+                        textareaRef.current.selectionEnd = nextVal.length;
+                      }
+                    });
+                    return;
+                  }
+                }
                 if (sendKey === "ctrl-enter") {
                   if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
                     e.preventDefault();
+                    recordInputHistory(input);
                     onSend(undefined, { agentTeam: agentTeamEnabled });
                   }
                 } else if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
+                  recordInputHistory(input);
                   onSend(undefined, { agentTeam: agentTeamEnabled });
                 }
               }}
