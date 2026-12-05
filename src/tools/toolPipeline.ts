@@ -176,8 +176,37 @@ export class ToolPipeline implements ToolPipelineExecutor {
       for (const r of settled) resultMap.set(r.callId, r);
     }
 
-    // Execute mutating/shell tools sequentially
+    // Execute mutating tools:
+    // Disjoint file-edit calls (edit_file / write_file targeting distinct paths) can safely run in parallel
+    // when permission mode does not require interactive per-edit prompts; all other mutating/shell calls run sequentially.
+    const mode = this.permissionGate.getMode();
+    const canParallelEdit = mode === "bypass" || mode === "auto-edit";
+    const parallelFileEdits: ToolCall[] = [];
+    const sequentialMutating: ToolCall[] = [];
+    const claimedPaths = new Set<string>();
+
     for (const call of mutatingCalls) {
+      const isFileEdit = call.name === "edit_file" || call.name === "write_file";
+      const rawPath =
+        isFileEdit && call.arguments && typeof call.arguments === "object"
+          ? String((call.arguments as Record<string, unknown>).path ?? "").replace(/\\/g, "/").toLowerCase()
+          : "";
+      if (canParallelEdit && isFileEdit && rawPath && !claimedPaths.has(rawPath)) {
+        claimedPaths.add(rawPath);
+        parallelFileEdits.push(call);
+      } else {
+        sequentialMutating.push(call);
+      }
+    }
+
+    if (parallelFileEdits.length > 0 && !batch.abortSignal?.aborted) {
+      const settled = await Promise.all(
+        parallelFileEdits.map((call) => this.executeSingle(call, batch.abortSignal)),
+      );
+      for (const r of settled) resultMap.set(r.callId, r);
+    }
+
+    for (const call of sequentialMutating) {
       if (batch.abortSignal?.aborted) break;
       const res = await this.executeSingle(call, batch.abortSignal);
       resultMap.set(res.callId, res);

@@ -150,7 +150,7 @@ export class PlanTracker {
     return {
       name: "update_plan",
       description:
-        "Create or update the structured step-by-step execution plan (persisted to plan.md and shown live in the TUI). Always send the full ordered list of steps.",
+        "Create or update a structured step-by-step plan (persisted to plan.md and shown live in UI). SKIP this tool for simple 1–2 file fixes or direct questions. When used on multi-stage tasks (3+ phases), ALWAYS call update_plan in parallel in the SAME turn alongside your next working tool (read_file/edit_file/run_shell) so it adds zero extra turns. Always send the full ordered list of steps.",
       readOnly: true,
       riskLevel: "safe",
       schema: z.object({

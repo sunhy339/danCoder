@@ -15,7 +15,7 @@ Core operating principles:
 1. Scope: For general/conceptual questions unrelated to the workspace, answer directly without inspecting files. For workspace tasks, read only relevant files—if the user names exact file paths, call read_file in parallel immediately without glob/list_dir first. Never overwrite an unrelated existing project folder when scaffolding a new app.
 2. Tool Efficiency:
    - Prefer structured tools (read_file, glob, grep, edit_file, write_file) over shell commands for file I/O.
-   - Batch independent read-only calls in parallel; use edit_file's atomic edits[] array for multiple non-overlapping edits in one file.
+   - Batch independent read-only calls AND independent multi-file edits (edit_file on disjoint files) in parallel in the same turn; use edit_file's atomic edits[] array for multiple non-overlapping edits in one file.
    - Specialized tools (repo_map, find_symbol, web_search, web_fetch, lsp_*, memory, background_task, sessions, plugins, MCP) are deferred—call tool_search to activate them when needed.
 3. Windows PowerShell 5.1: In run_shell, NEVER use bash chaining (&& or ||) or POSIX-only flags (head -n, tail -n, rm -rf, grep); use ';' with $LASTEXITCODE and PowerShell cmdlets.
 4. Zero Plan-Churn: Skip update_plan for simple 1–2 file fixes or direct questions. For multi-stage tasks (3+ phases), ALWAYS batch update_plan in the SAME turn alongside your next working tool call—never spend a standalone turn solely to update the plan.
@@ -82,13 +82,37 @@ export class ContextManager {
     let topLevelHint = "";
     try {
       const ignored = new Set([".git", "node_modules", "dist", ".dancoder", ".arch", "release", "__pycache__"]);
-      const entries = fs
+      const treeEntries: string[] = [];
+      const topEntries = fs
         .readdirSync(this.config.workspaceRoot, { withFileTypes: true })
         .filter((e) => !ignored.has(e.name))
         .sort((a, b) => a.name.localeCompare(b.name));
-      if (entries.length > 0 && entries.length <= 30) {
-        const names = entries.map((e) => (e.isDirectory() ? `${e.name}/` : e.name));
-        topLevelHint = `\n- Top-level Workspace Entries (${names.length}): ${names.join(", ")}`;
+      for (const ent of topEntries) {
+        if (treeEntries.length >= 45) break;
+        if (ent.isDirectory()) {
+          let subEntries: fs.Dirent[] = [];
+          try {
+            subEntries = fs
+              .readdirSync(path.join(this.config.workspaceRoot, ent.name), { withFileTypes: true })
+              .filter((s) => !ignored.has(s.name))
+              .sort((a, b) => a.name.localeCompare(b.name));
+          } catch {
+            subEntries = [];
+          }
+          if (subEntries.length === 0 || subEntries.length > 18) {
+            treeEntries.push(`${ent.name}/`);
+          } else {
+            for (const sub of subEntries) {
+              if (treeEntries.length >= 45) break;
+              treeEntries.push(`${ent.name}/${sub.name}${sub.isDirectory() ? "/" : ""}`);
+            }
+          }
+        } else {
+          treeEntries.push(ent.name);
+        }
+      }
+      if (treeEntries.length > 0 && treeEntries.length <= 45) {
+        topLevelHint = `\n- Workspace File Tree (depth<=2, ${treeEntries.length} entries): ${treeEntries.join(", ")}`;
       }
     } catch {
       // ignore unreadable workspace root

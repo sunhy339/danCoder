@@ -389,6 +389,79 @@ export class AgentController {
     );
   }
 
+  private async runAutoVerificationSensor(
+    modifiedPaths: string[],
+    abortSignal?: AbortSignal,
+  ): Promise<{ ran: boolean; command?: string; passed: boolean; output?: string }> {
+    const mode = this.permissionGate.getMode();
+    if (mode !== "bypass" && mode !== "auto-edit") {
+      return { ran: false, passed: true };
+    }
+    const root = this.config.workspaceRoot;
+    const candidateTests = new Set<string>();
+    for (const rel of modifiedPaths) {
+      const base = path.basename(rel).replace(/\.(mjs|cjs|js|ts|tsx|jsx)$/i, "");
+      for (const ext of ["mjs", "js", "cjs"]) {
+        for (const p of [
+          `${base}.test.${ext}`,
+          `tests/${base}.test.${ext}`,
+          `test/${base}.test.${ext}`,
+          `src/${base}.test.${ext}`,
+        ]) {
+          if (fs.existsSync(path.join(root, p))) candidateTests.add(p);
+        }
+      }
+    }
+    if (candidateTests.size === 0) {
+      for (const dir of ["tests", "."]) {
+        const fullDir = path.join(root, dir);
+        if (!fs.existsSync(fullDir)) continue;
+        try {
+          const found = fs
+            .readdirSync(fullDir)
+            .filter((f) => /\.test\.(mjs|js|cjs)$/i.test(f))
+            .slice(0, 2);
+          for (const f of found) {
+            candidateTests.add(dir === "." ? f : `${dir}/${f}`);
+          }
+        } catch {
+          // ignore
+        }
+        if (candidateTests.size > 0) break;
+      }
+    }
+    if (candidateTests.size === 0) {
+      return { ran: false, passed: true };
+    }
+
+    const targets = [...candidateTests].slice(0, 2);
+    const cmds = targets.map((t) => `node ${t}`);
+    const outputs: string[] = [];
+    for (const cmd of cmds) {
+      const res = await this.sandbox.exec(cmd, {
+        cwd: root,
+        timeoutMs: 12_000,
+        abortSignal,
+      });
+      const out = [res.stdout.trim(), res.stderr.trim()].filter(Boolean).join("\n");
+      if (res.exitCode !== 0) {
+        return {
+          ran: true,
+          command: cmd,
+          passed: false,
+          output: out || `Exited with code ${res.exitCode}`,
+        };
+      }
+      if (out) outputs.push(`${cmd}: ${out}`);
+    }
+    return {
+      ran: true,
+      command: cmds.join("; "),
+      passed: true,
+      output: outputs.join("\n"),
+    };
+  }
+
   private createLoop(): ReActLoop {
     return new ReActLoop(
       this.config,
@@ -402,6 +475,7 @@ export class AgentController {
         const rem = this.planTracker.buildDynamicReminder(this.permissionGate.getMode());
         return rem ? [rem] : [];
       },
+      (modifiedPaths, abortSignal) => this.runAutoVerificationSensor(modifiedPaths, abortSignal),
     );
   }
 
@@ -1466,6 +1540,52 @@ export class AgentController {
     ].join("\n");
   }
 
+  /**
+   * Pre-flight deterministic context assembly (zero LLM cost):
+   * Detects explicit workspace file paths mentioned in the user's prompt (e.g. `src/router.mjs`,
+   * `tests/order.test.mjs`) and preloads up to 4 small files (<=8KB each, <=20KB total) with line numbers
+   * so the agent can skip 1–2 pure discovery round trips.
+   */
+  private buildPreflightContext(promptText: string, alreadyAttached: string[]): string {
+    const attachedSet = new Set(alreadyAttached.map((p) => p.replace(/\\/g, "/").toLowerCase()));
+    const candidates = new Set<string>();
+    const pathRe = /(?:^|[\s`'("([])((?:[\w.-]+\/)*[\w.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|json|py|go|rs|java|css|html|md|yaml|yml|toml|env|sh|ps1))(?=$|[\s`'")\].,:;!?])/gi;
+    let m: RegExpExecArray | null;
+    while ((m = pathRe.exec(promptText)) !== null) {
+      const rel = m[1].replace(/\\/g, "/").replace(/^\.\//, "");
+      if (!rel || rel.includes("..") || attachedSet.has(rel.toLowerCase())) continue;
+      candidates.add(rel);
+      if (candidates.size >= 8) break;
+    }
+    if (candidates.size === 0) return "";
+
+    const blocks: string[] = [];
+    let totalBytes = 0;
+    const rootAbs = path.resolve(this.config.workspaceRoot);
+    for (const rel of candidates) {
+      if (blocks.length >= 4 || totalBytes >= 20_000) break;
+      const abs = path.resolve(rootAbs, rel);
+      if (!abs.startsWith(rootAbs)) continue;
+      try {
+        if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) continue;
+        const size = fs.statSync(abs).size;
+        if (size === 0 || size > 8_192 || totalBytes + size > 20_000) continue;
+        const raw = fs.readFileSync(abs, "utf8");
+        if (raw.includes("\u0000")) continue; // skip binary
+        const numbered = raw
+          .split(/\r?\n/)
+          .map((ln, idx) => `${idx + 1}: ${ln}`)
+          .join("\n");
+        blocks.push(`--- ${rel} ---\n${numbered}`);
+        totalBytes += size;
+      } catch {
+        // ignore unreadable candidate
+      }
+    }
+    if (blocks.length === 0) return "";
+    return `\n\n<preflight-files note="Preloaded referenced workspace files to save initial read turns">\n${blocks.join("\n\n")}\n</preflight-files>`;
+  }
+
   private async enqueueOrRunPrompt(rawPrompt: string, extraImages?: ImageAttachment[]): Promise<void> {
     const promptWithTeam =
       this.agentTeamEnabled && !rawPrompt.includes("<agent_team_directive>")
@@ -1475,12 +1595,19 @@ export class AgentController {
       promptWithTeam,
       this.config.workspaceRoot,
     );
+    const preflight = !this.running
+      ? this.buildPreflightContext(
+          rawPrompt,
+          attachments.map((a) => a.path),
+        )
+      : "";
+    const finalExpandedText = preflight ? `${expandedText}${preflight}` : expandedText;
     const mergedImages = [...images, ...(extraImages ?? [])];
 
     const envelope: InputEnvelope = {
       id: `in_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
       kind: this.running ? "steer" : "prompt",
-      content: expandedText,
+      content: finalExpandedText,
       attachments,
       images: mergedImages.length > 0 ? mergedImages : undefined,
       sessionId: this.session.sessionId,

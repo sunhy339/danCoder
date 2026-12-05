@@ -292,6 +292,67 @@ describe("tool_pipeline subsystem", () => {
     expect(pipeline.getToolSchemas().some((s) => s.name === "mcp__github__create_issue")).toBe(true);
   });
 
+  it("supports indentation-tolerant edit_file matching and transactional syntax rollback on broken JSON/JS", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-txedit-"));
+    const cfg = makeConfig(tmp);
+    const bus = new AgentEventBus();
+    const gate = new PermissionGate("bypass", bus);
+    const hooks = new HookEngine(tmp, []);
+    const sandbox = new LocalGuardedSandbox();
+    const pipeline = new ToolPipeline(
+      cfg,
+      createBuiltinTools(),
+      hooks,
+      gate,
+      sandbox,
+      bus,
+      () => tmp,
+      () => "s1",
+    );
+
+    const jsPath = path.join(tmp, "demo.mjs");
+    fs.writeFileSync(jsPath, "export function greet(name) {\n    return 'hi ' + name;\n}\n", "utf8");
+
+    // 1. Indentation-insensitive unique match succeeds even when indentation differs
+    const okRes = await pipeline.executeBatch({
+      turnId: "t1",
+      step: 1,
+      calls: [
+        {
+          id: "e1",
+          name: "edit_file",
+          arguments: {
+            path: "demo.mjs",
+            old_str: "  return 'hi ' + name;",
+            new_str: "    return 'hello ' + name;",
+          },
+        },
+      ],
+    });
+    expect(okRes.results[0].isError).toBe(false);
+    expect(fs.readFileSync(jsPath, "utf8")).toContain("hello ");
+
+    // 2. Syntax-breaking edit triggers transactional rollback and preserves valid file on disk
+    const badRes = await pipeline.executeBatch({
+      turnId: "t1",
+      step: 2,
+      calls: [
+        {
+          id: "e2",
+          name: "edit_file",
+          arguments: {
+            path: "demo.mjs",
+            old_str: "return 'hello ' + name;",
+            new_str: "return 'hello ' + (((;",
+          },
+        },
+      ],
+    });
+    expect(badRes.results[0].isError).toBe(true);
+    expect(badRes.results[0].content).toContain("Transactional rollback");
+    expect(fs.readFileSync(jsPath, "utf8")).toContain("return 'hello ' + name;");
+  });
+
   it("strips secret environment variables and executes safely in NativeOsSandbox (os-sandbox)", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-ossb-test-"));
     const prevSecret = process.env.DANCODER_API_KEY;

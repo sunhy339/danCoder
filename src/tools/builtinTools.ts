@@ -280,7 +280,7 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
   }> = {
     name: "edit_file",
     description:
-      "Replace one or more exact unique substrings in a workspace file atomically (provide either old_str+new_str OR edits[]). All edits are validated before writing; if any fails, the file is unchanged.",
+      "Replace one or more unique substrings in a workspace file atomically (provide either old_str+new_str OR edits[]) with CRLF/indentation tolerance and transactional syntax rollback. When editing multiple independent files, emit multiple edit_file calls in parallel in the same turn.",
     readOnly: false,
     riskLevel: "moderate",
     schema: z
@@ -388,6 +388,36 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
             matchCrlf: haystack.includes("\r\n"),
           };
         }
+
+        // Tier-3 Fallback: indentation-insensitive unique block match (trims both leading & trailing whitespace)
+        const needleBothTrimmed = needleLines.map((l) => l.trim());
+        if (needleBothTrimmed.some((l) => l.length > 0)) {
+          const fuzzyHits: Array<{ start: number; end: number }> = [];
+          for (let i = 0; i <= hayLines.length - needleBothTrimmed.length; i++) {
+            let ok = true;
+            for (let j = 0; j < needleBothTrimmed.length; j++) {
+              if (hayLines[i + j]!.trimmed.trim() !== needleBothTrimmed[j]) {
+                ok = false;
+                break;
+              }
+            }
+            if (ok) {
+              fuzzyHits.push({
+                start: hayLines[i]!.start,
+                end: hayLines[i + needleBothTrimmed.length - 1]!.end,
+              });
+              if (fuzzyHits.length > 1) return { status: "multiple" };
+            }
+          }
+          if (fuzzyHits.length === 1) {
+            return {
+              status: "ok",
+              start: fuzzyHits[0]!.start,
+              end: fuzzyHits[0]!.end,
+              matchCrlf: haystack.includes("\r\n"),
+            };
+          }
+        }
         return { status: "not_found" };
       };
 
@@ -467,15 +497,20 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
       }
 
       fs.writeFileSync(abs, updated, "utf8");
+      const syntaxErr = quickSyntaxCheck(abs, updated);
+      if (syntaxErr) {
+        // Transactional rollback: never leave broken syntax on disk
+        fs.writeFileSync(abs, original, "utf8");
+        return {
+          output: `Transactional rollback — ${args.path} restored to previous valid state because the edit introduced a syntax error:\n${syntaxErr}`,
+          isError: true,
+        };
+      }
       const diff = located
         .map((h) => buildSimpleDiff(args.path, h.old_str, h.new_str))
         .join("\n");
-      const syntaxErr = quickSyntaxCheck(abs, updated);
-      const syntaxNote = syntaxErr
-        ? `\n\n[SYNTAX ERROR detected by post-edit check — fix immediately]:\n${syntaxErr}`
-        : "";
       return {
-        output: `Edited ${args.path} successfully (${located.length} edit${located.length > 1 ? "s" : ""}).\n${diff}${syntaxNote}`,
+        output: `Edited ${args.path} successfully (${located.length} edit${located.length > 1 ? "s" : ""}).\n${diff}`,
         diff,
       };
     },

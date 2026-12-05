@@ -41,6 +41,10 @@ export class ReActLoop {
     private readonly drainSteerQueue: () => string[],
     private readonly getQueueLength: () => number,
     private readonly getDynamicReminders?: () => string[],
+    private readonly runAutoVerificationSensor?: (
+      modifiedPaths: string[],
+      abortSignal?: AbortSignal,
+    ) => Promise<{ ran: boolean; command?: string; passed: boolean; output?: string }>,
   ) {}
 
   getCumulativeUsage(): TokenUsage {
@@ -85,6 +89,7 @@ export class ReActLoop {
     const recentErrorTools: string[] = [];
     let doomLoopWarned = false;
     let codeFilesModified = false;
+    const modifiedCodePaths = new Set<string>();
     let verifiedAfterEdit = false;
     let verificationNudged = false;
 
@@ -207,7 +212,7 @@ export class ReActLoop {
         break;
       }
 
-      // No tool calls -> check Sensor-Driven Verification Gate before finishing
+      // No tool calls -> check Deterministic Auto-Verification Sensor / Verification Gate before finishing
       if (stepResult.toolCalls.length === 0) {
         if (
           codeFilesModified &&
@@ -216,6 +221,36 @@ export class ReActLoop {
           step < stepLimit &&
           this.config.permissionMode !== "plan"
         ) {
+          if (this.runAutoVerificationSensor) {
+            try {
+              const sensor = await this.runAutoVerificationSensor([...modifiedCodePaths], abortSignal);
+              if (sensor.ran && sensor.passed) {
+                verifiedAfterEdit = true;
+                this.eventBus.emit({
+                  type: "system_notice",
+                  level: "info",
+                  message: `Auto-verification sensor PASSED (${sensor.command}) — 0 extra LLM turns.`,
+                });
+                finalText = stepResult.text;
+                break;
+              }
+              if (sensor.ran && !sensor.passed) {
+                verificationNudged = true;
+                session.appendMessage({
+                  role: "user",
+                  content: `<system-reminder>Auto-verification sensor FAILED (${sensor.command}):\n${(sensor.output ?? "").slice(0, 1500)}\nFix the failure above and re-verify before giving your final answer.</system-reminder>`,
+                });
+                this.eventBus.emit({
+                  type: "system_notice",
+                  level: "warn",
+                  message: `Auto-verification sensor FAILED (${sensor.command}): feeding error back to agent.`,
+                });
+                continue;
+              }
+            } catch {
+              // Fall back to verbal verification gate below
+            }
+          }
           verificationNudged = true;
           session.appendMessage({
             role: "user",
@@ -262,9 +297,10 @@ export class ReActLoop {
         const tc = callById.get(res.callId);
         const args = (tc?.arguments && typeof tc.arguments === "object" ? tc.arguments : {}) as Record<string, unknown>;
         if (!res.isError && (res.toolName === "edit_file" || res.toolName === "write_file")) {
-          const p = String(args.path ?? args.file_path ?? "").toLowerCase();
-          if (/\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|cpp|c|h|cs|json|css|html|vue|svelte)$/.test(p)) {
+          const p = String(args.path ?? args.file_path ?? "");
+          if (/\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|cpp|c|h|cs|json|css|html|vue|svelte)$/i.test(p)) {
             codeFilesModified = true;
+            if (p) modifiedCodePaths.add(p);
             verifiedAfterEdit = false;
           }
         } else if (res.toolName === "lsp_diagnostics" && !res.isError) {
