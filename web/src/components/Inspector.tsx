@@ -997,6 +997,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                     <PermissionModePopover
                       value={state.permissionMode}
                       direction="up"
+                      workspaceRoot={state.workspaceRoot}
                       onChange={(v) => onQuickCommand(`/mode ${v}`)}
                     />
 

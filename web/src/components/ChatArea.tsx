@@ -1592,6 +1592,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 <PermissionModePopover
                   value={state.permissionMode}
                   direction={timeline.length === 0 ? "down" : "up"}
+                  workspaceRoot={state.workspaceRoot}
                   onChange={(v) => onQuickCommand(`/mode ${v}`)}
                 />
 

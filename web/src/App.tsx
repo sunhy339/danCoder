@@ -470,19 +470,6 @@ export const App: React.FC = () => {
     }
     if (data.output) {
       const trimmedCmd = command.trim();
-      const modeMatch = /^\/mode\s+(default|auto-edit|plan|bypass)\b/i.exec(trimmedCmd);
-      if (modeMatch) {
-        const m = modeMatch[1].toLowerCase();
-        if (m === "bypass") {
-          toast.warning("已切换为「跳过权限」模式（高风险：自动执行文件修改与命令）");
-        } else if (m === "auto-edit") {
-          toast.success("已切换为「自动接受编辑」模式");
-        } else if (m === "plan") {
-          toast.success("已切换为「计划模式」（仅只读分析）");
-        } else {
-          toast.success("已切换为「询问权限」模式");
-        }
-      }
       const isNoToastCmd = /^\/(mode|model|effort|sandbox|status)\b/.test(trimmedCmd);
       if (!isNoToastCmd) {
         const formatFriendlyToast = (raw: string): string => {
@@ -1031,14 +1018,6 @@ export const App: React.FC = () => {
   return (
     <TooltipProvider delayDuration={350}>
     <div className="h-screen w-screen overflow-hidden bg-[var(--dc-bg)] text-[var(--dc-text)]">
-      <Toaster
-        position="bottom-right"
-        duration={2200}
-        toastOptions={{
-          className:
-            "!w-auto !max-w-[340px] rounded-xl border border-zinc-200/80 bg-white/95 backdrop-blur-sm text-zinc-700 shadow-[0_6px_20px_rgba(0,0,0,0.06)] !px-3.5 !py-2.5 text-[12.5px] font-medium",
-        }}
-      />
       <PanelGroup direction="horizontal" autoSaveId="dancoder-layout-h-v2">
         {showLeft && (
           <>

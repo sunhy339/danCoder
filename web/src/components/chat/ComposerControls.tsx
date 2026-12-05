@@ -1,5 +1,6 @@
-import React, { useState } from "react";
-import { Check, ChevronDown, ChevronRight, Gavel, Shield, ShieldAlert, Sparkles, Zap } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { Check, ChevronDown, ChevronRight, Folder, Gavel, Shield, ShieldAlert, Sparkles, X, Zap } from "lucide-react";
 import type { AppState } from "../../types";
 import type { DropdownOption } from "../Dropdown";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
@@ -53,9 +54,20 @@ export const PERMISSION_ITEMS: Array<{
 export const PermissionModePopover: React.FC<{
   value: "default" | "auto-edit" | "plan" | "bypass";
   direction?: "up" | "down";
+  workspaceRoot?: string;
   onChange: (v: "default" | "auto-edit" | "plan" | "bypass") => void;
-}> = ({ value, direction = "up", onChange }) => {
+}> = ({ value, direction = "up", workspaceRoot, onChange }) => {
   const [open, setOpen] = useState(false);
+  const [confirmBypassOpen, setConfirmBypassOpen] = useState(false);
+
+  useEffect(() => {
+    if (!confirmBypassOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setConfirmBypassOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [confirmBypassOpen]);
 
   const current = PERMISSION_ITEMS.find((p) => p.value === value) ?? PERMISSION_ITEMS[0];
   const renderIcon = (v: string) => {
@@ -66,6 +78,7 @@ export const PermissionModePopover: React.FC<{
   };
 
   return (
+    <>
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
@@ -92,8 +105,12 @@ export const PermissionModePopover: React.FC<{
                 key={item.value}
                 type="button"
                 onClick={() => {
-                  onChange(item.value);
                   setOpen(false);
+                  if (item.value === "bypass" && value !== "bypass") {
+                    setConfirmBypassOpen(true);
+                    return;
+                  }
+                  onChange(item.value);
                 }}
                 className={`flex w-full items-start justify-between gap-2 rounded-xl px-2.5 py-2 text-left cursor-pointer ${
                   active ? "bg-[var(--dc-active)]" : "hover:bg-[var(--dc-hover)]"
@@ -120,6 +137,89 @@ export const PermissionModePopover: React.FC<{
         </div>
       </PopoverContent>
     </Popover>
+
+    {confirmBypassOpen &&
+      createPortal(
+        <div
+          className="fixed inset-0 z-[200] flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-4"
+          onClick={() => setConfirmBypassOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bypass-confirm-title"
+            className="w-full max-w-[460px] rounded-2xl border border-zinc-200/80 bg-white p-6 shadow-[0_24px_60px_rgba(0,0,0,0.22)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h2 id="bypass-confirm-title" className="text-[17px] font-semibold text-zinc-900">
+                启用跳过权限?
+              </h2>
+              <button
+                type="button"
+                onClick={() => setConfirmBypassOpen(false)}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 cursor-pointer"
+                aria-label="关闭"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="mt-3 text-[13px] font-medium text-red-700">
+              这将授予对系统的完全访问权限
+            </p>
+
+            <p className="mt-2.5 text-[13px] leading-relaxed text-zinc-600">
+              DanCoder 将拥有<strong className="font-semibold text-zinc-900">不受限制</strong>
+              的权限来执行 Shell 命令和修改以下目录中的文件：
+            </p>
+
+            {workspaceRoot && (
+              <div className="mt-3.5 flex items-center gap-2 px-1 text-[13px] font-mono text-zinc-800 break-all">
+                <Folder className="h-4 w-4 shrink-0 text-zinc-500" />
+                <span>{workspaceRoot}</span>
+              </div>
+            )}
+
+            <ul className="mt-4 space-y-2 text-[13px] text-zinc-600">
+              <li className="flex items-center gap-2.5">
+                <Check className="h-4 w-4 shrink-0 text-red-700" />
+                <span>读取、写入和删除任何文件</span>
+              </li>
+              <li className="flex items-center gap-2.5">
+                <Check className="h-4 w-4 shrink-0 text-red-700" />
+                <span>执行任意 Shell 命令</span>
+              </li>
+              <li className="flex items-center gap-2.5">
+                <Check className="h-4 w-4 shrink-0 text-red-700" />
+                <span>安装或移除软件包</span>
+              </li>
+            </ul>
+
+            <div className="mt-6 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setConfirmBypassOpen(false)}
+                className="h-9 rounded-xl border border-zinc-200 bg-white px-4 text-[13px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmBypassOpen(false);
+                  onChange("bypass");
+                }}
+                className="h-9 rounded-xl bg-[#B91C1C] px-4 text-[13px] font-medium text-white hover:bg-[#991B1B] cursor-pointer"
+              >
+                启用跳过
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
+    </>
   );
 };
 
