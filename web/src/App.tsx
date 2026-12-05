@@ -386,7 +386,11 @@ export const App: React.FC = () => {
           if (msg.includes("上下文") && msg.includes("压缩")) {
             toast.info(msg);
           }
-          if (/^Switched (permission mode|model|reasoning effort|sandbox)/i.test(msg)) {
+          if (
+            /^(Switched (permission mode|model|reasoning effort|sandbox)|Resumed session:|Started (?:a )?new session|Cleared (?:current )?session|Updated \w+ = )/i.test(
+              msg,
+            )
+          ) {
             break;
           }
           if (msg.startsWith("Queued steering message")) {
