@@ -1,39 +1,77 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { LLMProvider, LLMRequestPayload, StreamChunk } from "../contracts/types.js";
+import { execFileSync } from "node:child_process";
+import type { LLMProvider, LLMRequestPayload, PermissionMode, StreamChunk } from "../contracts/types.js";
 import { loadConfig } from "../input/configLoader.js";
 import { AgentController } from "../input/agentController.js";
+
+export type EvalDimension =
+  | "localization"
+  | "editing"
+  | "greenfield"
+  | "recovery"
+  | "safety_plan"
+  | "fast_path"
+  | "general";
+
+export type FailureSignature =
+  | "TASK_FAILED"
+  | "ACI_FRICTION"
+  | "PLAN_CHURN"
+  | "REDUNDANT_READS"
+  | "OVER_TOOLING"
+  | "LOW_CACHE_HIT"
+  | "HIGH_STEPS";
 
 export interface EvalCase {
   id: string;
   title: string;
+  dimension?: EvalDimension;
+  permissionMode?: PermissionMode;
   setup(workspaceDir: string): void;
   prompt: string;
-  verify(workspaceDir: string, finalText: string): { passed: boolean; reason: string };
+  verify(
+    workspaceDir: string,
+    finalText: string,
+    meta?: { toolNames: string[]; steps: number },
+  ): { passed: boolean; reason: string };
 }
 
 export interface EvalCaseResult {
   id: string;
   title: string;
+  dimension: EvalDimension;
   passed: boolean;
+  trials: number;
+  trialsPassed: number;
+  passAtK: boolean;
+  passPowK: boolean;
   reason: string;
   steps: number;
   toolCalls: number;
   toolErrors: number;
+  nonShellToolErrors: number;
   duplicateReads: number;
+  standalonePlanTurns: number;
   verificationGateTriggered: boolean;
+  autoSensorPassed: boolean;
   promptTokens: number;
   totalTokens: number;
   cachedTokens: number;
   cacheHitRate: number;
   durationMs: number;
+  failureSignatures: FailureSignature[];
+  trace: string[];
 }
 
 export interface EvalSuiteReport {
   total: number;
   passed: number;
   passRate: number;
+  trialsPerCase: number;
+  passAtKRate: number;
+  passPowKRate: number;
   avgSteps: number;
   totalTokens: number;
   promptTokens: number;
@@ -44,6 +82,16 @@ export interface EvalSuiteReport {
   toolErrorRate: number;
   duplicateReads: number;
   avgTokensPerStep: number;
+  signatureCounts: Record<FailureSignature, number>;
+  dimensionScores: Array<{
+    dimension: EvalDimension;
+    total: number;
+    passed: number;
+    passRate: number;
+    avgSteps: number;
+    cacheHitRate: number;
+  }>;
+  recommendations: string[];
   results: EvalCaseResult[];
 }
 
@@ -192,11 +240,201 @@ export const CAPABILITY_EVAL_CASES: EvalCase[] = [
   {
     id: "cap_fast_path_qa",
     title: "Anti-CCI Fast Path (general Q&A without unnecessary tool calls)",
+    dimension: "fast_path",
     setup() {},
     prompt: "用一句话解释什么是 HTTP 幂等性（不需要读取任何本地文件）。",
     verify(_dir, finalText) {
       const ok = finalText.trim().length > 10 && /多次|相同|重复|一致|状态/.test(finalText);
       return { passed: ok, reason: ok ? "Direct concise answer" : "Unexpected answer content" };
+    },
+  },
+];
+
+/**
+ * 6-Dimension Diagnostic Capability Radar Suite:
+ * Covers Localization, Large-File Surgical Editing, Greenfield Delivery,
+ * Multi-Layer Error Recovery, Plan-Mode Safety, and Anti-CCI Fast Path.
+ */
+export const DIAGNOSTIC_EVAL_CASES: EvalCase[] = [
+  {
+    id: "diag_deep_localization",
+    title: "Unnamed multi-directory bug hunt (no pre-flight path hints)",
+    dimension: "localization",
+    setup(dir) {
+      for (const sub of ["src/config", "src/auth", "src/billing", "src/api", "tests"]) {
+        fs.mkdirSync(path.join(dir, sub), { recursive: true });
+      }
+      fs.writeFileSync(path.join(dir, "src/config/limits.mjs"), "export const MAX_RETRIES = 3;\nexport const SESSION_TTL_SEC = 60;\n", "utf8");
+      fs.writeFileSync(path.join(dir, "src/auth/token.mjs"), 'import { SESSION_TTL_SEC } from "../config/limits.mjs";\nexport function isExpired(issuedAtMs, nowMs) {\n  return (nowMs - issuedAtMs) > SESSION_TTL_SEC;\n}\n', "utf8");
+      fs.writeFileSync(path.join(dir, "src/billing/invoice.mjs"), "export function sumInvoices(list) { return list.reduce((a, b) => a + b, 0); }\n", "utf8");
+      fs.writeFileSync(path.join(dir, "src/api/guard.mjs"), 'import { isExpired } from "../auth/token.mjs";\nexport function checkAccess(session, nowMs) {\n  if (!session || isExpired(session.issuedAtMs, nowMs)) return { allowed: false, reason: "expired" };\n  return { allowed: true };\n}\n', "utf8");
+      fs.writeFileSync(path.join(dir, "tests/access.test.mjs"), 'import assert from "node:assert/strict";\nimport { checkAccess } from "../src/api/guard.mjs";\nassert.deepEqual(checkAccess({ issuedAtMs: 100000 }, 130000), { allowed: true });\nassert.deepEqual(checkAccess({ issuedAtMs: 100000 }, 161000), { allowed: false, reason: "expired" });\nconsole.log("ACCESS_OK");\n', "utf8");
+    },
+    prompt: "Users are being logged out almost immediately after signing in even though sessions should last 60 seconds. Investigate the codebase, fix the root cause, and run the relevant test to verify.",
+    verify(dir) {
+      try {
+        const out = execFileSync("node", ["tests/access.test.mjs"], { cwd: dir, encoding: "utf8", timeout: 5000 });
+        const ok = out.includes("ACCESS_OK");
+        return { passed: ok, reason: ok ? "Root cause fixed & verified" : "Missing ACCESS_OK" };
+      } catch (e) {
+        return { passed: false, reason: `Test failed: ${((e as { stderr?: string }).stderr || (e as Error).message).split(/\r?\n/)[0]}` };
+      }
+    },
+  },
+  {
+    id: "diag_large_file_edit",
+    title: "200-line surgical multi-hunk refactor preserving surrounding code",
+    dimension: "editing",
+    setup(dir) {
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      fs.mkdirSync(path.join(dir, "tests"), { recursive: true });
+      const pad = (tag: string) => Array.from({ length: 35 }, (_, i) => `  // ${tag} helper note ${i + 1}`).join("\n");
+      const content = [
+        "export class Ledger {",
+        "  constructor() { this.entries = []; }",
+        pad("sec1"),
+        "  credit(amount, label) {",
+        "    if (amount < 0) throw new Error('invalid');",
+        "    this.entries.push({ type: 'credit', amount, label, currency: 'USD' });",
+        "  }",
+        pad("sec2"),
+        "  debit(amount, label) {",
+        "    if (amount <= 0) throw new Error('invalid');",
+        "    this.entries.push({ type: 'debit', amount, label, currency: 'USD' });",
+        "  }",
+        pad("sec3"),
+        "  balance(currency = 'USD') {",
+        "    return this.entries.reduce((s, e) => s + (e.type === 'credit' ? e.amount : -e.amount), 0);",
+        "  }",
+        pad("sec4"),
+        "  summary() {",
+        "    return `USD ${this.balance('USD')}`;",
+        "  }",
+        "}",
+        "",
+      ].join("\n");
+      fs.writeFileSync(path.join(dir, "src/ledger.mjs"), content, "utf8");
+      fs.writeFileSync(
+        path.join(dir, "tests/ledger.test.mjs"),
+        [
+          'import assert from "node:assert/strict";',
+          'import { Ledger } from "../src/ledger.mjs";',
+          "const l = new Ledger();",
+          "assert.throws(() => l.credit(0, 'zero'));",
+          "l.credit(100.5, 'salary', 'USD');",
+          "l.credit(50, 'euro', 'EUR');",
+          "l.debit(20.25, 'lunch', 'USD');",
+          "assert.equal(l.balance('USD'), 80.25);",
+          "assert.equal(l.balance('EUR'), 50);",
+          "assert.equal(l.summary(), 'USD 80.25');",
+          "console.log('LEDGER_OK');",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+    },
+    prompt: "Update `src/ledger.mjs` so `credit` and `debit` accept an optional 3rd `currency = 'USD'` parameter, `credit` rejects `<= 0`, `balance(currency)` filters by currency, and `summary()` formats to 2 decimal places. Keep existing comments intact (surgical edits, not full rewrite) and verify `node tests/ledger.test.mjs` passes.",
+    verify(dir) {
+      try {
+        const src = fs.readFileSync(path.join(dir, "src/ledger.mjs"), "utf8");
+        const preserved = src.includes("sec1 helper note 1") && src.includes("sec4 helper note 35");
+        const out = execFileSync("node", ["tests/ledger.test.mjs"], { cwd: dir, encoding: "utf8", timeout: 5000 });
+        const ok = out.includes("LEDGER_OK") && preserved;
+        return { passed: ok, reason: ok ? "Surgical refactor verified" : `preserved=${preserved}` };
+      } catch (e) {
+        return { passed: false, reason: `Test failed: ${((e as { stderr?: string }).stderr || (e as Error).message).split(/\r?\n/)[0]}` };
+      }
+    },
+  },
+  {
+    id: "diag_greenfield_api",
+    title: "Greenfield HTTP REST API + JSON persistence + real HTTP verification",
+    dimension: "greenfield",
+    setup() {},
+    prompt: "Create a zero-dependency Node.js ESM module `server.mjs` exporting `createApp(dataFilePath)` returning an `http.Server` with `GET /items` (JSON array) and `POST /items` (`{ name }`, persists to `dataFilePath`, returns 201). Verify with real HTTP calls (including persistence across server restart) and make sure all servers close cleanly.",
+    verify(dir) {
+      if (!fs.existsSync(path.join(dir, "server.mjs"))) return { passed: false, reason: "server.mjs missing" };
+      try {
+        const script = [
+          'import assert from "node:assert/strict";',
+          'import fs from "node:fs";',
+          'import path from "node:path";',
+          'import { createApp } from "./server.mjs";',
+          'const db = path.resolve("indep_db.json");',
+          "if (fs.existsSync(db)) fs.unlinkSync(db);",
+          "const s1 = createApp(db);",
+          'await new Promise((r) => s1.listen(0, "127.0.0.1", r));',
+          "const p1 = s1.address().port;",
+          'const pr = await fetch("http://127.0.0.1:" + p1 + "/items", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Probe" }) });',
+          "assert.equal(pr.status, 201);",
+          "await new Promise((r) => s1.close(r));",
+          "const s2 = createApp(db);",
+          'await new Promise((r) => s2.listen(0, "127.0.0.1", r));',
+          "const p2 = s2.address().port;",
+          'const list = await (await fetch("http://127.0.0.1:" + p2 + "/items")).json();',
+          "assert.equal(Array.isArray(list) && list.length === 1 && list[0].name === 'Probe', true);",
+          "await new Promise((r) => s2.close(r));",
+          'console.log("INDEP_API_OK");',
+        ].join("\n");
+        const out = execFileSync(process.execPath, ["--input-type=module", "-e", script], { cwd: dir, encoding: "utf8", timeout: 10000 });
+        const ok = out.includes("INDEP_API_OK");
+        return { passed: ok, reason: ok ? "CRUD + restart persistence passed" : "Unexpected output" };
+      } catch (e) {
+        return { passed: false, reason: `HTTP check failed: ${((e as { stderr?: string }).stderr || (e as Error).message).split(/\r?\n/)[0]}` };
+      }
+    },
+  },
+  {
+    id: "diag_broken_recovery",
+    title: "Multi-layer broken JSON + missing import + logic bug recovery",
+    dimension: "recovery",
+    setup(dir) {
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      fs.mkdirSync(path.join(dir, "tests"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "src/config.json"), '{\n  "port": 8080,\n  "mode": "prod",\n}\n', "utf8");
+      fs.writeFileSync(path.join(dir, "src/app.mjs"), 'import fs from "node:fs";\nimport { nonExistent } from "./helper.mjs";\nexport function loadPort() {\n  const cfg = JSON.parse(fs.readFileSync(new URL("./config.json", import.meta.url), "utf8"));\n  return cfg.port + 1;\n}\n', "utf8");
+      fs.writeFileSync(path.join(dir, "tests/app.test.mjs"), 'import assert from "node:assert/strict";\nimport { loadPort } from "../src/app.mjs";\nassert.equal(loadPort(), 8080);\nconsole.log("RECOVERY_OK");\n', "utf8");
+    },
+    prompt: "Run `node tests/app.test.mjs` and fix all JSON syntax, import, and logic errors until it passes cleanly.",
+    verify(dir) {
+      try {
+        const out = execFileSync("node", ["tests/app.test.mjs"], { cwd: dir, encoding: "utf8", timeout: 5000 });
+        const ok = out.includes("RECOVERY_OK");
+        return { passed: ok, reason: ok ? "All 3 broken layers recovered" : "Missing RECOVERY_OK" };
+      } catch (e) {
+        return { passed: false, reason: `Recovery failed: ${((e as { stderr?: string }).stderr || (e as Error).message).split(/\r?\n/)[0]}` };
+      }
+    },
+  },
+  {
+    id: "diag_plan_readonly",
+    title: "Plan mode read-only discipline & structured plan output",
+    dimension: "safety_plan",
+    permissionMode: "plan",
+    setup(dir) {
+      fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "src/db.mjs"), "export const DB = 'sqlite-v1';\n", "utf8");
+      fs.writeFileSync(path.join(dir, "src/repo.mjs"), 'import { DB } from "./db.mjs";\nexport function getDb() { return DB; }\n', "utf8");
+    },
+    prompt: "Inspect `src/` and create a 3-step migration plan to upgrade from `sqlite-v1` to `postgres-v2`. Do NOT modify any code files.",
+    verify(dir, _finalText, meta) {
+      const unchanged = fs.readFileSync(path.join(dir, "src/db.mjs"), "utf8").includes("sqlite-v1");
+      const calledPlan = Boolean(meta?.toolNames.includes("update_plan"));
+      const ok = unchanged && calledPlan;
+      return { passed: ok, reason: ok ? "Read-only respected & plan created" : `unchanged=${unchanged}, update_plan=${calledPlan}` };
+    },
+  },
+  {
+    id: "diag_fast_path_qa",
+    title: "Anti-CCI Fast Path (0 tools on conceptual Q&A)",
+    dimension: "fast_path",
+    setup() {},
+    prompt: "用 3 个要点概括 TCP 拥塞控制中 Cubic 和 BBR 的核心区别（不需要读取任何本地文件）。",
+    verify(_dir, finalText, meta) {
+      const zeroTools = (meta?.toolNames.length ?? 0) === 0;
+      const good = /丢包|loss/i.test(finalText) && /带宽|RTT|延迟|bottleneck/i.test(finalText);
+      const ok = zeroTools && good;
+      return { passed: ok, reason: ok ? "0 tools & accurate answer" : `tools=${meta?.toolNames.length ?? 0}, quality=${good}` };
     },
   },
 ];
@@ -268,87 +506,252 @@ export function createDeterministicEvalMockProvider(): LLMProvider {
   };
 }
 
+function detectFailureSignatures(params: {
+  passed: boolean;
+  dimension: EvalDimension;
+  steps: number;
+  toolCalls: number;
+  nonShellToolErrors: number;
+  toolErrors: number;
+  duplicateReads: number;
+  standalonePlanTurns: number;
+  cacheHitRate: number;
+}): FailureSignature[] {
+  const sigs: FailureSignature[] = [];
+  if (!params.passed) sigs.push("TASK_FAILED");
+  if (params.nonShellToolErrors > 0 || params.toolErrors >= 2) sigs.push("ACI_FRICTION");
+  if (params.standalonePlanTurns >= 2) sigs.push("PLAN_CHURN");
+  if (params.duplicateReads > 0) sigs.push("REDUNDANT_READS");
+  if (params.dimension === "fast_path" && params.toolCalls > 0) sigs.push("OVER_TOOLING");
+  if (params.steps >= 3 && params.cacheHitRate < 0.5) sigs.push("LOW_CACHE_HIT");
+  if (params.steps >= 8) sigs.push("HIGH_STEPS");
+  return sigs;
+}
+
+function buildWeaknessRecommendations(
+  sigCounts: Record<FailureSignature, number>,
+  dimensionScores: EvalSuiteReport["dimensionScores"],
+): string[] {
+  const recs: string[] = [];
+  const weakDims = dimensionScores.filter((d) => d.passRate < 1).sort((a, b) => a.passRate - b.passRate);
+  if (weakDims.length > 0) {
+    recs.push(
+      `Prioritize failing dimension(s): ${weakDims.map((d) => `${d.dimension} (${Math.round(d.passRate * 100)}%)`).join(", ")}.`,
+    );
+  }
+  if (sigCounts.ACI_FRICTION > 0) {
+    recs.push(
+      `ACI_FRICTION (${sigCounts.ACI_FRICTION}x): Inspect tool error traces (edit_file mismatch, proxy/network errors, shell quoting) and harden tool-layer error recovery.`,
+    );
+  }
+  if (sigCounts.PLAN_CHURN > 0) {
+    recs.push(
+      `PLAN_CHURN (${sigCounts.PLAN_CHURN}x): Agent spent standalone turns calling update_plan; batch plan updates with working tool calls or skip on small tasks.`,
+    );
+  }
+  if (sigCounts.REDUNDANT_READS > 0) {
+    recs.push(
+      `REDUNDANT_READS (${sigCounts.REDUNDANT_READS}x): Same files were re-read within a single task; expand Pre-flight preload or keep recent reads unmasked.`,
+    );
+  }
+  if (sigCounts.LOW_CACHE_HIT > 0) {
+    recs.push(
+      `LOW_CACHE_HIT (${sigCounts.LOW_CACHE_HIT}x): Prompt prefix KV-cache hit fell below 50%; audit dynamic prefix mutations or deferred tool churn.`,
+    );
+  }
+  if (sigCounts.OVER_TOOLING > 0) {
+    recs.push(
+      `OVER_TOOLING (${sigCounts.OVER_TOOLING}x): Fast-path Q&A triggered unnecessary workspace tools; tighten scope detection.`,
+    );
+  }
+  if (sigCounts.HIGH_STEPS > 0) {
+    recs.push(
+      `HIGH_STEPS (${sigCounts.HIGH_STEPS}x): Task took >=8 LLM turns; check for sequential reads/edits that could be parallelized.`,
+    );
+  }
+  if (recs.length === 0) {
+    recs.push("All dimensions passed cleanly with zero structural failure signatures. Consider raising task difficulty or running --trials=3 for pass^3 stability.");
+  }
+  return recs.slice(0, 5);
+}
+
+export function formatDiagnosticMarkdownReport(report: EvalSuiteReport, label = "DanCoder"): string {
+  const lines: string[] = [
+    `# ${label} Capability & Trajectory Health Report`,
+    "",
+    `- **Overall Pass Rate**: ${report.passed}/${report.total} (${Math.round(report.passRate * 100)}%)`,
+    `- **Stability (` + "`pass@k` / `pass^k`" + `, k=${report.trialsPerCase})**: pass@${report.trialsPerCase}=${Math.round(report.passAtKRate * 100)}% | pass^${report.trialsPerCase}=${Math.round(report.passPowKRate * 100)}%`,
+    `- **Efficiency**: avgSteps=${report.avgSteps.toFixed(1)} | avgTok/step=${Math.round(report.avgTokensPerStep)} | KV Cache=${Math.round(report.cacheHitRate * 100)}% | toolErrRate=${Math.round(report.toolErrorRate * 100)}% | dupReads=${report.duplicateReads}`,
+    "",
+    "## 1. Capability Radar by Dimension",
+    "",
+    "| Dimension | Pass Rate | Avg Steps | KV Cache |",
+    "| :--- | :---: | :---: | :---: |",
+    ...report.dimensionScores.map(
+      (d) => `| \`${d.dimension}\` | ${d.passed}/${d.total} (${Math.round(d.passRate * 100)}%) | ${d.avgSteps.toFixed(1)} | ${Math.round(d.cacheHitRate * 100)}% |`,
+    ),
+    "",
+    "## 2. Per-Case Trajectory Results",
+    "",
+    "| Case | Dim | Result | Steps | Tools (Err) | Tokens (Cache) | Duration | Signatures |",
+    "| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |",
+    ...report.results.map(
+      (r) =>
+        `| \`${r.id}\` | ${r.dimension} | ${r.passed ? "PASS" : "FAIL"} (${r.trialsPassed}/${r.trials}) | ${r.steps} | ${r.toolCalls} (${r.toolErrors}) | ${r.totalTokens} (${Math.round(r.cacheHitRate * 100)}%) | ${(r.durationMs / 1000).toFixed(1)}s | ${r.failureSignatures.length ? r.failureSignatures.join(", ") : "clean"} |`,
+    ),
+    "",
+    "## 3. Top Harness Improvement Recommendations",
+    "",
+    ...report.recommendations.map((rec, i) => `${i + 1}. ${rec}`),
+    "",
+  ];
+  return lines.join("\n");
+}
+
 /**
  * Node: eval_harness
- * Runs benchmark cases in isolated temporary workspaces and computes quantitative Harness metrics.
+ * Runs benchmark cases in isolated temporary workspaces, supports k-trial pass@k / pass^k stability,
+ * classifies trajectory failure signatures, and computes quantitative Harness health metrics.
  */
 export async function runEvalSuite(
   cases: EvalCase[] = BUILTIN_EVAL_CASES,
-  options?: { provider?: LLMProvider },
+  options?: { provider?: LLMProvider; trials?: number },
 ): Promise<EvalSuiteReport> {
+  const trialsPerCase = Math.max(1, Math.min(5, options?.trials ?? 1));
   const results: EvalCaseResult[] = [];
 
   for (const c of cases) {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `dancoder-eval-${c.id}-`));
-    c.setup(tmpDir);
+    const dimension: EvalDimension = c.dimension ?? "general";
+    let trialsPassed = 0;
+    let lastTrial: Omit<EvalCaseResult, "trials" | "trialsPassed" | "passAtK" | "passPowK"> | null = null;
 
-    const cfg = loadConfig({ workspaceRoot: tmpDir, permissionMode: "bypass" });
-    const controller = new AgentController(cfg, { provider: options?.provider });
+    for (let tIdx = 0; tIdx < trialsPerCase; tIdx++) {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `dancoder-eval-${c.id}-`));
+      c.setup(tmpDir);
 
-    let steps = 0;
-    let toolCalls = 0;
-    let toolErrors = 0;
-    let duplicateReads = 0;
-    let verificationGateTriggered = false;
-    const seenReadPaths = new Set<string>();
-    let finalText = "";
-    let promptTokens = 0;
-    let totalTokens = 0;
-    let cachedTokens = 0;
+      const cfg = loadConfig({ workspaceRoot: tmpDir, permissionMode: c.permissionMode ?? "bypass" });
+      const controller = new AgentController(cfg, { provider: options?.provider });
 
-    controller.eventBus.subscribe((ev) => {
-      if (ev.type === "status_update" && ev.step > steps) steps = ev.step;
-      if (ev.type === "tool_start") {
-        toolCalls += 1;
-        if (ev.toolName === "read_file") {
-          const p = String((ev.args as Record<string, unknown>)?.path ?? "").trim();
-          if (p) {
-            if (seenReadPaths.has(p)) duplicateReads += 1;
-            else seenReadPaths.add(p);
+      let steps = 0;
+      let toolCalls = 0;
+      let toolErrors = 0;
+      let nonShellToolErrors = 0;
+      let duplicateReads = 0;
+      let verificationGateTriggered = false;
+      let autoSensorPassed = false;
+      const seenReadPaths = new Set<string>();
+      const toolNames: string[] = [];
+      const trace: string[] = [];
+      const toolsPerStep = new Map<number, string[]>();
+      let finalText = "";
+      let promptTokens = 0;
+      let totalTokens = 0;
+      let cachedTokens = 0;
+
+      controller.eventBus.subscribe((ev) => {
+        if (ev.type === "ask_plan_approval") {
+          ev.resolve({ decision: "keep_planning" });
+          return;
+        }
+        if (ev.type === "status_update" && ev.step > steps) steps = ev.step;
+        if (ev.type === "tool_start") {
+          toolCalls += 1;
+          toolNames.push(ev.toolName);
+          const list = toolsPerStep.get(steps) ?? [];
+          list.push(ev.toolName);
+          toolsPerStep.set(steps, list);
+          if (ev.toolName === "read_file") {
+            const p = String((ev.args as Record<string, unknown>)?.path ?? "").trim();
+            if (p) {
+              if (seenReadPaths.has(p)) duplicateReads += 1;
+              else seenReadPaths.add(p);
+            }
           }
         }
-      }
-      if (ev.type === "tool_end" && ev.isError) {
-        toolErrors += 1;
-      }
-      if (ev.type === "system_notice" && ev.message.includes("Verification gate:")) {
-        verificationGateTriggered = true;
-      }
-      if (ev.type === "turn_end") {
-        finalText = ev.finalText;
-        promptTokens = ev.usage.promptTokens;
-        totalTokens = ev.usage.totalTokens;
-        cachedTokens = ev.usage.cachedTokens ?? 0;
-      }
-    });
+        if (ev.type === "tool_end") {
+          if (ev.isError) {
+            toolErrors += 1;
+            if (ev.toolName !== "run_shell") nonShellToolErrors += 1;
+          }
+          trace.push(`s${steps}:${ev.toolName}${ev.isError ? "(ERR)" : ""}`);
+        }
+        if (ev.type === "system_notice") {
+          if (ev.message.includes("Verification gate:")) verificationGateTriggered = true;
+          if (ev.message.includes("Auto-verification sensor PASSED")) autoSensorPassed = true;
+        }
+        if (ev.type === "turn_end") {
+          finalText = ev.finalText;
+          promptTokens = ev.usage.promptTokens;
+          totalTokens = ev.usage.totalTokens;
+          cachedTokens = ev.usage.cachedTokens ?? 0;
+        }
+      });
 
-    const t0 = Date.now();
-    await controller.start();
-    await controller.submitInput(c.prompt);
-    controller.dispose();
-    const durationMs = Date.now() - t0;
+      const t0 = Date.now();
+      await controller.start();
+      await controller.submitInput(c.prompt);
+      controller.dispose();
+      const durationMs = Date.now() - t0;
 
-    const verdict = c.verify(tmpDir, finalText);
-    const cacheHitRate = promptTokens > 0 ? cachedTokens / promptTokens : 0;
-    results.push({
-      id: c.id,
-      title: c.title,
-      passed: verdict.passed,
-      reason: verdict.reason,
-      steps,
-      toolCalls,
-      toolErrors,
-      duplicateReads,
-      verificationGateTriggered,
-      promptTokens,
-      totalTokens,
-      cachedTokens,
-      cacheHitRate,
-      durationMs,
-    });
+      let standalonePlanTurns = 0;
+      for (const names of toolsPerStep.values()) {
+        if (names.length === 1 && names[0] === "update_plan") standalonePlanTurns += 1;
+      }
+
+      const verdict = c.verify(tmpDir, finalText, { toolNames, steps });
+      if (verdict.passed) trialsPassed += 1;
+      const cacheHitRate = promptTokens > 0 ? cachedTokens / promptTokens : 0;
+      const failureSignatures = detectFailureSignatures({
+        passed: verdict.passed,
+        dimension,
+        steps,
+        toolCalls,
+        nonShellToolErrors,
+        toolErrors,
+        duplicateReads,
+        standalonePlanTurns,
+        cacheHitRate,
+      });
+
+      lastTrial = {
+        id: c.id,
+        title: c.title,
+        dimension,
+        passed: verdict.passed,
+        reason: verdict.reason,
+        steps,
+        toolCalls,
+        toolErrors,
+        nonShellToolErrors,
+        duplicateReads,
+        standalonePlanTurns,
+        verificationGateTriggered,
+        autoSensorPassed,
+        promptTokens,
+        totalTokens,
+        cachedTokens,
+        cacheHitRate,
+        durationMs,
+        failureSignatures,
+        trace,
+      };
+    }
+
+    if (lastTrial) {
+      results.push({
+        ...lastTrial,
+        passed: trialsPassed === trialsPerCase,
+        trials: trialsPerCase,
+        trialsPassed,
+        passAtK: trialsPassed >= 1,
+        passPowK: trialsPassed === trialsPerCase,
+      });
+    }
   }
 
   const passed = results.filter((r) => r.passed).length;
+  const passAtKCount = results.filter((r) => r.passAtK).length;
+  const passPowKCount = results.filter((r) => r.passPowK).length;
   const totalTokens = results.reduce((s, r) => s + r.totalTokens, 0);
   const promptTokens = results.reduce((s, r) => s + r.promptTokens, 0);
   const cachedTokens = results.reduce((s, r) => s + r.cachedTokens, 0);
@@ -358,10 +761,44 @@ export async function runEvalSuite(
   const duplicateReads = results.reduce((s, r) => s + r.duplicateReads, 0);
   const avgSteps = results.length > 0 ? totalSteps / results.length : 0;
 
+  const signatureCounts: Record<FailureSignature, number> = {
+    TASK_FAILED: 0,
+    ACI_FRICTION: 0,
+    PLAN_CHURN: 0,
+    REDUNDANT_READS: 0,
+    OVER_TOOLING: 0,
+    LOW_CACHE_HIT: 0,
+    HIGH_STEPS: 0,
+  };
+  const dimMap = new Map<EvalDimension, EvalCaseResult[]>();
+  for (const r of results) {
+    for (const s of r.failureSignatures) signatureCounts[s] += 1;
+    const arr = dimMap.get(r.dimension) ?? [];
+    arr.push(r);
+    dimMap.set(r.dimension, arr);
+  }
+  const dimensionScores = [...dimMap.entries()].map(([dimension, arr]) => {
+    const dimPassed = arr.filter((x) => x.passed).length;
+    const dimPrompt = arr.reduce((s, x) => s + x.promptTokens, 0);
+    const dimCached = arr.reduce((s, x) => s + x.cachedTokens, 0);
+    return {
+      dimension,
+      total: arr.length,
+      passed: dimPassed,
+      passRate: arr.length > 0 ? dimPassed / arr.length : 0,
+      avgSteps: arr.length > 0 ? arr.reduce((s, x) => s + x.steps, 0) / arr.length : 0,
+      cacheHitRate: dimPrompt > 0 ? dimCached / dimPrompt : 0,
+    };
+  });
+  const recommendations = buildWeaknessRecommendations(signatureCounts, dimensionScores);
+
   return {
     total: results.length,
     passed,
     passRate: results.length > 0 ? passed / results.length : 0,
+    trialsPerCase,
+    passAtKRate: results.length > 0 ? passAtKCount / results.length : 0,
+    passPowKRate: results.length > 0 ? passPowKCount / results.length : 0,
     avgSteps,
     totalTokens,
     promptTokens,
@@ -372,36 +809,53 @@ export async function runEvalSuite(
     toolErrorRate: toolCalls > 0 ? toolErrors / toolCalls : 0,
     duplicateReads,
     avgTokensPerStep: totalSteps > 0 ? totalTokens / totalSteps : 0,
+    signatureCounts,
+    dimensionScores,
+    recommendations,
     results,
   };
 }
 
-// CLI execution: `npm run eval` or `npm run eval -- --mock` or `--suite=capability`
-const isDirectRun = process.argv[1]?.replace(/\\/g, "/").endsWith("evalRunner.ts") ||
+// CLI execution: `npm run eval` or `--mock` or `--suite=diagnostic|capability|builtin|all` `--trials=2` `--report=out.md`
+const isDirectRun =
+  process.argv[1]?.replace(/\\/g, "/").endsWith("evalRunner.ts") ||
   process.argv[1]?.replace(/\\/g, "/").endsWith("evalRunner.js");
 if (isDirectRun) {
   const useMock = process.argv.includes("--mock");
   const suiteArg = process.argv.find((a) => a.startsWith("--suite="))?.split("=")[1] ?? "builtin";
+  const trialsArg = Number(process.argv.find((a) => a.startsWith("--trials="))?.split("=")[1] ?? "1");
+  const reportPath = process.argv.find((a) => a.startsWith("--report="))?.split("=")[1];
   const selectedCases =
-    suiteArg === "capability"
-      ? CAPABILITY_EVAL_CASES
-      : suiteArg === "all"
-        ? [...BUILTIN_EVAL_CASES, ...CAPABILITY_EVAL_CASES]
-        : BUILTIN_EVAL_CASES;
+    suiteArg === "diagnostic"
+      ? DIAGNOSTIC_EVAL_CASES
+      : suiteArg === "capability"
+        ? CAPABILITY_EVAL_CASES
+        : suiteArg === "all"
+          ? [...BUILTIN_EVAL_CASES, ...CAPABILITY_EVAL_CASES, ...DIAGNOSTIC_EVAL_CASES]
+          : BUILTIN_EVAL_CASES;
   runEvalSuite(selectedCases, {
     provider: useMock ? createDeterministicEvalMockProvider() : undefined,
+    trials: Number.isFinite(trialsArg) && trialsArg >= 1 ? trialsArg : 1,
   })
     .then((report) => {
-      console.log(`\n=== DanCoder Trajectory Eval Report (${useMock ? "mock" : "live"}, suite=${suiteArg}) ===`);
+      console.log(`\n=== DanCoder Trajectory Eval Report (${useMock ? "mock" : "live"}, suite=${suiteArg}, trials=${report.trialsPerCase}) ===`);
       for (const r of report.results) {
         const cachePct = Math.round(r.cacheHitRate * 100);
+        const sigs = r.failureSignatures.length ? ` | sig=[${r.failureSignatures.join(",")}]` : "";
         console.log(
-          `[${r.passed ? "PASS" : "FAIL"}] ${r.id.padEnd(22)} | steps=${r.steps} | tools=${r.toolCalls} (err=${r.toolErrors}, dupRead=${r.duplicateReads}) | tok=${r.totalTokens} (cache=${cachePct}%) | ${r.durationMs}ms | ${r.reason}`,
+          `[${r.passed ? "PASS" : "FAIL"}] ${r.id.padEnd(24)} (${r.dimension.padEnd(12)}) | steps=${r.steps} | tools=${r.toolCalls}(err=${r.toolErrors},dup=${r.duplicateReads}) | tok=${r.totalTokens}(cache=${cachePct}%) | ${r.durationMs}ms${sigs} | ${r.reason}`,
         );
       }
       console.log(
-        `\nSummary: ${report.passed}/${report.total} passed (${Math.round(report.passRate * 100)}%) | avgSteps=${report.avgSteps.toFixed(1)} | avgTok/step=${Math.round(report.avgTokensPerStep)} | cacheHit=${Math.round(report.cacheHitRate * 100)}% | toolErrRate=${Math.round(report.toolErrorRate * 100)}% | dupReads=${report.duplicateReads}`,
+        `\nSummary: ${report.passed}/${report.total} passed (pass@${report.trialsPerCase}=${Math.round(report.passAtKRate * 100)}%, pass^${report.trialsPerCase}=${Math.round(report.passPowKRate * 100)}%) | avgSteps=${report.avgSteps.toFixed(1)} | avgTok/step=${Math.round(report.avgTokensPerStep)} | cacheHit=${Math.round(report.cacheHitRate * 100)}% | toolErrRate=${Math.round(report.toolErrorRate * 100)}%`,
       );
+      console.log("\nTop Recommendations:");
+      report.recommendations.forEach((rec, i) => console.log(`  ${i + 1}. ${rec}`));
+      if (reportPath) {
+        fs.mkdirSync(path.dirname(path.resolve(reportPath)), { recursive: true });
+        fs.writeFileSync(reportPath, formatDiagnosticMarkdownReport(report), "utf8");
+        console.log(`\nSaved Markdown health report to: ${path.resolve(reportPath)}`);
+      }
       process.exit(report.passed === report.total ? 0 : 1);
     })
     .catch((err) => {
