@@ -146,7 +146,10 @@ interface ProviderRow {
   defaultModel?: string;
   apiVersion?: string;
   imageGenEnabled?: boolean;
+  imageGenProtocol?: "openai-images" | "gemini" | "openai-chat";
   imageGenModel?: string;
+  imageGenBaseUrl?: string;
+  hasImageGenApiKey?: boolean;
   proxyMode?: ProxyMode;
   proxyUrl?: string;
 }
@@ -182,7 +185,11 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
   const [showKey, setShowKey] = useState(false);
   const [provModel, setProvModel] = useState("deepseek-chat");
   const [provImageGen, setProvImageGen] = useState(false);
+  const [provImageProto, setProvImageProto] = useState<"openai-images" | "gemini" | "openai-chat">("openai-images");
   const [provImageModel, setProvImageModel] = useState("");
+  const [provImageBaseUrl, setProvImageBaseUrl] = useState("");
+  const [provImageApiKey, setProvImageApiKey] = useState("");
+  const [provHasImageApiKey, setProvHasImageApiKey] = useState(false);
   const [provProxyMode, setProvProxyMode] = useState<ProxyMode>("system");
   const [provProxyUrl, setProvProxyUrl] = useState("");
   const [saving, setSaving] = useState(false);
@@ -209,7 +216,10 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
         baseUrl: state.baseUrl,
         defaultModel: state.model,
         imageGenEnabled: state.imageGenEnabled,
+        imageGenProtocol: state.imageGenProtocol,
         imageGenModel: state.imageGenModel,
+        imageGenBaseUrl: state.imageGenBaseUrl,
+        hasImageGenApiKey: state.hasImageGenApiKey,
         proxyMode: state.proxyMode,
         proxyUrl: state.proxyUrl,
       });
@@ -238,7 +248,11 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
     setProvKey("");
     setShowKey(false);
     setProvImageGen(false);
+    setProvImageProto("openai-images");
     setProvImageModel("");
+    setProvImageBaseUrl("");
+    setProvImageApiKey("");
+    setProvHasImageApiKey(false);
     setProvProxyMode("system");
     setProvProxyUrl("");
     setFetchedModels([]);
@@ -259,7 +273,11 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
     setProvUrl(row.baseUrl);
     setProvModel(row.defaultModel || state.model);
     setProvImageGen(Boolean(row.imageGenEnabled));
+    setProvImageProto(row.imageGenProtocol ?? (row.protocol === "gemini" ? "gemini" : "openai-images"));
     setProvImageModel(row.imageGenModel || "");
+    setProvImageBaseUrl(row.imageGenBaseUrl || "");
+    setProvImageApiKey("");
+    setProvHasImageApiKey(Boolean(row.hasImageGenApiKey));
     setProvProxyMode(row.proxyMode ?? "system");
     setProvProxyUrl(row.proxyUrl || "");
     setProvKey("");
@@ -285,7 +303,10 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
           apiKey: provKey.trim() || undefined,
           model: provModel.trim() || state.model,
           imageGenEnabled: provImageGen,
+          imageGenProtocol: provImageProto,
           imageGenModel: provImageModel.trim() || undefined,
+          imageGenBaseUrl: provImageBaseUrl.trim() || undefined,
+          imageGenApiKey: provImageApiKey.trim() || undefined,
           proxyMode: provProxyMode,
           proxyUrl: provProxyMode === "custom" ? provProxyUrl.trim() : "",
         }),
@@ -317,7 +338,9 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
           baseUrl: row.baseUrl,
           model: row.defaultModel || state.model,
           imageGenEnabled: row.imageGenEnabled,
+          imageGenProtocol: row.imageGenProtocol,
           imageGenModel: row.imageGenModel,
+          imageGenBaseUrl: row.imageGenBaseUrl,
           proxyMode: row.proxyMode ?? "system",
           proxyUrl: row.proxyUrl ?? "",
         }),
@@ -859,16 +882,65 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
                 </button>
               </div>
               {provImageGen && (
-                <div>
-                  <label className="mb-1 block text-[11.5px] font-medium text-zinc-600">
-                    生图模型名（留空默认 {provProtocol === "gemini" ? "gemini-2.5-flash-image-preview" : "gpt-image-1"}）
-                  </label>
-                  <input
-                    value={provImageModel}
-                    onChange={(e) => setProvImageModel(e.target.value)}
-                    placeholder={provProtocol === "gemini" ? "gemini-2.5-flash-image-preview" : "gpt-image-1 / dall-e-3 / flux"}
-                    className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
-                  />
+                <div className="space-y-3 border-t border-zinc-200/80 pt-3">
+                  <div>
+                    <label className="mb-1 block text-[11.5px] font-medium text-zinc-700">图片 API 协议</label>
+                    <select
+                      value={provImageProto}
+                      onChange={(e) =>
+                        setProvImageProto(e.target.value as "openai-images" | "gemini" | "openai-chat")
+                      }
+                      className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
+                    >
+                      <option value="openai-images">OpenAI 兼容 Images (/images/generations)</option>
+                      <option value="gemini">Google Gemini 原生生图 (:generateContent)</option>
+                      <option value="openai-chat">Chat Completions 多模态中转 (/chat/completions)</option>
+                    </select>
+                    <p className="mt-1 text-[11px] text-zinc-400">
+                      选择服务商支持的图片 API 格式；使用中转站时以中转站对外提供的格式为准。
+                    </p>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11.5px] font-medium text-zinc-700">
+                      生图模型 <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      value={provImageModel}
+                      onChange={(e) => setProvImageModel(e.target.value)}
+                      placeholder={
+                        provImageProto === "gemini"
+                          ? "gemini-2.5-flash-image-preview"
+                          : "gpt-image-1 / dall-e-3 / flux"
+                      }
+                      className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
+                    />
+                    <p className="mt-1 text-[11px] text-zinc-400">
+                      必填，请填写该上游暴露的生图模型 ID。
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11.5px] font-medium text-zinc-700">生图 API 地址</label>
+                      <input
+                        value={provImageBaseUrl}
+                        onChange={(e) => setProvImageBaseUrl(e.target.value)}
+                        placeholder="https://api.example.com/v1"
+                        className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
+                      />
+                      <p className="mt-1 text-[11px] text-zinc-400">可选，留空则复用聊天服务商的接口地址。</p>
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11.5px] font-medium text-zinc-700">生图 API Key</label>
+                      <input
+                        type="password"
+                        value={provImageApiKey}
+                        onChange={(e) => setProvImageApiKey(e.target.value)}
+                        placeholder={provHasImageApiKey ? "已保存（留空保持不变）" : "sk-..."}
+                        className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
+                      />
+                      <p className="mt-1 text-[11px] text-zinc-400">可选，留空则复用聊天服务商的 API Key。</p>
+                    </div>
+                  </div>
                 </div>
               )}
             </div>

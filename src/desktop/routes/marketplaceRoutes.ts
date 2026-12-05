@@ -122,7 +122,13 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
         const protocol = (allowedProtos.has(rawProto) ? rawProto : "openai") as import("../../contracts/types.js").ProviderProtocol;
         const apiVersion = typeof body.apiVersion === "string" ? body.apiVersion.trim() : undefined;
         const imageGenEnabled = typeof body.imageGenEnabled === "boolean" ? body.imageGenEnabled : undefined;
+        const rawImgProto = String(body.imageGenProtocol ?? "openai-images");
+        const imageGenProtocol = (
+          rawImgProto === "gemini" || rawImgProto === "openai-chat" ? rawImgProto : "openai-images"
+        ) as import("../../contracts/types.js").ImageGenProtocol;
         const imageGenModel = typeof body.imageGenModel === "string" ? body.imageGenModel.trim() : undefined;
+        const imageGenBaseUrl = typeof body.imageGenBaseUrl === "string" ? body.imageGenBaseUrl.trim() : undefined;
+        const imageGenApiKey = typeof body.imageGenApiKey === "string" ? body.imageGenApiKey.trim() : undefined;
         const rawProxyMode = String(body.proxyMode ?? "system");
         const proxyMode = (
           rawProxyMode === "direct" || rawProxyMode === "custom" ? rawProxyMode : "system"
@@ -132,6 +138,11 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
           sendJson(res, 400, { error: "baseUrl is required" });
           return true;
         }
+        const existingIdx = controller.config.providers.findIndex(
+          (p) => p.name.toLowerCase() === name.toLowerCase(),
+        );
+        const prevProfile = existingIdx >= 0 ? controller.config.providers[existingIdx] : undefined;
+        const resolvedImgKey = imageGenApiKey || prevProfile?.imageGenApiKey || undefined;
         controller.updateProviderRuntime({
           baseUrl,
           apiKey: apiKey || controller.config.apiKey,
@@ -139,7 +150,10 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
           protocol,
           apiVersion,
           imageGenEnabled,
+          imageGenProtocol,
           imageGenModel,
+          imageGenBaseUrl,
+          imageGenApiKey: resolvedImgKey,
           proxyMode,
           proxyUrl: proxyMode === "custom" ? proxyUrl : "",
         });
@@ -151,13 +165,13 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
           defaultModel: model || controller.config.model,
           apiVersion,
           imageGenEnabled,
+          imageGenProtocol,
           imageGenModel,
+          imageGenBaseUrl,
+          imageGenApiKey: resolvedImgKey,
           proxyMode,
           proxyUrl: proxyMode === "custom" ? proxyUrl : "",
         });
-        const existingIdx = controller.config.providers.findIndex(
-          (p) => p.name.toLowerCase() === name.toLowerCase(),
-        );
         const updatedProfile = {
           name,
           protocol,
@@ -166,7 +180,10 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
           defaultModel: model || controller.config.model,
           apiVersion,
           imageGenEnabled,
+          imageGenProtocol,
           imageGenModel,
+          imageGenBaseUrl,
+          imageGenApiKey: resolvedImgKey,
           proxyMode,
           proxyUrl: proxyMode === "custom" ? proxyUrl : "",
         };

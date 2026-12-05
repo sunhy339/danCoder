@@ -177,7 +177,10 @@ export async function startDesktopBridgeServer(
       baseUrl: controller.config.baseUrl,
       protocol: controller.config.protocol ?? "openai",
       imageGenEnabled: Boolean(controller.config.imageGenEnabled),
+      imageGenProtocol: controller.config.imageGenProtocol ?? "openai-images",
       imageGenModel: controller.config.imageGenModel ?? "",
+      imageGenBaseUrl: controller.config.imageGenBaseUrl ?? "",
+      hasImageGenApiKey: Boolean(controller.config.imageGenApiKey),
       proxyMode: controller.config.proxyMode ?? "system",
       proxyUrl: controller.config.proxyUrl ?? "",
       providers: controller.config.providers.map((p) => ({
@@ -187,7 +190,10 @@ export async function startDesktopBridgeServer(
         defaultModel: p.defaultModel,
         apiVersion: p.apiVersion,
         imageGenEnabled: Boolean(p.imageGenEnabled),
+        imageGenProtocol: p.imageGenProtocol ?? "openai-images",
         imageGenModel: p.imageGenModel ?? "",
+        imageGenBaseUrl: p.imageGenBaseUrl ?? "",
+        hasImageGenApiKey: Boolean(p.imageGenApiKey),
         proxyMode: p.proxyMode ?? "system",
         proxyUrl: p.proxyUrl ?? "",
       })),
@@ -253,6 +259,15 @@ export async function startDesktopBridgeServer(
       return;
     }
     broadcast(ev as unknown as Record<string, unknown>);
+    if (
+      (ev.type === "tool_end" &&
+        /^(delegate_subagent|spawn_subagent|check_subagent|send_subagent_message|start_background_task|stop_background_task)$/i.test(
+          ev.toolName,
+        )) ||
+      (ev.type === "system_notice" && ev.message.includes("[subagent:"))
+    ) {
+      broadcast({ type: "state_snapshot", state: buildStateSnapshot() });
+    }
   });
 
   await controller.start();

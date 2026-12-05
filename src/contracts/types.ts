@@ -43,6 +43,7 @@ export interface PermissionRules {
 }
 
 export type ProviderProtocol = "openai" | "openai-responses" | "anthropic" | "gemini" | "azure-openai";
+export type ImageGenProtocol = "openai-images" | "gemini" | "openai-chat";
 export type ProxyMode = "system" | "direct" | "custom";
 
 export interface ProviderProfile {
@@ -53,7 +54,10 @@ export interface ProviderProfile {
   defaultModel?: string;
   apiVersion?: string;
   imageGenEnabled?: boolean;
+  imageGenProtocol?: ImageGenProtocol;
   imageGenModel?: string;
+  imageGenBaseUrl?: string;
+  imageGenApiKey?: string;
   proxyMode?: ProxyMode;
   proxyUrl?: string;
 }
@@ -78,7 +82,10 @@ export interface DanCoderConfig {
   protocol?: ProviderProtocol;
   apiVersion?: string;
   imageGenEnabled?: boolean;
+  imageGenProtocol?: ImageGenProtocol;
   imageGenModel?: string;
+  imageGenBaseUrl?: string;
+  imageGenApiKey?: string;
   proxyMode?: ProxyMode;
   proxyUrl?: string;
   model: string;

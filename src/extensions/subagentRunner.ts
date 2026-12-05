@@ -116,6 +116,43 @@ export class SubagentRunner {
     }
   }
 
+  private getIndexPath(): string {
+    return path.join(this.deps.getParentSessionDir(), "subagents", "index.json");
+  }
+
+  private persistIndex(): void {
+    try {
+      const idxPath = this.getIndexPath();
+      fs.mkdirSync(path.dirname(idxPath), { recursive: true });
+      const merged = this.listSummaries();
+      fs.writeFileSync(idxPath, JSON.stringify(merged, null, 2), "utf8");
+    } catch {
+      // Best-effort persistence
+    }
+  }
+
+  private loadPersistedSummaries(): Array<{
+    id: string;
+    role: string;
+    task: string;
+    status: string;
+    startedAt: number;
+    finishedAt?: number;
+    tokens: number;
+    readOnly: boolean;
+    traceCount: number;
+    lastStep?: string;
+  }> {
+    try {
+      const idxPath = this.getIndexPath();
+      if (!fs.existsSync(idxPath)) return [];
+      const parsed = JSON.parse(fs.readFileSync(idxPath, "utf8"));
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
   listSummaries(): Array<{
     id: string;
     role: string;
@@ -128,18 +165,45 @@ export class SubagentRunner {
     traceCount: number;
     lastStep?: string;
   }> {
-    return [...this.agents.values()].map((r) => ({
-      id: r.id,
-      role: r.role,
-      task: r.task,
-      status: r.status,
-      startedAt: r.startedAt,
-      finishedAt: r.finishedAt,
-      tokens: r.tokens,
-      readOnly: r.readOnly,
-      traceCount: r.trace.length,
-      lastStep: r.trace[r.trace.length - 1],
-    }));
+    const map = new Map<
+      string,
+      {
+        id: string;
+        role: string;
+        task: string;
+        status: string;
+        startedAt: number;
+        finishedAt?: number;
+        tokens: number;
+        readOnly: boolean;
+        traceCount: number;
+        lastStep?: string;
+      }
+    >();
+    for (const item of this.loadPersistedSummaries()) {
+      if (item && typeof item.id === "string") {
+        // Any persisted "running" entry from a dead process is marked done/stopped
+        map.set(item.id, item.status === "running" ? { ...item, status: "done" } : item);
+      }
+    }
+    const parentDir = path.resolve(this.deps.getParentSessionDir());
+    for (const r of this.agents.values()) {
+      const recDir = path.resolve(path.dirname(r.session.sessionDir));
+      if (!recDir.startsWith(parentDir)) continue;
+      map.set(r.id, {
+        id: r.id,
+        role: r.role,
+        task: r.task,
+        status: r.status,
+        startedAt: r.startedAt,
+        finishedAt: r.finishedAt,
+        tokens: r.tokens,
+        readOnly: r.readOnly,
+        traceCount: r.trace.length,
+        lastStep: r.trace[r.trace.length - 1],
+      });
+    }
+    return [...map.values()].sort((a, b) => a.startedAt - b.startedAt);
   }
 
   getDetail(id: string): {
@@ -411,6 +475,7 @@ export class SubagentRunner {
           activePromise: null,
         };
         this.agents.set(agentId, record);
+        this.persistIndex();
 
         this.deps.parentEventBus.emit({
           type: "system_notice",
@@ -437,6 +502,7 @@ export class SubagentRunner {
 
             const header = `[Subagent Report · ${args.role} (#${agentId}) | tokens: ${result.usage.totalTokens} | session: ${childSession.sessionId}]`;
             record.lastOutput = `${header}\n\n${result.finalText || "(empty output)"}${wtNote}`;
+            this.persistIndex();
 
             this.deps.parentEventBus.emit({
               type: "system_notice",
@@ -448,6 +514,7 @@ export class SubagentRunner {
             record.status = "error";
             record.finishedAt = Date.now();
             record.lastOutput = `Subagent failed: ${(err as Error).message}`;
+            this.persistIndex();
             this.deps.parentEventBus.emit({
               type: "system_notice",
               level: "error",

@@ -53,6 +53,7 @@ interface ChatAreaProps {
   workspaces?: WorkspaceEntry[];
   timeline: TimelineItem[];
   busy: boolean;
+  turnStartedAt?: number;
   tokensPerSec?: number;
   agentStatus: { state: string; step: number };
   onSwitchWorkspace?: (path: string) => void;
@@ -90,6 +91,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   workspaces = [],
   timeline,
   busy,
+  turnStartedAt = 0,
   tokensPerSec = 0,
   agentStatus,
   onSwitchWorkspace,
@@ -439,12 +441,13 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       setElapsedSec(0);
       return;
     }
-    const start = Date.now();
+    const start = turnStartedAt > 0 ? turnStartedAt : Date.now();
+    setElapsedSec(Math.max(0, (Date.now() - start) / 1000));
     const timer = setInterval(() => {
-      setElapsedSec((Date.now() - start) / 1000);
+      setElapsedSec(Math.max(0, (Date.now() - start) / 1000));
     }, 100);
     return () => clearInterval(timer);
-  }, [busy]);
+  }, [busy, turnStartedAt]);
 
   const scrollBoxRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);

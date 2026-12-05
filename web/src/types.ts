@@ -56,7 +56,10 @@ export interface AppState {
   baseUrl: string;
   protocol?: "openai" | "openai-responses" | "anthropic" | "gemini" | "azure-openai";
   imageGenEnabled?: boolean;
+  imageGenProtocol?: "openai-images" | "gemini" | "openai-chat";
   imageGenModel?: string;
+  imageGenBaseUrl?: string;
+  hasImageGenApiKey?: boolean;
   proxyMode?: "system" | "direct" | "custom";
   proxyUrl?: string;
   providers?: Array<{
@@ -66,7 +69,10 @@ export interface AppState {
     defaultModel?: string;
     apiVersion?: string;
     imageGenEnabled?: boolean;
+    imageGenProtocol?: "openai-images" | "gemini" | "openai-chat";
     imageGenModel?: string;
+    imageGenBaseUrl?: string;
+    hasImageGenApiKey?: boolean;
     proxyMode?: "system" | "direct" | "custom";
     proxyUrl?: string;
   }>;

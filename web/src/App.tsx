@@ -123,6 +123,7 @@ export const App: React.FC = () => {
     chars: 0,
   });
   const [tokensPerSec, setTokensPerSec] = useState(0);
+  const [turnStartedAt, setTurnStartedAt] = useState(0);
 
   const upsertSessionTab = (sessionId: string, title: string) => {
     setOpenSessionTabs((prev) => {
@@ -347,11 +348,13 @@ export const App: React.FC = () => {
           }
           prevBusyRef.current = nextBusy;
           setAgentStatus({ state: ev.state, step: ev.step ?? 0, sessionId: evSid || undefined });
+          setTurnStartedAt((prev) => (nextBusy ? (prev > 0 ? prev : Date.now()) : 0));
           if (ev.state === "idle") void refreshState();
           break;
         }
         case "status_update": {
           setAgentStatus({ state: ev.state, step: ev.step, sessionId: evSid || undefined });
+          setTurnStartedAt((prev) => (ev.state !== "idle" ? (prev > 0 ? prev : Date.now()) : 0));
           setState((prev) =>
             prev
               ? {
@@ -362,6 +365,12 @@ export const App: React.FC = () => {
                 }
               : prev,
           );
+          break;
+        }
+        case "state_snapshot": {
+          if (ev.state) {
+            setState(ev.state as AppState);
+          }
           break;
         }
         case "notification": {
@@ -423,6 +432,7 @@ export const App: React.FC = () => {
             ),
           );
           setQueuedSteers([]);
+          setTurnStartedAt(0);
           void refreshState();
           break;
         }
@@ -1250,6 +1260,7 @@ export const App: React.FC = () => {
                         workspaces={workspaces}
                         timeline={timeline}
                         busy={busy}
+                        turnStartedAt={turnStartedAt}
                         tokensPerSec={tokensPerSec}
                         agentStatus={agentStatus}
                         onSwitchWorkspace={(p) => void handleSwitchWorkspace(p)}

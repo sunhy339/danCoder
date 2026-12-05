@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import type { DanCoderConfig, ToolDefinition } from "../contracts/types.js";
+import type { DanCoderConfig, ImageGenProtocol, ToolDefinition } from "../contracts/types.js";
+import { proxyFetch } from "../core/proxyFetch.js";
 
 function sanitizeOutputPath(workspaceRoot: string, rawPath?: string): { abs: string; rel: string } {
   const defaultRel = `assets/generated-${Date.now()}.png`;
@@ -64,7 +65,9 @@ export function createImageGenTool(getConfig: () => DanCoderConfig): ToolDefinit
           isError: true,
         };
       }
-      if (!cfg.apiKey) {
+      const effectiveApiKey = (cfg.imageGenApiKey || activeProfile?.imageGenApiKey || cfg.apiKey || "").trim();
+      const effectiveBaseUrl = (cfg.imageGenBaseUrl || activeProfile?.imageGenBaseUrl || cfg.baseUrl || "").trim();
+      if (!effectiveApiKey) {
         return { output: "当前服务商未配置 API Key，无法调用图片生成接口。", isError: true };
       }
 
@@ -72,18 +75,23 @@ export function createImageGenTool(getConfig: () => DanCoderConfig): ToolDefinit
         (cfg.imageGenModel || activeProfile?.imageGenModel || "").trim() ||
         (cfg.protocol === "gemini" ? "gemini-2.5-flash-image-preview" : "gpt-image-1");
 
+      const imageProtocol: ImageGenProtocol =
+        cfg.imageGenProtocol ||
+        activeProfile?.imageGenProtocol ||
+        (cfg.protocol === "gemini" || /^gemini-/i.test(imageModel) ? "gemini" : "openai-images");
+
       const { abs, rel } = sanitizeOutputPath(ctx.workspaceRoot, args.output_path);
       fs.mkdirSync(path.dirname(abs), { recursive: true });
 
       try {
         let imgBuf: Buffer | null = null;
 
-        if (cfg.protocol === "gemini" || /^gemini-/i.test(imageModel)) {
+        if (imageProtocol === "gemini") {
           // Gemini native image generation
-          const base = (cfg.baseUrl || "https://generativelanguage.googleapis.com/v1beta").replace(/\/+$/, "");
+          const base = (effectiveBaseUrl || "https://generativelanguage.googleapis.com/v1beta").replace(/\/+$/, "");
           const modelPath = imageModel.startsWith("models/") ? imageModel : `models/${imageModel}`;
-          const endpoint = `${base}/${modelPath}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
-          const res = await fetch(endpoint, {
+          const endpoint = `${base}/${modelPath}:generateContent?key=${encodeURIComponent(effectiveApiKey)}`;
+          const res = await proxyFetch(endpoint, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -104,17 +112,63 @@ export function createImageGenTool(getConfig: () => DanCoderConfig): ToolDefinit
           if (inline) {
             imgBuf = Buffer.from(inline, "base64");
           }
+        } else if (imageProtocol === "openai-chat") {
+          // OpenAI Chat Completions multimodal image relay (/chat/completions)
+          const base = effectiveBaseUrl.replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
+          const endpoint = `${base}/chat/completions`;
+          const res = await proxyFetch(endpoint, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${effectiveApiKey}`,
+            },
+            body: JSON.stringify({
+              model: imageModel,
+              messages: [{ role: "user", content: args.prompt }],
+              stream: false,
+            }),
+            signal: ctx.abortSignal,
+          });
+          if (!res.ok) {
+            const errText = await res.text().catch(() => "");
+            return { output: `Chat 生图接口返回错误 (HTTP ${res.status}): ${errText.slice(0, 400)}`, isError: true };
+          }
+          const json = (await res.json()) as {
+            choices?: Array<{ message?: { content?: string | Array<{ type?: string; image_url?: { url?: string } }> } }>;
+          };
+          const content = json.choices?.[0]?.message?.content;
+          let imgUrl = "";
+          let b64 = "";
+          if (typeof content === "string") {
+            const b64Match = /data:image\/[a-zA-Z0-9+.-]+;base64,([A-Za-z0-9+/=]+)/.exec(content);
+            if (b64Match) b64 = b64Match[1];
+            else {
+              const mdUrl = /!\[[^\]]*\]\((https?:\/\/[^)\s]+)\)/.exec(content) || /(https?:\/\/\S+\.(?:png|jpg|jpeg|webp))/i.exec(content);
+              if (mdUrl) imgUrl = mdUrl[1];
+            }
+          } else if (Array.isArray(content)) {
+            const urlPart = content.find((p) => p.image_url?.url)?.image_url?.url ?? "";
+            const b64Match = /data:image\/[a-zA-Z0-9+.-]+;base64,([A-Za-z0-9+/=]+)/.exec(urlPart);
+            if (b64Match) b64 = b64Match[1];
+            else if (/^https?:\/\//i.test(urlPart)) imgUrl = urlPart;
+          }
+          if (b64) {
+            imgBuf = Buffer.from(b64, "base64");
+          } else if (imgUrl) {
+            const dl = await proxyFetch(imgUrl, { signal: ctx.abortSignal });
+            if (dl.ok) imgBuf = Buffer.from(await dl.arrayBuffer());
+          }
         } else {
           // OpenAI-compatible /images/generations
-          const base = cfg.baseUrl.replace(/\/+$/, "").replace(/\/responses$/, "");
+          const base = effectiveBaseUrl.replace(/\/+$/, "").replace(/\/responses$/, "");
           const endpoint = `${base}/images/generations`;
           const headers: Record<string, string> = {
             "Content-Type": "application/json",
             ...(cfg.protocol === "azure-openai"
-              ? { "api-key": cfg.apiKey }
-              : { Authorization: `Bearer ${cfg.apiKey}` }),
+              ? { "api-key": effectiveApiKey }
+              : { Authorization: `Bearer ${effectiveApiKey}` }),
           };
-          const res = await fetch(endpoint, {
+          const res = await proxyFetch(endpoint, {
             method: "POST",
             headers,
             body: JSON.stringify({
@@ -136,7 +190,7 @@ export function createImageGenTool(getConfig: () => DanCoderConfig): ToolDefinit
           if (first?.b64_json) {
             imgBuf = Buffer.from(first.b64_json, "base64");
           } else if (first?.url) {
-            const dl = await fetch(first.url, { signal: ctx.abortSignal });
+            const dl = await proxyFetch(first.url, { signal: ctx.abortSignal });
             if (dl.ok) {
               imgBuf = Buffer.from(await dl.arrayBuffer());
             }

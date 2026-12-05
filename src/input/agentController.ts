@@ -691,7 +691,30 @@ export class AgentController {
     this.permissionGate.setMode(mode);
     if (recordForSession && this.session?.sessionId) {
       this.sessionPermissionModes.set(this.session.sessionId, mode);
+      try {
+        fs.mkdirSync(this.session.sessionDir, { recursive: true });
+        fs.writeFileSync(
+          path.join(this.session.sessionDir, "session-mode.json"),
+          JSON.stringify({ permissionMode: mode, updatedAt: Date.now() }),
+          "utf8",
+        );
+      } catch {
+        // best-effort persistence
+      }
     }
+  }
+
+  private readPersistedSessionMode(sessionDir: string): PermissionMode | null {
+    try {
+      const p = path.join(sessionDir, "session-mode.json");
+      if (!fs.existsSync(p)) return null;
+      const parsed = JSON.parse(fs.readFileSync(p, "utf8")) as { permissionMode?: string };
+      const m = parsed.permissionMode;
+      if (m === "default" || m === "auto-edit" || m === "plan" || m === "bypass") return m;
+    } catch {
+      // ignore
+    }
+    return null;
   }
 
   cyclePermissionMode(): PermissionMode {
@@ -816,7 +839,10 @@ export class AgentController {
     protocol?: import("../contracts/types.js").ProviderProtocol;
     apiVersion?: string;
     imageGenEnabled?: boolean;
+    imageGenProtocol?: import("../contracts/types.js").ImageGenProtocol;
     imageGenModel?: string;
+    imageGenBaseUrl?: string;
+    imageGenApiKey?: string;
     proxyMode?: import("../contracts/types.js").ProxyMode;
     proxyUrl?: string;
   }): void {
@@ -826,11 +852,15 @@ export class AgentController {
     if (opts.protocol) this.config.protocol = opts.protocol;
     if (opts.apiVersion !== undefined) this.config.apiVersion = opts.apiVersion;
     if (opts.imageGenEnabled !== undefined) this.config.imageGenEnabled = opts.imageGenEnabled;
+    if (opts.imageGenProtocol !== undefined) this.config.imageGenProtocol = opts.imageGenProtocol;
     if (opts.imageGenModel !== undefined) this.config.imageGenModel = opts.imageGenModel;
+    if (opts.imageGenBaseUrl !== undefined) this.config.imageGenBaseUrl = opts.imageGenBaseUrl;
+    if (opts.imageGenApiKey !== undefined) this.config.imageGenApiKey = opts.imageGenApiKey;
     if (opts.proxyMode !== undefined) this.config.proxyMode = opts.proxyMode;
     if (opts.proxyUrl !== undefined) this.config.proxyUrl = opts.proxyUrl;
     this.cachedModels = null;
     this.provider = this.buildProvider();
+    this.toolPipeline = this.createPipeline();
     this.reactLoop = this.createLoop();
   }
 
@@ -1020,7 +1050,11 @@ export class AgentController {
           this.checkpointManager.switchSessionDir(this.session.sessionDir);
           this.reactLoop.setCumulativeUsage(this.session.getCumulativeUsage());
           this.permissionGate.clearSessionAllowed();
-          const savedMode = this.sessionPermissionModes.get(targetId) ?? this.defaultPermissionMode;
+          const savedMode =
+            this.sessionPermissionModes.get(targetId) ??
+            this.readPersistedSessionMode(this.session.sessionDir) ??
+            this.config.permissionMode ??
+            this.defaultPermissionMode;
           this.applySessionPermissionMode(savedMode, false);
           return true;
         },
