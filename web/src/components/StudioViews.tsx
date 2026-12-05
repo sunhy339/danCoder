@@ -62,6 +62,12 @@ export const SettingsView: React.FC<{
 
   const [maxCtx, setMaxCtx] = useState(String(state.maxContextTokens));
   const [ratio, setRatio] = useState(String(Math.round(state.compactThresholdRatio * 100)));
+  useEffect(() => {
+    setMaxCtx(String(state.maxContextTokens));
+  }, [state.maxContextTokens, state.model]);
+  useEffect(() => {
+    setRatio(String(Math.round(state.compactThresholdRatio * 100)));
+  }, [state.compactThresholdRatio]);
   const [fastModelInput, setFastModelInput] = useState(state.fastModel ?? "");
   const [streamTimeoutSec, setStreamTimeoutSec] = useState(
     String(Math.round((state.streamIdleTimeoutMs ?? 90_000) / 1000)),
@@ -269,9 +275,11 @@ export const SettingsView: React.FC<{
                 <div className="text-[14px] font-semibold text-zinc-900">上下文窗口与自动压缩</div>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div className="space-y-2">
-                    <label className="block text-[12px] font-medium text-zinc-600">最大上下文预算 (tokens)</label>
+                    <label className="block text-[12px] font-medium text-zinc-600">
+                      当前模型上下文上限（<span className="font-mono text-zinc-800">{state.model}</span>）
+                    </label>
                     <div className="flex flex-wrap gap-1.5">
-                      {[64000, 128000, 200000].map((preset) => {
+                      {[64000, 128000, 200000, 1000000].map((preset) => {
                         const active = Number(maxCtx) === preset;
                         return (
                           <button
@@ -279,7 +287,7 @@ export const SettingsView: React.FC<{
                             type="button"
                             onClick={() => {
                               setMaxCtx(String(preset));
-                              onQuickCommand(`/config set maxContextTokens ${preset}`);
+                              onQuickCommand(`/config set modelContext ${preset}`);
                             }}
                             className={`rounded-lg border px-2.5 py-1 font-mono text-[11.5px] transition-colors cursor-pointer ${
                               active
@@ -287,7 +295,7 @@ export const SettingsView: React.FC<{
                                 : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
                             }`}
                           >
-                            {preset / 1000}k
+                            {preset >= 1000000 ? `${preset / 1000000}M` : `${preset / 1000}k`}
                           </button>
                         );
                       })}
@@ -296,12 +304,12 @@ export const SettingsView: React.FC<{
                         onChange={(e) => setMaxCtx(e.target.value)}
                         onBlur={() => {
                           if (maxCtx.trim() && Number(maxCtx) !== state.maxContextTokens) {
-                            onQuickCommand(`/config set maxContextTokens ${maxCtx.trim()}`);
+                            onQuickCommand(`/config set modelContext ${maxCtx.trim()}`);
                           }
                         }}
                         onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            onQuickCommand(`/config set maxContextTokens ${maxCtx.trim()}`);
+                          if (e.key === "Enter" && maxCtx.trim()) {
+                            onQuickCommand(`/config set modelContext ${maxCtx.trim()}`);
                           }
                         }}
                         className="w-24 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"

@@ -6,6 +6,7 @@ import type {
   SandboxMode,
 } from "../contracts/types.js";
 import type { PermissionGate } from "../tools/permissionGate.js";
+import { getEffectiveMaxContextTokens } from "../core/contextManager.js";
 import {
   removeProjectAllowRule,
   saveProjectSettings,
@@ -132,11 +133,12 @@ export function handleConfigCommand(ctx: ControllerCommandContext, arg: string):
   const sub = (tokens[0] ?? "").toLowerCase();
 
   if (!sub || sub === "list" || sub === "show") {
-    const microTokens = Math.round(ctx.config.maxContextTokens * 0.65);
-    const fullTokens = Math.round(ctx.config.maxContextTokens * ctx.config.compactThresholdRatio);
+    const effectiveMaxCtx = getEffectiveMaxContextTokens(ctx.config);
+    const microTokens = Math.round(effectiveMaxCtx * 0.65);
+    const fullTokens = Math.round(effectiveMaxCtx * ctx.config.compactThresholdRatio);
     return [
       "Current Runtime Settings:",
-      `  maxContextTokens      : ${ctx.config.maxContextTokens.toLocaleString()}  (micro-compact @ 65% = ${microTokens.toLocaleString()}, full-compact @ ${Math.round(ctx.config.compactThresholdRatio * 100)}% = ${fullTokens.toLocaleString()})`,
+      `  maxContextTokens      : ${effectiveMaxCtx.toLocaleString()} (for model "${ctx.config.model}"; micro-compact @ 65% = ${microTokens.toLocaleString()}, full-compact @ ${Math.round(ctx.config.compactThresholdRatio * 100)}% = ${fullTokens.toLocaleString()})`,
       `  compactThresholdRatio : ${ctx.config.compactThresholdRatio} (${Math.round(ctx.config.compactThresholdRatio * 100)}%)`,
       `  maxStepsPerTurn       : ${ctx.config.maxStepsPerTurn}`,
       `  toolTimeoutMs         : ${ctx.config.toolTimeoutMs}ms (${(ctx.config.toolTimeoutMs / 1000).toFixed(1)}s)`,
@@ -176,6 +178,8 @@ export function handleConfigCommand(ctx: ControllerCommandContext, arg: string):
 
     const keyAliases: Record<string, string> = {
       maxcontexttokens: "maxContextTokens",
+      modelcontext: "modelContext",
+      model_context: "modelContext",
       context: "maxContextTokens",
       max_context: "maxContextTokens",
       compactthresholdratio: "compactThresholdRatio",
@@ -231,6 +235,17 @@ export function handleConfigCommand(ctx: ControllerCommandContext, arg: string):
       ctx.config.maxContextTokens = n;
       patch.maxContextTokens = n;
       displayVal = `${n.toLocaleString()} tokens`;
+    } else if (canonical === "modelContext") {
+      const n = parseShorthandInt(rawVal);
+      if (!Number.isFinite(n) || n < 4000 || n > 2_000_000) {
+        return `Invalid modelContext "${rawVal}". Must be between 4000 and 2000000 (e.g. 128k).`;
+      }
+      ctx.config.modelContextLimits = {
+        ...(ctx.config.modelContextLimits ?? {}),
+        [ctx.config.model]: n,
+      };
+      patch.modelContextLimits = ctx.config.modelContextLimits;
+      displayVal = `${n.toLocaleString()} tokens (${ctx.config.model})`;
     } else if (canonical === "compactThresholdRatio") {
       const r = parseShorthandRatio(rawVal);
       if (!Number.isFinite(r) || r < 0.3 || r > 0.95) {

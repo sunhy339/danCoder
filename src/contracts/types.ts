@@ -99,6 +99,8 @@ export interface DanCoderConfig {
   sandboxMode: SandboxMode;
   dockerImage: string;
   maxContextTokens: number;
+  /** Per-model context window overrides (modelId -> max tokens). Takes precedence over global maxContextTokens. */
+  modelContextLimits?: Record<string, number>;
   compactThresholdRatio: number;
   maxStepsPerTurn: number;
   toolOutputMaxLines: number;
@@ -429,6 +431,8 @@ export type AgentEvent =
       usage: TokenUsage;
       contextTokens: number;
       maxContextTokens: number;
+  /** Per-model context window overrides (modelId -> max tokens). Takes precedence over global maxContextTokens. */
+  modelContextLimits?: Record<string, number>;
     }
   | {
       type: "ask_plan_approval";

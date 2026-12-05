@@ -15,6 +15,7 @@ import type {
 } from "../contracts/types.js";
 import type { AgentController } from "../input/agentController.js";
 import { estimateUsageCostUsd } from "../core/costEstimator.js";
+import { getEffectiveMaxContextTokens } from "../core/contextManager.js";
 import { resolveSafePath } from "../tools/sandbox.js";
 import { SessionStore } from "../core/sessionStore.js";
 import { renderDesktopHtml } from "./desktopHtml.js";
@@ -199,7 +200,7 @@ export async function startDesktopBridgeServer(
       sessionRetentionDays: controller.config.sessionRetentionDays ?? 0,
       permissionMode: controller.permissionGate.getMode(),
       sandboxMode: controller.config.sandboxMode,
-      maxContextTokens: controller.config.maxContextTokens,
+      maxContextTokens: getEffectiveMaxContextTokens(controller.config),
       compactThresholdRatio: controller.config.compactThresholdRatio,
       contextTokens: currentContextTokens,
       contextBreakdown,

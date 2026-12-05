@@ -25,6 +25,20 @@ Core operating principles:
 8. Real Verification: Before finishing code changes, run relevant typecheck/build/test commands (or HTTP checks for servers) and ensure companion docs/configs stay consistent.`;
 
 /**
+ * Returns the effective context window limit for the currently active model,
+ * preferring per-model overrides (`modelContextLimits[model]`) over global `maxContextTokens`.
+ */
+export function getEffectiveMaxContextTokens(
+  config: Pick<DanCoderConfig, "model" | "maxContextTokens" | "modelContextLimits">,
+): number {
+  const override = config.modelContextLimits?.[config.model];
+  if (typeof override === "number" && Number.isFinite(override) && override >= 4000) {
+    return override;
+  }
+  return config.maxContextTokens;
+}
+
+/**
  * Node: core_transform_perceive
  * Cache-First Context Assembler & Non-Destructive Anchor Compactor.
  */
@@ -241,7 +255,7 @@ export class ContextManager {
   }
 
   shouldMicroCompact(estimatedTokens: number): boolean {
-    return estimatedTokens >= this.config.maxContextTokens * 0.65;
+    return estimatedTokens >= getEffectiveMaxContextTokens(this.config) * 0.65;
   }
 
   /**
@@ -325,7 +339,7 @@ export class ContextManager {
   }
 
   shouldCompact(estimatedTokens: number): boolean {
-    return estimatedTokens >= this.config.maxContextTokens * this.config.compactThresholdRatio;
+    return estimatedTokens >= getEffectiveMaxContextTokens(this.config) * this.config.compactThresholdRatio;
   }
 
   /**

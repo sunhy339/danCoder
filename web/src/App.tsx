@@ -450,8 +450,46 @@ export const App: React.FC = () => {
     if (data.output) {
       const isNoToastCmd = /^\/(mode|model|effort|sandbox|status)\b/.test(command.trim());
       if (!isNoToastCmd) {
-        const firstLine = data.output.split(/\r?\n/)[0]?.slice(0, 80) || "已执行";
-        toast.success(firstLine);
+        const formatFriendlyToast = (raw: string): string => {
+          const line = raw.split(/\r?\n/)[0]?.trim() || "已保存";
+          const upd = /^Updated\s+(\w+)\s*=\s*(.+?)\s*\((?:saved|current)/i.exec(line);
+          if (upd) {
+            const keyLabels: Record<string, string> = {
+              maxContextTokens: "全局默认上下文上限",
+              modelContext: "当前模型上下文上限",
+              compactThresholdRatio: "自动压缩阈值",
+              maxStepsPerTurn: "单轮最大步数",
+              toolTimeoutMs: "工具超时",
+              fastModel: "快模型路由",
+              streamIdleTimeoutMs: "流式看门狗超时",
+              maxConcurrentSubagents: "子代理最大并发",
+              customShellPath: "自定义 Shell",
+              outputStyle: "输出风格",
+              sessionRetentionDays: "会话保留天数",
+              permissionMode: "默认权限模式",
+              reasoningEffort: "默认推理强度",
+              sandboxMode: "命令执行隔离",
+              model: "默认模型",
+            };
+            const valLabels: Record<string, string> = {
+              default: "默认",
+              "auto-edit": "自动编辑",
+              plan: "规划模式",
+              bypass: "Turbo 自动放行",
+              local: "本地护栏",
+              "os-sandbox": "轻量隔离",
+              docker: "Docker 隔离",
+              concise: "极简精炼",
+              detailed: "详细讲解",
+            };
+            const label = keyLabels[upd[1]] ?? upd[1];
+            const rawVal = upd[2].trim();
+            const niceVal = valLabels[rawVal] ?? rawVal.replace(/^0\.\d+\s*\((\d+%)\)$/, "$1");
+            return `已保存 · ${label}：${niceVal}`;
+          }
+          return line.length > 48 ? `${line.slice(0, 48)}…` : line;
+        };
+        toast.success(formatFriendlyToast(data.output));
       }
       if (activeView === "chat" && !isSilentStateCmd) {
         setTimeline((prev) => {
@@ -946,10 +984,11 @@ export const App: React.FC = () => {
     <TooltipProvider delayDuration={350}>
     <div className="h-screen w-screen overflow-hidden bg-[var(--dc-bg)] text-[var(--dc-text)]">
       <Toaster
-        position="top-center"
+        position="bottom-right"
+        duration={2200}
         toastOptions={{
           className:
-            "rounded-xl border border-zinc-200/90 bg-white text-zinc-800 shadow-[0_8px_28px_rgba(0,0,0,0.08)] text-[13px]",
+            "!w-auto !max-w-[340px] rounded-xl border border-zinc-200/80 bg-white/95 backdrop-blur-sm text-zinc-700 shadow-[0_6px_20px_rgba(0,0,0,0.06)] !px-3.5 !py-2.5 text-[12.5px] font-medium",
         }}
       />
       <PanelGroup direction="horizontal" autoSaveId="dancoder-layout-h-v2">

@@ -38,6 +38,7 @@ interface PartialSettingsFile {
   sandboxMode?: SandboxMode;
   dockerImage?: string;
   maxContextTokens?: number;
+  modelContextLimits?: Record<string, number>;
   compactThresholdRatio?: number;
   maxStepsPerTurn?: number;
   toolOutputMaxLines?: number;
@@ -78,6 +79,7 @@ export interface CliConfigOverrides {
   sandboxMode?: SandboxMode;
   dockerImage?: string;
   maxContextTokens?: number;
+  modelContextLimits?: Record<string, number>;
   compactThresholdRatio?: number;
   maxStepsPerTurn?: number;
   toolOutputMaxLines?: number;
@@ -228,6 +230,10 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
       overrides.dockerImage ?? projectSettings.dockerImage ?? userSettings.dockerImage ?? "node:22-alpine",
     maxContextTokens:
       overrides.maxContextTokens ?? projectSettings.maxContextTokens ?? userSettings.maxContextTokens ?? 64000,
+    modelContextLimits: {
+      ...(userSettings.modelContextLimits ?? {}),
+      ...(projectSettings.modelContextLimits ?? {}),
+    },
     compactThresholdRatio:
       overrides.compactThresholdRatio ??
       projectSettings.compactThresholdRatio ??

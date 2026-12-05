@@ -10,7 +10,7 @@ import type {
   ToolResultBatch,
 } from "../contracts/types.js";
 import type { AgentEventBus } from "./eventBus.js";
-import type { ContextManager } from "./contextManager.js";
+import { getEffectiveMaxContextTokens, type ContextManager } from "./contextManager.js";
 import type { SessionStore } from "./sessionStore.js";
 import { collectAssistantStep, ContextLengthExceededError } from "./llmProvider.js";
 
@@ -467,7 +467,7 @@ export class ReActLoop {
       queueLength: this.getQueueLength(),
       usage: this.getCumulativeUsage(),
       contextTokens,
-      maxContextTokens: this.config.maxContextTokens,
+      maxContextTokens: getEffectiveMaxContextTokens(this.config),
     });
   }
 }

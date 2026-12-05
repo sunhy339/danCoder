@@ -16,7 +16,7 @@ import type {
   ToolDefinition,
 } from "../contracts/types.js";
 import { AgentEventBus } from "../core/eventBus.js";
-import { ContextManager } from "../core/contextManager.js";
+import { ContextManager, getEffectiveMaxContextTokens } from "../core/contextManager.js";
 import { OpenAICompatProvider } from "../core/llmProvider.js";
 import { AnthropicNativeProvider } from "../core/anthropicProvider.js";
 import { OpenAIResponsesProvider } from "../core/responsesProvider.js";
@@ -1033,12 +1033,13 @@ export class AgentController {
             this.toolPipeline.getToolSchemas(),
           );
           const u = this.reactLoop.getCumulativeUsage();
-          const pct = Math.round((built.estimatedTokens / this.config.maxContextTokens) * 100);
+          const effectiveMax = getEffectiveMaxContextTokens(this.config);
+          const pct = Math.round((built.estimatedTokens / effectiveMax) * 100);
           const usd = estimateUsageCostUsd(this.config.model, u);
           return [
             `Session: ${this.session.sessionId}`,
             `Model: ${this.config.model} (effort: ${this.config.reasoningEffort}, protocol: ${this.provider.name}) | Mode: ${this.permissionGate.getMode()} | Sandbox: ${this.config.sandboxMode}`,
-            `Estimated Context: ~${built.estimatedTokens} / ${this.config.maxContextTokens} tokens (${pct}%)`,
+            `Estimated Context: ~${built.estimatedTokens} / ${effectiveMax} tokens (${pct}%)`,
             `Cumulative Usage: prompt=${u.promptTokens}, completion=${u.completionTokens}, cached=${u.cachedTokens ?? 0}, total=${u.totalTokens}`,
             `Estimated Cost: ~$${usd.toFixed(4)} USD`,
           ].join("\n");
