@@ -137,8 +137,8 @@ export interface ImageChip {
 }
 
 export type TimelineItem =
-  | { id: string; kind: "user"; text: string; imagesCount?: number; images?: string[] }
-  | { id: string; kind: "assistant"; text: string }
+  | { id: string; kind: "user"; text: string; timestamp?: number; imagesCount?: number; images?: string[] }
+  | { id: string; kind: "assistant"; text: string; timestamp?: number }
   | { id: string; kind: "thinking"; text: string; streaming?: boolean; startedAt?: number; durationMs?: number }
   | {
       id: string;

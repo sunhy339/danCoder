@@ -77,6 +77,13 @@ interface ChatAreaProps {
   onResolvePlan: (id: string, decision: string) => void;
 }
 
+function formatMsgTime(ts?: number): string {
+  if (!ts || !Number.isFinite(ts)) return "";
+  const d = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export const ChatArea: React.FC<ChatAreaProps> = ({
   state,
   models,
@@ -798,32 +805,39 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       ) : null}
                       <UserMessageContent text={item.text} onOpenFileTab={onOpenFileTab} />
                     </div>
-                    <div className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-                      <button
-                        onClick={() => {
-                          navigator.clipboard?.writeText(item.text);
-                        }}
-                        className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
-                      >
-                        复制
-                      </button>
-                      <button
-                        onClick={() => {
-                          setInput(item.text);
-                          setTimeout(() => textareaRef.current?.focus(), 0);
-                        }}
-                        className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
-                      >
-                        重新编辑
-                      </button>
-                      {!busy && (
+                    <div className="flex items-center gap-2 pr-1">
+                      <div className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
                         <button
-                          onClick={() => onSend(item.text)}
+                          onClick={() => {
+                            navigator.clipboard?.writeText(item.text);
+                          }}
+                          className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
+                        >
+                          复制
+                        </button>
+                        <button
+                          onClick={() => {
+                            setInput(item.text);
+                            setTimeout(() => textareaRef.current?.focus(), 0);
+                          }}
                           className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
                         >
-                          重新发送
+                          重新编辑
                         </button>
-                      )}
+                        {!busy && (
+                          <button
+                            onClick={() => onSend(item.text)}
+                            className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
+                          >
+                            重新发送
+                          </button>
+                        )}
+                      </div>
+                      {item.timestamp ? (
+                        <span className="text-[11px] text-zinc-400 select-none tabular-nums">
+                          {formatMsgTime(item.timestamp)}
+                        </span>
+                      ) : null}
                     </div>
                   </div>
                 );
@@ -840,23 +854,30 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 return (
                   <div key={item.id} className="group">
                     <MarkdownView content={item.text} />
-                    <div className="mt-1 flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-                      <button
-                        onClick={() => {
-                          navigator.clipboard?.writeText(item.text);
-                        }}
-                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
-                      >
-                        <Copy className="h-3 w-3" /> 复制全文
-                      </button>
-                      {prevUserMsg && !busy && (
+                    <div className="mt-1 flex items-center gap-2">
+                      {item.timestamp ? (
+                        <span className="text-[11px] text-zinc-400 select-none tabular-nums">
+                          {formatMsgTime(item.timestamp)}
+                        </span>
+                      ) : null}
+                      <div className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
                         <button
-                          onClick={() => onSend(prevUserMsg)}
+                          onClick={() => {
+                            navigator.clipboard?.writeText(item.text);
+                          }}
                           className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
                         >
-                          <RotateCcw className="h-3 w-3" /> 重新生成
+                          <Copy className="h-3 w-3" /> 复制全文
                         </button>
-                      )}
+                        {prevUserMsg && !busy && (
+                          <button
+                            onClick={() => onSend(prevUserMsg)}
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
+                          >
+                            <RotateCcw className="h-3 w-3" /> 重新生成
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );

@@ -251,7 +251,7 @@ export const App: React.FC = () => {
           if (!curId) {
             const id = nextId();
             activeAssistantId.current = id;
-            updateTarget((prev) => [...prev, { id, kind: "assistant", text: ev.delta }]);
+            updateTarget((prev) => [...prev, { id, kind: "assistant", text: ev.delta, timestamp: Date.now() }]);
           } else {
             updateTarget((prev) =>
               prev.map((it) => (it.id === curId && it.kind === "assistant" ? { ...it, text: it.text + ev.delta } : it)),
@@ -583,6 +583,7 @@ export const App: React.FC = () => {
           id: nextId(),
           kind: "user",
           text,
+          timestamp: Date.now(),
           imagesCount: imgs.length,
           images: imgs.map((i) => i.dataUrl),
         },

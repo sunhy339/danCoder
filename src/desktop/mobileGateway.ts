@@ -1082,6 +1082,9 @@ function renderMobileH5Html(): string {
     .msg.assistant pre code { background: none; padding: 0; }
     .msg.notice { align-self: center; background: var(--surface); color: var(--muted); font-size: 12px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border); }
     .msg.error { align-self: stretch; background: rgba(225,29,72,.08); color: var(--rose); border: 1px solid rgba(225,29,72,.25); padding: 9px 12px; border-radius: 12px; font-size: 13px; }
+    .msg-time { font-size: 11px; color: var(--muted); margin-top: 3px; opacity: .8; font-variant-numeric: tabular-nums; }
+    .msg-time.user { align-self: flex-end; padding-right: 4px; }
+    .msg-time.assistant { align-self: flex-start; }
 
     .fold-item { align-self: stretch; font-size: 13px; color: var(--muted); }
     .fold-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; cursor: pointer; }
@@ -1167,6 +1170,64 @@ function renderMobileH5Html(): string {
     .ws-list.show { display: flex; }
     .ws-opt { padding: 11px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--card); font-size: 14px; cursor: pointer; }
     .ws-opt.active { border-color: var(--blue); color: var(--blue); font-weight: 600; }
+
+    /* Live Plan Progress Card */
+    .plan-card {
+      display: none; flex-shrink: 0; margin: 8px 14px 0; padding: 10px 12px;
+      border-radius: 14px; border: 1px solid var(--border); background: var(--surface); font-size: 12.5px;
+    }
+    .plan-card.show { display: block; }
+    .plan-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; font-weight: 600; color: var(--text); }
+    .plan-steps { display: none; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border); flex-direction: column; gap: 5px; max-height: 150px; overflow-y: auto; }
+    .plan-card.open .plan-steps { display: flex; }
+    .plan-step { display: flex; align-items: flex-start; gap: 6px; line-height: 1.4; color: var(--text); }
+    .plan-step.done { color: var(--muted); text-decoration: line-through; }
+    .plan-step.in_progress { color: var(--blue); font-weight: 500; }
+    .plan-step.failed { color: var(--rose); }
+
+    /* Chat Quick Control Bar */
+    .ctrl-bar {
+      display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 0 2px 8px;
+      scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    }
+    .ctrl-bar::-webkit-scrollbar { display: none; }
+    .ctrl-pill {
+      flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px;
+      padding: 5px 10px; border-radius: 999px; border: 1px solid var(--border);
+      background: var(--surface); color: var(--muted); font-size: 12px; font-weight: 500; cursor: pointer;
+    }
+    .ctrl-pill.active {
+      border-color: var(--blue); background: rgba(37,99,235,.1); color: var(--blue); font-weight: 600;
+    }
+    .ctrl-pill.mode-plan { border-color: #9333ea; color: #9333ea; background: rgba(147,51,234,.08); }
+    .ctrl-pill.mode-auto { border-color: var(--emerald); color: var(--emerald); background: rgba(16,185,129,.08); }
+
+    /* Tool diff & duration meta */
+    .fold-meta { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; }
+    .diff-add { color: var(--emerald); font-size: 11px; font-family: ui-monospace, monospace; }
+    .diff-del { color: var(--rose); font-size: 11px; font-family: ui-monospace, monospace; }
+    .dur-txt { color: var(--muted); font-size: 11px; }
+
+    /* Bottom Picker Sheet */
+    .picker-backdrop {
+      display: none; position: fixed; inset: 0; z-index: 50;
+      background: rgba(0,0,0,.42); align-items: flex-end; justify-content: center;
+    }
+    .picker-backdrop.show { display: flex; }
+    .picker-sheet {
+      width: 100%; max-width: 520px; max-height: 70dvh; display: flex; flex-direction: column;
+      background: var(--card); border-radius: 20px 20px 0 0; border-top: 1px solid var(--border);
+      padding: 14px 16px calc(16px + env(safe-area-inset-bottom));
+    }
+    .picker-title { font-size: 15px; font-weight: 600; margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between; }
+    .picker-list { overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+    .picker-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      padding: 12px 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface);
+      color: var(--text); font-size: 14px; cursor: pointer; text-align: left;
+    }
+    .picker-item.active { border-color: var(--blue); background: rgba(37,99,235,.08); color: var(--blue); font-weight: 600; }
+    .picker-desc { font-size: 11.5px; color: var(--muted); font-weight: 400; }
   </style>
 </head>
 <body>
@@ -1223,12 +1284,25 @@ function renderMobileH5Html(): string {
       </div>
       <button id="chatNewBtn" class="circle-btn" title="新建对话">+</button>
     </div>
+    <div id="planCard" class="plan-card">
+      <div id="planHead" class="plan-head">
+        <span id="planTitle">任务计划</span>
+        <span id="planCount" style="color:var(--muted);font-weight:500;">0/0 ⌄</span>
+      </div>
+      <div id="planSteps" class="plan-steps"></div>
+    </div>
     <main id="stream"></main>
     <div id="pendingBar" class="pending-bar">
       <div class="pending-left"><span class="dot warn"></span><span id="pendingBarText">有 1 个待处理项</span></div>
       <span style="color:var(--muted);">›</span>
     </div>
     <div class="foot">
+      <div id="ctrlBar" class="ctrl-bar">
+        <button id="modelPill" class="ctrl-pill" title="切换模型">🤖 <span id="modelPillTxt">模型</span></button>
+        <button id="effortPill" class="ctrl-pill" title="切换推理强度">⚡ <span id="effortPillTxt">medium</span></button>
+        <button id="modePill" class="ctrl-pill" title="切换权限模式">🛡 <span id="modePillTxt">default</span></button>
+        <button id="teamPill" class="ctrl-pill" title="Agent Team 协同模式">👥 Team</button>
+      </div>
       <div class="composer">
         <textarea id="prompt" rows="1" placeholder="继续对话或发送指令..."></textarea>
         <button id="stopBtn" class="act-btn stop-btn" title="停止">■</button>
@@ -1279,6 +1353,17 @@ function renderMobileH5Html(): string {
     </div>
   </section>
 
+  <!-- Bottom Picker Sheet (Model / Effort / Mode) -->
+  <div id="pickerBackdrop" class="picker-backdrop">
+    <div class="picker-sheet" onclick="event.stopPropagation()">
+      <div class="picker-title">
+        <span id="pickerTitle">选择</span>
+        <button id="pickerCloseBtn" style="border:none;background:transparent;color:var(--muted);font-size:18px;cursor:pointer;">✕</button>
+      </div>
+      <div id="pickerList" class="picker-list"></div>
+    </div>
+  </div>
+
   <script>
     const params = new URLSearchParams(location.search);
     const token = params.get("token") || "";
@@ -1311,6 +1396,18 @@ function renderMobileH5Html(): string {
     const newPromptEl = document.getElementById("newPrompt");
     const wsPickerLabelEl = document.getElementById("wsPickerLabel");
     const wsPickerListEl = document.getElementById("wsPickerList");
+    const planCardEl = document.getElementById("planCard");
+    const planTitleEl = document.getElementById("planTitle");
+    const planCountEl = document.getElementById("planCount");
+    const planStepsEl = document.getElementById("planSteps");
+    const modelPillTxtEl = document.getElementById("modelPillTxt");
+    const effortPillTxtEl = document.getElementById("effortPillTxt");
+    const modePillEl = document.getElementById("modePill");
+    const modePillTxtEl = document.getElementById("modePillTxt");
+    const teamPillEl = document.getElementById("teamPill");
+    const pickerBackdropEl = document.getElementById("pickerBackdrop");
+    const pickerTitleEl = document.getElementById("pickerTitle");
+    const pickerListEl = document.getElementById("pickerList");
 
     let appState = null;
     let workspaces = [];
@@ -1321,7 +1418,113 @@ function renderMobileH5Html(): string {
     let activeAssistantEl = null;
     let activeAssistantRaw = "";
     let activeThinkingEl = null;
+    let agentTeamEnabled = false;
+    try { agentTeamEnabled = localStorage.getItem("dancoder_mobile_team") === "1"; } catch {}
     const toolEls = new Map();
+
+    function syncTeamPill() {
+      teamPillEl.classList.toggle("active", agentTeamEnabled);
+    }
+    syncTeamPill();
+
+    function syncControlPills(st) {
+      if (!st) return;
+      const m = st.model || "模型";
+      modelPillTxtEl.textContent = m.length > 20 ? m.slice(0, 19) + "…" : m;
+      effortPillTxtEl.textContent = st.reasoningEffort || "medium";
+      const mode = st.permissionMode || "default";
+      modePillTxtEl.textContent = mode;
+      modePillEl.className = "ctrl-pill" + (mode === "plan" ? " mode-plan" : mode === "auto-edit" ? " mode-auto" : "");
+      syncTeamPill();
+    }
+
+    function openPicker(title, items, currentValue, onSelect) {
+      pickerTitleEl.textContent = title;
+      pickerListEl.innerHTML = "";
+      items.forEach((it) => {
+        const btn = document.createElement("button");
+        btn.className = "picker-item" + (it.value === currentValue ? " active" : "");
+        btn.innerHTML = '<span>' + esc(it.label) + (it.value === currentValue ? ' ✓' : '') + '</span>'
+          + (it.desc ? '<span class="picker-desc">' + esc(it.desc) + '</span>' : '');
+        btn.onclick = async () => {
+          pickerBackdropEl.classList.remove("show");
+          await onSelect(it.value);
+        };
+        pickerListEl.appendChild(btn);
+      });
+      pickerBackdropEl.classList.add("show");
+    }
+
+    function renderPlanCard(plan) {
+      if (!plan || !Array.isArray(plan.steps) || plan.steps.length === 0) {
+        planCardEl.classList.remove("show");
+        return;
+      }
+      const done = plan.steps.filter((s) => s.status === "done").length;
+      planTitleEl.textContent = "📋 " + (plan.goal ? plan.goal.slice(0, 32) : "任务计划");
+      planCountEl.textContent = done + "/" + plan.steps.length + " ⌄";
+      planStepsEl.innerHTML = "";
+      plan.steps.forEach((s, i) => {
+        const row = document.createElement("div");
+        row.className = "plan-step " + (s.status || "pending");
+        const ico = s.status === "done" ? "✓" : s.status === "in_progress" ? "▶" : s.status === "failed" ? "!" : "○";
+        row.innerHTML = '<span>' + ico + '</span><span>' + (i + 1) + '. ' + esc(s.title || "") + '</span>';
+        planStepsEl.appendChild(row);
+      });
+      planCardEl.classList.add("show");
+    }
+
+    function fmtDur(ms) {
+      if (!ms || ms <= 0) return "";
+      if (ms < 1000) return Math.round(ms) + "ms";
+      const s = ms / 1000;
+      return s < 60 ? (s >= 10 ? Math.round(s) : s.toFixed(1)) + "s" : Math.floor(s / 60) + "m" + Math.round(s % 60) + "s";
+    }
+
+    function countDiff(diff) {
+      if (!diff) return null;
+      let a = 0, r = 0;
+      String(diff).split(/\\r?\\n/).forEach((ln) => {
+        if (ln.startsWith("+") && !ln.startsWith("+++")) a++;
+        else if (ln.startsWith("-") && !ln.startsWith("---")) r++;
+      });
+      return (a || r) ? { a, r } : null;
+    }
+
+    function describeTool(toolName, args) {
+      const n = String(toolName || "").toLowerCase();
+      const a = (args && typeof args === "object") ? args : {};
+      const rawPath = a.path || a.file_path || a.filePath || a.target_file || "";
+      const file = rawPath ? String(rawPath).replace(/\\\\/g, "/").split("/").filter(Boolean).pop() : "";
+      if (n === "search_tools") return a.query ? "发现工具 · " + String(a.query).slice(0, 28) : "列出可用扩展工具";
+      if (n === "list_sessions") return "列出历史会话";
+      if (n === "read_session") return "读取历史会话";
+      if (n === "spawn_subagent") return "派发子代理 [" + (a.role || "general") + "]";
+      if (n === "check_subagent") return "查看子代理状态";
+      if (n.startsWith("browser_")) {
+        const map = { browser_navigate: "浏览器打开网页", browser_snapshot: "浏览器页面快照", browser_click: "浏览器点击", browser_type: "浏览器输入", browser_console: "浏览器控制台", browser_network: "浏览器网络请求", browser_eval: "执行页面脚本" };
+        return map[n] || ("浏览器 · " + n.slice(8));
+      }
+      if (n.startsWith("desktop_")) {
+        const map = { desktop_screenshot: "桌面截屏", desktop_windows: "枚举桌面窗口", desktop_click: "桌面点击", desktop_type: "桌面输入" };
+        return map[n] || ("桌面 · " + n.slice(8));
+      }
+      if (n.includes("write")) return file ? "写入 " + file : "写入文件";
+      if (n.includes("edit") || n.includes("patch")) return file ? "编辑 " + file : "编辑文件";
+      if (n.includes("read")) return file ? "读取 " + file : "读取文件";
+      if (n.includes("list_dir")) return "浏览目录 " + (a.dir || rawPath || ".");
+      if (n.includes("shell") || n.includes("bash") || n.includes("exec")) {
+        const c = String(a.command || a.cmd || toolName).trim().replace(/\\s+/g, " ");
+        return "命令 · " + (c.length > 36 ? c.slice(0, 36) + "…" : c);
+      }
+      if (n.includes("grep") || n.includes("glob") || n.includes("search")) {
+        const q = String(a.pattern || a.query || a.glob || "");
+        return q ? "搜索 " + q.slice(0, 30) : "检索代码";
+      }
+      if (n.includes("plan")) return "更新任务计划";
+      if (n.includes("web") || n.includes("fetch")) return "网页检索";
+      return "工具 · " + toolName;
+    }
 
     function esc(s) {
       return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -1365,7 +1568,13 @@ function renderMobileH5Html(): string {
     function updatePendingUI() {
       if (pendingDecision) {
         pendingCntEl.textContent = " 1";
-        pendingBarTextEl.textContent = pendingDecision.kind === "approval" ? "有 1 个权限等你批准" : "有 1 个问题等你回答";
+        const labelMap = {
+          approval: "有 1 个权限等你批准",
+          question: "有 1 个问题等你回答",
+          plan: "有 1 份执行计划等你确认",
+          continue: "任务步数到达上限，等你确认是否继续",
+        };
+        pendingBarTextEl.textContent = labelMap[pendingDecision.kind] || "有 1 个待处理项";
         pendingBarEl.classList.add("show");
       } else {
         pendingCntEl.textContent = "";
@@ -1378,10 +1587,15 @@ function renderMobileH5Html(): string {
       if (!pendingDecision) return;
       const d = pendingDecision;
       selectedOptions = new Set();
-      document.getElementById("decisionHeader").textContent = d.kind === "approval" ? "权限确认" : "回答提问";
-      document.getElementById("decisionMeta").textContent = d.kind === "approval"
-        ? "工具审批 · " + (d.toolName || "tool")
-        : (d.multiSelect ? "多选" : "单选");
+      const hdrMap = { approval: "权限确认", question: "回答提问", plan: "计划审批", continue: "继续执行" };
+      const metaMap = {
+        approval: "工具审批 · " + (d.toolName || "tool"),
+        question: d.multiSelect ? "多选" : "单选",
+        plan: "Plan 模式确认",
+        continue: "ReAct 步数确认",
+      };
+      document.getElementById("decisionHeader").textContent = hdrMap[d.kind] || "待确认";
+      document.getElementById("decisionMeta").textContent = metaMap[d.kind] || "待确认";
       document.getElementById("decisionTitle").textContent = d.title;
       document.getElementById("decisionHint").textContent = d.subtitle || "";
       const box = document.getElementById("decisionOptions");
@@ -1425,21 +1639,46 @@ function renderMobileH5Html(): string {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ callId: d.callId, decision: vals[0] })
         });
+      } else if (d.kind === "plan") {
+        await fetch(withToken("/api/plan-approval"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: d.id, decision: vals[0] })
+        });
+      } else if (d.kind === "continue") {
+        await fetch(withToken("/api/continue"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: d.id, continueRunning: vals[0] === "continue", extraSteps: 10 })
+        });
       } else {
         await fetch(withToken("/api/question"), {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ questionId: d.questionId, selected: vals })
+          body: JSON.stringify({ id: d.id, selected: vals })
         });
       }
     };
 
-    function appendMsg(cls, text) {
+    function fmtMsgTime(ts) {
+      if (!ts) return "";
+      const d = new Date(ts);
+      const p = (n) => String(n).padStart(2, "0");
+      return (d.getMonth() + 1) + "月" + d.getDate() + "日 " + p(d.getHours()) + ":" + p(d.getMinutes());
+    }
+
+    function appendMsg(cls, text, ts) {
       const div = document.createElement("div");
       div.className = "msg " + cls;
       if (cls === "assistant") div.innerHTML = renderMiniMd(text);
       else div.textContent = text;
       streamEl.appendChild(div);
+      if (ts && (cls === "user" || cls === "assistant")) {
+        const t = document.createElement("div");
+        t.className = "msg-time " + cls;
+        t.textContent = fmtMsgTime(ts);
+        streamEl.appendChild(t);
+      }
       scrollBottom();
       return div;
     }
@@ -1457,16 +1696,34 @@ function renderMobileH5Html(): string {
       return wrap;
     }
 
-    function upsertTool(callId, toolName, status, output) {
+    function upsertTool(callId, toolName, status, output, meta) {
       let el = toolEls.get(callId);
       const statusLabel = status === "running" ? "运行中" : status === "ok" ? "完成" : "失败";
+      const label = describeTool(toolName, meta && meta.args);
       if (!el) {
-        el = appendFold("工具 · " + toolName, output || "", statusLabel, status);
+        el = appendFold(label, output || "", statusLabel, status);
         toolEls.set(callId, el);
       } else {
         const tag = el.querySelector(".tag");
         if (tag) { tag.className = "tag " + status; tag.textContent = statusLabel; }
         if (output !== undefined) el.querySelector(".fold-body").textContent = output;
+      }
+      if (meta && (meta.durationMs || meta.diff)) {
+        const head = el.querySelector(".fold-head");
+        let metaSpan = head && head.querySelector(".fold-meta");
+        if (head && !metaSpan) {
+          metaSpan = document.createElement("span");
+          metaSpan.className = "fold-meta";
+          const tag = head.querySelector(".tag");
+          if (tag) head.insertBefore(metaSpan, tag);
+          else head.appendChild(metaSpan);
+        }
+        if (metaSpan) {
+          const d = countDiff(meta.diff);
+          const dur = fmtDur(meta.durationMs);
+          metaSpan.innerHTML = (d ? '<span class="diff-add">+' + d.a + '</span><span class="diff-del">-' + d.r + '</span>' : '')
+            + (dur ? '<span class="dur-txt">' + esc(dur) + '</span>' : '');
+        }
       }
       scrollBottom();
     }
@@ -1582,15 +1839,17 @@ function renderMobileH5Html(): string {
         const curSess = (st.sessions || []).find((s) => s.sessionId === st.sessionId);
         chatTitleEl.textContent = (curSess && curSess.preview) ? curSess.preview : "当前对话";
         chatSubEl.textContent = wsName + (st.gitBranch ? " · " + st.gitBranch : "") + " · " + (st.model || "");
+        syncControlPills(st);
+        renderPlanCard(st.plan || null);
 
         streamEl.innerHTML = "";
         toolEls.clear();
         const list = Array.isArray(st.timeline) && st.timeline.length ? st.timeline : (st.recentMessages || []).map((m) => ({ kind: m.role, text: m.content }));
         for (const item of list.slice(-50)) {
-          if (item.kind === "user") appendMsg("user", item.text || "");
-          else if (item.kind === "assistant") appendMsg("assistant", item.text || "");
+          if (item.kind === "user") appendMsg("user", item.text || "", item.timestamp);
+          else if (item.kind === "assistant") appendMsg("assistant", item.text || "", item.timestamp);
           else if (item.kind === "thinking") appendFold("思考过程", item.text || "", "", "");
-          else if (item.kind === "tool") upsertTool(item.callId || Math.random().toString(), item.toolName || "tool", item.status || "ok", item.output || "");
+          else if (item.kind === "tool") upsertTool(item.callId || Math.random().toString(), item.toolName || "tool", item.status || "ok", item.output || "", { args: item.args, durationMs: item.durationMs, diff: item.diff });
         }
         renderHomeLists();
       } catch {}
@@ -1607,7 +1866,7 @@ function renderMobileH5Html(): string {
           activeThinkingEl = null;
           if (!activeAssistantEl) {
             activeAssistantRaw = ev.delta;
-            activeAssistantEl = appendMsg("assistant", activeAssistantRaw);
+            activeAssistantEl = appendMsg("assistant", activeAssistantRaw, Date.now());
           } else {
             activeAssistantRaw += ev.delta;
             activeAssistantEl.innerHTML = renderMiniMd(activeAssistantRaw);
@@ -1615,9 +1874,11 @@ function renderMobileH5Html(): string {
           }
         } else if (ev.type === "tool_start") {
           activeAssistantEl = null; activeAssistantRaw = ""; activeThinkingEl = null;
-          upsertTool(ev.callId, ev.toolName, "running", "");
+          upsertTool(ev.callId, ev.toolName, "running", "", { args: ev.args });
         } else if (ev.type === "tool_end") {
-          upsertTool(ev.callId, ev.toolName, ev.isError ? "error" : "ok", ev.summary || "");
+          upsertTool(ev.callId, ev.toolName, ev.isError ? "error" : "ok", ev.summary || ev.output || "", { durationMs: ev.durationMs, diff: ev.diff });
+        } else if (ev.type === "plan_update") {
+          renderPlanCard(ev.plan || null);
         } else if (ev.type === "ask_approval") {
           const req = ev.request || {};
           pendingDecision = {
@@ -1634,15 +1895,47 @@ function renderMobileH5Html(): string {
             ],
           };
           updatePendingUI();
-        } else if (ev.type === "ask_question") {
+        } else if (ev.type === "ask_user_question" || ev.type === "ask_question") {
           const req = ev.request || {};
           pendingDecision = {
             kind: "question",
-            questionId: ev.questionId,
+            id: ev.id || ev.questionId || "",
             title: req.question || "请选择",
             subtitle: req.multiSelect ? "可以多选" : "请选择一项",
             multiSelect: Boolean(req.multiSelect),
             options: (req.options || []).map((o) => ({ label: o.label || String(o), value: o.label || String(o) })),
+          };
+          updatePendingUI();
+        } else if (ev.type === "ask_plan_approval") {
+          const p = ev.plan || {};
+          const stepPreview = Array.isArray(p.steps)
+            ? p.steps.map((s, i) => (i + 1) + ". " + (s.title || "")).join(" · ")
+            : "";
+          pendingDecision = {
+            kind: "plan",
+            id: ev.id || "",
+            title: "计划审批：" + (p.goal || "执行计划"),
+            subtitle: stepPreview,
+            multiSelect: false,
+            options: [
+              { label: "批准并自动编辑（auto-edit）", value: "approve_auto_edit" },
+              { label: "批准（逐项确认）", value: "approve_default" },
+              { label: "继续完善计划", value: "keep_planning" },
+            ],
+          };
+          renderPlanCard(p);
+          updatePendingUI();
+        } else if (ev.type === "ask_continue") {
+          pendingDecision = {
+            kind: "continue",
+            id: ev.id || "",
+            title: "任务已执行 " + (ev.step || 0) + " 步，是否继续？",
+            subtitle: ev.reason || "达到单轮步数限制",
+            multiSelect: false,
+            options: [
+              { label: "继续执行 (+10 步)", value: "continue" },
+              { label: "停止当前任务", value: "stop" },
+            ],
           };
           updatePendingUI();
         } else if (ev.type === "agent_status" || ev.type === "status_update") {
@@ -1674,12 +1967,12 @@ function renderMobileH5Html(): string {
         await hydrate();
       }
       showScreen("chat");
-      appendMsg("user", text);
+      appendMsg("user", text, Date.now());
       setBusy(true);
       await fetch(withToken("/api/chat"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text })
+        body: JSON.stringify({ text, agentTeam: agentTeamEnabled })
       });
     }
 
@@ -1698,6 +1991,54 @@ function renderMobileH5Html(): string {
     document.getElementById("pendingBar").onclick = openDecisionSheet;
     document.getElementById("closeDecisionBtn").onclick = () => showScreen("chat");
     document.getElementById("decisionCancelBtn").onclick = () => showScreen("chat");
+    document.getElementById("planHead").onclick = () => planCardEl.classList.toggle("open");
+    pickerBackdropEl.onclick = () => pickerBackdropEl.classList.remove("show");
+    document.getElementById("pickerCloseBtn").onclick = () => pickerBackdropEl.classList.remove("show");
+
+    async function runSlashAction(cmd) {
+      await fetch(withToken("/api/action"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ command: cmd })
+      });
+      await hydrate();
+    }
+
+    teamPillEl.onclick = () => {
+      agentTeamEnabled = !agentTeamEnabled;
+      try { localStorage.setItem("dancoder_mobile_team", agentTeamEnabled ? "1" : "0"); } catch {}
+      syncTeamPill();
+    };
+
+    document.getElementById("effortPill").onclick = () => {
+      const opts = [
+        { value: "none", label: "none", desc: "关闭推理强度参数" },
+        { value: "low", label: "low", desc: "快速响应" },
+        { value: "medium", label: "medium", desc: "均衡模式（推荐）" },
+        { value: "high", label: "high", desc: "深度推理" },
+      ];
+      openPicker("切换推理强度", opts, (appState && appState.reasoningEffort) || "medium", (v) => runSlashAction("/effort " + v));
+    };
+
+    document.getElementById("modePill").onclick = () => {
+      const opts = [
+        { value: "default", label: "default", desc: "写入与命令需确认" },
+        { value: "auto-edit", label: "auto-edit", desc: "自动改代码，命令需确认" },
+        { value: "plan", label: "plan", desc: "只读规划模式" },
+        { value: "bypass", label: "bypass", desc: "自动放行非高危工具" },
+      ];
+      openPicker("切换权限模式", opts, (appState && appState.permissionMode) || "default", (v) => runSlashAction("/mode " + v));
+    };
+
+    document.getElementById("modelPill").onclick = async () => {
+      try {
+        const res = await fetch(withToken("/api/models"));
+        const data = res.ok ? await res.json() : { models: [] };
+        const models = Array.isArray(data.models) && data.models.length ? data.models : [(appState && appState.model) || "default"];
+        const opts = models.map((m) => ({ value: m, label: m, desc: "" }));
+        openPicker("切换模型", opts, (appState && appState.model) || "", (v) => runSlashAction("/model " + v));
+      } catch {}
+    };
 
     document.getElementById("toggleSearchBtn").onclick = () => {
       const box = document.getElementById("searchBox");

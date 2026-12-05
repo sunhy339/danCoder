@@ -12,6 +12,9 @@ export interface SlashCommandContext {
   setReasoningEffort(effort: ReasoningEffort): void;
   getPermissionMode(): PermissionMode;
   setPermissionMode(mode: PermissionMode): void;
+  getAgentTeamMode?(): boolean;
+  setAgentTeamMode?(enabled: boolean): void;
+  handleDoctorCommand?(): string;
   getSandboxMode(): SandboxMode;
   setSandboxMode(mode: SandboxMode): void;
   clearSession(): void;
@@ -59,6 +62,8 @@ const BUILTIN_HELP = [
   "  /provider [use|set|save]    View, pick, or hot-swap LLM provider (baseUrl / apiKey)",
   "  /effort [none|low|medium|high]  Pick or switch reasoning effort",
   "  /mode [default|auto-edit|plan|bypass]  Pick or switch permission mode",
+  "  /team [on|off]              Toggle Agent Team parallel subagent & verification mode",
+  "  /doctor                     Run local environment & runtime health diagnostics",
   "  /plan [task]                Enter read-only Plan mode (optionally decompose a task)",
   "  /execute                    Approve current plan, exit Plan mode, and execute step-by-step",
   "  /sandbox [local|os-sandbox|docker]  Pick or switch sandbox backend",
@@ -239,6 +244,36 @@ export async function handleSlashCommand(
 
     case "diff":
       return { handled: true, output: ctx.handleDiffCommand(arg) };
+
+    case "team": {
+      if (!ctx.getAgentTeamMode || !ctx.setAgentTeamMode) {
+        return { handled: true, output: "Agent Team mode is not available in this runtime." };
+      }
+      const lower = arg.trim().toLowerCase();
+      if (!lower) {
+        const next = !ctx.getAgentTeamMode();
+        ctx.setAgentTeamMode(next);
+        return {
+          handled: true,
+          output: `Agent Team mode is now ${next ? "ON (parallel subagents + independent verification)" : "OFF"}.`,
+        };
+      }
+      if (lower === "on" || lower === "true" || lower === "1") {
+        ctx.setAgentTeamMode(true);
+        return { handled: true, output: "Agent Team mode is now ON (parallel subagents + independent verification)." };
+      }
+      if (lower === "off" || lower === "false" || lower === "0") {
+        ctx.setAgentTeamMode(false);
+        return { handled: true, output: "Agent Team mode is now OFF." };
+      }
+      return { handled: true, output: `Agent Team mode: ${ctx.getAgentTeamMode() ? "ON" : "OFF"}. Usage: /team [on|off]` };
+    }
+
+    case "doctor":
+      return {
+        handled: true,
+        output: ctx.handleDoctorCommand ? ctx.handleDoctorCommand() : "Doctor diagnostics not available.",
+      };
 
     case "commit":
       return { handled: true, expandedPrompt: ctx.buildCommitPrompt(arg) };

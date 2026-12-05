@@ -1715,7 +1715,13 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
             }
           >
             {controller.permissionGate.getMode()}
-          </Text>{" "}
+          </Text>
+          {controller.isAgentTeamEnabled() && (
+            <Text color="cyan" bold>
+              {" "}
+              | TEAM
+            </Text>
+          )}{" "}
           | {controller.config.sandboxMode} | {verboseMode ? "verbose" : "compact"} (Ctrl+O)
         </Text>
         <Text dimColor wrap="truncate">

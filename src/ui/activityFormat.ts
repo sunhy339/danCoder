@@ -14,9 +14,17 @@ export interface DescribedTool {
 
 export function classifyToolName(toolName: string): ToolCategory {
   const n = toolName.toLowerCase();
+  if (n.startsWith("browser_")) return "web";
   if (n.includes("edit") || n.includes("write") || n.includes("patch") || n.includes("create_file")) return "edit";
   if (n.includes("shell") || n.includes("bash") || n.includes("exec") || n.includes("command")) return "shell";
-  if (n.includes("read") || n.includes("list_dir") || n.includes("ls") || n.includes("repomap") || n.includes("repo_map")) {
+  if (
+    n.includes("read") ||
+    n.includes("list_dir") ||
+    n.includes("list_sessions") ||
+    n.includes("ls") ||
+    n.includes("repomap") ||
+    n.includes("repo_map")
+  ) {
     return "read";
   }
   if (n.includes("grep") || n.includes("glob") || n.includes("find") || n.includes("search")) return "search";
@@ -74,6 +82,50 @@ export function describeToolCall(
     (typeof args.target_file === "string" && args.target_file) ||
     "";
   const file = baseName(rawPath);
+
+  const n = toolName.toLowerCase();
+
+  // Specific new Harness / Browser / Desktop / Session / Subagent tools
+  if (n === "search_tools") {
+    const q = (typeof args.query === "string" && args.query) || "";
+    return { category: "search", label: q ? `发现扩展工具 · ${q.slice(0, 40)}` : "列出可用扩展工具" };
+  }
+  if (n === "list_sessions") {
+    const q = (typeof args.query === "string" && args.query) || "";
+    return { category: "read", label: q ? `检索历史会话 · ${q.slice(0, 36)}` : "列出历史会话" };
+  }
+  if (n === "read_session") {
+    const sid = (typeof args.sessionId === "string" && args.sessionId) || "";
+    return { category: "read", label: sid ? `读取历史会话 ${sid.slice(0, 24)}` : "读取历史会话" };
+  }
+  if (n === "spawn_subagent") {
+    const role = (typeof args.role === "string" && args.role) || "general-purpose";
+    const desc = (typeof args.description === "string" && args.description) || (typeof args.prompt === "string" && args.prompt) || "";
+    return { category: "other", label: desc ? `派发子代理 [${role}] · ${desc.slice(0, 38)}` : `派发子代理 [${role}]` };
+  }
+  if (n === "check_subagent") {
+    const id = (typeof args.subagentId === "string" && args.subagentId) || (typeof args.id === "string" && args.id) || "";
+    return { category: "other", label: id ? `查看子代理 ${id.slice(0, 20)}` : "查看子代理状态" };
+  }
+  if (n.startsWith("browser_")) {
+    const url = (typeof args.url === "string" && args.url) || "";
+    const sel = (typeof args.selector === "string" && args.selector) || (typeof args.ref === "string" && args.ref) || "";
+    if (n === "browser_navigate") return { category: "web", label: url ? `浏览器打开 ${url.slice(0, 46)}` : "浏览器导航" };
+    if (n === "browser_snapshot") return { category: "web", label: "获取浏览器页面快照" };
+    if (n === "browser_click") return { category: "web", label: sel ? `浏览器点击 ${sel.slice(0, 36)}` : "浏览器点击元素" };
+    if (n === "browser_type") return { category: "web", label: sel ? `浏览器输入 ${sel.slice(0, 36)}` : "浏览器输入文本" };
+    if (n === "browser_console") return { category: "web", label: "读取浏览器控制台日志" };
+    if (n === "browser_network") return { category: "web", label: "读取浏览器网络请求" };
+    if (n === "browser_eval") return { category: "web", label: "执行浏览器页面脚本" };
+    return { category: "web", label: `浏览器操作 · ${toolName.slice(8)}` };
+  }
+  if (n.startsWith("desktop_")) {
+    if (n === "desktop_screenshot") return { category: "other", label: "截取桌面屏幕" };
+    if (n === "desktop_windows") return { category: "other", label: "枚举桌面窗口" };
+    if (n === "desktop_click") return { category: "other", label: `桌面点击 (${args.x ?? "?"}, ${args.y ?? "?"})` };
+    if (n === "desktop_type") return { category: "other", label: "桌面键盘输入" };
+    return { category: "other", label: `桌面操作 · ${toolName.slice(8)}` };
+  }
 
   if (cat === "edit") {
     const verb = toolName.toLowerCase().includes("write") ? "写入" : "编辑";

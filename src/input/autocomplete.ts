@@ -32,6 +32,8 @@ const BUILTIN_COMMANDS: SuggestionItem[] = [
   { value: "/provider", label: "/provider [use|set|save]", description: "Pick or hot-swap LLM provider & API key" },
   { value: "/effort", label: "/effort [none|low|medium|high]", description: "Pick or switch reasoning effort" },
   { value: "/mode", label: "/mode [default|auto-edit|plan|bypass]", description: "Pick or switch permission mode" },
+  { value: "/team", label: "/team [on|off]", description: "Toggle Agent Team multi-agent orchestration mode" },
+  { value: "/doctor", label: "/doctor", description: "Run local environment & runtime health diagnostics" },
   { value: "/plan", label: "/plan [task]", description: "Enter read-only Plan mode & decompose task" },
   { value: "/execute", label: "/execute", description: "Approve plan & execute step-by-step" },
   { value: "/sandbox", label: "/sandbox [local|os-sandbox|docker]", description: "Pick or switch sandbox backend" },
@@ -178,6 +180,11 @@ export function getSlashArgSuggestions(
     pool = SANDBOX_OPTIONS;
   } else if (cmd === "effort") {
     pool = EFFORT_OPTIONS;
+  } else if (cmd === "team") {
+    pool = [
+      { value: "on", label: "on", description: "Enable Agent Team parallel subagent & verification workflow" },
+      { value: "off", label: "off", description: "Disable Agent Team mode (single-agent direct execution)" },
+    ];
   } else if (cmd === "config") {
     pool = CONFIG_KEY_OPTIONS;
   } else if (cmd === "model") {

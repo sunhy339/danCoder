@@ -85,6 +85,7 @@ export class AgentController {
   private session: SessionStore;
 
   private running = false;
+  private agentTeamEnabled = false;
   private activeAbort: AbortController | null = null;
   private steerQueue: string[] = [];
   private followUpQueue: InputEnvelope[] = [];
@@ -509,7 +510,10 @@ export class AgentController {
     const toolMap = new Map<string, Record<string, unknown>>();
     let seq = 0;
 
-    for (const m of this.session.getAllMessages()) {
+    for (const rec of this.session.getRecords()) {
+      if (rec.type !== "message") continue;
+      const m = rec.message;
+      const ts = rec.timestamp;
       if (m.role === "user") {
         const text = sanitizeUser(m.content || "");
         const imgs = m.images?.map((img) => img.dataUrl).filter(Boolean);
@@ -518,6 +522,7 @@ export class AgentController {
           id: `hist_${++seq}`,
           kind: "user",
           text,
+          timestamp: ts,
           images: imgs && imgs.length > 0 ? imgs : undefined,
           imagesCount: imgs?.length || 0,
         });
@@ -535,6 +540,7 @@ export class AgentController {
             id: `hist_${++seq}`,
             kind: "assistant",
             text: m.content,
+            timestamp: ts,
           });
         }
         if (m.toolCalls && m.toolCalls.length > 0) {
@@ -1148,6 +1154,11 @@ export class AgentController {
         setPermissionMode: (mode: PermissionMode) => {
           this.applySessionPermissionMode(mode, true);
         },
+        getAgentTeamMode: () => this.agentTeamEnabled,
+        setAgentTeamMode: (enabled: boolean) => {
+          this.agentTeamEnabled = enabled;
+        },
+        handleDoctorCommand: () => this.runDoctorSummary(),
         getSandboxMode: () => this.config.sandboxMode,
         setSandboxMode: (mode: SandboxMode) => {
           this.config.sandboxMode = mode;
@@ -1216,10 +1227,16 @@ export class AgentController {
           ].join("\n");
         },
         listToolsSummary: () => {
-          return this.toolPipeline
-            .listTools()
-            .map((t) => `  ${t.name.padEnd(12)} [${t.readOnly ? "read-only" : t.riskLevel}] ${t.description}`)
-            .join("\n");
+          const all = this.toolPipeline.listTools();
+          const active = all.filter((t) => !t.deferred);
+          const deferred = all.filter((t) => t.deferred);
+          const fmt = (t: ToolDefinition) =>
+            `  ${t.name.padEnd(20)} [${t.readOnly ? "read-only" : t.riskLevel}${t.deferred ? ", deferred" : ""}] ${t.description}`;
+          const lines = [`Active Tools (${active.length}):`, ...active.map(fmt)];
+          if (deferred.length > 0) {
+            lines.push("", `Deferred Tools (${deferred.length}, discoverable via search_tools):`, ...deferred.map(fmt));
+          }
+          return lines.join("\n");
         },
         listHooksSummary: () => {
           const rules = this.hookEngine.getRules();
@@ -1399,9 +1416,49 @@ export class AgentController {
     await this.enqueueOrRunPrompt(trimmed, extraImages);
   }
 
+  isAgentTeamEnabled(): boolean {
+    return this.agentTeamEnabled;
+  }
+
+  setAgentTeamEnabled(enabled: boolean): void {
+    this.agentTeamEnabled = enabled;
+  }
+
+  private runDoctorSummary(): string {
+    const probe = (cmd: string, args: string[]): string => {
+      try {
+        const out = execFileSync(cmd, args, { encoding: "utf8", timeout: 2500, stdio: ["ignore", "pipe", "pipe"] });
+        return `OK (${out.trim().split(/\r?\n/)[0]?.slice(0, 48) || "installed"})`;
+      } catch {
+        return "MISSING";
+      }
+    };
+    const tools = this.toolPipeline.listTools();
+    const activeCnt = tools.filter((t) => !t.deferred).length;
+    const deferredCnt = tools.length - activeCnt;
+    return [
+      "DanCoder Environment Diagnostics (/doctor):",
+      `  Node.js       : ${process.version} (${process.platform} ${process.arch})`,
+      `  Git           : ${probe("git", ["--version"])}`,
+      `  ripgrep (rg)  : ${probe("rg", ["--version"])}`,
+      `  Python        : ${probe("python", ["--version"])}`,
+      `  Docker        : ${probe("docker", ["--version"])}`,
+      `  Provider      : ${this.provider.name} | model=${this.config.model} | effort=${this.config.reasoningEffort}`,
+      `  Proxy         : ${this.config.proxyMode ?? "system"}${this.config.proxyUrl ? ` (${this.config.proxyUrl})` : ""}`,
+      `  Tools         : ${activeCnt} active, ${deferredCnt} deferred`,
+      `  Agent Team    : ${this.agentTeamEnabled ? "ON" : "OFF"}`,
+      `  Workspace     : ${this.config.workspaceRoot}`,
+      `  Sessions Dir  : ${this.config.sessionsDir}`,
+    ].join("\n");
+  }
+
   private async enqueueOrRunPrompt(rawPrompt: string, extraImages?: ImageAttachment[]): Promise<void> {
+    const promptWithTeam =
+      this.agentTeamEnabled && !rawPrompt.includes("<agent_team_directive>")
+        ? `${rawPrompt}\n\n<agent_team_directive>\nAgent Team Mode is ENABLED for this request:\n1. Break complex or multi-area work into independent sub-tasks and delegate them in parallel using \`spawn_subagent\` (roles: \`Explore\` for read-only discovery, \`Plan\` for architecture, \`general-purpose\` for implementation).\n2. Keep each subagent's scope focused and non-overlapping.\n3. After making code changes, dispatch a \`Verification\` subagent to independently run real builds, typechecks, tests, or smoke checks and report PASS/FAIL evidence before concluding.\n</agent_team_directive>`
+        : rawPrompt;
     const { expandedText, attachments, images } = expandFileMentions(
-      rawPrompt,
+      promptWithTeam,
       this.config.workspaceRoot,
     );
     const mergedImages = [...images, ...(extraImages ?? [])];
