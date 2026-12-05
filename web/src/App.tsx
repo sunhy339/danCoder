@@ -464,7 +464,21 @@ export const App: React.FC = () => {
       }
     }
     if (data.output) {
-      const isNoToastCmd = /^\/(mode|model|effort|sandbox|status)\b/.test(command.trim());
+      const trimmedCmd = command.trim();
+      const modeMatch = /^\/mode\s+(default|auto-edit|plan|bypass)\b/i.exec(trimmedCmd);
+      if (modeMatch) {
+        const m = modeMatch[1].toLowerCase();
+        if (m === "bypass") {
+          toast.warning("已切换为「跳过权限」模式（高风险：自动执行文件修改与命令）");
+        } else if (m === "auto-edit") {
+          toast.success("已切换为「自动接受编辑」模式");
+        } else if (m === "plan") {
+          toast.success("已切换为「计划模式」（仅只读分析）");
+        } else {
+          toast.success("已切换为「询问权限」模式");
+        }
+      }
+      const isNoToastCmd = /^\/(mode|model|effort|sandbox|status)\b/.test(trimmedCmd);
       if (!isNoToastCmd) {
         const formatFriendlyToast = (raw: string): string => {
           const line = raw.split(/\r?\n/)[0]?.trim() || "已保存";
