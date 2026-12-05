@@ -351,6 +351,23 @@ describe("tool_pipeline subsystem", () => {
     expect(badRes.results[0].isError).toBe(true);
     expect(badRes.results[0].content).toContain("Transactional rollback");
     expect(fs.readFileSync(jsPath, "utf8")).toContain("return 'hello ' + name;");
+
+    // Smart Code Outline for large files in read_file
+    const bigLines: string[] = [];
+    for (let i = 1; i <= 320; i++) bigLines.push(`// filler line ${i}`);
+    bigLines.push("export function targetReconciler(items) {");
+    bigLines.push("  return items.length;");
+    bigLines.push("}");
+    fs.writeFileSync(path.join(tmp, "big.mjs"), bigLines.join("\n"), "utf8");
+    const readRes = await pipeline.executeBatch({
+      turnId: "t_outline",
+      step: 1,
+      calls: [{ id: "c_read_big", name: "read_file", arguments: { path: "big.mjs" } }],
+      abortSignal: new AbortController().signal,
+    });
+    expect(readRes.results[0].isError).toBe(false);
+    expect(readRes.results[0].content).toContain("Outline of remaining lines");
+    expect(readRes.results[0].content).toContain("L321: export function targetReconciler");
   });
 
   it("strips secret environment variables and executes safely in NativeOsSandbox (os-sandbox)", async () => {

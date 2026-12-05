@@ -314,4 +314,35 @@ describe("core_transform ring subsystem", () => {
     expect(notices.some((n) => n.includes("Verification gate:"))).toBe(true);
     expect(provider.calls.length).toBe(4);
   });
+
+  it("routes compact() to fastModel and deterministically appends durable progress anchor", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-fast-anchor-"));
+    const cfg = makeTempConfig(tmp);
+    cfg.model = "strong-model-v1";
+    cfg.fastModel = "fast-mini-v1";
+    const session = new SessionStore(cfg.sessionsDir, tmp, cfg.model);
+    session.appendMessage({ role: "user", content: "Build 4 modules" });
+    session.appendMessage({ role: "assistant", content: "Finished module 1" });
+    session.appendMessage({ role: "user", content: "Continue to module 2" });
+
+    const seenPayloads: LLMRequestPayload[] = [];
+    const mockProvider: LLMProvider = {
+      name: "mock-fast",
+      async *stream(payload: LLMRequestPayload): AsyncIterable<StreamChunk> {
+        seenPayloads.push(payload);
+        yield { type: "text_delta", delta: "Concise summary of prior work." };
+        yield { type: "done", finishReason: "stop" };
+      },
+    };
+
+    const ctx = new ContextManager(cfg);
+    const anchor = "=== Durable Progress Anchor (Authoritative) ===\n  [x] 1. Module A\n  [ ] 2. Module B";
+    const out = await ctx.compact(session, mockProvider, undefined, undefined, anchor);
+    expect(seenPayloads[0]?.model).toBe("fast-mini-v1");
+    expect(seenPayloads[0]?.reasoningEffort).toBe("none");
+    expect(out).toContain("Concise summary of prior work.");
+    expect(out).toContain("[ ] 2. Module B");
+    const active = session.getActiveViewMessages();
+    expect(active[0]?.content).toContain("=== Durable Progress Anchor (Authoritative) ===");
+  });
 });

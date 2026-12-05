@@ -62,6 +62,59 @@ function buildSimpleDiff(filePath: string, oldStr: string, newStr: string): stri
   return [`--- ${filePath}`, `+++ ${filePath}`, ...oldLines, ...newLines].join("\n");
 }
 
+const OUTLINE_CODE_EXTS = new Set([
+  ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs",
+  ".py", ".go", ".rs", ".java", ".cs", ".cpp", ".c", ".h", ".rb", ".php",
+]);
+
+function buildRemainingOutline(absPath: string, lines: string[], endLine: number): string {
+  if (endLine >= lines.length) return "";
+  const ext = path.extname(absPath).toLowerCase();
+  if (!OUTLINE_CODE_EXTS.has(ext)) return "";
+
+  const hits: string[] = [];
+  const isPy = ext === ".py";
+  const isGo = ext === ".go";
+  const isRs = ext === ".rs";
+
+  for (let i = endLine; i < lines.length; i++) {
+    const raw = lines[i] ?? "";
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("#") || trimmed.startsWith("*")) {
+      continue;
+    }
+    let matched = false;
+    if (isPy) {
+      matched = /^(?:async\s+)?def\s+[A-Za-z_]\w*\s*\(|^class\s+[A-Za-z_]\w*/.test(trimmed);
+    } else if (isGo) {
+      matched = /^func\s+|^type\s+[A-Za-z_]\w*\s+(?:struct|interface)\b/.test(trimmed);
+    } else if (isRs) {
+      matched = /^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:fn|struct|enum|trait|impl)\s+/.test(trimmed);
+    } else {
+      // JS / TS / Java / C# / C++
+      matched =
+        /^(?:export\s+(?:default\s+)?)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:function|class|interface|type|enum)\s+[A-Za-z_$][\w$]*/.test(
+          trimmed,
+        ) ||
+        /^(?:export\s+)?const\s+[A-Za-z_$][\w$]*\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>/.test(
+          trimmed,
+        ) ||
+        /^(?:public|private|protected|static|readonly|override)?\s*(?:async\s+)?[A-Za-z_$][\w$]*\s*\([^)]*\)\s*(?::\s*[^{]+)?\{/.test(
+          trimmed,
+        );
+    }
+    if (matched) {
+      const indent = raw.length - raw.trimStart().length;
+      const prefix = indent >= 2 ? "  " : "";
+      hits.push(`  L${i + 1}: ${prefix}${trimmed.slice(0, 96)}`);
+      if (hits.length >= 40) break;
+    }
+  }
+  if (hits.length === 0) return "";
+  const suffix = hits.length >= 40 ? "\n  ... (more symbols omitted)" : "";
+  return `\n\n[Outline of remaining lines (${endLine + 1}-${lines.length}) — jump directly with start_line/end_line]:\n${hits.join("\n")}${suffix}`;
+}
+
 /**
  * Node: tool_pipeline_core
  * 6 atomic cross-platform coding tools with strict workspace path guards.
@@ -105,7 +158,8 @@ export function createBuiltinTools(): ToolDefinition<any>[] {
       const end = Math.min(lines.length, args.end_line ?? Math.min(lines.length, start + 299));
       const slice = lines.slice(start - 1, end).map((line, i) => `${start + i}: ${line}`);
       const header = `File: ${args.path} (lines ${start}-${end} of ${lines.length})`;
-      return { output: `${header}\n${slice.join("\n")}` };
+      const outline = buildRemainingOutline(abs, lines, end);
+      return { output: `${header}\n${slice.join("\n")}${outline}` };
     },
   };
 
@@ -220,6 +274,24 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
       const e = err as { stderr?: string; message?: string };
       const msg = (e.stderr || e.message || "syntax error").trim().split(/\r?\n/).slice(0, 5).join("\n");
       return `JS syntax error:\n${msg}`;
+    }
+  }
+  if (ext === ".py") {
+    for (const pyBin of process.platform === "win32" ? ["python", "python3"] : ["python3", "python"]) {
+      try {
+        execFileSync(pyBin, ["-m", "py_compile", absPath], {
+          encoding: "utf8",
+          timeout: 3000,
+          stdio: ["ignore", "pipe", "pipe"],
+          windowsHide: true,
+        });
+        return null;
+      } catch (err: unknown) {
+        const e = err as { code?: string; stderr?: string; message?: string };
+        if (e.code === "ENOENT") continue;
+        const msg = (e.stderr || e.message || "syntax error").trim().split(/\r?\n/).slice(0, 6).join("\n");
+        return `Python syntax error:\n${msg}`;
+      }
     }
   }
   return null;

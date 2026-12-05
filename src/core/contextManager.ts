@@ -327,6 +327,7 @@ export class ContextManager {
     provider: LLMProvider,
     focusHint?: string,
     abortSignal?: AbortSignal,
+    durableAnchor?: string | null,
   ): Promise<string> {
     const active = session.getActiveViewMessages();
     if (active.length <= 2) {
@@ -347,14 +348,19 @@ export class ContextManager {
       failures.length > 0
         ? `\n\nRecorded Failed Attempts (MUST preserve under "Tried & Failed" so we do not repeat them):\n${failures.map((f) => `- ${f}`).join("\n")}`
         : "";
+    const anchorBlock =
+      durableAnchor && durableAnchor.trim()
+        ? `\n\nAuthoritative Structured Progress State (MUST align with this state):\n${durableAnchor.trim()}`
+        : "";
     const prompt: LLMRequestPayload = {
-      model: this.config.model,
+      model: this.config.fastModel || this.config.model,
+      reasoningEffort: "none",
       stablePrefix:
         "You are a concise technical summarizer. Compress the following coding agent session into a structured checkpoint with: (1) User Goal, (2) Key Decisions & Constraints, (3) Files Read/Modified, (4) Tried & Failed (dead ends not to repeat), (5) Current State & Next Steps.",
       messages: [
         {
           role: "user",
-          content: `Summarize this session accurately without losing file paths, error messages, failed approaches, or architectural decisions.${focusLine}${failureBlock}\n\n${transcript}`,
+          content: `Summarize this session accurately without losing file paths, error messages, failed approaches, or architectural decisions.${focusLine}${failureBlock}${anchorBlock}\n\n${transcript}`,
         },
       ],
       tools: [],
@@ -366,7 +372,10 @@ export class ContextManager {
       if (chunk.type === "text_delta") summary += chunk.delta;
     }
 
-    const finalSummary = summary.trim() || "Compacted prior conversation.";
+    let finalSummary = summary.trim() || "Compacted prior conversation.";
+    if (durableAnchor && durableAnchor.trim()) {
+      finalSummary = `${finalSummary}\n\n${durableAnchor.trim()}`;
+    }
     session.appendSummaryAnchor(finalSummary);
     this.frozenMaskCutoffs.delete(session.sessionId);
     return finalSummary;

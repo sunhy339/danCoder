@@ -45,6 +45,8 @@ export class ReActLoop {
       modifiedPaths: string[],
       abortSignal?: AbortSignal,
     ) => Promise<{ ran: boolean; command?: string; passed: boolean; output?: string }>,
+    private readonly getDurableAnchor?: () => string | null,
+    private readonly onCompacted?: (recordCount: number, step: number) => void,
   ) {}
 
   getCumulativeUsage(): TokenUsage {
@@ -144,7 +146,14 @@ export class ReActLoop {
           level: "info",
           message: `上下文约 ${beforeTokens.toLocaleString()} tokens 达到自动压缩阈值，正在压缩历史对话...`,
         });
-        await this.contextManager.compact(session, this.provider, undefined, abortSignal);
+        await this.contextManager.compact(
+          session,
+          this.provider,
+          undefined,
+          abortSignal,
+          this.getDurableAnchor?.(),
+        );
+        this.onCompacted?.(session.getRecordCount(), step);
         built = this.contextManager.buildPayload(session, toolSchemas, reminders, abortSignal);
         const savedPct =
           beforeTokens > 0 ? Math.max(0, Math.round(((beforeTokens - built.estimatedTokens) / beforeTokens) * 100)) : 0;
@@ -177,7 +186,14 @@ export class ReActLoop {
             level: "warn",
             message: "Context window overflowed (400). Triggering emergency compaction and retrying...",
           });
-          await this.contextManager.compact(session, this.provider, undefined, abortSignal);
+          await this.contextManager.compact(
+          session,
+          this.provider,
+          undefined,
+          abortSignal,
+          this.getDurableAnchor?.(),
+        );
+        this.onCompacted?.(session.getRecordCount(), step);
           step -= 1;
           continue;
         }

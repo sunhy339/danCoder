@@ -112,8 +112,10 @@ async function searchDuckDuckGo(
   const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
   const res = await proxyFetch(url, {
     headers: {
-      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) DanCoder/0.1",
-      Accept: "text/html",
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+      Accept: "text/html,application/xhtml+xml",
+      "Accept-Language": "en-US,en;q=0.9",
     },
     signal: signal ?? AbortSignal.timeout(12000),
   });
@@ -140,6 +142,65 @@ async function searchDuckDuckGo(
     title: l.title,
     url: l.href,
     snippet: snippets[i] ?? "",
+  }));
+}
+
+async function searchBingRss(
+  query: string,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<SearchHit[]> {
+  const url = `https://www.bing.com/search?format=rss&q=${encodeURIComponent(query)}`;
+  const res = await proxyFetch(url, {
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+      Accept: "application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.8",
+    },
+    signal: signal ?? AbortSignal.timeout(12000),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const xml = await res.text();
+  const itemRe = /<item>([\s\S]*?)<\/item>/gi;
+  const extractTag = (block: string, tag: string): string => {
+    const m = new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, "i").exec(block);
+    if (!m) return "";
+    return stripHtmlToText(m[1].replace(/^<!\[CDATA\[([\s\S]*?)\]\]>$/, "$1"));
+  };
+  const hits: SearchHit[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = itemRe.exec(xml)) !== null && hits.length < limit) {
+    const block = m[1];
+    const title = extractTag(block, "title");
+    const link = extractTag(block, "link");
+    const desc = extractTag(block, "description");
+    if (title && link && /^https?:\/\//i.test(link)) {
+      hits.push({ title, url: link, snippet: desc.slice(0, 260) });
+    }
+  }
+  return hits;
+}
+
+async function searchWikipedia(
+  query: string,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<SearchHit[]> {
+  const url = `https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=${limit}&srsearch=${encodeURIComponent(query)}`;
+  const res = await proxyFetch(url, {
+    headers: { Accept: "application/json", "User-Agent": "DanCoder/0.1 (coding-agent)" },
+    signal: signal ?? AbortSignal.timeout(10000),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = (await res.json()) as {
+    query?: { search?: Array<{ title?: string; pageid?: number; snippet?: string }> };
+  };
+  return (data.query?.search ?? []).slice(0, limit).map((r) => ({
+    title: r.title ?? "(untitled)",
+    url: r.title
+      ? `https://en.wikipedia.org/wiki/${encodeURIComponent(r.title.replace(/ /g, "_"))}`
+      : `https://en.wikipedia.org/?curid=${r.pageid ?? ""}`,
+    snippet: stripHtmlToText(r.snippet ?? "").slice(0, 260),
   }));
 }
 
@@ -191,10 +252,20 @@ export function createWebTools(searchConfig: WebSearchConfig = {}): ToolDefiniti
           run: () => searchSearxng(args.query, limit, searchConfig.searxngUrl!, ctx.abortSignal),
         });
       }
-      providers.push({
-        name: "duckduckgo",
-        run: () => searchDuckDuckGo(args.query, limit, ctx.abortSignal),
-      });
+      providers.push(
+        {
+          name: "bing-rss",
+          run: () => searchBingRss(args.query, limit, ctx.abortSignal),
+        },
+        {
+          name: "duckduckgo",
+          run: () => searchDuckDuckGo(args.query, limit, ctx.abortSignal),
+        },
+        {
+          name: "wikipedia",
+          run: () => searchWikipedia(args.query, limit, ctx.abortSignal),
+        },
+      );
 
       for (const p of providers) {
         try {

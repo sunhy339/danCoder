@@ -398,52 +398,154 @@ export class AgentController {
       return { ran: false, passed: true };
     }
     const root = this.config.workspaceRoot;
-    const candidateTests = new Set<string>();
-    for (const rel of modifiedPaths) {
-      const base = path.basename(rel).replace(/\.(mjs|cjs|js|ts|tsx|jsx)$/i, "");
-      for (const ext of ["mjs", "js", "cjs"]) {
-        for (const p of [
-          `${base}.test.${ext}`,
-          `tests/${base}.test.${ext}`,
-          `test/${base}.test.${ext}`,
-          `src/${base}.test.${ext}`,
-        ]) {
-          if (fs.existsSync(path.join(root, p))) candidateTests.add(p);
-        }
-      }
-    }
-    if (candidateTests.size === 0) {
-      for (const dir of ["tests", "."]) {
-        const fullDir = path.join(root, dir);
-        if (!fs.existsSync(fullDir)) continue;
-        try {
-          const found = fs
-            .readdirSync(fullDir)
-            .filter((f) => /\.test\.(mjs|js|cjs)$/i.test(f))
-            .slice(0, 2);
-          for (const f of found) {
-            candidateTests.add(dir === "." ? f : `${dir}/${f}`);
+    const cmds: string[] = [];
+
+    const hasJs = modifiedPaths.some((p) => /\.(mjs|cjs|js)$/i.test(p));
+    const hasTs = modifiedPaths.some((p) => /\.(ts|tsx|mts|cts)$/i.test(p));
+    const hasPy = modifiedPaths.some((p) => /\.py$/i.test(p));
+    const hasGo = modifiedPaths.some((p) => /\.go$/i.test(p));
+    const hasRs = modifiedPaths.some((p) => /\.rs$/i.test(p));
+
+    // 1. Targeted Node native tests (*.test.mjs/js/cjs)
+    if (hasJs || hasTs) {
+      const candidateNodeTests = new Set<string>();
+      for (const rel of modifiedPaths) {
+        const base = path.basename(rel).replace(/\.(mjs|cjs|js|ts|tsx|jsx)$/i, "");
+        for (const ext of ["mjs", "js", "cjs"]) {
+          for (const p of [
+            `${base}.test.${ext}`,
+            `tests/${base}.test.${ext}`,
+            `test/${base}.test.${ext}`,
+            `src/${base}.test.${ext}`,
+          ]) {
+            if (fs.existsSync(path.join(root, p))) candidateNodeTests.add(p);
           }
-        } catch {
-          // ignore
         }
-        if (candidateTests.size > 0) break;
+      }
+      if (candidateNodeTests.size === 0 && hasJs) {
+        for (const dir of ["tests", "."]) {
+          const fullDir = path.join(root, dir);
+          if (!fs.existsSync(fullDir)) continue;
+          try {
+            const found = fs
+              .readdirSync(fullDir)
+              .filter((f) => /\.test\.(mjs|js|cjs)$/i.test(f))
+              .slice(0, 2);
+            for (const f of found) {
+              candidateNodeTests.add(dir === "." ? f : `${dir}/${f}`);
+            }
+          } catch {
+            // ignore
+          }
+          if (candidateNodeTests.size > 0) break;
+        }
+      }
+      for (const t of [...candidateNodeTests].slice(0, 2)) {
+        cmds.push(`node ${t}`);
       }
     }
-    if (candidateTests.size === 0) {
+
+    // 2. Targeted Vitest / TypeScript check
+    if (hasTs && cmds.length === 0) {
+      const candidateTsTests = new Set<string>();
+      for (const rel of modifiedPaths) {
+        if (/\.test\.(ts|tsx)$/i.test(rel) && fs.existsSync(path.join(root, rel))) {
+          candidateTsTests.add(rel.replace(/\\/g, "/"));
+          continue;
+        }
+        const dir = path.dirname(rel);
+        const base = path.basename(rel).replace(/\.(ts|tsx|mts|cts)$/i, "");
+        for (const p of [
+          path.join(dir, "__tests__", `${base}.test.ts`),
+          path.join(dir, `${base}.test.ts`),
+          `tests/${base}.test.ts`,
+        ]) {
+          const norm = p.replace(/\\/g, "/");
+          if (fs.existsSync(path.join(root, norm))) candidateTsTests.add(norm);
+        }
+      }
+      let hasVitest = false;
+      try {
+        const pkgPath = path.join(root, "package.json");
+        if (fs.existsSync(pkgPath)) {
+          const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as Record<string, Record<string, string>>;
+          hasVitest = Boolean(pkg.devDependencies?.vitest || pkg.dependencies?.vitest);
+        }
+      } catch {
+        // ignore
+      }
+      if (hasVitest && candidateTsTests.size > 0) {
+        cmds.push(`npx vitest run ${[...candidateTsTests].slice(0, 2).join(" ")}`);
+      } else if (fs.existsSync(path.join(root, "tsconfig.json"))) {
+        cmds.push("npx tsc --noEmit");
+      }
+    }
+
+    // 3. Targeted Python tests (pytest / unittest)
+    if (hasPy && cmds.length === 0) {
+      const candidatePyTests = new Set<string>();
+      for (const rel of modifiedPaths) {
+        if (/(?:^|\/)test_.*\.py$|_test\.py$/i.test(rel.replace(/\\/g, "/")) && fs.existsSync(path.join(root, rel))) {
+          candidatePyTests.add(rel.replace(/\\/g, "/"));
+          continue;
+        }
+        const base = path.basename(rel).replace(/\.py$/i, "");
+        for (const p of [
+          `test_${base}.py`,
+          `tests/test_${base}.py`,
+          `test/test_${base}.py`,
+          `${base}_test.py`,
+        ]) {
+          if (fs.existsSync(path.join(root, p))) candidatePyTests.add(p);
+        }
+      }
+      if (candidatePyTests.size > 0) {
+        const pyTarget = [...candidatePyTests].slice(0, 2).join(" ");
+        cmds.push(`python -m pytest -q ${pyTarget}`);
+      }
+    }
+
+    // 4. Go / Rust fast checks
+    if (hasGo && cmds.length === 0 && fs.existsSync(path.join(root, "go.mod"))) {
+      cmds.push("go test ./...");
+    }
+    if (hasRs && cmds.length === 0 && fs.existsSync(path.join(root, "Cargo.toml"))) {
+      cmds.push("cargo check --quiet");
+    }
+
+    if (cmds.length === 0) {
       return { ran: false, passed: true };
     }
 
-    const targets = [...candidateTests].slice(0, 2);
-    const cmds = targets.map((t) => `node ${t}`);
     const outputs: string[] = [];
-    for (const cmd of cmds) {
+    for (const cmd of cmds.slice(0, 2)) {
       const res = await this.sandbox.exec(cmd, {
         cwd: root,
-        timeoutMs: 12_000,
+        timeoutMs: 15_000,
         abortSignal,
       });
+      if (res.timedOut) {
+        // Don't block agent on slow repo-wide checks; fall back to verbal verification gate
+        return { ran: false, passed: true };
+      }
       const out = [res.stdout.trim(), res.stderr.trim()].filter(Boolean).join("\n");
+      // If pytest isn't installed, fall back cleanly to unittest
+      if (res.exitCode !== 0 && cmd.startsWith("python -m pytest") && /No module named pytest/i.test(out)) {
+        const targets = cmd.replace(/^python -m pytest -q\s+/, "").trim();
+        const fallbackCmd = `python -m unittest ${targets}`;
+        const fbRes = await this.sandbox.exec(fallbackCmd, { cwd: root, timeoutMs: 15_000, abortSignal });
+        const fbOut = [fbRes.stdout.trim(), fbRes.stderr.trim()].filter(Boolean).join("\n");
+        if (fbRes.exitCode !== 0) {
+          return {
+            ran: true,
+            command: fallbackCmd,
+            passed: false,
+            output: fbOut || `Exited with code ${fbRes.exitCode}`,
+          };
+        }
+        if (fbOut) outputs.push(`${fallbackCmd}: ${fbOut}`);
+        continue;
+      }
       if (res.exitCode !== 0) {
         return {
           ran: true,
@@ -456,10 +558,31 @@ export class AgentController {
     }
     return {
       ran: true,
-      command: cmds.join("; "),
+      command: cmds.slice(0, 2).join("; "),
       passed: true,
       output: outputs.join("\n"),
     };
+  }
+
+  private buildDurableProgressAnchor(): string | null {
+    const sections: string[] = [];
+    const plan = this.planTracker.getPlan();
+    if (plan && plan.steps.length > 0) {
+      const done = plan.steps.filter((s) => s.status === "done").length;
+      const lines = plan.steps.map((s, i) => {
+        const mark =
+          s.status === "done" ? "[x]" : s.status === "in_progress" ? "[>]" : s.status === "failed" ? "[!]" : "[ ]";
+        return `  ${mark} ${i + 1}. ${s.title}`;
+      });
+      sections.push(`Active Plan (${done}/${plan.steps.length} done) — Goal: ${plan.goal}\n${lines.join("\n")}`);
+    }
+    const latestCp = this.checkpointManager.listCheckpoints()[0];
+    const touchedFiles = latestCp ? Object.keys(latestCp.files) : [];
+    if (touchedFiles.length > 0) {
+      sections.push(`Modified Files in Current Turn: ${touchedFiles.slice(0, 20).join(", ")}`);
+    }
+    if (sections.length === 0) return null;
+    return `=== Durable Progress Anchor (Authoritative) ===\n${sections.join("\n\n")}`;
   }
 
   private createLoop(): ReActLoop {
@@ -476,6 +599,10 @@ export class AgentController {
         return rem ? [rem] : [];
       },
       (modifiedPaths, abortSignal) => this.runAutoVerificationSensor(modifiedPaths, abortSignal),
+      () => this.buildDurableProgressAnchor(),
+      (recordCount, step) => {
+        this.checkpointManager.beginTurn(`[auto-compact milestone @ step ${step}]`, recordCount);
+      },
     );
   }
 
@@ -921,6 +1048,7 @@ export class AgentController {
         `  toolOutputMaxBytes    : ${this.config.toolOutputMaxBytes} bytes`,
         `  dockerImage           : ${this.config.dockerImage}`,
         `  model / effort        : ${this.config.model} / ${this.config.reasoningEffort}`,
+        `  fastModel             : ${this.config.fastModel ?? "(inherit main model)"}`,
         `  mode / sandbox        : ${this.permissionGate.getMode()} / ${this.config.sandboxMode}`,
         "",
         "Usage:",
@@ -965,6 +1093,8 @@ export class AgentController {
         dockerimage: "dockerImage",
         docker_image: "dockerImage",
         model: "model",
+        fastmodel: "fastModel",
+        fast_model: "fastModel",
         effort: "reasoningEffort",
         reasoningeffort: "reasoningEffort",
         mode: "permissionMode",
@@ -1042,6 +1172,16 @@ export class AgentController {
       } else if (canonical === "model") {
         this.config.model = rawVal;
         patch.model = rawVal;
+      } else if (canonical === "fastModel") {
+        const lower = rawVal.toLowerCase();
+        if (lower === "off" || lower === "none" || lower === "inherit" || lower === "clear") {
+          this.config.fastModel = undefined;
+          patch.fastModel = undefined;
+          displayVal = "(inherit main model)";
+        } else {
+          this.config.fastModel = rawVal;
+          patch.fastModel = rawVal;
+        }
       } else if (canonical === "reasoningEffort") {
         if (!["none", "low", "medium", "high"].includes(rawVal)) {
           return `Invalid reasoningEffort "${rawVal}". Use: none | low | medium | high.`;

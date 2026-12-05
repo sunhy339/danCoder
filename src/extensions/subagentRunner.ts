@@ -294,6 +294,7 @@ export class SubagentRunner {
           branchName = wt.branchName;
         }
 
+        const useFastModel = readOnly && Boolean(this.deps.config.fastModel);
         const childConfig: DanCoderConfig = {
           ...this.deps.config,
           workspaceRoot: effectiveWorkspace,
@@ -302,11 +303,15 @@ export class SubagentRunner {
           model:
             matchedRole?.model && matchedRole.model !== "inherit"
               ? matchedRole.model
-              : this.deps.config.model,
+              : useFastModel
+                ? this.deps.config.fastModel!
+                : this.deps.config.model,
           reasoningEffort:
             matchedRole?.reasoningEffort && matchedRole.reasoningEffort !== "inherit"
               ? matchedRole.reasoningEffort
-              : this.deps.config.reasoningEffort,
+              : useFastModel
+                ? "low"
+                : this.deps.config.reasoningEffort,
         };
 
         const childBus = new AgentEventBus();

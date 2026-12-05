@@ -27,6 +27,7 @@ interface PartialSettingsFile {
   apiKey?: string;
   baseUrl?: string;
   model?: string;
+  fastModel?: string;
   reasoningEffort?: ReasoningEffort;
   permissionMode?: PermissionMode;
   sandboxMode?: SandboxMode;
@@ -59,6 +60,7 @@ function readJsonFile(filePath: string): PartialSettingsFile {
 export interface CliConfigOverrides {
   workspaceRoot?: string;
   model?: string;
+  fastModel?: string;
   reasoningEffort?: ReasoningEffort;
   baseUrl?: string;
   apiKey?: string;
@@ -165,6 +167,11 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
       projectSettings.model ??
       userSettings.model ??
       "gpt-4o",
+    fastModel:
+      process.env.DANCODER_FAST_MODEL ??
+      projectSettings.fastModel ??
+      userSettings.fastModel ??
+      undefined,
     reasoningEffort:
       overrides.reasoningEffort ??
       envEffort ??

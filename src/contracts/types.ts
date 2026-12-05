@@ -80,6 +80,8 @@ export interface DanCoderConfig {
   proxyMode?: ProxyMode;
   proxyUrl?: string;
   model: string;
+  /** Optional low-latency model used for compaction summarization and read-only exploration subagents. */
+  fastModel?: string;
   reasoningEffort: ReasoningEffort;
   permissionMode: PermissionMode;
   sandboxMode: SandboxMode;
