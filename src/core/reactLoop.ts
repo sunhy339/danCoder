@@ -84,6 +84,9 @@ export class ReActLoop {
     const recentCallSignatures: string[] = [];
     const recentErrorTools: string[] = [];
     let doomLoopWarned = false;
+    let codeFilesModified = false;
+    let verifiedAfterEdit = false;
+    let verificationNudged = false;
 
     while (true) {
       if (abortSignal.aborted) {
@@ -204,8 +207,28 @@ export class ReActLoop {
         break;
       }
 
-      // No tool calls -> turn complete!
+      // No tool calls -> check Sensor-Driven Verification Gate before finishing
       if (stepResult.toolCalls.length === 0) {
+        if (
+          codeFilesModified &&
+          !verifiedAfterEdit &&
+          !verificationNudged &&
+          step < stepLimit &&
+          this.config.permissionMode !== "plan"
+        ) {
+          verificationNudged = true;
+          session.appendMessage({
+            role: "user",
+            content:
+              "<system-reminder>Verification Gate: You modified code file(s) in this turn without running a build, typecheck, lint, or test command afterward. Please run a quick verification command (or confirm if no runnable check exists in this workspace) before giving your final answer.</system-reminder>",
+          });
+          this.eventBus.emit({
+            type: "system_notice",
+            level: "info",
+            message: "Verification gate: nudging agent to verify modified code before finishing.",
+          });
+          continue;
+        }
         finalText = stepResult.text;
         break;
       }
@@ -221,6 +244,7 @@ export class ReActLoop {
 
       // Persist all ToolResult messages strictly matched by toolCallId
       const answeredIds = new Set<string>();
+      const callById = new Map(stepResult.toolCalls.map((tc) => [tc.id, tc]));
       for (const res of batchResult.results) {
         answeredIds.add(res.callId);
         session.appendMessage({
@@ -233,6 +257,36 @@ export class ReActLoop {
           durationMs: res.durationMs,
           diff: res.diff,
         });
+
+        // Track code edits & verification sensor signals
+        const tc = callById.get(res.callId);
+        const args = (tc?.arguments && typeof tc.arguments === "object" ? tc.arguments : {}) as Record<string, unknown>;
+        if (!res.isError && (res.toolName === "edit_file" || res.toolName === "write_file")) {
+          const p = String(args.path ?? args.file_path ?? "").toLowerCase();
+          if (/\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|cpp|c|h|cs|json|css|html|vue|svelte)$/.test(p)) {
+            codeFilesModified = true;
+            verifiedAfterEdit = false;
+          }
+        } else if (res.toolName === "lsp_diagnostics" && !res.isError) {
+          verifiedAfterEdit = true;
+        } else if (res.toolName === "run_shell") {
+          const cmd = String(args.command ?? "").toLowerCase();
+          if (/\b(test|tsc|build|lint|vitest|jest|pytest|cargo|mypy|flake8|ruff|eslint|node\b|npm\s+run|npx\b|python\b|go\s+test|go\s+build)\b/.test(cmd)) {
+            verifiedAfterEdit = true;
+          }
+        }
+
+        // Record failed tool attempts into Failure Ledger (preserved across compactions)
+        if (res.isError) {
+          const firstErrLine = (res.content || "error").split(/\r?\n/)[0]?.trim().slice(0, 120) ?? "error";
+          const argHint =
+            typeof args.command === "string"
+              ? ` (${args.command.slice(0, 48)})`
+              : typeof args.path === "string"
+                ? ` (${args.path.slice(0, 48)})`
+                : "";
+          this.contextManager.recordFailure(session.sessionId, `${res.toolName}${argHint}: ${firstErrLine}`);
+        }
       }
 
       // Safety net: if aborted mid-batch, ensure every tool_call has a matching tool_result

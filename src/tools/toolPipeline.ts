@@ -22,6 +22,7 @@ import { guardToolOutput } from "./outputGuard.js";
 export class ToolPipeline implements ToolPipelineExecutor {
   private registry = new Map<string, ToolDefinition<any>>();
   private activatedDeferred = new Set<string>();
+  private activatedDeferredOrder: string[] = [];
 
   constructor(
     private readonly config: DanCoderConfig,
@@ -102,7 +103,10 @@ export class ToolPipeline implements ToolPipelineExecutor {
     scored.sort((a, b) => b.score - a.score);
     const top = scored.slice(0, limit).map((s) => s.tool);
     for (const t of top) {
-      this.activatedDeferred.add(t.name);
+      if (!this.activatedDeferred.has(t.name)) {
+        this.activatedDeferred.add(t.name);
+        this.activatedDeferredOrder.push(t.name);
+      }
     }
     return top;
   }
@@ -116,6 +120,7 @@ export class ToolPipeline implements ToolPipelineExecutor {
   unregisterTool(name: string): void {
     this.registry.delete(name);
     this.activatedDeferred.delete(name);
+    this.activatedDeferredOrder = this.activatedDeferredOrder.filter((n) => n !== name);
   }
 
   unregister(name: string): void {
@@ -126,14 +131,25 @@ export class ToolPipeline implements ToolPipelineExecutor {
     return [...this.registry.values()];
   }
 
+  /**
+   * Returns KV-cache-stable tool schemas:
+   * 1) Always-on tools first in deterministic alphabetical order
+   * 2) Activated deferred tools appended strictly in activation order (append-only)
+   */
   getToolSchemas(): LLMToolSchema[] {
-    return [...this.registry.values()]
-      .filter((t) => !t.deferred || this.activatedDeferred.has(t.name))
-      .map((t) => ({
-        name: t.name,
-        description: t.description,
-        parameters: t.jsonSchema,
-      }));
+    const baseTools = [...this.registry.values()]
+      .filter((t) => !t.deferred)
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const deferredTools: ToolDefinition<any>[] = [];
+    for (const name of this.activatedDeferredOrder) {
+      const t = this.registry.get(name);
+      if (t && t.deferred) deferredTools.push(t);
+    }
+    return [...baseTools, ...deferredTools].map((t) => ({
+      name: t.name,
+      description: t.description,
+      parameters: t.jsonSchema,
+    }));
   }
 
   async executeBatch(batch: ToolCallBatch): Promise<ToolResultBatch> {

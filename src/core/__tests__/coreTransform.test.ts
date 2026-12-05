@@ -218,4 +218,100 @@ describe("core_transform ring subsystem", () => {
     expect(micro.messages[1].content).toContain("Micro-compacted read_file output");
     expect(micro.messages[5].content).toBe(bigOutput); // recent message kept intact
   });
+
+  it("deduplicates superseded read_file outputs and preserves Failure Ledger across compaction", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-dedup-"));
+    const cfg = makeTempConfig(tmp);
+    const session = new SessionStore(cfg.sessionsDir, tmp, cfg.model);
+    const ctx = new ContextManager(cfg);
+
+    const oldRead = "line1\n" + "x".repeat(260);
+    const newRead = "line1_updated\n" + "y".repeat(260);
+    const msgs = [
+      { role: "user" as const, content: "inspect a.ts" },
+      { role: "assistant" as const, content: "", toolCalls: [{ id: "r1", name: "read_file", arguments: { path: "src/a.ts" } }] },
+      { role: "tool" as const, toolCallId: "r1", toolName: "read_file", content: oldRead },
+      { role: "assistant" as const, content: "", toolCalls: [{ id: "r2", name: "read_file", arguments: { path: "src/a.ts" } }] },
+      { role: "tool" as const, toolCallId: "r2", toolName: "read_file", content: newRead },
+    ];
+    const micro = ctx.microCompactMessages(msgs, 1, 600, 3);
+    expect(micro.compactedCount).toBe(1);
+    expect(micro.messages[2].content).toContain("Superseded read_file(src/a.ts)");
+    expect(micro.messages[4].content).toBe(newRead);
+
+    // Failure ledger preserved in compaction prompt
+    ctx.recordFailure(session.sessionId, "run_shell (npm test): missing vitest config");
+    session.appendMessage({ role: "user", content: "fix it" });
+    session.appendMessage({ role: "assistant", content: "trying..." });
+    session.appendMessage({ role: "user", content: "continue" });
+
+    const mockProv = new MockProvider([[{ type: "text_delta", delta: "Summary with Tried & Failed" }, { type: "done", finishReason: "stop" }]]);
+    await ctx.compact(session, mockProv);
+    expect(mockProv.calls[0].messages[0].content).toContain("Recorded Failed Attempts");
+    expect(mockProv.calls[0].messages[0].content).toContain("missing vitest config");
+  });
+
+  it("triggers sensor-driven Verification Gate once after code edits without verification", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-vgate-"));
+    const cfg = makeTempConfig(tmp);
+    const session = new SessionStore(cfg.sessionsDir, tmp, cfg.model);
+    const bus = new AgentEventBus();
+    const ctx = new ContextManager(cfg);
+
+    const notices: string[] = [];
+    bus.subscribe((ev) => {
+      if (ev.type === "system_notice") notices.push(ev.message);
+    });
+
+    const provider = new MockProvider([
+      // Step 1: edit code file
+      [
+        { type: "tool_call_delta", index: 0, id: "e1", name: "edit_file", argumentsDelta: '{"path":"app.ts"}' },
+        { type: "done", finishReason: "tool_calls" },
+      ],
+      // Step 2: tries to finish without verifying -> Verification Gate nudges!
+      [
+        { type: "text_delta", delta: "Done editing!" },
+        { type: "done", finishReason: "stop" },
+      ],
+      // Step 3: runs test command
+      [
+        { type: "tool_call_delta", index: 0, id: "t1", name: "run_shell", argumentsDelta: '{"command":"npm test"}' },
+        { type: "done", finishReason: "tool_calls" },
+      ],
+      // Step 4: finishes cleanly
+      [
+        { type: "text_delta", delta: "Verified and done!" },
+        { type: "done", finishReason: "stop" },
+      ],
+    ]);
+
+    const loop = new ReActLoop(
+      cfg,
+      ctx,
+      provider,
+      {
+        getToolSchemas: () => [],
+        executeBatch: async (batch) => ({
+          turnId: batch.turnId,
+          step: batch.step,
+          results: batch.calls.map((c) => ({
+            callId: c.id,
+            toolName: c.name,
+            content: "ok",
+            isError: false,
+            durationMs: 2,
+          })),
+        }),
+      },
+      bus,
+      () => [],
+      () => 0,
+    );
+
+    const res = await loop.runTurn(session, "Edit app.ts", new AbortController().signal);
+    expect(res.finalText).toBe("Verified and done!");
+    expect(notices.some((n) => n.includes("Verification gate:"))).toBe(true);
+    expect(provider.calls.length).toBe(4);
+  });
 });
