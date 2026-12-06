@@ -5,6 +5,7 @@ import {
   describeTool,
   extractTurnChangedFiles,
   groupTimelineEntries,
+  parseShellOutput,
   type ActivityTimelineItem,
 } from "./activityModel";
 import {
@@ -146,5 +147,18 @@ describe("Block 7: Activity Model & Markdown Security Utilities", () => {
     expect(looksLikeMermaidDiagram("%% comment\nflowchart TD\n  A --> B")).toBe(true);
     expect(looksLikeMermaidDiagram("sequenceDiagram\n  A->>B: hi")).toBe(true);
     expect(looksLikeMermaidDiagram("const x = 1;")).toBe(false);
+  });
+
+  it("strips NOTE lines in parseShellOutput and memoizes groupTimelineEntries by reference (F15-4)", () => {
+    const parsed = parseShellOutput("NOTE: No matches found\n\nEXIT_CODE: 1", false);
+    expect(parsed).toEqual({ cleanOutput: "", exitCode: 1, note: "No matches found" });
+
+    const tl: TimelineItem[] = [
+      { id: "u1", kind: "user", text: "hi" },
+      makeTool({ id: "t1", callId: "c1", toolName: "read_file", args: { path: "a.ts" } }),
+    ];
+    const g1 = groupTimelineEntries(tl);
+    const g2 = groupTimelineEntries(tl);
+    expect(g2).toBe(g1);
   });
 });

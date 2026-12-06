@@ -185,4 +185,71 @@ describe("Block 6: Frontend ChatStore & Authoritative State Sync", () => {
     expect(tl.map((i) => i.kind)).toEqual(["user", "assistant"]);
     expect(tl[1].kind === "assistant" && tl[1].text).toBe("Clean fallback answer.");
   });
+
+  it("seals running tool cards on turn_end/stop, prunes resolved approvals, isolates per-session cursors, and scopes status_update (F15-1..F15-3)", () => {
+    const store = new ChatStore();
+    store.applyAuthoritativeState(
+      makeAppState({
+        sessionId: "sess_a",
+        contextTokens: 1200,
+        timeline: [],
+        pendingApprovals: [
+          {
+            sessionId: "sess_a",
+            request: {
+              callId: "ap_1",
+              toolName: "run_shell",
+              args: { command: "npm test" },
+              riskLevel: "high",
+              summary: "Run npm test",
+              scopeRule: "run_shell:npm test",
+            },
+          },
+        ],
+      }),
+    );
+
+    // 1. Authoritative sync with empty pendingApprovals prunes the stale approval card
+    expect((store.getSnapshot().timelinesBySession["sess_a"] ?? []).some((i) => i.kind === "approval")).toBe(true);
+    store.applyAuthoritativeState(makeAppState({ sessionId: "sess_a", timeline: [], pendingApprovals: [] }));
+    expect((store.getSnapshot().timelinesBySession["sess_a"] ?? []).some((i) => i.kind === "approval")).toBe(false);
+
+    // 2. Interleaved streaming across sess_a and sess_b uses isolated per-session cursors without dropping deltas
+    store.applyServerEvent({ type: "text_delta", sessionId: "sess_a", delta: "Alpha " });
+    store.applyServerEvent({ type: "text_delta", sessionId: "sess_b", delta: "Beta " });
+    store.applyServerEvent({ type: "text_delta", sessionId: "sess_a", delta: "end." });
+    store.applyServerEvent({ type: "text_delta", sessionId: "sess_b", delta: "done." });
+
+    const tlA = store.getSnapshot().timelinesBySession["sess_a"] ?? [];
+    const tlB = store.getSnapshot().timelinesBySession["sess_b"] ?? [];
+    expect(tlA[0]?.kind === "assistant" && tlA[0].text).toBe("Alpha end.");
+    expect(tlB[0]?.kind === "assistant" && tlB[0].text).toBe("Beta done.");
+
+    // 3. status_update from background sess_b must not overwrite active sess_a contextTokens
+    store.applyServerEvent({
+      type: "status_update",
+      sessionId: "sess_b",
+      state: "thinking",
+      step: 2,
+      contextTokens: 99999,
+      maxContextTokens: 128000,
+      usage: { promptTokens: 99999, completionTokens: 0, totalTokens: 99999 },
+    });
+    expect(store.getSnapshot().appState?.contextTokens).toBe(1000);
+
+    // 4. Unfinished running tool card is sealed on markImmediateStop()
+    store.applyServerEvent({
+      type: "tool_start",
+      sessionId: "sess_a",
+      callId: "hung_1",
+      toolName: "run_shell",
+      args: { command: "sleep 60" },
+    });
+    store.markImmediateStop();
+    const sealedTool = (store.getSnapshot().timelinesBySession["sess_a"] ?? []).find(
+      (i) => i.kind === "tool" && i.callId === "hung_1",
+    );
+    expect(sealedTool?.kind === "tool" && sealedTool.status).toBe("error");
+    expect(sealedTool?.kind === "tool" && sealedTool.output).toContain("[Interrupted]");
+  });
 });

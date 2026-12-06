@@ -55,22 +55,28 @@ export function countOutputLines(output?: string): number {
   return trimmed.split("\n").length;
 }
 
-export function parseShellOutput(raw: string, isError: boolean): { cleanOutput: string; exitCode: number } {
+export function parseShellOutput(
+  raw: string,
+  isError: boolean,
+): { cleanOutput: string; exitCode: number; note?: string } {
   const text = raw || "";
   const exitMatch =
     text.match(/(?:^|\n)EXIT_CODE:\s*(\d+)\s*$/m) ||
     text.match(/exit(?:ed with)? code\s+(\d+)/i);
   const exitCode = exitMatch ? Number(exitMatch[1]) : isError ? 1 : 0;
+  const noteMatch = text.match(/(?:^|\n)NOTE:\s*(.+)$/m);
+  const note = noteMatch?.[1]?.trim() || undefined;
 
   const cleaned = text
     .replace(/\r\n/g, "\n")
     .replace(/(?:^|\n)EXIT_CODE:\s*\d+\s*$/m, "")
+    .replace(/(?:^|\n)NOTE:\s*.+$/m, "")
     .replace(/^STDOUT:\s*\n?/m, "")
     .replace(/\nSTDERR:\s*\n?/m, "\n")
     .replace(/^STDERR:\s*\n?/m, "")
     .trim();
 
-  return { cleanOutput: cleaned, exitCode };
+  return { cleanOutput: cleaned, exitCode, note };
 }
 
 export function detectShellLabel(command: string): string {
@@ -409,11 +415,18 @@ export function buildGroupSummary(items: readonly ActivityTimelineItem[]): {
   };
 }
 
+let lastGroupedTimelineInput: readonly TimelineItem[] | null = null;
+let lastGroupedTimelineOutput: GroupedTimelineEntry[] | null = null;
+
 /**
  * Groups consecutive thinking/tool timeline records into collapsible ActivityGroup entries
  * while keeping user, assistant, approval, question, plan_approval, and notice items standalone.
+ * Single-slot reference memoization avoids redundant scans across streaming re-renders.
  */
 export function groupTimelineEntries(timeline: readonly TimelineItem[]): GroupedTimelineEntry[] {
+  if (lastGroupedTimelineInput === timeline && lastGroupedTimelineOutput) {
+    return lastGroupedTimelineOutput;
+  }
   const out: GroupedTimelineEntry[] = [];
   let buf: ActivityTimelineItem[] = [];
   const flush = () => {
@@ -430,6 +443,8 @@ export function groupTimelineEntries(timeline: readonly TimelineItem[]): Grouped
     }
   }
   flush();
+  lastGroupedTimelineInput = timeline;
+  lastGroupedTimelineOutput = out;
   return out;
 }
 

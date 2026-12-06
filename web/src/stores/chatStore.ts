@@ -46,8 +46,9 @@ function hydrateBaseTimeline(s: AppState, nextId: () => string): TimelineItem[] 
 }
 
 /**
- * Merges server-authoritative pending interactive items (approvals, questions, plan approvals)
- * into a session timeline without duplicating items already present.
+ * Reconciles server-authoritative pending interactive items (approvals, questions, plan approvals)
+ * against a session timeline: prunes stale cards that were resolved/cancelled elsewhere (e.g. on
+ * mobile or via /api/interrupt) and appends any missing pending items without duplicates.
  */
 function mergeAuthoritativePendingItems(
   items: TimelineItem[],
@@ -55,8 +56,44 @@ function mergeAuthoritativePendingItems(
   targetSid: string,
   nextId: () => string,
 ): TimelineItem[] {
-  let out = items;
-  let cloned = false;
+  const activeApprovalIds = new Set<string>();
+  for (const pa of s.pendingApprovals ?? []) {
+    if (!pa.sessionId || pa.sessionId === targetSid) {
+      activeApprovalIds.add(pa.request.callId);
+    }
+  }
+  const activeQuestionIds = new Set<string>();
+  for (const pq of s.pendingQuestions ?? []) {
+    if (!pq.sessionId || pq.sessionId === targetSid) {
+      activeQuestionIds.add(pq.id);
+    }
+  }
+  const activePlanIds = new Set<string>();
+  for (const pp of s.pendingPlanApprovals ?? []) {
+    if (!pp.sessionId || pp.sessionId === targetSid) {
+      activePlanIds.add(pp.id);
+    }
+  }
+
+  let changed = false;
+  const filtered = items.filter((it) => {
+    if (it.kind === "approval" && s.pendingApprovals !== undefined && !activeApprovalIds.has(it.request.callId)) {
+      changed = true;
+      return false;
+    }
+    if (it.kind === "question" && s.pendingQuestions !== undefined && !activeQuestionIds.has(it.questionId)) {
+      changed = true;
+      return false;
+    }
+    if (it.kind === "plan_approval" && s.pendingPlanApprovals !== undefined && !activePlanIds.has(it.planId)) {
+      changed = true;
+      return false;
+    }
+    return true;
+  });
+
+  let out = changed ? filtered : items;
+  let cloned = changed;
   const push = (item: TimelineItem) => {
     if (!cloned) {
       out = [...items];
@@ -90,6 +127,35 @@ function mergeAuthoritativePendingItems(
   return out;
 }
 
+function sealRunningTimelineItems(items: TimelineItem[], now: number): TimelineItem[] {
+  let changed = false;
+  const next = items.map((it) => {
+    if (it.kind === "thinking" && it.streaming) {
+      changed = true;
+      return { ...it, streaming: false, durationMs: it.startedAt ? now - it.startedAt : it.durationMs };
+    }
+    if (it.kind === "tool" && it.status === "running") {
+      changed = true;
+      const startedAt = (it as { startedAt?: number }).startedAt;
+      return {
+        ...it,
+        status: "error" as const,
+        output: it.output ? `${it.output}\n[Interrupted]` : "[Interrupted]",
+        durationMs: startedAt ? Math.max(1, now - startedAt) : it.durationMs,
+      };
+    }
+    return it;
+  });
+  return changed ? next : items;
+}
+
+interface SessionStreamCursors {
+  activeAssistantId: string | null;
+  activeThinkingId: string | null;
+  activeStepStreamIds: Set<string>;
+  lastThinkingStep: number;
+}
+
 /**
  * Decoupled, unit-testable frontend state store (using React 18 useSyncExternalStore).
  * Holds authoritative session state, per-session timelines, streaming accumulators,
@@ -110,12 +176,24 @@ export class ChatStore {
 
   private listeners = new Set<() => void>();
   private idSeq = 0;
-  private activeAssistantId: string | null = null;
-  private activeThinkingId: string | null = null;
-  private activeStepStreamIds = new Set<string>();
-  private lastThinkingStep = 0;
+  private cursorsBySession = new Map<string, SessionStreamCursors>();
   private prevBusy = false;
   private streamMetrics = { startedAt: 0, lastDeltaAt: 0, chars: 0 };
+
+  private getCursors(sid: string): SessionStreamCursors {
+    const key = sid || "__default__";
+    let cur = this.cursorsBySession.get(key);
+    if (!cur) {
+      cur = {
+        activeAssistantId: null,
+        activeThinkingId: null,
+        activeStepStreamIds: new Set<string>(),
+        lastThinkingStep: 0,
+      };
+      this.cursorsBySession.set(key, cur);
+    }
+    return cur;
+  }
 
   nextId = (): string => `t_${++this.idSeq}`;
 
@@ -133,10 +211,18 @@ export class ChatStore {
     for (const l of this.listeners) l();
   }
 
-  resetStreamCursors(): void {
-    this.activeAssistantId = null;
-    this.activeThinkingId = null;
-    this.activeStepStreamIds.clear();
+  resetStreamCursors(sid?: string): void {
+    if (sid) {
+      const cur = this.cursorsBySession.get(sid);
+      if (cur) {
+        cur.activeAssistantId = null;
+        cur.activeThinkingId = null;
+        cur.activeStepStreamIds.clear();
+        cur.lastThinkingStep = 0;
+      }
+    } else {
+      this.cursorsBySession.clear();
+    }
     this.streamMetrics = { startedAt: 0, lastDeltaAt: 0, chars: 0 };
     if (this.snapshot.tokensPerSec !== 0) {
       this.setSnapshot({ tokensPerSec: 0 });
@@ -267,11 +353,17 @@ export class ChatStore {
   }
 
   /**
-   * Immediately updates local UI state when user clicks Stop so queued steers & active cursors clear right away.
+   * Immediately updates local UI state when user clicks Stop so queued steers, active cursors,
+   * and any in-flight running tool cards/thinking bubbles settle right away.
    */
   markImmediateStop(): void {
-    this.resetStreamCursors();
-    this.setSnapshot({ queuedSteers: [] });
+    const activeSid = this.snapshot.appState?.sessionId;
+    this.resetStreamCursors(activeSid);
+    if (activeSid) {
+      const now = Date.now();
+      this.setSessionTimeline(activeSid, (prev) => sealRunningTimelineItems(prev, now));
+    }
+    this.setSnapshot({ queuedSteers: [], turnStartedAt: 0 });
   }
 
   /**
@@ -314,11 +406,12 @@ export class ChatStore {
       case "thinking_delta": {
         const delta = String(ev.delta ?? "");
         bumpTokensPerSec(delta);
-        const curId = this.activeThinkingId;
+        const cur = this.getCursors(evSid);
+        const curId = cur.activeThinkingId;
         if (!curId) {
           const id = this.nextId();
-          this.activeThinkingId = id;
-          this.activeStepStreamIds.add(id);
+          cur.activeThinkingId = id;
+          cur.activeStepStreamIds.add(id);
           updateTarget((prev) => [
             ...prev,
             { id, kind: "thinking", text: delta, streaming: true, startedAt: Date.now() },
@@ -333,9 +426,10 @@ export class ChatStore {
       case "text_delta": {
         const delta = String(ev.delta ?? "");
         bumpTokensPerSec(delta);
-        if (this.activeThinkingId) {
-          const tid = this.activeThinkingId;
-          this.activeThinkingId = null;
+        const cur = this.getCursors(evSid);
+        if (cur.activeThinkingId) {
+          const tid = cur.activeThinkingId;
+          cur.activeThinkingId = null;
           const now = Date.now();
           updateTarget((prev) =>
             prev.map((it) =>
@@ -345,11 +439,11 @@ export class ChatStore {
             ),
           );
         }
-        const curId = this.activeAssistantId;
+        const curId = cur.activeAssistantId;
         if (!curId) {
           const id = this.nextId();
-          this.activeAssistantId = id;
-          this.activeStepStreamIds.add(id);
+          cur.activeAssistantId = id;
+          cur.activeStepStreamIds.add(id);
           updateTarget((prev) => [...prev, { id, kind: "assistant", text: delta, timestamp: Date.now() }]);
         } else {
           updateTarget((prev) =>
@@ -359,9 +453,10 @@ export class ChatStore {
         break;
       }
       case "stream_reset": {
-        const dropIds = new Set<string>(this.activeStepStreamIds);
-        if (this.activeAssistantId) dropIds.add(this.activeAssistantId);
-        if (this.activeThinkingId) dropIds.add(this.activeThinkingId);
+        const cur = this.getCursors(evSid);
+        const dropIds = new Set<string>(cur.activeStepStreamIds);
+        if (cur.activeAssistantId) dropIds.add(cur.activeAssistantId);
+        if (cur.activeThinkingId) dropIds.add(cur.activeThinkingId);
         const dropCallIds = new Set<string>(
           Array.isArray(ev.discardedCallIds) ? ev.discardedCallIds.map(String) : [],
         );
@@ -374,13 +469,14 @@ export class ChatStore {
             }),
           );
         }
-        this.resetStreamCursors();
+        this.resetStreamCursors(evSid);
         break;
       }
       case "tool_start": {
-        this.activeAssistantId = null;
-        const tid = this.activeThinkingId;
-        this.activeThinkingId = null;
+        const cur = this.getCursors(evSid);
+        cur.activeAssistantId = null;
+        const tid = cur.activeThinkingId;
+        cur.activeThinkingId = null;
         const now = Date.now();
         updateTarget((prev) => {
           const cleaned = prev.map((it) =>
@@ -480,22 +576,25 @@ export class ChatStore {
       }
       case "status_update": {
         const nextBusy = ev.state !== "idle";
-        if (ev.state === "thinking" && typeof ev.step === "number" && ev.step !== this.lastThinkingStep) {
-          this.lastThinkingStep = ev.step;
-          this.activeStepStreamIds.clear();
+        const cur = this.getCursors(evSid);
+        if (ev.state === "thinking" && typeof ev.step === "number" && ev.step !== cur.lastThinkingStep) {
+          cur.lastThinkingStep = ev.step;
+          cur.activeStepStreamIds.clear();
         }
         const curState = this.snapshot.appState;
+        const matchesActiveSession = !evSid || !activeSid || evSid === activeSid;
         this.setSnapshot({
           agentStatus: { state: ev.state, step: ev.step, sessionId: evSid || undefined },
           turnStartedAt: nextBusy ? (this.snapshot.turnStartedAt > 0 ? this.snapshot.turnStartedAt : Date.now()) : 0,
-          appState: curState
-            ? {
-                ...curState,
-                contextTokens: ev.contextTokens,
-                maxContextTokens: ev.maxContextTokens,
-                usage: ev.usage,
-              }
-            : curState,
+          appState:
+            curState && matchesActiveSession
+              ? {
+                  ...curState,
+                  contextTokens: ev.contextTokens,
+                  maxContextTokens: ev.maxContextTokens,
+                  usage: ev.usage,
+                }
+              : curState,
         });
         break;
       }
@@ -549,19 +648,9 @@ export class ChatStore {
         break;
       }
       case "turn_end": {
-        this.activeAssistantId = null;
-        this.activeThinkingId = null;
-        this.activeStepStreamIds.clear();
-        this.lastThinkingStep = 0;
-        this.streamMetrics = { startedAt: 0, lastDeltaAt: 0, chars: 0 };
+        this.resetStreamCursors(evSid);
         const now = Date.now();
-        updateTarget((prev) =>
-          prev.map((it) =>
-            it.kind === "thinking" && it.streaming
-              ? { ...it, streaming: false, durationMs: it.startedAt ? now - it.startedAt : it.durationMs }
-              : it,
-          ),
-        );
+        updateTarget((prev) => sealRunningTimelineItems(prev, now));
         this.setSnapshot({ queuedSteers: [], turnStartedAt: 0 });
         callbacks?.onRefreshState?.();
         break;
