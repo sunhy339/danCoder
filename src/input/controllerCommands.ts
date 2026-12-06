@@ -148,6 +148,7 @@ export function handleConfigCommand(ctx: ControllerCommandContext, arg: string):
       `  model / effort        : ${ctx.config.model} / ${ctx.config.reasoningEffort}`,
       `  fastModel             : ${ctx.config.fastModel ?? "(inherit main model)"}`,
       `  fallbackModel         : ${ctx.config.fallbackModel ?? "(auto: fastModel if set)"}`,
+      `  autoVerify            : ${ctx.config.autoVerify ? "on" : "off"}`,
       `  streamIdleTimeoutMs   : ${ctx.config.streamIdleTimeoutMs ?? 90000}ms`,
       `  maxConcurrentSubagents: ${ctx.config.maxConcurrentSubagents ?? 4}`,
       `  customShellPath       : ${ctx.config.customShellPath ?? "(OS default)"}`,
@@ -203,6 +204,8 @@ export function handleConfigCommand(ctx: ControllerCommandContext, arg: string):
       fast_model: "fastModel",
       fallbackmodel: "fallbackModel",
       fallback_model: "fallbackModel",
+      autoverify: "autoVerify",
+      auto_verify: "autoVerify",
       streamidletimeoutms: "streamIdleTimeoutMs",
       stream_timeout: "streamIdleTimeoutMs",
       maxconcurrentsubagents: "maxConcurrentSubagents",
@@ -318,6 +321,19 @@ export function handleConfigCommand(ctx: ControllerCommandContext, arg: string):
       } else {
         ctx.config.fallbackModel = rawVal;
         patch.fallbackModel = rawVal;
+      }
+    } else if (canonical === "autoVerify") {
+      const lower = rawVal.toLowerCase();
+      if (["on", "true", "1", "yes", "enable"].includes(lower)) {
+        ctx.config.autoVerify = true;
+        patch.autoVerify = true;
+        displayVal = "on";
+      } else if (["off", "false", "0", "no", "disable"].includes(lower)) {
+        ctx.config.autoVerify = false;
+        patch.autoVerify = false;
+        displayVal = "off";
+      } else {
+        return `Invalid autoVerify "${rawVal}". Use on or off.`;
       }
     } else if (canonical === "streamIdleTimeoutMs") {
       const n = parseShorthandInt(rawVal);

@@ -37,6 +37,7 @@ import { BrowserController } from "../tools/browserController.js";
 import { SkillLoader } from "../extensions/skillLoader.js";
 import { MemoryStore } from "../extensions/memoryStore.js";
 import { AutoMemoryExtractor } from "../extensions/autoMemoryExtractor.js";
+import { VerifierGate } from "../extensions/verifierGate.js";
 import { McpClientManager } from "../extensions/mcpClient.js";
 import { PlanTracker } from "../extensions/planTracker.js";
 import { CheckpointManager } from "../extensions/checkpointManager.js";
@@ -92,6 +93,7 @@ export class AgentController {
   readonly browserController: BrowserController;
   readonly fileStateTracker = new FileStateTracker();
   private readonly autoMemoryExtractor = new AutoMemoryExtractor();
+  private readonly verifierGate = new VerifierGate();
   contextManager: ContextManager;
   private sandbox: SandboxBackend;
   private toolPipeline: ToolPipeline;
@@ -393,6 +395,14 @@ export class AgentController {
       ...this.planTracker.createTaskTools(),
       exitPlanTool,
       ...this.subagentRunner.createTools(),
+      this.verifierGate.createTool({
+        config: this.config,
+        getProvider: () => this.provider,
+        getPlanSnapshot: () => {
+          const plan = this.planTracker.getPlan();
+          return plan && plan.steps.length > 0 ? this.planTracker.formatSnapshot() : null;
+        },
+      }),
       ...bgTaskTools,
       this.createAskUserQuestionTool(),
       ...this.createSessionReferenceTools(),
@@ -480,6 +490,22 @@ export class AgentController {
         };
       },
       (finalText, aborted) => this.hookEngine.runStop(finalText, aborted),
+      (userGoal, modifiedPaths, finalText, abortSignal) =>
+        this.verifierGate.verify(
+          this.config,
+          this.provider,
+          {
+            workspaceRoot: this.config.workspaceRoot,
+            userGoal,
+            modifiedPaths,
+            planSnapshot: (() => {
+              const plan = this.planTracker.getPlan();
+              return plan && plan.steps.length > 0 ? this.planTracker.formatSnapshot() : null;
+            })(),
+            finalAssistantText: finalText,
+          },
+          abortSignal,
+        ),
     );
   }
 

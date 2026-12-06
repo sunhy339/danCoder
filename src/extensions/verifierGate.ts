@@ -1,0 +1,254 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { z } from "zod";
+import type {
+  DanCoderConfig,
+  LLMProvider,
+  ToolDefinition,
+} from "../contracts/types.js";
+import { collectAssistantStep } from "../core/llmProvider.js";
+
+export interface VerifierVerdict {
+  passed: boolean;
+  summary: string;
+  blockingIssues: string[];
+  suggestions: string[];
+}
+
+export interface VerifierRunContext {
+  workspaceRoot: string;
+  userGoal: string;
+  modifiedPaths: string[];
+  planSnapshot?: string | null;
+  finalAssistantText?: string;
+}
+
+const MAX_DIFF_CHARS = 8000;
+const MAX_FILE_FALLBACK_CHARS = 2400;
+
+/**
+ * Parses a structured verification verdict from LLM output.
+ * Supports raw JSON, fenced ```json blocks, and conservative prose fallback.
+ */
+export function parseVerifierVerdict(raw: string): VerifierVerdict {
+  const trimmed = (raw || "").trim();
+  if (!trimmed) {
+    return { passed: true, summary: "Verifier returned empty output; defaulting to pass.", blockingIssues: [], suggestions: [] };
+  }
+
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : trimmed;
+  const firstBrace = candidate.indexOf("{");
+  const lastBrace = candidate.lastIndexOf("}");
+
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    const jsonSlice = candidate.slice(firstBrace, lastBrace + 1);
+    try {
+      const obj = JSON.parse(jsonSlice) as Record<string, unknown>;
+      const blockingIssues = Array.isArray(obj.blockingIssues)
+        ? obj.blockingIssues.map((x) => String(x ?? "").trim()).filter(Boolean)
+        : Array.isArray(obj.issues)
+          ? obj.issues.map((x) => String(x ?? "").trim()).filter(Boolean)
+          : [];
+      const suggestions = Array.isArray(obj.suggestions)
+        ? obj.suggestions.map((x) => String(x ?? "").trim()).filter(Boolean)
+        : [];
+      const explicitPassed = typeof obj.passed === "boolean" ? obj.passed : blockingIssues.length === 0;
+      // Enforce invariant: if blockingIssues is non-empty, verdict cannot claim passed=true
+      const passed = explicitPassed && blockingIssues.length === 0;
+      const summary =
+        typeof obj.summary === "string" && obj.summary.trim()
+          ? obj.summary.trim()
+          : passed
+            ? "Independent verification passed."
+            : `Found ${blockingIssues.length} blocking issue(s).`;
+      return { passed, summary, blockingIssues, suggestions };
+    } catch {
+      // Fall through to prose heuristics
+    }
+  }
+
+  // Conservative prose fallback: only fail when explicit FAIL / BLOCKING markers appear
+  const hasExplicitFail = /\b(FAIL|FAILED|BLOCKING|REJECTED)\b/i.test(trimmed) && !/\bPASSED\b/i.test(trimmed);
+  if (hasExplicitFail) {
+    const bullets = trimmed
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^[-*\d.)\s]+/, "").trim())
+      .filter((l) => l.length > 8)
+      .slice(0, 5);
+    return {
+      passed: false,
+      summary: "Independent verifier flagged issues.",
+      blockingIssues: bullets.length > 0 ? bullets : [trimmed.slice(0, 240)],
+      suggestions: [],
+    };
+  }
+
+  return {
+    passed: true,
+    summary: trimmed.slice(0, 240),
+    blockingIssues: [],
+    suggestions: [],
+  };
+}
+
+function collectWorkspaceDiff(workspaceRoot: string, modifiedPaths: string[]): string {
+  try {
+    const args =
+      modifiedPaths.length > 0
+        ? ["diff", "--unified=3", "--", ...modifiedPaths.slice(0, 12)]
+        : ["diff", "--unified=3"];
+    const diff = execFileSync("git", args, {
+      cwd: workspaceRoot,
+      encoding: "utf8",
+      timeout: 5000,
+      maxBuffer: 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    }).trim();
+    if (diff) {
+      return diff.length > MAX_DIFF_CHARS ? `${diff.slice(0, MAX_DIFF_CHARS)}\n... [diff truncated]` : diff;
+    }
+  } catch {
+    // Non-git workspace or untracked files: fall back to reading modified file excerpts directly
+  }
+
+  const excerpts: string[] = [];
+  let total = 0;
+  for (const rel of modifiedPaths.slice(0, 8)) {
+    const abs = path.isAbsolute(rel) ? rel : path.resolve(workspaceRoot, rel);
+    if (!fs.existsSync(abs)) continue;
+    try {
+      const content = fs.readFileSync(abs, "utf8");
+      const slice = content.slice(0, MAX_FILE_FALLBACK_CHARS);
+      const block = `--- File: ${rel} ---\n${slice}${content.length > slice.length ? "\n... [truncated]" : ""}`;
+      if (total + block.length > MAX_DIFF_CHARS) break;
+      excerpts.push(block);
+      total += block.length;
+    } catch {
+      // ignore unreadable file
+    }
+  }
+  return excerpts.join("\n\n") || "(No diff or file excerpts available)";
+}
+
+export function buildVerifierPrompt(ctx: VerifierRunContext, diffText: string): string {
+  return [
+    "You are an independent, strictly read-only Verifier auditing another coding agent's changes.",
+    "Evaluate whether the actual code changes satisfy the user's goal and active plan with zero regressions.",
+    "",
+    "Rules:",
+    "1. Only report REAL blocking defects in `blockingIssues`: missing requirements, unfinished TODO/placeholder stubs, broken imports/types, unhandled edge cases that break core behavior, or unwired code.",
+    "2. Do NOT fail verification for minor style nitpicks, naming preferences, or optional refactors (put those in `suggestions`).",
+    "3. Output ONLY a JSON object matching:",
+    '   { "passed": boolean, "summary": "1-sentence verdict", "blockingIssues": ["..."], "suggestions": ["..."] }',
+    "",
+    `User Goal:\n${ctx.userGoal.slice(0, 1500)}`,
+    ctx.planSnapshot ? `\nActive Plan:\n${ctx.planSnapshot.slice(0, 1500)}` : "",
+    `\nModified Files (${ctx.modifiedPaths.length}):\n${ctx.modifiedPaths.map((p) => `- ${p}`).join("\n") || "(none specified)"}`,
+    ctx.finalAssistantText
+      ? `\nMain Agent's Claimed Summary:\n${ctx.finalAssistantText.slice(0, 1200)}`
+      : "",
+    `\nActual Workspace Diff / File Excerpts:\n\`\`\`diff\n${diffText}\n\`\`\``,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/**
+ * Independent Read-Only Verifier Gate:
+ * Runs a fresh, isolated single-shot review over actual workspace diffs against the user goal
+ * and active plan, preventing the primary coding agent from rubber-stamping its own work.
+ */
+export class VerifierGate {
+  async verify(
+    config: DanCoderConfig,
+    provider: LLMProvider,
+    ctx: VerifierRunContext,
+    abortSignal?: AbortSignal,
+  ): Promise<VerifierVerdict> {
+    const diffText = collectWorkspaceDiff(ctx.workspaceRoot, ctx.modifiedPaths);
+    const prompt = buildVerifierPrompt(ctx, diffText);
+    const model = (config.fastModel || config.model).trim() || config.model;
+
+    const step = await collectAssistantStep(
+      provider.stream({
+        model,
+        reasoningEffort: "low",
+        stablePrefix:
+          "You are DanCoder Independent Verifier. You strictly audit code diffs for correctness and completeness and reply with JSON.",
+        messages: [{ role: "user", content: prompt }],
+        tools: [],
+        abortSignal,
+      }),
+      {},
+      abortSignal,
+    );
+
+    return parseVerifierVerdict(step.text);
+  }
+
+  createTool(deps: {
+    config: DanCoderConfig;
+    getProvider: () => LLMProvider;
+    getPlanSnapshot: () => string | null;
+  }): ToolDefinition<{ goal: string; modified_files?: string[]; summary?: string }> {
+    return {
+      name: "verify_work",
+      description:
+        "Invoke an independent read-only Verifier to audit current workspace diffs against the user goal and active plan before finalizing significant changes.",
+      readOnly: true,
+      riskLevel: "safe",
+      schema: z.object({
+        goal: z.string().min(1),
+        modified_files: z.array(z.string()).optional(),
+        summary: z.string().optional(),
+      }),
+      jsonSchema: {
+        type: "object",
+        properties: {
+          goal: { type: "string", description: "Original user goal or acceptance criteria to verify against" },
+          modified_files: {
+            type: "array",
+            items: { type: "string" },
+            description: "Optional list of modified file paths to inspect",
+          },
+          summary: { type: "string", description: "Optional brief summary of implemented changes" },
+        },
+        required: ["goal"],
+      },
+      execute: async (args, toolCtx) => {
+        const verdict = await this.verify(
+          deps.config,
+          deps.getProvider(),
+          {
+            workspaceRoot: toolCtx.workspaceRoot,
+            userGoal: args.goal,
+            modifiedPaths: args.modified_files ?? [],
+            planSnapshot: deps.getPlanSnapshot(),
+            finalAssistantText: args.summary,
+          },
+          toolCtx.abortSignal,
+        );
+
+        const lines = [
+          `Independent Verifier Verdict: ${verdict.passed ? "PASSED" : "FAILED"}`,
+          `Summary: ${verdict.summary}`,
+        ];
+        if (verdict.blockingIssues.length > 0) {
+          lines.push("Blocking Issues:");
+          for (const issue of verdict.blockingIssues) lines.push(`- ${issue}`);
+        }
+        if (verdict.suggestions.length > 0) {
+          lines.push("Non-blocking Suggestions:");
+          for (const s of verdict.suggestions) lines.push(`- ${s}`);
+        }
+        return {
+          output: lines.join("\n"),
+          isError: !verdict.passed,
+        };
+      },
+    };
+  }
+}

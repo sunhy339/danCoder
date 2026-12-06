@@ -502,6 +502,31 @@ export const SettingsView: React.FC<{
                       />
                     </div>
                   </div>
+                  <div className="sm:col-span-2 flex items-center justify-between gap-4 rounded-xl border border-zinc-200/80 bg-white px-3.5 py-2.5">
+                    <div className="min-w-0">
+                      <div className="text-[12.5px] font-medium text-zinc-800">
+                        独立只读 Verifier 自动验收门禁（Auto Verify）
+                      </div>
+                      <div className="mt-0.5 text-[11.5px] text-zinc-500">
+                        多文件代码修改收尾前，自动派发独立只读评审核查 Diff 与需求符合度，发现阻断缺陷自动回炉修复
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={Boolean(state.autoVerify)}
+                      onClick={() => onQuickCommand(`/config set autoVerify ${state.autoVerify ? "off" : "on"}`)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                        state.autoVerify ? "bg-blue-600" : "bg-zinc-200"
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                          state.autoVerify ? "translate-x-4.5" : "translate-x-0.5"
+                        }`}
+                      />
+                    </button>
+                  </div>
                   <div className="sm:col-span-2">
                     <label className="mb-1 block text-[12px] font-medium text-zinc-600">
                       自定义 Shell 路径（可选，如 Windows Git Bash: C:\Program Files\Git\bin\bash.exe）

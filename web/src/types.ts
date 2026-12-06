@@ -85,6 +85,7 @@ export interface AppState {
   sandboxMode: "local" | "os-sandbox" | "docker";
   fastModel?: string;
   fallbackModel?: string;
+  autoVerify?: boolean;
   streamIdleTimeoutMs?: number;
   maxConcurrentSubagents?: number;
   customShellPath?: string;

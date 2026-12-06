@@ -95,6 +95,8 @@ export interface DanCoderConfig {
   fastModel?: string;
   /** Optional fallback model used automatically when the primary model fails with 503/529/overloaded/model_not_available. */
   fallbackModel?: string;
+  /** When true, runs an independent read-only Verifier audit before finishing multi-file code modifications. */
+  autoVerify?: boolean;
   /** Idle watchdog timeout (ms) for LLM SSE streaming before aborting hung connections (default 90000). */
   streamIdleTimeoutMs?: number;
   /** Max simultaneously running subagents (default 4). */

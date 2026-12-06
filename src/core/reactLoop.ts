@@ -49,6 +49,7 @@ export type LoopTransitionReason =
   | "reactive_compact_retry"
   | "model_fallback_retry"
   | "verification_gate"
+  | "independent_verifier_gate"
   | "plan_completion_gate"
   | "stop_hook_blocking"
   | "doom_loop_reflect";
@@ -129,6 +130,12 @@ export class ReActLoop {
       finalText: string,
       aborted: boolean,
     ) => Promise<{ block?: boolean; reason?: string }>,
+    private readonly runIndependentVerifier?: (
+      userGoal: string,
+      modifiedPaths: string[],
+      finalText: string,
+      abortSignal?: AbortSignal,
+    ) => Promise<{ passed: boolean; summary: string; blockingIssues: string[] }>,
   ) {}
 
   getCumulativeUsage(): TokenUsage {
@@ -197,6 +204,7 @@ export class ReActLoop {
     let verifiedAfterEdit = false;
     let verificationNudged = false;
     let planCompletionNudged = false;
+    let verifierGateRan = false;
 
     while (true) {
       if (abortSignal.aborted) {
@@ -573,7 +581,54 @@ export class ReActLoop {
           }
         }
 
-        // 3e. Stop Hook Gate (in-loop, guarded by stopHookActive to prevent infinite loops)
+        // 3e. Independent Read-Only Verifier Gate (when config.autoVerify is enabled on multi-file edits)
+        if (
+          this.config.autoVerify &&
+          this.runIndependentVerifier &&
+          !verifierGateRan &&
+          !abortSignal.aborted &&
+          step < stepLimit &&
+          this.config.permissionMode !== "plan" &&
+          modifiedCodePaths.size >= 2
+        ) {
+          verifierGateRan = true;
+          try {
+            this.eventBus.emit({
+              type: "system_notice",
+              level: "info",
+              message: `独立只读 Verifier 正在核查 ${modifiedCodePaths.size} 个改动文件...`,
+            });
+            const verdict = await this.runIndependentVerifier(
+              userText,
+              [...modifiedCodePaths],
+              stepResult.text,
+              abortSignal,
+            );
+            if (!verdict.passed && verdict.blockingIssues.length > 0) {
+              transitions.push("independent_verifier_gate");
+              const issueList = verdict.blockingIssues.map((iss) => `- ${iss}`).join("\n");
+              session.appendMessage({
+                role: "user",
+                content: `<system-reminder>Independent Verifier Gate FAILED (${verdict.summary}):\n${issueList}\nFix all blocking issues above and re-verify before giving your final answer.</system-reminder>`,
+              });
+              this.eventBus.emit({
+                type: "system_notice",
+                level: "warn",
+                message: `独立验收发现 ${verdict.blockingIssues.length} 项阻断问题：${verdict.summary}`,
+              });
+              continue;
+            }
+            this.eventBus.emit({
+              type: "system_notice",
+              level: "info",
+              message: `独立验收通过：${verdict.summary}`,
+            });
+          } catch {
+            // Verifier errors must never crash or stall a completed turn
+          }
+        }
+
+        // 3f. Stop Hook Gate (in-loop, guarded by stopHookActive to prevent infinite loops)
         if (this.onBeforeStop && !stopHookActive && !abortSignal.aborted && step < stepLimit) {
           const stopRes = await this.onBeforeStop(stepResult.text, false);
           if (stopRes?.block && stopRes.reason) {
