@@ -37,6 +37,7 @@ import { BrowserController } from "../tools/browserController.js";
 import { SkillLoader } from "../extensions/skillLoader.js";
 import { MemoryStore } from "../extensions/memoryStore.js";
 import { AutoMemoryExtractor } from "../extensions/autoMemoryExtractor.js";
+import { AutoDreamConsolidator } from "../extensions/autoDream.js";
 import { VerifierGate } from "../extensions/verifierGate.js";
 import { McpClientManager } from "../extensions/mcpClient.js";
 import { PlanTracker } from "../extensions/planTracker.js";
@@ -93,6 +94,7 @@ export class AgentController {
   readonly browserController: BrowserController;
   readonly fileStateTracker = new FileStateTracker();
   private readonly autoMemoryExtractor = new AutoMemoryExtractor();
+  private readonly autoDream = new AutoDreamConsolidator();
   private readonly surfacedMemoryTopics = new Map<string, Set<string>>();
   private readonly verifierGate = new VerifierGate();
   contextManager: ContextManager;
@@ -1246,8 +1248,29 @@ export class AgentController {
           }
           const idx = this.memoryStore.readIndex();
           return idx
-            ? `${idx}\n\n(Use /memory add <topic> <note> to add a memory)`
+            ? `${idx}\n\n(Use /memory add <topic> <note> to add a memory, or /dream to consolidate memories)`
             : "No persistent memories yet. Use /memory add <topic> <note> or ask the agent to remember something.";
+        },
+        handleDreamCommand: async () => {
+          const res = await this.autoDream.maybeDream({
+            memoryStore: this.memoryStore,
+            sessionsDir: this.config.sessionsDir,
+            currentSessionId: this.session.sessionId,
+            provider: this.provider,
+            model: this.config.model,
+            fastModel: this.config.fastModel,
+            force: true,
+          });
+          if (!res.ran) {
+            return `AutoDream skipped (${res.reason}).`;
+          }
+          const parts = [
+            `AutoDream consolidated memories (reviewed ${res.sessionsReviewed} session(s)).`,
+            res.upsertedTopics.length > 0 ? `  Updated topics: ${res.upsertedTopics.join(", ")}` : "",
+            res.removedTopics.length > 0 ? `  Pruned topics : ${res.removedTopics.join(", ")}` : "",
+            res.notes ? `  Notes         : ${res.notes}` : "",
+          ].filter(Boolean);
+          return parts.join("\n");
         },
         listMcpSummary: () => this.mcpClient.getStatusSummary(),
         handlePluginsCommand: async (arg: string) => {
@@ -1511,6 +1534,25 @@ export class AgentController {
               level: "info",
               message: `Auto-saved durable memory (${savedTopics.join(", ")})`,
             });
+          },
+        });
+
+        // Fire-and-forget AutoDream background memory consolidation (5-gate throttled)
+        void this.autoDream.maybeDream({
+          memoryStore: memStore,
+          sessionsDir: this.config.sessionsDir,
+          currentSessionId: sid,
+          provider: prov,
+          model: this.config.model,
+          fastModel: this.config.fastModel,
+          onCompleted: (dreamRes) => {
+            if (dreamRes.upsertedTopics.length > 0 || dreamRes.removedTopics.length > 0) {
+              this.eventBus.emit({
+                type: "system_notice",
+                level: "info",
+                message: `AutoDream improved durable memory (updated: ${dreamRes.upsertedTopics.join(", ") || "none"}; pruned: ${dreamRes.removedTopics.join(", ") || "none"})`,
+              });
+            }
           },
         });
       }

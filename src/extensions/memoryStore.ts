@@ -191,6 +191,34 @@ export class MemoryStore {
     return file;
   }
 
+  deleteTopic(topic: string): boolean {
+    const safe = sanitizeTopic(topic);
+    const file = path.join(this.memoryDir, `${safe}.md`);
+    let removed = false;
+    if (fs.existsSync(file)) {
+      try {
+        fs.unlinkSync(file);
+        removed = true;
+      } catch {
+        // ignore
+      }
+    }
+    if (fs.existsSync(this.indexPath)) {
+      try {
+        const lines = fs.readFileSync(this.indexPath, "utf8").split(/\r?\n/);
+        const prefix = `- [${safe}](`;
+        const nextLines = lines.filter((l) => !l.startsWith(prefix));
+        if (nextLines.length !== lines.length) {
+          fs.writeFileSync(this.indexPath, nextLines.join("\n").trimEnd() + "\n", "utf8");
+          removed = true;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    return removed;
+  }
+
   private upsertIndexEntry(topic: string, summary: string): void {
     const oneLine = summary.replace(/\s+/g, " ").trim().slice(0, 160);
     const entry = `- [${topic}](${topic}.md): ${oneLine}`;

@@ -26,6 +26,7 @@ export interface SlashCommandContext {
   listSkillsSummary(): string;
   resolveSkillPrompt(name: string, arg: string): string | null;
   handleMemoryCommand(arg: string): string;
+  handleDreamCommand?(): Promise<string>;
   listMcpSummary(): string;
   handlePluginsCommand(arg: string): Promise<string> | string;
   handleSubagentsCommand(arg: string): string;
@@ -70,7 +71,8 @@ const BUILTIN_HELP = [
   "  /tools                      List registered tools",
   "  /hooks                      List configured external hooks",
   "  /skills                     List discovered SKILL.md skills (invoke via /<skill-name>)",
-  "  /memory [add <topic> <note>] View or add persistent cross-session memories",
+  "  /memory [add <topic> <note>|dream] View, add, or consolidate persistent cross-session memories",
+  "  /dream                      Run AutoDream 4-phase memory consolidation across recent sessions",
   "  /mcp                        Show connected MCP servers and external tools",
   "  /plugins [reload|enable|disable|scaffold]  Manage Mini-Cordis plugins with hot-reload",
   "  /subagents [id|cleanup]     List subagents, inspect readable trace, or cleanup git worktrees",
@@ -222,7 +224,18 @@ export async function handleSlashCommand(
       return { handled: true, output: ctx.listSkillsSummary() };
 
     case "memory":
+      if (arg.trim().toLowerCase() === "dream" && ctx.handleDreamCommand) {
+        return { handled: true, output: await ctx.handleDreamCommand() };
+      }
       return { handled: true, output: ctx.handleMemoryCommand(arg) };
+
+    case "dream":
+      return {
+        handled: true,
+        output: ctx.handleDreamCommand
+          ? await ctx.handleDreamCommand()
+          : "AutoDream memory consolidation is not available in this runtime.",
+      };
 
     case "mcp":
       return { handled: true, output: ctx.listMcpSummary() };

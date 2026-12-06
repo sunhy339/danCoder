@@ -10,6 +10,7 @@ import { SubagentRunner } from "../subagentRunner.js";
 import { FileStateTracker } from "../../tools/fileStateTracker.js";
 import { MemoryStore, formatMemoryFreshnessNote, truncateMemoryIndex } from "../memoryStore.js";
 import { AutoMemoryExtractor, parseExtractedMemories } from "../autoMemoryExtractor.js";
+import { AutoDreamConsolidator, ConsolidationLock } from "../autoDream.js";
 import type { ChatMessage, DanCoderConfig, LLMProvider, LLMRequestPayload, StreamChunk } from "../../contracts/types.js";
 
 function makeTempDir(): string {
@@ -464,5 +465,105 @@ describe("Block 5: Background Subagent Guard & Auto-Memory Extraction", () => {
     expect(abortedWait.output).toContain("interrupted by parent abort signal");
     hungRunner.abortAll();
     releaseHung?.();
+  });
+
+  it("runs AutoDream 5-gate trigger chain, PID lock rollback, and 4-phase memory consolidation & pruning", async () => {
+    const root = makeTempDir();
+    const sessionsDir = path.join(root, "sessions");
+    const store = new MemoryStore(root);
+    store.writeTopic("old_dup", "Old duplicate fact", "Yesterday we used port 3000.");
+    store.writeTopic("build_rules", "Build rules", "Run npm run build.");
+
+    for (let i = 1; i <= 5; i++) {
+      const sDir = path.join(sessionsDir, `sess_${i}`);
+      fs.mkdirSync(sDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(sDir, "session.jsonl"),
+        JSON.stringify({ type: "message", message: { role: "user", content: `Session ${i} switched port to 4000` } }) + "\n",
+        "utf8",
+      );
+    }
+
+    const dream = new AutoDreamConsolidator();
+
+    const mockProvider: LLMProvider = {
+      name: "mock-dream",
+      async *stream(): AsyncIterable<StreamChunk> {
+        yield {
+          type: "text_delta",
+          delta: JSON.stringify({
+            upsert: [
+              {
+                topic: "build_rules",
+                summary: "Build & port conventions (port 4000)",
+                content: "Run npm run build. Dev server uses port 4000 (updated 2026-12-06).",
+              },
+            ],
+            remove: ["old_dup"],
+            notes: "Merged port update and pruned old_dup.",
+          }),
+        };
+        yield { type: "done", finishReason: "stop" };
+      },
+    };
+
+    const gated = await dream.maybeDream({
+      memoryStore: store,
+      sessionsDir,
+      currentSessionId: "sess_current",
+      provider: mockProvider,
+      model: "main",
+      config: { minHours: 0, minSessions: 10, scanThrottleMs: 0 },
+    });
+    expect(gated.ran).toBe(false);
+    expect(gated.reason).toBe("session_gate");
+
+    const badProvider: LLMProvider = {
+      name: "mock-bad",
+      async *stream(): AsyncIterable<StreamChunk> {
+        yield { type: "text_delta", delta: "not valid json" };
+        yield { type: "done", finishReason: "stop" };
+      },
+    };
+    const failed = await dream.maybeDream({
+      memoryStore: store,
+      sessionsDir,
+      currentSessionId: "sess_current",
+      provider: badProvider,
+      model: "main",
+      config: { minHours: 0, minSessions: 5, scanThrottleMs: 0 },
+    });
+    expect(failed.ran).toBe(false);
+    expect(failed.reason).toBe("invalid_llm_json");
+    const lock = new ConsolidationLock(store.memoryDir);
+    expect(lock.readLastConsolidatedAt()).toBe(0);
+
+    const ok = await dream.maybeDream({
+      memoryStore: store,
+      sessionsDir,
+      currentSessionId: "sess_current",
+      provider: mockProvider,
+      model: "main",
+      config: { minHours: 24, minSessions: 5, scanThrottleMs: 0 },
+    });
+    expect(ok.ran).toBe(true);
+    expect(ok.sessionsReviewed).toBe(5);
+    expect(ok.upsertedTopics).toEqual(["build_rules"]);
+    expect(ok.removedTopics).toEqual(["old_dup"]);
+    expect(store.readTopic("old_dup")).toBeNull();
+    expect(store.readTopic("build_rules")).toContain("port 4000");
+    expect(store.readIndex()).not.toContain("old_dup");
+    expect(lock.readLastConsolidatedAt()).toBeGreaterThan(0);
+
+    const timeGated = await dream.maybeDream({
+      memoryStore: store,
+      sessionsDir,
+      currentSessionId: "sess_current",
+      provider: mockProvider,
+      model: "main",
+      config: { minHours: 24, minSessions: 5, scanThrottleMs: 0 },
+    });
+    expect(timeGated.ran).toBe(false);
+    expect(timeGated.reason).toBe("time_gate");
   });
 });
