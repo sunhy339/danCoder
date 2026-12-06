@@ -10,6 +10,7 @@ import type {
   McpServerConfig,
   PermissionMode,
   ProviderProfile,
+  ProviderProtocol,
   ReasoningEffort,
   SandboxMode,
   WebSearchConfig,
@@ -27,6 +28,8 @@ interface PartialSettingsFile {
   apiKey?: string;
   baseUrl?: string;
   model?: string;
+  protocol?: ProviderProtocol;
+  apiVersion?: string;
   fastModel?: string;
   fallbackModel?: string;
   autoVerify?: boolean;
@@ -81,6 +84,8 @@ function readJsonFile(filePath: string): PartialSettingsFile {
 export interface CliConfigOverrides {
   workspaceRoot?: string;
   model?: string;
+  protocol?: ProviderProtocol;
+  apiVersion?: string;
   fastModel?: string;
   fallbackModel?: string;
   autoVerify?: boolean;
@@ -178,24 +183,34 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
     workspaceRoot,
     apiKey:
       overrides.apiKey ??
-      process.env.DANCODER_API_KEY ??
-      process.env.OPENAI_API_KEY ??
       projectSettings.apiKey ??
       userSettings.apiKey ??
+      process.env.DANCODER_API_KEY ??
+      process.env.OPENAI_API_KEY ??
       "",
     baseUrl:
       overrides.baseUrl ??
-      process.env.DANCODER_BASE_URL ??
-      process.env.OPENAI_BASE_URL ??
       projectSettings.baseUrl ??
       userSettings.baseUrl ??
+      process.env.DANCODER_BASE_URL ??
+      process.env.OPENAI_BASE_URL ??
       "https://api.openai.com/v1",
     model:
       overrides.model ??
-      process.env.DANCODER_MODEL ??
       projectSettings.model ??
       userSettings.model ??
+      process.env.DANCODER_MODEL ??
       "gpt-4o",
+    protocol:
+      overrides.protocol ??
+      projectSettings.protocol ??
+      userSettings.protocol ??
+      undefined,
+    apiVersion:
+      overrides.apiVersion ??
+      projectSettings.apiVersion ??
+      userSettings.apiVersion ??
+      undefined,
     fastModel:
       process.env.DANCODER_FAST_MODEL ??
       projectSettings.fastModel ??

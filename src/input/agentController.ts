@@ -1185,6 +1185,11 @@ export class AgentController {
         getModel: () => this.config.model,
         setModel: (m) => {
           this.config.model = m;
+          try {
+            saveUserSettings({ model: m });
+          } catch {
+            // non-fatal persistence failure
+          }
         },
         getReasoningEffort: () => this.config.reasoningEffort,
         setReasoningEffort: (effort: ReasoningEffort) => {

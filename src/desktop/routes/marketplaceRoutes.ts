@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { saveProjectSettings, saveUserProviderProfile } from "../../input/configLoader.js";
+import { saveProjectSettings, saveUserProviderProfile, saveUserSettings } from "../../input/configLoader.js";
 import { proxyFetch } from "../../core/proxyFetch.js";
 import {
   buildLocalSkillDetail,
@@ -147,11 +147,13 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
         const isEditingCurrent =
           controller.config.baseUrl.replace(/\/+$/, "") === baseUrl.replace(/\/+$/, "") &&
           (controller.config.protocol ?? "openai") === protocol;
-        if (shouldActivate) {
+        const resolvedApiKey = apiKey || prevProfile?.apiKey || controller.config.apiKey;
+        const resolvedModel = model || prevProfile?.defaultModel || controller.config.model;
+        if (shouldActivate || isEditingCurrent) {
           controller.updateProviderRuntime({
             baseUrl,
-            apiKey: apiKey || controller.config.apiKey,
-            model: model || controller.config.model,
+            apiKey: resolvedApiKey,
+            model: resolvedModel,
             protocol,
             apiVersion,
             imageGenEnabled,
@@ -162,28 +164,21 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
             proxyMode,
             proxyUrl: proxyMode === "custom" ? proxyUrl : "",
           });
-        } else if (isEditingCurrent) {
-          // Editing the currently active provider: update keys/imageGen/proxy without hijacking the active chat model
-          controller.updateProviderRuntime({
+          // Persist active provider & default model to ~/.dancoder/settings.json so new sessions & restarts keep it
+          saveUserSettings({
             baseUrl,
-            apiKey: apiKey || controller.config.apiKey,
+            apiKey: resolvedApiKey,
+            model: resolvedModel,
             protocol,
             apiVersion,
-            imageGenEnabled,
-            imageGenProtocol,
-            imageGenModel,
-            imageGenBaseUrl,
-            imageGenApiKey: resolvedImgKey,
-            proxyMode,
-            proxyUrl: proxyMode === "custom" ? proxyUrl : "",
           });
         }
         saveUserProviderProfile({
           name,
           protocol,
           baseUrl,
-          apiKey: apiKey || controller.config.apiKey,
-          defaultModel: model || controller.config.model,
+          apiKey: resolvedApiKey,
+          defaultModel: resolvedModel,
           apiVersion,
           imageGenEnabled,
           imageGenProtocol,
@@ -197,8 +192,8 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
           name,
           protocol,
           baseUrl,
-          apiKey: apiKey || controller.config.apiKey,
-          defaultModel: model || controller.config.model,
+          apiKey: resolvedApiKey,
+          defaultModel: resolvedModel,
           apiVersion,
           imageGenEnabled,
           imageGenProtocol,
