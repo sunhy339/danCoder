@@ -4,7 +4,9 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ContextManager,
+  computeSafeMicroCompactCutoff,
   extractStructuredCompactSummary,
+  isColdCacheIdleGap,
   shouldTripCompactBreaker,
   stripImagesFromMessages,
 } from "../contextManager.js";
@@ -205,5 +207,74 @@ Step 2: checked bar.ts
         50000,
       ),
     ).toEqual({ tripped: false });
+  });
+});
+
+describe("File #06 Deep Audit Fixes (microCompact.ts + apiMicrocompact.ts)", () => {
+  it("never slices through the middle of a parallel role=tool batch when computing safe cutoff", () => {
+    const big = "Y".repeat(900);
+    const msgs: ChatMessage[] = [
+      { role: "user", content: "step 1" },
+      { role: "assistant", content: "reading old file" },
+      { role: "tool", toolCallId: "old1", toolName: "read_file", content: big },
+      { role: "assistant", content: "reading 8 files in parallel" },
+      ...Array.from({ length: 8 }, (_, i) => ({
+        role: "tool" as const,
+        toolCallId: `par_${i}`,
+        toolName: "read_file",
+        content: big,
+      })),
+    ];
+    // Total length = 12; naive length - 6 = 6 would slice right into the 8 parallel tool results!
+    const safeCutoff = computeSafeMicroCompactCutoff(msgs, 6);
+    expect(safeCutoff).toBe(4); // Right before the 8-tool parallel batch (index 4..11)
+
+    const { config } = makeTempConfig();
+    const cm = new ContextManager(config);
+    const res = cm.microCompactMessages(msgs, 6, 600);
+    expect(res.compactedCount).toBe(1); // Only old1 compacted!
+    expect(res.messages[2].content).toContain("[Micro-compacted read_file output");
+    for (let i = 4; i < msgs.length; i++) {
+      expect(res.messages[i].content).toBe(big); // All 8 recent parallel tool results intact!
+    }
+  });
+
+  it("triggers zero-penalty time-based microcompact when idle gap exceeds cold-cache threshold", () => {
+    const { root, sessionsDir, config } = makeTempConfig();
+    const cm = new ContextManager(config);
+    const session = new SessionStore(sessionsDir, root, config.model);
+    const oldTs = Date.now() - 20 * 60 * 1000; // 20 minutes ago (cold cache)
+    const staleBody = "S".repeat(500);
+
+    session.appendMessage({ role: "user", content: "inspect repo", timestamp: oldTs });
+    session.appendMessage({ role: "assistant", content: "checking", timestamp: oldTs });
+    session.appendMessage({ role: "tool", toolCallId: "t1", toolName: "run_shell", content: staleBody, timestamp: oldTs });
+    session.appendMessage({ role: "assistant", content: "done checking", timestamp: oldTs });
+    session.appendMessage({ role: "user", content: "next question", timestamp: Date.now() });
+    session.appendMessage({ role: "assistant", content: "still recent", timestamp: oldTs });
+    session.appendMessage({ role: "user", content: "follow up", timestamp: Date.now() });
+
+    expect(isColdCacheIdleGap(session.getActiveViewMessages(), Date.now(), 10 * 60 * 1000)).toBe(true);
+    // Token count is tiny (far below 65% watermark), yet cold-cache microcompact still cleans stale tool output!
+    const built = cm.buildPayload(session, [], [], undefined, {
+      nowMs: Date.now(),
+      coldCacheIdleGapMs: 10 * 60 * 1000,
+    });
+    expect(built.microCompactedCount).toBe(1);
+    expect(built.payload.messages[2].content).toContain("[Micro-compacted run_shell output");
+  });
+
+  it("excludes unsent historical m.thinking from estimatePayloadTokens", () => {
+    const { config } = makeTempConfig();
+    const cm = new ContextManager(config);
+    const withoutThinking = cm.estimatePayloadTokens(
+      [{ role: "assistant", content: "short answer" }],
+      [],
+    );
+    const withHugeThinking = cm.estimatePayloadTokens(
+      [{ role: "assistant", content: "short answer", thinking: "T".repeat(20_000) }],
+      [],
+    );
+    expect(withHugeThinking).toBe(withoutThinking);
   });
 });

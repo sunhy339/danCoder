@@ -41,6 +41,44 @@ export const MAX_CONSECUTIVE_COMPACT_FAILURES = 3;
 export const RAPID_REFILL_STEP_WINDOW = 3;
 export const MAX_CONSECUTIVE_RAPID_REFILLS = 3;
 export const RAPID_REFILL_POST_SHARE = 0.75;
+/** Idle gap after which provider prompt cache (typically 5m TTL) is cold, allowing zero-penalty microcompact. */
+export const DEFAULT_COLD_CACHE_IDLE_GAP_MS = 10 * 60 * 1000;
+
+/**
+ * Computes a safe micro-compact cutoff index that never slices through the middle of a
+ * parallel `role="tool"` batch (preserving all tool results from the most recent batch intact).
+ */
+export function computeSafeMicroCompactCutoff(messages: ChatMessage[], keepRecent = 6): number {
+  let cutoff = Math.max(0, messages.length - Math.max(1, keepRecent));
+  while (
+    cutoff > 0 &&
+    messages[cutoff]?.role === "tool" &&
+    messages[cutoff - 1]?.role === "tool"
+  ) {
+    cutoff -= 1;
+  }
+  return cutoff;
+}
+
+/**
+ * Returns true when the time elapsed since the last assistant message exceeds the cold-cache threshold,
+ * meaning the upstream prompt cache has expired and clearing stale tool outputs incurs zero cache penalty.
+ */
+export function isColdCacheIdleGap(
+  messages: ChatMessage[],
+  nowMs = Date.now(),
+  thresholdMs = DEFAULT_COLD_CACHE_IDLE_GAP_MS,
+): boolean {
+  if (!Number.isFinite(thresholdMs) || thresholdMs <= 0) return false;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role === "assistant") {
+      if (typeof m.timestamp !== "number" || !Number.isFinite(m.timestamp)) return false;
+      return nowMs - m.timestamp >= thresholdMs;
+    }
+  }
+  return false;
+}
 
 /**
  * Strips the model's <analysis> drafting scratchpad and extracts the structured <summary> body.
@@ -328,7 +366,8 @@ export class ContextManager {
     chars += JSON.stringify(tools).length;
     let imageTokens = 0;
     for (const m of messages) {
-      chars += (m.content ?? "").length + (m.thinking ?? "").length;
+      // Historical m.thinking is not serialized back to any provider, so only count sent content + toolCalls + images
+      chars += (m.content ?? "").length;
       if (m.toolCalls) chars += JSON.stringify(m.toolCalls).length;
       if (m.images && m.images.length > 0) {
         imageTokens += m.images.length * IMAGE_TOKEN_ESTIMATE;
@@ -352,7 +391,7 @@ export class ContextManager {
     const cutoff =
       typeof explicitCutoff === "number"
         ? Math.max(0, Math.min(explicitCutoff, messages.length))
-        : Math.max(0, messages.length - keepRecent);
+        : computeSafeMicroCompactCutoff(messages, keepRecent);
     let compactedCount = 0;
 
     // Map toolCallId -> file path for read_file calls so we can detect superseded reads
@@ -432,7 +471,15 @@ export class ContextManager {
     tools: LLMToolSchema[],
     dynamicReminders: string[] = [],
     abortSignal?: AbortSignal,
-    modelOrOptions?: string | { modelOverride?: string; stripImages?: boolean; stripThinking?: boolean },
+    modelOrOptions?:
+      | string
+      | {
+          modelOverride?: string;
+          stripImages?: boolean;
+          stripThinking?: boolean;
+          nowMs?: number;
+          coldCacheIdleGapMs?: number;
+        },
   ): {
     payload: LLMRequestPayload;
     estimatedTokens: number;
@@ -445,6 +492,9 @@ export class ContextManager {
       typeof modelOrOptions === "object" && Boolean(modelOrOptions?.stripImages);
     const stripThinking =
       typeof modelOrOptions === "object" && Boolean(modelOrOptions?.stripThinking);
+    const nowMs = typeof modelOrOptions === "object" ? modelOrOptions?.nowMs : undefined;
+    const coldCacheIdleGapMs =
+      typeof modelOrOptions === "object" ? modelOrOptions?.coldCacheIdleGapMs : undefined;
 
     const active = session.getActiveViewMessages();
     if (dynamicReminders.length > 0) {
@@ -466,7 +516,8 @@ export class ContextManager {
 
     // Tier-1 Cache-Aware Observation Masking:
     // Reuse frozen cutoff across turns so the masked prefix stays byte-identical for KV-cache hits;
-    // only advance the frozen cutoff when token budget crosses the 65% watermark.
+    // advance the frozen cutoff either when the prompt cache is already cold (idle gap >= 10m)
+    // or when token budget crosses the 65% watermark.
     let frozenCutoff = this.frozenMaskCutoffs.get(session.sessionId) ?? 0;
     if (frozenCutoff > normalized.length) {
       frozenCutoff = 0;
@@ -482,10 +533,16 @@ export class ContextManager {
       }
     }
 
-    if (this.shouldMicroCompact(estimatedTokens, modelOverride)) {
-      const candidateCutoff = Math.max(0, normalized.length - 6);
+    const coldCache = isColdCacheIdleGap(normalized, nowMs, coldCacheIdleGapMs);
+    if (coldCache || this.shouldMicroCompact(estimatedTokens, modelOverride)) {
+      const candidateCutoff = computeSafeMicroCompactCutoff(normalized, coldCache ? 4 : 6);
       if (candidateCutoff > frozenCutoff) {
-        const micro = this.microCompactMessages(normalized, 6, 600, candidateCutoff);
+        const micro = this.microCompactMessages(
+          normalized,
+          coldCache ? 4 : 6,
+          coldCache ? 300 : 600,
+          candidateCutoff,
+        );
         if (micro.compactedCount > 0) {
           this.frozenMaskCutoffs.set(session.sessionId, candidateCutoff);
           normalized = micro.messages;
