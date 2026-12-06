@@ -16,6 +16,7 @@ import { toast } from "sonner";
 import type { AppState, PermissionsDiagnosticsPayload } from "../types";
 import { Badge, StatusDot } from "./ui/Badge";
 import { Card } from "./ui/Card";
+import { SettingsPageHeader } from "./settings/SettingsPrimitives";
 
 interface PermissionsSectionProps {
   state: AppState;
@@ -145,23 +146,20 @@ export const PermissionsSection: React.FC<PermissionsSectionProps> = ({ state, o
 
   return (
     <div className="space-y-5">
-      {/* Header */}
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-[20px] font-semibold text-zinc-900">权限与规则诊断</h1>
-          <p className="mt-1 text-[13px] text-zinc-500">
-            管理项目级 Allow / Deny 权限规则、排查被覆盖（Shadowed）的冲突规则与运行时安全护栏
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void loadPermissions()}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-          <span>刷新</span>
-        </button>
-      </div>
+      <SettingsPageHeader
+        title="权限与规则"
+        description="管理项目级 Allow / Deny 权限规则、排查被覆盖（Shadowed）的冲突规则与运行时安全护栏"
+        action={
+          <button
+            type="button"
+            onClick={() => void loadPermissions()}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1.5 text-[12px] font-medium text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            <span>刷新</span>
+          </button>
+        }
+      />
 
       {/* 3-Column Tabular Metrics Grid */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">

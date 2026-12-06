@@ -35,6 +35,16 @@ import {
 import { AgentsSettingsSection } from "./AgentsSettingsSection";
 import { ComputerUseSettingsSection, ImSettingsSection } from "./ImSettingsSection";
 import { PermissionsSection } from "./PermissionsSection";
+import { Kbd } from "./ui/Kbd";
+import { Switch } from "./ui/Switch";
+import {
+  SettingsBlock,
+  SettingsGroup,
+  SettingsPageHeader,
+  SettingsRow,
+  SettingsSection,
+  SettingsSwitchRow,
+} from "./settings/SettingsPrimitives";
 export { ConnectorsMarketplace as ConnectorsView } from "./ConnectorsMarketplace";
 
 type SettingsTabId =
@@ -168,26 +178,83 @@ export const SettingsView: React.FC<{
   }, []);
 
   const shadowedRuleCount = state.runtimeCapabilities?.shadowedRuleCount ?? 0;
-  const allNavItems: Array<{ id: SettingsTabId; label: string; icon: React.ReactNode; badge?: number }> = [
-    { id: "model", label: "模型配置", icon: <KeyRound className="h-4 w-4" /> },
-    { id: "general", label: "通用与安全", icon: <Sliders className="h-4 w-4" /> },
+  const primaryNavItems: Array<{
+    id: SettingsTabId;
+    label: string;
+    icon: React.ReactNode;
+    keywords: string[];
+    badge?: number;
+  }> = [
+    {
+      id: "model",
+      label: "模型配置",
+      icon: <KeyRound className="h-4 w-4" />,
+      keywords: ["model", "api", "key", "provider", "proxy", "claude", "openai", "gemini", "deepseek", "模型", "供应商", "代理", "接口"],
+    },
+    {
+      id: "general",
+      label: "通用与安全",
+      icon: <Sliders className="h-4 w-4" />,
+      keywords: ["general", "sandbox", "compact", "context", "theme", "font", "terminal", "shell", "通用", "安全", "沙箱", "压缩", "主题", "字体", "终端"],
+    },
     {
       id: "permissions",
       label: "权限与规则",
       icon: <ShieldCheck className="h-4 w-4" />,
+      keywords: ["permission", "allow", "deny", "shadowed", "rule", "dontask", "bypass", "权限", "规则", "放行", "拒绝", "覆盖"],
       badge: shadowedRuleCount > 0 ? shadowedRuleCount : undefined,
     },
-    { id: "im", label: "IM 接入", icon: <MessageSquare className="h-4 w-4" /> },
-    { id: "agents", label: "Agents", icon: <Bot className="h-4 w-4" /> },
-    { id: "memory", label: "项目记忆", icon: <BookOpen className="h-4 w-4" /> },
-    { id: "browser", label: "浏览器操控", icon: <Globe className="h-4 w-4" /> },
-    { id: "computer", label: "操作电脑", icon: <Monitor className="h-4 w-4" /> },
-    { id: "usage", label: "Token 用量", icon: <BarChart3 className="h-4 w-4" /> },
-    { id: "about", label: "关于与诊断", icon: <Info className="h-4 w-4" /> },
+    {
+      id: "im",
+      label: "IM 接入",
+      icon: <MessageSquare className="h-4 w-4" />,
+      keywords: ["im", "telegram", "feishu", "lark", "bot", "webhook", "飞书", "机器人", "消息"],
+    },
+    {
+      id: "agents",
+      label: "Agents",
+      icon: <Bot className="h-4 w-4" />,
+      keywords: ["agent", "subagent", "team", "role", "coordinator", "智能体", "子代理", "角色"],
+    },
+    {
+      id: "memory",
+      label: "项目记忆",
+      icon: <BookOpen className="h-4 w-4" />,
+      keywords: ["memory", "markdown", "context", "记忆", "规范", "偏好"],
+    },
+    {
+      id: "browser",
+      label: "浏览器操控",
+      icon: <Globe className="h-4 w-4" />,
+      keywords: ["browser", "playwright", "cdp", "chrome", "edge", "headless", "浏览器", "网页", "自动化"],
+    },
+    {
+      id: "computer",
+      label: "操作电脑",
+      icon: <Monitor className="h-4 w-4" />,
+      keywords: ["computer", "desktop", "screen", "mouse", "keyboard", "电脑", "桌面", "键鼠"],
+    },
+    {
+      id: "usage",
+      label: "Token 用量",
+      icon: <BarChart3 className="h-4 w-4" />,
+      keywords: ["token", "usage", "cost", "cache", "stats", "用量", "费用", "缓存", "统计"],
+    },
   ];
-  const navItems = allNavItems.filter(
-    (it) => !navFilter.trim() || it.label.toLowerCase().includes(navFilter.trim().toLowerCase()),
-  );
+  const aboutNavItem = {
+    id: "about" as SettingsTabId,
+    label: "关于与诊断",
+    icon: <Info className="h-4 w-4" />,
+    keywords: ["about", "doctor", "diagnostics", "version", "update", "关于", "诊断", "版本", "更新"],
+  };
+  const qNav = navFilter.trim().toLowerCase();
+  const matchesNav = (it: { label: string; id: string; keywords: string[] }) =>
+    !qNav ||
+    it.label.toLowerCase().includes(qNav) ||
+    it.id.toLowerCase().includes(qNav) ||
+    it.keywords.some((kw) => kw.includes(qNav));
+  const navItems = primaryNavItems.filter(matchesNav);
+  const showAboutNav = matchesNav(aboutNavItem);
 
   return (
     <div className="flex flex-1 overflow-hidden bg-white">
@@ -203,9 +270,7 @@ export const SettingsView: React.FC<{
             placeholder="查找"
             className="w-full bg-transparent text-[12.5px] text-zinc-800 outline-none placeholder:text-zinc-400"
           />
-          <span className="rounded border border-zinc-200 bg-[#FAFAFA] px-1 font-mono text-[10px] text-zinc-400">
-            /
-          </span>
+          <Kbd>/</Kbd>
         </div>
 
         <nav className="flex-1 space-y-0.5 overflow-y-auto">
@@ -217,23 +282,43 @@ export const SettingsView: React.FC<{
                 onClick={() => setSection(it.id)}
                 className={`relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-all cursor-pointer ${
                   active
-                    ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/70"
-                    : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900"
+                    ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-2xs ring-1 ring-[var(--dc-border)]"
+                    : "text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
                 }`}
               >
                 {active && (
-                  <span className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r-full bg-blue-600" />
+                  <span className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r-full bg-[var(--dc-brand)]" />
                 )}
-                <span className={active ? "text-zinc-800" : "text-zinc-400"}>{it.icon}</span>
+                <span className={active ? "text-[var(--dc-text)]" : "text-[var(--dc-subtle)]"}>{it.icon}</span>
                 <span className="flex-1 truncate">{it.label}</span>
                 {it.badge !== undefined && it.badge > 0 && (
-                  <span className="rounded-full border border-amber-200/80 bg-amber-50 px-1.5 py-0.2 font-mono text-[10.5px] font-semibold text-amber-700">
+                  <span className="rounded-full border border-[var(--dc-wn-border)] bg-[var(--dc-wn-soft)] px-1.5 py-0.2 font-mono text-[10.5px] font-semibold text-[var(--dc-wn-ink)]">
                     {it.badge}
                   </span>
                 )}
               </button>
             );
           })}
+          {showAboutNav && (
+            <div className="mt-2 border-t border-[var(--dc-border)] pt-2">
+              <button
+                onClick={() => setSection("about")}
+                className={`relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] transition-all cursor-pointer ${
+                  section === "about"
+                    ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-2xs ring-1 ring-[var(--dc-border)]"
+                    : "text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
+                }`}
+              >
+                {section === "about" && (
+                  <span className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r-full bg-[var(--dc-brand)]" />
+                )}
+                <span className={section === "about" ? "text-[var(--dc-text)]" : "text-[var(--dc-subtle)]"}>
+                  {aboutNavItem.icon}
+                </span>
+                <span className="flex-1 truncate">{aboutNavItem.label}</span>
+              </button>
+            </div>
+          )}
         </nav>
       </aside>
 
@@ -251,12 +336,10 @@ export const SettingsView: React.FC<{
 
           {section === "general" && (
             <>
-              <div>
-                <h1 className="text-[20px] font-semibold text-zinc-900">通用与安全</h1>
-                <p className="mt-1 text-[13px] text-zinc-500">
-                  配置工具权限确认策略、免 Docker 轻量沙箱与上下文自动压缩阈值
-                </p>
-              </div>
+              <SettingsPageHeader
+                title="通用与安全"
+                description="配置工具权限确认策略、免 Docker 轻量沙箱、上下文自动压缩阈值与外观偏好"
+              />
 
               <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-4">
                 <div className="inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
@@ -596,135 +679,105 @@ export const SettingsView: React.FC<{
           {section === "browser" && (
             <>
               <InlineFeedbackBanner message={browserError} onDismiss={() => setBrowserError(null)} />
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <h1 className="text-[20px] font-semibold text-zinc-900">浏览器操控</h1>
-                  <p className="mt-1 text-[13px] text-zinc-500">
-                    基于 Playwright Core / CDP 的可选浏览器自动化，按需动态注入 5 个浏览器工具
-                  </p>
-                </div>
-                <label className="inline-flex shrink-0 items-center gap-2.5 cursor-pointer select-none whitespace-nowrap">
-                  <span className="text-[12.5px] font-medium text-zinc-700 whitespace-nowrap">启用浏览器操控</span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={browserStatus.enabled}
-                    disabled={browserSaving}
-                    onClick={() =>
-                      void applyBrowserConfig({ enabled: !browserStatus.enabled })
-                    }
-                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
-                      browserStatus.enabled ? "bg-blue-600" : "bg-zinc-300"
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                        browserStatus.enabled ? "translate-x-6" : "translate-x-1"
-                      }`}
+              <SettingsPageHeader
+                title="浏览器操控"
+                description="基于 Playwright Core / CDP 的可选浏览器自动化，按需动态注入 5 个浏览器工具"
+                action={
+                  <label className="inline-flex items-center gap-2.5 cursor-pointer select-none whitespace-nowrap">
+                    <span className="text-[12.5px] font-medium text-[var(--dc-text-2)]">启用浏览器操控</span>
+                    <Switch
+                      checked={browserStatus.enabled}
+                      disabled={browserSaving}
+                      onChange={(checked) => void applyBrowserConfig({ enabled: checked })}
                     />
-                  </button>
-                </label>
-              </div>
+                  </label>
+                }
+              />
 
-              <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-4">
-                <div className="inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
-                  <Globe className="h-4 w-4 text-zinc-500" /> 浏览器内核（切换即时生效）
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {[
-                    {
-                      channel: "msedge" as const,
-                      label: "Microsoft Edge",
-                      detected: browserStatus.detectedBrowsers.edge,
-                    },
-                    {
-                      channel: "chrome" as const,
-                      label: "Google Chrome",
-                      detected: browserStatus.detectedBrowsers.chrome,
-                    },
-                  ].map((b) => {
-                    const selected = browserStatus.channel === b.channel;
-                    return (
+              <SettingsSection title="浏览器内核与运行模式" description="切换内核与无头模式后即时生效">
+                <SettingsGroup>
+                  <SettingsRow title="浏览器内核" description="优先使用本机已安装的 Edge 或 Chrome 浏览器">
+                    <div className="flex flex-wrap gap-2">
+                      {[
+                        {
+                          channel: "msedge" as const,
+                          label: "Microsoft Edge",
+                          detected: browserStatus.detectedBrowsers.edge,
+                        },
+                        {
+                          channel: "chrome" as const,
+                          label: "Google Chrome",
+                          detected: browserStatus.detectedBrowsers.chrome,
+                        },
+                      ].map((b) => {
+                        const selected = browserStatus.channel === b.channel;
+                        return (
+                          <button
+                            key={b.channel}
+                            type="button"
+                            disabled={browserSaving}
+                            onClick={() => void applyBrowserConfig({ channel: b.channel })}
+                            className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-[12.5px] transition-colors cursor-pointer disabled:opacity-60 ${
+                              selected
+                                ? "border-[var(--dc-accent)] bg-[var(--dc-accent)] font-medium text-[var(--dc-accent-fg)]"
+                                : "border-[var(--dc-border)] bg-[var(--dc-surface-2)] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)]"
+                            }`}
+                          >
+                            <span
+                              className={`h-2 w-2 rounded-full ${
+                                b.detected ? "bg-emerald-500" : "bg-zinc-300"
+                              }`}
+                            />
+                            <span>{b.label}</span>
+                            <span className={`text-[11px] ${selected ? "opacity-80" : "text-[var(--dc-muted)]"}`}>
+                              {b.detected ? "已检测到" : "未检测到"}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </SettingsRow>
+
+                  <SettingsSwitchRow
+                    title="无头模式 (Headless)"
+                    description="开启后在后台静默运行浏览器窗口，适合自动化抓取与测试"
+                    checked={browserStatus.headless}
+                    disabled={browserSaving}
+                    onChange={(checked) => void applyBrowserConfig({ headless: checked })}
+                  />
+
+                  <SettingsRow
+                    title="CDP 附着地址（可选）"
+                    description="如 http://127.0.0.1:9222；留空则按需自动启动本机 Edge / Chrome"
+                    layout="stack"
+                  >
+                    <div className="flex gap-2">
+                      <input
+                        value={browserCdpInput}
+                        onChange={(e) => setBrowserCdpInput(e.target.value)}
+                        placeholder="留空则按需自动启动本机 Edge / Chrome"
+                        className="min-w-0 flex-1 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1.5 font-mono text-[12.5px] text-[var(--dc-text)] outline-none focus:border-[var(--dc-border-strong)]"
+                      />
                       <button
-                        key={b.channel}
                         type="button"
                         disabled={browserSaving}
-                        onClick={() => void applyBrowserConfig({ channel: b.channel })}
-                        className={`inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-[12.5px] transition-colors cursor-pointer disabled:opacity-60 ${
-                          selected
-                            ? "border-zinc-900 bg-zinc-900 font-medium text-white"
-                            : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300"
-                        }`}
+                        onClick={() => void applyBrowserConfig({ cdpUrl: browserCdpInput.trim() })}
+                        className="shrink-0 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer disabled:opacity-60"
                       >
-                        <span
-                          className={`h-2 w-2 rounded-full ${
-                            b.detected ? "bg-emerald-500" : "bg-zinc-300"
-                          }`}
-                        />
-                        <span>{b.label}</span>
-                        <span className={`text-[11px] ${selected ? "text-zinc-300" : "text-zinc-400"}`}>
-                          {b.detected ? "已检测到" : "未检测到"}
-                        </span>
+                        应用地址
                       </button>
-                    );
-                  })}
-                </div>
-
-                <div className="flex items-center justify-between rounded-xl border border-zinc-200 bg-white px-4 py-3">
-                  <div>
-                    <div className="text-[13px] font-medium text-zinc-900">无头模式 (Headless)</div>
-                    <div className="text-[12px] text-zinc-500">
-                      开启后在后台静默运行浏览器窗口，适合自动化抓取与测试
                     </div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={browserStatus.headless}
-                    disabled={browserSaving}
-                    onClick={() => void applyBrowserConfig({ headless: !browserStatus.headless })}
-                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
-                      browserStatus.headless ? "bg-zinc-900" : "bg-zinc-300"
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                        browserStatus.headless ? "translate-x-6" : "translate-x-1"
-                      }`}
-                    />
-                  </button>
-                </div>
+                  </SettingsRow>
 
-                <div>
-                  <label className="mb-1 block text-[12px] font-medium text-zinc-600">
-                    CDP 附着地址（可选，如 http://127.0.0.1:9222）
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      value={browserCdpInput}
-                      onChange={(e) => setBrowserCdpInput(e.target.value)}
-                      placeholder="留空则按需自动启动本机 Edge / Chrome"
-                      className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12.5px] text-zinc-800 outline-none focus:border-zinc-400"
-                    />
-                    <button
-                      type="button"
-                      disabled={browserSaving}
-                      onClick={() => void applyBrowserConfig({ cdpUrl: browserCdpInput.trim() })}
-                      className="shrink-0 rounded-lg border border-zinc-200 bg-white px-3.5 py-1.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer disabled:opacity-60"
-                    >
-                      应用地址
-                    </button>
-                  </div>
-                </div>
-
-                <div className="text-[12px] text-zinc-400">
-                  {browserStatus.connected
-                    ? `已连接页面：${browserStatus.currentUrl || "about:blank"}`
-                    : browserStatus.enabled
-                      ? "已就绪（将在首次调用浏览器工具时按需启动）"
-                      : "已关闭（不向模型注入浏览器工具，零 Token 消耗）"}
-                </div>
-              </div>
+                  <SettingsBlock className="text-[12px] text-[var(--dc-muted)]">
+                    {browserStatus.connected
+                      ? `已连接页面：${browserStatus.currentUrl || "about:blank"}`
+                      : browserStatus.enabled
+                        ? "已就绪（将在首次调用浏览器工具时按需启动）"
+                        : "已关闭（不向模型注入浏览器工具，零 Token 消耗）"}
+                  </SettingsBlock>
+                </SettingsGroup>
+              </SettingsSection>
             </>
           )}
 
