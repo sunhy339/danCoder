@@ -1,0 +1,209 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  ContextManager,
+  extractStructuredCompactSummary,
+  shouldTripCompactBreaker,
+  stripImagesFromMessages,
+} from "../contextManager.js";
+import { SessionStore } from "../sessionStore.js";
+import { AgentEventBus } from "../eventBus.js";
+import { ReActLoop } from "../reactLoop.js";
+import { ContextLengthExceededError } from "../llmProvider.js";
+import type { ChatMessage, DanCoderConfig, LLMProvider, LLMRequestPayload, StreamChunk } from "../../contracts/types.js";
+
+function makeTempConfig(): { root: string; sessionsDir: string; config: DanCoderConfig } {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-compact-test-"));
+  const sessionsDir = path.join(root, "sessions");
+  const config: DanCoderConfig = {
+    workspaceRoot: root,
+    sessionsDir,
+    baseUrl: "http://127.0.0.1:0",
+    apiKey: "test-key",
+    model: "test-model",
+    reasoningEffort: "none",
+    permissionMode: "auto-edit",
+    sandboxMode: "local",
+    dockerImage: "node:20",
+    maxContextTokens: 64000,
+    compactThresholdRatio: 0.85,
+    maxStepsPerTurn: 12,
+    toolOutputMaxLines: 200,
+    toolOutputMaxBytes: 16384,
+    toolTimeoutMs: 10000,
+    hooks: [],
+    mcpServers: [],
+    permissions: { allow: [], deny: [] },
+    providers: [],
+  };
+  return { root, sessionsDir, config };
+}
+
+describe("Block 3: 3-Tier Context Compaction & Media Recovery", () => {
+  it("micro-compacts verbose I/O tools while preserving plan/task/subagent results and counts images in tokens", () => {
+    const { config } = makeTempConfig();
+    const cm = new ContextManager(config);
+    const big = "X".repeat(1200);
+    const msgs: ChatMessage[] = [
+      { role: "tool", toolCallId: "1", toolName: "run_shell", content: big },
+      { role: "tool", toolCallId: "2", toolName: "task_list", content: big },
+      { role: "tool", toolCallId: "3", toolName: "delegate_subagent", content: big },
+      { role: "user", content: "recent 1" },
+      { role: "assistant", content: "recent 2" },
+    ];
+
+    const res = cm.microCompactMessages(msgs, 2, 600);
+    expect(res.compactedCount).toBe(1);
+    expect(res.messages[0].content).toContain("[Micro-compacted run_shell output");
+    expect(res.messages[1].content).toBe(big);
+    expect(res.messages[2].content).toBe(big);
+
+    const noImgTokens = cm.estimatePayloadTokens([{ role: "user", content: "hi" }], []);
+    const withImgTokens = cm.estimatePayloadTokens(
+      [
+        {
+          role: "user",
+          content: "hi",
+          images: [
+            { path: "a.png", mimeType: "image/png", dataUrl: "data:image/png;base64,AA" },
+            { path: "b.png", mimeType: "image/png", dataUrl: "data:image/png;base64,BB" },
+          ],
+        },
+      ],
+      [],
+    );
+    expect(withImgTokens - noImgTokens).toBe(3600);
+  });
+
+  it("strips <analysis> drafting scratchpad and extracts structured <summary> body", () => {
+    const raw = `<analysis>
+Step 1: looked at foo.ts
+Step 2: checked bar.ts
+</analysis>
+<summary>
+1. Primary Request & Intent: Fix auth timeout
+2. Exact Next Step: Run vitest
+</summary>`;
+    const cleaned = extractStructuredCompactSummary(raw);
+    expect(cleaned).not.toContain("<analysis>");
+    expect(cleaned).not.toContain("looked at foo.ts");
+    expect(cleaned).toContain("1. Primary Request & Intent: Fix auth timeout");
+  });
+
+  it("peels oldest 35% messages when compact() itself overflows context", async () => {
+    const { root, sessionsDir, config } = makeTempConfig();
+    const cm = new ContextManager(config);
+    const session = new SessionStore(sessionsDir, root, config.model);
+    for (let i = 0; i < 8; i++) {
+      session.appendMessage({ role: i % 2 === 0 ? "user" : "assistant", content: `turn ${i}: ${"A".repeat(400)}` });
+    }
+
+    let attempts = 0;
+    const seenLengths: number[] = [];
+    const provider: LLMProvider = {
+      name: "mock-peel",
+      async *stream(payload: LLMRequestPayload): AsyncIterable<StreamChunk> {
+        attempts += 1;
+        seenLengths.push(payload.messages[0].content.length);
+        if (attempts === 1) {
+          throw new ContextLengthExceededError("prompt is too long");
+        }
+        yield {
+          type: "text_delta",
+          delta: "<analysis>draft</analysis><summary>1. Primary Request: Recovered after peel</summary>",
+        };
+        yield { type: "done", finishReason: "stop" };
+      },
+    };
+
+    const summary = await cm.compact(session, provider);
+    expect(attempts).toBe(2);
+    expect(seenLengths[1]).toBeLessThan(seenLengths[0]);
+    expect(summary).toBe("1. Primary Request: Recovered after peel");
+  });
+
+  it("recovers from 413/context overflow by stripping images before resorting to compaction", async () => {
+    const { root, sessionsDir, config } = makeTempConfig();
+    const cm = new ContextManager(config);
+    const bus = new AgentEventBus();
+    const session = new SessionStore(sessionsDir, root, config.model);
+
+    let callCount = 0;
+    const sawImages: boolean[] = [];
+    const provider: LLMProvider = {
+      name: "mock-413",
+      async *stream(payload: LLMRequestPayload): AsyncIterable<StreamChunk> {
+        callCount += 1;
+        const hasImg = payload.messages.some((m) => Boolean(m.images && m.images.length > 0));
+        sawImages.push(hasImg);
+        if (hasImg) {
+          throw new ContextLengthExceededError("HTTP 413 Request Entity Too Large");
+        }
+        yield { type: "text_delta", delta: "Answered after stripping image." };
+        yield { type: "done", finishReason: "stop" };
+      },
+    };
+
+    const loop = new ReActLoop(
+      config,
+      cm,
+      provider,
+      {
+        getToolSchemas: () => [],
+        executeBatch: async (b) => ({ turnId: b.turnId, step: b.step, results: [] }),
+      },
+      bus,
+      () => [],
+      () => 0,
+    );
+
+    const res = await loop.runTurn(session, "Inspect screenshot", new AbortController().signal, [
+      { path: "shot.png", mimeType: "image/png", dataUrl: "data:image/png;base64,AAAA" },
+    ]);
+    expect(callCount).toBe(2);
+    expect(sawImages).toEqual([true, false]);
+    expect(res.transitions).toEqual(["media_strip_retry"]);
+    expect(res.finalText).toBe("Answered after stripping image.");
+
+    // Direct helper check for keepLatestUserImages
+    const stripped = stripImagesFromMessages(
+      [
+        { role: "user", content: "old", images: [{ path: "1.png", mimeType: "image/png", dataUrl: "x" }] },
+        { role: "user", content: "new", images: [{ path: "2.png", mimeType: "image/png", dataUrl: "y" }] },
+      ],
+      true,
+    );
+    expect(stripped.strippedCount).toBe(1);
+    expect(stripped.messages[0].images).toBeUndefined();
+    expect(stripped.messages[1].images?.length).toBe(1);
+  });
+
+  it("trips auto-compact circuit breaker on consecutive failures or rapid-refill thrashing", () => {
+    expect(
+      shouldTripCompactBreaker(
+        { consecutiveFailures: 3, consecutiveRapidRefills: 0, lastCompactStep: 0, lastPostCompactTokens: 0 },
+        5,
+        50000,
+      ),
+    ).toEqual({ tripped: true, reason: "consecutive_failures" });
+
+    expect(
+      shouldTripCompactBreaker(
+        { consecutiveFailures: 0, consecutiveRapidRefills: 2, lastCompactStep: 10, lastPostCompactTokens: 42000 },
+        12,
+        50000,
+      ),
+    ).toEqual({ tripped: true, reason: "rapid_refill_thrashing" });
+
+    // Useful compaction that freed plenty of room must NOT trip
+    expect(
+      shouldTripCompactBreaker(
+        { consecutiveFailures: 0, consecutiveRapidRefills: 2, lastCompactStep: 10, lastPostCompactTokens: 15000 },
+        12,
+        50000,
+      ),
+    ).toEqual({ tripped: false });
+  });
+});

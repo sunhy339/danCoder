@@ -267,7 +267,10 @@ export class AnthropicNativeProvider implements LLMProvider {
       if (res.ok) return res;
 
       const errText = await res.text().catch(() => "");
-      if (res.status === 400 && /prompt is too long|context_length|maximum context/i.test(errText)) {
+      if (
+        res.status === 413 ||
+        (res.status === 400 && /prompt is too long|context_length|maximum context|request_too_large/i.test(errText))
+      ) {
         throw new ContextLengthExceededError(errText);
       }
 

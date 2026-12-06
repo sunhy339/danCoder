@@ -8,6 +8,111 @@ import type {
   LLMToolSchema,
 } from "../contracts/types.js";
 import type { SessionStore } from "./sessionStore.js";
+import { ContextLengthExceededError } from "./llmProvider.js";
+
+const IMAGE_TOKEN_ESTIMATE = 1800;
+
+/**
+ * Only compact verbose file/shell/search outputs — never erase structured plan/task or subagent summaries.
+ */
+const MICRO_COMPACTABLE_TOOLS = new Set<string>([
+  "read_file",
+  "run_shell",
+  "grep",
+  "glob",
+  "codebase_search",
+  "web_fetch",
+  "web_search",
+  "edit_file",
+  "write_file",
+  "list_dir",
+  "repo_map",
+  "read_task_output",
+]);
+
+export interface AutoCompactBreakerState {
+  consecutiveFailures: number;
+  consecutiveRapidRefills: number;
+  lastCompactStep: number;
+  lastPostCompactTokens: number;
+}
+
+export const MAX_CONSECUTIVE_COMPACT_FAILURES = 3;
+export const RAPID_REFILL_STEP_WINDOW = 3;
+export const MAX_CONSECUTIVE_RAPID_REFILLS = 3;
+export const RAPID_REFILL_POST_SHARE = 0.75;
+
+/**
+ * Strips the model's <analysis> drafting scratchpad and extracts the structured <summary> body.
+ */
+export function extractStructuredCompactSummary(raw: string): string {
+  const trimmed = (raw || "").trim();
+  if (!trimmed) return "Compacted prior conversation.";
+  const summaryMatch = trimmed.match(/<summary>([\s\S]*?)<\/summary>/i);
+  if (summaryMatch && summaryMatch[1].trim()) {
+    return summaryMatch[1].trim();
+  }
+  const withoutAnalysis = trimmed.replace(/<analysis>[\s\S]*?<\/analysis>/gi, "").trim();
+  return withoutAnalysis || trimmed;
+}
+
+/**
+ * Strips attached images from messages (preserving all text) to recover from 413/media-size rejections.
+ */
+export function stripImagesFromMessages(
+  messages: ChatMessage[],
+  keepLatestUserImages = false,
+): { messages: ChatMessage[]; strippedCount: number } {
+  let latestImageUserIdx = -1;
+  if (keepLatestUserImages) {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === "user" && messages[i].images && messages[i].images!.length > 0) {
+        latestImageUserIdx = i;
+        break;
+      }
+    }
+  }
+  let strippedCount = 0;
+  const out = messages.map((m, idx) => {
+    if (!m.images || m.images.length === 0) return m;
+    if (keepLatestUserImages && idx === latestImageUserIdx) return m;
+    const count = m.images.length;
+    strippedCount += count;
+    const marker = `[${count} image attachment(s) omitted to fit context window]`;
+    return {
+      ...m,
+      content: m.content ? `${m.content}\n${marker}` : marker,
+      images: undefined,
+    };
+  });
+  return { messages: out, strippedCount };
+}
+
+/**
+ * Evaluates whether auto-compaction should be skipped due to repeated failures or rapid-refill thrashing.
+ */
+export function shouldTripCompactBreaker(
+  breaker: AutoCompactBreakerState,
+  currentStep: number,
+  thresholdTokens: number,
+): { tripped: boolean; reason?: "consecutive_failures" | "rapid_refill_thrashing" } {
+  if (breaker.consecutiveFailures >= MAX_CONSECUTIVE_COMPACT_FAILURES) {
+    return { tripped: true, reason: "consecutive_failures" };
+  }
+  const stepsSinceCompact = currentStep - breaker.lastCompactStep;
+  const freedTooLittle =
+    breaker.lastPostCompactTokens > 0 &&
+    breaker.lastPostCompactTokens >= thresholdTokens * RAPID_REFILL_POST_SHARE;
+  if (
+    breaker.lastCompactStep > 0 &&
+    stepsSinceCompact <= RAPID_REFILL_STEP_WINDOW &&
+    freedTooLittle &&
+    breaker.consecutiveRapidRefills + 1 >= MAX_CONSECUTIVE_RAPID_REFILLS
+  ) {
+    return { tripped: true, reason: "rapid_refill_thrashing" };
+  }
+  return { tripped: false };
+}
 
 const BASE_SYSTEM_PROMPT = `You are DanCoder, a pragmatic, thorough Senior Software Engineer Coding Agent operating inside the user's workspace.
 
@@ -191,11 +296,15 @@ export class ContextManager {
   estimatePayloadTokens(messages: ChatMessage[], tools: LLMToolSchema[]): number {
     let chars = this.stablePrefix.length;
     chars += JSON.stringify(tools).length;
+    let imageTokens = 0;
     for (const m of messages) {
       chars += (m.content ?? "").length + (m.thinking ?? "").length;
       if (m.toolCalls) chars += JSON.stringify(m.toolCalls).length;
+      if (m.images && m.images.length > 0) {
+        imageTokens += m.images.length * IMAGE_TOKEN_ESTIMATE;
+      }
     }
-    return Math.ceil((chars / 3.5) * this.calibrationFactor);
+    return Math.ceil((chars / 3.5) * this.calibrationFactor) + imageTokens;
   }
 
   /**
@@ -236,6 +345,10 @@ export class ContextManager {
 
     const out = messages.map((msg, idx) => {
       if (idx < cutoff && msg.role === "tool") {
+        // Only compact verbose I/O tools; keep task/plan/subagent state intact
+        if (msg.toolName && !MICRO_COMPACTABLE_TOOLS.has(msg.toolName)) {
+          return msg;
+        }
         // Deduplicate superseded read_file output when the same file was read again later
         if (msg.toolName === "read_file" && msg.toolCallId && msg.content.length > 200) {
           const p = readCallPathById.get(msg.toolCallId);
@@ -289,8 +402,18 @@ export class ContextManager {
     tools: LLMToolSchema[],
     dynamicReminders: string[] = [],
     abortSignal?: AbortSignal,
-    modelOverride?: string,
-  ): { payload: LLMRequestPayload; estimatedTokens: number; microCompactedCount: number } {
+    modelOrOptions?: string | { modelOverride?: string; stripImages?: boolean },
+  ): {
+    payload: LLMRequestPayload;
+    estimatedTokens: number;
+    microCompactedCount: number;
+    hasImages: boolean;
+  } {
+    const modelOverride =
+      typeof modelOrOptions === "string" ? modelOrOptions : modelOrOptions?.modelOverride;
+    const stripImages =
+      typeof modelOrOptions === "object" && Boolean(modelOrOptions?.stripImages);
+
     const active = session.getActiveViewMessages();
     if (dynamicReminders.length > 0) {
       active.push({
@@ -300,6 +423,9 @@ export class ContextManager {
     }
 
     let normalized = this.normalizeMessages(active);
+    if (stripImages) {
+      normalized = stripImagesFromMessages(normalized, false).messages;
+    }
     let estimatedTokens = this.estimatePayloadTokens(normalized, tools);
     let microCompactedCount = 0;
 
@@ -334,6 +460,8 @@ export class ContextManager {
       }
     }
 
+    const hasImages = normalized.some((m) => Boolean(m.images && m.images.length > 0));
+
     return {
       payload: {
         model: modelOverride || this.config.model,
@@ -346,6 +474,7 @@ export class ContextManager {
       },
       estimatedTokens,
       microCompactedCount,
+      hasImages,
     };
   }
 
@@ -368,45 +497,76 @@ export class ContextManager {
       return "Context is already compact; nothing to summarize.";
     }
 
-    const transcript = active
-      .map((m) => {
-        const prefix = m.role.toUpperCase() + (m.toolName ? `(${m.toolName})` : "");
-        const body = m.content.slice(0, 1500);
-        return `[${prefix}]: ${body}`;
-      })
-      .join("\n\n");
-
     const focusLine = focusHint ? `\nPay special attention to preserving: ${focusHint}` : "";
     const failures = this.getFailureLedger(session.sessionId);
     const failureBlock =
       failures.length > 0
-        ? `\n\nRecorded Failed Attempts (MUST preserve under "Tried & Failed" so we do not repeat them):\n${failures.map((f) => `- ${f}`).join("\n")}`
+        ? `\n\nRecorded Failed Attempts (MUST preserve under section 4 so we never repeat dead ends):\n${failures.map((f) => `- ${f}`).join("\n")}`
         : "";
     const anchorBlock =
       durableAnchor && durableAnchor.trim()
-        ? `\n\nAuthoritative Structured Progress State (MUST align with this state):\n${durableAnchor.trim()}`
+        ? `\n\nAuthoritative Structured Progress State (MUST stay aligned with this state):\n${durableAnchor.trim()}`
         : "";
-    const prompt: LLMRequestPayload = {
+
+    const buildTranscript = (slice: ChatMessage[], perMsgLimit: number): string =>
+      slice
+        .map((m) => {
+          const prefix = m.role.toUpperCase() + (m.toolName ? `(${m.toolName})` : "");
+          const body = (m.content ?? "").slice(0, perMsgLimit);
+          return `[${prefix}]: ${body}`;
+        })
+        .join("\n\n");
+
+    const buildSummaryRequest = (transcriptText: string): LLMRequestPayload => ({
       model: this.config.fastModel || this.config.model,
       reasoningEffort: "none",
-      stablePrefix:
-        "You are a concise technical summarizer. Compress the following coding agent session into a structured checkpoint with: (1) User Goal, (2) Key Decisions & Constraints, (3) Files Read/Modified, (4) Tried & Failed (dead ends not to repeat), (5) Current State & Next Steps.",
+      stablePrefix: [
+        "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.",
+        "You are a precision technical session compactor for a coding agent.",
+        "First draft your chronological audit inside <analysis>...</analysis> (which will be stripped before injection), then emit a clean structured <summary>...</summary> containing exactly these 9 numbered sections:",
+        "1. Primary Request & Intent",
+        "2. Key Technical Stack, Constraints & Conventions",
+        "3. Files Examined, Created or Modified (with exact paths & key symbols)",
+        "4. Errors Encountered, Fixes & Tried-and-Failed Dead Ends",
+        "5. Problem Solving & Verification Status",
+        "6. All Non-Tool User Messages & Explicit Feedback",
+        "7. Pending Tasks & Unfinished Milestones",
+        "8. Immediate Current Work State",
+        "9. Exact Next Step (verbatim alignment with latest user intent)",
+      ].join("\n"),
       messages: [
         {
           role: "user",
-          content: `Summarize this session accurately without losing file paths, error messages, failed approaches, or architectural decisions.${focusLine}${failureBlock}${anchorBlock}\n\n${transcript}`,
+          content: `Produce <analysis>...</analysis> followed by <summary>...</summary> without losing exact file paths, error details, failed approaches, or user constraints.${focusLine}${failureBlock}${anchorBlock}\n\n${transcriptText}`,
         },
       ],
       tools: [],
       abortSignal,
+    });
+
+    const streamSummary = async (req: LLMRequestPayload): Promise<string> => {
+      let out = "";
+      for await (const chunk of provider.stream(req)) {
+        if (chunk.type === "text_delta") out += chunk.delta;
+      }
+      return out;
     };
 
-    let summary = "";
-    for await (const chunk of provider.stream(prompt)) {
-      if (chunk.type === "text_delta") summary += chunk.delta;
+    let rawSummary = "";
+    try {
+      rawSummary = await streamSummary(buildSummaryRequest(buildTranscript(active, 1500)));
+    } catch (err) {
+      if (err instanceof ContextLengthExceededError && active.length > 4) {
+        // Peel oldest 35% messages & shrink per-message slice so emergency compaction can still rescue the session
+        const dropCount = Math.max(1, Math.floor(active.length * 0.35));
+        const peeled = active.slice(dropCount);
+        rawSummary = await streamSummary(buildSummaryRequest(buildTranscript(peeled, 700)));
+      } else {
+        throw err;
+      }
     }
 
-    let finalSummary = summary.trim() || "Compacted prior conversation.";
+    let finalSummary = extractStructuredCompactSummary(rawSummary);
     if (durableAnchor && durableAnchor.trim()) {
       finalSummary = `${finalSummary}\n\n${durableAnchor.trim()}`;
     }

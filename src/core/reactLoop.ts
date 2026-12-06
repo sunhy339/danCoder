@@ -10,7 +10,12 @@ import type {
   ToolResultBatch,
 } from "../contracts/types.js";
 import type { AgentEventBus } from "./eventBus.js";
-import { getEffectiveMaxContextTokens, type ContextManager } from "./contextManager.js";
+import {
+  getEffectiveMaxContextTokens,
+  shouldTripCompactBreaker,
+  type AutoCompactBreakerState,
+  type ContextManager,
+} from "./contextManager.js";
 import type { SessionStore } from "./sessionStore.js";
 import {
   collectAssistantStep,
@@ -34,6 +39,7 @@ export type LoopTransitionReason =
   | "tool_results"
   | "max_output_tokens_recovery"
   | "empty_response_retry"
+  | "media_strip_retry"
   | "reactive_compact_retry"
   | "model_fallback_retry"
   | "verification_gate"
@@ -162,11 +168,19 @@ export class ReActLoop {
     let finalText = "";
     let aborted = false;
     let emergencyCompacted = false;
+    let stripImagesForTurn = false;
     let emptyRetryUsed = false;
     let maxOutputTokensRecoveryCount = 0;
     let activeModelOverride: string | undefined;
     let usedFallbackModel: string | undefined;
     let stopHookActive = false;
+    let compactBreakerNotified = false;
+    const compactBreaker: AutoCompactBreakerState = {
+      consecutiveFailures: 0,
+      consecutiveRapidRefills: 0,
+      lastCompactStep: 0,
+      lastPostCompactTokens: 0,
+    };
     const transitions: LoopTransitionReason[] = [];
 
     const recentCallSignatures: string[] = [];
@@ -242,40 +256,73 @@ export class ReActLoop {
         toolSchemas,
         reminders,
         abortSignal,
-        activeModelOverride,
+        { modelOverride: activeModelOverride, stripImages: stripImagesForTurn },
       );
 
-      // Auto-Compaction check before calling LLM
+      // Auto-Compaction check before calling LLM (protected by failure & rapid-refill circuit breaker)
       if (this.contextManager.shouldCompact(built.estimatedTokens)) {
-        const beforeTokens = built.estimatedTokens;
-        this.emitStatus("compacting", step, beforeTokens);
-        this.eventBus.emit({
-          type: "system_notice",
-          level: "info",
-          message: `上下文约 ${beforeTokens.toLocaleString()} tokens 达到自动压缩阈值，正在压缩历史对话...`,
-        });
-        await this.contextManager.compact(
-          session,
-          this.provider,
-          undefined,
-          abortSignal,
-          this.getDurableAnchor?.(),
-        );
-        this.onCompacted?.(session.getRecordCount(), step);
-        built = this.contextManager.buildPayload(
-          session,
-          toolSchemas,
-          reminders,
-          abortSignal,
-          activeModelOverride,
-        );
-        const savedPct =
-          beforeTokens > 0 ? Math.max(0, Math.round(((beforeTokens - built.estimatedTokens) / beforeTokens) * 100)) : 0;
-        this.eventBus.emit({
-          type: "system_notice",
-          level: "info",
-          message: `上下文自动压缩完成：${beforeTokens.toLocaleString()} → ${built.estimatedTokens.toLocaleString()} tokens（释放约 ${savedPct}% 窗口）。`,
-        });
+        const thresholdTokens =
+          getEffectiveMaxContextTokens(this.config) * this.config.compactThresholdRatio;
+        const breakerCheck = shouldTripCompactBreaker(compactBreaker, step, thresholdTokens);
+        if (breakerCheck.tripped) {
+          if (!compactBreakerNotified) {
+            compactBreakerNotified = true;
+            this.eventBus.emit({
+              type: "system_notice",
+              level: "warn",
+              message:
+                breakerCheck.reason === "rapid_refill_thrashing"
+                  ? "自动压缩触发保护熔断：压缩后窗口仍迅速回满，建议关闭多余 MCP 工具、切换更大上下文窗口或执行 /clear。"
+                  : "自动压缩连续失败达到上限，已暂停本轮自动压缩以避免无效重试。",
+            });
+          }
+        } else {
+          const beforeTokens = built.estimatedTokens;
+          this.emitStatus("compacting", step, beforeTokens);
+          this.eventBus.emit({
+            type: "system_notice",
+            level: "info",
+            message: `上下文约 ${beforeTokens.toLocaleString()} tokens 达到自动压缩阈值，正在压缩历史对话...`,
+          });
+          try {
+            await this.contextManager.compact(
+              session,
+              this.provider,
+              undefined,
+              abortSignal,
+              this.getDurableAnchor?.(),
+            );
+            this.onCompacted?.(session.getRecordCount(), step);
+            built = this.contextManager.buildPayload(
+              session,
+              toolSchemas,
+              reminders,
+              abortSignal,
+              { modelOverride: activeModelOverride, stripImages: stripImagesForTurn },
+            );
+            const savedPct =
+              beforeTokens > 0
+                ? Math.max(0, Math.round(((beforeTokens - built.estimatedTokens) / beforeTokens) * 100))
+                : 0;
+            const rapidRefill =
+              compactBreaker.lastCompactStep > 0 &&
+              step - compactBreaker.lastCompactStep <= 3 &&
+              built.estimatedTokens >= thresholdTokens * 0.75;
+            compactBreaker.consecutiveFailures = 0;
+            compactBreaker.consecutiveRapidRefills = rapidRefill
+              ? compactBreaker.consecutiveRapidRefills + 1
+              : 0;
+            compactBreaker.lastCompactStep = step;
+            compactBreaker.lastPostCompactTokens = built.estimatedTokens;
+            this.eventBus.emit({
+              type: "system_notice",
+              level: "info",
+              message: `上下文自动压缩完成：${beforeTokens.toLocaleString()} → ${built.estimatedTokens.toLocaleString()} tokens（释放约 ${savedPct}% 窗口）。`,
+            });
+          } catch {
+            compactBreaker.consecutiveFailures += 1;
+          }
+        }
       }
 
       this.emitStatus("thinking", step, built.estimatedTokens);
@@ -292,25 +339,40 @@ export class ReActLoop {
           abortSignal,
         );
       } catch (err) {
-        if (err instanceof ContextLengthExceededError && !emergencyCompacted) {
-          emergencyCompacted = true;
-          transitions.push("reactive_compact_retry");
-          this.emitStatus("compacting", step, built.estimatedTokens);
-          this.eventBus.emit({
-            type: "system_notice",
-            level: "warn",
-            message: "Context window overflowed (400). Triggering emergency compaction and retrying...",
-          });
-          await this.contextManager.compact(
-            session,
-            this.provider,
-            undefined,
-            abortSignal,
-            this.getDurableAnchor?.(),
-          );
-          this.onCompacted?.(session.getRecordCount(), step);
-          step -= 1;
-          continue;
+        if (err instanceof ContextLengthExceededError) {
+          // Tier 1 recovery: if payload carries images, strip images first without losing any text context
+          if (built.hasImages && !stripImagesForTurn && !abortSignal.aborted) {
+            stripImagesForTurn = true;
+            transitions.push("media_strip_retry");
+            this.eventBus.emit({
+              type: "system_notice",
+              level: "warn",
+              message: "请求因体积/图片超限被拒绝，正在剥离历史图片并保留完整文本重试...",
+            });
+            step -= 1;
+            continue;
+          }
+          // Tier 2 recovery: emergency compaction with peel-oldest fallback
+          if (!emergencyCompacted) {
+            emergencyCompacted = true;
+            transitions.push("reactive_compact_retry");
+            this.emitStatus("compacting", step, built.estimatedTokens);
+            this.eventBus.emit({
+              type: "system_notice",
+              level: "warn",
+              message: "Context window overflowed (400/413). Triggering emergency compaction and retrying...",
+            });
+            await this.contextManager.compact(
+              session,
+              this.provider,
+              undefined,
+              abortSignal,
+              this.getDurableAnchor?.(),
+            );
+            this.onCompacted?.(session.getRecordCount(), step);
+            step -= 1;
+            continue;
+          }
         }
         // Automatic Model Fallback on 503/529/model_not_available/overloaded
         const currentEffectiveModel = activeModelOverride || this.config.model;

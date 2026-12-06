@@ -156,8 +156,9 @@ export class OpenAIResponsesProvider implements LLMProvider {
     if (!res.ok || !res.body) {
       const errText = await res.text().catch(() => "");
       if (
-        res.status === 400 &&
-        /context_length_exceeded|maximum context length|too many tokens/i.test(errText)
+        res.status === 413 ||
+        (res.status === 400 &&
+          /context_length_exceeded|maximum context length|too many tokens|prompt is too long/i.test(errText))
       ) {
         throw new ContextLengthExceededError(errText);
       }
