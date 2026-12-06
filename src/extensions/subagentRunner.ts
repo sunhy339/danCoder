@@ -29,6 +29,11 @@ export interface SubagentDependencies {
   parentEventBus: AgentEventBus;
   getParentSessionDir: () => string;
   fileStateTracker?: FileStateTracker;
+  /** Optional callback invoked once when a background subagent reaches a terminal state (done/error/aborted). */
+  onBackgroundComplete?: (
+    notificationXml: string,
+    info: { agentId: string; role: string; status: SubagentRecord["status"] },
+  ) => void;
 }
 
 export interface SubagentRecord {
@@ -48,6 +53,7 @@ export interface SubagentRecord {
   loop: ReActLoop;
   abortController: AbortController;
   activePromise: Promise<string> | null;
+  notified?: boolean;
 }
 
 function extractFallbackAssistantText(session: SessionStore): string {
@@ -603,6 +609,27 @@ export class SubagentRunner {
             record.activePromise = null;
             if (!args.background) {
               ctx.abortSignal?.removeEventListener("abort", onParentAbort);
+            } else if (!record.notified && this.deps.onBackgroundComplete) {
+              record.notified = true;
+              const preview = (record.lastOutput || "(no output)").trim().slice(0, 1200);
+              const xml = [
+                "<task-notification>",
+                `  <task-id>${agentId}</task-id>`,
+                `  <role>${args.role}</role>`,
+                `  <status>${record.status}</status>`,
+                `  <tokens>${record.tokens}</tokens>`,
+                `  <summary>${preview}</summary>`,
+                "</task-notification>",
+              ].join("\n");
+              try {
+                this.deps.onBackgroundComplete(xml, {
+                  agentId,
+                  role: args.role,
+                  status: record.status,
+                });
+              } catch {
+                // notification callback must not fail subagent cleanup
+              }
             }
             void this.deps.hookEngine.runSimpleEvent("SubagentStop", {
               agent_id: agentId,

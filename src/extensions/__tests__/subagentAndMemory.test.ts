@@ -11,6 +11,7 @@ import { FileStateTracker } from "../../tools/fileStateTracker.js";
 import { MemoryStore, formatMemoryFreshnessNote, truncateMemoryIndex } from "../memoryStore.js";
 import { AutoMemoryExtractor, parseExtractedMemories } from "../autoMemoryExtractor.js";
 import { AutoDreamConsolidator, ConsolidationLock } from "../autoDream.js";
+import { SkillLoader } from "../skillLoader.js";
 import type { ChatMessage, DanCoderConfig, LLMProvider, LLMRequestPayload, StreamChunk } from "../../contracts/types.js";
 
 function makeTempDir(): string {
@@ -565,5 +566,105 @@ describe("Block 5: Background Subagent Guard & Auto-Memory Extraction", () => {
     });
     expect(timeGated.ran).toBe(false);
     expect(timeGated.reason).toBe("time_gate");
+  });
+
+  it("activates path-scoped conditional skills once per session and emits <task-notification> on background subagent completion (Stage 3)", async () => {
+    const root = makeTempDir();
+    const skillDir = path.join(root, ".dancoder", "skills", "sql-migrations");
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(skillDir, "SKILL.md"),
+      [
+        "---",
+        "name: sql-migrations",
+        "description: Enforce safe SQL migration rules",
+        "paths:",
+        "  - migrations/**/*.sql",
+        "  - db/*.sql",
+        "---",
+        "Always wrap DDL changes in a transaction.",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const globalSkillDir = path.join(root, ".dancoder", "skills", "general-helper");
+    fs.mkdirSync(globalSkillDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(globalSkillDir, "SKILL.md"),
+      "---\nname: general-helper\ndescription: General helper skill\n---\nHelp body.",
+      "utf8",
+    );
+
+    const loader = new SkillLoader(root);
+    // Conditional skill is omitted from static system prompt catalog; global skill is present
+    const catalog = loader.buildPromptSection();
+    expect(catalog).toContain("general-helper");
+    expect(catalog).not.toContain("sql-migrations");
+
+    // Non-matching path triggers nothing
+    expect(loader.matchConditionalSkillsForPath("src/index.ts")).toEqual([]);
+    // Matching path triggers once per session
+    const firstHit = loader.matchConditionalSkillsForPath("migrations/2026/001_init.sql");
+    expect(firstHit.map((s) => s.name)).toEqual(["sql-migrations"]);
+    // Second touch in same session does not duplicate
+    expect(loader.matchConditionalSkillsForPath("db/schema.sql")).toEqual([]);
+    // After session reset, it can activate again
+    loader.resetSessionActivations();
+    expect(loader.matchConditionalSkillsForPath("db/schema.sql").map((s) => s.name)).toEqual([
+      "sql-migrations",
+    ]);
+
+    // Background subagent auto-notification
+    const cfg = makeConfig(root);
+    const sessionDir = path.join(root, "session");
+    fs.mkdirSync(sessionDir, { recursive: true });
+    const parentBus = new AgentEventBus();
+    const parentGate = new PermissionGate("bypass", parentBus);
+    const notifications: string[] = [];
+
+    const mockProvider: LLMProvider = {
+      name: "mock-bg-notify",
+      async *stream(): AsyncIterable<StreamChunk> {
+        yield { type: "text_delta", delta: "Background audit found 0 issues." };
+        yield { type: "done", finishReason: "stop" };
+      },
+    };
+
+    const runner = new SubagentRunner({
+      config: cfg,
+      getProvider: () => mockProvider,
+      getSandbox: () => createSandboxBackend(cfg),
+      hookEngine: new HookEngine(root),
+      parentPermissionGate: parentGate,
+      parentEventBus: parentBus,
+      getParentSessionDir: () => sessionDir,
+      onBackgroundComplete: (xml) => {
+        notifications.push(xml);
+      },
+    });
+
+    const tools = runner.createTools();
+    const delegate = tools.find((t) => t.name === "delegate_subagent")!;
+    const check = tools.find((t) => t.name === "check_subagent")!;
+    const ctx = {
+      workspaceRoot: root,
+      sessionId: "parent_s3",
+      sandbox: createSandboxBackend(cfg),
+      abortSignal: new AbortController().signal,
+    };
+
+    const spawned = await delegate.execute(
+      { role: "Auditor", task: "Check health", read_only: true, background: true },
+      ctx,
+    );
+    const idMatch = spawned.output.match(/#(sub_[a-f0-9]+)/i);
+    expect(idMatch).toBeTruthy();
+    await check.execute({ agent_id: idMatch![1], wait: true }, ctx);
+
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0]).toContain("<task-notification>");
+    expect(notifications[0]).toContain(`<task-id>${idMatch![1]}</task-id>`);
+    expect(notifications[0]).toContain("<status>done</status>");
+    expect(notifications[0]).toContain("Background audit found 0 issues.");
   });
 });

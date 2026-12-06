@@ -10,11 +10,67 @@ export interface SkillMeta {
   filePath: string;
   scope: "project" | "user";
   source?: string;
+  /** Optional path globs from frontmatter (`paths:` / `globs:`). When set, the skill auto-activates when files matching any glob are touched. */
+  paths?: string[];
 }
 
 const MAX_SKILL_BODY_CHARS = 128 * 1024;
+const MAX_LISTING_DESC_CHARS = 80;
+const MAX_CATALOG_CHARS = 3_600;
 
-function parseFrontmatter(raw: string): { name?: string; description?: string; body: string } {
+function globToSkillRegExp(pattern: string): RegExp {
+  const normalized = pattern.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+  let re = "^";
+  for (let i = 0; i < normalized.length; i++) {
+    const ch = normalized[i];
+    if (ch === "*") {
+      if (normalized[i + 1] === "*") {
+        i += 1;
+        if (normalized[i + 1] === "/") {
+          i += 1;
+          re += "(?:.*/)?";
+        } else {
+          re += ".*";
+        }
+      } else {
+        re += "[^/]*";
+      }
+    } else if (ch === "?") {
+      re += "[^/]";
+    } else if (".+^${}()|[]\\".includes(ch)) {
+      re += "\\" + ch;
+    } else {
+      re += ch;
+    }
+  }
+  re += "$";
+  return new RegExp(re, "i");
+}
+
+function parsePathsList(rawVal: string, blockLines?: string[]): string[] {
+  const items: string[] = [];
+  if (blockLines && blockLines.length > 0) {
+    for (const ln of blockLines) {
+      const m = /^-\s+(.+)$/.exec(ln.trim());
+      const v = (m ? m[1] : ln).trim().replace(/^["']|["']$/g, "");
+      if (v) items.push(v);
+    }
+  } else if (rawVal) {
+    const inner = rawVal.replace(/^\[|\]$/g, "");
+    for (const part of inner.split(",")) {
+      const v = part.trim().replace(/^["']|["']$/g, "");
+      if (v) items.push(v);
+    }
+  }
+  return [...new Set(items)];
+}
+
+function parseFrontmatter(raw: string): {
+  name?: string;
+  description?: string;
+  paths?: string[];
+  body: string;
+} {
   const normalized = raw.replace(/^\uFEFF/, "");
   const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(normalized);
   if (!match) return { body: normalized };
@@ -23,6 +79,7 @@ function parseFrontmatter(raw: string): { name?: string; description?: string; b
   const body = match[2];
   let name: string | undefined;
   let description: string | undefined;
+  let paths: string[] | undefined;
 
   const lines = yamlBlock.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
@@ -32,6 +89,22 @@ function parseFrontmatter(raw: string): { name?: string; description?: string; b
     if (idx === -1) continue;
     const key = line.slice(0, idx).trim().toLowerCase();
     const rawVal = line.slice(idx + 1).trim();
+
+    if (key === "paths" || key === "globs") {
+      if (!rawVal) {
+        const listLines: string[] = [];
+        while (i + 1 < lines.length && (/^\s+-\s+/.test(lines[i + 1]) || lines[i + 1].trim() === "")) {
+          i++;
+          if (lines[i].trim()) listLines.push(lines[i]);
+        }
+        const parsedList = parsePathsList("", listLines);
+        if (parsedList.length > 0) paths = parsedList;
+      } else {
+        const parsedList = parsePathsList(rawVal);
+        if (parsedList.length > 0) paths = parsedList;
+      }
+      continue;
+    }
 
     let val: string;
     if (/^[|>][+-]?$/.test(rawVal)) {
@@ -50,7 +123,7 @@ function parseFrontmatter(raw: string): { name?: string; description?: string; b
     if (key === "description") description = val;
   }
 
-  return { name, description, body };
+  return { name, description, paths, body };
 }
 
 /**
@@ -60,13 +133,19 @@ function parseFrontmatter(raw: string): { name?: string; description?: string; b
  */
 export class SkillLoader {
   private skills = new Map<string, SkillMeta>();
+  private activatedConditionalSkills = new Set<string>();
 
   constructor(private readonly workspaceRoot: string) {
     this.reload();
   }
 
+  resetSessionActivations(): void {
+    this.activatedConditionalSkills.clear();
+  }
+
   reload(): void {
     this.skills.clear();
+    this.activatedConditionalSkills.clear();
 
     const home = os.homedir();
     const roots: Array<{ dir: string; scope: "user" | "project"; source: string }> = [
@@ -103,6 +182,7 @@ export class SkillLoader {
             filePath: skillFile,
             scope,
             source,
+            paths: parsed.paths,
           });
         } catch {
           // Skip unreadable skill
@@ -131,16 +211,61 @@ export class SkillLoader {
   }
 
   /**
-   * Concise catalog injected into ContextManager's Cache-First stablePrefix.
+   * Code-driven conditional skill activation: when a tool reads or edits a workspace file,
+   * returns any path-scoped skills whose `paths`/`globs` match that file and haven't been
+   * activated yet in this session (marking them active so each triggers once per session).
+   */
+  matchConditionalSkillsForPath(rawFilePath: string): SkillMeta[] {
+    const trimmed = (rawFilePath || "").trim();
+    if (!trimmed) return [];
+    const abs = path.isAbsolute(trimmed)
+      ? path.resolve(trimmed)
+      : path.resolve(this.workspaceRoot, trimmed);
+    const rel = path.relative(this.workspaceRoot, abs).replace(/\\/g, "/");
+    if (!rel || rel.startsWith("..")) return [];
+
+    const matched: SkillMeta[] = [];
+    for (const skill of this.listSkills()) {
+      if (!skill.paths || skill.paths.length === 0) continue;
+      if (this.activatedConditionalSkills.has(skill.name)) continue;
+      const hit = skill.paths.some((pat) => {
+        try {
+          return globToSkillRegExp(pat).test(rel);
+        } catch {
+          return false;
+        }
+      });
+      if (hit) {
+        this.activatedConditionalSkills.add(skill.name);
+        matched.push(skill);
+      }
+    }
+    return matched;
+  }
+
+  /**
+   * Concise, budget-bounded catalog injected into ContextManager's Cache-First stablePrefix.
+   * Path-scoped conditional skills are omitted here and auto-injected deterministically when matching files are touched.
    */
   buildPromptSection(): string {
-    const list = this.listSkills();
+    const list = this.listSkills().filter((s) => !s.paths || s.paths.length === 0);
     if (list.length === 0) return "";
-    const lines = list.map((s) => {
+    const lines: string[] = [];
+    let totalChars = 0;
+    for (const s of list) {
       const compact = s.description.replace(/\s+/g, " ").trim();
-      const shortDesc = compact.length > 80 ? `${compact.slice(0, 77)}...` : compact;
-      return `- ${s.name}: ${shortDesc}`;
-    });
+      const shortDesc =
+        compact.length > MAX_LISTING_DESC_CHARS
+          ? `${compact.slice(0, MAX_LISTING_DESC_CHARS - 3)}...`
+          : compact;
+      const entry = `- ${s.name}: ${shortDesc}`;
+      if (totalChars + entry.length > MAX_CATALOG_CHARS) {
+        lines.push(`- ${s.name}`);
+      } else {
+        lines.push(entry);
+        totalChars += entry.length + 1;
+      }
+    }
     return [
       "Available Skills (call load_skill to read full instructions when relevant):",
       ...lines,

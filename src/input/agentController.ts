@@ -197,18 +197,47 @@ export class AgentController {
       return { action: "allow" };
     });
 
-    // Immediate post-edit syntax/type diagnostics (Persistent LSP -> fallback DiagnosticsEngine)
+    // Immediate post-edit syntax/type diagnostics + code-driven conditional Skill activation
     this.hookEngine.registerPostTool(async ({ toolName, args, isError }) => {
       if (isError) return;
+      const extraNotes: string[] = [];
+
+      if (
+        (toolName === "read_file" || toolName === "write_file" || toolName === "edit_file") &&
+        typeof args.path === "string"
+      ) {
+        try {
+          const triggered = this.skillLoader.matchConditionalSkillsForPath(args.path);
+          for (const skill of triggered) {
+            const body = this.skillLoader.readSkillBody(skill.name);
+            if (body) {
+              const snippet = body.length > 8_000 ? `${body.slice(0, 8_000)}\n... [truncated; call load_skill("${skill.name}") for full text]` : body;
+              extraNotes.push(
+                `<skill-activated name="${skill.name}" matched-path="${args.path}">\n${snippet}\n</skill-activated>`,
+              );
+            }
+          }
+        } catch {
+          // Conditional skill activation must never break file tools
+        }
+      }
+
       if ((toolName === "write_file" || toolName === "edit_file") && typeof args.path === "string") {
         try {
           const lspNotes = await this.persistentLsp.diagnoseFile(args.path);
-          if (lspNotes.length > 0) return { extraNotes: lspNotes };
-          const notes = await this.diagnosticsEngine.diagnoseFile(args.path);
-          if (notes.length > 0) return { extraNotes: notes };
+          if (lspNotes.length > 0) {
+            extraNotes.push(...lspNotes);
+          } else {
+            const notes = await this.diagnosticsEngine.diagnoseFile(args.path);
+            if (notes.length > 0) extraNotes.push(...notes);
+          }
         } catch {
           // Post-write diagnostics must never fail or crash a completed file write
         }
+      }
+
+      if (extraNotes.length > 0) {
+        return { extraNotes };
       }
     });
 
@@ -223,6 +252,9 @@ export class AgentController {
       parentEventBus: this.eventBus,
       getParentSessionDir: () => this.session.sessionDir,
       fileStateTracker: this.fileStateTracker,
+      onBackgroundComplete: (notificationXml) => {
+        this.steerQueue.push(notificationXml);
+      },
     });
 
     this.toolPipeline = this.createPipeline();
