@@ -93,6 +93,7 @@ export class AgentController {
   readonly browserController: BrowserController;
   readonly fileStateTracker = new FileStateTracker();
   private readonly autoMemoryExtractor = new AutoMemoryExtractor();
+  private readonly surfacedMemoryTopics = new Map<string, Set<string>>();
   private readonly verifierGate = new VerifierGate();
   contextManager: ContextManager;
   private sandbox: SandboxBackend;
@@ -576,6 +577,7 @@ export class AgentController {
     this.pluginLoader.disposeAll();
     this.persistentLsp.dispose();
     void this.browserController.dispose();
+    void this.autoMemoryExtractor.drainPending(2000);
     this.sandbox.dispose?.();
     this.mcpClient.closeAll();
   }
@@ -967,6 +969,7 @@ export class AgentController {
 
     this.skillLoader = new SkillLoader(resolved);
     this.memoryStore = new MemoryStore(resolved);
+    this.surfacedMemoryTopics.clear();
     this.diagnosticsEngine = new DiagnosticsEngine(resolved);
     this.repoMapEngine = new RepoMapEngine(resolved);
     this.persistentLsp.dispose();
@@ -1449,10 +1452,21 @@ export class AgentController {
         },
         this.activeAbort.signal,
       );
-      const finalPrompt =
-        hookNotes.length > 0
-          ? `${envelope.content}\n\n<hook-context>\n${hookNotes.join("\n")}\n</hook-context>`
-          : envelope.content;
+      const sidForRecall = this.session.sessionId;
+      let surfaced = this.surfacedMemoryTopics.get(sidForRecall);
+      if (!surfaced) {
+        surfaced = new Set<string>();
+        this.surfacedMemoryTopics.set(sidForRecall, surfaced);
+      }
+      const relevantMemories = this.memoryStore.buildRelevantMemoriesBlock(envelope.content, surfaced, 3);
+      const promptParts = [envelope.content];
+      if (relevantMemories) {
+        promptParts.push(relevantMemories);
+      }
+      if (hookNotes.length > 0) {
+        promptParts.push(`<hook-context>\n${hookNotes.join("\n")}\n</hook-context>`);
+      }
+      const finalPrompt = promptParts.join("\n\n");
 
       const turnResult = await this.reactLoop.runTurn(
         this.session,
@@ -1474,6 +1488,13 @@ export class AgentController {
           memoryStore: memStore,
           provider: prov,
           config: cfgSnap,
+          onSaved: (savedTopics) => {
+            this.eventBus.emit({
+              type: "system_notice",
+              level: "info",
+              message: `Auto-saved durable memory (${savedTopics.join(", ")})`,
+            });
+          },
         });
       }
     } catch (err) {

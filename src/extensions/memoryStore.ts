@@ -5,6 +5,57 @@ import type { ToolDefinition } from "../contracts/types.js";
 
 export const MAX_MEMORY_INDEX_LINES = 200;
 export const MAX_MEMORY_INDEX_BYTES = 25_000;
+export const MAX_MEMORY_FILES = 200;
+
+export interface RelevantMemoryMatch {
+  topic: string;
+  score: number;
+  content: string;
+  freshnessNote: string;
+}
+
+const STOP_WORDS = new Set([
+  "the", "and", "for", "with", "that", "this", "from", "have", "what", "when", "where",
+  "which", "into", "about", "your", "there", "their", "would", "could", "should", "please",
+  "help", "make", "code", "file", "files", "just", "also", "then", "than", "some", "only",
+]);
+
+/**
+ * Formats a point-in-time freshness reminder for memories older than 1 day.
+ * Memories written today or yesterday return an empty string to avoid noise.
+ */
+export function formatMemoryFreshnessNote(updatedAtMs: number, nowMs = Date.now()): string {
+  const ageDays = Math.max(0, Math.floor((nowMs - updatedAtMs) / 86_400_000));
+  if (ageDays <= 1) return "";
+  return `<system-reminder>This memory is ${ageDays} days old. Memories are point-in-time observations, not live state — verify against current code before asserting as fact.</system-reminder>`;
+}
+
+function tokenizeMemoryQuery(query: string): string[] {
+  const tokens = new Set<string>();
+  const lower = (query || "").toLowerCase();
+  const asciiMatches = lower.match(/[a-z0-9_./-]{2,}/g) ?? [];
+  for (const raw of asciiMatches) {
+    const clean = raw.replace(/^[_./-]+|[_./-]+$/g, "");
+    if (clean.length >= 2 && !STOP_WORDS.has(clean)) {
+      tokens.add(clean);
+    }
+    if (clean.includes("_") || clean.includes("-") || clean.includes("/")) {
+      for (const part of clean.split(/[_./-]+/)) {
+        if (part.length >= 2 && !STOP_WORDS.has(part)) {
+          tokens.add(part);
+        }
+      }
+    }
+  }
+  const cjkRuns = lower.match(/[\u4e00-\u9fa5]{2,}/g) ?? [];
+  for (const run of cjkRuns) {
+    tokens.add(run);
+    for (let i = 0; i < run.length - 1 && tokens.size < 40; i++) {
+      tokens.add(run.slice(i, i + 2));
+    }
+  }
+  return Array.from(tokens).slice(0, 40);
+}
 
 export interface MemoryIndexTruncation {
   content: string;
@@ -112,6 +163,20 @@ export class MemoryStore {
     return fs.readFileSync(file, "utf8").trim();
   }
 
+  readTopicWithFreshness(topic: string, nowMs = Date.now()): { content: string; freshnessNote: string } | null {
+    const safe = sanitizeTopic(topic);
+    const file = path.join(this.memoryDir, `${safe}.md`);
+    if (!fs.existsSync(file)) return null;
+    try {
+      const stat = fs.statSync(file);
+      const content = fs.readFileSync(file, "utf8").trim();
+      if (!content) return null;
+      return { content, freshnessNote: formatMemoryFreshnessNote(stat.mtimeMs, nowMs) };
+    } catch {
+      return null;
+    }
+  }
+
   writeTopic(topic: string, summary: string, content: string, append = false): string {
     this.ensureDir();
     const safe = sanitizeTopic(topic);
@@ -147,28 +212,128 @@ export class MemoryStore {
     fs.writeFileSync(this.indexPath, lines.join("\n").trimEnd() + "\n", "utf8");
   }
 
-  listTopicMetas(): Array<{ topic: string; updatedAtMs: number; ageDays: number; sizeBytes: number }> {
+  listTopicMetas(maxFiles = MAX_MEMORY_FILES): Array<{ topic: string; updatedAtMs: number; ageDays: number; sizeBytes: number }> {
     if (!fs.existsSync(this.memoryDir)) return [];
     const now = Date.now();
     try {
-      return fs
-        .readdirSync(this.memoryDir)
-        .filter((f) => f.endsWith(".md") && f.toUpperCase() !== "MEMORY.MD")
-        .sort()
-        .map((f) => {
+      const items: Array<{ topic: string; updatedAtMs: number; ageDays: number; sizeBytes: number }> = [];
+      for (const f of fs.readdirSync(this.memoryDir)) {
+        if (!f.endsWith(".md") || f.toUpperCase() === "MEMORY.MD") continue;
+        try {
           const full = path.join(this.memoryDir, f);
           const stat = fs.statSync(full);
           const ageDays = Math.max(0, Math.floor((now - stat.mtimeMs) / 86_400_000));
-          return {
+          items.push({
             topic: f.slice(0, -3),
             updatedAtMs: Math.floor(stat.mtimeMs),
             ageDays,
             sizeBytes: stat.size,
-          };
-        });
+          });
+        } catch {
+          // Ignore unreadable or concurrently removed files
+        }
+      }
+      // Newest first so stale topics never crowd out recent project facts when capped
+      items.sort((a, b) => b.updatedAtMs - a.updatedAtMs || a.topic.localeCompare(b.topic));
+      return items.slice(0, Math.max(1, maxFiles));
     } catch {
       return [];
     }
+  }
+
+  private readIndexSummaries(): Map<string, string> {
+    const map = new Map<string, string>();
+    const raw = this.readIndex();
+    if (!raw) return map;
+    for (const line of raw.split(/\r?\n/)) {
+      const m = line.match(/^- \[([^\]]+)\]\([^)]+\):\s*(.+)$/);
+      if (m) {
+        map.set(m[1].trim().toLowerCase(), m[2].trim().toLowerCase());
+      }
+    }
+    return map;
+  }
+
+  /**
+   * Finds up to `limit` stored memory topics relevant to `query` using local keyword/CJK overlap,
+   * skipping topics already surfaced in the current session.
+   */
+  findRelevantTopics(
+    query: string,
+    limit = 3,
+    alreadySurfaced?: ReadonlySet<string>,
+    nowMs = Date.now(),
+  ): RelevantMemoryMatch[] {
+    const tokens = tokenizeMemoryQuery(query);
+    if (tokens.length === 0 || limit <= 0) return [];
+    const metas = this.listTopicMetas();
+    if (metas.length === 0) return [];
+    const indexSummaries = this.readIndexSummaries();
+    const candidates: Array<RelevantMemoryMatch & { updatedAtMs: number }> = [];
+
+    for (const meta of metas) {
+      if (alreadySurfaced?.has(meta.topic)) continue;
+      const topicLower = meta.topic.toLowerCase();
+      const summaryLower = indexSummaries.get(topicLower) ?? "";
+      const content = this.readTopic(meta.topic);
+      if (!content) continue;
+      const bodyLower = content.slice(0, 4096).toLowerCase();
+
+      let score = 0;
+      let matchedTokens = 0;
+      for (const tok of tokens) {
+        let hit = false;
+        if (topicLower.includes(tok)) {
+          score += 4;
+          hit = true;
+        }
+        if (summaryLower.includes(tok)) {
+          score += 3;
+          hit = true;
+        }
+        if (bodyLower.includes(tok)) {
+          score += 1;
+          hit = true;
+        }
+        if (hit) matchedTokens += 1;
+      }
+
+      // Require meaningful overlap (either a strong topic/summary hit or >=2 distinct token hits)
+      if (score >= 4 || matchedTokens >= 2) {
+        candidates.push({
+          topic: meta.topic,
+          score,
+          content,
+          freshnessNote: formatMemoryFreshnessNote(meta.updatedAtMs, nowMs),
+          updatedAtMs: meta.updatedAtMs,
+        });
+      }
+    }
+
+    candidates.sort((a, b) => b.score - a.score || b.updatedAtMs - a.updatedAtMs);
+    return candidates.slice(0, limit).map(({ updatedAtMs: _u, ...rest }) => rest);
+  }
+
+  /**
+   * Builds a compact per-turn relevant-memories block and marks returned topics in `alreadySurfaced`
+   * so each memory topic is surfaced at most once per session.
+   */
+  buildRelevantMemoriesBlock(
+    query: string,
+    alreadySurfaced: Set<string>,
+    limit = 3,
+    nowMs = Date.now(),
+  ): string {
+    const matches = this.findRelevantTopics(query, limit, alreadySurfaced, nowMs);
+    if (matches.length === 0) return "";
+    const parts: string[] = [];
+    for (const m of matches) {
+      alreadySurfaced.add(m.topic);
+      const snippet = m.content.length > 1500 ? `${m.content.slice(0, 1500)}\n...(truncated; use memory_read for full topic)` : m.content;
+      const header = m.freshnessNote ? `${m.freshnessNote}\n` : "";
+      parts.push(`### Memory: ${m.topic}\n${header}${snippet}`);
+    }
+    return `<relevant-memories>\n${parts.join("\n\n")}\n</relevant-memories>`;
   }
 
   /**
@@ -214,15 +379,17 @@ export class MemoryStore {
           const idx = this.readIndex();
           return { output: idx || "(No persistent memories saved yet.)" };
         }
-        const content = this.readTopic(args.topic);
-        if (!content) {
+        const loaded = this.readTopicWithFreshness(args.topic);
+        if (!loaded) {
           const topics = this.listTopics().join(", ");
           return {
             output: `Memory topic "${args.topic}" not found. Existing topics: ${topics || "(none)"}`,
             isError: true,
           };
         }
-        return { output: content };
+        return {
+          output: loaded.freshnessNote ? `${loaded.freshnessNote}\n\n${loaded.content}` : loaded.content,
+        };
       },
     };
 

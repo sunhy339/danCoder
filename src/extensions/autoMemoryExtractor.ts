@@ -13,6 +13,17 @@ export interface AutoMemoryExtractResult {
   savedTopics: string[];
 }
 
+export interface AutoMemoryExtractParams {
+  sessionId: string;
+  messages: readonly ChatMessage[];
+  memoryStore: MemoryStore;
+  provider: LLMProvider;
+  config: Pick<DanCoderConfig, "model" | "fastModel">;
+  minNewMessages?: number;
+  abortSignal?: AbortSignal;
+  onSaved?: (savedTopics: string[]) => void;
+}
+
 export const AUTO_MEMORY_MIN_NEW_MESSAGES = 6;
 
 /**
@@ -70,26 +81,53 @@ export function parseExtractedMemories(raw: string): ExtractedMemoryItem[] {
  */
 export class AutoMemoryExtractor {
   private inFlight = false;
+  private pendingParams: AutoMemoryExtractParams | null = null;
+  private inFlightPromises = new Set<Promise<unknown>>();
   private lastCursorBySession = new Map<string, number>();
 
   resetSession(sessionId: string): void {
     this.lastCursorBySession.delete(sessionId);
+    if (this.pendingParams?.sessionId === sessionId) {
+      this.pendingParams = null;
+    }
   }
 
-  async extractIfEligible(params: {
-    sessionId: string;
-    messages: readonly ChatMessage[];
-    memoryStore: MemoryStore;
-    provider: LLMProvider;
-    config: Pick<DanCoderConfig, "model" | "fastModel">;
-    minNewMessages?: number;
-    abortSignal?: AbortSignal;
-  }): Promise<AutoMemoryExtractResult> {
-    if (this.inFlight) {
-      return { ran: false, reason: "in_flight", savedTopics: [] };
-    }
+  private trackPromise<T>(p: Promise<T>): Promise<T> {
+    this.inFlightPromises.add(p);
+    void p.finally(() => {
+      this.inFlightPromises.delete(p);
+    });
+    return p;
+  }
 
-    const { sessionId, messages, memoryStore, provider, config, abortSignal } = params;
+  /**
+   * Waits for any active (and coalesced trailing) background extraction runs to settle,
+   * bounded by `timeoutMs` so graceful shutdown never hangs indefinitely.
+   */
+  async drainPending(timeoutMs = 5000): Promise<void> {
+    const deadline = Date.now() + Math.max(0, timeoutMs);
+    while (this.inFlightPromises.size > 0) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
+      const batch = Array.from(this.inFlightPromises);
+      await Promise.race([
+        Promise.allSettled(batch),
+        new Promise<void>((resolve) => setTimeout(resolve, remaining)),
+      ]);
+    }
+  }
+
+  extractIfEligible(params: AutoMemoryExtractParams): Promise<AutoMemoryExtractResult> {
+    if (this.inFlight) {
+      // Trailing coalesce: remember the latest eligible trigger instead of dropping it
+      this.pendingParams = params;
+      return Promise.resolve({ ran: false, reason: "in_flight", savedTopics: [] });
+    }
+    return this.trackPromise(this.runExtraction(params));
+  }
+
+  private async runExtraction(params: AutoMemoryExtractParams): Promise<AutoMemoryExtractResult> {
+    const { sessionId, messages, memoryStore, provider, config, abortSignal, onSaved } = params;
     const minNew = params.minNewMessages ?? AUTO_MEMORY_MIN_NEW_MESSAGES;
     const prevCursor = this.lastCursorBySession.get(sessionId) ?? 0;
     const effectiveCursor = prevCursor > messages.length ? 0 : prevCursor;
@@ -150,11 +188,23 @@ export class AutoMemoryExtractor {
         memoryStore.writeTopic(item.topic, item.summary, item.content, exists);
         savedTopics.push(item.topic);
       }
+      if (savedTopics.length > 0 && onSaved) {
+        try {
+          onSaved(savedTopics);
+        } catch {
+          // Never let UI notification errors abort extraction cleanup
+        }
+      }
       return { ran: true, savedTopics };
     } catch {
       return { ran: false, reason: "error", savedTopics: [] };
     } finally {
       this.inFlight = false;
+      const queued = this.pendingParams;
+      if (queued) {
+        this.pendingParams = null;
+        void this.extractIfEligible(queued);
+      }
     }
   }
 }

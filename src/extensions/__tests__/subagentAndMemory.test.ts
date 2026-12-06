@@ -7,7 +7,7 @@ import { HookEngine } from "../../tools/hookEngine.js";
 import { PermissionGate } from "../../tools/permissionGate.js";
 import { createSandboxBackend } from "../../tools/sandbox.js";
 import { SubagentRunner } from "../subagentRunner.js";
-import { MemoryStore, truncateMemoryIndex } from "../memoryStore.js";
+import { MemoryStore, formatMemoryFreshnessNote, truncateMemoryIndex } from "../memoryStore.js";
 import { AutoMemoryExtractor, parseExtractedMemories } from "../autoMemoryExtractor.js";
 import type { ChatMessage, DanCoderConfig, LLMProvider, LLMRequestPayload, StreamChunk } from "../../contracts/types.js";
 
@@ -206,5 +206,132 @@ describe("Block 5: Background Subagent Guard & Auto-Memory Extraction", () => {
     expect(store.readIndex()).toContain("dev_commands");
 
     expect(parseExtractedMemories("[]")).toEqual([]);
+  });
+
+  it("adds freshness warnings for memories older than 1 day, sorts newest-first with cap, and recalls relevant topics with session dedup", async () => {
+    const dir = makeTempDir();
+    const store = new MemoryStore(dir);
+    const oldFile = store.writeTopic("legacy_deploy", "Old deployment pipeline", "Use legacy deploy.sh for staging.");
+    const midFile = store.writeTopic("vitest_setup", "Vitest unit test tips", "Run npm test with vitest for unit testing.");
+    const newFile = store.writeTopic("windows_shell", "Windows PowerShell 5.1 quirks", "Never use && in PowerShell 5.1; use semicolon.");
+
+    const now = Date.now();
+    const fiveDaysAgo = new Date(now - 5 * 86_400_000);
+    const twoDaysAgo = new Date(now - 2 * 86_400_000);
+    const recent = new Date(now - 3600_000);
+    fs.utimesSync(oldFile, fiveDaysAgo, fiveDaysAgo);
+    fs.utimesSync(midFile, twoDaysAgo, twoDaysAgo);
+    fs.utimesSync(newFile, recent, recent);
+
+    // Freshness note helper
+    expect(formatMemoryFreshnessNote(recent.getTime(), now)).toBe("");
+    expect(formatMemoryFreshnessNote(fiveDaysAgo.getTime(), now)).toContain("5 days old");
+
+    // memory_read tool injects freshness reminder for stale memory (>1d) but not fresh memory
+    const readTool = store.createTools().find((t) => t.name === "memory_read")!;
+    const dummyCtx = {
+      workspaceRoot: dir,
+      sessionId: "s_mem",
+      sandbox: createSandboxBackend(makeConfig(dir)),
+      abortSignal: new AbortController().signal,
+    };
+    const oldRead = await readTool.execute({ topic: "legacy_deploy" }, dummyCtx);
+    expect(oldRead.output).toContain("<system-reminder>");
+    expect(oldRead.output).toContain("5 days old");
+    const newRead = await readTool.execute({ topic: "windows_shell" }, dummyCtx);
+    expect(newRead.output).not.toContain("<system-reminder>");
+
+    // Newest-first sorting and maxFiles cap
+    const sorted = store.listTopicMetas();
+    expect(sorted.map((m) => m.topic)).toEqual(["windows_shell", "vitest_setup", "legacy_deploy"]);
+    expect(store.listTopicMetas(2).map((m) => m.topic)).toEqual(["windows_shell", "vitest_setup"]);
+
+    // Relevant memory recall + session dedup
+    const surfaced = new Set<string>();
+    const block1 = store.buildRelevantMemoriesBlock("How do I run PowerShell commands on Windows?", surfaced, 3, now);
+    expect(block1).toContain("<relevant-memories>");
+    expect(block1).toContain("windows_shell");
+    expect(surfaced.has("windows_shell")).toBe(true);
+
+    // Second query with same topic should not re-surface alreadySurfaced topic
+    const block2 = store.buildRelevantMemoriesBlock("PowerShell Windows question again", surfaced, 3, now);
+    expect(block2).toBe("");
+  });
+
+  it("coalesces overlapping AutoMemoryExtractor triggers and drains trailing runs cleanly", async () => {
+    const dir = makeTempDir();
+    const store = new MemoryStore(dir);
+    const extractor = new AutoMemoryExtractor();
+    const cfg = { model: "main-model", fastModel: "fast-mini" };
+
+    let callCount = 0;
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    const provider: LLMProvider = {
+      name: "mock-coalesce",
+      async *stream(): AsyncIterable<StreamChunk> {
+        callCount += 1;
+        const myCall = callCount;
+        if (myCall === 1) {
+          await firstGate;
+          yield {
+            type: "text_delta",
+            delta: '[{"topic":"first_fact","summary":"First summary","content":"First body"}]',
+          };
+        } else {
+          yield {
+            type: "text_delta",
+            delta: '[{"topic":"trailing_fact","summary":"Trailing summary","content":"Trailing body"}]',
+          };
+        }
+        yield { type: "done", finishReason: "stop" };
+      },
+    };
+
+    const msgs1: ChatMessage[] = Array.from({ length: 6 }, (_, i) => ({
+      role: i % 2 === 0 ? "user" : "assistant",
+      content: `Batch 1 msg ${i}`,
+    }));
+    const msgs2: ChatMessage[] = [
+      ...msgs1,
+      ...Array.from({ length: 6 }, (_, i): ChatMessage => ({
+        role: i % 2 === 0 ? "user" : "assistant",
+        content: `Batch 2 msg ${i}`,
+      })),
+    ];
+
+    const notified: string[][] = [];
+    const p1 = extractor.extractIfEligible({
+      sessionId: "s_coal",
+      messages: msgs1,
+      memoryStore: store,
+      provider,
+      config: cfg,
+      onSaved: (topics) => notified.push(topics),
+    });
+
+    // While p1 is in-flight, enqueue a second trigger -> coalesced instead of dropped
+    const r2 = await extractor.extractIfEligible({
+      sessionId: "s_coal",
+      messages: msgs2,
+      memoryStore: store,
+      provider,
+      config: cfg,
+      onSaved: (topics) => notified.push(topics),
+    });
+    expect(r2).toEqual({ ran: false, reason: "in_flight", savedTopics: [] });
+
+    releaseFirst();
+    const r1 = await p1;
+    expect(r1.savedTopics).toEqual(["first_fact"]);
+
+    // Wait for trailing coalesced run via drainPending
+    await extractor.drainPending(3000);
+    expect(callCount).toBe(2);
+    expect(store.readTopic("trailing_fact")).toContain("Trailing body");
+    expect(notified).toEqual([["first_fact"], ["trailing_fact"]]);
   });
 });
