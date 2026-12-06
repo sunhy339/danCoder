@@ -593,6 +593,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         <TraceView timeline={timeline} />
       ) : (
         <MessageStream
+          sessionId={state.sessionId}
           wsName={wsName}
           timeline={timeline}
           busy={busy}
