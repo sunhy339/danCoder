@@ -57,6 +57,46 @@ export class SessionHeightStore {
 
 export const sessionHeightStore = new SessionHeightStore();
 
+const MAX_DISCLOSURE_ENTRIES = 256;
+
+/**
+ * Lightweight module-level LRU memory for user-toggled disclosure states
+ * (ActivityGroup open/collapsed & individual tool row open/collapsed),
+ * ensuring virtualization unmount/remount preserves user intent.
+ */
+export class DisclosureMemory {
+  private map = new Map<string, boolean>();
+
+  get(key: string): boolean | undefined {
+    const val = this.map.get(key);
+    if (val !== undefined) {
+      this.map.delete(key);
+      this.map.set(key, val);
+    }
+    return val;
+  }
+
+  set(key: string, open: boolean): void {
+    if (this.map.has(key)) this.map.delete(key);
+    this.map.set(key, open);
+    while (this.map.size > MAX_DISCLOSURE_ENTRIES) {
+      const oldest = this.map.keys().next().value;
+      if (oldest === undefined) break;
+      this.map.delete(oldest);
+    }
+  }
+
+  clear(): void {
+    this.map.clear();
+  }
+
+  size(): number {
+    return this.map.size;
+  }
+}
+
+export const disclosureMemory = new DisclosureMemory();
+
 /**
  * Estimates initial pixel height for an unmeasured timeline entry so scrollbars
  * and offscreen turn-scrubber jumps stay accurate before ResizeObserver measures it.

@@ -102,6 +102,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
   const scrollBoxRef = useRef<HTMLDivElement>(null);
   const userMsgRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const scrollRafRef = useRef<number | null>(null);
+  const measureRafRef = useRef<number | null>(null);
 
   const groupedTimeline = useMemo(() => groupTimelineEntries(timeline), [timeline]);
   const latestTurnFiles = useMemo(() => extractTurnChangedFiles(timeline), [timeline]);
@@ -154,8 +155,24 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
   useEffect(() => {
     return () => {
       if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current);
+      if (measureRafRef.current !== null) cancelAnimationFrame(measureRafRef.current);
     };
   }, []);
+
+  // Reset scroll/virtualization anchors cleanly whenever active sessionId changes
+  useEffect(() => {
+    userMsgRefs.current = {};
+    setActiveTurnId(null);
+    setIsNearBottom(true);
+    setScrollTop(0);
+    const rafId = requestAnimationFrame(() => {
+      const el = scrollBoxRef.current;
+      if (!el) return;
+      el.scrollTop = el.scrollHeight;
+      setScrollTop(el.scrollTop);
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [sessionId]);
 
   const layout = useMemo(
     () => (useVirtual ? buildLayoutOffsets(groupedTimeline, heightMap, DEFAULT_ROW_GAP_PX) : null),
@@ -172,7 +189,12 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
       const prev = heightMap.get(entryId);
       if (prev !== undefined && Math.abs(prev - measuredHeight) <= 2) return;
       heightMap.set(entryId, measuredHeight);
-      setMeasureTick((t) => t + 1);
+      if (measureRafRef.current === null) {
+        measureRafRef.current = requestAnimationFrame(() => {
+          measureRafRef.current = null;
+          setMeasureTick((t) => t + 1);
+        });
+      }
     },
     [heightMap],
   );
@@ -189,6 +211,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
       return (
         <TimelineItemBoundary key={entry.id} itemId={entry.id}>
           <ActivityGroup
+            groupId={entry.id}
             items={entry.items}
             defaultExpanded={false}
             pendingApprovalCallIds={pendingApprovalCallIds}

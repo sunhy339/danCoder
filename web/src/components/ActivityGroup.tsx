@@ -32,6 +32,7 @@ import {
   type ToolCategory,
   type ToolErrorSeverity,
 } from "../lib/activityModel";
+import { disclosureMemory } from "../lib/virtualHeightCache";
 
 export type { ActivityTimelineItem };
 
@@ -83,7 +84,7 @@ const ShellToolCard: React.FC<{
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const { cleanOutput, exitCode } = parseShellOutput(output, isError);
+  const { cleanOutput, exitCode, note } = parseShellOutput(output, isError);
   const lines = cleanOutput ? cleanOutput.split("\n") : [];
   const COLLAPSE_LIMIT = 10;
   const isLong = lines.length > COLLAPSE_LIMIT;
@@ -91,12 +92,13 @@ const ShellToolCard: React.FC<{
   const hiddenCount = lines.length - COLLAPSE_LIMIT;
   const shellLabel = detectShellLabel(command);
 
-  const badgeTone =
-    exitCode === 0 && !isError
+  const badgeTone = !isError
+    ? exitCode === 0
       ? "bg-emerald-50 text-emerald-700"
-      : severity === "recovered"
-        ? "bg-amber-50 text-amber-700"
-        : "bg-rose-50 text-rose-700";
+      : "bg-zinc-100 text-zinc-600"
+    : severity === "recovered"
+      ? "bg-amber-50 text-amber-700"
+      : "bg-rose-50 text-rose-700";
 
   return (
     <div className="overflow-hidden rounded-xl border border-[var(--dc-border)] bg-white shadow-[var(--dc-shadow-sm)]">
@@ -109,7 +111,8 @@ const ShellToolCard: React.FC<{
           {!running && (
             <span className={`rounded-md px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${badgeTone}`}>
               退出码 {exitCode}
-              {severity === "recovered" ? " · 已恢复" : ""}
+              {!isError && note ? ` · ${note}` : ""}
+              {isError && severity === "recovered" ? " · 已恢复" : ""}
             </span>
           )}
           {durationMs ? <span className="font-mono text-[11px] text-zinc-400">{fmtDuration(durationMs)}</span> : null}
@@ -326,6 +329,7 @@ const ThinkingProse: React.FC<{ raw: string }> = ({ raw }) => {
 };
 
 interface ActivityGroupProps {
+  groupId?: string;
   items: ActivityTimelineItem[];
   defaultExpanded?: boolean;
   pendingApprovalCallIds?: Set<string>;
@@ -357,12 +361,15 @@ const CategoryIcon: React.FC<{ category: ToolCategory; running?: boolean }> = ({
 };
 
 export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
+  groupId,
   items,
   defaultExpanded = false,
   pendingApprovalCallIds,
   onOpenDiffTab,
   onOpenFileTab,
 }) => {
+  const effectiveGroupId = groupId || (items[0] ? `grp-${items[0].id}` : "");
+  const rememberedGroupOpen = effectiveGroupId ? disclosureMemory.get(`grp:${effectiveGroupId}`) : undefined;
   const { title, totalMs, running, hasBlockingError } = useMemo(() => buildGroupSummary(items), [items]);
   const hasWaitingApproval = items.some(
     (it) => it.kind === "tool" && it.status === "running" && Boolean(pendingApprovalCallIds?.has(it.callId)),
@@ -372,10 +379,19 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
       (it.kind === "thinking" && Boolean(it.streaming)) ||
       (it.kind === "tool" && it.status === "running" && !pendingApprovalCallIds?.has(it.callId)),
   );
-  const [groupOpen, setGroupOpen] = useState(defaultExpanded || running);
-  const [openRowIds, setOpenRowIds] = useState<Record<string, boolean>>({});
+  const [groupOpen, setGroupOpen] = useState(
+    rememberedGroupOpen !== undefined ? rememberedGroupOpen : defaultExpanded || running,
+  );
+  const [openRowIds, setOpenRowIds] = useState<Record<string, boolean>>(() => {
+    const initial: Record<string, boolean> = {};
+    for (const it of items) {
+      const saved = disclosureMemory.get(`row:${it.id}`);
+      if (saved !== undefined) initial[it.id] = saved;
+    }
+    return initial;
+  });
   const wasRunningRef = React.useRef(running);
-  const userToggledRef = React.useRef(false);
+  const userToggledRef = React.useRef(rememberedGroupOpen !== undefined);
 
   useEffect(() => {
     if (defaultExpanded) {
@@ -401,11 +417,19 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
 
   const toggleGroup = () => {
     userToggledRef.current = true;
-    setGroupOpen((o) => !o);
+    setGroupOpen((o) => {
+      const next = !o;
+      if (effectiveGroupId) disclosureMemory.set(`grp:${effectiveGroupId}`, next);
+      return next;
+    });
   };
 
   const toggleRow = (id: string) => {
-    setOpenRowIds((prev) => ({ ...prev, [id]: !prev[id] }));
+    setOpenRowIds((prev) => {
+      const nextVal = !prev[id];
+      disclosureMemory.set(`row:${id}`, nextVal);
+      return { ...prev, [id]: nextVal };
+    });
   };
 
   const durationText = fmtDuration(totalMs);

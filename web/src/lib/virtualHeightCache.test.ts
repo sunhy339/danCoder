@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildLayoutOffsets,
   computeVirtualWindow,
+  DisclosureMemory,
   estimateEntryHeight,
   SessionHeightStore,
 } from "./virtualHeightCache";
@@ -86,5 +87,22 @@ describe("Block 11: Virtual Height Cache & O(log N) Windowing", () => {
       },
     };
     expect(estimateEntryHeight(longAssistant)).toBeGreaterThan(estimateEntryHeight(collapsedGroup) * 4);
+  });
+
+  it("remembers user-toggled disclosure states with LRU eviction across virtualization remounts (F16-2)", () => {
+    const mem = new DisclosureMemory();
+    mem.set("grp:g1", true);
+    mem.set("row:r1", false);
+    expect(mem.get("grp:g1")).toBe(true);
+    expect(mem.get("row:r1")).toBe(false);
+    expect(mem.get("row:missing")).toBeUndefined();
+
+    // Fill beyond cap (256) -> oldest entries evicted while recently accessed survive
+    for (let i = 0; i < 270; i++) {
+      mem.set(`k_${i}`, i % 2 === 0);
+    }
+    expect(mem.size()).toBe(256);
+    expect(mem.get("grp:g1")).toBeUndefined();
+    expect(mem.get("k_269")).toBe(false);
   });
 });
