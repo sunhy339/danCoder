@@ -3,13 +3,23 @@ import path from "node:path";
 import { z } from "zod";
 import type { DanCoderConfig, ImageGenProtocol, ToolDefinition } from "../contracts/types.js";
 import { proxyFetch } from "../core/proxyFetch.js";
+import { isBlockedWebFetchUrl } from "./webTools.js";
 
-function sanitizeOutputPath(workspaceRoot: string, rawPath?: string): { abs: string; rel: string } {
+function combineAbortAndTimeout(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
+  const timeoutSig = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timeoutSig]) : timeoutSig;
+}
+
+export function sanitizeImageOutputPath(workspaceRoot: string, rawPath?: string): { abs: string; rel: string } {
   const defaultRel = `assets/generated-${Date.now()}.png`;
   const targetRel = (rawPath && rawPath.trim() ? rawPath.trim() : defaultRel).replace(/\\/g, "/");
   const abs = path.resolve(workspaceRoot, targetRel);
   const rootResolved = path.resolve(workspaceRoot);
-  if (!abs.startsWith(rootResolved)) {
+  const inside =
+    process.platform === "win32"
+      ? abs.toLowerCase().startsWith(rootResolved.toLowerCase() + path.sep)
+      : abs.startsWith(rootResolved + path.sep);
+  if (!inside) {
     throw new Error(`Refusing to write image outside workspace: ${targetRel}`);
   }
   const rel = path.relative(rootResolved, abs).replace(/\\/g, "/");
@@ -80,8 +90,10 @@ export function createImageGenTool(getConfig: () => DanCoderConfig): ToolDefinit
         activeProfile?.imageGenProtocol ||
         (cfg.protocol === "gemini" || /^gemini-/i.test(imageModel) ? "gemini" : "openai-images");
 
-      const { abs, rel } = sanitizeOutputPath(ctx.workspaceRoot, args.output_path);
+      const { abs, rel } = sanitizeImageOutputPath(ctx.workspaceRoot, args.output_path);
       fs.mkdirSync(path.dirname(abs), { recursive: true });
+      const proxyOpts = { proxyMode: cfg.proxyMode, proxyUrl: cfg.proxyUrl };
+      const reqSignal = combineAbortAndTimeout(ctx.abortSignal, 90_000);
 
       try {
         let imgBuf: Buffer | null = null;
@@ -90,16 +102,23 @@ export function createImageGenTool(getConfig: () => DanCoderConfig): ToolDefinit
           // Gemini native image generation
           const base = (effectiveBaseUrl || "https://generativelanguage.googleapis.com/v1beta").replace(/\/+$/, "");
           const modelPath = imageModel.startsWith("models/") ? imageModel : `models/${imageModel}`;
-          const endpoint = `${base}/${modelPath}:generateContent?key=${encodeURIComponent(effectiveApiKey)}`;
-          const res = await proxyFetch(endpoint, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              contents: [{ role: "user", parts: [{ text: args.prompt }] }],
-              generationConfig: { responseModalities: ["TEXT", "IMAGE"] },
-            }),
-            signal: ctx.abortSignal,
-          });
+          const endpoint = `${base}/${modelPath}:generateContent`;
+          const res = await proxyFetch(
+            endpoint,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "x-goog-api-key": effectiveApiKey,
+              },
+              body: JSON.stringify({
+                contents: [{ role: "user", parts: [{ text: args.prompt }] }],
+                generationConfig: { responseModalities: ["TEXT", "IMAGE"] },
+              }),
+              signal: reqSignal,
+            },
+            proxyOpts,
+          );
           if (!res.ok) {
             const errText = await res.text().catch(() => "");
             return { output: `Gemini 生图失败 (HTTP ${res.status}): ${errText.slice(0, 400)}`, isError: true };
@@ -116,19 +135,23 @@ export function createImageGenTool(getConfig: () => DanCoderConfig): ToolDefinit
           // OpenAI Chat Completions multimodal image relay (/chat/completions)
           const base = effectiveBaseUrl.replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
           const endpoint = `${base}/chat/completions`;
-          const res = await proxyFetch(endpoint, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${effectiveApiKey}`,
+          const res = await proxyFetch(
+            endpoint,
+            {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${effectiveApiKey}`,
+              },
+              body: JSON.stringify({
+                model: imageModel,
+                messages: [{ role: "user", content: args.prompt }],
+                stream: false,
+              }),
+              signal: reqSignal,
             },
-            body: JSON.stringify({
-              model: imageModel,
-              messages: [{ role: "user", content: args.prompt }],
-              stream: false,
-            }),
-            signal: ctx.abortSignal,
-          });
+            proxyOpts,
+          );
           if (!res.ok) {
             const errText = await res.text().catch(() => "");
             return { output: `Chat 生图接口返回错误 (HTTP ${res.status}): ${errText.slice(0, 400)}`, isError: true };
@@ -154,8 +177,8 @@ export function createImageGenTool(getConfig: () => DanCoderConfig): ToolDefinit
           }
           if (b64) {
             imgBuf = Buffer.from(b64, "base64");
-          } else if (imgUrl) {
-            const dl = await proxyFetch(imgUrl, { signal: ctx.abortSignal });
+          } else if (imgUrl && !isBlockedWebFetchUrl(imgUrl)) {
+            const dl = await proxyFetch(imgUrl, { signal: reqSignal }, proxyOpts);
             if (dl.ok) imgBuf = Buffer.from(await dl.arrayBuffer());
           }
         } else {
@@ -168,17 +191,21 @@ export function createImageGenTool(getConfig: () => DanCoderConfig): ToolDefinit
               ? { "api-key": effectiveApiKey }
               : { Authorization: `Bearer ${effectiveApiKey}` }),
           };
-          const res = await proxyFetch(endpoint, {
-            method: "POST",
-            headers,
-            body: JSON.stringify({
-              model: imageModel,
-              prompt: args.prompt,
-              size: args.size || "1024x1024",
-              n: 1,
-            }),
-            signal: ctx.abortSignal,
-          });
+          const res = await proxyFetch(
+            endpoint,
+            {
+              method: "POST",
+              headers,
+              body: JSON.stringify({
+                model: imageModel,
+                prompt: args.prompt,
+                size: args.size || "1024x1024",
+                n: 1,
+              }),
+              signal: reqSignal,
+            },
+            proxyOpts,
+          );
           if (!res.ok) {
             const errText = await res.text().catch(() => "");
             return { output: `生图接口返回错误 (HTTP ${res.status}): ${errText.slice(0, 400)}`, isError: true };
@@ -189,8 +216,8 @@ export function createImageGenTool(getConfig: () => DanCoderConfig): ToolDefinit
           const first = json.data?.[0];
           if (first?.b64_json) {
             imgBuf = Buffer.from(first.b64_json, "base64");
-          } else if (first?.url) {
-            const dl = await proxyFetch(first.url, { signal: ctx.abortSignal });
+          } else if (first?.url && !isBlockedWebFetchUrl(first.url)) {
+            const dl = await proxyFetch(first.url, { signal: reqSignal }, proxyOpts);
             if (dl.ok) {
               imgBuf = Buffer.from(await dl.arrayBuffer());
             }

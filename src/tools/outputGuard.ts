@@ -15,6 +15,24 @@ export interface BatchBudgetOptions {
   minPerEntryBytes?: number;
 }
 
+function sliceUtf8Head(text: string, maxBytes: number): string {
+  if (maxBytes <= 0 || Buffer.byteLength(text, "utf8") <= maxBytes) return text;
+  const buf = Buffer.from(text, "utf8");
+  let end = maxBytes;
+  // Back off from UTF-8 continuation bytes (10xxxxxx) so we don't split a multibyte char
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) end--;
+  return buf.subarray(0, end).toString("utf8");
+}
+
+function sliceUtf8Tail(text: string, maxBytes: number): string {
+  if (maxBytes <= 0 || Buffer.byteLength(text, "utf8") <= maxBytes) return text;
+  const buf = Buffer.from(text, "utf8");
+  let start = buf.length - maxBytes;
+  // Advance past UTF-8 continuation bytes (10xxxxxx) to the start of a valid codepoint
+  while (start < buf.length && (buf[start] & 0xc0) === 0x80) start++;
+  return buf.subarray(start).toString("utf8");
+}
+
 const PROTECTED_BUDGET_TOOLS = new Set<string>([
   "update_plan",
   "task_create",
@@ -90,8 +108,8 @@ export function enforceBatchToolResultBudget(
     const headBudget = Math.max(256, Math.floor(targetPerCandidate * 0.55));
     const tailBudget = Math.max(200, Math.floor(targetPerCandidate * 0.3));
     const raw = item.content;
-    const head = raw.slice(0, headBudget);
-    const tail = raw.slice(-tailBudget);
+    const head = sliceUtf8Head(raw, headBudget);
+    const tail = sliceUtf8Tail(raw, tailBudget);
     const omittedBytes = Math.max(0, currentBytes - Buffer.byteLength(head + tail, "utf8"));
     const trimmedContent = [
       head,
@@ -146,10 +164,10 @@ export function guardToolOutput(
 
   const halfBytes = Math.floor(limits.maxBytes * 0.42);
   if (Buffer.byteLength(headText, "utf8") > halfBytes) {
-    headText = headText.slice(0, halfBytes);
+    headText = sliceUtf8Head(headText, halfBytes);
   }
   if (Buffer.byteLength(tailText, "utf8") > halfBytes) {
-    tailText = tailText.slice(-halfBytes);
+    tailText = sliceUtf8Tail(tailText, halfBytes);
   }
 
   const omittedLines = Math.max(0, lines.length - headCount - tailCount);

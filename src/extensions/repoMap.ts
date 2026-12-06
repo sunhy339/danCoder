@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -235,8 +236,14 @@ export class RepoMapEngine {
         }>;
       };
       if (raw?.version !== 1 || !Array.isArray(raw.files)) return;
+      const rootAbs = path.resolve(this.workspaceRoot);
       for (const f of raw.files) {
-        const abs = path.resolve(this.workspaceRoot, f.relPath);
+        const abs = path.resolve(rootAbs, f.relPath);
+        const inside =
+          process.platform === "win32"
+            ? abs.toLowerCase().startsWith(rootAbs.toLowerCase() + path.sep)
+            : abs.startsWith(rootAbs + path.sep);
+        if (!inside) continue;
         const chunks: CodeChunk[] = (f.chunks ?? []).map((c) => ({
           relPath: c.relPath,
           startLine: c.startLine,
@@ -288,7 +295,7 @@ export class RepoMapEngine {
         })),
       }));
       const cachePath = this.getDiskCachePath();
-      const tmpPath = `${cachePath}.tmp`;
+      const tmpPath = `${cachePath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
       fs.writeFileSync(tmpPath, JSON.stringify({ version: 1, files }), "utf8");
       fs.renameSync(tmpPath, cachePath);
     } catch {

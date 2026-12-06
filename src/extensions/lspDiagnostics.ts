@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { resolveSafePath } from "../tools/sandbox.js";
 
 function runQuickCheck(
@@ -19,7 +19,11 @@ function runQuickCheck(
     let out = "";
     const timer = setTimeout(() => {
       try {
-        child.kill("SIGKILL");
+        if (process.platform === "win32" && child.pid) {
+          execFile("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true }, () => {}).unref();
+        } else {
+          child.kill("SIGKILL");
+        }
       } catch {
         // ignore
       }

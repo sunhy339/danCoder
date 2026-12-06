@@ -3,6 +3,10 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import type { DanCoderConfig, PermissionMode, SandboxBackend } from "../contracts/types.js";
 
+function quoteShellArg(arg: string): string {
+  return /\s/.test(arg) ? `"${arg.replace(/"/g, '\\"')}"` : arg;
+}
+
 export interface AutoVerificationSensorResult {
   ran: boolean;
   command?: string;
@@ -70,7 +74,7 @@ export async function runAutoVerificationSensor(
       }
     }
     for (const t of [...candidateNodeTests].slice(0, 2)) {
-      cmds.push(`node ${t}`);
+      cmds.push(`node ${quoteShellArg(t)}`);
     }
   }
 
@@ -104,7 +108,7 @@ export async function runAutoVerificationSensor(
       // ignore
     }
     if (hasVitest && candidateTsTests.size > 0) {
-      cmds.push(`npx vitest run ${[...candidateTsTests].slice(0, 2).join(" ")}`);
+      cmds.push(`npx vitest run ${[...candidateTsTests].slice(0, 2).map(quoteShellArg).join(" ")}`);
     } else if (fs.existsSync(path.join(root, "tsconfig.json"))) {
       cmds.push("npx tsc --noEmit");
     }
@@ -129,7 +133,7 @@ export async function runAutoVerificationSensor(
       }
     }
     if (candidatePyTests.size > 0) {
-      const pyTarget = [...candidatePyTests].slice(0, 2).join(" ");
+      const pyTarget = [...candidatePyTests].slice(0, 2).map(quoteShellArg).join(" ");
       cmds.push(`python -m pytest -q ${pyTarget}`);
     }
   }
@@ -203,11 +207,24 @@ export function buildPreflightContext(
   const attachedSet = new Set(alreadyAttached.map((p) => p.replace(/\\/g, "/").toLowerCase()));
   const candidates = new Set<string>();
   const pathRe =
-    /(?:^|[\s`'("([])((?:[\w.-]+\/)*[\w.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|json|py|go|rs|java|css|html|md|yaml|yml|toml|env|sh|ps1))(?=$|[\s`'")\].,:;!?])/gi;
+    /(?:^|[\s`'("([])((?:[\w.-]+\/)*[\w.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|json|py|go|rs|java|css|html|md|yaml|yml|toml|sh|ps1))(?=$|[\s`'")\].,:;!?])/gi;
   let m: RegExpExecArray | null;
   while ((m = pathRe.exec(promptText)) !== null) {
     const rel = m[1].replace(/\\/g, "/").replace(/^\.\//, "");
-    if (!rel || rel.includes("..") || attachedSet.has(rel.toLowerCase())) continue;
+    const baseLower = path.basename(rel).toLowerCase();
+    // Never auto-preload secret/credential files into LLM prompts
+    if (
+      !rel ||
+      rel.includes("..") ||
+      baseLower === ".env" ||
+      baseLower.startsWith(".env.") ||
+      baseLower.endsWith(".env") ||
+      baseLower.endsWith(".pem") ||
+      baseLower.endsWith(".key") ||
+      attachedSet.has(rel.toLowerCase())
+    ) {
+      continue;
+    }
     candidates.add(rel);
     if (candidates.size >= 8) break;
   }
@@ -219,7 +236,11 @@ export function buildPreflightContext(
   for (const rel of candidates) {
     if (blocks.length >= 4 || totalBytes >= 20_000) break;
     const abs = path.resolve(rootAbs, rel);
-    if (!abs.startsWith(rootAbs)) continue;
+    const inside =
+      process.platform === "win32"
+        ? abs.toLowerCase().startsWith(rootAbs.toLowerCase() + path.sep)
+        : abs.startsWith(rootAbs + path.sep);
+    if (!inside) continue;
     try {
       if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) continue;
       const size = fs.statSync(abs).size;
