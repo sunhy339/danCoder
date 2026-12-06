@@ -16,6 +16,13 @@ import type {
 import type { AgentController } from "../input/agentController.js";
 import { estimateUsageCostUsd } from "../core/costEstimator.js";
 import { getEffectiveMaxContextTokens } from "../core/contextManager.js";
+import { detectModelFamily } from "../core/promptAdapter.js";
+import {
+  removeProjectAllowRule,
+  removeProjectDenyRule,
+  saveProjectAllowRule,
+  saveProjectDenyRule,
+} from "../input/configLoader.js";
 import { resolveSafePath } from "../tools/sandbox.js";
 import { SessionStore } from "../core/sessionStore.js";
 import { renderDesktopHtml } from "./desktopHtml.js";
@@ -334,6 +341,40 @@ export async function startDesktopBridgeServer(
         sessionId: p.sessionId,
         plan: p.plan,
       })),
+      runtimeCapabilities: (() => {
+        const allSkills = controller.skillLoader.listSkills();
+        const skillByName = new Map(allSkills.map((s) => [s.name.toLowerCase(), s]));
+        const conditionalSet = new Set(controller.skillLoader.getActivatedConditionalSkillNames());
+        const invokedList = controller.skillLoader.getInvokedSkillNames();
+        const seen = new Set<string>();
+        const activeSkills: Array<{
+          name: string;
+          scope: string;
+          activation: "conditional" | "invoked";
+          paths?: string[];
+        }> = [];
+        for (const name of [...conditionalSet, ...invokedList]) {
+          const key = name.toLowerCase();
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const meta = skillByName.get(key);
+          activeSkills.push({
+            name: meta?.name ?? name,
+            scope: meta?.scope ?? "project",
+            activation: conditionalSet.has(key) ? "conditional" : "invoked",
+            paths: meta?.paths,
+          });
+        }
+        return {
+          modelFamily: detectModelFamily(controller.config.model),
+          coordinatorMode: controller.isAgentTeamEnabled(),
+          totalSkillsCount: allSkills.length,
+          activeSkills,
+          sessionHookCount: controller.hookEngine.getSessionCommandRules().length,
+          shadowedRuleCount: controller.permissionGate.detectShadowedRules().length,
+          denialStats: controller.permissionGate.getDenialStats(),
+        };
+      })(),
     };
   };
 
@@ -971,6 +1012,70 @@ export async function startDesktopBridgeServer(
       if (method === "GET" && pathname === "/api/state") {
         sendJson(res, 200, buildStateSnapshot());
         return;
+      }
+
+      if (pathname === "/api/permissions") {
+        const buildPermissionsPayload = () => {
+          const rules = controller.permissionGate.getStaticRules();
+          return {
+            mode: controller.permissionGate.getMode(),
+            allow: rules.allow,
+            deny: rules.deny,
+            sessionAllow: controller.permissionGate.getSessionAllowed(),
+            shadowed: controller.permissionGate.detectShadowedRules(),
+            denialStats: controller.permissionGate.getDenialStats(),
+            modelFamily: detectModelFamily(controller.config.model),
+            coordinatorMode: controller.isAgentTeamEnabled(),
+          };
+        };
+
+        if (method === "GET") {
+          sendJson(res, 200, buildPermissionsPayload());
+          return;
+        }
+        if (method === "POST") {
+          const body = await readJsonBody(req);
+          const kind = String(body.kind ?? "").trim();
+          const rule = String(body.rule ?? "").trim();
+          if (!rule || (kind !== "allow" && kind !== "deny")) {
+            sendJson(res, 400, { error: "kind ('allow' | 'deny') and non-empty rule are required" });
+            return;
+          }
+          if (kind === "allow") {
+            controller.permissionGate.addAllowRule(rule);
+            saveProjectAllowRule(controller.config.workspaceRoot, rule);
+          } else {
+            controller.permissionGate.addDenyRule(rule);
+            saveProjectDenyRule(controller.config.workspaceRoot, rule);
+          }
+          const nextState = buildStateSnapshot();
+          broadcast({ type: "state_snapshot", state: nextState });
+          sendJson(res, 200, { ok: true, permissions: buildPermissionsPayload(), state: nextState });
+          return;
+        }
+        if (method === "DELETE") {
+          const body = await readJsonBody(req);
+          const kind = String(body.kind ?? "").trim();
+          const rule = String(body.rule ?? "").trim();
+          if (kind === "sessionAllow" && !rule) {
+            controller.permissionGate.clearSessionAllowed();
+          } else if (kind === "sessionAllow") {
+            controller.permissionGate.removeSessionAllowed(rule);
+          } else if (kind === "allow" && rule) {
+            controller.permissionGate.removeAllowRule(rule);
+            removeProjectAllowRule(controller.config.workspaceRoot, rule);
+          } else if (kind === "deny" && rule) {
+            controller.permissionGate.removeDenyRule(rule);
+            removeProjectDenyRule(controller.config.workspaceRoot, rule);
+          } else {
+            sendJson(res, 400, { error: "Invalid permission rule delete request" });
+            return;
+          }
+          const nextState = buildStateSnapshot();
+          broadcast({ type: "state_snapshot", state: nextState });
+          sendJson(res, 200, { ok: true, permissions: buildPermissionsPayload(), state: nextState });
+          return;
+        }
       }
 
       if (method === "GET" && pathname === "/api/models") {

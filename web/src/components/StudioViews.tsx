@@ -16,6 +16,7 @@ import {
   Plus,
   Search,
   Shield,
+  ShieldCheck,
   Sliders,
   X,
 } from "lucide-react";
@@ -33,9 +34,20 @@ import {
 } from "./SettingsExtrasSections";
 import { AgentsSettingsSection } from "./AgentsSettingsSection";
 import { ComputerUseSettingsSection, ImSettingsSection } from "./ImSettingsSection";
+import { PermissionsSection } from "./PermissionsSection";
 export { ConnectorsMarketplace as ConnectorsView } from "./ConnectorsMarketplace";
 
-type SettingsTabId = "model" | "general" | "im" | "agents" | "memory" | "browser" | "computer" | "usage" | "about";
+type SettingsTabId =
+  | "model"
+  | "general"
+  | "permissions"
+  | "im"
+  | "agents"
+  | "memory"
+  | "browser"
+  | "computer"
+  | "usage"
+  | "about";
 
 interface BrowserAutomationStatus {
   enabled: boolean;
@@ -155,9 +167,16 @@ export const SettingsView: React.FC<{
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const allNavItems: Array<{ id: SettingsTabId; label: string; icon: React.ReactNode }> = [
+  const shadowedRuleCount = state.runtimeCapabilities?.shadowedRuleCount ?? 0;
+  const allNavItems: Array<{ id: SettingsTabId; label: string; icon: React.ReactNode; badge?: number }> = [
     { id: "model", label: "模型配置", icon: <KeyRound className="h-4 w-4" /> },
     { id: "general", label: "通用与安全", icon: <Sliders className="h-4 w-4" /> },
+    {
+      id: "permissions",
+      label: "权限与规则",
+      icon: <ShieldCheck className="h-4 w-4" />,
+      badge: shadowedRuleCount > 0 ? shadowedRuleCount : undefined,
+    },
     { id: "im", label: "IM 接入", icon: <MessageSquare className="h-4 w-4" /> },
     { id: "agents", label: "Agents", icon: <Bot className="h-4 w-4" /> },
     { id: "memory", label: "项目记忆", icon: <BookOpen className="h-4 w-4" /> },
@@ -206,7 +225,12 @@ export const SettingsView: React.FC<{
                   <span className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r-full bg-blue-600" />
                 )}
                 <span className={active ? "text-zinc-800" : "text-zinc-400"}>{it.icon}</span>
-                <span>{it.label}</span>
+                <span className="flex-1 truncate">{it.label}</span>
+                {it.badge !== undefined && it.badge > 0 && (
+                  <span className="rounded-full border border-amber-200/80 bg-amber-50 px-1.5 py-0.2 font-mono text-[10.5px] font-semibold text-amber-700">
+                    {it.badge}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -702,6 +726,10 @@ export const SettingsView: React.FC<{
                 </div>
               </div>
             </>
+          )}
+
+          {section === "permissions" && (
+            <PermissionsSection state={state} onRefreshState={onRefreshState} />
           )}
 
           {section === "im" && <ImSettingsSection />}

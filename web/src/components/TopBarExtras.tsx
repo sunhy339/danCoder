@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import {
+  AlertTriangle,
   ArrowLeft,
   Bot,
   CheckCircle2,
@@ -7,12 +8,14 @@ import {
   ChevronRight,
   Circle,
   Code2,
+  Cpu,
   FolderOpen,
   History,
   ListChecks,
   Loader2,
   RefreshCw,
   RotateCcw,
+  Sparkles,
   Square,
   Terminal,
   X,
@@ -614,7 +617,71 @@ export const ActivityPopoverButton: React.FC<{
                 </div>
               )}
             </div>
-            {/* Section 4: Time Machine Checkpoints (/rewind) */}
+            {/* Section 4: Runtime Capabilities & Active Skills */}
+            {state.runtimeCapabilities && (
+              <div className="px-4 py-3.5 space-y-2.5">
+                <div className="flex items-center justify-between text-[12.5px]">
+                  <div className="inline-flex items-center gap-2 font-medium text-zinc-700">
+                    <Cpu className="h-3.5 w-3.5 text-zinc-500" />
+                    <span>运行态与 Skills</span>
+                  </div>
+                  <div className="inline-flex items-center gap-1.5">
+                    <span className="rounded-md border border-zinc-200 bg-[#FAFAFA] px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-600">
+                      {state.runtimeCapabilities.modelFamily}
+                    </span>
+                    {state.runtimeCapabilities.coordinatorMode && (
+                      <span className="rounded-md border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[10.5px] font-medium text-violet-700">
+                        Coordinator
+                      </span>
+                    )}
+                    {state.runtimeCapabilities.sessionHookCount > 0 && (
+                      <span className="rounded-md border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10.5px] text-blue-700">
+                        {state.runtimeCapabilities.sessionHookCount} hook
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {state.runtimeCapabilities.shadowedRuleCount > 0 && (
+                  <div className="flex items-center gap-2 rounded-lg border border-amber-200/80 bg-amber-50/70 px-2.5 py-1.5 text-[11.5px] text-amber-800">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                    <span>
+                      存在 {state.runtimeCapabilities.shadowedRuleCount} 条被覆盖的权限规则，可在「设置 → 权限与规则」排查
+                    </span>
+                  </div>
+                )}
+
+                {state.runtimeCapabilities.activeSkills.length === 0 ? (
+                  <div className="text-[12px] text-zinc-400">
+                    已发现 {state.runtimeCapabilities.totalSkillsCount} 个 Skill（按需或路径匹配自动激活）
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {state.runtimeCapabilities.activeSkills.map((sk) => (
+                      <div
+                        key={sk.name}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-[#FAFAFA] px-2.5 py-1.5"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                          <span className="truncate font-mono text-[12px] text-zinc-800">{sk.name}</span>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${
+                            sk.activation === "conditional"
+                              ? "border-blue-200 bg-blue-50 text-blue-700"
+                              : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                          }`}
+                        >
+                          {sk.activation === "conditional" ? "路径命中" : "已激活 · Compact 保留"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {/* Section 5: Time Machine Checkpoints (/rewind) */}
             {state.checkpoints.length > 0 && (
               <div className="px-4 py-3.5 space-y-2.5">
                 <div className="inline-flex items-center gap-2 text-[12.5px] font-medium text-zinc-700">

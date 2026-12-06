@@ -256,8 +256,47 @@ describe("AgentController.switchWorkspace & Bridge /api/workspaces", () => {
 
       const stAfter = (await (await fetch(`${bridge.url}/api/state`)).json()) as {
         pendingApprovals: Array<unknown>;
+        runtimeCapabilities?: {
+          modelFamily: string;
+          shadowedRuleCount: number;
+          coordinatorMode: boolean;
+        };
       };
       expect(stAfter.pendingApprovals.length).toBe(0);
+      expect(stAfter.runtimeCapabilities?.modelFamily).toBeTruthy();
+
+      // 6. /api/permissions GET/POST/DELETE + shadowed rule detection
+      await fetch(`${bridge.url}/api/permissions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "allow", rule: "run_shell:npm test" }),
+      });
+      await fetch(`${bridge.url}/api/permissions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "deny", rule: "run_shell:*" }),
+      });
+      const permRes = (await (await fetch(`${bridge.url}/api/permissions`)).json()) as {
+        allow: string[];
+        deny: string[];
+        shadowed: Array<{ allowRule: string; shadowedBy: string; fix: string }>;
+      };
+      expect(permRes.allow).toContain("run_shell:npm test");
+      expect(permRes.deny).toContain("run_shell:*");
+      expect(permRes.shadowed.length).toBeGreaterThanOrEqual(1);
+      expect(permRes.shadowed[0]?.fix).toBeTruthy();
+
+      await fetch(`${bridge.url}/api/permissions`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "allow", rule: "run_shell:npm test" }),
+      });
+      const permAfterDel = (await (await fetch(`${bridge.url}/api/permissions`)).json()) as {
+        allow: string[];
+        shadowed: Array<unknown>;
+      };
+      expect(permAfterDel.allow).not.toContain("run_shell:npm test");
+      expect(permAfterDel.shadowed.length).toBe(0);
     } finally {
       await bridge.close();
       controller.dispose();

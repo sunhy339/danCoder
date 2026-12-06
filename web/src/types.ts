@@ -160,6 +160,50 @@ export interface AppState {
     sessionId: string;
     plan: PlanState;
   }>;
+  runtimeCapabilities?: RuntimeCapabilities;
+}
+
+export interface ActiveSkillInfo {
+  name: string;
+  scope: string;
+  activation: "conditional" | "invoked";
+  paths?: string[];
+}
+
+export interface RuntimeCapabilities {
+  modelFamily: string;
+  coordinatorMode: boolean;
+  totalSkillsCount: number;
+  activeSkills: ActiveSkillInfo[];
+  sessionHookCount: number;
+  shadowedRuleCount: number;
+  denialStats: {
+    consecutiveDenials: number;
+    totalDenials: number;
+    thresholdReached: boolean;
+  };
+}
+
+export interface ShadowedAllowRuleInfo {
+  allowRule: string;
+  shadowedBy: string;
+  fix: string;
+  source: "static" | "session";
+}
+
+export interface PermissionsDiagnosticsPayload {
+  mode: AppState["permissionMode"];
+  allow: string[];
+  deny: string[];
+  sessionAllow: string[];
+  shadowed: ShadowedAllowRuleInfo[];
+  denialStats: {
+    consecutiveDenials: number;
+    totalDenials: number;
+    thresholdReached: boolean;
+  };
+  modelFamily: string;
+  coordinatorMode: boolean;
 }
 
 export interface FileEntry {

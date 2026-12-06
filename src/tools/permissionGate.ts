@@ -311,6 +311,26 @@ export class PermissionGate {
     };
   }
 
+  addAllowRule(rule: string): boolean {
+    const trimmed = rule.trim();
+    if (!trimmed) return false;
+    if (!this.staticRules.allow.includes(trimmed)) {
+      this.staticRules.allow.push(trimmed);
+      return true;
+    }
+    return false;
+  }
+
+  addDenyRule(rule: string): boolean {
+    const trimmed = rule.trim();
+    if (!trimmed) return false;
+    if (!this.staticRules.deny.includes(trimmed)) {
+      this.staticRules.deny.push(trimmed);
+      return true;
+    }
+    return false;
+  }
+
   removeAllowRule(rule: string): boolean {
     const removedSession = this.sessionAllowedRules.delete(rule);
     const idx = this.staticRules.allow.indexOf(rule);
@@ -319,6 +339,19 @@ export class PermissionGate {
       return true;
     }
     return removedSession;
+  }
+
+  removeDenyRule(rule: string): boolean {
+    const idx = this.staticRules.deny.indexOf(rule);
+    if (idx >= 0) {
+      this.staticRules.deny.splice(idx, 1);
+      return true;
+    }
+    return false;
+  }
+
+  removeSessionAllowed(rule: string): boolean {
+    return this.sessionAllowedRules.delete(rule);
   }
 
   clearSessionAllowed(): void {

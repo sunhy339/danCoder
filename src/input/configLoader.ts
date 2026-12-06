@@ -375,3 +375,44 @@ export function removeProjectAllowRule(workspaceRoot: string, rule: string): boo
   writeJsonAtomic(filePath, updated);
   return true;
 }
+
+/**
+ * Persists a permission deny rule into <workspace>/.dancoder/settings.json.
+ */
+export function saveProjectDenyRule(workspaceRoot: string, rule: string): string {
+  const dir = path.join(workspaceRoot, ".dancoder");
+  const filePath = path.join(dir, "settings.json");
+  const existing = readJsonFile(filePath);
+  const deny = [...(existing.permissions?.deny ?? [])];
+  if (!deny.includes(rule)) deny.push(rule);
+  const updated: PartialSettingsFile = {
+    ...existing,
+    permissions: {
+      ...(existing.permissions ?? {}),
+      deny,
+    },
+  };
+  writeJsonAtomic(filePath, updated);
+  return filePath;
+}
+
+/**
+ * Removes a persistent permission deny rule from <workspace>/.dancoder/settings.json.
+ */
+export function removeProjectDenyRule(workspaceRoot: string, rule: string): boolean {
+  const filePath = path.join(workspaceRoot, ".dancoder", "settings.json");
+  if (!fs.existsSync(filePath)) return false;
+  const existing = readJsonFile(filePath);
+  const deny = existing.permissions?.deny ?? [];
+  const nextDeny = deny.filter((r) => r !== rule);
+  if (nextDeny.length === deny.length) return false;
+  const updated: PartialSettingsFile = {
+    ...existing,
+    permissions: {
+      ...(existing.permissions ?? {}),
+      deny: nextDeny,
+    },
+  };
+  writeJsonAtomic(filePath, updated);
+  return true;
+}

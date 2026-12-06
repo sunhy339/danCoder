@@ -232,6 +232,10 @@ export class SkillLoader {
     return [...this.invokedSkillOrder];
   }
 
+  getActivatedConditionalSkillNames(): string[] {
+    return [...this.activatedConditionalSkills];
+  }
+
   /**
    * Builds a bounded restoration block of skills activated in the current session so
    * post-compaction durable anchors preserve active workflow rules across auto/manual compacts.
