@@ -50,6 +50,33 @@ export interface SubagentRecord {
   activePromise: Promise<string> | null;
 }
 
+function extractFallbackAssistantText(session: SessionStore): string {
+  const msgs = session.getActiveViewMessages();
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (m?.role === "assistant" && typeof m.content === "string" && m.content.trim()) {
+      return m.content.trim();
+    }
+  }
+  return "";
+}
+
+async function waitWithAbort(promise: Promise<unknown>, abortSignal?: AbortSignal): Promise<"settled" | "aborted"> {
+  if (abortSignal?.aborted) return "aborted";
+  if (!abortSignal) {
+    await promise;
+    return "settled";
+  }
+  return new Promise<"settled" | "aborted">((resolve) => {
+    const onAbort = () => resolve("aborted");
+    abortSignal.addEventListener("abort", onAbort, { once: true });
+    void promise.finally(() => {
+      abortSignal.removeEventListener("abort", onAbort);
+      resolve("settled");
+    });
+  });
+}
+
 function runGitSync(args: string[], cwd: string): { ok: boolean; out: string } {
   try {
     const out = execFileSync("git", args, {
@@ -142,6 +169,7 @@ export class SubagentRunner {
 
   private loadPersistedSummaries(): Array<{
     id: string;
+    sessionId?: string;
     role: string;
     task: string;
     status: string;
@@ -164,6 +192,7 @@ export class SubagentRunner {
 
   listSummaries(): Array<{
     id: string;
+    sessionId?: string;
     role: string;
     task: string;
     status: string;
@@ -178,6 +207,7 @@ export class SubagentRunner {
       string,
       {
         id: string;
+        sessionId?: string;
         role: string;
         task: string;
         status: string;
@@ -201,6 +231,7 @@ export class SubagentRunner {
       if (!recDir.startsWith(parentDir)) continue;
       map.set(r.id, {
         id: r.id,
+        sessionId: r.session.sessionId,
         role: r.role,
         task: r.task,
         status: r.status,
@@ -436,11 +467,8 @@ export class SubagentRunner {
           childConfig.model,
         );
 
-        const childFileTracker = this.deps.fileStateTracker
-          ? worktreePath
-            ? new FileStateTracker()
-            : this.deps.fileStateTracker
-          : undefined;
+        // Always isolate subagent FileStateTracker so child reads never poison parent read_file dedup or partial-read guards
+        const childFileTracker = this.deps.fileStateTracker ? new FileStateTracker() : undefined;
         const allBuiltin = createBuiltinTools({ fileStateTracker: childFileTracker });
         const roleTools = matchedRole?.tools;
         const allowAllTools = !roleTools || roleTools.length === 0 || roleTools.includes("*");
@@ -520,8 +548,23 @@ export class SubagentRunner {
             ctx.abortSignal?.addEventListener("abort", onParentAbort, { once: true });
           }
           try {
-            const result = await childLoop.runTurn(childSession, args.task, ac.signal);
-            record.tokens = result.usage.totalTokens;
+            const startHookNotes = await this.deps.hookEngine.runSimpleEvent(
+              "SubagentStart",
+              {
+                agent_id: agentId,
+                role: args.role,
+                read_only: readOnly,
+                background: isBackground,
+              },
+              ac.signal,
+            );
+            const effectiveTask =
+              startHookNotes.length > 0
+                ? `${args.task}\n\n<subagent-hook-context>\n${startHookNotes.join("\n")}\n</subagent-hook-context>`
+                : args.task;
+
+            const result = await childLoop.runTurn(childSession, effectiveTask, ac.signal);
+            record.tokens += result.usage.totalTokens;
             record.finishedAt = Date.now();
             record.status = result.aborted ? "aborted" : "done";
 
@@ -531,20 +574,24 @@ export class SubagentRunner {
               wtNote = `\n[Worktree Branch: ${branchName} | Path: ${worktreePath}]\nChanged files:\n${st.out || "(no changes)"}`;
             }
 
-            const header = `[Subagent Report · ${args.role} (#${agentId}) | tokens: ${result.usage.totalTokens} | session: ${childSession.sessionId}]`;
-            record.lastOutput = `${header}\n\n${result.finalText || "(empty output)"}${wtNote}`;
+            const effectiveText = result.finalText.trim() || extractFallbackAssistantText(childSession);
+            const header = `[Subagent Report · ${args.role} (#${agentId}) | tokens: ${record.tokens} | session: ${childSession.sessionId}]`;
+            record.lastOutput = `${header}\n\n${effectiveText || "(empty output)"}${wtNote}`;
             this.persistIndex();
 
             this.deps.parentEventBus.emit({
               type: "system_notice",
               level: "info",
-              message: `[subagent:${args.role} #${agentId}] finished (${result.usage.totalTokens} tokens${result.aborted ? ", aborted" : ""}).`,
+              message: `[subagent:${args.role} #${agentId}] finished (${record.tokens} tokens${result.aborted ? ", aborted" : ""}).`,
             });
             return record.lastOutput;
           } catch (err) {
             record.status = "error";
             record.finishedAt = Date.now();
-            record.lastOutput = `Subagent failed: ${(err as Error).message}`;
+            const partial = extractFallbackAssistantText(childSession);
+            record.lastOutput = partial
+              ? `Subagent failed: ${(err as Error).message}\n\nPartial output before failure:\n${partial}`
+              : `Subagent failed: ${(err as Error).message}`;
             this.persistIndex();
             this.deps.parentEventBus.emit({
               type: "system_notice",
@@ -557,6 +604,12 @@ export class SubagentRunner {
             if (!args.background) {
               ctx.abortSignal?.removeEventListener("abort", onParentAbort);
             }
+            void this.deps.hookEngine.runSimpleEvent("SubagentStop", {
+              agent_id: agentId,
+              role: args.role,
+              status: record.status,
+              tokens: record.tokens,
+            });
           }
         };
 
@@ -602,7 +655,7 @@ export class SubagentRunner {
               const subSessionFile = path.join(
                 this.deps.getParentSessionDir(),
                 "subagents",
-                persisted.id,
+                persisted.sessionId ?? persisted.id,
                 "session.jsonl",
               );
               if (fs.existsSync(subSessionFile)) {
@@ -645,7 +698,12 @@ export class SubagentRunner {
             }
           }, 4000);
           try {
-            await rec.activePromise;
+            const outcome = await waitWithAbort(rec.activePromise, ctx.abortSignal);
+            if (outcome === "aborted") {
+              return {
+                output: `Wait interrupted by parent abort signal. Current subagent snapshot:\n${this.getSummary(args.agent_id)}`,
+              };
+            }
           } finally {
             clearInterval(heartbeat);
           }
@@ -685,24 +743,51 @@ export class SubagentRunner {
           return { output: `Subagent "${args.agent_id}" not found.`, isError: true };
         }
         if (rec.activePromise) {
-          await rec.activePromise;
+          const waited = await waitWithAbort(rec.activePromise, ctx.abortSignal);
+          if (waited === "aborted") {
+            return { output: `Aborted while waiting for subagent "${args.agent_id}" to finish its previous turn.`, isError: true };
+          }
         }
+        const maxConcurrent = Math.max(1, Math.min(16, this.deps.config.maxConcurrentSubagents ?? 4));
+        const runningCount = [...this.agents.values()].filter((a) => a.status === "running").length;
+        if (runningCount >= maxConcurrent) {
+          return {
+            output: `Subagent concurrency limit reached (${runningCount}/${maxConcurrent} running). Wait for an active subagent to finish before sending a follow-up.`,
+            isError: true,
+          };
+        }
+
         rec.status = "running";
         const ac = new AbortController();
         rec.abortController = ac;
         const onAbort = () => ac.abort();
         ctx.abortSignal?.addEventListener("abort", onAbort, { once: true });
 
-        try {
-          const res = await rec.loop.runTurn(rec.session, args.message, ac.signal);
-          rec.tokens = res.usage.totalTokens;
-          rec.finishedAt = Date.now();
-          rec.status = res.aborted ? "aborted" : "done";
-          rec.lastOutput = `[Subagent Follow-up · ${rec.role} (#${rec.id})]\n\n${res.finalText}`;
-          return { output: rec.lastOutput };
-        } finally {
-          ctx.abortSignal?.removeEventListener("abort", onAbort);
-        }
+        let followUpIsError = false;
+        const followUpPromise = (async (): Promise<string> => {
+          try {
+            const res = await rec.loop.runTurn(rec.session, args.message, ac.signal);
+            rec.tokens += res.usage.totalTokens;
+            rec.finishedAt = Date.now();
+            rec.status = res.aborted ? "aborted" : "done";
+            const text = res.finalText.trim() || extractFallbackAssistantText(rec.session);
+            rec.lastOutput = `[Subagent Follow-up · ${rec.role} (#${rec.id}) | tokens: ${rec.tokens}]\n\n${text || "(empty output)"}`;
+            return rec.lastOutput;
+          } catch (err) {
+            followUpIsError = true;
+            rec.status = "error";
+            rec.finishedAt = Date.now();
+            rec.lastOutput = `Subagent follow-up failed: ${(err as Error).message}`;
+            return rec.lastOutput;
+          } finally {
+            rec.activePromise = null;
+            ctx.abortSignal?.removeEventListener("abort", onAbort);
+            this.persistIndex();
+          }
+        })();
+        rec.activePromise = followUpPromise;
+        const output = await followUpPromise;
+        return { output, isError: followUpIsError };
       },
     };
 

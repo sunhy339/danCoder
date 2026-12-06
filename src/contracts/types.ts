@@ -17,6 +17,8 @@ export type HookEventName =
   | "PostToolUseFailure"
   | "PreCompact"
   | "PostCompact"
+  | "SubagentStart"
+  | "SubagentStop"
   | "Stop";
 
 export interface HookCommandRule {

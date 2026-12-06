@@ -7,6 +7,7 @@ import { HookEngine } from "../../tools/hookEngine.js";
 import { PermissionGate } from "../../tools/permissionGate.js";
 import { createSandboxBackend } from "../../tools/sandbox.js";
 import { SubagentRunner } from "../subagentRunner.js";
+import { FileStateTracker } from "../../tools/fileStateTracker.js";
 import { MemoryStore, formatMemoryFreshnessNote, truncateMemoryIndex } from "../memoryStore.js";
 import { AutoMemoryExtractor, parseExtractedMemories } from "../autoMemoryExtractor.js";
 import type { ChatMessage, DanCoderConfig, LLMProvider, LLMRequestPayload, StreamChunk } from "../../contracts/types.js";
@@ -333,5 +334,135 @@ describe("Block 5: Background Subagent Guard & Auto-Memory Extraction", () => {
     expect(callCount).toBe(2);
     expect(store.readTopic("trailing_fact")).toContain("Trailing body");
     expect(notified).toEqual([["first_fact"], ["trailing_fact"]]);
+  });
+
+  it("isolates subagent FileStateTracker, recovers persisted transcript via sessionId, handles follow-up errors cleanly, and unblocks wait on parent abort (F13-1..F13-4)", async () => {
+    const root = makeTempDir();
+    fs.writeFileSync(path.join(root, "readme.txt"), "hello world\n", "utf8");
+    const sessionDir = path.join(root, "sessions", "parent_f13");
+    fs.mkdirSync(sessionDir, { recursive: true });
+    const cfg = makeConfig(root);
+    const parentBus = new AgentEventBus();
+    const parentGate = new PermissionGate("default", parentBus);
+    const parentTracker = new FileStateTracker();
+
+    let callNum = 0;
+    const seenPrompts: string[] = [];
+    const provider: LLMProvider = {
+      name: "mock-f13",
+      async *stream(payload: LLMRequestPayload): AsyncIterable<StreamChunk> {
+        callNum += 1;
+        const lastUser = [...payload.messages].reverse().find((m) => m.role === "user");
+        if (lastUser) seenPrompts.push(lastUser.content);
+        if (callNum === 1) {
+          yield {
+            type: "tool_call_delta",
+            index: 0,
+            id: "r_1",
+            name: "read_file",
+            argumentsDelta: JSON.stringify({ path: "readme.txt" }),
+          };
+          yield { type: "done", finishReason: "tool_calls" };
+        } else if (callNum === 2) {
+          yield { type: "text_delta", delta: "Subagent finished reading readme.txt." };
+          yield { type: "done", finishReason: "stop" };
+        } else {
+          throw new Error("Simulated follow-up crash");
+        }
+      },
+    };
+
+    const hookEngine = new HookEngine(root, [
+      { event: "SubagentStart", command: "echo subagent-hook-injected" },
+    ]);
+
+    const runner = new SubagentRunner({
+      config: cfg,
+      getProvider: () => provider,
+      getSandbox: () => createSandboxBackend(cfg),
+      hookEngine,
+      parentPermissionGate: parentGate,
+      parentEventBus: parentBus,
+      getParentSessionDir: () => sessionDir,
+      fileStateTracker: parentTracker,
+    });
+
+    const tools = runner.createTools();
+    const delegate = tools.find((t) => t.name === "delegate_subagent")!;
+    const send = tools.find((t) => t.name === "send_subagent_message")!;
+    const ctx = {
+      workspaceRoot: root,
+      sessionId: "parent_f13",
+      sandbox: createSandboxBackend(cfg),
+      abortSignal: new AbortController().signal,
+    };
+
+    const res = await delegate.execute({ role: "reader", task: "Read readme", read_only: true }, ctx);
+    expect(res.isError).toBeFalsy();
+    expect(res.output).toContain("Subagent finished reading readme.txt.");
+    // F13-3: SubagentStart hook context injected into child task
+    expect(seenPrompts[0]).toContain("subagent-hook-injected");
+    // F13-4: Parent FileStateTracker must remain untouched by child read_file
+    expect(parentTracker.hasSeen(path.join(root, "readme.txt"))).toBe(false);
+
+    const idMatch = res.output.match(/#(sub_[a-f0-9]+)/i);
+    expect(idMatch).toBeTruthy();
+    const agentId = idMatch![1];
+
+    // F13-1: Follow-up crash must not leave status stuck in 'running'
+    const crashRes = await send.execute({ agent_id: agentId, message: "Crash now" }, ctx);
+    expect(crashRes.isError).toBe(true);
+    expect(runner.hasRunningSubagents()).toBe(false);
+
+    // F13-2: Fresh SubagentRunner after process restart recovers assistant text via persisted sessionId
+    const restartedRunner = new SubagentRunner({
+      config: cfg,
+      getProvider: () => provider,
+      getSandbox: () => createSandboxBackend(cfg),
+      hookEngine: new HookEngine(root),
+      parentPermissionGate: parentGate,
+      parentEventBus: parentBus,
+      getParentSessionDir: () => sessionDir,
+    });
+    const restartedCheck = restartedRunner.createTools().find((t) => t.name === "check_subagent")!;
+    const recovered = await restartedCheck.execute({ agent_id: agentId }, ctx);
+    expect(recovered.output).toContain("restored from disk");
+    expect(recovered.output).toContain("Subagent finished reading readme.txt.");
+
+    // F13-2: check_subagent(wait=true) unblocks promptly when parent abortSignal fires
+    let releaseHung!: () => void;
+    const hungProvider: LLMProvider = {
+      name: "mock-hung",
+      async *stream(): AsyncIterable<StreamChunk> {
+        await new Promise<void>((r) => {
+          releaseHung = r;
+        });
+        yield { type: "done", finishReason: "stop" };
+      },
+    };
+    const hungRunner = new SubagentRunner({
+      config: cfg,
+      getProvider: () => hungProvider,
+      getSandbox: () => createSandboxBackend(cfg),
+      hookEngine: new HookEngine(root),
+      parentPermissionGate: parentGate,
+      parentEventBus: parentBus,
+      getParentSessionDir: () => sessionDir,
+    });
+    const hTools = hungRunner.createTools();
+    const hDel = hTools.find((t) => t.name === "delegate_subagent")!;
+    const hChk = hTools.find((t) => t.name === "check_subagent")!;
+    const spawnBg = await hDel.execute({ role: "slow", task: "wait forever", background: true }, ctx);
+    const bgId = spawnBg.output.match(/#(sub_[a-f0-9]+)/i)![1];
+
+    const waitAc = new AbortController();
+    setTimeout(() => waitAc.abort(), 40);
+    const abortedWait = await hChk.execute(
+      { agent_id: bgId, wait: true },
+      { ...ctx, abortSignal: waitAc.signal },
+    );
+    expect(abortedWait.output).toContain("interrupted by parent abort signal");
+    hungRunner.abortAll();
+    releaseHung?.();
   });
 });

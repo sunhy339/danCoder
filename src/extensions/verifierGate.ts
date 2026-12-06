@@ -94,12 +94,16 @@ export function parseVerifierVerdict(raw: string): VerifierVerdict {
 }
 
 function collectWorkspaceDiff(workspaceRoot: string, modifiedPaths: string[]): string {
+  const sections: string[] = [];
+  let total = 0;
+  let gitDiffText = "";
+
   try {
     const args =
       modifiedPaths.length > 0
         ? ["diff", "--unified=3", "--", ...modifiedPaths.slice(0, 12)]
         : ["diff", "--unified=3"];
-    const diff = execFileSync("git", args, {
+    gitDiffText = execFileSync("git", args, {
       cwd: workspaceRoot,
       encoding: "utf8",
       timeout: 5000,
@@ -107,30 +111,40 @@ function collectWorkspaceDiff(workspaceRoot: string, modifiedPaths: string[]): s
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     }).trim();
-    if (diff) {
-      return diff.length > MAX_DIFF_CHARS ? `${diff.slice(0, MAX_DIFF_CHARS)}\n... [diff truncated]` : diff;
+    if (gitDiffText) {
+      const capped =
+        gitDiffText.length > MAX_DIFF_CHARS
+          ? `${gitDiffText.slice(0, MAX_DIFF_CHARS)}\n... [diff truncated]`
+          : gitDiffText;
+      sections.push(capped);
+      total += capped.length;
     }
   } catch {
-    // Non-git workspace or untracked files: fall back to reading modified file excerpts directly
+    // Non-git workspace or git unavailable: fall back to reading modified file excerpts directly
   }
 
-  const excerpts: string[] = [];
-  let total = 0;
+  // Also include modifiedPaths that did not appear in `git diff` (e.g. newly created untracked files)
   for (const rel of modifiedPaths.slice(0, 8)) {
+    if (total >= MAX_DIFF_CHARS) break;
+    const normRel = rel.replace(/\\/g, "/").replace(/^\.\//, "");
+    if (gitDiffText && (gitDiffText.includes(`b/${normRel}`) || gitDiffText.includes(`+++ b/${normRel}`))) {
+      continue;
+    }
     const abs = path.isAbsolute(rel) ? rel : path.resolve(workspaceRoot, rel);
     if (!fs.existsSync(abs)) continue;
     try {
       const content = fs.readFileSync(abs, "utf8");
-      const slice = content.slice(0, MAX_FILE_FALLBACK_CHARS);
-      const block = `--- File: ${rel} ---\n${slice}${content.length > slice.length ? "\n... [truncated]" : ""}`;
-      if (total + block.length > MAX_DIFF_CHARS) break;
-      excerpts.push(block);
+      const remaining = MAX_DIFF_CHARS - total;
+      if (remaining < 120) break;
+      const slice = content.slice(0, Math.min(MAX_FILE_FALLBACK_CHARS, remaining - 80));
+      const block = `--- New / Untracked File: ${rel} ---\n${slice}${content.length > slice.length ? "\n... [truncated]" : ""}`;
+      sections.push(block);
       total += block.length;
     } catch {
       // ignore unreadable file
     }
   }
-  return excerpts.join("\n\n") || "(No diff or file excerpts available)";
+  return sections.join("\n\n") || "(No diff or file excerpts available)";
 }
 
 export function buildVerifierPrompt(ctx: VerifierRunContext, diffText: string): string {

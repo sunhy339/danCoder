@@ -531,7 +531,7 @@ export class HookEngine {
   }
 
   async runSimpleEvent(
-    event: "SessionStart" | "UserPromptSubmit" | "PreCompact" | "PostCompact",
+    event: "SessionStart" | "UserPromptSubmit" | "PreCompact" | "PostCompact" | "SubagentStart" | "SubagentStop",
     payload: Record<string, unknown>,
     abortSignal?: AbortSignal,
   ): Promise<string[]> {
