@@ -19,7 +19,8 @@
     "dist:mac": "npm run build && electron-builder --mac",
     "typecheck": "tsc --noEmit && tsc -p web/tsconfig.json --noEmit",
     "test": "vitest run",
-    "eval": "tsx src/eval/evalRunner.ts"
+    "eval": "tsx src/eval/evalRunner.ts",
+    "eval:harness": "tsx src/eval/evalRunner.ts --suite=harness"
   },
   "dependencies": {
     "@larksuiteoapi/node-sdk": "^1.77.0",

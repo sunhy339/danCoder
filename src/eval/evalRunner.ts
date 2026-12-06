@@ -6,6 +6,7 @@ import type { LLMProvider, LLMRequestPayload, PermissionMode, StreamChunk } from
 import { loadConfig } from "../input/configLoader.js";
 import { AgentController } from "../input/agentController.js";
 import { SWE_EVAL_CASES } from "./sweCases.js";
+import { formatHarnessBenchmarkMarkdown, runHarnessRegressionBenchmark } from "./harnessRegressionSuite.js";
 
 export type EvalDimension =
   | "localization"
@@ -1155,6 +1156,25 @@ if (isDirectRun) {
   const suiteArg = process.argv.find((a) => a.startsWith("--suite="))?.split("=")[1] ?? "builtin";
   const trialsArg = Number(process.argv.find((a) => a.startsWith("--trials="))?.split("=")[1] ?? "1");
   const reportPath = process.argv.find((a) => a.startsWith("--report="))?.split("=")[1];
+  if (suiteArg === "harness") {
+    runHarnessRegressionBenchmark()
+      .then((report) => {
+        console.log(`\n=== DanCoder Harness Regression Benchmark (${report.passed}/${report.total}, ${report.totalDurationMs}ms) ===`);
+        for (const r of report.results) {
+          console.log(`[${r.passed ? "PASS" : "FAIL"}] ${r.id.padEnd(36)} | ${String(r.durationMs).padStart(4)}ms | ${r.detail}`);
+        }
+        if (reportPath) {
+          fs.mkdirSync(path.dirname(path.resolve(reportPath)), { recursive: true });
+          fs.writeFileSync(reportPath, formatHarnessBenchmarkMarkdown(report), "utf8");
+          console.log(`\nSaved Markdown harness report to: ${path.resolve(reportPath)}`);
+        }
+        process.exit(report.passed === report.total ? 0 : 1);
+      })
+      .catch((err) => {
+        console.error("Harness benchmark failed:", err);
+        process.exit(1);
+      });
+  } else {
   const selectedCases =
     suiteArg === "diagnostic"
       ? DIAGNOSTIC_EVAL_CASES
@@ -1196,4 +1216,5 @@ if (isDirectRun) {
       console.error("Eval failed:", err);
       process.exit(1);
     });
+  }
 }
