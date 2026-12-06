@@ -301,8 +301,7 @@ export class ReActLoop {
       // Auto-Compaction check before calling LLM (protected by failure & rapid-refill circuit breaker)
       if (this.contextManager.shouldCompact(built.estimatedTokens, activeModelOverride)) {
         const thresholdTokens =
-          this.contextManager.getEffectiveMaxContextTokens(activeModelOverride) *
-          this.config.compactThresholdRatio;
+          this.contextManager.getAutoCompactThresholdTokens(activeModelOverride);
         const breakerCheck = shouldTripCompactBreaker(compactBreaker, step, thresholdTokens);
         if (breakerCheck.tripped) {
           if (breakerCheck.reason === "rapid_refill_thrashing") {
@@ -369,6 +368,10 @@ export class ReActLoop {
               message: `上下文自动压缩完成：${beforeTokens.toLocaleString()} → ${built.estimatedTokens.toLocaleString()} tokens（释放约 ${savedPct}% 窗口）。`,
             });
           } catch {
+            if (abortSignal.aborted) {
+              aborted = true;
+              break;
+            }
             compactBreaker.consecutiveFailures += 1;
           }
         }
@@ -406,13 +409,20 @@ export class ReActLoop {
           activeStreamExec = undefined;
           if (err instanceof ContextLengthExceededError) {
             const currentModel = activeModelOverride || this.config.model;
-            if (
-              typeof err.reportedContextLimit === "number" &&
-              err.reportedContextLimit < this.contextManager.getEffectiveMaxContextTokens(currentModel)
-            ) {
+            const currentEffectiveLimit =
+              this.contextManager.getEffectiveMaxContextTokens(currentModel);
+            // Prefer provider-stated token ceiling; otherwise, on non-media rejections with >= 8K tokens,
+            // fall back to the rejected request's estimated size so silent 413 gateways still teach the ceiling.
+            const inferredLimit =
+              typeof err.reportedContextLimit === "number"
+                ? err.reportedContextLimit
+                : !built.hasImages && built.estimatedTokens >= 8_000
+                  ? built.estimatedTokens
+                  : undefined;
+            if (inferredLimit !== undefined && inferredLimit < currentEffectiveLimit) {
               pendingLearnedContextLimit = {
                 model: currentModel,
-                limit: err.reportedContextLimit,
+                limit: inferredLimit,
               };
             }
             // Tier 1 recovery: if payload carries images, strip images first without losing any text context

@@ -43,6 +43,33 @@ export const MAX_CONSECUTIVE_RAPID_REFILLS = 3;
 export const RAPID_REFILL_POST_SHARE = 0.75;
 /** Idle gap after which provider prompt cache (typically 5m TTL) is cold, allowing zero-penalty microcompact. */
 export const DEFAULT_COLD_CACHE_IDLE_GAP_MS = 10 * 60 * 1000;
+const MAX_SUMMARY_OUTPUT_RESERVE_TOKENS = 20_000;
+const MAX_SUMMARY_RESERVE_FRACTION = 0.1;
+const AUTOCOMPACT_HEADROOM_BUFFER_TOKENS = 13_000;
+const AUTOCOMPACT_BUFFER_FRACTION = 0.065;
+
+/**
+ * Computes the proactive auto-compact token threshold, honoring the user's configured ratio
+ * while clamping to leave sufficient summary-output & buffer headroom (up to 33K on >=200K windows,
+ * scaling proportionally at 16.5% on smaller 16K/32K/64K windows without starving them).
+ */
+export function computeAutoCompactThreshold(
+  contextWindow: number,
+  compactThresholdRatio: number,
+): number {
+  const safeWindow = Math.max(4_000, contextWindow);
+  const summaryReserve = Math.min(
+    MAX_SUMMARY_OUTPUT_RESERVE_TOKENS,
+    Math.floor(safeWindow * MAX_SUMMARY_RESERVE_FRACTION),
+  );
+  const buffer = Math.min(
+    AUTOCOMPACT_HEADROOM_BUFFER_TOKENS,
+    Math.floor(safeWindow * AUTOCOMPACT_BUFFER_FRACTION),
+  );
+  const headroomThreshold = Math.max(1_500, safeWindow - summaryReserve - buffer);
+  const ratioThreshold = Math.floor(safeWindow * compactThresholdRatio);
+  return Math.min(ratioThreshold, headroomThreshold);
+}
 
 /**
  * Computes a safe micro-compact cutoff index that never slices through the middle of a
@@ -570,11 +597,15 @@ export class ContextManager {
     };
   }
 
-  shouldCompact(estimatedTokens: number, modelOverride?: string): boolean {
-    return (
-      estimatedTokens >=
-      this.getEffectiveMaxContextTokens(modelOverride) * this.config.compactThresholdRatio
+  getAutoCompactThresholdTokens(modelOverride?: string): number {
+    return computeAutoCompactThreshold(
+      this.getEffectiveMaxContextTokens(modelOverride),
+      this.config.compactThresholdRatio,
     );
+  }
+
+  shouldCompact(estimatedTokens: number, modelOverride?: string): boolean {
+    return estimatedTokens >= this.getAutoCompactThresholdTokens(modelOverride);
   }
 
   /**

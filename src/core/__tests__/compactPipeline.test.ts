@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ContextManager,
+  computeAutoCompactThreshold,
   computeSafeMicroCompactCutoff,
   extractStructuredCompactSummary,
   isColdCacheIdleGap,
@@ -276,5 +277,103 @@ describe("File #06 Deep Audit Fixes (microCompact.ts + apiMicrocompact.ts)", () 
       [],
     );
     expect(withHugeThinking).toBe(withoutThinking);
+  });
+});
+
+describe("File #07 Deep Audit Fixes (autoCompact.ts + promptTooLongRecovery.ts)", () => {
+  it("clamps auto-compact threshold to preserve summary-output and buffer headroom on both small and large windows", () => {
+    // 200K window with aggressive 0.98 ratio must still clamp below effective(180K) - buffer(13K) = 167K
+    expect(computeAutoCompactThreshold(200_000, 0.98)).toBe(167_000);
+    // 200K window with conservative 0.60 ratio honors user's 120K ratio
+    expect(computeAutoCompactThreshold(200_000, 0.6)).toBe(120_000);
+    // Small 16K window scales reserve (1.6K) and buffer (1.04K) -> headroom threshold 13,360
+    expect(computeAutoCompactThreshold(16_000, 0.9)).toBe(13_360);
+  });
+
+  it("learns provider context ceiling from rejected request size when 413 omits explicit token limit", async () => {
+    const { root, sessionsDir, config } = makeTempConfig();
+    config.maxContextTokens = 200_000;
+    const cm = new ContextManager(config);
+    const bus = new AgentEventBus();
+    const session = new SessionStore(sessionsDir, root, config.model);
+    // Seed ~10,000+ estimated tokens (>= 8,000 threshold, < 200,000 configured)
+    const chunk = "code_line ".repeat(4_000);
+    session.appendMessage({ role: "user", content: chunk });
+    session.appendMessage({ role: "assistant", content: "noted" });
+
+    let mainCalls = 0;
+    const provider: LLMProvider = {
+      name: "mock-silent-413",
+      async *stream(payload: LLMRequestPayload): AsyncIterable<StreamChunk> {
+        if (payload.tools.length === 0 && payload.stablePrefix.includes("session compactor")) {
+          yield { type: "text_delta", delta: "<summary>Compact summary</summary>" };
+          yield { type: "done", finishReason: "stop" };
+          return;
+        }
+        mainCalls += 1;
+        if (mainCalls === 1) {
+          // Gateway gives NO numeric limit in error string
+          throw new ContextLengthExceededError("HTTP 413 Request Entity Too Large");
+        }
+        yield { type: "text_delta", delta: "Recovered from silent 413." };
+        yield { type: "done", finishReason: "stop" };
+      },
+    };
+
+    const loop = new ReActLoop(
+      config,
+      cm,
+      provider,
+      {
+        getToolSchemas: () => [{ name: "read_file", description: "read", parameters: {} }],
+        executeBatch: async (b) => ({ turnId: b.turnId, step: b.step, results: [] }),
+      },
+      bus,
+      () => [],
+      () => 0,
+    );
+
+    const res = await loop.runTurn(session, "Continue work", new AbortController().signal);
+    expect(res.finalText).toBe("Recovered from silent 413.");
+    const learned = cm.getLearnedContextLimit(config.model);
+    expect(learned).toBeDefined();
+    expect(learned!).toBeGreaterThanOrEqual(8_000);
+    expect(learned!).toBeLessThan(200_000);
+  });
+
+  it("exits cleanly without counting abort as a compaction failure when user aborts mid-compaction", async () => {
+    const { root, sessionsDir, config } = makeTempConfig();
+    config.maxContextTokens = 4_000;
+    config.compactThresholdRatio = 0.5;
+    const cm = new ContextManager(config, ["STABLE ".repeat(600)]);
+    const bus = new AgentEventBus();
+    const session = new SessionStore(sessionsDir, root, config.model);
+    session.appendMessage({ role: "user", content: "hi" });
+    session.appendMessage({ role: "assistant", content: "hello" });
+
+    const ac = new AbortController();
+    const provider: LLMProvider = {
+      name: "mock-abort-compact",
+      async *stream(): AsyncIterable<StreamChunk> {
+        ac.abort();
+        throw new Error("Aborted");
+      },
+    };
+
+    const loop = new ReActLoop(
+      config,
+      cm,
+      provider,
+      {
+        getToolSchemas: () => [],
+        executeBatch: async (b) => ({ turnId: b.turnId, step: b.step, results: [] }),
+      },
+      bus,
+      () => [],
+      () => 0,
+    );
+
+    const res = await loop.runTurn(session, "Trigger compact", ac.signal);
+    expect(res.aborted).toBe(true);
   });
 });
