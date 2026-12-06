@@ -199,6 +199,8 @@ export class PermissionGate {
         this.staticRules.allow.push(scopeRule);
       }
       this.onPersistAllowRule?.(scopeRule);
+    } else if (decision.decision === "deny") {
+      return { ...decision, userRejected: true };
     }
     return decision;
   }

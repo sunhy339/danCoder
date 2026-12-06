@@ -160,10 +160,22 @@ describe("Block 6: Frontend ChatStore & Authoritative State Sync", () => {
     const store = new ChatStore();
     store.applyAuthoritativeState(makeAppState({ timeline: [{ id: "u1", kind: "user", text: "Hello" }] }));
 
-    // Primary model streams partial thinking + text, then fails mid-stream
+    // Primary model streams partial thinking + text + speculative early tool, then fails mid-stream
     store.applyServerEvent({ type: "thinking_delta", sessionId: "sess_a", delta: "Primary half thought..." });
     store.applyServerEvent({ type: "text_delta", sessionId: "sess_a", delta: "Halfway corrupted" });
-    store.applyServerEvent({ type: "stream_reset", sessionId: "sess_a", reason: "model_fallback" });
+    store.applyServerEvent({
+      type: "tool_start",
+      sessionId: "sess_a",
+      callId: "spec_c1",
+      toolName: "read_file",
+      args: { path: "a.ts" },
+    });
+    store.applyServerEvent({
+      type: "stream_reset",
+      sessionId: "sess_a",
+      reason: "model_fallback",
+      discardedCallIds: ["spec_c1"],
+    });
 
     // Fallback model streams a clean response
     store.applyServerEvent({ type: "text_delta", sessionId: "sess_a", delta: "Clean fallback answer." });

@@ -1,3 +1,4 @@
+import path from "node:path";
 import { z } from "zod";
 import type {
   DanCoderConfig,
@@ -16,6 +17,49 @@ import type { HookEngine } from "./hookEngine.js";
 import type { PermissionGate } from "./permissionGate.js";
 import { guardToolOutput } from "./outputGuard.js";
 import { StreamingToolExecutor, type StreamingToolRunner } from "./streamingToolExecutor.js";
+
+export const DEFAULT_MAX_TOOL_CONCURRENCY = 10;
+
+export function getMaxToolConcurrency(): number {
+  const raw = Number.parseInt(process.env.DANCODER_MAX_TOOL_CONCURRENCY || "", 10);
+  if (Number.isFinite(raw) && raw >= 1 && raw <= 64) {
+    return raw;
+  }
+  return DEFAULT_MAX_TOOL_CONCURRENCY;
+}
+
+/**
+ * Bounded concurrency pool: runs at most `limit` async tasks simultaneously while preserving
+ * input order in the returned array.
+ */
+export async function runWithConcurrencyLimit<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const cap = Math.max(1, Math.min(limit, items.length));
+  const results = new Array<R>(items.length);
+  let nextIdx = 0;
+
+  const runWorker = async () => {
+    while (true) {
+      const idx = nextIdx++;
+      if (idx >= items.length) break;
+      results[idx] = await worker(items[idx], idx);
+    }
+  };
+
+  await Promise.all(Array.from({ length: cap }, () => runWorker()));
+  return results;
+}
+
+function normalizeCanonicalEditPath(rawPath: string, workspaceRoot?: string): string {
+  const trimmed = rawPath.trim();
+  if (!trimmed) return "";
+  const resolved = path.resolve(workspaceRoot || process.cwd(), trimmed);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
 
 const SEQUENTIAL_SAFE_TOOLS = new Set([
   "ask_user_question",
@@ -41,6 +85,7 @@ export function partitionToolCallBatch(
   calls: ToolCall[],
   registry: ReadonlyMap<string, Pick<ToolDefinition<any>, "readOnly">>,
   permissionMode: PermissionMode,
+  workspaceRoot?: string,
 ): ToolCallPartition[] {
   const canParallelEdit = permissionMode === "bypass" || permissionMode === "auto-edit";
   const partitions: ToolCallPartition[] = [];
@@ -63,17 +108,18 @@ export function partitionToolCallBatch(
     const isFileEdit = call.name === "edit_file" || call.name === "write_file";
     const rawPath =
       isFileEdit && call.arguments && typeof call.arguments === "object"
-        ? String((call.arguments as Record<string, unknown>).path ?? "").replace(/\\/g, "/").toLowerCase()
+        ? String((call.arguments as Record<string, unknown>).path ?? "")
         : "";
+    const canonicalPath = rawPath ? normalizeCanonicalEditPath(rawPath, workspaceRoot) : "";
 
-    if (canParallelEdit && isFileEdit && rawPath) {
+    if (canParallelEdit && isFileEdit && canonicalPath) {
       const prev = partitions[partitions.length - 1];
-      if (prev && prev.kind === "edit" && !editClaimedPaths.has(rawPath)) {
+      if (prev && prev.kind === "edit" && !editClaimedPaths.has(canonicalPath)) {
         prev.calls.push(call);
-        editClaimedPaths.add(rawPath);
+        editClaimedPaths.add(canonicalPath);
       } else {
         partitions.push({ kind: "edit", mode: "parallel", calls: [call] });
-        editClaimedPaths = new Set<string>([rawPath]);
+        editClaimedPaths = new Set<string>([canonicalPath]);
       }
       continue;
     }
@@ -235,7 +281,13 @@ export class ToolPipeline implements ToolPipelineExecutor {
     if (call.arguments && typeof call.arguments === "object" && "__parseError" in call.arguments) {
       return false;
     }
-    return this.permissionGate.wouldAutoAllow(def, call.arguments ?? {});
+    try {
+      const parsed = def.schema.safeParse(call.arguments ?? {});
+      if (!parsed.success) return false;
+      return this.permissionGate.wouldAutoAllow(def, parsed.data);
+    } catch {
+      return false;
+    }
   }
 
   createStreamingExecutor(
@@ -245,31 +297,118 @@ export class ToolPipeline implements ToolPipelineExecutor {
     return new StreamingToolExecutor(
       {
         canRunSpeculatively: (call) => this.canRunSpeculatively(call),
-        executeSingle: (call, sig) => this.executeSingle(call, sig),
+        executeSingle: (call, sig, isDiscarded) => this.executeSingle(call, sig, { isDiscarded }),
         executeRemainingBatch: (batch) => this.executeBatch(batch),
         onFirstEarlyStart,
+        maxConcurrency: getMaxToolConcurrency(),
       },
       abortSignal,
     );
   }
 
+  private describeShellCall(call: ToolCall): string {
+    const cmd =
+      call.arguments && typeof call.arguments === "object"
+        ? String((call.arguments as Record<string, unknown>).command ?? "").trim()
+        : "";
+    if (!cmd) return call.name;
+    const short = cmd.length > 48 ? `${cmd.slice(0, 48)}…` : cmd;
+    return `${call.name}(${short})`;
+  }
+
   async executeBatch(batch: ToolCallBatch): Promise<ToolResultBatch> {
     const mode = this.permissionGate.getMode();
-    const partitions = partitionToolCallBatch(batch.calls, this.registry, mode);
+    const partitions = partitionToolCallBatch(
+      batch.calls,
+      this.registry,
+      mode,
+      this.config.workspaceRoot,
+    );
     const resultMap = new Map<string, ToolResult>();
+    const maxConcurrency = getMaxToolConcurrency();
+    let failedShellDesc: string | null = null;
+    let batchUserRejected = false;
+
+    const emitSyntheticSkip = (call: ToolCall, content: string): ToolResult => {
+      const res: ToolResult = {
+        callId: call.id,
+        toolName: call.name,
+        content,
+        isError: true,
+        durationMs: 0,
+      };
+      this.eventBus.emit({
+        type: "tool_start",
+        callId: call.id,
+        toolName: call.name,
+        args: call.arguments,
+      });
+      this.eventBus.emit({
+        type: "tool_end",
+        callId: res.callId,
+        toolName: res.toolName,
+        isError: true,
+        summary: content.slice(0, 120),
+        output: content,
+        durationMs: 0,
+      });
+      return res;
+    };
 
     for (const part of partitions) {
       if (batch.abortSignal?.aborted) break;
       if (part.mode === "parallel") {
-        const settled = await Promise.all(
-          part.calls.map((call) => this.executeSingle(call, batch.abortSignal)),
+        const settled = await runWithConcurrencyLimit(
+          part.calls,
+          maxConcurrency,
+          (call) =>
+            this.executeSingle(call, batch.abortSignal, {
+              onUserRejected: () => {
+                batchUserRejected = true;
+              },
+            }),
         );
         for (const r of settled) resultMap.set(r.callId, r);
       } else {
         for (const call of part.calls) {
           if (batch.abortSignal?.aborted) break;
-          const res = await this.executeSingle(call, batch.abortSignal);
+
+          // Shell sibling cascade: if an earlier run_shell in this batch failed, skip dependent subsequent run_shell calls
+          if (failedShellDesc && call.name === "run_shell") {
+            const skipped = emitSyntheticSkip(
+              call,
+              `Cancelled: earlier shell command ${failedShellDesc} errored.`,
+            );
+            resultMap.set(skipped.callId, skipped);
+            continue;
+          }
+
+          // Interactive rejection cascade: if the user explicitly rejected an approval dialog in this batch,
+          // don't bombard them with more approval prompts for remaining approval-gated tools in the same batch.
+          if (batchUserRejected) {
+            const def = this.registry.get(call.name);
+            const autoAllowed = def
+              ? this.permissionGate.wouldAutoAllow(def, call.arguments ?? {})
+              : false;
+            if (!autoAllowed) {
+              const skipped = emitSyntheticSkip(
+                call,
+                "Cancelled: user rejected an earlier tool approval in this batch.",
+              );
+              resultMap.set(skipped.callId, skipped);
+              continue;
+            }
+          }
+
+          const res = await this.executeSingle(call, batch.abortSignal, {
+            onUserRejected: () => {
+              batchUserRejected = true;
+            },
+          });
           resultMap.set(res.callId, res);
+          if (call.name === "run_shell" && res.isError && !failedShellDesc) {
+            failedShellDesc = this.describeShellCall(call);
+          }
         }
       }
     }
@@ -284,28 +423,37 @@ export class ToolPipeline implements ToolPipelineExecutor {
     return { turnId: batch.turnId, step: batch.step, results: ordered };
   }
 
-  private async executeSingle(call: ToolCall, abortSignal?: AbortSignal): Promise<ToolResult> {
+  private async executeSingle(
+    call: ToolCall,
+    abortSignal?: AbortSignal,
+    opts?: { isDiscarded?: () => boolean; onUserRejected?: () => void },
+  ): Promise<ToolResult> {
     const startMs = Date.now();
-    this.eventBus.emit({
-      type: "tool_start",
-      callId: call.id,
-      toolName: call.name,
-      args: call.arguments,
-    });
+    const isSuppressed = () => Boolean(opts?.isDiscarded?.());
+    if (!isSuppressed()) {
+      this.eventBus.emit({
+        type: "tool_start",
+        callId: call.id,
+        toolName: call.name,
+        args: call.arguments,
+      });
+    }
 
     const emitAndReturn = (result: ToolResult): ToolResult => {
-      const firstLine = result.content.split(/\r?\n/)[0]?.slice(0, 120) ?? "";
-      this.eventBus.emit({
-        type: "tool_end",
-        callId: result.callId,
-        toolName: result.toolName,
-        isError: result.isError,
-        summary: firstLine,
-        output: result.content.slice(0, 16_000),
-        durationMs: result.durationMs,
-        truncatedRef: result.truncatedRef,
-        diff: result.diff,
-      });
+      if (!isSuppressed()) {
+        const firstLine = result.content.split(/\r?\n/)[0]?.slice(0, 120) ?? "";
+        this.eventBus.emit({
+          type: "tool_end",
+          callId: result.callId,
+          toolName: result.toolName,
+          isError: result.isError,
+          summary: firstLine,
+          output: result.content.slice(0, 16_000),
+          durationMs: result.durationMs,
+          truncatedRef: result.truncatedRef,
+          diff: result.diff,
+        });
+      }
       return result;
     };
 
@@ -360,6 +508,9 @@ export class ToolPipeline implements ToolPipelineExecutor {
     // 4. Permission Gate
     const decision = await this.permissionGate.authorize(call, tool, finalArgs, abortSignal);
     if (decision.decision === "deny") {
+      if (decision.userRejected) {
+        opts?.onUserRejected?.();
+      }
       return emitAndReturn({
         callId: call.id,
         toolName: call.name,
@@ -380,13 +531,16 @@ export class ToolPipeline implements ToolPipelineExecutor {
         sessionId: this.getSessionId(),
         abortSignal,
         sandbox: this.sandbox,
-        onOutput: (chunk) =>
-          this.eventBus.emit({
-            type: "tool_output_delta",
-            callId: call.id,
-            toolName: call.name,
-            chunk,
-          }),
+        onOutput: (chunk) => {
+          if (!isSuppressed()) {
+            this.eventBus.emit({
+              type: "tool_output_delta",
+              callId: call.id,
+              toolName: call.name,
+              chunk,
+            });
+          }
+        },
       });
       rawOutput = outcome.output;
       isError = Boolean(outcome.isError);

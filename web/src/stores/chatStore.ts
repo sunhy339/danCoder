@@ -113,6 +113,7 @@ export class ChatStore {
   private activeAssistantId: string | null = null;
   private activeThinkingId: string | null = null;
   private activeStepStreamIds = new Set<string>();
+  private lastThinkingStep = 0;
   private prevBusy = false;
   private streamMetrics = { startedAt: 0, lastDeltaAt: 0, chars: 0 };
 
@@ -361,15 +362,23 @@ export class ChatStore {
         const dropIds = new Set<string>(this.activeStepStreamIds);
         if (this.activeAssistantId) dropIds.add(this.activeAssistantId);
         if (this.activeThinkingId) dropIds.add(this.activeThinkingId);
-        if (dropIds.size > 0) {
-          updateTarget((prev) => prev.filter((it) => !dropIds.has(it.id)));
+        const dropCallIds = new Set<string>(
+          Array.isArray(ev.discardedCallIds) ? ev.discardedCallIds.map(String) : [],
+        );
+        if (dropIds.size > 0 || dropCallIds.size > 0) {
+          updateTarget((prev) =>
+            prev.filter((it) => {
+              if (dropIds.has(it.id)) return false;
+              if (it.kind === "tool" && dropCallIds.has(it.callId)) return false;
+              return true;
+            }),
+          );
         }
         this.resetStreamCursors();
         break;
       }
       case "tool_start": {
         this.activeAssistantId = null;
-        this.activeStepStreamIds.clear();
         const tid = this.activeThinkingId;
         this.activeThinkingId = null;
         const now = Date.now();
@@ -471,6 +480,10 @@ export class ChatStore {
       }
       case "status_update": {
         const nextBusy = ev.state !== "idle";
+        if (ev.state === "thinking" && typeof ev.step === "number" && ev.step !== this.lastThinkingStep) {
+          this.lastThinkingStep = ev.step;
+          this.activeStepStreamIds.clear();
+        }
         const curState = this.snapshot.appState;
         this.setSnapshot({
           agentStatus: { state: ev.state, step: ev.step, sessionId: evSid || undefined },
@@ -539,6 +552,7 @@ export class ChatStore {
         this.activeAssistantId = null;
         this.activeThinkingId = null;
         this.activeStepStreamIds.clear();
+        this.lastThinkingStep = 0;
         this.streamMetrics = { startedAt: 0, lastDeltaAt: 0, chars: 0 };
         const now = Date.now();
         updateTarget((prev) =>

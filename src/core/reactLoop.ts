@@ -401,6 +401,7 @@ export class ReActLoop {
             abortSignal,
           );
         } catch (err) {
+          const discardedCallIds = activeStreamExec?.getEarlyStartedCallIds() ?? [];
           activeStreamExec?.discard();
           activeStreamExec = undefined;
           if (err instanceof ContextLengthExceededError) {
@@ -418,8 +419,12 @@ export class ReActLoop {
             if (built.hasImages && !stripImagesForTurn && !abortSignal.aborted) {
               stripImagesForTurn = true;
               transitions.push("media_strip_retry");
-              if (streamedAnyToUI) {
-                this.eventBus.emit({ type: "stream_reset", reason: "media_strip" });
+              if (streamedAnyToUI || discardedCallIds.length > 0) {
+                this.eventBus.emit({
+                  type: "stream_reset",
+                  reason: "media_strip",
+                  discardedCallIds: discardedCallIds.length > 0 ? discardedCallIds : undefined,
+                });
               }
               this.eventBus.emit({
                 type: "system_notice",
@@ -433,8 +438,12 @@ export class ReActLoop {
             if (!emergencyCompacted) {
               emergencyCompacted = true;
               transitions.push("reactive_compact_retry");
-              if (streamedAnyToUI) {
-                this.eventBus.emit({ type: "stream_reset", reason: "reactive_compact" });
+              if (streamedAnyToUI || discardedCallIds.length > 0) {
+                this.eventBus.emit({
+                  type: "stream_reset",
+                  reason: "reactive_compact",
+                  discardedCallIds: discardedCallIds.length > 0 ? discardedCallIds : undefined,
+                });
               }
               this.emitStatus("compacting", step, built.estimatedTokens, activeModelOverride);
               this.eventBus.emit({
@@ -467,8 +476,12 @@ export class ReActLoop {
             activeModelOverride = candidateFallback;
             usedFallbackModel = candidateFallback;
             transitions.push("model_fallback_retry");
-            if (streamedAnyToUI) {
-              this.eventBus.emit({ type: "stream_reset", reason: "model_fallback" });
+            if (streamedAnyToUI || discardedCallIds.length > 0) {
+              this.eventBus.emit({
+                type: "stream_reset",
+                reason: "model_fallback",
+                discardedCallIds: discardedCallIds.length > 0 ? discardedCallIds : undefined,
+              });
             }
             this.eventBus.emit({
               type: "system_notice",

@@ -377,6 +377,8 @@ export interface ApprovalDecision {
   callId: string;
   decision: "allow" | "allow_session" | "allow_always" | "deny";
   reason?: string;
+  /** True when the user explicitly rejected an interactive approval prompt (vs static policy deny). */
+  userRejected?: boolean;
 }
 
 export interface UserQuestionOption {
@@ -430,6 +432,8 @@ export type AgentEvent =
   | {
       type: "stream_reset";
       reason: "model_fallback" | "reactive_compact" | "media_strip" | "empty_retry";
+      /** Speculative early-started tool call IDs discarded along with the failed stream. */
+      discardedCallIds?: string[];
     }
   | { type: "tool_start"; callId: string; toolName: string; args: Record<string, unknown> }
   | { type: "tool_output_delta"; callId: string; toolName: string; chunk: string }

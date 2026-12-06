@@ -12,33 +12,45 @@ export interface StreamingToolRunner {
   finalize(allCalls: ToolCall[], turnId: string, step: number): Promise<ToolResultBatch>;
   /** Diagnostic count of tool calls that launched early during LLM streaming. */
   getEarlyStartedCount(): number;
+  /** Call IDs of speculative tools that were started early during streaming. */
+  getEarlyStartedCallIds(): string[];
 }
 
 export interface StreamingToolExecutorHooks {
   /** Returns true only for concurrency-safe, read-only, non-interactive tools that never prompt. */
   canRunSpeculatively(call: ToolCall): boolean;
-  /** Executes a single early-started tool call with a child AbortSignal. */
-  executeSingle(call: ToolCall, abortSignal?: AbortSignal): Promise<ToolResult>;
+  /** Executes a single early-started tool call with a child AbortSignal and discard check. */
+  executeSingle(call: ToolCall, abortSignal?: AbortSignal, isDiscarded?: () => boolean): Promise<ToolResult>;
   /** Executes remaining calls (from the first write/barrier onward) with full order preservation. */
   executeRemainingBatch(batch: ToolCallBatch): Promise<ToolResultBatch>;
   /** Optional callback fired once when the first early tool begins running during streaming. */
   onFirstEarlyStart?: () => void;
+  /** Max concurrent speculative tool executions in flight (default 10). */
+  maxConcurrency?: number;
 }
 
 /**
- * Speculative Streaming Tool Executor with strict Write-Barrier ordering:
+ * Speculative Streaming Tool Executor with strict Write-Barrier ordering & bounded concurrency:
  * - While the LLM is still streaming tool calls in a turn, consecutive leading
- *   read-only, safe, non-interactive tool calls start executing in parallel immediately.
- * - The moment any write / shell / sequential / unknown / approval-gated tool arrives,
+ *   read-only, safe, non-interactive tool calls start executing in parallel immediately
+ *   (bounded by `maxConcurrency`).
+ * - The moment any write / shell / sequential / unknown / invalid / approval-gated tool arrives,
  *   a write barrier is raised: that tool and every subsequent tool in the turn wait until
  *   stream completion and execute in strict causal order after the early reads finish.
  * - On stream error, fallback retry, or user abort, `discard()` aborts only the child
- *   controller for speculative reads without disturbing the outer turn signal.
+ *   controller for speculative reads without disturbing the outer turn signal, and suppresses
+ *   late UI events from discarded runs.
  */
 export class StreamingToolExecutor implements StreamingToolRunner {
   private readonly childAbort = new AbortController();
   private readonly onParentAbort?: () => void;
   private readonly earlyPromises = new Map<string, Promise<ToolResult>>();
+  private readonly pendingQueue: Array<{
+    call: ToolCall;
+    resolve: (res: ToolResult) => void;
+  }> = [];
+  private activeCount = 0;
+  private readonly maxConcurrency: number;
   private barrierEncountered = false;
   private discarded = false;
   private notifiedFirstStart = false;
@@ -47,6 +59,7 @@ export class StreamingToolExecutor implements StreamingToolRunner {
     private readonly hooks: StreamingToolExecutorHooks,
     private readonly parentAbortSignal?: AbortSignal,
   ) {
+    this.maxConcurrency = Math.max(1, hooks.maxConcurrency ?? 10);
     if (parentAbortSignal) {
       if (parentAbortSignal.aborted) {
         this.childAbort.abort();
@@ -76,27 +89,68 @@ export class StreamingToolExecutor implements StreamingToolRunner {
       this.hooks.onFirstEarlyStart?.();
     }
 
-    const promise = this.hooks
-      .executeSingle(call, this.childAbort.signal)
-      .catch((err): ToolResult => ({
-        callId: call.id,
-        toolName: call.name,
-        content: `Tool execution failed: ${err instanceof Error ? err.message : String(err)}`,
-        isError: true,
-        durationMs: 0,
-      }));
+    const promise = new Promise<ToolResult>((resolve) => {
+      this.pendingQueue.push({ call, resolve });
+      this.pumpQueue();
+    });
     this.earlyPromises.set(call.id, promise);
+  }
+
+  private pumpQueue(): void {
+    while (this.activeCount < this.maxConcurrency && this.pendingQueue.length > 0) {
+      const next = this.pendingQueue.shift()!;
+      if (this.discarded || this.childAbort.signal.aborted) {
+        next.resolve({
+          callId: next.call.id,
+          toolName: next.call.name,
+          content: "Cancelled: speculative stream execution discarded.",
+          isError: true,
+          durationMs: 0,
+        });
+        continue;
+      }
+      this.activeCount += 1;
+      void this.hooks
+        .executeSingle(next.call, this.childAbort.signal, () => this.discarded)
+        .catch((err): ToolResult => ({
+          callId: next.call.id,
+          toolName: next.call.name,
+          content: `Tool execution failed: ${err instanceof Error ? err.message : String(err)}`,
+          isError: true,
+          durationMs: 0,
+        }))
+        .then((res) => {
+          this.activeCount -= 1;
+          next.resolve(res);
+          this.pumpQueue();
+        });
+    }
   }
 
   discard(): void {
     if (this.discarded) return;
     this.discarded = true;
     this.childAbort.abort();
+    // Resolve any queued-but-unstarted speculative promises immediately so nothing hangs
+    while (this.pendingQueue.length > 0) {
+      const next = this.pendingQueue.shift()!;
+      next.resolve({
+        callId: next.call.id,
+        toolName: next.call.name,
+        content: "Cancelled: speculative stream execution discarded.",
+        isError: true,
+        durationMs: 0,
+      });
+    }
     this.cleanupParentListener();
   }
 
   getEarlyStartedCount(): number {
     return this.earlyPromises.size;
+  }
+
+  getEarlyStartedCallIds(): string[] {
+    return [...this.earlyPromises.keys()];
   }
 
   async finalize(allCalls: ToolCall[], turnId: string, step: number): Promise<ToolResultBatch> {

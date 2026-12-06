@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { StreamingToolExecutor } from "../streamingToolExecutor.js";
-import { ToolPipeline } from "../toolPipeline.js";
+import { ToolPipeline, partitionToolCallBatch, runWithConcurrencyLimit } from "../toolPipeline.js";
 import { HookEngine } from "../hookEngine.js";
 import { PermissionGate } from "../permissionGate.js";
 import { createSandboxBackend } from "../sandbox.js";
@@ -214,6 +214,242 @@ describe("Block 9: StreamingToolExecutor & Multi-Provider Early Dispatch", () =>
       expect(res.usedFallbackModel).toBe("backup-model");
       expect(res.transitions).toContain("model_fallback_retry");
       expect(res.finalText).toBe("Recovered with v2");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("File #03 Deep Audit Fixes (StreamingToolExecutor.ts + toolOrchestration.ts)", () => {
+  it("enforces bounded concurrency limit in runWithConcurrencyLimit and StreamingToolExecutor", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const items = Array.from({ length: 12 }, (_, i) => i);
+    const out = await runWithConcurrencyLimit(items, 3, async (x) => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await delay(15);
+      inFlight -= 1;
+      return x * 2;
+    });
+    expect(peak).toBeLessThanOrEqual(3);
+    expect(out).toEqual(items.map((x) => x * 2));
+
+    let streamInFlight = 0;
+    let streamPeak = 0;
+    const exec = new StreamingToolExecutor({
+      maxConcurrency: 2,
+      canRunSpeculatively: () => true,
+      executeSingle: async (c) => {
+        streamInFlight += 1;
+        streamPeak = Math.max(streamPeak, streamInFlight);
+        await delay(15);
+        streamInFlight -= 1;
+        return { callId: c.id, toolName: c.name, content: "ok", isError: false, durationMs: 15 };
+      },
+      executeRemainingBatch: async () => ({ turnId: "t", step: 1, results: [] }),
+    });
+    const calls: ToolCall[] = Array.from({ length: 6 }, (_, i) => ({
+      id: `c_${i}`,
+      name: "read_file",
+      arguments: { path: `f${i}.ts` },
+    }));
+    for (const c of calls) exec.enqueue(c);
+    const res = await exec.finalize(calls, "t", 1);
+    expect(streamPeak).toBeLessThanOrEqual(2);
+    expect(res.results.length).toBe(6);
+  });
+
+  it("cascades cancellation across subsequent run_shell calls when an earlier shell errors, without harming read-only tools", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-shell-cascade-"));
+    try {
+      const cfg: DanCoderConfig = {
+        workspaceRoot: tmpDir,
+        sessionsDir: path.join(tmpDir, "sessions"),
+        baseUrl: "http://127.0.0.1:0",
+        apiKey: "k",
+        model: "m",
+        reasoningEffort: "none",
+        permissionMode: "bypass",
+        sandboxMode: "local",
+        dockerImage: "node:20",
+        maxContextTokens: 64000,
+        compactThresholdRatio: 0.85,
+        maxStepsPerTurn: 10,
+        toolOutputMaxLines: 200,
+        toolOutputMaxBytes: 16384,
+        toolTimeoutMs: 10000,
+        hooks: [],
+        mcpServers: [],
+        permissions: { allow: [], deny: [] },
+        providers: [],
+      };
+      const bus = new AgentEventBus();
+      const ranShells: string[] = [];
+      const ranReads: string[] = [];
+      const shellTool: ToolDefinition<{ command: string }> = {
+        name: "run_shell",
+        description: "shell",
+        readOnly: false,
+        riskLevel: "high",
+        schema: z.object({ command: z.string() }),
+        jsonSchema: { type: "object", properties: { command: { type: "string" } }, required: ["command"] },
+        execute: async (args) => {
+          ranShells.push(args.command);
+          if (args.command === "mkdir build") {
+            return { output: "Permission denied", isError: true };
+          }
+          return { output: "ok" };
+        },
+      };
+      const readTool: ToolDefinition<{ path: string }> = {
+        name: "read_file",
+        description: "read",
+        readOnly: true,
+        riskLevel: "safe",
+        schema: z.object({ path: z.string() }),
+        jsonSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+        execute: async (args) => {
+          ranReads.push(args.path);
+          return { output: `content:${args.path}` };
+        },
+      };
+      const pipeline = new ToolPipeline(
+        cfg,
+        [shellTool, readTool],
+        new HookEngine(tmpDir, []),
+        new PermissionGate("bypass", bus, { allow: [], deny: [] }),
+        createSandboxBackend(cfg),
+        bus,
+        () => path.join(tmpDir, "outputs"),
+        () => "s1",
+      );
+
+      // Invalid schema must fail speculative pre-check (F3-4)
+      expect(pipeline.canRunSpeculatively({ id: "bad", name: "read_file", arguments: {} })).toBe(false);
+      expect(pipeline.canRunSpeculatively({ id: "good", name: "read_file", arguments: { path: "a.ts" } })).toBe(true);
+
+      const batch = await pipeline.executeBatch({
+        turnId: "t1",
+        step: 1,
+        calls: [
+          { id: "sh1", name: "run_shell", arguments: { command: "mkdir build" } },
+          { id: "sh2", name: "run_shell", arguments: { command: "npm run build" } },
+          { id: "rd1", name: "read_file", arguments: { path: "README.md" } },
+        ],
+      });
+
+      expect(ranShells).toEqual(["mkdir build"]);
+      expect(ranReads).toEqual(["README.md"]);
+      expect(batch.results[0].isError).toBe(true);
+      expect(batch.results[1].isError).toBe(true);
+      expect(batch.results[1].content).toContain("Cancelled: earlier shell command run_shell(mkdir build) errored");
+      expect(batch.results[2].isError).toBe(false);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("canonicalizes alias file paths via path.resolve so ./src/a.ts and src/a.ts never edit in parallel", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-path-norm-"));
+    try {
+      const reg = new Map<string, { readOnly: boolean }>([
+        ["edit_file", { readOnly: false }],
+        ["write_file", { readOnly: false }],
+      ]);
+      const absA = path.join(tmpDir, "src", "a.ts");
+      const parts = partitionToolCallBatch(
+        [
+          { id: "e1", name: "edit_file", arguments: { path: "./src/a.ts" } },
+          { id: "e2", name: "edit_file", arguments: { path: "src/a.ts" } },
+          { id: "e3", name: "edit_file", arguments: { path: absA } },
+          { id: "e4", name: "edit_file", arguments: { path: "src/b.ts" } },
+        ],
+        reg,
+        "auto-edit",
+        tmpDir,
+      );
+      // e1, e2, e3 all target the same canonical file -> must be in separate partitions!
+      // e3 (a.ts) and e4 (b.ts) are disjoint -> can share the 3rd partition.
+      expect(parts.length).toBe(3);
+      expect(parts[0].calls.map((c) => c.id)).toEqual(["e1"]);
+      expect(parts[1].calls.map((c) => c.id)).toEqual(["e2"]);
+      expect(parts[2].calls.map((c) => c.id)).toEqual(["e3", "e4"]);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("cancels remaining approval-gated tools in a batch after the user interactively rejects an approval prompt", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-reject-cascade-"));
+    try {
+      const cfg: DanCoderConfig = {
+        workspaceRoot: tmpDir,
+        sessionsDir: path.join(tmpDir, "sessions"),
+        baseUrl: "http://127.0.0.1:0",
+        apiKey: "k",
+        model: "m",
+        reasoningEffort: "none",
+        permissionMode: "default",
+        sandboxMode: "local",
+        dockerImage: "node:20",
+        maxContextTokens: 64000,
+        compactThresholdRatio: 0.85,
+        maxStepsPerTurn: 10,
+        toolOutputMaxLines: 200,
+        toolOutputMaxBytes: 16384,
+        toolTimeoutMs: 10000,
+        hooks: [],
+        mcpServers: [],
+        permissions: { allow: [], deny: [] },
+        providers: [],
+      };
+      const bus = new AgentEventBus();
+      let approvalPrompts = 0;
+      bus.subscribe((ev) => {
+        if (ev.type === "ask_approval") {
+          approvalPrompts += 1;
+          ev.resolve({ callId: ev.request.callId, decision: "deny", reason: "No thanks" });
+        }
+      });
+
+      const writeTool: ToolDefinition<{ path: string }> = {
+        name: "write_file",
+        description: "write",
+        readOnly: false,
+        riskLevel: "moderate",
+        schema: z.object({ path: z.string() }),
+        jsonSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+        execute: async () => ({ output: "written" }),
+      };
+
+      const pipeline = new ToolPipeline(
+        cfg,
+        [writeTool],
+        new HookEngine(tmpDir, []),
+        new PermissionGate("default", bus, { allow: [], deny: [] }),
+        createSandboxBackend(cfg),
+        bus,
+        () => path.join(tmpDir, "outputs"),
+        () => "s_reject",
+      );
+
+      const batch = await pipeline.executeBatch({
+        turnId: "t1",
+        step: 1,
+        calls: [
+          { id: "w1", name: "write_file", arguments: { path: "a.ts" } },
+          { id: "w2", name: "write_file", arguments: { path: "b.ts" } },
+          { id: "w3", name: "write_file", arguments: { path: "c.ts" } },
+        ],
+      });
+
+      // User should only be prompted ONCE; w2 and w3 auto-cancel cleanly without popping 2 more modals!
+      expect(approvalPrompts).toBe(1);
+      expect(batch.results.length).toBe(3);
+      expect(batch.results[0].isError).toBe(true);
+      expect(batch.results[1].content).toContain("user rejected an earlier tool approval");
+      expect(batch.results[2].content).toContain("user rejected an earlier tool approval");
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
