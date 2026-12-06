@@ -132,12 +132,52 @@ function matchesRule(pattern: string, target: string): boolean {
   return false;
 }
 
+export interface ShadowedAllowRule {
+  allowRule: string;
+  shadowedBy: string;
+  source: "static" | "session";
+  fix: string;
+}
+
+/**
+ * Detects `allow` rules that are unreachable because a broader or identical `deny` rule
+ * always wins first during permission evaluation.
+ */
+export function detectShadowedAllowRules(
+  staticRules: PermissionRules,
+  sessionAllowed: readonly string[] = [],
+): ShadowedAllowRule[] {
+  const warnings: ShadowedAllowRule[] = [];
+  const check = (rule: string, source: "static" | "session") => {
+    const normalizedAllow = rule.endsWith("*") ? rule.slice(0, -1) : rule;
+    for (const deny of staticRules.deny) {
+      if (matchesRule(deny, rule) || matchesRule(deny, normalizedAllow)) {
+        warnings.push({
+          allowRule: rule,
+          shadowedBy: deny,
+          source,
+          fix: `Remove deny rule "${deny}" or delete unreachable ${source} allow rule "${rule}".`,
+        });
+        return;
+      }
+    }
+  };
+  for (const r of staticRules.allow) check(r, "static");
+  for (const r of sessionAllowed) check(r, "session");
+  return warnings;
+}
+
+export const DENIAL_TRACKER_MAX_CONSECUTIVE = 3;
+export const DENIAL_TRACKER_MAX_TOTAL = 20;
+
 /**
  * Node: tool_pipeline_in (Fine-Grained Rule-Based Permission Gate)
  * Supports permissionMode, settings.json allow/deny rules, and command-prefix session grants.
  */
 export class PermissionGate {
   private sessionAllowedRules = new Set<string>();
+  private consecutiveDenials = 0;
+  private totalDenials = 0;
 
   constructor(
     private mode: PermissionMode,
@@ -177,6 +217,42 @@ export class PermissionGate {
 
   clearSessionAllowed(): void {
     this.sessionAllowedRules.clear();
+    this.consecutiveDenials = 0;
+    this.totalDenials = 0;
+  }
+
+  detectShadowedRules(): ShadowedAllowRule[] {
+    return detectShadowedAllowRules(this.staticRules, [...this.sessionAllowedRules]);
+  }
+
+  getDenialStats(): { consecutiveDenials: number; totalDenials: number; thresholdReached: boolean } {
+    return {
+      consecutiveDenials: this.consecutiveDenials,
+      totalDenials: this.totalDenials,
+      thresholdReached:
+        this.consecutiveDenials >= DENIAL_TRACKER_MAX_CONSECUTIVE ||
+        this.totalDenials >= DENIAL_TRACKER_MAX_TOTAL,
+    };
+  }
+
+  private finalizeDecision(decision: ApprovalDecision): ApprovalDecision {
+    if (decision.decision === "deny") {
+      this.consecutiveDenials += 1;
+      this.totalDenials += 1;
+      if (
+        this.consecutiveDenials >= DENIAL_TRACKER_MAX_CONSECUTIVE ||
+        this.totalDenials >= DENIAL_TRACKER_MAX_TOTAL
+      ) {
+        const base = decision.reason ?? "Permission denied.";
+        return {
+          ...decision,
+          reason: `${base} [DenialTracker: ${this.consecutiveDenials} consecutive / ${this.totalDenials} total denials — stop retrying blocked tools and report what requires user permission or a different mode.]`,
+        };
+      }
+      return decision;
+    }
+    this.consecutiveDenials = 0;
+    return decision;
   }
 
   private isDeniedByStaticRules(scopeRules: string[]): string | null {
@@ -301,12 +377,12 @@ export class PermissionGate {
 
     // 4c. Non-interactive `dontAsk` mode: never block waiting for a human prompt; deny cleanly
     if (this.mode === "dontAsk") {
-      return {
+      return this.finalizeDecision({
         callId: call.id,
         decision: "deny",
         decisionSource: "dont_ask",
         reason: `Non-interactive 'dontAsk' mode: "${scopeRule}" requires explicit approval and was automatically denied.`,
-      };
+      });
     }
 
     const baseSummary = this.formatSummary(tool.name, validatedArgs);
@@ -335,16 +411,16 @@ export class PermissionGate {
       }
       this.onPersistAllowRule?.(scopeRule);
     } else if (decision.decision === "deny") {
-      return {
+      return this.finalizeDecision({
         ...decision,
         decisionSource: decision.decisionSource ?? "user",
         userRejected: true,
-      };
+      });
     }
-    return {
+    return this.finalizeDecision({
       ...decision,
       decisionSource: decision.decisionSource ?? "user",
-    };
+    });
   }
 
   private formatSummary(toolName: string, args: Record<string, unknown>): string {

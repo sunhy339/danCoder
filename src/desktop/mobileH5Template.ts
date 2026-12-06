@@ -1079,6 +1079,7 @@ export function renderMobileH5Html(): string {
         { value: "default", label: "default", desc: "写入与命令需确认" },
         { value: "auto-edit", label: "auto-edit", desc: "自动改代码，命令需确认" },
         { value: "plan", label: "plan", desc: "只读规划模式" },
+        { value: "dontAsk", label: "dontAsk", desc: "非交互静默拒绝未放行操作" },
         { value: "bypass", label: "bypass", desc: "自动放行非高危工具" },
       ];
       openPicker("切换权限模式", opts, (appState && appState.permissionMode) || "default", (v) => runSlashAction("/mode " + v));

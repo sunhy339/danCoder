@@ -18,7 +18,7 @@ export const SLASH_HINTS = [
 ];
 
 export const PERMISSION_ITEMS: Array<{
-  value: "default" | "auto-edit" | "plan" | "bypass";
+  value: "default" | "auto-edit" | "plan" | "dontAsk" | "bypass";
   label: string;
   shortLabel: string;
   desc: string;
@@ -43,6 +43,12 @@ export const PERMISSION_ITEMS: Array<{
     desc: "仅架构和推理，不操作文件",
   },
   {
+    value: "dontAsk",
+    label: "免打扰模式",
+    shortLabel: "免打扰",
+    desc: "非交互安全模式：未预先放行的写入/命令自动拒绝不弹窗",
+  },
+  {
     value: "bypass",
     label: "跳过权限",
     shortLabel: "跳过权限",
@@ -52,10 +58,10 @@ export const PERMISSION_ITEMS: Array<{
 ];
 
 export const PermissionModePopover: React.FC<{
-  value: "default" | "auto-edit" | "plan" | "bypass";
+  value: "default" | "auto-edit" | "plan" | "dontAsk" | "bypass";
   direction?: "up" | "down";
   workspaceRoot?: string;
-  onChange: (v: "default" | "auto-edit" | "plan" | "bypass") => void;
+  onChange: (v: "default" | "auto-edit" | "plan" | "dontAsk" | "bypass") => void;
 }> = ({ value, direction = "up", workspaceRoot, onChange }) => {
   const [open, setOpen] = useState(false);
   const [confirmBypassOpen, setConfirmBypassOpen] = useState(false);

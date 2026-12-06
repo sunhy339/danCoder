@@ -81,7 +81,7 @@ export interface AppState {
     proxyUrl?: string;
   }>;
   reasoningEffort: "none" | "low" | "medium" | "high";
-  permissionMode: "default" | "auto-edit" | "plan" | "bypass";
+  permissionMode: "default" | "auto-edit" | "plan" | "dontAsk" | "bypass";
   sandboxMode: "local" | "os-sandbox" | "docker";
   fastModel?: string;
   fallbackModel?: string;

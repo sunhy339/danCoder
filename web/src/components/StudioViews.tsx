@@ -247,6 +247,7 @@ export const SettingsView: React.FC<{
                         { value: "default", label: "询问权限", description: "读写文件与执行命令前确认", dotClass: "bg-blue-500" },
                         { value: "auto-edit", label: "自动编辑", description: "自动改代码，执行命令前确认", dotClass: "bg-emerald-500" },
                         { value: "plan", label: "规划模式", description: "仅只读分析与制定方案", dotClass: "bg-purple-500" },
+                        { value: "dontAsk", label: "免打扰模式", description: "未放行操作自动静默拒绝不弹窗", dotClass: "bg-amber-500" },
                         { value: "bypass", label: "Turbo 自动放行", description: "自动放行所有非高危操作", dotClass: "bg-rose-500" },
                       ]}
                       onChange={(v) => {

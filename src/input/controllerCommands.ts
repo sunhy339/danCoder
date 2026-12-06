@@ -42,6 +42,15 @@ export function handlePermissionsCommand(ctx: ControllerCommandContext, arg: str
 
   const staticRules = ctx.permissionGate.getStaticRules();
   const sessionRules = ctx.permissionGate.getSessionAllowed();
+  const shadowed = ctx.permissionGate.detectShadowedRules();
+  const shadowedSection =
+    shadowed.length > 0
+      ? [
+          "",
+          `Warning — Shadowed Allow Rules (${shadowed.length}):`,
+          ...shadowed.map((w) => `  ! "${w.allowRule}" (${w.source}) is shadowed by deny rule "${w.shadowedBy}". ${w.fix}`),
+        ]
+      : [];
   return [
     `Permission Mode: ${ctx.permissionGate.getMode()}`,
     `Persisted Allow Rules (${staticRules.allow.length}):`,
@@ -50,6 +59,7 @@ export function handlePermissionsCommand(ctx: ControllerCommandContext, arg: str
     sessionRules.length > 0 ? sessionRules.map((r) => `  ~ ${r}`).join("\n") : "  (none)",
     `Deny Rules (${staticRules.deny.length}):`,
     staticRules.deny.length > 0 ? staticRules.deny.map((r) => `  - ${r}`).join("\n") : "  (none)",
+    ...shadowedSection,
     "",
     "Usage: /permissions [remove <rule> | clear]",
   ].join("\n");

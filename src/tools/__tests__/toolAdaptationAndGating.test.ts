@@ -22,7 +22,7 @@ import {
   parseImApprovalReply,
 } from "../../desktop/imBotManager.js";
 import { HookEngine } from "../hookEngine.js";
-import { PermissionGate } from "../permissionGate.js";
+import { PermissionGate, detectShadowedAllowRules } from "../permissionGate.js";
 import { NativeOsSandbox } from "../sandbox.js";
 import {
   normalizeToolArguments,
@@ -475,5 +475,36 @@ describe("Stage 4: dontAsk PermissionMode, decisionSource & IM Permission Relay"
     } finally {
       im.dispose();
     }
+  });
+
+  it("detects shadowed allow rules and appends DenialTracker guidance after 3 consecutive denials (Stage 10)", async () => {
+    const shadowed = detectShadowedAllowRules(
+      { allow: ["run_shell:git push", "edit_file:src/*"], deny: ["run_shell"] },
+      ["run_shell:npm test"],
+    );
+    expect(shadowed).toHaveLength(2);
+    expect(shadowed[0]!.allowRule).toBe("run_shell:git push");
+    expect(shadowed[0]!.shadowedBy).toBe("run_shell");
+    expect(shadowed[1]!.source).toBe("session");
+
+    const bus = new AgentEventBus();
+    const gate = new PermissionGate("dontAsk", bus);
+    const shellTool: ToolDefinition<{ command: string }> = {
+      name: "run_shell",
+      description: "shell",
+      readOnly: false,
+      riskLevel: "high",
+      schema: z.object({ command: z.string() }),
+      jsonSchema: { type: "object", properties: { command: { type: "string" } }, required: ["command"] },
+      execute: async () => ({ output: "ok" }),
+    };
+
+    const d1 = await gate.authorize({ id: "c1", name: "run_shell", arguments: { command: "npm publish" } }, shellTool, { command: "npm publish" });
+    const d2 = await gate.authorize({ id: "c2", name: "run_shell", arguments: { command: "npm publish" } }, shellTool, { command: "npm publish" });
+    const d3 = await gate.authorize({ id: "c3", name: "run_shell", arguments: { command: "npm publish" } }, shellTool, { command: "npm publish" });
+    expect(d1.reason).not.toContain("DenialTracker:");
+    expect(d2.reason).not.toContain("DenialTracker:");
+    expect(d3.reason).toContain("DenialTracker: 3 consecutive");
+    expect(gate.getDenialStats().thresholdReached).toBe(true);
   });
 });
