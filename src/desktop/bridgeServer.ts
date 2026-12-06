@@ -18,6 +18,7 @@ import { estimateUsageCostUsd } from "../core/costEstimator.js";
 import { getEffectiveMaxContextTokens } from "../core/contextManager.js";
 import { detectModelFamily } from "../core/promptAdapter.js";
 import {
+  getProjectSessionsDir,
   removeProjectAllowRule,
   removeProjectDenyRule,
   saveProjectAllowRule,
@@ -1084,6 +1085,47 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+
+      if (method === "POST" && pathname === "/api/sessions/resume") {
+        const body = await readJsonBody(req);
+        const sessionId = String(body.sessionId ?? "").trim();
+        const workspacePath = String(body.workspacePath ?? "").trim();
+        if (!sessionId) {
+          sendJson(res, 400, { error: "sessionId is required" });
+          return;
+        }
+        if (workspacePath) {
+          const absTarget = path.resolve(workspacePath);
+          const absCurrent = path.resolve(controller.config.workspaceRoot);
+          if (absTarget.toLowerCase() !== absCurrent.toLowerCase() && fs.existsSync(absTarget)) {
+            controller.switchWorkspace(absTarget);
+            ptyManager.setCwd(absTarget);
+            sessionContextTokens.delete(controller.getSessionId());
+            workspaceRegistry.add(absTarget);
+          }
+        }
+        let ok = controller.resumeSessionById(sessionId);
+        if (!ok && !workspacePath) {
+          // Fallback: locate the session across other registered workspaces automatically
+          for (const ws of workspaceRegistry.list()) {
+            const sessionsDir = getProjectSessionsDir(ws.path);
+            const found = SessionStore.listSessions(sessionsDir, true).some((s) => s.sessionId === sessionId);
+            if (found) {
+              controller.switchWorkspace(ws.path);
+              ptyManager.setCwd(ws.path);
+              sessionContextTokens.delete(controller.getSessionId());
+              ok = controller.resumeSessionById(sessionId);
+              break;
+            }
+          }
+        }
+        if (!ok) {
+          sendJson(res, 404, { ok: false, error: "Session not found", state: buildStateSnapshot() });
+          return;
+        }
+        sendJson(res, 200, { ok: true, state: buildStateSnapshot() });
+        return;
+      }
 
       if (method === "POST" && pathname === "/api/sessions/rename") {
         const body = await readJsonBody(req);

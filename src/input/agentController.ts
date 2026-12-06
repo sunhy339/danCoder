@@ -669,6 +669,43 @@ export class AgentController {
     }
   }
 
+  /**
+   * Silently resume a persisted session by ID (or keep the current active session if ID matches).
+   * Does not emit chat-stream system_notice banners.
+   */
+  resumeSessionById(id: string): boolean {
+    const trimmed = id.trim();
+    if (!trimmed) return false;
+    if (trimmed === this.session.sessionId) return true;
+    const targetId =
+      trimmed.toLowerCase() === "last" || trimmed.toLowerCase() === "latest"
+        ? SessionStore.getLatestSessionId(this.config.sessionsDir)
+        : trimmed;
+    if (!targetId) return false;
+    const all = SessionStore.listSessions(this.config.sessionsDir, true);
+    if (!all.some((s) => s.sessionId === targetId)) return false;
+    this.session = new SessionStore(
+      this.config.sessionsDir,
+      this.config.workspaceRoot,
+      this.config.model,
+      targetId,
+    );
+    this.planTracker.switchSessionDir(this.session.sessionDir);
+    this.checkpointManager.switchSessionDir(this.session.sessionDir);
+    this.reactLoop.setCumulativeUsage(this.session.getCumulativeUsage());
+    this.permissionGate.clearSessionAllowed();
+    this.skillLoader.resetSessionActivations();
+    this.hookEngine.clearSessionCommandRules();
+    this.fileStateTracker.clear();
+    const savedMode =
+      this.sessionPermissionModes.get(targetId) ??
+      this.readPersistedSessionMode(this.session.sessionDir) ??
+      this.config.permissionMode ??
+      this.defaultPermissionMode;
+    this.applySessionPermissionMode(savedMode, false);
+    return true;
+  }
+
   listSavedSessions() {
     return SessionStore.listSessions(this.config.sessionsDir, false);
   }
@@ -1195,35 +1232,7 @@ export class AgentController {
           this.fileStateTracker.clear();
           this.applySessionPermissionMode(this.defaultPermissionMode, false);
         },
-        resumeSession: (id: string) => {
-          const targetId =
-            id.toLowerCase() === "last" || id.toLowerCase() === "latest"
-              ? SessionStore.getLatestSessionId(this.config.sessionsDir)
-              : id;
-          if (!targetId) return false;
-          const all = SessionStore.listSessions(this.config.sessionsDir, true);
-          if (!all.some((s) => s.sessionId === targetId)) return false;
-          this.session = new SessionStore(
-            this.config.sessionsDir,
-            this.config.workspaceRoot,
-            this.config.model,
-            targetId,
-          );
-          this.planTracker.switchSessionDir(this.session.sessionDir);
-          this.checkpointManager.switchSessionDir(this.session.sessionDir);
-          this.reactLoop.setCumulativeUsage(this.session.getCumulativeUsage());
-          this.permissionGate.clearSessionAllowed();
-    this.skillLoader.resetSessionActivations();
-    this.hookEngine.clearSessionCommandRules();
-          this.fileStateTracker.clear();
-          const savedMode =
-            this.sessionPermissionModes.get(targetId) ??
-            this.readPersistedSessionMode(this.session.sessionDir) ??
-            this.config.permissionMode ??
-            this.defaultPermissionMode;
-          this.applySessionPermissionMode(savedMode, false);
-          return true;
-        },
+        resumeSession: (id: string) => this.resumeSessionById(id),
         compactSession: async (focus?: string) => {
           const preNotes = await this.hookEngine.runSimpleEvent("PreCompact", {
             session_id: this.session.sessionId,

@@ -215,7 +215,26 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleNewSession = async () => {
+  const refreshWorkspaces = async () => {
+    try {
+      const res = await fetch("/api/workspaces");
+      if (res.ok) {
+        const d = (await res.json()) as { workspaces?: WorkspaceEntry[] };
+        if (Array.isArray(d.workspaces)) setWorkspaces(d.workspaces);
+      }
+    } catch {
+      // ignore transient errors
+    }
+  };
+
+  const handleNewSession = async (workspacePath?: string) => {
+    if (
+      workspacePath &&
+      state?.workspaceRoot &&
+      workspacePath.replace(/\\/g, "/").toLowerCase() !== state.workspaceRoot.replace(/\\/g, "/").toLowerCase()
+    ) {
+      await handleSwitchWorkspace(workspacePath);
+    }
     const res = await fetch("/api/action", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -230,22 +249,39 @@ export const App: React.FC = () => {
       chatStore.applyAuthoritativeState(data.state, { forceHydrate: true });
       setSessionTimeline(data.state.sessionId, []);
     }
+    void refreshWorkspaces();
   };
 
-  const handleResumeSession = async (id: string) => {
+  const handleResumeSession = async (id: string, workspacePath?: string) => {
+    const sameWorkspace =
+      !workspacePath ||
+      (state?.workspaceRoot &&
+        workspacePath.replace(/\\/g, "/").toLowerCase() === state.workspaceRoot.replace(/\\/g, "/").toLowerCase());
     const cachedLen = (chatStore.getSnapshot().timelinesBySession[id] ?? []).length;
-    if (state && state.sessionId === id && activeView === "chat" && cachedLen > 0) return;
-    const res = await fetch("/api/action", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ command: `/resume ${id}` }),
-    });
-    const data = (await res.json()) as { state?: AppState };
-    setActiveView("chat");
-    setActiveSubagentId(null);
-    chatStore.resetStreamCursors();
-    if (data.state) {
-      chatStore.applyAuthoritativeState(data.state);
+    if (state && state.sessionId === id && sameWorkspace && activeView === "chat" && cachedLen > 0) return;
+    try {
+      const res = await fetch("/api/sessions/resume", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId: id, workspacePath }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; state?: AppState };
+      setActiveView("chat");
+      setActiveSubagentId(null);
+      chatStore.resetStreamCursors();
+      if (res.ok && data.state) {
+        chatStore.applyAuthoritativeState(data.state, { forceHydrate: true });
+        void refreshWorkspaces();
+      } else {
+        // Session no longer exists on disk (e.g. unpersisted empty draft) — clean stale tab silently
+        setOpenSessionTabs((prev) => prev.filter((t) => t.sessionId !== id));
+        if (data.state) {
+          chatStore.applyAuthoritativeState(data.state);
+        }
+        void refreshWorkspaces();
+      }
+    } catch {
+      // ignore transient network errors without injecting chat error bubbles
     }
   };
 
@@ -262,6 +298,7 @@ export const App: React.FC = () => {
         setOpenSessionTabs((prev) =>
           prev.map((t) => (t.sessionId === sessionId ? { ...t, title } : t)),
         );
+        void refreshWorkspaces();
       }
     } catch {
       setShellError("重命名会话失败");
@@ -281,6 +318,8 @@ export const App: React.FC = () => {
         setOpenSessionTabs((prev) => prev.filter((t) => t.sessionId !== sessionId));
         if (state?.sessionId === sessionId) {
           await handleNewSession();
+        } else {
+          void refreshWorkspaces();
         }
       }
     } catch {
@@ -700,8 +739,8 @@ export const App: React.FC = () => {
                 notifications={notifications}
                 activeView={activeView}
                 onSelectView={(v) => openView(v)}
-                onNewSession={() => void handleNewSession()}
-                onResumeSession={(id) => void handleResumeSession(id)}
+                onNewSession={(wsPath) => void handleNewSession(wsPath)}
+                onResumeSession={(id, wsPath) => void handleResumeSession(id, wsPath)}
                 onRenameSession={(id, title) => void handleRenameSession(id, title)}
                 onDeleteSession={(id) => void handleDeleteSession(id)}
                 onAddWorkspace={() => void handleAddWorkspace()}

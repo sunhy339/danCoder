@@ -608,7 +608,7 @@ export class ChatStore {
       case "system_notice": {
         const msg = String(ev.message ?? "");
         if (
-          /^(Switched (permission mode|model|reasoning effort|sandbox)|Resumed session:|Started (?:a )?new session|Cleared (?:current )?session|Updated \w+ = )/i.test(
+          /^(Switched (permission mode|model|reasoning effort|sandbox)|Resumed session:|Session not found:|Started (?:a )?new session|Cleared (?:current )?session|Updated \w+ = )/i.test(
             msg,
           )
         ) {

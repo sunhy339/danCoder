@@ -43,8 +43,8 @@ interface SidebarProps {
   notifications: AppNotification[];
   activeView: MainView;
   onSelectView: (v: MainView) => void;
-  onNewSession: () => void;
-  onResumeSession: (id: string) => void;
+  onNewSession: (workspacePath?: string) => void;
+  onResumeSession: (id: string, workspacePath?: string) => void;
   onRenameSession?: (id: string, title: string) => void;
   onDeleteSession?: (id: string) => void;
   onAddWorkspace: () => void;
@@ -322,7 +322,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         <Hint label="新建对话">
           <button
-            onClick={onNewSession}
+            onClick={() => onNewSession()}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--dc-border)] bg-white text-zinc-600 shadow-[var(--dc-shadow-sm)] hover:border-[var(--dc-border-strong)] hover:text-zinc-900 cursor-pointer"
           >
             <Plus className="h-4 w-4" />
@@ -380,39 +380,76 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </div>
 
-        <div className="space-y-1">
+        {(() => {
+          const totalSessions = workspaceList.reduce((acc, ws) => {
+            const list = sameWorkspacePath(ws.path, workspaceRoot) ? sessions : (ws.sessions ?? []);
+            return acc + list.length;
+          }, 0);
+          if (totalSessions < 5 && !sessionFilter) return null;
+          return (
+            <div className="mb-2 mx-1 flex items-center gap-1.5 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2 py-1">
+              <Search className="h-3 w-3 shrink-0 text-[var(--dc-subtle)]" />
+              <input
+                value={sessionFilter}
+                onChange={(e) => setSessionFilter(e.target.value)}
+                placeholder="筛选全部项目会话..."
+                className="min-w-0 flex-1 bg-transparent text-[11.5px] text-[var(--dc-text)] outline-none placeholder:text-[var(--dc-subtle)]"
+              />
+              {sessionFilter && (
+                <button
+                  type="button"
+                  onClick={() => setSessionFilter("")}
+                  className="rounded p-0.5 text-[var(--dc-subtle)] hover:text-[var(--dc-text)] cursor-pointer"
+                  title="清空搜索"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          );
+        })()}
+
+        <div className="space-y-2">
           {workspaceList.map((ws) => {
             const isActiveWs = sameWorkspacePath(ws.path, workspaceRoot);
-            const isFolded = Boolean(collapsedWs[ws.path]);
+            const wsSessions = isActiveWs ? sessions : (ws.sessions ?? []);
+            const q = sessionFilter.trim().toLowerCase();
+            const filteredWsSessions = q
+              ? wsSessions.filter(
+                  (s) =>
+                    s.preview.toLowerCase().includes(q) || ws.name.toLowerCase().includes(q),
+                )
+              : wsSessions;
+            if (q && filteredWsSessions.length === 0 && !ws.name.toLowerCase().includes(q)) {
+              return null;
+            }
+            const isFolded = Boolean(collapsedWs[ws.path]) && !q;
             const menuOpen = openMenuPath === ws.path;
+            const sortedWsSessions = [...filteredWsSessions].sort((a, b) => {
+              const ap = pinnedSessions.includes(a.sessionId) ? 1 : 0;
+              const bp = pinnedSessions.includes(b.sessionId) ? 1 : 0;
+              if (ap !== bp) return bp - ap;
+              return b.createdAt - a.createdAt;
+            });
             return (
               <div key={ws.path} className="space-y-0.5">
                 <div
                   onClick={() => {
-                    if (!isActiveWs) {
-                      onSwitchWorkspace(ws.path);
-                    } else {
+                    if (wsSessions.length > 0) {
                       setCollapsedWs((prev) => ({ ...prev, [ws.path]: !prev[ws.path] }));
+                    } else if (!isActiveWs) {
+                      onSwitchWorkspace(ws.path);
                     }
                   }}
                   className={`group relative flex items-center justify-between rounded-lg px-2 py-1.5 text-[12.5px] transition-all cursor-pointer ${
                     isActiveWs
-                      ? "bg-zinc-200/60 font-medium text-zinc-900"
-                      : "font-normal text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900"
+                      ? "bg-zinc-200/60 font-semibold text-zinc-900"
+                      : "font-medium text-zinc-700 hover:bg-zinc-200/45 hover:text-zinc-900"
                   }`}
                 >
                   <span className="inline-flex min-w-0 items-center gap-1.5">
                     {isActiveWs ? (
-                      isFolded ? (
-                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                      ) : (
-                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                      )
-                    ) : (
-                      <span className="w-3.5 shrink-0" />
-                    )}
-                    {isActiveWs ? (
-                      <FolderOpen className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+                      <FolderOpen className="h-3.5 w-3.5 shrink-0 text-zinc-700" />
                     ) : (
                       <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
                     )}
@@ -422,15 +459,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     {ws.pinned && (
                       <Pin className="h-3 w-3 shrink-0 text-zinc-400" />
                     )}
+                    {wsSessions.length > 0 && isFolded && (
+                      <ChevronRight className="h-3 w-3 shrink-0 text-zinc-400" />
+                    )}
                   </span>
                   <div
                     className="flex shrink-0 items-center gap-0.5"
                     ref={menuOpen ? projMenuRef : undefined}
                     onClick={(e) => e.stopPropagation()}
                   >
-                    {isActiveWs && (
-                      <span className="font-mono text-[11px] text-zinc-400 group-hover:hidden">
-                        {sessions.length}
+                    {wsSessions.length > 0 && (
+                      <span className="font-mono text-[11px] tabular-nums text-zinc-400 group-hover:hidden">
+                        {wsSessions.length}
                       </span>
                     )}
                     <button
@@ -442,32 +482,38 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     >
                       <MoreHorizontal className="h-3.5 w-3.5" />
                     </button>
-                    {isActiveWs && (
-                      <button
-                        onClick={onNewSession}
-                        title="在此项目新建对话"
-                        className="hidden rounded p-0.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-800 group-hover:inline-flex cursor-pointer"
-                      >
-                        <SquarePen className="h-3.5 w-3.5" />
-                      </button>
-                    )}
+                    <button
+                      onClick={() => onNewSession(ws.path)}
+                      title={`在 ${ws.name} 新建对话`}
+                      className="hidden rounded p-0.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-800 group-hover:inline-flex cursor-pointer"
+                    >
+                      <SquarePen className="h-3.5 w-3.5" />
+                    </button>
 
                     {menuOpen && (
                       <div className="absolute right-0 top-8 z-40 w-52 rounded-2xl border border-zinc-200/90 bg-white p-1.5 shadow-xl text-[12.5px] font-normal">
                         <button
                           onClick={() => {
                             setOpenMenuPath(null);
-                            if (isActiveWs) {
-                              onNewSession();
-                            } else {
-                              onSwitchWorkspace(ws.path);
-                            }
+                            onNewSession(ws.path);
                           }}
                           className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
                         >
                           <SquarePen className="h-3.5 w-3.5 text-zinc-500" />
                           <span>新建对话</span>
                         </button>
+                        {!isActiveWs && (
+                          <button
+                            onClick={() => {
+                              setOpenMenuPath(null);
+                              onSwitchWorkspace(ws.path);
+                            }}
+                            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                          >
+                            <FolderOpen className="h-3.5 w-3.5 text-zinc-500" />
+                            <span>设为当前工作区</span>
+                          </button>
+                        )}
                         <button
                           onClick={() => {
                             setOpenMenuPath(null);
@@ -520,55 +566,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </div>
                 </div>
 
-                {isActiveWs && !isFolded && (
-                  <div className="space-y-0.5 pl-2.5">
-                    {sessions.length >= 4 && (
-                      <div className="mb-1.5 flex items-center gap-1.5 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2 py-1">
-                        <Search className="h-3 w-3 shrink-0 text-[var(--dc-subtle)]" />
-                        <input
-                          value={sessionFilter}
-                          onChange={(e) => setSessionFilter(e.target.value)}
-                          placeholder="搜索历史会话..."
-                          className="min-w-0 flex-1 bg-transparent text-[11.5px] text-[var(--dc-text)] outline-none placeholder:text-[var(--dc-subtle)]"
-                        />
-                        {sessionFilter && (
-                          <button
-                            type="button"
-                            onClick={() => setSessionFilter("")}
-                            className="rounded p-0.5 text-[var(--dc-subtle)] hover:text-[var(--dc-text)] cursor-pointer"
-                            title="清空搜索"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        )}
-                      </div>
-                    )}
-                    {sessions.length === 0 ? (
-                      <div className="px-3 py-2 text-[12px] text-zinc-400">暂无历史会话</div>
-                    ) : (() => {
-                      const q = sessionFilter.trim().toLowerCase();
-                      const visibleSessions = q
-                        ? sessions.filter((s) => s.preview.toLowerCase().includes(q))
-                        : sessions;
-                      if (visibleSessions.length === 0) {
-                        return (
-                          <div className="px-3 py-2 text-[12px] text-[var(--dc-muted)]">
-                            没有匹配的会话
-                          </div>
-                        );
-                      }
-                      const groups = groupSessionsByTime(visibleSessions, pinnedSessions);
-                      const showGroupHeaders = groups.length > 1 || visibleSessions.length >= 6;
-                      return groups.map((group) => (
-                        <div key={group.label} className="space-y-0.5">
-                          {showGroupHeaders && (
-                            <div className="px-3 pt-2 pb-0.5 text-[10.5px] font-medium tracking-wide text-[var(--dc-subtle)]">
-                              {group.label}
-                            </div>
-                          )}
-                          {group.items.map((s) => {
+                {!isFolded && sortedWsSessions.length > 0 && (
+                  <div className="space-y-0.5 pl-2">
+                    {sortedWsSessions.map((s) => {
                         const isPinned = pinnedSessions.includes(s.sessionId);
-                        const isActive = activeView === "chat" && s.sessionId === activeSessionId;
+                        const isActive = activeView === "chat" && isActiveWs && s.sessionId === activeSessionId;
                         const needsAttention = Boolean(attentionSessionIds?.has(s.sessionId));
                         const isRunning = runningSessionId === s.sessionId;
                         const isRenaming = renamingSessionId === s.sessionId;
@@ -582,9 +584,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         };
                         return (
                           <div
-                            key={s.sessionId}
+                            key={`${ws.path}::${s.sessionId}`}
                             onClick={() => {
-                              if (!isRenaming) onResumeSession(s.sessionId);
+                              if (!isRenaming) onResumeSession(s.sessionId, ws.path);
                             }}
                             onContextMenu={(e) => {
                               e.preventDefault();
@@ -625,7 +627,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                   ) : null}
                                   <span className="truncate text-[12.5px]">{s.preview}</span>
                                 </span>
-                                <span className={`shrink-0 text-[11px] text-zinc-400 ${isMenuOpen ? "hidden" : "group-hover:hidden"}`}>
+                                <span className={`shrink-0 text-[11px] tabular-nums text-zinc-400 ${isMenuOpen ? "hidden" : "group-hover:hidden"}`}>
                                   {formatRelTime(s.createdAt)}
                                 </span>
                                 <div
@@ -724,10 +726,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             )}
                           </div>
                         );
-                          })}
-                        </div>
-                      ));
-                    })()}
+                    })}
                   </div>
                 )}
               </div>

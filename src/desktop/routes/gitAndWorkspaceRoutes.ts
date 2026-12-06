@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
+import { SessionStore } from "../../core/sessionStore.js";
+import { getProjectSessionsDir } from "../../input/configLoader.js";
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 
 interface DetectedOpenTarget {
@@ -218,11 +220,22 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
         return true;
       }
 
+      const listWorkspacesWithSessions = () =>
+        workspaceRegistry.list().map((ws) => {
+          let sessions: ReturnType<typeof SessionStore.listSessions> = [];
+          try {
+            sessions = SessionStore.listSessions(getProjectSessionsDir(ws.path), false).slice(0, 30);
+          } catch {
+            sessions = [];
+          }
+          return { ...ws, sessions };
+        });
+
       // Multi-workspace management endpoints
       if (method === "GET" && pathname === "/api/workspaces") {
         sendJson(res, 200, {
           active: controller.config.workspaceRoot,
-          workspaces: workspaceRegistry.list(),
+          workspaces: listWorkspacesWithSessions(),
         });
         return true;
       }
@@ -250,7 +263,7 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
           ok: true,
           workspace,
           active: controller.config.workspaceRoot,
-          workspaces: workspaceRegistry.list(),
+          workspaces: listWorkspacesWithSessions(),
           ...(shouldSwitch ? { state: buildStateSnapshot() } : {}),
         });
         return true;
@@ -283,7 +296,7 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
           sendJson(res, 200, {
             ok: true,
             workspace: entry,
-            workspaces: workspaceRegistry.list(),
+            workspaces: listWorkspacesWithSessions(),
             state: buildStateSnapshot(),
           });
         } catch (err) {
@@ -312,7 +325,7 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
           ok: true,
           active: controller.config.workspaceRoot,
           state: buildStateSnapshot(),
-          workspaces: workspaceRegistry.list(),
+          workspaces: listWorkspacesWithSessions(),
         });
         return true;
       }
@@ -409,7 +422,7 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
           ok: true,
           active: controller.config.workspaceRoot,
           workspace: updated,
-          workspaces: workspaceRegistry.list(),
+          workspaces: listWorkspacesWithSessions(),
         });
         return true;
       }
@@ -425,7 +438,7 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
         sendJson(res, 200, {
           ok: true,
           active: controller.config.workspaceRoot,
-          workspaces: workspaceRegistry.list(),
+          workspaces: listWorkspacesWithSessions(),
         });
         return true;
       }

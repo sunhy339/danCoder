@@ -311,6 +311,7 @@ export interface WorkspaceEntry {
   name: string;
   pinned?: boolean;
   lastOpenedAt: number;
+  sessions?: SessionSummary[];
 }
 
 export interface DanCoderDesktopBridge {
