@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AgentEvent, DanCoderConfig, LLMProvider, StreamChunk } from "../../contracts/types.js";
 import { expandFileMentions } from "../mentionExpander.js";
+import { loadConfig } from "../configLoader.js";
 import { AgentController } from "../agentController.js";
 import { SessionStore } from "../../core/sessionStore.js";
 
@@ -236,5 +237,63 @@ describe("entry_input router, slash commands & mention expansion", () => {
     expect(freshCtrl.getSessionId()).toBe(firstId);
     const recent = freshCtrl.getRecentSessionMessages(5);
     expect(recent.some((m) => m.content.includes("777"))).toBe(true);
+  });
+
+  it("blocks slash-command path traversal, skips binary @mentions, guards NaN timeout env, persists sandboxMode, and keeps browser tools across switchWorkspace (File #21)", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-file21-"));
+    const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-file21-ws2-"));
+
+    // 1. Slash command traversal guard
+    fs.writeFileSync(path.join(tmp, "secret.md"), "TOP_SECRET_DATA", "utf8");
+    const cfg = makeConfig(tmp);
+    const ctrl = new AgentController(cfg, { provider: new SimpleMockProvider() });
+    const notices: string[] = [];
+    ctrl.eventBus.subscribe((ev) => {
+      if (ev.type === "system_notice") notices.push(ev.message);
+    });
+    await ctrl.submitInput("/../../secret");
+    expect(notices.some((n) => n.includes("Unknown command"))).toBe(true);
+    expect(notices.some((n) => n.includes("TOP_SECRET_DATA"))).toBe(false);
+
+    // 2. Binary NUL file skipped & large text bounded in expandFileMentions
+    fs.writeFileSync(path.join(tmp, "bin.dat"), Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x00, 0x01]));
+    fs.writeFileSync(path.join(tmp, "big.txt"), "A".repeat(200), "utf8");
+    const mentionRes = expandFileMentions("check @bin.dat and @big.txt", tmp, 64);
+    expect(mentionRes.attachments.some((a) => a.path === "bin.dat")).toBe(false);
+    const bigAtt = mentionRes.attachments.find((a) => a.path === "big.txt");
+    expect(bigAtt?.truncated).toBe(true);
+    expect(bigAtt?.content).toContain("...[truncated]");
+
+    // 3. Invalid DANCODER_STREAM_IDLE_TIMEOUT_MS must not become NaN
+    const prevEnv = process.env.DANCODER_STREAM_IDLE_TIMEOUT_MS;
+    process.env.DANCODER_STREAM_IDLE_TIMEOUT_MS = "not-a-number";
+    try {
+      const loaded = loadConfig({ workspaceRoot: tmp });
+      expect(loaded.streamIdleTimeoutMs).toBe(90_000);
+    } finally {
+      if (prevEnv === undefined) delete process.env.DANCODER_STREAM_IDLE_TIMEOUT_MS;
+      else process.env.DANCODER_STREAM_IDLE_TIMEOUT_MS = prevEnv;
+    }
+
+    // 4. /config set sandboxMode persists to .dancoder/settings.json
+    await ctrl.submitInput("/config set sandboxMode os-sandbox --project");
+    const savedProject = JSON.parse(fs.readFileSync(path.join(tmp, ".dancoder", "settings.json"), "utf8"));
+    expect(savedProject.sandboxMode).toBe("os-sandbox");
+
+    // 5. getSessionTimeline strips internal injected XML blocks & switchWorkspace preserves enabled browser tools
+    await ctrl.browserController.setEnabled(true);
+    ctrl.switchWorkspace(tmp2);
+    await ctrl.submitInput("/tools");
+    expect(notices.some((n) => n.includes("browser_open"))).toBe(true);
+
+    // Verify timeline strips <relevant-memories>/<hook-context>/<agent_team_directive>
+    await ctrl.submitInput("Hello <relevant-memories>secret mem</relevant-memories> <hook-context>h</hook-context> world");
+    const timeline = ctrl.getSessionTimeline(20);
+    const userEntry = timeline.find((x) => x.kind === "user");
+    expect(String(userEntry?.text ?? "")).not.toContain("secret mem");
+    expect(String(userEntry?.text ?? "")).toContain("Hello");
+    expect(String(userEntry?.text ?? "")).toContain("world");
+
+    ctrl.dispose();
   });
 });

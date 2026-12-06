@@ -306,12 +306,19 @@ export async function handleSlashCommand(
       return { handled: true, output: "Exiting DanCoder..." };
 
     default: {
-      // Check custom prompt template in .dancoder/commands/<cmd>.md
-      const templatePath = path.join(ctx.workspaceRoot, ".dancoder", "commands", `${cmd}.md`);
-      if (fs.existsSync(templatePath)) {
-        const template = fs.readFileSync(templatePath, "utf8");
-        const expanded = template.replace(/\$ARGUMENTS/g, arg);
-        return { handled: true, expandedPrompt: expanded };
+      // Check custom prompt template in .dancoder/commands/<cmd>.md (strictly safe filename, no traversal)
+      if (/^[a-z0-9_-]+$/i.test(cmd)) {
+        const commandsDir = path.resolve(ctx.workspaceRoot, ".dancoder", "commands");
+        const templatePath = path.resolve(commandsDir, `${cmd}.md`);
+        const insideCommands =
+          process.platform === "win32"
+            ? templatePath.toLowerCase().startsWith(commandsDir.toLowerCase() + path.sep)
+            : templatePath.startsWith(commandsDir + path.sep);
+        if (insideCommands && fs.existsSync(templatePath)) {
+          const template = fs.readFileSync(templatePath, "utf8");
+          const expanded = template.replace(/\$ARGUMENTS/g, arg);
+          return { handled: true, expandedPrompt: expanded };
+        }
       }
       // Check plugin-registered slash commands
       const pluginOut = await ctx.executePluginCommand(cmd, arg);

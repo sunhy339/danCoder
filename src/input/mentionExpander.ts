@@ -86,11 +86,24 @@ export function expandFileMentions(
           }
           continue;
         }
-        const buf = fs.readFileSync(abs);
-        const truncated = buf.byteLength > maxBytesPerFile;
+        const toRead = Math.min(stat.size, maxBytesPerFile + 1);
+        const buf = Buffer.alloc(toRead);
+        const fd = fs.openSync(abs, "r");
+        let bytesRead = 0;
+        try {
+          bytesRead = fs.readSync(fd, buf, 0, toRead, 0);
+        } finally {
+          fs.closeSync(fd);
+        }
+        const slice = buf.subarray(0, bytesRead);
+        // Skip binary files containing NUL bytes so we don't inject garbled binary into prompts
+        if (slice.subarray(0, Math.min(bytesRead, 4096)).includes(0)) {
+          continue;
+        }
+        const truncated = stat.size > maxBytesPerFile || bytesRead > maxBytesPerFile;
         const content = truncated
-          ? buf.subarray(0, maxBytesPerFile).toString("utf8") + "\n...[truncated]"
-          : buf.toString("utf8");
+          ? slice.subarray(0, Math.min(bytesRead, maxBytesPerFile)).toString("utf8") + "\n...[truncated]"
+          : slice.toString("utf8");
         attachments.push({ path: rawRel, content, truncated });
       }
     } catch {

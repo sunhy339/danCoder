@@ -645,7 +645,12 @@ export class AgentController {
           .filter(Boolean)
           .join("\n");
       }
-      return raw.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "").trim();
+      return raw
+        .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "")
+        .replace(/<relevant-memories>[\s\S]*?<\/relevant-memories>/gi, "")
+        .replace(/<hook-context>[\s\S]*?<\/hook-context>/gi, "")
+        .replace(/<agent_team_directive>[\s\S]*?<\/agent_team_directive>/gi, "")
+        .trim();
     };
 
     const items: Array<Record<string, unknown>> = [];
@@ -894,6 +899,7 @@ export class AgentController {
         this.sandbox.dispose?.();
         this.sandbox = createSandboxBackend(this.config);
         this.toolPipeline = this.createPipeline();
+        this.browserController.rebindToolPipeline(this.toolPipeline, this.config.workspaceRoot);
         this.reactLoop = this.createLoop();
       },
     };
@@ -944,11 +950,13 @@ export class AgentController {
     this.cachedModels = null;
     this.provider = this.buildProvider();
     this.toolPipeline = this.createPipeline();
+    this.browserController.rebindToolPipeline(this.toolPipeline, this.config.workspaceRoot);
     this.reactLoop = this.createLoop();
   }
 
   refreshToolPipeline(): void {
     this.toolPipeline = this.createPipeline();
+    this.browserController.rebindToolPipeline(this.toolPipeline, this.config.workspaceRoot);
     this.reactLoop = this.createLoop();
   }
 
@@ -975,6 +983,7 @@ export class AgentController {
     this.surfacedMemoryTopics.clear();
     this.diagnosticsEngine = new DiagnosticsEngine(resolved);
     this.repoMapEngine = new RepoMapEngine(resolved);
+    this.backgroundTasks.setWorkspaceRoot(resolved);
     this.persistentLsp.dispose();
     this.persistentLsp = new PersistentLspManager(resolved, this.config.lspServers ?? []);
 
@@ -995,6 +1004,7 @@ export class AgentController {
     this.sandbox.dispose?.();
     this.sandbox = createSandboxBackend(this.config);
     this.toolPipeline = this.createPipeline();
+    this.browserController.rebindToolPipeline(this.toolPipeline, resolved);
     this.reactLoop = this.createLoop();
     this.reactLoop.resetUsage();
     this.permissionGate.clearSessionAllowed();
@@ -1096,11 +1106,14 @@ export class AgentController {
         getSandboxMode: () => this.config.sandboxMode,
         setSandboxMode: (mode: SandboxMode) => {
           this.config.sandboxMode = mode;
+          this.sandbox.dispose?.();
           this.sandbox = createSandboxBackend(this.config);
           this.toolPipeline = this.createPipeline();
+          this.browserController.rebindToolPipeline(this.toolPipeline, this.config.workspaceRoot);
           this.reactLoop = this.createLoop();
         },
         clearSession: () => {
+          this.surfacedMemoryTopics.delete(this.session.sessionId);
           this.session = new SessionStore(
             this.config.sessionsDir,
             this.config.workspaceRoot,
@@ -1108,11 +1121,12 @@ export class AgentController {
           );
           this.planTracker.switchSessionDir(this.session.sessionDir);
           this.checkpointManager.switchSessionDir(this.session.sessionDir);
-          // Refresh ContextManager on explicit /clear so newly added skills & memories take effect
+          // Refresh ContextManager on explicit /clear so newly added skills, memories & repoMap take effect
           this.skillLoader.reload();
           this.contextManager = new ContextManager(this.config, [
             this.skillLoader.buildPromptSection(),
             this.memoryStore.buildPromptSection(),
+            this.repoMapEngine.buildCompactArchitectureHint(12),
           ]);
           this.reactLoop = this.createLoop();
           this.reactLoop.resetUsage();

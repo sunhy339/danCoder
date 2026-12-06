@@ -152,12 +152,34 @@ export class BrowserController {
     });
   }
 
+  private toolPipeline: ToolPipeline;
+  private workspaceRoot: string;
+
   constructor(
-    private readonly toolPipeline: ToolPipeline,
-    private readonly workspaceRoot: string,
+    toolPipeline: ToolPipeline,
+    workspaceRoot: string,
   ) {
+    this.toolPipeline = toolPipeline;
+    this.workspaceRoot = workspaceRoot;
     const detected = detectSystemBrowsers();
     this.channel = detected.edge ? "msedge" : "chrome";
+  }
+
+  /**
+   * Re-binds the controller to a newly rebuilt ToolPipeline (and optionally updated workspaceRoot),
+   * preserving browser tool registration if browser automation is currently enabled.
+   */
+  rebindToolPipeline(toolPipeline: ToolPipeline, workspaceRoot?: string): void {
+    this.toolPipeline = toolPipeline;
+    if (workspaceRoot) {
+      this.workspaceRoot = workspaceRoot;
+    }
+    if (this.enabled) {
+      this.toolPipeline.registerTools(this.createTools());
+      this.toolsRegistered = true;
+    } else {
+      this.toolsRegistered = false;
+    }
   }
 
   async setEnabled(enabled: boolean, options?: BrowserConfigOptions): Promise<BrowserStatus> {

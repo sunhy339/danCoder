@@ -395,6 +395,7 @@ export function handleConfigCommand(ctx: ControllerCommandContext, arg: string):
         return `Invalid sandboxMode "${rawVal}". Use: local | os-sandbox | docker.`;
       }
       ctx.config.sandboxMode = rawVal as SandboxMode;
+      patch.sandboxMode = rawVal;
       ctx.rebuildSandboxPipelineAndLoop();
     }
 

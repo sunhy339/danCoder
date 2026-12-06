@@ -56,6 +56,19 @@ interface PartialSettingsFile {
   providers?: ProviderProfile[];
 }
 
+function writeJsonAtomic(filePath: string, data: unknown): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2) + "\n", "utf8");
+  fs.renameSync(tmpPath, filePath);
+}
+
+function parsePositiveIntEnv(raw: string | undefined): number | undefined {
+  if (!raw) return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : undefined;
+}
+
 function readJsonFile(filePath: string): PartialSettingsFile {
   if (!fs.existsSync(filePath)) return {};
   try {
@@ -199,9 +212,8 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
       userSettings.autoVerify ??
       false,
     streamIdleTimeoutMs:
-      (process.env.DANCODER_STREAM_IDLE_TIMEOUT_MS
-        ? Number(process.env.DANCODER_STREAM_IDLE_TIMEOUT_MS)
-        : undefined) ??
+      overrides.streamIdleTimeoutMs ??
+      parsePositiveIntEnv(process.env.DANCODER_STREAM_IDLE_TIMEOUT_MS) ??
       projectSettings.streamIdleTimeoutMs ??
       userSettings.streamIdleTimeoutMs ??
       90_000,
@@ -289,14 +301,13 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
 export function saveUserProviderProfile(profile: ProviderProfile): string {
   const dir = path.join(os.homedir(), ".dancoder");
   const filePath = path.join(dir, "settings.json");
-  fs.mkdirSync(dir, { recursive: true });
   const existing = readJsonFile(filePath);
   const list = [...(existing.providers ?? [])].filter(
     (p) => p.name.toLowerCase() !== profile.name.toLowerCase(),
   );
   list.push(profile);
   const updated: PartialSettingsFile = { ...existing, providers: list };
-  fs.writeFileSync(filePath, JSON.stringify(updated, null, 2) + "\n", "utf8");
+  writeJsonAtomic(filePath, updated);
   return filePath;
 }
 
@@ -306,10 +317,9 @@ export function saveUserProviderProfile(profile: ProviderProfile): string {
 export function saveUserSettings(patch: PartialSettingsFile): string {
   const dir = path.join(os.homedir(), ".dancoder");
   const filePath = path.join(dir, "settings.json");
-  fs.mkdirSync(dir, { recursive: true });
   const existing = readJsonFile(filePath);
   const updated: PartialSettingsFile = { ...existing, ...patch };
-  fs.writeFileSync(filePath, JSON.stringify(updated, null, 2) + "\n", "utf8");
+  writeJsonAtomic(filePath, updated);
   return filePath;
 }
 
@@ -319,10 +329,9 @@ export function saveUserSettings(patch: PartialSettingsFile): string {
 export function saveProjectSettings(workspaceRoot: string, patch: PartialSettingsFile): string {
   const dir = path.join(workspaceRoot, ".dancoder");
   const filePath = path.join(dir, "settings.json");
-  fs.mkdirSync(dir, { recursive: true });
   const existing = readJsonFile(filePath);
   const updated: PartialSettingsFile = { ...existing, ...patch };
-  fs.writeFileSync(filePath, JSON.stringify(updated, null, 2) + "\n", "utf8");
+  writeJsonAtomic(filePath, updated);
   return filePath;
 }
 
@@ -332,7 +341,6 @@ export function saveProjectSettings(workspaceRoot: string, patch: PartialSetting
 export function saveProjectAllowRule(workspaceRoot: string, rule: string): string {
   const dir = path.join(workspaceRoot, ".dancoder");
   const filePath = path.join(dir, "settings.json");
-  fs.mkdirSync(dir, { recursive: true });
   const existing = readJsonFile(filePath);
   const allow = [...(existing.permissions?.allow ?? [])];
   if (!allow.includes(rule)) allow.push(rule);
@@ -343,7 +351,7 @@ export function saveProjectAllowRule(workspaceRoot: string, rule: string): strin
       allow,
     },
   };
-  fs.writeFileSync(filePath, JSON.stringify(updated, null, 2) + "\n", "utf8");
+  writeJsonAtomic(filePath, updated);
   return filePath;
 }
 
@@ -364,6 +372,6 @@ export function removeProjectAllowRule(workspaceRoot: string, rule: string): boo
       allow: nextAllow,
     },
   };
-  fs.writeFileSync(filePath, JSON.stringify(updated, null, 2) + "\n", "utf8");
+  writeJsonAtomic(filePath, updated);
   return true;
 }
