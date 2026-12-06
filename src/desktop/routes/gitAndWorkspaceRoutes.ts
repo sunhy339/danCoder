@@ -320,7 +320,7 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
         controller.switchWorkspace(absPath);
         ptyManager.setCwd(absPath);
         sessionContextTokens.delete(controller.getSessionId());
-        workspaceRegistry.add(absPath);
+        workspaceRegistry.add(absPath, { touch: false });
         sendJson(res, 200, {
           ok: true,
           active: controller.config.workspaceRoot,

@@ -112,9 +112,10 @@ export class WorkspaceRegistry {
       .map((e) => ({ ...e }));
   }
 
-  add(dirPath: string): WorkspaceEntry {
+  add(dirPath: string, options?: { touch?: boolean }): WorkspaceEntry {
     const abs = path.resolve(dirPath);
     const now = Date.now();
+    const shouldTouch = options?.touch ?? true;
     // Never pollute the global user workspace list with ephemeral OS temp dirs (e.g. from automated tests)
     if (this.isDefaultFile && isInsideTempDir(abs)) {
       return {
@@ -132,9 +133,12 @@ export class WorkspaceRegistry {
         path: abs,
         name: deriveWorkspaceName(abs),
         pinned: prev.pinned || undefined,
-        lastOpenedAt: now,
+        lastOpenedAt: shouldTouch ? now : prev.lastOpenedAt,
       };
       this.entries[existingIdx] = entry;
+      if (!shouldTouch) {
+        return { ...entry };
+      }
     } else {
       entry = {
         path: abs,
@@ -145,6 +149,13 @@ export class WorkspaceRegistry {
     }
     this.save();
     return { ...entry };
+  }
+
+  /**
+   * Promote a workspace to the top of the recency list (called when a real chat turn is started).
+   */
+  touch(dirPath: string): WorkspaceEntry {
+    return this.add(dirPath, { touch: true });
   }
 
   remove(dirPath: string): boolean {

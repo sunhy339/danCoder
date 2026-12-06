@@ -450,7 +450,7 @@ export async function startDesktopBridgeServer(
 
   // Multi-workspace registry (shared by Electron, --app, and --web modes)
   const workspaceRegistry = new WorkspaceRegistry({ filePath: options.workspacesFilePath });
-  workspaceRegistry.add(controller.config.workspaceRoot);
+  workspaceRegistry.add(controller.config.workspaceRoot, { touch: false });
 
   // Multi-channel IM Bot & Webhook notification manager
   const imBotManager = new ImBotManager({
@@ -1101,7 +1101,7 @@ export async function startDesktopBridgeServer(
             controller.switchWorkspace(absTarget);
             ptyManager.setCwd(absTarget);
             sessionContextTokens.delete(controller.getSessionId());
-            workspaceRegistry.add(absTarget);
+            workspaceRegistry.add(absTarget, { touch: false });
           }
         }
         let ok = controller.resumeSessionById(sessionId);
@@ -1368,6 +1368,8 @@ export async function startDesktopBridgeServer(
           sendJson(res, 400, { error: "text is required" });
           return;
         }
+        // Promote active workspace in recency list only when user actually invokes a turn
+        workspaceRegistry.touch(controller.config.workspaceRoot);
         if (clientMessageId) {
           const now = Date.now();
           for (const [k, ts] of recentChatMessageIds) {

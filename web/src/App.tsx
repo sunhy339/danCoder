@@ -379,7 +379,9 @@ export const App: React.FC = () => {
           agentTeam: Boolean(options?.agentTeam),
         }),
       });
-      if (!res.ok) {
+      if (res.ok) {
+        void refreshWorkspaces();
+      } else {
         const errData = (await res.json().catch(() => ({}))) as { error?: string };
         chatStore.applyServerEvent({ type: "agent_status", state: "idle", step: 0, sessionId: state?.sessionId });
         chatStore.applyServerEvent({

@@ -465,62 +465,40 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </span>
                   <div
                     className="flex shrink-0 items-center gap-0.5"
-                    ref={menuOpen ? projMenuRef : undefined}
                     onClick={(e) => e.stopPropagation()}
                   >
                     {wsSessions.length > 0 && (
-                      <span className="font-mono text-[11px] tabular-nums text-zinc-400 group-hover:hidden">
+                      <span className={`font-mono text-[11px] tabular-nums text-zinc-400 ${menuOpen ? "hidden" : "group-hover:hidden"}`}>
                         {wsSessions.length}
                       </span>
                     )}
-                    <button
-                      onClick={() => setOpenMenuPath(menuOpen ? null : ws.path)}
-                      title="项目更多操作"
-                      className={`rounded p-0.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-800 cursor-pointer ${
-                        menuOpen ? "inline-flex bg-zinc-200/70 text-zinc-800" : "hidden group-hover:inline-flex"
-                      }`}
+                    <DropdownMenu
+                      open={menuOpen}
+                      onOpenChange={(open) => setOpenMenuPath(open ? ws.path : null)}
                     >
-                      <MoreHorizontal className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      onClick={() => onNewSession(ws.path)}
-                      title={`在 ${ws.name} 新建对话`}
-                      className="hidden rounded p-0.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-800 group-hover:inline-flex cursor-pointer"
-                    >
-                      <SquarePen className="h-3.5 w-3.5" />
-                    </button>
-
-                    {menuOpen && (
-                      <div className="absolute right-0 top-8 z-40 w-52 rounded-2xl border border-zinc-200/90 bg-white p-1.5 shadow-xl text-[12.5px] font-normal">
+                      <DropdownMenuTrigger asChild>
                         <button
-                          onClick={() => {
-                            setOpenMenuPath(null);
-                            onNewSession(ws.path);
-                          }}
-                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                          type="button"
+                          title="项目更多操作"
+                          className={`rounded p-0.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-800 cursor-pointer outline-none ${
+                            menuOpen ? "inline-flex bg-zinc-200/70 text-zinc-800" : "hidden group-hover:inline-flex"
+                          }`}
                         >
+                          <MoreHorizontal className="h-3.5 w-3.5" />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" side="bottom" sideOffset={4} className="w-52">
+                        <DropdownMenuItem onSelect={() => onNewSession(ws.path)}>
                           <SquarePen className="h-3.5 w-3.5 text-zinc-500" />
                           <span>新建对话</span>
-                        </button>
+                        </DropdownMenuItem>
                         {!isActiveWs && (
-                          <button
-                            onClick={() => {
-                              setOpenMenuPath(null);
-                              onSwitchWorkspace(ws.path);
-                            }}
-                            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
-                          >
+                          <DropdownMenuItem onSelect={() => onSwitchWorkspace(ws.path)}>
                             <FolderOpen className="h-3.5 w-3.5 text-zinc-500" />
                             <span>设为当前工作区</span>
-                          </button>
+                          </DropdownMenuItem>
                         )}
-                        <button
-                          onClick={() => {
-                            setOpenMenuPath(null);
-                            onPinWorkspace(ws.path);
-                          }}
-                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
-                        >
+                        <DropdownMenuItem onSelect={() => onPinWorkspace(ws.path)}>
                           {ws.pinned ? (
                             <>
                               <PinOff className="h-3.5 w-3.5 text-zinc-500" />
@@ -532,37 +510,32 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               <span>置顶</span>
                             </>
                           )}
-                        </button>
-                        <button
-                          onClick={() => void openInExplorer(ws.path)}
-                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
-                        >
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => void openInExplorer(ws.path)}>
                           <FolderOpen className="h-3.5 w-3.5 text-zinc-500" />
                           <span>在文件资源管理器中打开</span>
-                        </button>
-                        <button
-                          onClick={() => {
-                            setOpenMenuPath(null);
-                            navigator.clipboard?.writeText(ws.path);
-                          }}
-                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
-                        >
+                        </DropdownMenuItem>
+                        <DropdownMenuItem onSelect={() => { navigator.clipboard?.writeText(ws.path); }}>
                           <Copy className="h-3.5 w-3.5 text-zinc-500" />
                           <span>复制路径</span>
-                        </button>
-                        <div className="my-1 h-[1px] bg-zinc-100" />
-                        <button
-                          onClick={() => {
-                            setOpenMenuPath(null);
-                            onRemoveWorkspace(ws.path);
-                          }}
-                          className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-rose-600 hover:bg-rose-50 cursor-pointer"
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          onSelect={() => onRemoveWorkspace(ws.path)}
+                          className="text-rose-600 focus:bg-rose-50 focus:text-rose-700"
                         >
                           <EyeOff className="h-3.5 w-3.5" />
                           <span>从侧边栏隐藏</span>
-                        </button>
-                      </div>
-                    )}
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                    <button
+                      onClick={() => onNewSession(ws.path)}
+                      title={`在 ${ws.name} 新建对话`}
+                      className="hidden rounded p-0.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-800 group-hover:inline-flex cursor-pointer"
+                    >
+                      <SquarePen className="h-3.5 w-3.5" />
+                    </button>
                   </div>
                 </div>
 
