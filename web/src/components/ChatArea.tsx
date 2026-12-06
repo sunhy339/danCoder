@@ -803,6 +803,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 setInput(e.target.value);
               }}
               onKeyDown={(e) => {
+                // Never intercept IME composition Enter/arrows (Chinese/Japanese/Korean input)
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (activePopoverMode) {
                   const len = activePopoverMode === "at" ? atFiles.length : slashMatches.length;
                   if (e.key === "ArrowDown") {

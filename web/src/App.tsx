@@ -14,6 +14,7 @@ import { SchedulesView } from "./components/SchedulesView";
 import { MobileConnectView } from "./components/MobileConnectView";
 import { TerminalDrawer } from "./components/TerminalDrawer";
 import { ActivityPopoverButton, OpenInEditorButton, SubagentDetailView } from "./components/TopBarExtras";
+import { StatusDot } from "./components/ui/Badge";
 import { TooltipProvider, Hint } from "./components/ui/tooltip";
 
 export const App: React.FC = () => {
@@ -744,6 +745,11 @@ export const App: React.FC = () => {
                   : [{ sessionId: state.sessionId, title: currentSess?.preview || "当前对话" }]
                 ).map((tab) => {
                   const isActiveTab = activeView === "chat" && state.sessionId === tab.sessionId;
+                  const tabNeedsAttention =
+                    (state.pendingApprovals ?? []).some((p) => p.sessionId === tab.sessionId) ||
+                    (state.pendingQuestions ?? []).some((q) => q.sessionId === tab.sessionId) ||
+                    (state.pendingPlanApprovals ?? []).some((p) => p.sessionId === tab.sessionId);
+                  const tabRunning = state.runningSessionId === tab.sessionId || (isActiveTab && busy);
                   return (
                     <div
                       key={tab.sessionId}
@@ -755,19 +761,19 @@ export const App: React.FC = () => {
                       }}
                       className={`group inline-flex max-w-[200px] shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
                         isActiveTab
-                          ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
-                          : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
+                          ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-2xs ring-1 ring-[var(--dc-border)]"
+                          : "text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
                       }`}
                     >
-                      <span
-                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                          isActiveTab && busy
-                            ? "animate-pulse bg-blue-600"
-                            : isActiveTab
-                              ? "bg-emerald-500"
-                              : "bg-zinc-300"
-                        }`}
-                      />
+                      {tabNeedsAttention ? (
+                        <StatusDot tone="warning" pulse title="等待审批或回复" />
+                      ) : tabRunning ? (
+                        <StatusDot tone="brand" pulse title="运行中" />
+                      ) : isActiveTab ? (
+                        <StatusDot tone="success" />
+                      ) : (
+                        <StatusDot tone="neutral" />
+                      )}
                       <span className="truncate">{tab.title}</span>
                       <button
                         onClick={(e) => {
@@ -775,7 +781,9 @@ export const App: React.FC = () => {
                           void handleCloseSessionTab(tab.sessionId);
                         }}
                         title="关闭对话标签"
-                        className="rounded p-0.5 text-zinc-400 opacity-60 hover:bg-zinc-200 hover:text-zinc-700 group-hover:opacity-100 cursor-pointer"
+                        className={`rounded p-0.5 text-[var(--dc-subtle)] hover:bg-[var(--dc-active)] hover:text-[var(--dc-text)] cursor-pointer ${
+                          isActiveTab ? "opacity-75 hover:opacity-100" : "opacity-0 group-hover:opacity-100"
+                        }`}
                       >
                         <X className="h-3 w-3" />
                       </button>

@@ -543,33 +543,33 @@ export const DiffView: React.FC<{
         <div className="max-h-96 overflow-auto font-mono text-[12px] leading-5">
           {splitRows.map((r, idx) =>
             r.hunk ? (
-              <div key={idx} className="bg-blue-50/70 px-3 py-0.5 text-[11.5px] font-semibold text-blue-700">
+              <div key={idx} className="bg-[var(--dc-info-soft)] px-3 py-0.5 text-[11.5px] font-semibold text-[var(--dc-info-ink)]">
                 {r.hunk}
               </div>
             ) : (
-              <div key={idx} className="grid grid-cols-2 divide-x divide-zinc-200/80">
+              <div key={idx} className="grid grid-cols-2 divide-x divide-[var(--dc-border)]">
                 <div
                   className={`flex px-2.5 ${
-                    r.left?.kind === "del" ? "bg-rose-50/80 text-rose-900" : "text-zinc-600"
+                    r.left?.kind === "del" ? "bg-[var(--dc-diff-del)] text-[var(--dc-er-ink)]" : "text-[var(--dc-text-2)]"
                   }`}
                 >
-                  <span className="mr-2 w-8 shrink-0 select-none text-right text-[11px] text-zinc-400">
+                  <span className="mr-2 w-8 shrink-0 select-none text-right text-[11px] text-[var(--dc-muted)] tabular-nums">
                     {r.left?.oldNo || ""}
                   </span>
-                  <span className="mr-1.5 w-3 shrink-0 select-none text-rose-500">
+                  <span className="mr-1.5 w-3 shrink-0 select-none text-[var(--dc-er)]">
                     {r.left?.kind === "del" ? "-" : " "}
                   </span>
                   <span className="whitespace-pre-wrap break-all">{r.left?.text ?? ""}</span>
                 </div>
                 <div
                   className={`flex px-2.5 ${
-                    r.right?.kind === "add" ? "bg-emerald-50/80 text-emerald-900" : "text-zinc-600"
+                    r.right?.kind === "add" ? "bg-[var(--dc-diff-add)] text-[var(--dc-ok-ink)]" : "text-[var(--dc-text-2)]"
                   }`}
                 >
-                  <span className="mr-2 w-8 shrink-0 select-none text-right text-[11px] text-zinc-400">
+                  <span className="mr-2 w-8 shrink-0 select-none text-right text-[11px] text-[var(--dc-muted)] tabular-nums">
                     {r.right?.newNo || ""}
                   </span>
-                  <span className="mr-1.5 w-3 shrink-0 select-none text-emerald-600">
+                  <span className="mr-1.5 w-3 shrink-0 select-none text-[var(--dc-ok)]">
                     {r.right?.kind === "add" ? "+" : " "}
                   </span>
                   <span className="whitespace-pre-wrap break-all">{r.right?.text ?? ""}</span>
@@ -603,9 +603,9 @@ export const DiffView: React.FC<{
             }
             const rowBg =
               row.kind === "add"
-                ? "bg-emerald-50/70"
+                ? "bg-[var(--dc-diff-add)]"
                 : row.kind === "del"
-                  ? "bg-rose-50/70"
+                  ? "bg-[var(--dc-diff-del)]"
                   : "";
             const numColor =
               row.kind === "add"

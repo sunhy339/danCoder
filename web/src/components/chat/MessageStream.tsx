@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Check, Copy, Loader2, RotateCcw } from "lucide-react";
 import type { CheckpointEntry, TimelineItem } from "../../types";
+import { StatusDot } from "../ui/Badge";
 import { DiffView, MarkdownView } from "../MarkdownView";
 import { ActivityGroup } from "../ActivityGroup";
 import { ApprovalCard, QuestionCard, TurnChangedFilesCard, UserMessageContent } from "./ChatCards";
@@ -412,15 +413,36 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
     );
   };
 
+  const latestRunningTool = useMemo(() => {
+    for (let i = timeline.length - 1; i >= 0; i -= 1) {
+      const it = timeline[i];
+      if (it.kind === "tool" && it.status === "running") {
+        const argHint =
+          (typeof it.args?.path === "string" && it.args.path) ||
+          (typeof it.args?.file_path === "string" && it.args.file_path) ||
+          (typeof it.args?.command === "string" && it.args.command.slice(0, 48)) ||
+          (typeof it.args?.query === "string" && it.args.query.slice(0, 40)) ||
+          "";
+        return { toolName: it.toolName, argHint };
+      }
+      if (it.kind === "user") break;
+    }
+    return null;
+  }, [timeline]);
+
   return (
     <>
       <div
         ref={scrollBoxRef}
+        style={{ overflowAnchor: "none" }}
+        onWheel={(e) => {
+          if (e.deltaY < -4) setIsNearBottom(false);
+        }}
         onScroll={() => {
           const el = scrollBoxRef.current;
           if (!el) return;
           const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-          setIsNearBottom(dist < 90);
+          setIsNearBottom(dist < 120);
 
           if (useVirtual) {
             if (scrollRafRef.current === null) {
@@ -450,10 +472,10 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
         className={
           timeline.length === 0
             ? "flex-1 flex flex-col justify-end px-8 pb-4"
-            : "flex-1 overflow-y-auto px-8 py-6"
+            : "flex-1 overflow-y-auto px-8 pt-6 pb-10"
         }
       >
-        <div className="mx-auto max-w-[780px] space-y-5">
+        <div className="mx-auto max-w-[780px] space-y-6">
           {timeline.length === 0 ? (
             <WelcomeHero wsName={wsName} />
           ) : useVirtual && virtualWin ? (
@@ -491,19 +513,25 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
           )}
 
           {busy && (
-            <div className="flex items-center gap-2.5 py-1 text-[13px] text-zinc-500">
-              <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
-              <span className="font-medium text-zinc-700">
-                {agentStatus.state === "tool_running"
-                  ? "正在执行工具..."
-                  : agentStatus.state === "waiting_approval"
-                    ? "等待你的权限确认..."
-                    : agentStatus.state === "compacting"
-                      ? "正在压缩上下文..."
-                      : "DanCoder 正在思考与生成..."}
+            <div className="inline-flex max-w-full items-center gap-2.5 rounded-full border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3.5 py-1.5 text-[12.5px] text-[var(--dc-text-2)] shadow-[var(--dc-shadow-sm)]">
+              {agentStatus.state === "waiting_approval" ? (
+                <StatusDot tone="warning" pulse size="md" />
+              ) : (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--dc-brand)]" />
+              )}
+              <span className="truncate font-medium text-[var(--dc-text)]">
+                {agentStatus.state === "waiting_approval"
+                  ? "等待你的权限确认..."
+                  : agentStatus.state === "compacting"
+                    ? "正在压缩上下文..."
+                    : latestRunningTool
+                      ? `正在执行 ${latestRunningTool.toolName}${latestRunningTool.argHint ? ` · ${latestRunningTool.argHint}` : ""}`
+                      : agentStatus.state === "tool_running"
+                        ? "正在执行工具..."
+                        : "DanCoder 正在思考与生成..."}
               </span>
-              <span className="font-mono text-[11.5px] text-zinc-400">
-                {elapsedSec.toFixed(1)}s{agentStatus.step > 0 ? ` · step ${agentStatus.step}` : ""}
+              <span className="shrink-0 font-mono text-[11px] text-[var(--dc-muted)] tabular-nums">
+                {elapsedSec.toFixed(1)}s{agentStatus.step > 0 ? ` · #${agentStatus.step}` : ""}
               </span>
             </div>
           )}

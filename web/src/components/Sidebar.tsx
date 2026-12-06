@@ -22,6 +22,7 @@ import {
   SquarePen,
   Store,
   Trash2,
+  X,
 } from "lucide-react";
 import type { AppNotification, SessionSummary, WorkspaceEntry } from "../types";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
@@ -185,6 +186,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   };
 
   const [pendingDeleteSession, setPendingDeleteSession] = useState<SessionSummary | null>(null);
+  const [sessionFilter, setSessionFilter] = useState("");
 
   const openInExplorer = async (targetPath: string) => {
     setOpenMenuPath(null);
@@ -520,11 +522,43 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
                 {isActiveWs && !isFolded && (
                   <div className="space-y-0.5 pl-2.5">
+                    {sessions.length >= 4 && (
+                      <div className="mb-1.5 flex items-center gap-1.5 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2 py-1">
+                        <Search className="h-3 w-3 shrink-0 text-[var(--dc-subtle)]" />
+                        <input
+                          value={sessionFilter}
+                          onChange={(e) => setSessionFilter(e.target.value)}
+                          placeholder="搜索历史会话..."
+                          className="min-w-0 flex-1 bg-transparent text-[11.5px] text-[var(--dc-text)] outline-none placeholder:text-[var(--dc-subtle)]"
+                        />
+                        {sessionFilter && (
+                          <button
+                            type="button"
+                            onClick={() => setSessionFilter("")}
+                            className="rounded p-0.5 text-[var(--dc-subtle)] hover:text-[var(--dc-text)] cursor-pointer"
+                            title="清空搜索"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    )}
                     {sessions.length === 0 ? (
                       <div className="px-3 py-2 text-[12px] text-zinc-400">暂无历史会话</div>
                     ) : (() => {
-                      const groups = groupSessionsByTime(sessions, pinnedSessions);
-                      const showGroupHeaders = groups.length > 1 || sessions.length >= 6;
+                      const q = sessionFilter.trim().toLowerCase();
+                      const visibleSessions = q
+                        ? sessions.filter((s) => s.preview.toLowerCase().includes(q))
+                        : sessions;
+                      if (visibleSessions.length === 0) {
+                        return (
+                          <div className="px-3 py-2 text-[12px] text-[var(--dc-muted)]">
+                            没有匹配的会话
+                          </div>
+                        );
+                      }
+                      const groups = groupSessionsByTime(visibleSessions, pinnedSessions);
+                      const showGroupHeaders = groups.length > 1 || visibleSessions.length >= 6;
                       return groups.map((group) => (
                         <div key={group.label} className="space-y-0.5">
                           {showGroupHeaders && (

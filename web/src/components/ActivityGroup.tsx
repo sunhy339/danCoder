@@ -559,10 +559,10 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
               <div key={item.id} className="relative">
                 <div
                   onClick={() => toggleRow(item.id)}
-                  className="group flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-[13px] text-zinc-700 hover:bg-[#F5F5F5] transition-colors cursor-pointer"
+                  className="group flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-[13px] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] transition-colors cursor-pointer"
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
-                    <span className="-ml-[17px] flex h-4 w-4 shrink-0 items-center justify-center bg-white">
+                    <span className="-ml-[17px] flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--dc-bg)]">
                       {isAwaitingApproval ? (
                         <span className="h-2 w-2 rounded-full bg-amber-500" />
                       ) : (
