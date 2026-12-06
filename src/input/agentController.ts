@@ -385,6 +385,7 @@ export class AgentController {
       skillTool,
       ...memoryTools,
       this.planTracker.createTool(),
+      ...this.planTracker.createTaskTools(),
       exitPlanTool,
       ...this.subagentRunner.createTools(),
       ...bgTaskTools,
@@ -456,6 +457,17 @@ export class AgentController {
       () => this.buildDurableProgressAnchor(),
       (recordCount, step) => {
         this.checkpointManager.beginTurn(`[auto-compact milestone @ step ${step}]`, recordCount);
+      },
+      () => {
+        const incomplete = this.planTracker.getIncompleteSteps();
+        if (incomplete.length === 0) return null;
+        return {
+          incompleteCount: incomplete.length,
+          snapshot: this.planTracker.formatSnapshot(),
+          incompleteSummary: incomplete
+            .map((s) => `- [${s.id}] (${s.status}) ${s.title}`)
+            .join("\n"),
+        };
       },
     );
   }

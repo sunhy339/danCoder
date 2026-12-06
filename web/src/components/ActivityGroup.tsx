@@ -381,7 +381,7 @@ function classifyTool(toolName: string): ToolCategory {
     return "read";
   }
   if (n.includes("grep") || n.includes("glob") || n.includes("find") || n.includes("search")) return "search";
-  if (n.includes("plan")) return "plan";
+  if (n.includes("plan") || n === "task_create" || n === "task_update" || n === "task_list") return "plan";
   if (n.includes("web") || n.includes("fetch")) return "web";
   return "other";
 }
@@ -426,7 +426,7 @@ function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
       (typeof args.description === "string" && args.description) ||
       "";
     return {
-      category: "other",
+      category: "subagent",
       label: task ? `派发子代理 [${role}] · ${task.slice(0, 42)}` : `派发子代理 [${role}]`,
     };
   }
@@ -524,6 +524,30 @@ function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
     };
   }
   if (cat === "plan") {
+    if (lowerName === "task_create") {
+      const t = typeof args.title === "string" ? args.title.trim() : "";
+      return { category: cat, label: t ? `新增任务 · ${t.slice(0, 44)}` : "新增任务" };
+    }
+    if (lowerName === "task_update") {
+      const tid = typeof args.task_id === "string" ? args.task_id : "";
+      const st = typeof args.status === "string" ? args.status : "";
+      const t = typeof args.title === "string" ? args.title.trim() : "";
+      const stMap: Record<string, string> = {
+        pending: "待处理",
+        in_progress: "进行中",
+        done: "已完成",
+        failed: "失败",
+        deleted: "已移除",
+      };
+      return {
+        category: cat,
+        label: tid ? `更新任务 ${tid}${t ? ` · ${t.slice(0, 32)}` : ""}` : "更新任务",
+        metaRight: st ? (stMap[st] || st) : undefined,
+      };
+    }
+    if (lowerName === "task_list") {
+      return { category: cat, label: "查看任务清单" };
+    }
     const goal = typeof args.goal === "string" ? args.goal : "";
     const steps = Array.isArray(args.steps) ? (args.steps as Array<{ status?: string }>) : [];
     const doneCount = steps.filter((s) => s.status === "done").length;

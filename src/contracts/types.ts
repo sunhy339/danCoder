@@ -402,7 +402,9 @@ export type PlanStepStatus = "pending" | "in_progress" | "done" | "failed";
 export interface PlanStep {
   id: string;
   title: string;
+  description?: string;
   status: PlanStepStatus;
+  blockedBy?: string[];
 }
 
 export interface PlanState {

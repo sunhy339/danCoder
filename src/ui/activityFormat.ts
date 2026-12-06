@@ -28,7 +28,7 @@ export function classifyToolName(toolName: string): ToolCategory {
     return "read";
   }
   if (n.includes("grep") || n.includes("glob") || n.includes("find") || n.includes("search")) return "search";
-  if (n.includes("plan")) return "plan";
+  if (n.includes("plan") || n === "task_create" || n === "task_update" || n === "task_list") return "plan";
   if (n.includes("web") || n.includes("fetch")) return "web";
   return "other";
 }

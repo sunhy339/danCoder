@@ -19,6 +19,53 @@ export interface ToolPipelineExecutor {
   executeBatch(batch: ToolCallBatch): Promise<ToolResultBatch>;
 }
 
+export interface ActivePlanStatus {
+  incompleteCount: number;
+  snapshot: string;
+  incompleteSummary: string;
+}
+
+const TASK_MANAGEMENT_TOOLS = new Set(["update_plan", "task_create", "task_update"]);
+const TASK_REMINDER_MARKER = "Task List Reminder:";
+export const TASK_REMINDER_TURN_INTERVAL = 6;
+
+/**
+ * Counts assistant turns since the last task-management tool call and since the last task reminder.
+ */
+export function computeTaskReminderTurnCounts(
+  messages: ReadonlyArray<{
+    role: string;
+    content?: string;
+    toolCalls?: Array<{ name: string }>;
+  }>,
+): { turnsSinceLastTaskOp: number; turnsSinceLastReminder: number } {
+  let foundTaskOp = false;
+  let foundReminder = false;
+  let turnsSinceLastTaskOp = 0;
+  let turnsSinceLastReminder = 0;
+
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role === "assistant") {
+      if (!foundTaskOp && m.toolCalls?.some((tc) => TASK_MANAGEMENT_TOOLS.has(tc.name))) {
+        foundTaskOp = true;
+      }
+      if (!foundTaskOp) turnsSinceLastTaskOp++;
+      if (!foundReminder) turnsSinceLastReminder++;
+    } else if (
+      !foundReminder &&
+      m.role === "user" &&
+      typeof m.content === "string" &&
+      m.content.includes(TASK_REMINDER_MARKER)
+    ) {
+      foundReminder = true;
+    }
+    if (foundTaskOp && foundReminder) break;
+  }
+
+  return { turnsSinceLastTaskOp, turnsSinceLastReminder };
+}
+
 /**
  * Node: core_transform_act (+ ring orchestrator)
  * Drives perceive -> decide -> act with soft doom-loop fuse, JSONL persistence,
@@ -47,6 +94,7 @@ export class ReActLoop {
     ) => Promise<{ ran: boolean; command?: string; passed: boolean; output?: string }>,
     private readonly getDurableAnchor?: () => string | null,
     private readonly onCompacted?: (recordCount: number, step: number) => void,
+    private readonly getPlanStatus?: () => ActivePlanStatus | null,
   ) {}
 
   getCumulativeUsage(): TokenUsage {
@@ -95,6 +143,7 @@ export class ReActLoop {
     const modifiedCodePaths = new Set<string>();
     let verifiedAfterEdit = false;
     let verificationNudged = false;
+    let planCompletionNudged = false;
 
     while (true) {
       if (abortSignal.aborted) {
@@ -132,6 +181,25 @@ export class ReActLoop {
           level: "info",
           message: `Injected & persisted ${steerNotes.length} mid-turn steer message(s).`,
         });
+      }
+
+      // Periodic Task List Reminder: keep living plan visible to the model on long runs without breaking KV-cache
+      if (this.getPlanStatus && this.config.permissionMode !== "plan") {
+        const planStatus = this.getPlanStatus();
+        if (planStatus && planStatus.incompleteCount > 0) {
+          const { turnsSinceLastTaskOp, turnsSinceLastReminder } = computeTaskReminderTurnCounts(
+            session.getActiveViewMessages(),
+          );
+          if (
+            turnsSinceLastTaskOp >= TASK_REMINDER_TURN_INTERVAL &&
+            turnsSinceLastReminder >= TASK_REMINDER_TURN_INTERVAL
+          ) {
+            session.appendMessage({
+              role: "user",
+              content: `<system-reminder>\n${TASK_REMINDER_MARKER} You have run ${turnsSinceLastTaskOp} steps without updating the task list. Keep it accurate using task_update (mark completed/in_progress/deleted) or task_create (add newly discovered subtasks/bugs/follow-ups).\n${planStatus.snapshot}\n</system-reminder>`,
+            });
+          }
+        }
       }
 
       const toolSchemas = this.toolPipeline.getToolSchemas();
@@ -293,6 +361,29 @@ export class ReActLoop {
             message: "Verification gate: nudging agent to verify modified code before finishing.",
           });
           continue;
+        }
+        // Plan Completion Gate: prevent premature finish while tracked tasks remain pending/in_progress
+        if (
+          this.getPlanStatus &&
+          !planCompletionNudged &&
+          step < stepLimit &&
+          this.config.permissionMode !== "plan" &&
+          stepResult.text.trim().length > 0
+        ) {
+          const planStatus = this.getPlanStatus();
+          if (planStatus && planStatus.incompleteCount > 0) {
+            planCompletionNudged = true;
+            session.appendMessage({
+              role: "user",
+              content: `<system-reminder>Plan Completion Gate: You are about to finish while ${planStatus.incompleteCount} task(s) in your plan are still incomplete:\n${planStatus.incompleteSummary}\nEither continue implementing and mark each finished task via task_update(status="done"), add any newly discovered work via task_create, or explicitly remove obsolete items with task_update(status="deleted") before giving your final reply.</system-reminder>`,
+            });
+            this.eventBus.emit({
+              type: "system_notice",
+              level: "info",
+              message: `Plan gate: ${planStatus.incompleteCount} task(s) remain incomplete; prompting agent to finish or update the plan.`,
+            });
+            continue;
+          }
         }
         finalText = stepResult.text;
         if (!finalText.trim() && !stepResult.thinking.trim()) {

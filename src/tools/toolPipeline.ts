@@ -156,10 +156,16 @@ export class ToolPipeline implements ToolPipelineExecutor {
     const readOnlyCalls: ToolCall[] = [];
     const mutatingCalls: ToolCall[] = [];
 
-    const INTERACTIVE_TOOLS = new Set(["ask_user_question", "exit_plan_mode"]);
+    const SEQUENTIAL_SAFE_TOOLS = new Set([
+      "ask_user_question",
+      "exit_plan_mode",
+      "update_plan",
+      "task_create",
+      "task_update",
+    ]);
     for (const call of batch.calls) {
       const def = this.registry.get(call.name);
-      if (def?.readOnly && !INTERACTIVE_TOOLS.has(call.name)) {
+      if (def?.readOnly && !SEQUENTIAL_SAFE_TOOLS.has(call.name)) {
         readOnlyCalls.push(call);
       } else {
         mutatingCalls.push(call);
