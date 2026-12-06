@@ -114,6 +114,8 @@ export interface DanCoderConfig {
   maxContextTokens: number;
   /** Per-model context window overrides (modelId -> max tokens). Takes precedence over global maxContextTokens. */
   modelContextLimits?: Record<string, number>;
+  /** Optional target output-token budget per turn with diminishing-returns stop guard (0/unset = disabled). */
+  turnTokenBudget?: number;
   compactThresholdRatio: number;
   maxStepsPerTurn: number;
   toolOutputMaxLines: number;

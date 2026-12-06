@@ -25,6 +25,7 @@ import {
 
 import type { StreamingToolRunner } from "../tools/streamingToolExecutor.js";
 import { enforceBatchToolResultBudget } from "../tools/outputGuard.js";
+import { createTurnBudgetTracker, evaluateTurnTokenBudget } from "./tokenBudget.js";
 
 export interface ToolPipelineExecutor {
   getToolSchemas(): LLMToolSchema[];
@@ -52,6 +53,7 @@ export type LoopTransitionReason =
   | "independent_verifier_gate"
   | "plan_completion_gate"
   | "stop_hook_blocking"
+  | "token_budget_continuation"
   | "doom_loop_reflect";
 
 export const MAX_OUTPUT_TOKENS_RECOVERY_LIMIT = 3;
@@ -129,13 +131,22 @@ export class ReActLoop {
     private readonly onBeforeStop?: (
       finalText: string,
       aborted: boolean,
-    ) => Promise<{ block?: boolean; reason?: string }>,
+      meta?: { stopHookActive: boolean; abortSignal?: AbortSignal },
+    ) => Promise<{
+      block?: boolean;
+      reason?: string;
+      blockingReasons?: string[];
+      preventContinuation?: boolean;
+      stopReason?: string;
+      warnings?: string[];
+    }>,
     private readonly runIndependentVerifier?: (
       userGoal: string,
       modifiedPaths: string[],
       finalText: string,
       abortSignal?: AbortSignal,
     ) => Promise<{ passed: boolean; summary: string; blockingIssues: string[] }>,
+    private readonly hasActiveBackgroundWork?: () => boolean,
   ) {}
 
   getCumulativeUsage(): TokenUsage {
@@ -190,6 +201,8 @@ export class ReActLoop {
     let pendingLearnedContextLimit: { model: string; limit: number } | undefined;
     let stopHookActive = false;
     let compactBreakerNotified = false;
+    let turnCompletionTokens = 0;
+    const turnBudgetTracker = createTurnBudgetTracker();
     const compactBreaker: AutoCompactBreakerState = {
       consecutiveFailures: 0,
       consecutiveRapidRefills: 0,
@@ -485,6 +498,7 @@ export class ReActLoop {
         }
 
         this.accumulateUsage(stepResult.usage);
+        turnCompletionTokens += stepResult.usage.completionTokens ?? 0;
         if (stepResult.usage.promptTokens > 0) {
           this.contextManager.calibrateFromUsage(built.estimatedTokens, stepResult.usage.promptTokens);
         }
@@ -635,18 +649,27 @@ export class ReActLoop {
           ) {
             const planStatus = this.getPlanStatus();
             if (planStatus && planStatus.incompleteCount > 0) {
-              planCompletionNudged = true;
-              transitions.push("plan_completion_gate");
-              session.appendMessage({
-                role: "user",
-                content: `<system-reminder>Plan Completion Gate: You are about to finish while ${planStatus.incompleteCount} task(s) in your plan are still incomplete:\n${planStatus.incompleteSummary}\nEither continue implementing and mark each finished task via task_update(status="done"), add any newly discovered work via task_create, or explicitly remove obsolete items with task_update(status="deleted") before giving your final reply.</system-reminder>`,
-              });
-              this.eventBus.emit({
-                type: "system_notice",
-                level: "info",
-                message: `Plan gate: ${planStatus.incompleteCount} task(s) remain incomplete; prompting agent to finish or update the plan.`,
-              });
-              continue;
+              if (this.hasActiveBackgroundWork?.()) {
+                // Background subagents are actively working: let the main turn end cleanly instead of busy-polling
+                this.eventBus.emit({
+                  type: "system_notice",
+                  level: "info",
+                  message: `后台子代理仍在运行，暂停催促剩余 ${planStatus.incompleteCount} 项计划任务，待后台回报后继续推进。`,
+                });
+              } else {
+                planCompletionNudged = true;
+                transitions.push("plan_completion_gate");
+                session.appendMessage({
+                  role: "user",
+                  content: `<system-reminder>Plan Completion Gate: You are about to finish while ${planStatus.incompleteCount} task(s) in your plan are still incomplete:\n${planStatus.incompleteSummary}\nEither continue implementing and mark each finished task via task_update(status="done"), add any newly discovered work via task_create, or explicitly remove obsolete items with task_update(status="deleted") before giving your final reply.</system-reminder>`,
+                });
+                this.eventBus.emit({
+                  type: "system_notice",
+                  level: "info",
+                  message: `Plan gate: ${planStatus.incompleteCount} task(s) remain incomplete; prompting agent to finish or update the plan.`,
+                });
+                continue;
+              }
             }
           }
 
@@ -700,21 +723,95 @@ export class ReActLoop {
           // 3f. Stop Hook Gate (in-loop, guarded by stopHookActive to prevent infinite loops)
           // Note: deliberately do NOT reset emergencyCompacted here to prevent compact->error->stop_hook spirals.
           if (this.onBeforeStop && !stopHookActive && !abortSignal.aborted && step < stepLimit) {
-            const stopRes = await this.onBeforeStop(stepResult.text, false);
-            if (stopRes?.block && stopRes.reason) {
-              stopHookActive = true;
-              maxOutputTokensRecoveryCount = 0;
-              transitions.push("stop_hook_blocking");
-              session.appendMessage({
-                role: "user",
-                content: `<system-reminder>Stop Hook Blocked Completion:\n${stopRes.reason}\nAddress the issue above before finishing.</system-reminder>`,
+            try {
+              const stopRes = await this.onBeforeStop(stepResult.text, false, {
+                stopHookActive,
+                abortSignal,
               });
+              for (const warning of stopRes?.warnings ?? []) {
+                this.eventBus.emit({
+                  type: "system_notice",
+                  level: "warn",
+                  message: warning,
+                });
+              }
+              if (abortSignal.aborted) {
+                aborted = true;
+                finalText = stepResult.text;
+                break;
+              }
+              if (stopRes?.preventContinuation) {
+                if (stopRes.stopReason) {
+                  this.eventBus.emit({
+                    type: "system_notice",
+                    level: "info",
+                    message: `Stop hook ended turn: ${stopRes.stopReason}`,
+                  });
+                }
+                finalText = stepResult.text;
+                break;
+              }
+              const blockReason =
+                stopRes?.blockingReasons && stopRes.blockingReasons.length > 0
+                  ? stopRes.blockingReasons.join("\n")
+                  : stopRes?.reason;
+              if (stopRes?.block && blockReason) {
+                stopHookActive = true;
+                maxOutputTokensRecoveryCount = 0;
+                transitions.push("stop_hook_blocking");
+                session.appendMessage({
+                  role: "user",
+                  content: `<system-reminder>Stop Hook Blocked Completion:\n${blockReason}\nAddress the issue above before finishing.</system-reminder>`,
+                });
+                this.eventBus.emit({
+                  type: "system_notice",
+                  level: "warn",
+                  message: `Stop hook requested continuation: ${blockReason}`,
+                });
+                continue;
+              }
+            } catch (hookErr) {
+              const msg = hookErr instanceof Error ? hookErr.message : String(hookErr);
               this.eventBus.emit({
                 type: "system_notice",
                 level: "warn",
-                message: `Stop hook requested continuation: ${stopRes.reason}`,
+                message: `Stop hook failed: ${msg}`,
+              });
+            }
+          }
+
+          // 3g. Optional Turn Token Budget Gate with diminishing-returns circuit breaker
+          if (
+            this.config.turnTokenBudget &&
+            this.config.turnTokenBudget > 0 &&
+            !abortSignal.aborted &&
+            step < stepLimit &&
+            this.config.permissionMode !== "plan" &&
+            !this.hasActiveBackgroundWork?.()
+          ) {
+            const budgetDecision = evaluateTurnTokenBudget(turnBudgetTracker, {
+              budget: this.config.turnTokenBudget,
+              usedTokens: turnCompletionTokens,
+            });
+            if (budgetDecision.action === "continue") {
+              transitions.push("token_budget_continuation");
+              session.appendMessage({
+                role: "user",
+                content: `<system-reminder>${budgetDecision.nudgeMessage}</system-reminder>`,
+              });
+              this.eventBus.emit({
+                type: "system_notice",
+                level: "info",
+                message: `任务预算进度 ${budgetDecision.pct}% (${budgetDecision.usedTokens.toLocaleString()}/${budgetDecision.budget.toLocaleString()} tokens)，继续推进第 ${budgetDecision.continuationCount} 次深度续跑...`,
               });
               continue;
+            }
+            if (budgetDecision.summary?.diminishingReturns) {
+              this.eventBus.emit({
+                type: "system_notice",
+                level: "info",
+                message: `任务预算检测到连续低增量输出（收益递减熔断），在 ${budgetDecision.summary.pct}% 处自动收尾。`,
+              });
             }
           }
 

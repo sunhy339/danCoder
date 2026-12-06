@@ -489,7 +489,13 @@ export class AgentController {
             .join("\n"),
         };
       },
-      (finalText, aborted) => this.hookEngine.runStop(finalText, aborted),
+      (finalText, aborted, meta) =>
+        this.hookEngine.runStop(finalText, aborted, {
+          stopHookActive: meta?.stopHookActive,
+          sessionId: this.session.sessionId,
+          permissionMode: this.permissionGate.getMode(),
+          abortSignal: meta?.abortSignal,
+        }),
       (userGoal, modifiedPaths, finalText, abortSignal) =>
         this.verifierGate.verify(
           this.config,
@@ -506,6 +512,7 @@ export class AgentController {
           },
           abortSignal,
         ),
+      () => this.subagentRunner.hasRunningSubagents(),
     );
   }
 
@@ -1425,10 +1432,14 @@ export class AgentController {
     this.checkpointManager.beginTurn(envelope.content, this.session.getRecordCount());
 
     try {
-      const hookNotes = await this.hookEngine.runSimpleEvent("UserPromptSubmit", {
-        prompt: envelope.content,
-        session_id: this.session.sessionId,
-      });
+      const hookNotes = await this.hookEngine.runSimpleEvent(
+        "UserPromptSubmit",
+        {
+          prompt: envelope.content,
+          session_id: this.session.sessionId,
+        },
+        this.activeAbort.signal,
+      );
       const finalPrompt =
         hookNotes.length > 0
           ? `${envelope.content}\n\n<hook-context>\n${hookNotes.join("\n")}\n</hook-context>`

@@ -118,6 +118,13 @@ export class SubagentRunner {
     }
   }
 
+  hasRunningSubagents(): boolean {
+    for (const rec of this.agents.values()) {
+      if (rec.status === "running") return true;
+    }
+    return false;
+  }
+
   private getIndexPath(): string {
     return path.join(this.deps.getParentSessionDir(), "subagents", "index.json");
   }

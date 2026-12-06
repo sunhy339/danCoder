@@ -345,7 +345,7 @@ export class ToolPipeline implements ToolPipelineExecutor {
     }
 
     // 3. PreToolUse Hook (dual-track)
-    const preHook = await this.hookEngine.runPreToolUse(call.name, parsed.data);
+    const preHook = await this.hookEngine.runPreToolUse(call.name, parsed.data, abortSignal);
     if (preHook.action === "block") {
       return emitAndReturn({
         callId: call.id,
@@ -397,7 +397,13 @@ export class ToolPipeline implements ToolPipelineExecutor {
     }
 
     // 6. PostToolUse Hook (dual-track)
-    const postHook = await this.hookEngine.runPostToolUse(call.name, finalArgs, rawOutput, isError);
+    const postHook = await this.hookEngine.runPostToolUse(
+      call.name,
+      finalArgs,
+      rawOutput,
+      isError,
+      abortSignal,
+    );
     if (postHook.extraNotes && postHook.extraNotes.length > 0) {
       rawOutput = `${rawOutput}\n\n${postHook.extraNotes.join("\n")}`;
     }
