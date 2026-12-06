@@ -234,6 +234,7 @@ export class PermissionGate {
         return {
           callId: call.id,
           decision: "deny",
+          decisionSource: "catastrophic",
           reason: "Blocked catastrophic command by security policy.",
         };
       }
@@ -248,13 +249,14 @@ export class PermissionGate {
       return {
         callId: call.id,
         decision: "deny",
+        decisionSource: "static_deny",
         reason: `Blocked by configured deny rule matching "${deniedRule}".`,
       };
     }
 
     // 2. Read-only tools are safe to auto-allow unless a PreToolUse hook explicitly forces interactive confirmation
     if (tool.readOnly && hookPermission?.decision !== "ask") {
-      return { callId: call.id, decision: "allow" };
+      return { callId: call.id, decision: "allow", decisionSource: "read_only" };
     }
 
     // 3. Plan mode forbids all side-effect tools (never bypassed by hook 'allow')
@@ -262,13 +264,14 @@ export class PermissionGate {
       return {
         callId: call.id,
         decision: "deny",
+        decisionSource: "plan_mode",
         reason: "Currently in read-only 'plan' mode. Side-effect tools are disabled.",
       };
     }
 
     // 4. Bypass mode always allows
     if (this.mode === "bypass") {
-      return { callId: call.id, decision: "allow" };
+      return { callId: call.id, decision: "allow", decisionSource: "bypass" };
     }
 
     const dangerousPrimitive =
@@ -281,19 +284,29 @@ export class PermissionGate {
     if (hookPermission?.decision !== "ask") {
       // PreToolUse hook 'allow' skips the interactive prompt after passing catastrophic + static deny + plan checks
       if (hookPermission?.decision === "allow") {
-        return { callId: call.id, decision: "allow" };
+        return { callId: call.id, decision: "allow", decisionSource: "hook_allow" };
       }
 
       if (this.mode === "auto-edit" && tool.riskLevel === "moderate") {
-        return { callId: call.id, decision: "allow" };
+        return { callId: call.id, decision: "allow", decisionSource: "auto_edit" };
       }
 
       if (!dangerousPrimitive) {
         const combinedAllow = [...this.staticRules.allow, ...this.sessionAllowedRules];
         if (this.isAllAllowedByRules(allScopeRules, combinedAllow)) {
-          return { callId: call.id, decision: "allow" };
+          return { callId: call.id, decision: "allow", decisionSource: "allow_rule" };
         }
       }
+    }
+
+    // 4c. Non-interactive `dontAsk` mode: never block waiting for a human prompt; deny cleanly
+    if (this.mode === "dontAsk") {
+      return {
+        callId: call.id,
+        decision: "deny",
+        decisionSource: "dont_ask",
+        reason: `Non-interactive 'dontAsk' mode: "${scopeRule}" requires explicit approval and was automatically denied.`,
+      };
     }
 
     const baseSummary = this.formatSummary(tool.name, validatedArgs);
@@ -322,9 +335,16 @@ export class PermissionGate {
       }
       this.onPersistAllowRule?.(scopeRule);
     } else if (decision.decision === "deny") {
-      return { ...decision, userRejected: true };
+      return {
+        ...decision,
+        decisionSource: decision.decisionSource ?? "user",
+        userRejected: true,
+      };
     }
-    return decision;
+    return {
+      ...decision,
+      decisionSource: decision.decisionSource ?? "user",
+    };
   }
 
   private formatSummary(toolName: string, args: Record<string, unknown>): string {

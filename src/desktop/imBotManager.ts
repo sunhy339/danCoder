@@ -94,11 +94,43 @@ function maskSecret(val: string): string {
   return `${val.slice(0, 4)}••••${val.slice(-4)}`;
 }
 
+const APPROVAL_CODE_ALPHABET = "abcdefghijkmnopqrstuvwxyz"; // 25 letters (omits 'l' to avoid 1/I confusion)
+const IM_APPROVAL_REPLY_RE = /^\s*(y|yes|approve|允许|同意|n|no|deny|拒绝)\s+([a-km-z]{5})\s*$/i;
+
+/**
+ * Generates a deterministic 5-letter lowercase phone-friendly approval code (omits 'l').
+ */
+export function generateShortApprovalCode(seed: string): string {
+  const hash = crypto.createHash("sha256").update(seed).digest();
+  let code = "";
+  for (let i = 0; i < 5; i++) {
+    code += APPROVAL_CODE_ALPHABET[hash[i]! % APPROVAL_CODE_ALPHABET.length];
+  }
+  return code;
+}
+
+/**
+ * Strictly parses an IM permission approval reply (`yes <5-letter-code>` or `no <5-letter-code>`).
+ * Returns null for ordinary chat messages so casual conversation never accidentally triggers approvals.
+ */
+export function parseImApprovalReply(
+  text: string,
+): { behavior: "allow" | "deny"; code: string } | null {
+  const m = IM_APPROVAL_REPLY_RE.exec(text || "");
+  if (!m) return null;
+  const verb = m[1]!.toLowerCase();
+  const code = m[2]!.toLowerCase();
+  const allow = verb === "y" || verb === "yes" || verb === "approve" || verb === "允许" || verb === "同意";
+  return { behavior: allow ? "allow" : "deny", code };
+}
+
 export interface ImBotCallbacks {
   getStatusText: () => string;
   interruptCurrent: () => void;
   startNewSession: () => string;
   runPromptAndGetReply: (prompt: string) => Promise<string>;
+  /** Optional multi-source racing hook: resolves a pending tool approval from IM. Returns true if claimed. */
+  resolvePendingApproval?: (callId: string, decision: "allow" | "deny") => boolean;
 }
 
 /**
@@ -119,6 +151,9 @@ export class ImBotManager {
   private feishuWsClient: { close?: (params?: { force?: boolean }) => void } | null = null;
   private feishuSeenMsgIds = new Set<string>();
   private logs: ImLogEntry[] = [];
+  private activeTelegramChatId: number | null = null;
+  private pendingRelayByCode = new Map<string, { callId: string; toolName: string; summary: string }>();
+  private relayCodeByCallId = new Map<string, string>();
 
   constructor(private readonly callbacks: ImBotCallbacks) {
     this.config = this.loadConfig();
@@ -296,6 +331,11 @@ export class ImBotManager {
           // Run asynchronously so Feishu event ack returns within 3s
           void (async () => {
             try {
+              const relayRes = this.tryHandleApprovalReply(text, "feishu");
+              if (relayRes.matched) {
+                await replyText(msgId, relayRes.reply);
+                return;
+              }
               if (text === "/help" || text === "/start") {
                 await replyText(
                   msgId,
@@ -505,7 +545,13 @@ export class ImBotManager {
   }
 
   private async handleTelegramMessage(chatId: number, text: string): Promise<void> {
+    this.activeTelegramChatId = chatId;
     try {
+      const relayRes = this.tryHandleApprovalReply(text, "telegram");
+      if (relayRes.matched) {
+        await this.sendTelegramText(chatId, relayRes.reply);
+        return;
+      }
       if (text === "/start" || text === "/help") {
         await this.sendTelegramText(
           chatId,
@@ -678,8 +724,105 @@ export class ImBotManager {
     }
   }
 
+  /**
+   * Registers a pending tool approval request for IM remote approval and pushes a short-code prompt
+   * to any connected Telegram chat. Returns the generated 5-letter short code.
+   */
+  relayApprovalRequest(req: {
+    callId: string;
+    toolName: string;
+    summary: string;
+    riskLevel?: string;
+  }): string {
+    const existing = this.relayCodeByCallId.get(req.callId);
+    if (existing) return existing;
+
+    let code = generateShortApprovalCode(req.callId);
+    let salt = 0;
+    while (this.pendingRelayByCode.has(code) && salt < 10) {
+      salt += 1;
+      code = generateShortApprovalCode(`${req.callId}:${salt}`);
+    }
+    this.pendingRelayByCode.set(code, {
+      callId: req.callId,
+      toolName: req.toolName,
+      summary: req.summary,
+    });
+    this.relayCodeByCallId.set(req.callId, code);
+
+    const riskTag = req.riskLevel ? ` [${req.riskLevel}]` : "";
+    const promptText =
+      `⚠️ DanCoder 权限审批请求${riskTag}\n` +
+      `工具: ${req.toolName}\n` +
+      `详情: ${req.summary.slice(0, 240)}\n\n` +
+      `回复 "yes ${code}" 允许，或 "no ${code}" 拒绝。`;
+
+    if (this.telegramRunning && this.config.telegram.botToken) {
+      const targetChatIds = new Set<string>();
+      if (this.activeTelegramChatId !== null) {
+        targetChatIds.add(String(this.activeTelegramChatId));
+      } else {
+        for (const id of this.config.telegram.allowedChatIds.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean)) {
+          targetChatIds.add(id);
+        }
+      }
+      for (const cid of targetChatIds) {
+        void this.sendTelegramText(cid, promptText).catch(() => {});
+      }
+    }
+    this.pushLog("system", "out", `已转发审批请求 ${req.toolName} (code=${code})`);
+    return code;
+  }
+
+  /**
+   * Clears a relayed approval code once resolved by local UI, abort, or another channel.
+   */
+  clearRelayedApproval(callId: string): void {
+    const code = this.relayCodeByCallId.get(callId);
+    if (!code) return;
+    this.relayCodeByCallId.delete(callId);
+    this.pendingRelayByCode.delete(code);
+  }
+
+  /**
+   * Checks whether an inbound IM message is a structured permission reply (`yes <code>` / `no <code>`)
+   * and claims the pending approval via `callbacks.resolvePendingApproval`.
+   */
+  tryHandleApprovalReply(
+    text: string,
+    channel: "telegram" | "feishu",
+  ): { matched: true; reply: string } | { matched: false } {
+    const parsed = parseImApprovalReply(text);
+    if (!parsed) return { matched: false };
+
+    const entry = this.pendingRelayByCode.get(parsed.code);
+    if (!entry) {
+      return {
+        matched: true,
+        reply: `审批码 "${parsed.code}" 不存在或已被其他终端处理。`,
+      };
+    }
+
+    this.clearRelayedApproval(entry.callId);
+    const claimed = this.callbacks.resolvePendingApproval?.(entry.callId, parsed.behavior) ?? false;
+    if (!claimed) {
+      return {
+        matched: true,
+        reply: `审批 [${entry.toolName}] (${parsed.code}) 已被其他终端处理。`,
+      };
+    }
+    const actionLabel = parsed.behavior === "allow" ? "已允许" : "已拒绝";
+    this.pushLog(channel, "in", `远程审批 ${actionLabel}: ${entry.toolName} (${parsed.code})`);
+    return {
+      matched: true,
+      reply: `✅ ${actionLabel}工具调用: ${entry.toolName} (${parsed.code})`,
+    };
+  }
+
   dispose(): void {
     this.stopTelegram();
     this.stopFeishuBot();
+    this.pendingRelayByCode.clear();
+    this.relayCodeByCallId.clear();
   }
 }

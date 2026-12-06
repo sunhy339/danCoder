@@ -98,10 +98,13 @@ export async function startDesktopBridgeServer(
   >();
   const pendingContinues = new Map<string, (d: ContinueDecision) => void>();
 
+  let imBotManagerRef: ImBotManager | null = null;
+
   const clearPendingPrompts = (sessionId?: string) => {
     for (const [callId, entry] of [...pendingApprovals.entries()]) {
       if (sessionId && entry.sessionId !== sessionId) continue;
       pendingApprovals.delete(callId);
+      imBotManagerRef?.clearRelayedApproval(callId);
       try {
         entry.resolve({ callId, decision: "deny", reason: "Session interrupted or ended." });
       } catch {
@@ -351,6 +354,7 @@ export async function startDesktopBridgeServer(
         request: ev.request as unknown as Record<string, unknown>,
         sessionId: sid,
       });
+      imBotManagerRef?.relayApprovalRequest(ev.request);
       broadcast({ type: "ask_approval", request: ev.request, sessionId: sid });
       return;
     }
@@ -422,7 +426,21 @@ export async function startDesktopBridgeServer(
         systemPrompt: `You are DanCoder responding via IM remote control. Current workspace: ${controller.config.workspaceRoot}. Be concise, clear, and helpful.`,
       });
     },
+    resolvePendingApproval: (callId: string, decision: "allow" | "deny") => {
+      const entry = pendingApprovals.get(callId);
+      if (!entry) return false;
+      pendingApprovals.delete(callId);
+      entry.resolve({
+        callId,
+        decision,
+        decisionSource: "im_relay",
+        reason: decision === "deny" ? "Denied via IM permission relay" : undefined,
+      });
+      broadcast({ type: "state_snapshot", state: buildStateSnapshot() });
+      return true;
+    },
   });
+  imBotManagerRef = imBotManager;
 
   // Zero-dependency scheduled tasks & notification engine
   const schedulerEngine = new SchedulerEngine({
@@ -1238,9 +1256,11 @@ export async function startDesktopBridgeServer(
           return;
         }
         pendingApprovals.delete(callId);
+        imBotManager.clearRelayedApproval(callId);
         entry.resolve({
           callId,
           decision: (body.decision as ApprovalDecision["decision"]) ?? "deny",
+          decisionSource: "user",
           reason: typeof body.reason === "string" ? body.reason : undefined,
           feedback: typeof body.feedback === "string" ? body.feedback : undefined,
         });

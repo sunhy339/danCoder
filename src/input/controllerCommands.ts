@@ -384,8 +384,8 @@ export function handleConfigCommand(ctx: ControllerCommandContext, arg: string):
       ctx.config.reasoningEffort = rawVal as ReasoningEffort;
       patch.reasoningEffort = rawVal;
     } else if (canonical === "permissionMode") {
-      if (!["default", "auto-edit", "plan", "bypass"].includes(rawVal)) {
-        return `Invalid permissionMode "${rawVal}". Use: default | auto-edit | plan | bypass.`;
+      if (!["default", "auto-edit", "plan", "dontAsk", "bypass"].includes(rawVal)) {
+        return `Invalid permissionMode "${rawVal}". Use: default | auto-edit | plan | dontAsk | bypass.`;
       }
       ctx.config.permissionMode = rawVal as PermissionMode;
       ctx.permissionGate.setMode(rawVal as PermissionMode);

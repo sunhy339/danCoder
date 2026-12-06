@@ -4,7 +4,7 @@ import type { z } from "zod";
 // 1. Configuration & Runtime Modes
 // ============================================================
 
-export type PermissionMode = "default" | "auto-edit" | "plan" | "bypass";
+export type PermissionMode = "default" | "auto-edit" | "plan" | "dontAsk" | "bypass";
 export type SandboxMode = "local" | "os-sandbox" | "docker";
 export type ReasoningEffort = "none" | "low" | "medium" | "high";
 export type RiskLevel = "safe" | "moderate" | "high";
@@ -378,10 +378,25 @@ export interface ApprovalRequest {
   scopeRule: string;
 }
 
+export type ApprovalDecisionSource =
+  | "catastrophic"
+  | "static_deny"
+  | "plan_mode"
+  | "dont_ask"
+  | "bypass"
+  | "hook_allow"
+  | "auto_edit"
+  | "allow_rule"
+  | "read_only"
+  | "user"
+  | "im_relay";
+
 export interface ApprovalDecision {
   callId: string;
   decision: "allow" | "allow_session" | "allow_always" | "deny";
   reason?: string;
+  /** Traceable source of the permission decision (policy rule, mode, hook, user UI, or IM relay). */
+  decisionSource?: ApprovalDecisionSource;
   /** Optional guidance note provided by the user when approving a tool call. */
   feedback?: string;
   /** True when the user explicitly rejected an interactive approval prompt (vs static policy deny). */

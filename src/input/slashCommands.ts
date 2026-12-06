@@ -157,10 +157,10 @@ export async function handleSlashCommand(
 
     case "mode": {
       if (!arg) return { handled: true, output: `Current permission mode: ${ctx.getPermissionMode()}` };
-      if (!["default", "auto-edit", "plan", "bypass"].includes(arg)) {
+      if (!["default", "auto-edit", "plan", "dontAsk", "bypass"].includes(arg)) {
         return {
           handled: true,
-          output: `Invalid mode "${arg}". Use: default | auto-edit | plan | bypass`,
+          output: `Invalid mode "${arg}". Use: default | auto-edit | plan | dontAsk | bypass`,
         };
       }
       ctx.setPermissionMode(arg as PermissionMode);

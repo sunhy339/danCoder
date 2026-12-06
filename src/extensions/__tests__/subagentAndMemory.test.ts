@@ -112,7 +112,7 @@ describe("Block 5: Background Subagent Guard & Auto-Memory Extraction", () => {
     const waitRes = await check.execute({ agent_id: idMatch![1], wait: true }, ctx);
     expect(parentApprovalPromptCount).toBe(0);
     expect(stepCalls).toBe(2);
-    expect(seenToolErrors[0]).toContain("Background subagent cannot prompt for interactive user approval");
+    expect(seenToolErrors[0]).toMatch(/dontAsk|Background subagent cannot prompt for interactive user approval/i);
     expect(waitRes.output).toContain("Reported that shell command requires interactive approval");
   });
 

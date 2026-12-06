@@ -16,6 +16,11 @@ import { ContextManager } from "../../core/contextManager.js";
 import { ReActLoop } from "../../core/reactLoop.js";
 import { SessionStore } from "../../core/sessionStore.js";
 import { PlanTracker } from "../../extensions/planTracker.js";
+import {
+  ImBotManager,
+  generateShortApprovalCode,
+  parseImApprovalReply,
+} from "../../desktop/imBotManager.js";
 import { HookEngine } from "../hookEngine.js";
 import { PermissionGate } from "../permissionGate.js";
 import { NativeOsSandbox } from "../sandbox.js";
@@ -365,5 +370,110 @@ describe("ReActLoop repeat-failure circuit breaker", () => {
     expect(toolMsgs).toHaveLength(3);
     expect(toolMsgs[1]!.content).toContain("RepeatFailureWarning");
     expect(toolMsgs[2]!.content).toContain("CircuitBreaker:");
+  });
+});
+
+describe("Stage 4: dontAsk PermissionMode, decisionSource & IM Permission Relay", () => {
+  it("silently denies approval-required tools in dontAsk mode without prompting and populates decisionSource", async () => {
+    const eventBus = new AgentEventBus();
+    const askSpy = vi.fn();
+    eventBus.subscribe((ev) => {
+      if (ev.type === "ask_approval") askSpy();
+    });
+
+    const gate = new PermissionGate("dontAsk", eventBus, {
+      allow: ["run_shell:git status"],
+      deny: ["run_shell:rm"],
+    });
+
+    const shellTool: ToolDefinition<{ command: string }> = {
+      name: "run_shell",
+      description: "shell",
+      readOnly: false,
+      riskLevel: "high",
+      schema: z.object({ command: z.string() }),
+      jsonSchema: { type: "object", properties: { command: { type: "string" } }, required: ["command"] },
+      execute: async () => ({ output: "ok" }),
+    };
+    const readTool: ToolDefinition<{ path: string }> = {
+      name: "read_file",
+      description: "read",
+      readOnly: true,
+      riskLevel: "safe",
+      schema: z.object({ path: z.string() }),
+      jsonSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+      execute: async () => ({ output: "ok" }),
+    };
+
+    // Read-only allowed with decisionSource='read_only'
+    const r1 = await gate.authorize({ id: "c1", name: "read_file", arguments: { path: "a.ts" } }, readTool, { path: "a.ts" });
+    expect(r1.decision).toBe("allow");
+    expect(r1.decisionSource).toBe("read_only");
+
+    // Static allow rule honored even in dontAsk mode
+    const r2 = await gate.authorize({ id: "c2", name: "run_shell", arguments: { command: "git status" } }, shellTool, { command: "git status" });
+    expect(r2.decision).toBe("allow");
+    expect(r2.decisionSource).toBe("allow_rule");
+
+    // Static deny rule wins with decisionSource='static_deny'
+    const r3 = await gate.authorize({ id: "c3", name: "run_shell", arguments: { command: "rm foo.txt" } }, shellTool, { command: "rm foo.txt" });
+    expect(r3.decision).toBe("deny");
+    expect(r3.decisionSource).toBe("static_deny");
+
+    // Unlisted side-effect command is immediately denied with decisionSource='dont_ask' without firing ask_approval
+    const r4 = await gate.authorize({ id: "c4", name: "run_shell", arguments: { command: "npm publish" } }, shellTool, { command: "npm publish" });
+    expect(r4.decision).toBe("deny");
+    expect(r4.decisionSource).toBe("dont_ask");
+    expect(askSpy).not.toHaveBeenCalled();
+  });
+
+  it("relays approval requests with 5-letter phone-friendly codes and resolves via IM without false positives", () => {
+    const code = generateShortApprovalCode("call_abc_123");
+    expect(code).toMatch(/^[a-km-z]{5}$/);
+    expect(code).not.toContain("l");
+
+    expect(parseImApprovalReply(`yes ${code}`)).toEqual({ behavior: "allow", code });
+    expect(parseImApprovalReply(`NO ${code.toUpperCase()}`)).toEqual({ behavior: "deny", code });
+    expect(parseImApprovalReply(`允许 ${code}`)).toEqual({ behavior: "allow", code });
+    expect(parseImApprovalReply("yes please help me refactor")).toBeNull();
+    expect(parseImApprovalReply("hello world")).toBeNull();
+
+    const resolved: Array<{ callId: string; decision: "allow" | "deny" }> = [];
+    let pendingCallId: string | null = "call_remote_1";
+    const im = new ImBotManager({
+      getStatusText: () => "ok",
+      interruptCurrent: () => {},
+      startNewSession: () => "s1",
+      runPromptAndGetReply: async () => "ok",
+      resolvePendingApproval: (callId, decision) => {
+        if (pendingCallId !== callId) return false;
+        pendingCallId = null;
+        resolved.push({ callId, decision });
+        return true;
+      },
+    });
+
+    try {
+      const relayCode = im.relayApprovalRequest({
+        callId: "call_remote_1",
+        toolName: "run_shell",
+        summary: "Run command: npm test",
+        riskLevel: "high",
+      });
+      // Casual chat does not match
+      expect(im.tryHandleApprovalReply("hello", "telegram").matched).toBe(false);
+      // Structured reply claims the pending approval
+      const first = im.tryHandleApprovalReply(`yes ${relayCode}`, "telegram");
+      expect(first.matched).toBe(true);
+      if (first.matched) expect(first.reply).toContain("已允许");
+      expect(resolved).toEqual([{ callId: "call_remote_1", decision: "allow" }]);
+      // Duplicate reply after claim does not double-resolve
+      const second = im.tryHandleApprovalReply(`no ${relayCode}`, "feishu");
+      expect(second.matched).toBe(true);
+      if (second.matched) expect(second.reply).toContain("不存在或已被其他终端处理");
+      expect(resolved).toHaveLength(1);
+    } finally {
+      im.dispose();
+    }
   });
 });

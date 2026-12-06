@@ -182,7 +182,7 @@ describe("extensions: skill_loader, memory_store, mcp_client", () => {
     expect(reloaded.getPlan()?.steps).toHaveLength(3);
 
     // Verify exit_plan_mode transitions permission mode seamlessly upon approval
-    let currentMode: "default" | "auto-edit" | "plan" | "bypass" = "plan";
+    let currentMode: "default" | "auto-edit" | "plan" | "dontAsk" | "bypass" = "plan";
     const bus2 = new AgentEventBus();
     bus2.subscribe((ev) => {
       if (ev.type === "ask_plan_approval") {

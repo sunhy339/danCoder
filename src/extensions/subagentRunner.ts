@@ -484,8 +484,14 @@ export class SubagentRunner {
           if (allowedSet && !allowedSet.has(t.name.toLowerCase())) return false;
           return true;
         });
+        const parentMode = this.deps.parentPermissionGate.getMode();
+        const effectiveChildMode = readOnly
+          ? "plan"
+          : isBackground && parentMode !== "bypass"
+            ? "dontAsk"
+            : childConfig.permissionMode;
         const childGate = new PermissionGate(
-          readOnly ? "plan" : childConfig.permissionMode,
+          effectiveChildMode,
           childBus,
           childConfig.permissions,
         );
