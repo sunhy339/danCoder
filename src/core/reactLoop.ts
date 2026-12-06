@@ -147,6 +147,8 @@ export class ReActLoop {
       abortSignal?: AbortSignal,
     ) => Promise<{ passed: boolean; summary: string; blockingIssues: string[] }>,
     private readonly hasActiveBackgroundWork?: () => boolean,
+    private readonly getRecentFilePaths?: () => string[],
+    private readonly onBeforeCompact?: (trigger: "auto" | "emergency") => Promise<string | undefined>,
   ) {}
 
   getCumulativeUsage(): TokenUsage {
@@ -329,12 +331,14 @@ export class ReActLoop {
             message: `上下文约 ${beforeTokens.toLocaleString()} tokens 达到自动压缩阈值，正在压缩历史对话...`,
           });
           try {
+            const preCompactHint = await this.onBeforeCompact?.("auto").catch(() => undefined);
             await this.contextManager.compact(
               session,
               this.provider,
-              undefined,
+              preCompactHint,
               abortSignal,
               this.getDurableAnchor?.(),
+              this.getRecentFilePaths?.(),
             );
             this.onCompacted?.(session.getRecordCount(), step);
             built = this.contextManager.buildPayload(
@@ -461,12 +465,14 @@ export class ReActLoop {
                 level: "warn",
                 message: "Context window overflowed (400/413). Triggering emergency compaction and retrying...",
               });
+              const preCompactHint = await this.onBeforeCompact?.("emergency").catch(() => undefined);
               await this.contextManager.compact(
                 session,
                 this.provider,
-                undefined,
+                preCompactHint,
                 abortSignal,
                 this.getDurableAnchor?.(),
+                this.getRecentFilePaths?.(),
               );
               this.onCompacted?.(session.getRecordCount(), step);
               step -= 1;

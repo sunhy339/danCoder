@@ -513,6 +513,14 @@ export class AgentController {
           abortSignal,
         ),
       () => this.subagentRunner.hasRunningSubagents(),
+      () => this.fileStateTracker.getRecentFilePaths(5),
+      async (trigger) => {
+        const notes = await this.hookEngine.runSimpleEvent("PreCompact", {
+          session_id: this.session.sessionId,
+          trigger,
+        });
+        return notes.length > 0 ? notes.join("\n") : undefined;
+      },
     );
   }
 
@@ -1145,6 +1153,7 @@ export class AgentController {
             mergedFocus,
             undefined,
             this.buildDurableProgressAnchor(),
+            this.fileStateTracker.getRecentFilePaths(5),
           );
           await this.hookEngine.runSimpleEvent("PostCompact", {
             session_id: this.session.sessionId,

@@ -107,12 +107,103 @@ export function isColdCacheIdleGap(
   return false;
 }
 
+export const MAX_COMPACT_PTL_RETRIES = 3;
+export const POST_COMPACT_MAX_FILES_TO_RESTORE = 5;
+export const POST_COMPACT_MAX_CHARS_PER_FILE = 12_000;
+export const POST_COMPACT_MAX_TOTAL_FILE_CHARS = 36_000;
+
+/**
+ * Groups messages at API-round boundaries so head-peeling during compaction PTL retries
+ * drops whole assistant+tool rounds instead of slicing between tool_calls and tool_results.
+ */
+export function groupMessagesByApiRound(messages: ChatMessage[]): ChatMessage[][] {
+  const groups: ChatMessage[][] = [];
+  let current: ChatMessage[] = [];
+  for (const msg of messages) {
+    if (msg.role === "assistant" && current.length > 0) {
+      groups.push(current);
+      current = [msg];
+    } else {
+      current.push(msg);
+    }
+  }
+  if (current.length > 0) {
+    groups.push(current);
+  }
+  return groups;
+}
+
+/**
+ * Builds a bounded post-compaction working-set restoration section from recently accessed
+ * workspace files so the model can resume editing immediately without re-reading every file.
+ */
+export function buildPostCompactFileRestoreSection(
+  filePaths: readonly string[],
+  workspaceRoot: string,
+  options?: {
+    maxFiles?: number;
+    maxCharsPerFile?: number;
+    maxTotalChars?: number;
+  },
+): string {
+  if (!filePaths || filePaths.length === 0) return "";
+  const maxFiles = options?.maxFiles ?? POST_COMPACT_MAX_FILES_TO_RESTORE;
+  const maxCharsPerFile = options?.maxCharsPerFile ?? POST_COMPACT_MAX_CHARS_PER_FILE;
+  const maxTotalChars = options?.maxTotalChars ?? POST_COMPACT_MAX_TOTAL_FILE_CHARS;
+
+  const excludedBaseNames = new Set(["agents.md", "claude.md", "memory.md", "rules.md"]);
+  const blocks: string[] = [];
+  let totalChars = 0;
+
+  for (const rawPath of filePaths) {
+    if (blocks.length >= maxFiles || totalChars >= maxTotalChars) break;
+    const abs = path.resolve(workspaceRoot, rawPath);
+    const base = path.basename(abs).toLowerCase();
+    if (excludedBaseNames.has(base)) continue;
+    const rel = path.relative(workspaceRoot, abs).replace(/\\/g, "/");
+    if (rel.startsWith(".dancoder/plans/") || rel.startsWith(".dancoder/memory/")) continue;
+
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(abs);
+      if (!stat.isFile() || stat.size === 0 || stat.size > 512_000) continue;
+    } catch {
+      continue;
+    }
+
+    let content: string;
+    try {
+      const buf = fs.readFileSync(abs);
+      // Skip binary files containing NUL bytes
+      if (buf.subarray(0, Math.min(buf.length, 4096)).includes(0)) continue;
+      content = buf.toString("utf8");
+    } catch {
+      continue;
+    }
+
+    const remaining = maxTotalChars - totalChars;
+    const cap = Math.min(maxCharsPerFile, remaining);
+    if (cap < 400) break;
+
+    const snippet =
+      content.length > cap
+        ? `${content.slice(0, cap)}\n... [truncated after ${cap} chars; use read_file for more]`
+        : content;
+    const displayPath = rel && !rel.startsWith("..") ? rel : abs.replace(/\\/g, "/");
+    blocks.push(`<restored-file path="${displayPath}">\n${snippet}\n</restored-file>`);
+    totalChars += snippet.length;
+  }
+
+  if (blocks.length === 0) return "";
+  return `Recently Active Workspace Files (restored after compaction to avoid redundant re-reads):\n${blocks.join("\n\n")}`;
+}
+
 /**
  * Strips the model's <analysis> drafting scratchpad and extracts the structured <summary> body.
  */
 export function extractStructuredCompactSummary(raw: string): string {
   const trimmed = (raw || "").trim();
-  if (!trimmed) return "Compacted prior conversation.";
+  if (!trimmed) return "";
   const summaryMatch = trimmed.match(/<summary>([\s\S]*?)<\/summary>/i);
   if (summaryMatch && summaryMatch[1].trim()) {
     return summaryMatch[1].trim();
@@ -610,6 +701,8 @@ export class ContextManager {
 
   /**
    * Non-destructive compaction: asks LLM to summarize active history and appends a summary_anchor.
+   * Supports up to 3 API-round-aligned head-peeling retries if the summary call itself overflows,
+   * refuses to persist empty/aborted summaries, and optionally restores recently active files.
    */
   async compact(
     session: SessionStore,
@@ -617,6 +710,7 @@ export class ContextManager {
     focusHint?: string,
     abortSignal?: AbortSignal,
     durableAnchor?: string | null,
+    recentFilePaths?: readonly string[],
   ): Promise<string> {
     const active = session.getActiveViewMessages();
     if (active.length <= 2) {
@@ -639,7 +733,11 @@ export class ContextManager {
         .map((m) => {
           const prefix = m.role.toUpperCase() + (m.toolName ? `(${m.toolName})` : "");
           const body = (m.content ?? "").slice(0, perMsgLimit);
-          return `[${prefix}]: ${body}`;
+          const imgTag =
+            m.images && m.images.length > 0
+              ? `\n[${m.images.length} image attachment(s) shared]`
+              : "";
+          return `[${prefix}]: ${body}${imgTag}`;
         })
         .join("\n\n");
 
@@ -673,28 +771,71 @@ export class ContextManager {
     const streamSummary = async (req: LLMRequestPayload): Promise<string> => {
       let out = "";
       for await (const chunk of provider.stream(req)) {
+        if (abortSignal?.aborted) {
+          throw new Error("Compaction aborted.");
+        }
         if (chunk.type === "text_delta") out += chunk.delta;
       }
       return out;
     };
 
+    const perMsgLimits = [1500, 900, 500, 300];
+    let currentSlice = active;
     let rawSummary = "";
-    try {
-      rawSummary = await streamSummary(buildSummaryRequest(buildTranscript(active, 1500)));
-    } catch (err) {
-      if (err instanceof ContextLengthExceededError && active.length > 4) {
-        // Peel oldest 35% messages & shrink per-message slice so emergency compaction can still rescue the session
-        const dropCount = Math.max(1, Math.floor(active.length * 0.35));
-        const peeled = active.slice(dropCount);
-        rawSummary = await streamSummary(buildSummaryRequest(buildTranscript(peeled, 700)));
-      } else {
+
+    for (let attempt = 0; attempt <= MAX_COMPACT_PTL_RETRIES; attempt++) {
+      if (abortSignal?.aborted) {
+        throw new Error("Compaction aborted.");
+      }
+      const perMsgLimit = perMsgLimits[Math.min(attempt, perMsgLimits.length - 1)];
+      try {
+        rawSummary = await streamSummary(
+          buildSummaryRequest(buildTranscript(currentSlice, perMsgLimit)),
+        );
+        break;
+      } catch (err) {
+        if (abortSignal?.aborted) {
+          throw err;
+        }
+        if (err instanceof ContextLengthExceededError && attempt < MAX_COMPACT_PTL_RETRIES) {
+          const groups = groupMessagesByApiRound(currentSlice);
+          if (groups.length >= 2) {
+            const dropGroups = Math.min(
+              groups.length - 1,
+              Math.max(1, Math.floor(groups.length * 0.35)),
+            );
+            currentSlice = groups.slice(dropGroups).flat();
+            continue;
+          }
+          if (currentSlice.length > 2) {
+            const dropCount = Math.max(1, Math.floor(currentSlice.length * 0.35));
+            currentSlice = currentSlice.slice(dropCount);
+            continue;
+          }
+        }
         throw err;
       }
     }
 
+    if (abortSignal?.aborted) {
+      throw new Error("Compaction aborted.");
+    }
+
     let finalSummary = extractStructuredCompactSummary(rawSummary);
+    if (!finalSummary) {
+      throw new Error("Compaction failed: summary model returned empty text.");
+    }
     if (durableAnchor && durableAnchor.trim()) {
       finalSummary = `${finalSummary}\n\n${durableAnchor.trim()}`;
+    }
+    if (recentFilePaths && recentFilePaths.length > 0) {
+      const restored = buildPostCompactFileRestoreSection(
+        recentFilePaths,
+        this.config.workspaceRoot,
+      );
+      if (restored) {
+        finalSummary = `${finalSummary}\n\n${restored}`;
+      }
     }
     session.appendSummaryAnchor(finalSummary);
     this.frozenMaskCutoffs.delete(session.sessionId);

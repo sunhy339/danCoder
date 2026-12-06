@@ -3,9 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 
 export interface TrackedFileState {
+  absPath: string;
   mtimeMs: number;
   sha1: string;
   isPartial: boolean;
+  lastAccessAt: number;
 }
 
 export interface FileMutationCheckResult {
@@ -33,27 +35,44 @@ export class FileStateTracker {
   private readonly pathLocks = new Map<string, Promise<void>>();
 
   recordRead(absPath: string, content: string, mtimeMs: number, isPartial = false): void {
-    const key = normalizeFileKey(absPath);
+    const resolved = path.resolve(absPath);
+    const key = normalizeFileKey(resolved);
     this.states.set(key, {
+      absPath: resolved,
       mtimeMs: Math.floor(mtimeMs),
       sha1: sha1Of(content),
       isPartial,
+      lastAccessAt: Date.now(),
     });
   }
 
   recordWrite(absPath: string, content: string): void {
-    const key = normalizeFileKey(absPath);
+    const resolved = path.resolve(absPath);
+    const key = normalizeFileKey(resolved);
     let mtimeMs = Date.now();
     try {
-      mtimeMs = fs.statSync(absPath).mtimeMs;
+      mtimeMs = fs.statSync(resolved).mtimeMs;
     } catch {
       // ignore if file removed immediately
     }
     this.states.set(key, {
+      absPath: resolved,
       mtimeMs: Math.floor(mtimeMs),
       sha1: sha1Of(content),
       isPartial: false,
+      lastAccessAt: Date.now(),
     });
+  }
+
+  /**
+   * Returns the most recently read/written file paths (newest first), used for
+   * post-compaction working-set restoration.
+   */
+  getRecentFilePaths(limit = 5): string[] {
+    return [...this.states.values()]
+      .sort((a, b) => b.lastAccessAt - a.lastAccessAt)
+      .slice(0, Math.max(0, limit))
+      .map((s) => s.absPath);
   }
 
   hasSeen(absPath: string): boolean {

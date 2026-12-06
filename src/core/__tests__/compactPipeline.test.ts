@@ -4,9 +4,11 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ContextManager,
+  buildPostCompactFileRestoreSection,
   computeAutoCompactThreshold,
   computeSafeMicroCompactCutoff,
   extractStructuredCompactSummary,
+  groupMessagesByApiRound,
   isColdCacheIdleGap,
   shouldTripCompactBreaker,
   stripImagesFromMessages,
@@ -375,5 +377,90 @@ describe("File #07 Deep Audit Fixes (autoCompact.ts + promptTooLongRecovery.ts)"
 
     const res = await loop.runTurn(session, "Trigger compact", ac.signal);
     expect(res.aborted).toBe(true);
+  });
+});
+
+describe("File #08 Deep Audit Fixes (compact.ts + grouping.ts + postCompactCleanup.ts)", () => {
+  it("refuses to persist an empty summary_anchor when compaction returns empty text or is aborted", async () => {
+    const { root, sessionsDir, config } = makeTempConfig();
+    const cm = new ContextManager(config);
+    const session = new SessionStore(sessionsDir, root, config.model);
+    session.appendMessage({ role: "user", content: "important context 1" });
+    session.appendMessage({ role: "assistant", content: "important work 1" });
+    session.appendMessage({ role: "user", content: "important context 2" });
+    const beforeCount = session.getRecordCount();
+
+    const emptyProvider: LLMProvider = {
+      name: "mock-empty-compact",
+      async *stream(): AsyncIterable<StreamChunk> {
+        yield { type: "text_delta", delta: "   " };
+        yield { type: "done", finishReason: "stop" };
+      },
+    };
+
+    await expect(cm.compact(session, emptyProvider)).rejects.toThrow(/empty/i);
+    // Session history MUST remain untouched (no destructive empty summary_anchor written!)
+    expect(session.getRecordCount()).toBe(beforeCount);
+    expect(session.getActiveViewMessages().length).toBe(3);
+  });
+
+  it("groups messages by API round and supports up to 3 progressive head-peeling retries on compact PTL", async () => {
+    const msgs: ChatMessage[] = [
+      { role: "user", content: "u0" },
+      { role: "assistant", content: "a1", toolCalls: [{ id: "t1", name: "read_file", arguments: {} }] },
+      { role: "tool", toolCallId: "t1", toolName: "read_file", content: "file1" },
+      { role: "assistant", content: "a2", toolCalls: [{ id: "t2", name: "read_file", arguments: {} }] },
+      { role: "tool", toolCallId: "t2", toolName: "read_file", content: "file2" },
+      { role: "assistant", content: "a3" },
+    ];
+    const groups = groupMessagesByApiRound(msgs);
+    expect(groups.length).toBe(4);
+    expect(groups[1].map((m) => m.role)).toEqual(["assistant", "tool"]);
+    expect(groups[2].map((m) => m.role)).toEqual(["assistant", "tool"]);
+
+    const { root, sessionsDir, config } = makeTempConfig();
+    const cm = new ContextManager(config);
+    const session = new SessionStore(sessionsDir, root, config.model);
+    for (let i = 0; i < 6; i++) {
+      session.appendMessage({ role: "user", content: `prompt ${i}: ${"A".repeat(400)}` });
+      session.appendMessage({ role: "assistant", content: `reply ${i}: ${"B".repeat(400)}` });
+    }
+
+    let attempts = 0;
+    const lengths: number[] = [];
+    const provider: LLMProvider = {
+      name: "mock-3ptl",
+      async *stream(payload: LLMRequestPayload): AsyncIterable<StreamChunk> {
+        attempts += 1;
+        lengths.push(payload.messages[0].content.length);
+        if (attempts <= 3) {
+          throw new ContextLengthExceededError("prompt is too long");
+        }
+        yield { type: "text_delta", delta: "<summary>Recovered on 3rd PTL peel</summary>" };
+        yield { type: "done", finishReason: "stop" };
+      },
+    };
+
+    const summary = await cm.compact(session, provider);
+    expect(attempts).toBe(4); // 1 initial + 3 PTL peel retries
+    expect(lengths[3]).toBeLessThan(lengths[1]);
+    expect(summary).toBe("Recovered on 3rd PTL peel");
+  });
+
+  it("restores top-N recently accessed workspace files after compaction while excluding binary/meta files", () => {
+    const { root } = makeTempConfig();
+    const f1 = path.join(root, "src", "core.ts");
+    const f2 = path.join(root, "AGENTS.md");
+    const fBin = path.join(root, "img.bin");
+    fs.mkdirSync(path.dirname(f1), { recursive: true });
+    fs.writeFileSync(f1, "export const x = 42;\n", "utf8");
+    fs.writeFileSync(f2, "# Rules", "utf8");
+    fs.writeFileSync(fBin, Buffer.from([0x89, 0x50, 0x00, 0x47]));
+
+    const section = buildPostCompactFileRestoreSection([f1, f2, fBin, path.join(root, "missing.ts")], root);
+    expect(section).toContain('<restored-file path="src/core.ts">');
+    expect(section).toContain("export const x = 42;");
+    expect(section).not.toContain("AGENTS.md");
+    expect(section).not.toContain("img.bin");
   });
 });
