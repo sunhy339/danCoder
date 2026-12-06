@@ -10,12 +10,16 @@ function runQuickCheck(
   timeoutMs = 8000,
 ): Promise<{ exitCode: number; output: string }> {
   return new Promise((resolve) => {
-    const child = spawn(command, args, {
-      cwd,
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-      shell: process.platform === "win32" && command.endsWith(".cmd"),
-    });
+    const useCmdShim = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(command);
+    const child = spawn(
+      useCmdShim ? "cmd.exe" : command,
+      useCmdShim ? ["/d", "/s", "/c", command, ...args] : args,
+      {
+        cwd,
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      },
+    );
     let out = "";
     const timer = setTimeout(() => {
       try {

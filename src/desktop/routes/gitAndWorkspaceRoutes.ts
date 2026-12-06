@@ -501,11 +501,16 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
             }
             const bins = process.platform === "win32" ? ideSpec.winBins : ideSpec.posixBins;
             const chosen = bins.find((b) => hasCliBinary(b)) ?? bins[0]!;
-            spawn(chosen, [openTarget], {
-              detached: true,
-              stdio: "ignore",
-              shell: process.platform === "win32" && chosen.endsWith(".cmd"),
-            }).unref();
+            const useCmdShim = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(chosen);
+            spawn(
+              useCmdShim ? "cmd.exe" : chosen,
+              useCmdShim ? ["/d", "/s", "/c", chosen, openTarget] : [openTarget],
+              {
+                detached: true,
+                stdio: "ignore",
+                windowsHide: true,
+              },
+            ).unref();
           }
           sendJson(res, 200, { ok: true, target });
         } catch (err) {

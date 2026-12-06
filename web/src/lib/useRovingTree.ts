@@ -7,20 +7,60 @@ export interface TreeNavRow {
   expanded?: boolean;
 }
 
+export type RovingTreeAction =
+  | { type: "focus"; path: string }
+  | { type: "toggle"; path: string }
+  | { type: "activate"; path: string }
+  | null;
+
+export function resolveRovingTreeKeyAction(
+  rows: readonly TreeNavRow[],
+  currentPath: string,
+  key: string,
+): RovingTreeAction {
+  const idx = rows.findIndex((r) => r.path === currentPath);
+  if (idx < 0) return null;
+  const row = rows[idx]!;
+
+  const focusAt = (targetIdx: number): RovingTreeAction => {
+    const clamped = Math.max(0, Math.min(rows.length - 1, targetIdx));
+    const target = rows[clamped];
+    return target ? { type: "focus", path: target.path } : null;
+  };
+
+  switch (key) {
+    case "ArrowDown":
+      return focusAt(idx + 1);
+    case "ArrowUp":
+      return focusAt(idx - 1);
+    case "ArrowRight":
+      if (row.isDir && !row.expanded) return { type: "toggle", path: row.path };
+      if (row.isDir) return focusAt(idx + 1);
+      return null;
+    case "ArrowLeft":
+      if (row.isDir && row.expanded) return { type: "toggle", path: row.path };
+      for (let i = idx - 1; i >= 0; i -= 1) {
+        if (rows[i]!.depth < row.depth) return focusAt(i);
+      }
+      return null;
+    case "Home":
+      return focusAt(0);
+    case "End":
+      return focusAt(rows.length - 1);
+    case "Enter":
+    case " ":
+      return { type: "activate", path: row.path };
+    default:
+      return null;
+  }
+}
+
 export interface UseRovingTreeOptions<T extends TreeNavRow> {
   selectedPath?: string | null;
   onActivate: (row: T) => void;
   onToggleDir: (row: T) => void;
 }
 
-/**
- * Accessible roving-tabindex keyboard controller for tree views:
- * - ArrowDown / ArrowUp: move focus between visible rows
- * - ArrowRight: expand closed directory, or descend into first child if already open
- * - ArrowLeft: collapse open directory, or ascend to nearest shallower parent row
- * - Home / End: jump to first / last visible row
- * - Enter / Space: activate file or toggle directory
- */
 export function useRovingTree<T extends TreeNavRow>(
   rows: readonly T[],
   { selectedPath, onActivate, onToggleDir }: UseRovingTreeOptions<T>,
@@ -51,58 +91,15 @@ export function useRovingTree<T extends TreeNavRow>(
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLElement>, row: T) => {
-      const idx = rows.findIndex((r) => r.path === row.path);
-      if (idx < 0) return;
-
-      const moveTo = (targetIdx: number) => {
-        const clamped = Math.max(0, Math.min(rows.length - 1, targetIdx));
-        const target = rows[clamped];
-        if (!target) return;
-        e.preventDefault();
-        focusPath(target.path);
-      };
-
-      switch (e.key) {
-        case "ArrowDown":
-          moveTo(idx + 1);
-          break;
-        case "ArrowUp":
-          moveTo(idx - 1);
-          break;
-        case "ArrowRight":
-          if (row.isDir && !row.expanded) {
-            e.preventDefault();
-            onToggleDir(row);
-          } else if (row.isDir) {
-            moveTo(idx + 1);
-          }
-          break;
-        case "ArrowLeft":
-          if (row.isDir && row.expanded) {
-            e.preventDefault();
-            onToggleDir(row);
-          } else {
-            for (let i = idx - 1; i >= 0; i -= 1) {
-              if (rows[i]!.depth < row.depth) {
-                moveTo(i);
-                break;
-              }
-            }
-          }
-          break;
-        case "Home":
-          moveTo(0);
-          break;
-        case "End":
-          moveTo(rows.length - 1);
-          break;
-        case "Enter":
-        case " ":
-          e.preventDefault();
-          onActivate(row);
-          break;
-        default:
-          break;
+      const action = resolveRovingTreeKeyAction(rows, row.path, e.key);
+      if (!action) return;
+      e.preventDefault();
+      if (action.type === "focus") {
+        focusPath(action.path);
+      } else if (action.type === "toggle") {
+        onToggleDir(row);
+      } else {
+        onActivate(row);
       }
     },
     [focusPath, onActivate, onToggleDir, rows],

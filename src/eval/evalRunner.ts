@@ -959,13 +959,22 @@ export const POLYGLOT_EVAL_CASES: EvalCase[] = [
     verify(dir) {
       try {
         const tscBin = path.join(process.cwd(), "node_modules", ".bin", process.platform === "win32" ? "tsc.cmd" : "tsc");
-        execFileSync(tscBin, ["--noEmit"], {
-          cwd: dir,
-          encoding: "utf8",
-          timeout: 12000,
-          stdio: "pipe",
-          shell: process.platform === "win32",
-        });
+        if (process.platform === "win32") {
+          execFileSync("cmd.exe", ["/d", "/s", "/c", tscBin, "--noEmit"], {
+            cwd: dir,
+            encoding: "utf8",
+            timeout: 12000,
+            stdio: "pipe",
+            windowsHide: true,
+          });
+        } else {
+          execFileSync(tscBin, ["--noEmit"], {
+            cwd: dir,
+            encoding: "utf8",
+            timeout: 12000,
+            stdio: "pipe",
+          });
+        }
         return { passed: true, reason: "TypeScript strict typecheck (including @ts-expect-error) passed" };
       } catch (err: unknown) {
         const e = err as { stdout?: string; stderr?: string; message?: string };

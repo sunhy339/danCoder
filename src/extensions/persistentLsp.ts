@@ -111,12 +111,19 @@ export class StdioLspClient {
 
     this.startingPromise = (async () => {
       try {
-        const child = spawn(this.config.command, this.config.args ?? [], {
-          cwd: this.workspaceRoot,
-          stdio: ["pipe", "pipe", "pipe"],
-          windowsHide: true,
-          shell: process.platform === "win32" && !path.isAbsolute(this.config.command),
-        });
+        const useCmdShim =
+          process.platform === "win32" &&
+          (!path.isAbsolute(this.config.command) || /\.(?:cmd|bat)$/i.test(this.config.command));
+        const rawArgs = this.config.args ?? [];
+        const child = spawn(
+          useCmdShim ? "cmd.exe" : this.config.command,
+          useCmdShim ? ["/d", "/s", "/c", this.config.command, ...rawArgs] : rawArgs,
+          {
+            cwd: this.workspaceRoot,
+            stdio: ["pipe", "pipe", "pipe"],
+            windowsHide: true,
+          },
+        );
         this.proc = child;
 
         child.stdin.on("error", () => {

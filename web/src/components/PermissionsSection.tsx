@@ -336,15 +336,15 @@ export const PermissionsSection: React.FC<PermissionsSectionProps> = ({ state, o
 
         {/* Allow Rules */}
         <div className="space-y-1.5">
-          <div className="flex items-center gap-1.5 text-[12px] font-medium text-emerald-700">
+          <div className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--dc-ok-ink)]">
             <ShieldCheck className="h-3.5 w-3.5" />
             <span>持久化 Allow 规则</span>
-            <span className="rounded bg-zinc-100 px-1.5 py-0.2 font-mono text-[10.5px] text-zinc-500">
+            <Badge tone="neutral" mono>
               {filteredAllow.length}
-            </span>
+            </Badge>
           </div>
           {filteredAllow.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-zinc-200 px-3 py-2 text-[12px] text-zinc-400">
+            <div className="rounded-lg border border-dashed border-[var(--dc-border-strong)] px-3 py-2 text-[12px] text-[var(--dc-muted)]">
               暂无持久化 Allow 规则（可在审批弹窗选择「始终允许」或上方手动添加）
             </div>
           ) : (
@@ -352,14 +352,14 @@ export const PermissionsSection: React.FC<PermissionsSectionProps> = ({ state, o
               {filteredAllow.map((rule) => (
                 <div
                   key={`allow-${rule}`}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-zinc-200/80 bg-[#FAFAFA] px-3 py-1.5"
+                  className="flex items-center justify-between gap-2 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-1.5"
                 >
-                  <code className="truncate text-[12px] text-zinc-800">{rule}</code>
+                  <code className="truncate text-[12px] text-[var(--dc-text)]">{rule}</code>
                   <button
                     type="button"
                     disabled={submitting}
                     onClick={() => void handleDeleteRule("allow", rule)}
-                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--dc-muted)] hover:bg-[var(--dc-er-soft)] hover:text-[var(--dc-er-ink)] cursor-pointer"
                     title="删除此规则"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -372,15 +372,15 @@ export const PermissionsSection: React.FC<PermissionsSectionProps> = ({ state, o
 
         {/* Deny Rules */}
         <div className="space-y-1.5 border-t border-[var(--dc-border)] pt-3">
-          <div className="flex items-center gap-1.5 text-[12px] font-medium text-rose-700">
+          <div className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--dc-er-ink)]">
             <ShieldOff className="h-3.5 w-3.5" />
             <span>持久化 Deny 规则（最高优先级）</span>
-            <span className="rounded bg-zinc-100 px-1.5 py-0.2 font-mono text-[10.5px] text-zinc-500">
+            <Badge tone="neutral" mono>
               {filteredDeny.length}
-            </span>
+            </Badge>
           </div>
           {filteredDeny.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-zinc-200 px-3 py-2 text-[12px] text-zinc-400">
+            <div className="rounded-lg border border-dashed border-[var(--dc-border-strong)] px-3 py-2 text-[12px] text-[var(--dc-muted)]">
               暂无自定义 Deny 规则（内置危险命令拦截仍默认生效）
             </div>
           ) : (
@@ -388,14 +388,14 @@ export const PermissionsSection: React.FC<PermissionsSectionProps> = ({ state, o
               {filteredDeny.map((rule) => (
                 <div
                   key={`deny-${rule}`}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-rose-200/60 bg-rose-50/40 px-3 py-1.5"
+                  className="flex items-center justify-between gap-2 rounded-lg border border-[var(--dc-er-border)] bg-[var(--dc-er-soft)] px-3 py-1.5"
                 >
-                  <code className="truncate text-[12px] text-rose-800">{rule}</code>
+                  <code className="truncate text-[12px] text-[var(--dc-er-ink)]">{rule}</code>
                   <button
                     type="button"
                     disabled={submitting}
                     onClick={() => void handleDeleteRule("deny", rule)}
-                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-rose-100 hover:text-rose-700 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--dc-er-ink)] opacity-75 hover:opacity-100 cursor-pointer"
                     title="删除此规则"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -409,26 +409,26 @@ export const PermissionsSection: React.FC<PermissionsSectionProps> = ({ state, o
         {/* Session Allow Rules */}
         <div className="space-y-1.5 border-t border-[var(--dc-border)] pt-3">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-[12px] font-medium text-blue-700">
+            <div className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--dc-info-ink)]">
               <Lock className="h-3.5 w-3.5" />
               <span>当前会话临时放行</span>
-              <span className="rounded bg-zinc-100 px-1.5 py-0.2 font-mono text-[10.5px] text-zinc-500">
+              <Badge tone="neutral" mono>
                 {filteredSession.length}
-              </span>
+              </Badge>
             </div>
             {(data?.sessionAllow.length ?? 0) > 0 && (
               <button
                 type="button"
                 disabled={submitting}
                 onClick={() => void handleDeleteRule("sessionAllow", "")}
-                className="text-[11.5px] text-zinc-400 hover:text-rose-600 cursor-pointer"
+                className="text-[11.5px] text-[var(--dc-muted)] hover:text-[var(--dc-er-ink)] cursor-pointer"
               >
                 清空全部临时放行
               </button>
             )}
           </div>
           {filteredSession.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-zinc-200 px-3 py-2 text-[12px] text-zinc-400">
+            <div className="rounded-lg border border-dashed border-[var(--dc-border-strong)] px-3 py-2 text-[12px] text-[var(--dc-muted)]">
               当前会话暂无临时放行规则
             </div>
           ) : (
@@ -436,14 +436,14 @@ export const PermissionsSection: React.FC<PermissionsSectionProps> = ({ state, o
               {filteredSession.map((rule) => (
                 <div
                   key={`sess-${rule}`}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-blue-200/60 bg-blue-50/40 px-3 py-1.5"
+                  className="flex items-center justify-between gap-2 rounded-lg border border-[var(--dc-info-border)] bg-[var(--dc-info-soft)] px-3 py-1.5"
                 >
-                  <code className="truncate text-[12px] text-blue-900">{rule}</code>
+                  <code className="truncate text-[12px] text-[var(--dc-info-ink)]">{rule}</code>
                   <button
                     type="button"
                     disabled={submitting}
                     onClick={() => void handleDeleteRule("sessionAllow", rule)}
-                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--dc-info-ink)] opacity-75 hover:opacity-100 cursor-pointer"
                     title="移除此临时放行"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
