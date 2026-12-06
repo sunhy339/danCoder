@@ -19,6 +19,8 @@ export class EventStreamClient {
   private closed = false;
   private attempt = 0;
   private hasConnectedOnce = false;
+  private lastSeq: number | null = null;
+  private streamEpoch: string | null = null;
 
   constructor(private readonly opts: EventStreamClientOptions) {}
 
@@ -39,28 +41,51 @@ export class EventStreamClient {
     }
   }
 
+  private buildStreamUrl(): string {
+    if (this.lastSeq === null || !this.streamEpoch) {
+      return this.opts.url;
+    }
+    const sep = this.opts.url.includes("?") ? "&" : "?";
+    return `${this.opts.url}${sep}after=${this.lastSeq}&epoch=${encodeURIComponent(this.streamEpoch)}`;
+  }
+
   private open(): void {
     if (this.closed) return;
     this.opts.onStatusChange?.(this.hasConnectedOnce ? "reconnecting" : "connecting");
 
-    const es = new EventSource(this.opts.url);
+    const es = new EventSource(this.buildStreamUrl());
     this.es = es;
+    let awaitingReconnectHandshake = this.hasConnectedOnce;
 
     es.onopen = () => {
       if (this.closed || this.es !== es) return;
-      const isReconnect = this.hasConnectedOnce;
       this.hasConnectedOnce = true;
       this.attempt = 0;
       this.opts.onStatusChange?.("connected");
-      if (isReconnect) {
-        this.opts.onReconnect?.();
-      }
     };
 
     es.onmessage = (e) => {
       if (this.closed || this.es !== es) return;
       try {
         const parsed = JSON.parse(e.data) as Record<string, any>;
+        if (typeof parsed._epoch === "string" && parsed._epoch) {
+          this.streamEpoch = parsed._epoch;
+        }
+        if (typeof parsed._seq === "number" && Number.isFinite(parsed._seq)) {
+          this.lastSeq = parsed._seq;
+        }
+        if (parsed.type === "stream_resumed") {
+          // Seamless server-side replay succeeded; no cold state reload needed
+          awaitingReconnectHandshake = false;
+          return;
+        }
+        if (parsed.type === "sync_state" && awaitingReconnectHandshake) {
+          awaitingReconnectHandshake = false;
+          this.opts.onEvent(parsed);
+          this.opts.onReconnect?.();
+          return;
+        }
+        awaitingReconnectHandshake = false;
         this.opts.onEvent(parsed);
       } catch {
         // Ignore malformed SSE payload

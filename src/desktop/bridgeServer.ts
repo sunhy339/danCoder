@@ -74,6 +74,16 @@ export async function startDesktopBridgeServer(
   const desiredPort = options.port ?? 3847;
 
   const sseClients = new Set<http.ServerResponse>();
+  const streamEpoch = crypto.randomBytes(8).toString("hex");
+  const MAX_RING_FRAMES = 2000;
+  const MAX_RING_BYTES = 2 * 1024 * 1024;
+  let eventSeq = 0;
+  let eventRingBytes = 0;
+  const eventRing: Array<{ seq: number; line: string; bytes: number }> = [];
+
+  const recentChatMessageIds = new Map<string, number>();
+  const CHAT_DEDUP_TTL_MS = 5 * 60 * 1000;
+
   const pendingApprovals = new Map<
     string,
     { resolve: (d: ApprovalDecision) => void; request: Record<string, unknown>; sessionId: string }
@@ -87,6 +97,46 @@ export async function startDesktopBridgeServer(
     { resolve: (d: PlanApprovalDecision) => void; plan: Record<string, unknown>; sessionId: string }
   >();
   const pendingContinues = new Map<string, (d: ContinueDecision) => void>();
+
+  const clearPendingPrompts = (sessionId?: string) => {
+    for (const [callId, entry] of [...pendingApprovals.entries()]) {
+      if (sessionId && entry.sessionId !== sessionId) continue;
+      pendingApprovals.delete(callId);
+      try {
+        entry.resolve({ callId, decision: "deny", reason: "Session interrupted or ended." });
+      } catch {
+        // ignore
+      }
+    }
+    for (const [id, entry] of [...pendingQuestions.entries()]) {
+      if (sessionId && entry.sessionId !== sessionId) continue;
+      pendingQuestions.delete(id);
+      try {
+        entry.resolve({ selected: [], cancelled: true });
+      } catch {
+        // ignore
+      }
+    }
+    for (const [id, entry] of [...pendingPlanApprovals.entries()]) {
+      if (sessionId && entry.sessionId !== sessionId) continue;
+      pendingPlanApprovals.delete(id);
+      try {
+        entry.resolve({ decision: "keep_planning", feedback: "Session interrupted or ended." });
+      } catch {
+        // ignore
+      }
+    }
+    if (!sessionId) {
+      for (const [id, resolve] of [...pendingContinues.entries()]) {
+        pendingContinues.delete(id);
+        try {
+          resolve({ continueRunning: false, extraSteps: 0 });
+        } catch {
+          // ignore
+        }
+      }
+    }
+  };
 
   const sseHeartbeatTimer = setInterval(() => {
     for (const res of sseClients) {
@@ -103,8 +153,19 @@ export async function startDesktopBridgeServer(
 
   const broadcast = (payload: Record<string, unknown>) => {
     const targetSid = controller.getRunningSessionId() ?? controller.getSessionId();
-    const enriched = payload.sessionId ? payload : { ...payload, sessionId: targetSid };
-    const line = `data: ${JSON.stringify(enriched)}\n\n`;
+    eventSeq += 1;
+    const seq = eventSeq;
+    const enriched = payload.sessionId
+      ? { ...payload, _seq: seq, _epoch: streamEpoch }
+      : { ...payload, sessionId: targetSid, _seq: seq, _epoch: streamEpoch };
+    const line = `id: ${seq}\ndata: ${JSON.stringify(enriched)}\n\n`;
+    const bytes = Buffer.byteLength(line, "utf8");
+    eventRing.push({ seq, line, bytes });
+    eventRingBytes += bytes;
+    while (eventRing.length > 1 && (eventRing.length > MAX_RING_FRAMES || eventRingBytes > MAX_RING_BYTES)) {
+      const evicted = eventRing.shift()!;
+      eventRingBytes -= evicted.bytes;
+    }
     for (const res of sseClients) {
       try {
         res.write(line);
@@ -125,7 +186,13 @@ export async function startDesktopBridgeServer(
         .filter(Boolean)
         .join("\n");
     }
-    return raw.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "").trim();
+    return raw
+      .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "")
+      .replace(/<relevant-memories>[\s\S]*?<\/relevant-memories>/gi, "")
+      .replace(/<hook-context>[\s\S]*?<\/hook-context>/gi, "")
+      .replace(/<subagent-hook-context>[\s\S]*?<\/subagent-hook-context>/gi, "")
+      .replace(/<agent_team_directive>[\s\S]*?<\/agent_team_directive>/gi, "")
+      .trim();
   };
 
   const buildStateSnapshot = () => {
@@ -269,9 +336,13 @@ export async function startDesktopBridgeServer(
 
   const unsubscribe = controller.eventBus.subscribe((ev: AgentEvent) => {
     if (ev.type === "status_update") {
-      sessionContextTokens.set(controller.getSessionId(), ev.contextTokens);
+      const runningSid = controller.getRunningSessionId() ?? controller.getSessionId();
+      sessionContextTokens.set(runningSid, ev.contextTokens);
       broadcast(ev as unknown as Record<string, unknown>);
       return;
+    }
+    if (ev.type === "turn_end") {
+      clearPendingPrompts(controller.getRunningSessionId() ?? controller.getSessionId());
     }
     if (ev.type === "ask_approval") {
       const sid = controller.getRunningSessionId() ?? controller.getSessionId();
@@ -817,7 +888,42 @@ export async function startDesktopBridgeServer(
           Connection: "keep-alive",
         });
         res.write(`: connected\n\n`);
-        res.write(`data: ${JSON.stringify({ type: "sync_state", state: buildStateSnapshot() })}\n\n`);
+
+        const afterParam =
+          parsedUrl.searchParams.get("after") ??
+          (typeof req.headers["last-event-id"] === "string" ? req.headers["last-event-id"] : null);
+        const epochParam = parsedUrl.searchParams.get("epoch");
+        const parsedAfter = afterParam !== null && /^\d+$/.test(afterParam) ? Number(afterParam) : null;
+        const epochMatches = !epochParam || epochParam === streamEpoch;
+        const canResume =
+          parsedAfter !== null &&
+          epochMatches &&
+          parsedAfter <= eventSeq &&
+          (parsedAfter === eventSeq || (eventRing.length > 0 && parsedAfter >= eventRing[0]!.seq - 1));
+
+        if (canResume) {
+          const missed = eventRing.filter((f) => f.seq > parsedAfter!);
+          res.write(
+            `id: ${eventSeq}\ndata: ${JSON.stringify({
+              type: "stream_resumed",
+              _epoch: streamEpoch,
+              _seq: eventSeq,
+              replayed: missed.length,
+            })}\n\n`,
+          );
+          for (const frame of missed) {
+            res.write(frame.line);
+          }
+        } else {
+          res.write(
+            `id: ${eventSeq}\ndata: ${JSON.stringify({
+              type: "sync_state",
+              _epoch: streamEpoch,
+              _seq: eventSeq,
+              state: buildStateSnapshot(),
+            })}\n\n`,
+          );
+        }
         sseClients.add(res);
         req.on("close", () => sseClients.delete(res));
         return;
@@ -1068,9 +1174,28 @@ export async function startDesktopBridgeServer(
         const rawText = String(body.text ?? "").trim();
         const agentTeam = Boolean(body.agentTeam);
         const images = Array.isArray(body.images) ? (body.images as ImageAttachment[]) : undefined;
+        const clientMessageId =
+          typeof body.clientMessageId === "string" && body.clientMessageId.trim()
+            ? body.clientMessageId.trim().slice(0, 128)
+            : null;
         if (!rawText) {
           sendJson(res, 400, { error: "text is required" });
           return;
+        }
+        if (clientMessageId) {
+          const now = Date.now();
+          for (const [k, ts] of recentChatMessageIds) {
+            if (now - ts > CHAT_DEDUP_TTL_MS) recentChatMessageIds.delete(k);
+          }
+          if (recentChatMessageIds.has(clientMessageId)) {
+            sendJson(res, 200, { ok: true, deduplicated: true });
+            return;
+          }
+          recentChatMessageIds.set(clientMessageId, now);
+          if (recentChatMessageIds.size > 256) {
+            const oldestKey = recentChatMessageIds.keys().next().value;
+            if (oldestKey) recentChatMessageIds.delete(oldestKey);
+          }
         }
         const text =
           agentTeam && !rawText.startsWith("/")
@@ -1098,6 +1223,7 @@ export async function startDesktopBridgeServer(
       }
 
       if (method === "POST" && pathname === "/api/interrupt") {
+        clearPendingPrompts();
         controller.interrupt();
         sendJson(res, 200, { ok: true });
         return;
@@ -1116,6 +1242,7 @@ export async function startDesktopBridgeServer(
           callId,
           decision: (body.decision as ApprovalDecision["decision"]) ?? "deny",
           reason: typeof body.reason === "string" ? body.reason : undefined,
+          feedback: typeof body.feedback === "string" ? body.feedback : undefined,
         });
         sendJson(res, 200, { ok: true });
         return;

@@ -160,4 +160,107 @@ describe("AgentController.switchWorkspace & Bridge /api/workspaces", () => {
       controller.dispose();
     }
   });
+
+  it("supports resumable SSE replay, chat clientMessageId deduplication, and interrupt cleanup of pending approvals (File #14)", async () => {
+    const root = makeTmpDir("dancoder-sse-resume-");
+    const config = loadConfig({ workspaceRoot: root });
+    const controller = new AgentController(config);
+    const bridge = await startDesktopBridgeServer(controller, {
+      port: 0,
+      workspacesFilePath: path.join(root, "workspaces.json"),
+    });
+
+    const readSseChunks = async (url: string, minDataLines: number): Promise<Array<Record<string, any>>> => {
+      const ac = new AbortController();
+      const res = await fetch(url, { signal: ac.signal });
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      const events: Array<Record<string, any>> = [];
+      try {
+        while (events.length < minDataLines) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const parts = buf.split("\n\n");
+          buf = parts.pop() ?? "";
+          for (const part of parts) {
+            const dataLine = part
+              .split("\n")
+              .find((l) => l.startsWith("data: "));
+            if (dataLine) {
+              events.push(JSON.parse(dataLine.slice(6)));
+            }
+          }
+        }
+      } finally {
+        ac.abort();
+        await reader.cancel().catch(() => {});
+      }
+      return events;
+    };
+
+    try {
+      // 1. Initial SSE handshake delivers sync_state with _epoch and _seq
+      const initial = await readSseChunks(`${bridge.url}/api/events`, 1);
+      expect(initial[0].type).toBe("sync_state");
+      const epoch = String(initial[0]._epoch);
+      const seq0 = Number(initial[0]._seq);
+      expect(epoch.length).toBeGreaterThan(4);
+
+      // 2. Emit two events while client is disconnected
+      controller.eventBus.emit({ type: "system_notice", level: "info", message: "missed-event-1" });
+      controller.eventBus.emit({ type: "system_notice", level: "info", message: "missed-event-2" });
+
+      // 3. Reconnect with ?after & epoch -> receives stream_resumed + both missed events in order
+      const resumed = await readSseChunks(
+        `${bridge.url}/api/events?after=${seq0}&epoch=${encodeURIComponent(epoch)}`,
+        3,
+      );
+      expect(resumed[0].type).toBe("stream_resumed");
+      expect(resumed[0].replayed).toBe(2);
+      expect(resumed[1].message).toBe("missed-event-1");
+      expect(resumed[2].message).toBe("missed-event-2");
+
+      // 4. POST /api/chat deduplicates repeated clientMessageId
+      const c1 = await fetch(`${bridge.url}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "/help", clientMessageId: "msg_dedup_1" }),
+      });
+      expect(((await c1.json()) as { deduplicated?: boolean }).deduplicated).toBeUndefined();
+      const c2 = await fetch(`${bridge.url}/api/chat`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "/help", clientMessageId: "msg_dedup_1" }),
+      });
+      expect(((await c2.json()) as { deduplicated?: boolean }).deduplicated).toBe(true);
+
+      // 5. Pending approval is cleared cleanly on POST /api/interrupt
+      const approvalPromise = controller.eventBus.requestApproval({
+        callId: "stale_call_1",
+        toolName: "run_shell",
+        args: { command: "echo hi" },
+        riskLevel: "high",
+        summary: "Run command: echo hi",
+        scopeRule: "run_shell:echo",
+      });
+      const stBefore = (await (await fetch(`${bridge.url}/api/state`)).json()) as {
+        pendingApprovals: Array<unknown>;
+      };
+      expect(stBefore.pendingApprovals.length).toBe(1);
+
+      await fetch(`${bridge.url}/api/interrupt`, { method: "POST" });
+      const resolvedDecision = await approvalPromise;
+      expect(resolvedDecision.decision).toBe("deny");
+
+      const stAfter = (await (await fetch(`${bridge.url}/api/state`)).json()) as {
+        pendingApprovals: Array<unknown>;
+      };
+      expect(stAfter.pendingApprovals.length).toBe(0);
+    } finally {
+      await bridge.close();
+      controller.dispose();
+    }
+  });
 });
