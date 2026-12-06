@@ -749,14 +749,26 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     return (
                       <div
                         key={m}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200/90 bg-[#FAFAFA] px-2 py-1 font-mono text-[11.5px] text-zinc-700"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-2 py-1 font-mono text-[11.5px] text-[var(--dc-text-2)] transition-colors hover:border-[var(--dc-border-strong)]"
                       >
-                        {isDir ? (
-                          <Folder className="h-3.5 w-3.5 shrink-0 text-blue-500" />
-                        ) : (
-                          <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                        )}
-                        <span className="max-w-[200px] truncate">{m}</span>
+                        <button
+                          type="button"
+                          disabled={isDir || !onOpenFileTab}
+                          title={isDir ? m : `点击在右侧工作台预览 ${m}`}
+                          onClick={() => {
+                            if (!isDir) onOpenFileTab?.(m);
+                          }}
+                          className={`inline-flex items-center gap-1.5 min-w-0 ${
+                            !isDir && onOpenFileTab ? "hover:text-[var(--dc-text)] cursor-pointer" : "cursor-default"
+                          }`}
+                        >
+                          {isDir ? (
+                            <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--dc-brand-ink)]" />
+                          ) : (
+                            <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[var(--dc-muted)]" />
+                          )}
+                          <span className="max-w-[200px] truncate">{m}</span>
+                        </button>
                         <button
                           type="button"
                           title="移除引用"
@@ -769,7 +781,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                                 .trimStart(),
                             );
                           }}
-                          className="text-zinc-400 hover:text-rose-500 cursor-pointer"
+                          className="text-[var(--dc-muted)] hover:text-[var(--dc-er-ink)] cursor-pointer"
                         >
                           <X className="h-3 w-3" />
                         </button>

@@ -11,10 +11,10 @@ export function renderMobileH5Html(): string {
   <title>DanCoder Mobile</title>
   <style>
     :root {
-      --bg: #ffffff;
-      --surface: #f7f7f8;
+      --bg: #fafafa;
+      --surface: #f4f4f5;
       --card: #ffffff;
-      --border: #eaeaea;
+      --border: #e4e4e7;
       --text: #18181b;
       --muted: #71717a;
       --blue: #2563eb;
@@ -28,16 +28,16 @@ export function renderMobileH5Html(): string {
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: #0d1117;
-        --surface: #131822;
-        --card: #161d29;
-        --border: #252d3d;
-        --text: #e6edf3;
-        --muted: #8b949e;
-        --bubble: #1b2434;
-        --primary-bg: #2563eb;
-        --primary-fg: #ffffff;
-        --code-bg: #1b2434;
+        --bg: #09090b;
+        --surface: #141416;
+        --card: #18181b;
+        --border: #27272a;
+        --text: #f4f4f5;
+        --muted: #a1a1aa;
+        --bubble: #27272a;
+        --primary-bg: #f4f4f5;
+        --primary-fg: #09090b;
+        --code-bg: #18181b;
       }
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -121,7 +121,7 @@ export function renderMobileH5Html(): string {
     .chat-title { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .chat-sub { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 1px; }
 
-    #stream { flex: 1; overflow-y: auto; padding: 14px 16px 20px; display: flex; flex-direction: column; gap: 12px; }
+    #stream { flex: 1; overflow-y: auto; overflow-anchor: none; padding: 14px 16px 20px; display: flex; flex-direction: column; gap: 12px; }
     .msg { max-width: 94%; font-size: 15px; line-height: 1.65; word-break: break-word; }
     .msg.user { align-self: flex-end; background: var(--bubble); color: var(--text); padding: 10px 14px; border-radius: 18px 18px 6px 18px; white-space: pre-wrap; }
     .msg.assistant { align-self: flex-start; width: 100%; color: var(--text); }
@@ -608,7 +608,15 @@ export function renderMobileH5Html(): string {
       return html.replace(/@@CB_(\\d+)@@/g, (_, i) => blocks[Number(i)] || "");
     }
 
-    function scrollBottom() { streamEl.scrollTop = streamEl.scrollHeight; }
+    let stickToBottom = true;
+    streamEl.addEventListener("scroll", () => {
+      stickToBottom = streamEl.scrollHeight - streamEl.scrollTop - streamEl.clientHeight < 90;
+    }, { passive: true });
+    function scrollBottom(force) {
+      if (force || stickToBottom) {
+        streamEl.scrollTop = streamEl.scrollHeight;
+      }
+    }
 
     function setBusy(busy) {
       homeDotEl.className = busy ? "dot busy" : "dot";
@@ -1131,9 +1139,18 @@ export function renderMobileH5Html(): string {
     };
     stopBtn.onclick = () => fetch(withToken("/api/interrupt"), { method: "POST" });
 
-    promptEl.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendBtn.click(); } });
-    homePromptEl.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); document.getElementById("homeSendBtn").click(); } });
-    newPromptEl.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); document.getElementById("newSendBtn").click(); } });
+    function bindEnterSend(el, trigger) {
+      el.addEventListener("keydown", (e) => {
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          trigger();
+        }
+      });
+    }
+    bindEnterSend(promptEl, () => sendBtn.click());
+    bindEnterSend(homePromptEl, () => document.getElementById("homeSendBtn").click());
+    bindEnterSend(newPromptEl, () => document.getElementById("newSendBtn").click());
 
     hydrate().then(connectSse);
   </script>

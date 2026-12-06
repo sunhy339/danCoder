@@ -1,13 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity,
-  ArrowLeft,
-  ArrowRight,
-  ArrowUp,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Circle,
   Code2,
   Copy,
   ExternalLink,
@@ -19,8 +13,6 @@ import {
   Globe,
   Loader2,
   MessageSquare,
-  Mic,
-  MicOff,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
@@ -28,19 +20,16 @@ import {
   RefreshCw,
   Save,
   Search,
-  Sparkles,
   Terminal,
-  Trash2,
-  Wand2,
   X,
 } from "lucide-react";
 import type { AppState, FileEntry, GitChange } from "../types";
 import { DiffView, MarkdownView } from "./MarkdownView";
 import { CodeEditor } from "./CodeEditor";
-import { Dropdown, type DropdownOption } from "./Dropdown";
-import { PermissionModePopover } from "./chat/ComposerControls";
 import { TerminalDrawer } from "./TerminalDrawer";
 import { GitReviewPane } from "./workbench/GitReviewPane";
+import { SideChatPane } from "./workbench/SideChatPane";
+import { PreviewBrowserPane } from "./workbench/PreviewBrowserPane";
 import { InlineFeedbackBanner } from "./ui/ConfirmModal";
 import { ZoomableImage } from "./ui/ZoomableImage";
 import { DataTablePreview } from "./ui/DataTablePreview";
@@ -69,19 +58,6 @@ interface InspectorProps {
   onRefresh: () => void;
   onQuickCommand: (cmd: string) => void;
   onToggleTerminal?: () => void;
-}
-
-const SIDE_EFFORT_OPTIONS: DropdownOption[] = [
-  { value: "none", label: "无" },
-  { value: "low", label: "低" },
-  { value: "medium", label: "中" },
-  { value: "high", label: "高" },
-];
-
-function fmtK(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
-  return String(n || 0);
 }
 
 function renderFileTypeIcon(fileName: string): React.ReactNode {
@@ -178,158 +154,12 @@ export const Inspector: React.FC<InspectorProps> = ({
   const [browserHistIdx, setBrowserHistIdx] = useState(-1);
   const [browserRefreshKey, setBrowserRefreshKey] = useState(0);
 
-  // Ephemeral Side Chat states (independent model + effort, cleared when tab closes)
-  const [sideMsgs, setSideMsgs] = useState<Array<{ role: "user" | "assistant"; content: string }>>([]);
-  const [sideInput, setSideInput] = useState("");
-  const [sideBusy, setSideBusy] = useState(false);
-  const [sidePolishing, setSidePolishing] = useState(false);
-  const [sideModel, setSideModel] = useState(state.model);
-  const [sideEffort, setSideEffort] = useState<"none" | "low" | "medium" | "high">("medium");
-  const [sideListening, setSideListening] = useState(false);
-  const [showSidePlusMenu, setShowSidePlusMenu] = useState(false);
-  const sideRecognitionRef = useRef<any>(null);
-  const sidePlusRef = useRef<HTMLDivElement>(null);
   const activeTabElRef = useRef<HTMLDivElement | null>(null);
+  const plusMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     activeTabElRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
   }, [activeTab, openTabs.length]);
-
-  useEffect(() => {
-    if (!showSidePlusMenu) return;
-    const onDown = (e: MouseEvent) => {
-      if (sidePlusRef.current && !sidePlusRef.current.contains(e.target as Node)) setShowSidePlusMenu(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [showSidePlusMenu]);
-
-  useEffect(() => {
-    return () => {
-      try {
-        sideRecognitionRef.current?.stop();
-      } catch {
-        // ignore
-      }
-    };
-  }, []);
-
-  const toggleSideVoice = () => {
-    if (sideListening) {
-      try {
-        sideRecognitionRef.current?.stop();
-      } catch {
-        // ignore
-      }
-      setSideListening(false);
-      return;
-    }
-    const SpeechRec =
-      (window as unknown as { SpeechRecognition?: any; webkitSpeechRecognition?: any }).SpeechRecognition ||
-      (window as unknown as { webkitSpeechRecognition?: any }).webkitSpeechRecognition;
-    if (!SpeechRec) {
-      setPanelError("当前环境不支持 Web Speech 语音输入");
-      return;
-    }
-    try {
-      const rec = new SpeechRec();
-      rec.lang = "zh-CN";
-      rec.continuous = true;
-      rec.interimResults = false;
-      rec.onresult = (event: any) => {
-        let transcript = "";
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          if (event.results[i].isFinal) {
-            transcript += event.results[i][0]?.transcript || "";
-          }
-        }
-        if (transcript.trim()) {
-          setSideInput((prev) => (prev ? `${prev} ${transcript.trim()}` : transcript.trim()));
-        }
-      };
-      rec.onerror = () => setSideListening(false);
-      rec.onend = () => setSideListening(false);
-      sideRecognitionRef.current = rec;
-      rec.start();
-      setSideListening(true);
-    } catch {
-      setSideListening(false);
-    }
-  };
-
-  const sideEstimatedTokens = useMemo(() => {
-    const chars = sideMsgs.reduce((acc, m) => acc + m.content.length, 0) + sideInput.length;
-    return Math.ceil(chars / 3.2);
-  }, [sideMsgs, sideInput]);
-
-  const plusMenuRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!sideModel) setSideModel(state.model);
-  }, [state.model, sideModel]);
-
-  const modelOptions: DropdownOption[] = useMemo(() => {
-    const list = models.includes(state.model) ? models : [state.model, ...models];
-    return list.map((m) => ({ value: m, label: m }));
-  }, [models, state.model]);
-
-  const sendSideChat = async () => {
-    const text = sideInput.trim();
-    if (!text || sideBusy) return;
-    const nextMsgs: Array<{ role: "user" | "assistant"; content: string }> = [
-      ...sideMsgs,
-      { role: "user", content: text },
-    ];
-    setSideMsgs(nextMsgs);
-    setSideInput("");
-    setSideBusy(true);
-    try {
-      const res = await fetch("/api/side-chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          messages: nextMsgs,
-          model: sideModel || state.model,
-          reasoningEffort: sideEffort,
-        }),
-      });
-      const data = (await res.json()) as { reply?: string; error?: string };
-      setSideMsgs((prev) => [
-        ...prev,
-        { role: "assistant", content: data.reply || data.error || "(无回复)" },
-      ]);
-    } catch (err) {
-      setSideMsgs((prev) => [
-        ...prev,
-        { role: "assistant", content: `请求失败: ${(err as Error).message}` },
-      ]);
-    } finally {
-      setSideBusy(false);
-    }
-  };
-
-  const polishSidePrompt = async () => {
-    const raw = sideInput.trim();
-    if (!raw || sidePolishing || sideBusy) return;
-    setSidePolishing(true);
-    try {
-      const res = await fetch("/api/side-chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: "polish",
-          model: sideModel || state.model,
-          messages: [{ role: "user", content: raw }],
-        }),
-      });
-      const data = (await res.json()) as { reply?: string; error?: string };
-      if (data.reply) {
-        setSideInput(data.reply);
-      }
-    } finally {
-      setSidePolishing(false);
-    }
-  };
 
   const loadDir = async (dir: string) => {
     try {
@@ -696,10 +526,6 @@ export const Inspector: React.FC<InspectorProps> = ({
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (ot.kind === "side_chat") {
-                      setSideMsgs([]);
-                      setSideInput("");
-                    }
                     onCloseTab(ot.id);
                   }}
                   title="关闭标签页"
@@ -835,270 +661,38 @@ export const Inspector: React.FC<InspectorProps> = ({
             onClose={() => onCloseTab(currentOpenTab.id)}
           />
         ) : currentOpenTab.kind === "side_chat" ? (
-          /* Ephemeral Side Chat Tab with Independent Model & Effort Composer */
-          <div className="flex h-full flex-col bg-white">
-            <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3.5">
-              {sideMsgs.length === 0 ? (
-                <div className="flex h-full flex-col items-center justify-center text-center px-4">
-                  <div className="text-[15px] font-semibold text-zinc-800">侧边聊天</div>
-                  <div className="mt-1.5 text-[12.5px] text-zinc-400">
-                    此临时对话将在关闭标签页或退出应用后清空。
-                  </div>
-                </div>
-              ) : (
-                sideMsgs.map((m, idx) =>
-                  m.role === "user" ? (
-                    <div key={idx} className="flex justify-end">
-                      <div className="max-w-[85%] rounded-2xl bg-[#F4F4F5] px-3.5 py-2 text-[13px] text-zinc-900 whitespace-pre-wrap">
-                        {m.content}
-                      </div>
-                    </div>
-                  ) : (
-                    <div key={idx} className="text-[13px]">
-                      <MarkdownView content={m.content} />
-                    </div>
-                  ),
-                )
-              )}
-              {sideBusy && (
-                <div className="inline-flex items-center gap-2 text-[12px] text-zinc-400">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" /> 正在思考...
-                </div>
-              )}
-            </div>
-
-            <div className="p-3 pt-1">
-              <div className="rounded-[20px] border border-[var(--dc-border)] bg-white px-4 pt-3.5 pb-2.5 shadow-[0_2px_12px_rgba(0,0,0,0.035)] focus-within:border-[var(--dc-border-strong)] transition-all">
-                <textarea
-                  value={sideInput}
-                  onChange={(e) => setSideInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    const isComposing =
-                      e.nativeEvent.isComposing || (e.nativeEvent as KeyboardEvent).keyCode === 229;
-                    if (isComposing) return;
-                    if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      void sendSideChat();
-                    }
-                  }}
-                  rows={2}
-                  placeholder="让 DanCoder 编辑、调试或解释代码..."
-                  className="min-h-[44px] max-h-36 w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-zinc-900 placeholder:text-zinc-400 outline-none"
-                />
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
-                  <div className="relative flex items-center gap-1" ref={sidePlusRef}>
-                    <button
-                      type="button"
-                      onClick={() => setShowSidePlusMenu((v) => !v)}
-                      title="更多操作"
-                      className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 transition-colors cursor-pointer"
-                    >
-                      <Plus className="h-4 w-4" />
-                    </button>
-                    {showSidePlusMenu && (
-                      <div className="absolute bottom-9 left-0 z-30 w-44 rounded-xl border border-[var(--dc-border)] bg-white p-1 shadow-[var(--dc-shadow-lg)] text-[12px]">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setShowSidePlusMenu(false);
-                            setSideInput((prev) =>
-                              prev ? `${prev}\n工作区: ${state.workspaceRoot}` : `工作区: ${state.workspaceRoot}\n`,
-                            );
-                          }}
-                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
-                        >
-                          <Folder className="h-3.5 w-3.5 text-zinc-400" />
-                          <span>插入工作区路径</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={sideMsgs.length === 0}
-                          onClick={() => {
-                            setShowSidePlusMenu(false);
-                            setSideMsgs([]);
-                          }}
-                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-rose-600 hover:bg-rose-50 disabled:opacity-40 cursor-pointer"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          <span>清空临时对话</span>
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1">
-                    <PermissionModePopover
-                      value={state.permissionMode}
-                      direction="up"
-                      workspaceRoot={state.workspaceRoot}
-                      onChange={(v) => onQuickCommand(`/mode ${v}`)}
-                    />
-
-                    <span
-                      title={
-                        sideEstimatedTokens > 0
-                          ? `当前临时上下文约 ${fmtK(sideEstimatedTokens)} tokens`
-                          : "当前临时上下文为空"
-                      }
-                      className="inline-flex h-7 items-center gap-1 rounded-lg px-1.5 font-mono text-[11px] text-zinc-400"
-                    >
-                      <Circle className="h-3.5 w-3.5 stroke-[2.2] text-zinc-300" />
-                      <span>{sideEstimatedTokens > 0 ? fmtK(sideEstimatedTokens) : "--"}</span>
-                    </span>
-
-                    <div className="inline-flex items-center">
-                      <Sparkles className="mr-0.5 h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                      <Dropdown
-                        ghost
-                        direction="up"
-                        align="right"
-                        searchable
-                        maxWidthClass="max-w-[130px]"
-                        value={sideModel || state.model}
-                        options={modelOptions}
-                        onChange={setSideModel}
-                      />
-                      <span className="mx-0.5 h-3.5 w-px bg-zinc-200" />
-                      <Dropdown
-                        ghost
-                        direction="up"
-                        align="right"
-                        value={sideEffort}
-                        options={SIDE_EFFORT_OPTIONS}
-                        onChange={(v) => setSideEffort(v as "none" | "low" | "medium" | "high")}
-                      />
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={toggleSideVoice}
-                      disabled={sideBusy}
-                      title={sideListening ? "点击停止语音输入" : "语音输入"}
-                      className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer disabled:opacity-35 ${
-                        sideListening
-                          ? "bg-rose-50 text-rose-600 ring-1 ring-rose-300 animate-pulse"
-                          : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800"
-                      }`}
-                    >
-                      {sideListening ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => void polishSidePrompt()}
-                      disabled={!sideInput.trim() || sidePolishing || sideBusy}
-                      title="AI 润色提示词"
-                      className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 disabled:opacity-35 cursor-pointer"
-                    >
-                      {sidePolishing ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Wand2 className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => void sendSideChat()}
-                      disabled={!sideInput.trim() || sideBusy}
-                      title="发送 (Enter)"
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-zinc-900 text-white hover:bg-zinc-800 disabled:bg-zinc-100 disabled:text-zinc-400 transition-colors cursor-pointer"
-                    >
-                      <ArrowUp className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
+          <SideChatPane
+            state={state}
+            models={models}
+            onQuickCommand={onQuickCommand}
+            onReportError={setPanelError}
+          />
         ) : currentOpenTab.kind === "browser" ? (
-          /* Embedded Preview Browser */
-          <div className="flex h-full flex-col bg-white">
-            <div className="flex items-center gap-1.5 border-b border-[#EAEAEA] px-3 py-2">
-              <button
-                disabled={browserHistIdx <= 0}
-                onClick={() => {
-                  if (browserHistIdx <= 0) return;
-                  const idx = browserHistIdx - 1;
-                  setBrowserHistIdx(idx);
-                  setBrowserUrl(browserHistory[idx]);
-                  setBrowserInput(browserHistory[idx]);
-                }}
-                className="rounded-md p-1 text-zinc-500 hover:bg-zinc-100 disabled:opacity-30 cursor-pointer"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-              </button>
-              <button
-                disabled={browserHistIdx >= browserHistory.length - 1}
-                onClick={() => {
-                  if (browserHistIdx >= browserHistory.length - 1) return;
-                  const idx = browserHistIdx + 1;
-                  setBrowserHistIdx(idx);
-                  setBrowserUrl(browserHistory[idx]);
-                  setBrowserInput(browserHistory[idx]);
-                }}
-                className="rounded-md p-1 text-zinc-500 hover:bg-zinc-100 disabled:opacity-30 cursor-pointer"
-              >
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-              <button
-                onClick={() => setBrowserRefreshKey((k) => k + 1)}
-                className="rounded-md p-1 text-zinc-500 hover:bg-zinc-100 cursor-pointer"
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-              </button>
-              <div className="flex flex-1 items-center gap-2 rounded-full border border-zinc-200 bg-[#F7F7F8] px-3 py-1">
-                <Globe className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                <input
-                  value={browserInput}
-                  onChange={(e) => setBrowserInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") navigateBrowser(browserInput);
-                  }}
-                  placeholder="搜索或输入网址 / 工作区路径 (如 gomoku/index.html)"
-                  className="w-full bg-transparent text-[12.5px] text-zinc-800 outline-none placeholder:text-zinc-400"
-                />
-              </div>
-              {browserUrl && (
-                <a
-                  href={browserUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  title="在系统浏览器中打开"
-                  className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </a>
-              )}
-            </div>
-
-            {browserUrl ? (
-              isElectron ? (
-                <webview
-                  key={`${browserUrl}:${browserRefreshKey}`}
-                  src={browserUrl.startsWith("/") ? `${window.location.origin}${browserUrl}` : browserUrl}
-                  className="h-full w-full flex-1 bg-white"
-                />
-              ) : (
-                <iframe
-                  key={`${browserUrl}:${browserRefreshKey}`}
-                  src={browserUrl}
-                  title="DanCoder Preview Browser"
-                  className="h-full w-full flex-1 border-0 bg-white"
-                />
-              )
-            ) : (
-              <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
-                <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#F4F4F5] text-zinc-500">
-                  <Globe className="h-6 w-6" />
-                </div>
-                <div className="text-[15px] font-medium text-zinc-800">开始浏览</div>
-                <div className="mt-1 text-[12.5px] text-zinc-400">
-                  输入 URL（如 localhost:5173）或工作区 HTML 路径（如 gomoku/index.html）实时预览
-                </div>
-              </div>
-            )}
-          </div>
+          <PreviewBrowserPane
+            isElectron={isElectron}
+            browserInput={browserInput}
+            setBrowserInput={setBrowserInput}
+            browserUrl={browserUrl}
+            browserHistory={browserHistory}
+            browserHistIdx={browserHistIdx}
+            browserRefreshKey={browserRefreshKey}
+            onBack={() => {
+              if (browserHistIdx <= 0) return;
+              const idx = browserHistIdx - 1;
+              setBrowserHistIdx(idx);
+              setBrowserUrl(browserHistory[idx]);
+              setBrowserInput(browserHistory[idx]);
+            }}
+            onForward={() => {
+              if (browserHistIdx >= browserHistory.length - 1) return;
+              const idx = browserHistIdx + 1;
+              setBrowserHistIdx(idx);
+              setBrowserUrl(browserHistory[idx]);
+              setBrowserInput(browserHistory[idx]);
+            }}
+            onRefresh={() => setBrowserRefreshKey((k) => k + 1)}
+            onNavigate={navigateBrowser}
+          />
         ) : currentOpenTab.kind === "review" ? (
           <GitReviewPane
             isGitRepo={isGitRepo}

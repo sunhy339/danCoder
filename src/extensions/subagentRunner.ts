@@ -19,6 +19,7 @@ import { listAllAgentRoles } from "../desktop/routes/studioExtrasRoutes.js";
 import type { HookEngine } from "../tools/hookEngine.js";
 import { PermissionGate } from "../tools/permissionGate.js";
 import { ToolPipeline } from "../tools/toolPipeline.js";
+import { TeamCollaborationHub } from "./teamCollaboration.js";
 
 export interface SubagentDependencies {
   config: DanCoderConfig;
@@ -105,6 +106,7 @@ function runGitSync(args: string[], cwd: string): { ok: boolean; out: string } {
  */
 export class SubagentRunner {
   private agents = new Map<string, SubagentRecord>();
+  readonly teamHub = new TeamCollaborationHub();
 
   constructor(private readonly deps: SubagentDependencies) {}
 
@@ -479,11 +481,14 @@ export class SubagentRunner {
         const roleTools = matchedRole?.tools;
         const allowAllTools = !roleTools || roleTools.length === 0 || roleTools.includes("*");
         const allowedSet = allowAllTools ? null : new Set(roleTools.map((t) => t.toLowerCase()));
-        const childTools = allBuiltin.filter((t) => {
-          if (readOnly && !t.readOnly) return false;
-          if (allowedSet && !allowedSet.has(t.name.toLowerCase())) return false;
-          return true;
-        });
+        const childTools = [
+          ...allBuiltin.filter((t) => {
+            if (readOnly && !t.readOnly) return false;
+            if (allowedSet && !allowedSet.has(t.name.toLowerCase())) return false;
+            return true;
+          }),
+          ...this.teamHub.createTools(agentId),
+        ];
         const parentMode = this.deps.parentPermissionGate.getMode();
         const effectiveChildMode = readOnly
           ? "plan"
@@ -824,6 +829,6 @@ export class SubagentRunner {
       },
     };
 
-    return [delegateTool, checkTool, sendTool];
+    return [delegateTool, checkTool, sendTool, ...this.teamHub.createTools("coordinator")];
   }
 }

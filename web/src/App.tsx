@@ -5,6 +5,7 @@ import { InlineFeedbackBanner } from "./components/ui/ConfirmModal";
 import type { AppNotification, AppState, ImageChip, TimelineItem, WorkspaceEntry } from "./types";
 import { chatStore, useChatStore } from "./stores/chatStore";
 import { useUIStore } from "./stores/uiStore";
+import { useWorkbenchStore } from "./stores/workbenchStore";
 import { EventStreamClient } from "./api/eventStream";
 import { Sidebar, type MainView } from "./components/Sidebar";
 import { ChatArea } from "./components/ChatArea";
@@ -97,10 +98,12 @@ export const App: React.FC = () => {
   const setShowTerminal = useUIStore((s) => s.setShowTerminal);
   const showPalette = useUIStore((s) => s.showPalette);
   const setShowPalette = useUIStore((s) => s.setShowPalette);
-  const [rightTab, setRightTab] = useState("files");
-  const [openTabs, setOpenTabs] = useState<OpenWorkbenchTab[]>([
-    { id: "files", title: "文件", kind: "files", path: "", content: "" },
-  ]);
+  const rightTab = useWorkbenchStore((s) => s.activeTab);
+  const setRightTab = useWorkbenchStore((s) => s.setActiveTab);
+  const openTabs = useWorkbenchStore((s) => s.openTabs);
+  const setOpenTabs = useWorkbenchStore((s) => s.setOpenTabs);
+  const openSingletonTabStore = useWorkbenchStore((s) => s.openSingletonTab);
+  const closeWorkbenchTabStore = useWorkbenchStore((s) => s.closeTab);
   const [activeSubagentId, setActiveSubagentId] = useState<string | null>(null);
   const [folderModalOpen, setFolderModalOpen] = useState(false);
   const [folderModalPath, setFolderModalPath] = useState("");
@@ -112,11 +115,8 @@ export const App: React.FC = () => {
     kind: "files" | "review" | "browser" | "side_chat" | "terminal",
     title: string,
   ) => {
-    setOpenTabs((prev) =>
-      prev.some((t) => t.id === kind) ? prev : [...prev, { id: kind, title, kind, path: "", content: "" }],
-    );
+    openSingletonTabStore(kind, title);
     setShowRight(true);
-    setRightTab(kind);
   };
 
   useEffect(() => {
@@ -450,16 +450,10 @@ export const App: React.FC = () => {
   };
 
   const handleCloseTab = (id: string) => {
-    setOpenTabs((prev) => {
-      const next = prev.filter((t) => t.id !== id);
-      if (next.length === 0) {
-        setShowRight(false);
-        setRightTab("");
-      } else if (rightTab === id) {
-        setRightTab(next[next.length - 1].id);
-      }
-      return next;
-    });
+    closeWorkbenchTabStore(id);
+    if (useWorkbenchStore.getState().openTabs.length === 0) {
+      setShowRight(false);
+    }
   };
 
   const handleResolveApproval = async (callId: string, decision: string, reason?: string) => {
