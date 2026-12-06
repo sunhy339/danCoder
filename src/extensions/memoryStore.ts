@@ -3,6 +3,58 @@ import path from "node:path";
 import { z } from "zod";
 import type { ToolDefinition } from "../contracts/types.js";
 
+export const MAX_MEMORY_INDEX_LINES = 200;
+export const MAX_MEMORY_INDEX_BYTES = 25_000;
+
+export interface MemoryIndexTruncation {
+  content: string;
+  lineCount: number;
+  byteCount: number;
+  wasLineTruncated: boolean;
+  wasByteTruncated: boolean;
+}
+
+/**
+ * Dual-cap truncation (200 lines AND 25KB bytes) cutting cleanly at a newline boundary.
+ */
+export function truncateMemoryIndex(
+  raw: string,
+  maxLines = MAX_MEMORY_INDEX_LINES,
+  maxBytes = MAX_MEMORY_INDEX_BYTES,
+): MemoryIndexTruncation {
+  const trimmed = (raw || "").trim();
+  if (!trimmed) {
+    return { content: "", lineCount: 0, byteCount: 0, wasLineTruncated: false, wasByteTruncated: false };
+  }
+  const lines = trimmed.split(/\r?\n/);
+  const lineCount = lines.length;
+  const byteCount = Buffer.byteLength(trimmed, "utf8");
+  const wasLineTruncated = lineCount > maxLines;
+  const wasByteTruncated = byteCount > maxBytes;
+  if (!wasLineTruncated && !wasByteTruncated) {
+    return { content: trimmed, lineCount, byteCount, wasLineTruncated: false, wasByteTruncated: false };
+  }
+  let out = wasLineTruncated ? lines.slice(0, maxLines).join("\n") : trimmed;
+  while (Buffer.byteLength(out, "utf8") > maxBytes) {
+    const nl = out.lastIndexOf("\n");
+    if (nl > 0) {
+      out = out.slice(0, nl);
+    } else {
+      out = out.slice(0, Math.max(1, Math.floor(out.length * 0.8)));
+    }
+  }
+  const reasonParts: string[] = [];
+  if (wasLineTruncated) reasonParts.push(`${lineCount} lines (limit ${maxLines})`);
+  if (wasByteTruncated) reasonParts.push(`${byteCount} bytes (limit ${maxBytes})`);
+  return {
+    content: `${out}\n\n> WARNING: MEMORY.md exceeded ${reasonParts.join(" and ")}. Keep index entries concise (one line each) and place detail inside topic files.`,
+    lineCount,
+    byteCount,
+    wasLineTruncated,
+    wasByteTruncated,
+  };
+}
+
 function sanitizeTopic(topic: string): string {
   const clean = topic
     .trim()
@@ -95,16 +147,46 @@ export class MemoryStore {
     fs.writeFileSync(this.indexPath, lines.join("\n").trimEnd() + "\n", "utf8");
   }
 
+  listTopicMetas(): Array<{ topic: string; updatedAtMs: number; ageDays: number; sizeBytes: number }> {
+    if (!fs.existsSync(this.memoryDir)) return [];
+    const now = Date.now();
+    try {
+      return fs
+        .readdirSync(this.memoryDir)
+        .filter((f) => f.endsWith(".md") && f.toUpperCase() !== "MEMORY.MD")
+        .sort()
+        .map((f) => {
+          const full = path.join(this.memoryDir, f);
+          const stat = fs.statSync(full);
+          const ageDays = Math.max(0, Math.floor((now - stat.mtimeMs) / 86_400_000));
+          return {
+            topic: f.slice(0, -3),
+            updatedAtMs: Math.floor(stat.mtimeMs),
+            ageDays,
+            sizeBytes: stat.size,
+          };
+        });
+    } catch {
+      return [];
+    }
+  }
+
   /**
    * Compact index section injected into ContextManager's stablePrefix at session start.
+   * Enforces dual line (200) and byte (25KB, or caller maxBytes) caps cleanly on line boundaries.
    */
-  buildPromptSection(maxChars = 4000): string {
+  buildPromptSection(maxBytes = MAX_MEMORY_INDEX_BYTES): string {
     const index = this.readIndex();
     if (!index) return "";
-    const clipped = index.length > maxChars ? index.slice(0, maxChars) + "\n...[truncated]" : index;
+    const truncated = truncateMemoryIndex(index, MAX_MEMORY_INDEX_LINES, maxBytes);
+    const staleTopics = this.listTopicMetas().filter((t) => t.ageDays >= 30);
+    const staleNote =
+      staleTopics.length > 0
+        ? `\nNote: Some memory topics are 30+ days old (${staleTopics.map((t) => `${t.topic}:${t.ageDays}d`).join(", ")}); verify against current code before relying on them.`
+        : "";
     return [
       "Persistent Cross-Session Memory (MEMORY.md — use memory_read for details, memory_write to record durable preferences/facts):",
-      clipped,
+      truncated.content + staleNote,
     ].join("\n");
   }
 

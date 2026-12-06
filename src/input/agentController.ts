@@ -36,6 +36,7 @@ import { ToolPipeline } from "../tools/toolPipeline.js";
 import { BrowserController } from "../tools/browserController.js";
 import { SkillLoader } from "../extensions/skillLoader.js";
 import { MemoryStore } from "../extensions/memoryStore.js";
+import { AutoMemoryExtractor } from "../extensions/autoMemoryExtractor.js";
 import { McpClientManager } from "../extensions/mcpClient.js";
 import { PlanTracker } from "../extensions/planTracker.js";
 import { CheckpointManager } from "../extensions/checkpointManager.js";
@@ -90,6 +91,7 @@ export class AgentController {
   persistentLsp: PersistentLspManager;
   readonly browserController: BrowserController;
   readonly fileStateTracker = new FileStateTracker();
+  private readonly autoMemoryExtractor = new AutoMemoryExtractor();
   contextManager: ContextManager;
   private sandbox: SandboxBackend;
   private toolPipeline: ToolPipeline;
@@ -215,6 +217,7 @@ export class AgentController {
       parentPermissionGate: this.permissionGate,
       parentEventBus: this.eventBus,
       getParentSessionDir: () => this.session.sessionDir,
+      fileStateTracker: this.fileStateTracker,
     });
 
     this.toolPipeline = this.createPipeline();
@@ -1405,12 +1408,28 @@ export class AgentController {
           ? `${envelope.content}\n\n<hook-context>\n${hookNotes.join("\n")}\n</hook-context>`
           : envelope.content;
 
-      await this.reactLoop.runTurn(
+      const turnResult = await this.reactLoop.runTurn(
         this.session,
         finalPrompt,
         this.activeAbort.signal,
         envelope.images,
       );
+
+      // Fire-and-forget post-turn auto-memory extraction on normal completed main turns
+      if (!turnResult.aborted && this.permissionGate.getMode() !== "plan") {
+        const snapshotMessages = this.session.getActiveViewMessages();
+        const sid = this.session.sessionId;
+        const memStore = this.memoryStore;
+        const prov = this.provider;
+        const cfgSnap = { model: this.config.model, fastModel: this.config.fastModel };
+        void this.autoMemoryExtractor.extractIfEligible({
+          sessionId: sid,
+          messages: snapshotMessages,
+          memoryStore: memStore,
+          provider: prov,
+          config: cfgSnap,
+        });
+      }
     } catch (err) {
       this.eventBus.emit({
         type: "error",

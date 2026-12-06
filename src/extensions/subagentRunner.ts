@@ -14,6 +14,7 @@ import { ContextManager } from "../core/contextManager.js";
 import { ReActLoop } from "../core/reactLoop.js";
 import { SessionStore } from "../core/sessionStore.js";
 import { createBuiltinTools } from "../tools/builtinTools.js";
+import { FileStateTracker } from "../tools/fileStateTracker.js";
 import { listAllAgentRoles } from "../desktop/routes/studioExtrasRoutes.js";
 import type { HookEngine } from "../tools/hookEngine.js";
 import { PermissionGate } from "../tools/permissionGate.js";
@@ -27,6 +28,7 @@ export interface SubagentDependencies {
   parentPermissionGate: PermissionGate;
   parentEventBus: AgentEventBus;
   getParentSessionDir: () => string;
+  fileStateTracker?: FileStateTracker;
 }
 
 export interface SubagentRecord {
@@ -388,6 +390,7 @@ export class SubagentRunner {
 
         const childBus = new AgentEventBus();
         const trace: string[] = [];
+        const isBackground = Boolean(args.background);
 
         childBus.subscribe((ev) => {
           if (ev.type === "tool_start") {
@@ -395,6 +398,16 @@ export class SubagentRunner {
           } else if (ev.type === "tool_end") {
             trace.push(`[${ev.isError ? "err" : "ok"} ${ev.durationMs}ms] ${ev.toolName}: ${ev.summary.slice(0, 70)}`);
           } else if (ev.type === "ask_approval") {
+            if (isBackground) {
+              // Background subagents are non-interactive: auto-deny unapproved high-risk actions instead of hanging forever
+              ev.resolve({
+                callId: ev.request.callId,
+                decision: "deny",
+                reason:
+                  "Background subagent cannot prompt for interactive user approval. Switch to read-only inspection or report what needs explicit confirmation.",
+              });
+              return;
+            }
             void this.deps.parentEventBus
               .requestApproval(
                 {
@@ -416,7 +429,12 @@ export class SubagentRunner {
           childConfig.model,
         );
 
-        const allBuiltin = createBuiltinTools();
+        const childFileTracker = this.deps.fileStateTracker
+          ? worktreePath
+            ? new FileStateTracker()
+            : this.deps.fileStateTracker
+          : undefined;
+        const allBuiltin = createBuiltinTools({ fileStateTracker: childFileTracker });
         const roleTools = matchedRole?.tools;
         const allowAllTools = !roleTools || roleTools.length === 0 || roleTools.includes("*");
         const allowedSet = allowAllTools ? null : new Set(roleTools.map((t) => t.toLowerCase()));
