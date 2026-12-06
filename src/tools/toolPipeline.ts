@@ -268,6 +268,15 @@ export class ToolPipeline implements ToolPipelineExecutor {
     }));
   }
 
+  private lookupTool(name: string): ToolDefinition<any> | undefined {
+    const direct = this.registry.get(name);
+    if (direct) return direct;
+    for (const t of this.registry.values()) {
+      if (t.aliases?.includes(name)) return t;
+    }
+    return undefined;
+  }
+
   /**
    * Returns true if a tool call is safe to start speculatively while the LLM is still streaming:
    * - Registered read-only tool
@@ -275,9 +284,9 @@ export class ToolPipeline implements ToolPipelineExecutor {
    * - Risk level is "safe" and PermissionGate immediately allows it without interactive approval
    */
   canRunSpeculatively(call: ToolCall): boolean {
-    const def = this.registry.get(call.name);
+    const def = this.lookupTool(call.name);
     if (!def || !def.readOnly || def.riskLevel !== "safe") return false;
-    if (SEQUENTIAL_SAFE_TOOLS.has(call.name)) return false;
+    if (SEQUENTIAL_SAFE_TOOLS.has(def.name)) return false;
     if (call.arguments && typeof call.arguments === "object" && "__parseError" in call.arguments) {
       return false;
     }
@@ -457,8 +466,8 @@ export class ToolPipeline implements ToolPipelineExecutor {
       return result;
     };
 
-    // 1. Lookup tool
-    const tool = this.registry.get(call.name);
+    // 1. Lookup tool (with compatibility alias fallback)
+    const tool = this.lookupTool(call.name);
     if (!tool) {
       return emitAndReturn({
         callId: call.id,
@@ -469,12 +478,28 @@ export class ToolPipeline implements ToolPipelineExecutor {
       });
     }
 
-    // 2. JSON parse error or Zod Schema validation -> return recoverable error ToolResult
-    if (typeof call.arguments.__parseError === "string") {
+    // 1b. Short-circuit immediately if already aborted before running schema/hooks/permissions
+    if (abortSignal?.aborted) {
       return emitAndReturn({
         callId: call.id,
-        toolName: call.name,
-        content: `Invalid tool arguments: ${call.arguments.__parseError}. Please fix the JSON and retry.`,
+        toolName: tool.name,
+        content: "Cancelled: tool execution aborted before starting.",
+        isError: true,
+        durationMs: Date.now() - startMs,
+      });
+    }
+
+    // 2. JSON parse error or Zod Schema validation -> return actionable self-healing error ToolResult
+    if (typeof call.arguments.__parseError === "string") {
+      const raw = typeof call.rawArguments === "string" ? call.rawArguments : "";
+      const rawLen = Buffer.byteLength(raw, "utf8");
+      const preview = raw ? `\nYou sent (first ${Math.min(200, raw.length)} of ${rawLen} bytes): ${raw.slice(0, 200)}` : "";
+      return emitAndReturn({
+        callId: call.id,
+        toolName: tool.name,
+        content:
+          `InputValidationError: ${tool.name} was called with arguments that could not be parsed as JSON (${call.arguments.__parseError}).${preview}\n` +
+          `Common causes: unescaped backslashes in Windows paths (use / or \\\\), unescaped control characters, or truncated output. Retry with valid JSON.`,
         isError: true,
         durationMs: Date.now() - startMs,
       });
@@ -483,27 +508,36 @@ export class ToolPipeline implements ToolPipelineExecutor {
     const parsed = tool.schema.safeParse(call.arguments);
     if (!parsed.success) {
       const issues = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+      const deferredHint =
+        tool.deferred && !this.activatedDeferred.has(tool.name)
+          ? `\n\nThis tool is deferred and its full schema has not been loaded into your prompt yet. Call tool_search with query "${tool.name}" first to load its schema, then retry.`
+          : "";
       return emitAndReturn({
         callId: call.id,
-        toolName: call.name,
-        content: `Schema validation failed for ${call.name}: ${issues}`,
+        toolName: tool.name,
+        content: `Schema validation failed for ${tool.name}: ${issues}${deferredHint}`,
         isError: true,
         durationMs: Date.now() - startMs,
       });
     }
 
-    // 3. PreToolUse Hook (dual-track)
-    const preHook = await this.hookEngine.runPreToolUse(call.name, parsed.data, abortSignal);
-    if (preHook.action === "block") {
-      return emitAndReturn({
-        callId: call.id,
-        toolName: call.name,
-        content: `Blocked by PreToolUse hook: ${preHook.reason ?? "denied"}`,
-        isError: true,
-        durationMs: Date.now() - startMs,
-      });
+    // 3. PreToolUse Hook (dual-track, crash-safe)
+    let finalArgs = parsed.data;
+    try {
+      const preHook = await this.hookEngine.runPreToolUse(tool.name, parsed.data, abortSignal);
+      if (preHook.action === "block") {
+        return emitAndReturn({
+          callId: call.id,
+          toolName: tool.name,
+          content: `Blocked by PreToolUse hook: ${preHook.reason ?? "denied"}`,
+          isError: true,
+          durationMs: Date.now() - startMs,
+        });
+      }
+      finalArgs = preHook.modifiedArgs ?? parsed.data;
+    } catch {
+      // PreToolUse hook errors must not crash tool execution
     }
-    const finalArgs = preHook.modifiedArgs ?? parsed.data;
 
     // 4. Permission Gate
     const decision = await this.permissionGate.authorize(call, tool, finalArgs, abortSignal);
@@ -513,8 +547,8 @@ export class ToolPipeline implements ToolPipelineExecutor {
       }
       return emitAndReturn({
         callId: call.id,
-        toolName: call.name,
-        content: `Permission denied by user/policy for ${call.name}: ${decision.reason ?? "rejected"}`,
+        toolName: tool.name,
+        content: `Permission denied by user/policy for ${tool.name}: ${decision.reason ?? "rejected"}`,
         isError: true,
         durationMs: Date.now() - startMs,
       });
@@ -536,7 +570,7 @@ export class ToolPipeline implements ToolPipelineExecutor {
             this.eventBus.emit({
               type: "tool_output_delta",
               callId: call.id,
-              toolName: call.name,
+              toolName: tool.name,
               chunk,
             });
           }
@@ -550,16 +584,40 @@ export class ToolPipeline implements ToolPipelineExecutor {
       isError = true;
     }
 
-    // 6. PostToolUse Hook (dual-track)
-    const postHook = await this.hookEngine.runPostToolUse(
-      call.name,
-      finalArgs,
-      rawOutput,
-      isError,
-      abortSignal,
-    );
-    if (postHook.extraNotes && postHook.extraNotes.length > 0) {
-      rawOutput = `${rawOutput}\n\n${postHook.extraNotes.join("\n")}`;
+    if (decision.feedback && decision.feedback.trim()) {
+      rawOutput = `${rawOutput}\n\n[User approval feedback]: ${decision.feedback.trim()}`;
+    }
+
+    // 6. PostToolUse / PostToolUseFailure Hooks (dual-track, crash-safe)
+    try {
+      const postHook = await this.hookEngine.runPostToolUse(
+        tool.name,
+        finalArgs,
+        rawOutput,
+        isError,
+        abortSignal,
+      );
+      if (postHook.extraNotes && postHook.extraNotes.length > 0) {
+        rawOutput = `${rawOutput}\n\n${postHook.extraNotes.join("\n")}`;
+      }
+    } catch {
+      // PostToolUse hook errors must not discard tool output
+    }
+    if (isError) {
+      try {
+        const failHook = await this.hookEngine.runPostToolUseFailure(
+          tool.name,
+          finalArgs,
+          rawOutput,
+          Boolean(abortSignal?.aborted),
+          abortSignal,
+        );
+        if (failHook.extraNotes && failHook.extraNotes.length > 0) {
+          rawOutput = `${rawOutput}\n\n${failHook.extraNotes.join("\n")}`;
+        }
+      } catch {
+        // PostToolUseFailure hook errors must not discard tool output
+      }
     }
 
     // 7. Output Guard (head+tail truncation + spill to disk)
@@ -570,7 +628,7 @@ export class ToolPipeline implements ToolPipelineExecutor {
 
     return emitAndReturn({
       callId: call.id,
-      toolName: call.name,
+      toolName: tool.name,
       content: guarded.content,
       isError,
       truncatedRef: guarded.truncatedRef,

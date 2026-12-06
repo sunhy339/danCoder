@@ -44,6 +44,13 @@ export type PostToolMiddleware = (ctx: {
   isError: boolean;
 }) => Promise<PostToolHookResult | void> | PostToolHookResult | void;
 
+export type PostToolFailureMiddleware = (ctx: {
+  toolName: string;
+  args: Record<string, unknown>;
+  errorMessage: string;
+  isInterrupt: boolean;
+}) => Promise<PostToolHookResult | void> | PostToolHookResult | void;
+
 export type StopMiddleware = (ctx: {
   finalText: string;
   aborted: boolean;
@@ -59,6 +66,7 @@ export type StopMiddleware = (ctx: {
 export class HookEngine {
   private preToolMiddlewares: PreToolMiddleware[] = [];
   private postToolMiddlewares: PostToolMiddleware[] = [];
+  private postToolFailureMiddlewares: PostToolFailureMiddleware[] = [];
   private stopMiddlewares: StopMiddleware[] = [];
 
   constructor(
@@ -79,6 +87,14 @@ export class HookEngine {
     return () => {
       const idx = this.postToolMiddlewares.indexOf(fn);
       if (idx >= 0) this.postToolMiddlewares.splice(idx, 1);
+    };
+  }
+
+  registerPostToolFailure(fn: PostToolFailureMiddleware): () => void {
+    this.postToolFailureMiddlewares.push(fn);
+    return () => {
+      const idx = this.postToolFailureMiddlewares.indexOf(fn);
+      if (idx >= 0) this.postToolFailureMiddlewares.splice(idx, 1);
     };
   }
 
@@ -105,9 +121,13 @@ export class HookEngine {
       if (abortSignal?.aborted) {
         return { action: "block", reason: "Aborted before PreToolUse hook." };
       }
-      const res = await mw({ toolName, args: currentArgs });
-      if (res.action === "block") return res;
-      if (res.modifiedArgs) currentArgs = res.modifiedArgs;
+      try {
+        const res = await mw({ toolName, args: currentArgs });
+        if (res.action === "block") return res;
+        if (res.modifiedArgs) currentArgs = res.modifiedArgs;
+      } catch {
+        // Broken in-process PreToolUse middleware must not crash the entire tool batch
+      }
     }
 
     for (const rule of this.matchingRules("PreToolUse", toolName)) {
@@ -158,8 +178,12 @@ export class HookEngine {
 
     for (const mw of this.postToolMiddlewares) {
       if (abortSignal?.aborted) break;
-      const res = await mw({ toolName, args, output, isError });
-      if (res?.extraNotes) extraNotes.push(...res.extraNotes);
+      try {
+        const res = await mw({ toolName, args, output, isError });
+        if (res?.extraNotes) extraNotes.push(...res.extraNotes);
+      } catch {
+        // Broken in-process PostToolUse middleware must not crash the tool batch
+      }
     }
 
     for (const rule of this.matchingRules("PostToolUse", toolName)) {
@@ -179,6 +203,48 @@ export class HookEngine {
       const note = (exec.stdout || exec.stderr).trim();
       if (note) {
         extraNotes.push(`[PostToolUse Hook]: ${note}`);
+      }
+    }
+
+    return { extraNotes };
+  }
+
+  async runPostToolUseFailure(
+    toolName: string,
+    args: Record<string, unknown>,
+    errorMessage: string,
+    isInterrupt: boolean,
+    abortSignal?: AbortSignal,
+  ): Promise<PostToolHookResult> {
+    const extraNotes: string[] = [];
+
+    for (const mw of this.postToolFailureMiddlewares) {
+      if (abortSignal?.aborted) break;
+      try {
+        const res = await mw({ toolName, args, errorMessage, isInterrupt });
+        if (res?.extraNotes) extraNotes.push(...res.extraNotes);
+      } catch {
+        // Broken failure middleware must not crash the tool batch
+      }
+    }
+
+    for (const rule of this.matchingRules("PostToolUseFailure", toolName)) {
+      if (abortSignal?.aborted) break;
+      const exec = await this.runExternalHook(
+        rule,
+        {
+          event: "PostToolUseFailure",
+          tool_name: toolName,
+          tool_input: args,
+          error: errorMessage.slice(0, 4000),
+          is_interrupt: isInterrupt,
+        },
+        abortSignal,
+      );
+      if (exec.aborted) break;
+      const note = (exec.stdout || exec.stderr).trim();
+      if (note) {
+        extraNotes.push(`[PostToolUseFailure Hook]: ${note}`);
       }
     }
 

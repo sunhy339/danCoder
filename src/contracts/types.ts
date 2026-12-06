@@ -14,6 +14,7 @@ export type HookEventName =
   | "UserPromptSubmit"
   | "PreToolUse"
   | "PostToolUse"
+  | "PostToolUseFailure"
   | "PreCompact"
   | "PostCompact"
   | "Stop";
@@ -289,6 +290,8 @@ export interface ToolExecutionResult {
 
 export interface ToolDefinition<TArgs extends Record<string, unknown> = Record<string, unknown>> {
   name: string;
+  /** Optional legacy/compatibility aliases resolved when primary name lookup misses. */
+  aliases?: string[];
   description: string;
   schema: z.ZodType<TArgs>;
   jsonSchema: Record<string, unknown>;
@@ -377,6 +380,8 @@ export interface ApprovalDecision {
   callId: string;
   decision: "allow" | "allow_session" | "allow_always" | "deny";
   reason?: string;
+  /** Optional guidance note provided by the user when approving a tool call. */
+  feedback?: string;
   /** True when the user explicitly rejected an interactive approval prompt (vs static policy deny). */
   userRejected?: boolean;
 }

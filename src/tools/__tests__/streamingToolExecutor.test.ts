@@ -455,3 +455,190 @@ describe("File #03 Deep Audit Fixes (StreamingToolExecutor.ts + toolOrchestratio
     }
   });
 });
+
+describe("File #04 Deep Audit Fixes (toolExecution.ts vs toolPipeline.ts)", () => {
+  it("guides the model to call tool_search when an unactivated deferred tool fails Zod validation, and enriches JSON parse errors", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-file04-"));
+    try {
+      const cfg: DanCoderConfig = {
+        workspaceRoot: tmpDir,
+        sessionsDir: path.join(tmpDir, "sessions"),
+        baseUrl: "http://127.0.0.1:0",
+        apiKey: "k",
+        model: "m",
+        reasoningEffort: "none",
+        permissionMode: "bypass",
+        sandboxMode: "local",
+        dockerImage: "node:20",
+        maxContextTokens: 64000,
+        compactThresholdRatio: 0.85,
+        maxStepsPerTurn: 10,
+        toolOutputMaxLines: 200,
+        toolOutputMaxBytes: 16384,
+        toolTimeoutMs: 10000,
+        hooks: [],
+        mcpServers: [],
+        permissions: { allow: [], deny: [] },
+        providers: [],
+      };
+      const bus = new AgentEventBus();
+      const deferredTool: ToolDefinition<{ count: number }> = {
+        name: "special_deferred",
+        aliases: ["legacy_special"],
+        description: "deferred tool requiring numeric count",
+        readOnly: true,
+        riskLevel: "safe",
+        deferred: true,
+        schema: z.object({ count: z.number().int() }),
+        jsonSchema: { type: "object", properties: { count: { type: "integer" } }, required: ["count"] },
+        execute: async (args) => ({ output: `count=${args.count}` }),
+      };
+
+      const pipeline = new ToolPipeline(
+        cfg,
+        [deferredTool],
+        new HookEngine(tmpDir, []),
+        new PermissionGate("bypass", bus, { allow: [], deny: [] }),
+        createSandboxBackend(cfg),
+        bus,
+        () => path.join(tmpDir, "outputs"),
+        () => "s_f04",
+      );
+
+      // 1. Unactivated deferred tool with wrong arg type -> must include tool_search hint
+      const r1 = await pipeline.executeBatch({
+        turnId: "t1",
+        step: 1,
+        calls: [{ id: "c1", name: "special_deferred", arguments: { count: "5" } }],
+      });
+      expect(r1.results[0].isError).toBe(true);
+      expect(r1.results[0].content).toContain("tool_search");
+      expect(r1.results[0].content).toContain("special_deferred");
+
+      // 2. JSON parse error -> must show rawArguments preview and Windows backslash hint
+      const r2 = await pipeline.executeBatch({
+        turnId: "t1",
+        step: 2,
+        calls: [
+          {
+            id: "c2",
+            name: "special_deferred",
+            arguments: { __parseError: "Bad escaped character" },
+            rawArguments: '{"path":"C:\\Users\\bad"}',
+          },
+        ],
+      });
+      expect(r2.results[0].isError).toBe(true);
+      expect(r2.results[0].content).toContain("InputValidationError");
+      expect(r2.results[0].content).toContain("C:\\Users\\bad");
+      expect(r2.results[0].content).toContain("unescaped backslashes");
+
+      // 3. Alias fallback resolves legacy_special -> special_deferred
+      const r3 = await pipeline.executeBatch({
+        turnId: "t1",
+        step: 3,
+        calls: [{ id: "c3", name: "legacy_special", arguments: { count: 7 } }],
+      });
+      expect(r3.results[0].isError).toBe(false);
+      expect(r3.results[0].content).toBe("count=7");
+      expect(r3.results[0].toolName).toBe("special_deferred");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("runs PostToolUseFailure hooks on error, survives throwing middlewares, and appends user approval feedback", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-file04-hooks-"));
+    try {
+      const cfg: DanCoderConfig = {
+        workspaceRoot: tmpDir,
+        sessionsDir: path.join(tmpDir, "sessions"),
+        baseUrl: "http://127.0.0.1:0",
+        apiKey: "k",
+        model: "m",
+        reasoningEffort: "none",
+        permissionMode: "default",
+        sandboxMode: "local",
+        dockerImage: "node:20",
+        maxContextTokens: 64000,
+        compactThresholdRatio: 0.85,
+        maxStepsPerTurn: 10,
+        toolOutputMaxLines: 200,
+        toolOutputMaxBytes: 16384,
+        toolTimeoutMs: 10000,
+        hooks: [],
+        mcpServers: [],
+        permissions: { allow: [], deny: [] },
+        providers: [],
+      };
+      const bus = new AgentEventBus();
+      bus.subscribe((ev) => {
+        if (ev.type === "ask_approval") {
+          ev.resolve({
+            callId: ev.request.callId,
+            decision: "allow",
+            feedback: "Keep changes minimal please.",
+          });
+        }
+      });
+
+      const hookEngine = new HookEngine(tmpDir, []);
+      hookEngine.registerPreTool(() => {
+        throw new Error("broken pre hook");
+      });
+      const failureSeen: string[] = [];
+      hookEngine.registerPostToolFailure(({ toolName, errorMessage }) => {
+        failureSeen.push(`${toolName}:${errorMessage}`);
+        return { extraNotes: ["[FailureHook]: check logs"] };
+      });
+
+      const okWriteTool: ToolDefinition<{ path: string }> = {
+        name: "write_file",
+        description: "write",
+        readOnly: false,
+        riskLevel: "moderate",
+        schema: z.object({ path: z.string() }),
+        jsonSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+        execute: async () => ({ output: "saved" }),
+      };
+      const failTool: ToolDefinition<Record<string, never>> = {
+        name: "fail_op",
+        description: "fails",
+        readOnly: true,
+        riskLevel: "safe",
+        schema: z.object({}),
+        jsonSchema: { type: "object", properties: {} },
+        execute: async () => ({ output: "boom", isError: true }),
+      };
+
+      const pipeline = new ToolPipeline(
+        cfg,
+        [okWriteTool, failTool],
+        hookEngine,
+        new PermissionGate("default", bus, { allow: [], deny: [] }),
+        createSandboxBackend(cfg),
+        bus,
+        () => path.join(tmpDir, "outputs"),
+        () => "s_f04h",
+      );
+
+      const batch = await pipeline.executeBatch({
+        turnId: "t1",
+        step: 1,
+        calls: [
+          { id: "w1", name: "write_file", arguments: { path: "a.ts" } },
+          { id: "f1", name: "fail_op", arguments: {} },
+        ],
+      });
+
+      expect(batch.results[0].isError).toBe(false);
+      expect(batch.results[0].content).toContain("saved");
+      expect(batch.results[0].content).toContain("Keep changes minimal please.");
+      expect(batch.results[1].isError).toBe(true);
+      expect(batch.results[1].content).toContain("[FailureHook]: check logs");
+      expect(failureSeen.length).toBe(1);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
