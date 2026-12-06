@@ -6,6 +6,14 @@ import { FileStateTracker } from "../fileStateTracker.js";
 import { createBuiltinTools } from "../builtinTools.js";
 import { partitionToolCallBatch } from "../toolPipeline.js";
 import { HookEngine } from "../hookEngine.js";
+import { PermissionGate, deriveAllScopeRules } from "../permissionGate.js";
+import {
+  LocalGuardedSandbox,
+  getDestructiveCommandWarning,
+  interpretShellExitCode,
+  isCatastrophicCommand,
+} from "../sandbox.js";
+import { AgentEventBus } from "../../core/eventBus.js";
 import type { ToolCall } from "../../contracts/types.js";
 
 function makeTempDir(): string {
@@ -282,5 +290,55 @@ describe("Block 4: FileStateTracker, Ordered Partitioning & Lifecycle Hooks", ()
     await readTool.execute({ path: "big.txt" }, ctx);
     const fullOverwrite = await writeTool.execute({ path: "big.txt", content: "updated\n" }, ctx);
     expect(fullOverwrite.isError).toBeFalsy();
+  });
+
+  it("blocks compound-command allow/deny bypass, detects PowerShell catastrophic/destructive commands, and preserves exit semantics (F12-1..F12-4)", async () => {
+    const dir = makeTempDir();
+    const bus = new AgentEventBus();
+    const gate = new PermissionGate("default", bus, {
+      allow: ["run_shell:git status", "run_shell:echo"],
+      deny: ["run_shell:rm"],
+    });
+    const tools = createBuiltinTools();
+    const shellTool = tools.find((t) => t.name === "run_shell")!;
+
+    // F12-1: compound command extracts all segments; deny wins on any segment; allow requires ALL segments
+    expect(deriveAllScopeRules("run_shell", { command: "git status; rm -rf src" })).toEqual([
+      "run_shell:git status",
+      "run_shell:rm",
+    ]);
+    const smuggledDeny = await gate.authorize(
+      { id: "c_deny", name: "run_shell", arguments: { command: "echo ok; rm foo" } },
+      shellTool,
+      { command: "echo ok; rm foo" },
+    );
+    expect(smuggledDeny.decision).toBe("deny");
+    expect(smuggledDeny.reason).toContain("run_shell:rm");
+
+    // Allow rule for first segment must NOT auto-allow unapproved second segment or dangerous primitive
+    expect(gate.wouldAutoAllow(shellTool, { command: "git status" })).toBe(true);
+    expect(gate.wouldAutoAllow(shellTool, { command: "git status; npm publish" })).toBe(false);
+    expect(gate.wouldAutoAllow(shellTool, { command: "git status; iex $payload" })).toBe(false);
+    expect(gate.wouldAutoAllow(shellTool, { command: "echo $(whoami)" })).toBe(false);
+
+    // F12-2: PowerShell catastrophic commands & destructive warnings
+    expect(isCatastrophicCommand("Remove-Item -Recurse -Force C:\\")).toBe(true);
+    expect(isCatastrophicCommand("Format-Volume -DriveLetter D")).toBe(true);
+    expect(isCatastrophicCommand("Clear-Disk -Number 0")).toBe(true);
+    expect(getDestructiveCommandWarning("git reset --hard HEAD~1")).toContain("uncommitted changes");
+    expect(getDestructiveCommandWarning("git push origin main --force")).toContain("remote git history");
+    expect(getDestructiveCommandWarning("Start-Process cmd -Verb RunAs")).toContain("elevated privileges");
+
+    // F12-3: semantic exit codes for grep/rg/findstr and robocopy
+    expect(interpretShellExitCode("rg nonexistent src/", 1)).toEqual({ isError: false, note: "No matches found" });
+    expect(interpretShellExitCode("rg --bad-flag", 2).isError).toBe(true);
+    expect(interpretShellExitCode("robocopy a b", 1).isError).toBe(false);
+    expect(interpretShellExitCode("robocopy a b", 7).isError).toBe(false);
+    expect(interpretShellExitCode("robocopy a b", 8).isError).toBe(true);
+
+    // F12-4: LocalGuardedSandbox preserves native child exit code 2 on Windows PowerShell 5.1
+    const sandbox = new LocalGuardedSandbox();
+    const res = await sandbox.exec(`node -e "process.exit(2)"`, { cwd: dir, timeoutMs: 5000 });
+    expect(res.exitCode).toBe(2);
   });
 });

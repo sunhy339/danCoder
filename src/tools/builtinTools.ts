@@ -3,7 +3,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { z } from "zod";
 import type { ToolDefinition } from "../contracts/types.js";
-import { resolveSafePath } from "./sandbox.js";
+import { interpretShellExitCode, resolveSafePath } from "./sandbox.js";
 import type { FileStateTracker } from "./fileStateTracker.js";
 
 export interface BuiltinToolsOptions {
@@ -929,9 +929,11 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
         abortSignal: ctx.abortSignal,
         onOutput: ctx.onOutput,
       });
+      const semantic = interpretShellExitCode(args.command, res.exitCode);
       const combined = [
         res.stdout ? `STDOUT:\n${res.stdout.trimEnd()}` : "",
         res.stderr ? `STDERR:\n${res.stderr.trimEnd()}` : "",
+        semantic.note ? `NOTE: ${semantic.note}` : "",
         `EXIT_CODE: ${res.exitCode}`,
       ]
         .filter(Boolean)
@@ -939,7 +941,7 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
       return {
         output: combined,
         exitCode: res.exitCode,
-        isError: res.exitCode !== 0 || res.timedOut,
+        isError: res.timedOut || semantic.isError,
       };
     },
   };
