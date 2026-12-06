@@ -5,10 +5,17 @@ export interface PreToolHookResult {
   action: "allow" | "block";
   reason?: string;
   modifiedArgs?: Record<string, unknown>;
+  /** Optional permission decision from PreToolUse hook (never bypasses static deny / catastrophic / plan rules). */
+  permissionDecision?: "allow" | "ask" | "deny";
+  permissionDecisionReason?: string;
+  /** Optional contextual notes injected by PreToolUse hooks for the model. */
+  additionalContexts?: string[];
 }
 
 export interface PostToolHookResult {
   extraNotes?: string[];
+  /** Optional replacement output returned by a PostToolUse hook for MCP tools. */
+  updatedMcpOutput?: string;
 }
 
 export interface StopHookResult {
@@ -116,6 +123,20 @@ export class HookEngine {
     abortSignal?: AbortSignal,
   ): Promise<PreToolHookResult> {
     let currentArgs = { ...args };
+    let argsModified = false;
+    let permissionDecision: "allow" | "ask" | undefined;
+    let permissionDecisionReason: string | undefined;
+    const additionalContexts: string[] = [];
+
+    const appendContexts = (val: unknown) => {
+      if (typeof val === "string" && val.trim()) {
+        additionalContexts.push(val.trim());
+      } else if (Array.isArray(val)) {
+        for (const item of val) {
+          if (typeof item === "string" && item.trim()) additionalContexts.push(item.trim());
+        }
+      }
+    };
 
     for (const mw of this.preToolMiddlewares) {
       if (abortSignal?.aborted) {
@@ -123,8 +144,27 @@ export class HookEngine {
       }
       try {
         const res = await mw({ toolName, args: currentArgs });
-        if (res.action === "block") return res;
-        if (res.modifiedArgs) currentArgs = res.modifiedArgs;
+        if (res.additionalContexts) appendContexts(res.additionalContexts);
+        if (res.action === "block" || res.permissionDecision === "deny") {
+          return {
+            action: "block",
+            reason: res.reason || res.permissionDecisionReason || "Blocked by PreToolUse hook",
+            permissionDecision: "deny",
+            permissionDecisionReason: res.permissionDecisionReason || res.reason,
+            additionalContexts: additionalContexts.length > 0 ? additionalContexts : undefined,
+          };
+        }
+        if (res.modifiedArgs) {
+          currentArgs = res.modifiedArgs;
+          argsModified = true;
+        }
+        if (res.permissionDecision === "ask") {
+          permissionDecision = "ask";
+          permissionDecisionReason = res.permissionDecisionReason || res.reason || permissionDecisionReason;
+        } else if (res.permissionDecision === "allow" && permissionDecision !== "ask") {
+          permissionDecision = "allow";
+          permissionDecisionReason = res.permissionDecisionReason || permissionDecisionReason;
+        }
       } catch {
         // Broken in-process PreToolUse middleware must not crash the entire tool batch
       }
@@ -150,13 +190,51 @@ export class HookEngine {
         return {
           action: "block",
           reason: exec.stderr.trim() || `Blocked by PreToolUse hook: ${rule.command}`,
+          permissionDecision: "deny",
+          additionalContexts: additionalContexts.length > 0 ? additionalContexts : undefined,
         };
       }
       if (exec.exitCode === 0 && exec.stdout.trim()) {
         try {
           const parsed = JSON.parse(exec.stdout.trim()) as Record<string, unknown>;
-          if (parsed.modifiedArgs && typeof parsed.modifiedArgs === "object") {
-            currentArgs = parsed.modifiedArgs as Record<string, unknown>;
+          const specific =
+            parsed.hookSpecificOutput && typeof parsed.hookSpecificOutput === "object"
+              ? (parsed.hookSpecificOutput as Record<string, unknown>)
+              : parsed;
+
+          appendContexts(specific.additionalContext ?? parsed.additionalContext);
+
+          const nextArgs = specific.updatedInput ?? parsed.updatedInput ?? parsed.modifiedArgs;
+          if (nextArgs && typeof nextArgs === "object" && !Array.isArray(nextArgs)) {
+            currentArgs = nextArgs as Record<string, unknown>;
+            argsModified = true;
+          }
+
+          const rawPerm = specific.permissionDecision ?? parsed.permissionDecision;
+          const rawReason =
+            typeof specific.permissionDecisionReason === "string"
+              ? specific.permissionDecisionReason
+              : typeof parsed.permissionDecisionReason === "string"
+                ? parsed.permissionDecisionReason
+                : typeof parsed.reason === "string"
+                  ? parsed.reason
+                  : undefined;
+
+          if (rawPerm === "deny") {
+            return {
+              action: "block",
+              reason: rawReason?.trim() || `Denied by PreToolUse hook: ${rule.command}`,
+              permissionDecision: "deny",
+              permissionDecisionReason: rawReason?.trim(),
+              additionalContexts: additionalContexts.length > 0 ? additionalContexts : undefined,
+            };
+          }
+          if (rawPerm === "ask") {
+            permissionDecision = "ask";
+            permissionDecisionReason = rawReason?.trim() || permissionDecisionReason;
+          } else if (rawPerm === "allow" && permissionDecision !== "ask") {
+            permissionDecision = "allow";
+            permissionDecisionReason = rawReason?.trim() || permissionDecisionReason;
           }
         } catch {
           // Non-JSON stdout is ignored on exit 0
@@ -164,7 +242,13 @@ export class HookEngine {
       }
     }
 
-    return { action: "allow", modifiedArgs: currentArgs };
+    return {
+      action: "allow",
+      modifiedArgs: argsModified ? currentArgs : undefined,
+      permissionDecision,
+      permissionDecisionReason,
+      additionalContexts: additionalContexts.length > 0 ? additionalContexts : undefined,
+    };
   }
 
   async runPostToolUse(
@@ -175,12 +259,17 @@ export class HookEngine {
     abortSignal?: AbortSignal,
   ): Promise<PostToolHookResult> {
     const extraNotes: string[] = [];
+    let updatedMcpOutput: string | undefined;
+    const isMcp = toolName.startsWith("mcp_") || toolName.startsWith("mcp__");
 
     for (const mw of this.postToolMiddlewares) {
       if (abortSignal?.aborted) break;
       try {
-        const res = await mw({ toolName, args, output, isError });
+        const res = await mw({ toolName, args, output: updatedMcpOutput ?? output, isError });
         if (res?.extraNotes) extraNotes.push(...res.extraNotes);
+        if (isMcp && typeof res?.updatedMcpOutput === "string") {
+          updatedMcpOutput = res.updatedMcpOutput;
+        }
       } catch {
         // Broken in-process PostToolUse middleware must not crash the tool batch
       }
@@ -194,19 +283,59 @@ export class HookEngine {
           event: "PostToolUse",
           tool_name: toolName,
           tool_input: args,
-          tool_output: output.slice(0, 4000),
+          tool_output: (updatedMcpOutput ?? output).slice(0, 4000),
           is_error: isError,
         },
         abortSignal,
       );
       if (exec.aborted) break;
-      const note = (exec.stdout || exec.stderr).trim();
-      if (note) {
-        extraNotes.push(`[PostToolUse Hook]: ${note}`);
+      const trimmedOut = exec.stdout.trim();
+      let handledStructured = false;
+      if (trimmedOut.startsWith("{")) {
+        try {
+          const parsed = JSON.parse(trimmedOut) as Record<string, unknown>;
+          const specific =
+            parsed.hookSpecificOutput && typeof parsed.hookSpecificOutput === "object"
+              ? (parsed.hookSpecificOutput as Record<string, unknown>)
+              : parsed;
+          const addCtx = specific.additionalContext ?? parsed.additionalContext;
+          if (typeof addCtx === "string" && addCtx.trim()) {
+            extraNotes.push(`[PostToolUse Hook]: ${addCtx.trim()}`);
+            handledStructured = true;
+          } else if (Array.isArray(addCtx)) {
+            for (const item of addCtx) {
+              if (typeof item === "string" && item.trim()) {
+                extraNotes.push(`[PostToolUse Hook]: ${item.trim()}`);
+                handledStructured = true;
+              }
+            }
+          }
+          if (parsed.decision === "block") {
+            const reason =
+              typeof parsed.reason === "string" && parsed.reason.trim()
+                ? parsed.reason.trim()
+                : `Flagged by PostToolUse hook: ${rule.command}`;
+            extraNotes.push(`[PostToolUse Hook (block)]: ${reason}`);
+            handledStructured = true;
+          }
+          const mcpReplacement = specific.updatedMCPToolOutput ?? parsed.updatedMCPToolOutput;
+          if (isMcp && typeof mcpReplacement === "string") {
+            updatedMcpOutput = mcpReplacement;
+            handledStructured = true;
+          }
+        } catch {
+          // Fall through to plain-text note handling
+        }
+      }
+      if (!handledStructured) {
+        const note = (exec.stdout || exec.stderr).trim();
+        if (note) {
+          extraNotes.push(`[PostToolUse Hook]: ${note}`);
+        }
       }
     }
 
-    return { extraNotes };
+    return { extraNotes, updatedMcpOutput };
   }
 
   async runPostToolUseFailure(

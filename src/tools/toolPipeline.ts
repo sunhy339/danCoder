@@ -523,24 +523,56 @@ export class ToolPipeline implements ToolPipelineExecutor {
 
     // 3. PreToolUse Hook (dual-track, crash-safe)
     let finalArgs = parsed.data;
+    let hookPermission: { decision: "allow" | "ask"; reason?: string } | undefined;
+    let preHookAdditionalContexts: string[] = [];
     try {
       const preHook = await this.hookEngine.runPreToolUse(tool.name, parsed.data, abortSignal);
-      if (preHook.action === "block") {
+      if (preHook.additionalContexts && preHook.additionalContexts.length > 0) {
+        preHookAdditionalContexts = preHook.additionalContexts;
+      }
+      if (preHook.action === "block" || preHook.permissionDecision === "deny") {
         return emitAndReturn({
           callId: call.id,
           toolName: tool.name,
-          content: `Blocked by PreToolUse hook: ${preHook.reason ?? "denied"}`,
+          content: `Blocked by PreToolUse hook: ${preHook.reason ?? preHook.permissionDecisionReason ?? "denied"}`,
           isError: true,
           durationMs: Date.now() - startMs,
         });
       }
-      finalArgs = preHook.modifiedArgs ?? parsed.data;
+      if (preHook.permissionDecision === "allow" || preHook.permissionDecision === "ask") {
+        hookPermission = {
+          decision: preHook.permissionDecision,
+          reason: preHook.permissionDecisionReason,
+        };
+      }
+      if (preHook.modifiedArgs) {
+        const reparsed = tool.schema.safeParse(preHook.modifiedArgs);
+        if (!reparsed.success) {
+          const issues = reparsed.error.issues
+            .map((i) => `${i.path.join(".")}: ${i.message}`)
+            .join("; ");
+          return emitAndReturn({
+            callId: call.id,
+            toolName: tool.name,
+            content: `PreToolUse hook produced invalid arguments for ${tool.name}: ${issues}`,
+            isError: true,
+            durationMs: Date.now() - startMs,
+          });
+        }
+        finalArgs = reparsed.data;
+      }
     } catch {
       // PreToolUse hook errors must not crash tool execution
     }
 
-    // 4. Permission Gate
-    const decision = await this.permissionGate.authorize(call, tool, finalArgs, abortSignal);
+    // 4. Permission Gate (enforces invariant: static deny / catastrophic / plan mode NEVER bypassed by hook allow)
+    const decision = await this.permissionGate.authorize(
+      call,
+      tool,
+      finalArgs,
+      abortSignal,
+      hookPermission,
+    );
     if (decision.decision === "deny") {
       if (decision.userRejected) {
         opts?.onUserRejected?.();
@@ -597,6 +629,15 @@ export class ToolPipeline implements ToolPipelineExecutor {
         isError,
         abortSignal,
       );
+      if (
+        typeof postHook.updatedMcpOutput === "string" &&
+        (tool.name.startsWith("mcp_") || tool.name.startsWith("mcp__"))
+      ) {
+        rawOutput = postHook.updatedMcpOutput;
+      }
+      if (preHookAdditionalContexts.length > 0) {
+        rawOutput = `${rawOutput}\n\n${preHookAdditionalContexts.map((c) => `[PreToolUse Context]: ${c}`).join("\n")}`;
+      }
       if (postHook.extraNotes && postHook.extraNotes.length > 0) {
         rawOutput = `${rawOutput}\n\n${postHook.extraNotes.join("\n")}`;
       }

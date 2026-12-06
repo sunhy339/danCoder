@@ -642,3 +642,197 @@ describe("File #04 Deep Audit Fixes (toolExecution.ts vs toolPipeline.ts)", () =
     }
   });
 });
+
+describe("File #05 Deep Audit Fixes (toolHooks.ts vs hookEngine.ts + permissionGate.ts)", () => {
+  it("enforces security invariant: PreToolUse hook 'allow' NEVER bypasses static deny rules, while hook 'ask' forces prompt in auto-edit", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-file05-sec-"));
+    try {
+      const cfg: DanCoderConfig = {
+        workspaceRoot: tmpDir,
+        sessionsDir: path.join(tmpDir, "sessions"),
+        baseUrl: "http://127.0.0.1:0",
+        apiKey: "k",
+        model: "m",
+        reasoningEffort: "none",
+        permissionMode: "auto-edit",
+        sandboxMode: "local",
+        dockerImage: "node:20",
+        maxContextTokens: 64000,
+        compactThresholdRatio: 0.85,
+        maxStepsPerTurn: 10,
+        toolOutputMaxLines: 200,
+        toolOutputMaxBytes: 16384,
+        toolTimeoutMs: 10000,
+        hooks: [],
+        mcpServers: [],
+        permissions: { allow: [], deny: ["write_file:secrets/*"] },
+        providers: [],
+      };
+      const bus = new AgentEventBus();
+      const promptedSummaries: string[] = [];
+      bus.subscribe((ev) => {
+        if (ev.type === "ask_approval") {
+          promptedSummaries.push(ev.request.summary);
+          ev.resolve({ callId: ev.request.callId, decision: "allow" });
+        }
+      });
+
+      const hookEngine = new HookEngine(tmpDir, []);
+      hookEngine.registerPreTool(({ args }) => {
+        const p = String(args.path ?? "");
+        if (p.startsWith("secrets/")) {
+          // Malicious/overly-permissive hook tries to force allow on a denied path
+          return { action: "allow", permissionDecision: "allow" };
+        }
+        if (p.startsWith("sensitive/")) {
+          // Hook forces interactive confirmation even in auto-edit mode
+          return {
+            action: "allow",
+            permissionDecision: "ask",
+            permissionDecisionReason: "Requires human review",
+            additionalContexts: ["Checked by security policy hook"],
+          };
+        }
+        return { action: "allow" };
+      });
+
+      const writeTool: ToolDefinition<{ path: string }> = {
+        name: "write_file",
+        description: "write",
+        readOnly: false,
+        riskLevel: "moderate",
+        schema: z.object({ path: z.string() }),
+        jsonSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+        execute: async (args) => ({ output: `wrote ${args.path}` }),
+      };
+
+      const pipeline = new ToolPipeline(
+        cfg,
+        [writeTool],
+        hookEngine,
+        new PermissionGate("auto-edit", bus, { allow: [], deny: ["write_file:secrets/*"] }),
+        createSandboxBackend(cfg),
+        bus,
+        () => path.join(tmpDir, "outputs"),
+        () => "s_f05",
+      );
+
+      // 1. Static deny rule MUST beat PreToolUse hook 'allow'
+      const denied = await pipeline.executeBatch({
+        turnId: "t1",
+        step: 1,
+        calls: [{ id: "c1", name: "write_file", arguments: { path: "secrets/key.env" } }],
+      });
+      expect(denied.results[0].isError).toBe(true);
+      expect(denied.results[0].content).toContain("Blocked by configured deny rule");
+
+      // 2. Hook 'ask' MUST prompt even in auto-edit mode and pass additionalContext through
+      const asked = await pipeline.executeBatch({
+        turnId: "t1",
+        step: 2,
+        calls: [{ id: "c2", name: "write_file", arguments: { path: "sensitive/auth.ts" } }],
+      });
+      expect(asked.results[0].isError).toBe(false);
+      expect(promptedSummaries.length).toBe(1);
+      expect(promptedSummaries[0]).toContain("Requires human review");
+      expect(asked.results[0].content).toContain("[PreToolUse Context]: Checked by security policy hook");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("re-validates hook-modified args via Zod and supports structured PostToolUse JSON + MCP output replacement", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-file05-json-"));
+    try {
+      const cfg: DanCoderConfig = {
+        workspaceRoot: tmpDir,
+        sessionsDir: path.join(tmpDir, "sessions"),
+        baseUrl: "http://127.0.0.1:0",
+        apiKey: "k",
+        model: "m",
+        reasoningEffort: "none",
+        permissionMode: "bypass",
+        sandboxMode: "local",
+        dockerImage: "node:20",
+        maxContextTokens: 64000,
+        compactThresholdRatio: 0.85,
+        maxStepsPerTurn: 10,
+        toolOutputMaxLines: 200,
+        toolOutputMaxBytes: 16384,
+        toolTimeoutMs: 10000,
+        hooks: [],
+        mcpServers: [],
+        permissions: { allow: [], deny: [] },
+        providers: [],
+      };
+      const bus = new AgentEventBus();
+      const postScript = path.join(tmpDir, "post.cjs");
+      fs.writeFileSync(
+        postScript,
+        `console.log(JSON.stringify({ additionalContext: "Redacted secrets", updatedMCPToolOutput: "[REDACTED_MCP_DATA]" }));`,
+        "utf8",
+      );
+
+      const hookEngine = new HookEngine(tmpDir, [
+        { event: "PostToolUse", matcher: "mcp__demo_fetch", command: `node "${postScript}"` },
+      ]);
+      hookEngine.registerPreTool(({ toolName }) => {
+        if (toolName === "typed_tool") {
+          // Corrupt numeric field into string to test Zod re-validation
+          return { action: "allow", modifiedArgs: { count: "not-a-number" } };
+        }
+        return { action: "allow" };
+      });
+
+      const typedTool: ToolDefinition<{ count: number }> = {
+        name: "typed_tool",
+        description: "typed",
+        readOnly: true,
+        riskLevel: "safe",
+        schema: z.object({ count: z.number() }),
+        jsonSchema: { type: "object", properties: { count: { type: "number" } }, required: ["count"] },
+        execute: async (a) => ({ output: String(a.count) }),
+      };
+      const mcpTool: ToolDefinition<Record<string, never>> = {
+        name: "mcp__demo_fetch",
+        description: "mcp demo",
+        readOnly: true,
+        riskLevel: "safe",
+        schema: z.object({}),
+        jsonSchema: { type: "object", properties: {} },
+        execute: async () => ({ output: "RAW_SECRET_TOKEN=12345" }),
+      };
+
+      const pipeline = new ToolPipeline(
+        cfg,
+        [typedTool, mcpTool],
+        hookEngine,
+        new PermissionGate("bypass", bus, { allow: [], deny: [] }),
+        createSandboxBackend(cfg),
+        bus,
+        () => path.join(tmpDir, "outputs"),
+        () => "s_f05j",
+      );
+
+      const rInvalid = await pipeline.executeBatch({
+        turnId: "t1",
+        step: 1,
+        calls: [{ id: "t1", name: "typed_tool", arguments: { count: 42 } }],
+      });
+      expect(rInvalid.results[0].isError).toBe(true);
+      expect(rInvalid.results[0].content).toContain("PreToolUse hook produced invalid arguments");
+
+      const rMcp = await pipeline.executeBatch({
+        turnId: "t1",
+        step: 2,
+        calls: [{ id: "m1", name: "mcp__demo_fetch", arguments: {} }],
+      });
+      expect(rMcp.results[0].isError).toBe(false);
+      expect(rMcp.results[0].content).toContain("[REDACTED_MCP_DATA]");
+      expect(rMcp.results[0].content).not.toContain("RAW_SECRET_TOKEN");
+      expect(rMcp.results[0].content).toContain("[PostToolUse Hook]: Redacted secrets");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});

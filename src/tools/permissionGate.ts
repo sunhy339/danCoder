@@ -124,8 +124,9 @@ export class PermissionGate {
     tool: ToolDefinition,
     validatedArgs: Record<string, unknown>,
     abortSignal?: AbortSignal,
+    hookPermission?: { decision: "allow" | "ask"; reason?: string },
   ): Promise<ApprovalDecision> {
-    // Hard block catastrophic commands regardless of mode
+    // Hard block catastrophic commands regardless of mode or hook approval
     if (tool.name === "run_shell" && typeof validatedArgs.command === "string") {
       if (isCatastrophicCommand(validatedArgs.command)) {
         return {
@@ -138,7 +139,7 @@ export class PermissionGate {
 
     const scopeRule = deriveScopeRule(tool.name, validatedArgs);
 
-    // 1. Explicit deny rules always win
+    // 1. Explicit deny rules always win — PreToolUse hook 'allow' MUST NEVER bypass static deny rules
     if (this.staticRules.deny.some((r) => matchesRule(r, scopeRule))) {
       return {
         callId: call.id,
@@ -147,13 +148,13 @@ export class PermissionGate {
       };
     }
 
-    // 2. Read-only tools are always safe to auto-allow
-    if (tool.readOnly) {
+    // 2. Read-only tools are safe to auto-allow unless a PreToolUse hook explicitly forces interactive confirmation
+    if (tool.readOnly && hookPermission?.decision !== "ask") {
       return { callId: call.id, decision: "allow" };
     }
 
-    // 3. Plan mode forbids all side-effect tools
-    if (this.mode === "plan") {
+    // 3. Plan mode forbids all side-effect tools (never bypassed by hook 'allow')
+    if (this.mode === "plan" && !tool.readOnly) {
       return {
         callId: call.id,
         decision: "deny",
@@ -161,24 +162,36 @@ export class PermissionGate {
       };
     }
 
-    // 4. Bypass / auto-edit / static allow / fine-grained session allow
+    // 4. Bypass mode always allows
     if (this.mode === "bypass") {
       return { callId: call.id, decision: "allow" };
     }
 
-    if (this.mode === "auto-edit" && tool.riskLevel === "moderate") {
-      return { callId: call.id, decision: "allow" };
+    // 4b. PreToolUse hook 'ask' forces an interactive prompt (skipping auto-edit / allow-rule shortcuts)
+    if (hookPermission?.decision !== "ask") {
+      // PreToolUse hook 'allow' skips the interactive prompt after passing catastrophic + static deny + plan checks
+      if (hookPermission?.decision === "allow") {
+        return { callId: call.id, decision: "allow" };
+      }
+
+      if (this.mode === "auto-edit" && tool.riskLevel === "moderate") {
+        return { callId: call.id, decision: "allow" };
+      }
+
+      if (this.staticRules.allow.some((r) => matchesRule(r, scopeRule))) {
+        return { callId: call.id, decision: "allow" };
+      }
+
+      if ([...this.sessionAllowedRules].some((r) => matchesRule(r, scopeRule))) {
+        return { callId: call.id, decision: "allow" };
+      }
     }
 
-    if (this.staticRules.allow.some((r) => matchesRule(r, scopeRule))) {
-      return { callId: call.id, decision: "allow" };
-    }
-
-    if ([...this.sessionAllowedRules].some((r) => matchesRule(r, scopeRule))) {
-      return { callId: call.id, decision: "allow" };
-    }
-
-    const summary = this.formatSummary(tool.name, validatedArgs);
+    const baseSummary = this.formatSummary(tool.name, validatedArgs);
+    const summary =
+      hookPermission?.decision === "ask" && hookPermission.reason
+        ? `${baseSummary} (Hook requires confirmation: ${hookPermission.reason})`
+        : baseSummary;
     const decision = await this.eventBus.requestApproval(
       {
         callId: call.id,
