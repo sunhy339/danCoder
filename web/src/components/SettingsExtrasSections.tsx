@@ -24,6 +24,7 @@ import { toast } from "sonner";
 import type { AppState } from "../types";
 import { Dropdown } from "./Dropdown";
 import { MarkdownView } from "./MarkdownView";
+import { SettingsPageHeader } from "./settings/SettingsPrimitives";
 
 interface MemoryItem {
   id: string;
@@ -174,32 +175,30 @@ export const MemorySettingsSection: React.FC = () => {
 
   return (
     <>
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-[20px] font-semibold text-zinc-900">项目记忆</h1>
-          <p className="mt-1 text-[13px] text-zinc-500">
-            查看和编辑 DanCoder 写入的项目/全局 Markdown 记忆文件（自动注入后续对话上下文）
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void load()}
-            className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            <span>刷新</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setCreating((v) => !v)}
-            className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>新建记忆</span>
-          </button>
-        </div>
-      </div>
+      <SettingsPageHeader
+        title="项目记忆"
+        description="查看和编辑 DanCoder 写入的项目/全局 Markdown 记忆文件（自动注入后续对话上下文）"
+        action={
+          <>
+            <button
+              type="button"
+              onClick={() => void load()}
+              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1.5 text-[12px] font-medium text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+              <span>刷新</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCreating((v) => !v)}
+              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>新建记忆</span>
+            </button>
+          </>
+        }
+      />
 
       {creating && (
         <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-4">
@@ -556,12 +555,10 @@ export const UsageHistorySection: React.FC<{ state: AppState }> = ({ state }) =>
 
   return (
     <>
-      <div>
-        <h1 className="text-[20px] font-semibold text-zinc-900">Token 用量与缓存</h1>
-        <p className="mt-1 text-[13px] text-zinc-500">
-          汇总本机全部历史会话消耗与当前会话上下文状态
-        </p>
-      </div>
+      <SettingsPageHeader
+        title="Token 用量"
+        description="汇总本机全部历史会话消耗、缓存命中率与当前会话上下文状态"
+      />
 
       {/* All-time Hero Card */}
       <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-5">

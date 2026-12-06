@@ -13,6 +13,8 @@ import {
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
+import { SettingsPageHeader } from "./settings/SettingsPrimitives";
+import { Switch } from "./ui/Switch";
 
 interface ImBotConfig {
   telegram: {
@@ -187,23 +189,21 @@ export const ImSettingsSection: React.FC = () => {
 
   return (
     <>
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-[20px] font-semibold text-zinc-900">IM 接入与消息推送</h1>
-          <p className="mt-1 text-[13px] text-zinc-500">
-            通过 Telegram 双向远程控制 DanCoder，或接入飞书、钉钉、企业微信接收定时任务通知
-          </p>
-        </div>
-        <button
-          type="button"
-          disabled={saving}
-          onClick={() => void saveConfig(cfg, "已保存全部 IM 配置")}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-[12.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-        >
-          {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-          <span>保存配置</span>
-        </button>
-      </div>
+      <SettingsPageHeader
+        title="IM 接入"
+        description="通过 Telegram / 飞书双向远程控制 DanCoder，或接入钉钉、企业微信接收定时任务通知"
+        action={
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => void saveConfig(cfg, "已保存全部 IM 配置")}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-[12.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+          >
+            {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            <span>保存配置</span>
+          </button>
+        }
+      />
 
       {/* Global Task Notification Switch */}
       <div className="flex items-center justify-between gap-4 rounded-2xl border border-zinc-200 bg-[#FAFAFA] px-5 py-3.5">
@@ -666,42 +666,29 @@ export const ComputerUseSettingsSection: React.FC = () => {
 
   return (
     <>
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-[20px] font-semibold text-zinc-900">操作电脑 (Computer Use)</h1>
-          <p className="mt-1 text-[13px] text-zinc-500">
-            授权 DanCoder 查看桌面窗口、截取屏幕并在审批后执行鼠标点击与键盘输入（Windows 原生）
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-2.5 pt-1">
-          <span className={`text-[12.5px] font-medium whitespace-nowrap ${status.enabled ? "text-blue-600" : "text-zinc-400"}`}>
-            {status.enabled ? "已开启" : "已关闭"}
-          </span>
-          <button
-            type="button"
-            disabled={saving || !status.supported}
-            role="switch"
-            aria-checked={status.enabled}
-            onClick={() => void update({ enabled: !status.enabled })}
-            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-40 ${
-              status.enabled ? "bg-blue-600" : "bg-zinc-200"
-            }`}
-          >
-            <span
-              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-                status.enabled ? "translate-x-5.5" : "translate-x-0.5"
-              }`}
+      <SettingsPageHeader
+        title="操作电脑"
+        description="授权 DanCoder 查看桌面窗口、截取屏幕并在审批后执行鼠标点击与键盘输入（Windows 原生）"
+        action={
+          <label className="inline-flex items-center gap-2.5 cursor-pointer select-none whitespace-nowrap">
+            <span className={`text-[12.5px] font-medium ${status.enabled ? "text-[var(--dc-brand-ink)]" : "text-[var(--dc-muted)]"}`}>
+              {status.enabled ? "已开启" : "已关闭"}
+            </span>
+            <Switch
+              checked={status.enabled}
+              disabled={saving || !status.supported}
+              onChange={(checked) => void update({ enabled: checked })}
             />
-          </button>
-        </div>
-      </div>
+          </label>
+        }
+      />
 
       {/* Safety Notice */}
-      <div className="flex items-start gap-3 rounded-2xl border border-amber-200/80 bg-amber-50/70 px-4 py-3.5 text-[12.5px] text-amber-900">
-        <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+      <div className="flex items-start gap-3 rounded-xl border border-[var(--dc-wn-border)] bg-[var(--dc-wn-soft)] px-4 py-3.5 text-[12.5px] text-[var(--dc-wn-ink)]">
+        <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--dc-wn)]" />
         <div className="space-y-1">
           <div className="font-semibold">安全提示</div>
-          <div className="text-amber-800/90 leading-relaxed">
+          <div className="opacity-90 leading-relaxed">
             开启后，AI 可调用桌面窗口枚举、截屏以及鼠标/键盘模拟工具。鼠标点击与按键发送默认属于高危操作，执行前会弹出审批确认卡片；网页任务仍建议优先使用「浏览器操控」。
           </div>
         </div>

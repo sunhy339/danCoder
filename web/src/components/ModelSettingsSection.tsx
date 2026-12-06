@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { AppState } from "../types";
 import { Dropdown } from "./Dropdown";
+import { SettingsPageHeader } from "./settings/SettingsPrimitives";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 import { InlineFeedbackBanner } from "./ui/ConfirmModal";
 
@@ -457,23 +458,20 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
           onDismiss={() => setSectionFeedback(null)}
         />
       )}
-      {/* Top Header with + 添加模型 CTA */}
-      <div className="flex items-start justify-between gap-4 border-b border-zinc-100 pb-5">
-        <div>
-          <h1 className="text-[20px] font-semibold tracking-tight text-zinc-900">模型配置</h1>
-          <p className="mt-1 text-[13px] text-zinc-500">
-            配置模型供应商、API 接口与访问凭证，自动持久化至 ~/.dancoder/settings.json。
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={openAddModal}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-[13px] font-medium text-white shadow-[var(--dc-shadow-sm)] hover:bg-zinc-800 transition-colors cursor-pointer"
-        >
-          <Plus className="h-4 w-4" />
-          <span>添加模型</span>
-        </button>
-      </div>
+      <SettingsPageHeader
+        title="模型配置"
+        description="配置模型供应商、API 接口与访问凭证，自动持久化至 ~/.dancoder/settings.json。"
+        action={
+          <button
+            type="button"
+            onClick={openAddModal}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-[13px] font-medium text-white shadow-[var(--dc-shadow-sm)] hover:bg-zinc-800 transition-colors cursor-pointer"
+          >
+            <Plus className="h-4 w-4" />
+            <span>添加模型</span>
+          </button>
+        }
+      />
 
       {/* Filter Pill Count */}
       <div className="flex items-center gap-2">

@@ -797,23 +797,23 @@ export const SettingsView: React.FC<{
 
           {section === "about" && (
             <>
-              <div>
-                <h1 className="text-[20px] font-semibold text-zinc-900">关于与诊断</h1>
-                <p className="mt-1 text-[13px] text-zinc-500">
-                  本地优先的 Terminal + Desktop Coding Agent
-                </p>
-              </div>
+              <SettingsPageHeader
+                title="关于与诊断"
+                description="本地优先的 Terminal + Desktop Coding Agent 运行信息、环境体检与版本更新"
+              />
 
-              <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-2.5 text-[13px] text-zinc-600">
-                <div className="flex items-center justify-between">
-                  <span className="text-zinc-500">当前版本</span>
-                  <span className="font-mono font-medium text-zinc-900">v0.1.0</span>
-                </div>
-                <div className="flex items-center justify-between gap-4">
-                  <span className="shrink-0 text-zinc-500">当前工作区</span>
-                  <span className="truncate font-mono text-[12px] text-zinc-800">{state.workspaceRoot}</span>
-                </div>
-              </div>
+              <SettingsSection title="应用信息">
+                <SettingsGroup>
+                  <SettingsRow title="当前版本">
+                    <span className="font-mono text-[13px] font-medium text-[var(--dc-text)]">v0.1.0</span>
+                  </SettingsRow>
+                  <SettingsRow title="当前工作区">
+                    <span className="block max-w-[380px] truncate font-mono text-[12px] text-[var(--dc-text-2)]" title={state.workspaceRoot}>
+                      {state.workspaceRoot}
+                    </span>
+                  </SettingsRow>
+                </SettingsGroup>
+              </SettingsSection>
 
               <DoctorDiagnosticsCard />
 

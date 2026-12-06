@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Dropdown } from "./Dropdown";
+import { SettingsPageHeader } from "./settings/SettingsPrimitives";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 
 type AgentColorId = "default" | "blue" | "emerald" | "purple" | "amber" | "rose";
@@ -464,22 +465,20 @@ export const AgentsSettingsSection: React.FC<{ models?: string[] }> = ({ models 
   // ============================================================
   return (
     <>
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-[20px] font-semibold text-zinc-900">Agents</h1>
-          <p className="mt-1 text-[13px] text-zinc-500">
-            浏览与定制 DanCoder 可用的专业子代理角色，包括内置、用户和项目来源；开启「智能体团队」后自动协同调度。
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={openCreateModal}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-[12.5px] font-medium text-white hover:bg-zinc-800 cursor-pointer whitespace-nowrap"
-        >
-          <Plus className="h-3.5 w-3.5" />
-          <span>创建 Agent</span>
-        </button>
-      </div>
+      <SettingsPageHeader
+        title="Agents"
+        description="浏览与定制 DanCoder 可用的专业子代理角色，包括内置、用户和项目来源；开启「智能体团队」后自动协同调度。"
+        action={
+          <button
+            type="button"
+            onClick={openCreateModal}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-[12.5px] font-medium text-white hover:bg-zinc-800 cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>创建 Agent</span>
+          </button>
+        }
+      />
 
       {/* 3 Summary Stat Cards */}
       <div className="grid grid-cols-3 gap-3">
