@@ -188,6 +188,7 @@ export class GeminiNativeProvider implements LLMProvider {
     const decoder = new TextDecoder("utf-8");
     let buffer = "";
     let callIdx = 0;
+    let finishReason = "stop";
 
     try {
       while (true) {
@@ -227,6 +228,12 @@ export class GeminiNativeProvider implements LLMProvider {
             };
           }
 
+          const candFinish = parsed.candidates?.[0]?.finishReason;
+          if (typeof candFinish === "string" && candFinish) {
+            if (candFinish === "MAX_TOKENS") finishReason = "max_tokens";
+            else if (candFinish === "STOP") finishReason = "stop";
+          }
+
           const parts = parsed.candidates?.[0]?.content?.parts;
           if (Array.isArray(parts)) {
             for (const part of parts) {
@@ -249,7 +256,7 @@ export class GeminiNativeProvider implements LLMProvider {
           }
         }
       }
-      yield { type: "done", finishReason: "stop" };
+      yield { type: "done", finishReason };
     } finally {
       reader.releaseLock();
     }

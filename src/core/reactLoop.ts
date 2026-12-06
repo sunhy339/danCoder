@@ -12,7 +12,12 @@ import type {
 import type { AgentEventBus } from "./eventBus.js";
 import { getEffectiveMaxContextTokens, type ContextManager } from "./contextManager.js";
 import type { SessionStore } from "./sessionStore.js";
-import { collectAssistantStep, ContextLengthExceededError } from "./llmProvider.js";
+import {
+  collectAssistantStep,
+  ContextLengthExceededError,
+  isFallbackEligibleError,
+  isMaxOutputTokensFinish,
+} from "./llmProvider.js";
 
 export interface ToolPipelineExecutor {
   getToolSchemas(): LLMToolSchema[];
@@ -24,6 +29,19 @@ export interface ActivePlanStatus {
   snapshot: string;
   incompleteSummary: string;
 }
+
+export type LoopTransitionReason =
+  | "tool_results"
+  | "max_output_tokens_recovery"
+  | "empty_response_retry"
+  | "reactive_compact_retry"
+  | "model_fallback_retry"
+  | "verification_gate"
+  | "plan_completion_gate"
+  | "stop_hook_blocking"
+  | "doom_loop_reflect";
+
+export const MAX_OUTPUT_TOKENS_RECOVERY_LIMIT = 3;
 
 const TASK_MANAGEMENT_TOOLS = new Set(["update_plan", "task_create", "task_update"]);
 const TASK_REMINDER_MARKER = "Task List Reminder:";
@@ -95,6 +113,10 @@ export class ReActLoop {
     private readonly getDurableAnchor?: () => string | null,
     private readonly onCompacted?: (recordCount: number, step: number) => void,
     private readonly getPlanStatus?: () => ActivePlanStatus | null,
+    private readonly onBeforeStop?: (
+      finalText: string,
+      aborted: boolean,
+    ) => Promise<{ block?: boolean; reason?: string }>,
   ) {}
 
   getCumulativeUsage(): TokenUsage {
@@ -119,7 +141,13 @@ export class ReActLoop {
     userText: string,
     abortSignal: AbortSignal,
     images?: ImageAttachment[],
-  ): Promise<{ finalText: string; aborted: boolean; usage: TokenUsage }> {
+  ): Promise<{
+    finalText: string;
+    aborted: boolean;
+    usage: TokenUsage;
+    transitions: LoopTransitionReason[];
+    usedFallbackModel?: string;
+  }> {
     const turnId = `turn_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`;
     this.eventBus.emit({ type: "turn_start", turnId, userText });
 
@@ -135,6 +163,11 @@ export class ReActLoop {
     let aborted = false;
     let emergencyCompacted = false;
     let emptyRetryUsed = false;
+    let maxOutputTokensRecoveryCount = 0;
+    let activeModelOverride: string | undefined;
+    let usedFallbackModel: string | undefined;
+    let stopHookActive = false;
+    const transitions: LoopTransitionReason[] = [];
 
     const recentCallSignatures: string[] = [];
     const recentErrorTools: string[] = [];
@@ -204,7 +237,13 @@ export class ReActLoop {
 
       const toolSchemas = this.toolPipeline.getToolSchemas();
       const reminders = this.getDynamicReminders?.() ?? [];
-      let built = this.contextManager.buildPayload(session, toolSchemas, reminders, abortSignal);
+      let built = this.contextManager.buildPayload(
+        session,
+        toolSchemas,
+        reminders,
+        abortSignal,
+        activeModelOverride,
+      );
 
       // Auto-Compaction check before calling LLM
       if (this.contextManager.shouldCompact(built.estimatedTokens)) {
@@ -223,7 +262,13 @@ export class ReActLoop {
           this.getDurableAnchor?.(),
         );
         this.onCompacted?.(session.getRecordCount(), step);
-        built = this.contextManager.buildPayload(session, toolSchemas, reminders, abortSignal);
+        built = this.contextManager.buildPayload(
+          session,
+          toolSchemas,
+          reminders,
+          abortSignal,
+          activeModelOverride,
+        );
         const savedPct =
           beforeTokens > 0 ? Math.max(0, Math.round(((beforeTokens - built.estimatedTokens) / beforeTokens) * 100)) : 0;
         this.eventBus.emit({
@@ -249,6 +294,7 @@ export class ReActLoop {
       } catch (err) {
         if (err instanceof ContextLengthExceededError && !emergencyCompacted) {
           emergencyCompacted = true;
+          transitions.push("reactive_compact_retry");
           this.emitStatus("compacting", step, built.estimatedTokens);
           this.eventBus.emit({
             type: "system_notice",
@@ -256,13 +302,34 @@ export class ReActLoop {
             message: "Context window overflowed (400). Triggering emergency compaction and retrying...",
           });
           await this.contextManager.compact(
-          session,
-          this.provider,
-          undefined,
-          abortSignal,
-          this.getDurableAnchor?.(),
-        );
-        this.onCompacted?.(session.getRecordCount(), step);
+            session,
+            this.provider,
+            undefined,
+            abortSignal,
+            this.getDurableAnchor?.(),
+          );
+          this.onCompacted?.(session.getRecordCount(), step);
+          step -= 1;
+          continue;
+        }
+        // Automatic Model Fallback on 503/529/model_not_available/overloaded
+        const currentEffectiveModel = activeModelOverride || this.config.model;
+        const candidateFallback = (this.config.fallbackModel || this.config.fastModel || "").trim();
+        if (
+          !activeModelOverride &&
+          candidateFallback &&
+          candidateFallback !== currentEffectiveModel &&
+          !abortSignal.aborted &&
+          isFallbackEligibleError(err)
+        ) {
+          activeModelOverride = candidateFallback;
+          usedFallbackModel = candidateFallback;
+          transitions.push("model_fallback_retry");
+          this.eventBus.emit({
+            type: "system_notice",
+            level: "warn",
+            message: `主模型「${currentEffectiveModel}」暂时不可用，已自动降级为备用模型「${candidateFallback}」继续执行。`,
+          });
           step -= 1;
           continue;
         }
@@ -310,8 +377,51 @@ export class ReActLoop {
         break;
       }
 
-      // No tool calls -> check Deterministic Auto-Verification Sensor / Verification Gate before finishing
+      // No tool calls -> run structured recovery & stop gates before finishing
       if (stepResult.toolCalls.length === 0) {
+        // 3a. Max-Output-Tokens Auto-Continuation Recovery (up to 3 attempts)
+        if (
+          isMaxOutputTokensFinish(stepResult.finishReason) &&
+          maxOutputTokensRecoveryCount < MAX_OUTPUT_TOKENS_RECOVERY_LIMIT &&
+          !abortSignal.aborted &&
+          step < stepLimit
+        ) {
+          maxOutputTokensRecoveryCount += 1;
+          transitions.push("max_output_tokens_recovery");
+          session.appendMessage({
+            role: "user",
+            content:
+              "<system-reminder>Output token limit reached mid-response. Continue directly from where you were cut off—no apology, no recap. Break any remaining file edits or tool calls into smaller steps.</system-reminder>",
+          });
+          this.eventBus.emit({
+            type: "system_notice",
+            level: "info",
+            message: `单次输出达到上限，正在自动续写 (${maxOutputTokensRecoveryCount}/${MAX_OUTPUT_TOKENS_RECOVERY_LIMIT})...`,
+          });
+          continue;
+        }
+
+        // 3b. Empty 0-token response silent retry (1 attempt)
+        if (!stepResult.text.trim() && !stepResult.thinking.trim()) {
+          if (!emptyRetryUsed && !abortSignal.aborted) {
+            emptyRetryUsed = true;
+            transitions.push("empty_response_retry");
+            await new Promise((r) => setTimeout(r, 800));
+            step -= 1;
+            continue;
+          }
+          finalText = "";
+          const emptyMsg = "上游模型返回了空响应（0 token），可能是中转站分组不可用、限流或连接中断，请检查渠道后重试。";
+          session.appendNotice(emptyMsg, true);
+          this.eventBus.emit({
+            type: "error",
+            message: emptyMsg,
+            recoverable: true,
+          });
+          break;
+        }
+
+        // 3c. Deterministic Auto-Verification Sensor / Verification Gate
         if (
           codeFilesModified &&
           !verifiedAfterEdit &&
@@ -329,11 +439,9 @@ export class ReActLoop {
                   level: "info",
                   message: `Auto-verification sensor PASSED (${sensor.command}) — 0 extra LLM turns.`,
                 });
-                finalText = stepResult.text;
-                break;
-              }
-              if (sensor.ran && !sensor.passed) {
+              } else if (sensor.ran && !sensor.passed) {
                 verificationNudged = true;
+                transitions.push("verification_gate");
                 session.appendMessage({
                   role: "user",
                   content: `<system-reminder>Auto-verification sensor FAILED (${sensor.command}):\n${(sensor.output ?? "").slice(0, 1500)}\nFix the failure above and re-verify before giving your final answer.</system-reminder>`,
@@ -349,20 +457,24 @@ export class ReActLoop {
               // Fall back to verbal verification gate below
             }
           }
-          verificationNudged = true;
-          session.appendMessage({
-            role: "user",
-            content:
-              "<system-reminder>Verification Gate: You modified code file(s) in this turn without running a build, typecheck, lint, or test command afterward. Please run a quick verification command (or confirm if no runnable check exists in this workspace) before giving your final answer.</system-reminder>",
-          });
-          this.eventBus.emit({
-            type: "system_notice",
-            level: "info",
-            message: "Verification gate: nudging agent to verify modified code before finishing.",
-          });
-          continue;
+          if (!verifiedAfterEdit) {
+            verificationNudged = true;
+            transitions.push("verification_gate");
+            session.appendMessage({
+              role: "user",
+              content:
+                "<system-reminder>Verification Gate: You modified code file(s) in this turn without running a build, typecheck, lint, or test command afterward. Please run a quick verification command (or confirm if no runnable check exists in this workspace) before giving your final answer.</system-reminder>",
+            });
+            this.eventBus.emit({
+              type: "system_notice",
+              level: "info",
+              message: "Verification gate: nudging agent to verify modified code before finishing.",
+            });
+            continue;
+          }
         }
-        // Plan Completion Gate: prevent premature finish while tracked tasks remain pending/in_progress
+
+        // 3d. Plan Completion Gate: prevent premature finish while tracked tasks remain pending/in_progress
         if (
           this.getPlanStatus &&
           !planCompletionNudged &&
@@ -373,6 +485,7 @@ export class ReActLoop {
           const planStatus = this.getPlanStatus();
           if (planStatus && planStatus.incompleteCount > 0) {
             planCompletionNudged = true;
+            transitions.push("plan_completion_gate");
             session.appendMessage({
               role: "user",
               content: `<system-reminder>Plan Completion Gate: You are about to finish while ${planStatus.incompleteCount} task(s) in your plan are still incomplete:\n${planStatus.incompleteSummary}\nEither continue implementing and mark each finished task via task_update(status="done"), add any newly discovered work via task_create, or explicitly remove obsolete items with task_update(status="deleted") before giving your final reply.</system-reminder>`,
@@ -385,22 +498,28 @@ export class ReActLoop {
             continue;
           }
         }
-        finalText = stepResult.text;
-        if (!finalText.trim() && !stepResult.thinking.trim()) {
-          if (!emptyRetryUsed && !abortSignal.aborted) {
-            emptyRetryUsed = true;
-            await new Promise((r) => setTimeout(r, 800));
-            step -= 1;
+
+        // 3e. Stop Hook Gate (in-loop, guarded by stopHookActive to prevent infinite loops)
+        if (this.onBeforeStop && !stopHookActive && !abortSignal.aborted && step < stepLimit) {
+          const stopRes = await this.onBeforeStop(stepResult.text, false);
+          if (stopRes?.block && stopRes.reason) {
+            stopHookActive = true;
+            maxOutputTokensRecoveryCount = 0;
+            transitions.push("stop_hook_blocking");
+            session.appendMessage({
+              role: "user",
+              content: `<system-reminder>Stop Hook Blocked Completion:\n${stopRes.reason}\nAddress the issue above before finishing.</system-reminder>`,
+            });
+            this.eventBus.emit({
+              type: "system_notice",
+              level: "warn",
+              message: `Stop hook requested continuation: ${stopRes.reason}`,
+            });
             continue;
           }
-          const emptyMsg = "上游模型返回了空响应（0 token），可能是中转站分组不可用、限流或连接中断，请检查渠道后重试。";
-          session.appendNotice(emptyMsg, true);
-          this.eventBus.emit({
-            type: "error",
-            message: emptyMsg,
-            recoverable: true,
-          });
         }
+
+        finalText = stepResult.text;
         break;
       }
 
@@ -492,6 +611,7 @@ export class ReActLoop {
       if (this.isDoomLoop(recentCallSignatures) || oscillatingFail) {
         if (!doomLoopWarned) {
           doomLoopWarned = true;
+          transitions.push("doom_loop_reflect");
           session.appendMessage({
             role: "user",
             content: oscillatingFail
@@ -521,6 +641,7 @@ export class ReActLoop {
           doomLoopWarned = false;
         }
       }
+      transitions.push("tool_results");
     }
 
     this.emitStatus("idle", step, 0);
@@ -532,7 +653,13 @@ export class ReActLoop {
       aborted,
     });
 
-    return { finalText, aborted, usage: this.getCumulativeUsage() };
+    return {
+      finalText,
+      aborted,
+      usage: this.getCumulativeUsage(),
+      transitions,
+      usedFallbackModel,
+    };
   }
 
   private persistSyntheticAbortedResults(session: SessionStore, calls: ToolCall[]): void {

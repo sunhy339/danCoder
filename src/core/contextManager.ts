@@ -289,6 +289,7 @@ export class ContextManager {
     tools: LLMToolSchema[],
     dynamicReminders: string[] = [],
     abortSignal?: AbortSignal,
+    modelOverride?: string,
   ): { payload: LLMRequestPayload; estimatedTokens: number; microCompactedCount: number } {
     const active = session.getActiveViewMessages();
     if (dynamicReminders.length > 0) {
@@ -335,7 +336,7 @@ export class ContextManager {
 
     return {
       payload: {
-        model: this.config.model,
+        model: modelOverride || this.config.model,
         reasoningEffort: this.config.reasoningEffort,
         promptCacheKey: this.promptCacheKeyOverride || session.sessionId,
         stablePrefix: this.stablePrefix,

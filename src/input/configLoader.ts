@@ -28,6 +28,7 @@ interface PartialSettingsFile {
   baseUrl?: string;
   model?: string;
   fastModel?: string;
+  fallbackModel?: string;
   streamIdleTimeoutMs?: number;
   maxConcurrentSubagents?: number;
   customShellPath?: string;
@@ -67,6 +68,7 @@ export interface CliConfigOverrides {
   workspaceRoot?: string;
   model?: string;
   fastModel?: string;
+  fallbackModel?: string;
   streamIdleTimeoutMs?: number;
   maxConcurrentSubagents?: number;
   customShellPath?: string;
@@ -183,6 +185,11 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
       process.env.DANCODER_FAST_MODEL ??
       projectSettings.fastModel ??
       userSettings.fastModel ??
+      undefined,
+    fallbackModel:
+      process.env.DANCODER_FALLBACK_MODEL ??
+      projectSettings.fallbackModel ??
+      userSettings.fallbackModel ??
       undefined,
     streamIdleTimeoutMs:
       (process.env.DANCODER_STREAM_IDLE_TIMEOUT_MS

@@ -147,6 +147,7 @@ export function handleConfigCommand(ctx: ControllerCommandContext, arg: string):
       `  dockerImage           : ${ctx.config.dockerImage}`,
       `  model / effort        : ${ctx.config.model} / ${ctx.config.reasoningEffort}`,
       `  fastModel             : ${ctx.config.fastModel ?? "(inherit main model)"}`,
+      `  fallbackModel         : ${ctx.config.fallbackModel ?? "(auto: fastModel if set)"}`,
       `  streamIdleTimeoutMs   : ${ctx.config.streamIdleTimeoutMs ?? 90000}ms`,
       `  maxConcurrentSubagents: ${ctx.config.maxConcurrentSubagents ?? 4}`,
       `  customShellPath       : ${ctx.config.customShellPath ?? "(OS default)"}`,
@@ -200,6 +201,8 @@ export function handleConfigCommand(ctx: ControllerCommandContext, arg: string):
       model: "model",
       fastmodel: "fastModel",
       fast_model: "fastModel",
+      fallbackmodel: "fallbackModel",
+      fallback_model: "fallbackModel",
       streamidletimeoutms: "streamIdleTimeoutMs",
       stream_timeout: "streamIdleTimeoutMs",
       maxconcurrentsubagents: "maxConcurrentSubagents",
@@ -305,6 +308,16 @@ export function handleConfigCommand(ctx: ControllerCommandContext, arg: string):
       } else {
         ctx.config.fastModel = rawVal;
         patch.fastModel = rawVal;
+      }
+    } else if (canonical === "fallbackModel") {
+      const lower = rawVal.toLowerCase();
+      if (lower === "off" || lower === "none" || lower === "clear") {
+        ctx.config.fallbackModel = undefined;
+        patch.fallbackModel = undefined;
+        displayVal = "(disabled)";
+      } else {
+        ctx.config.fallbackModel = rawVal;
+        patch.fallbackModel = rawVal;
       }
     } else if (canonical === "streamIdleTimeoutMs") {
       const n = parseShorthandInt(rawVal);

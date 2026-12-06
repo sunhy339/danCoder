@@ -469,6 +469,7 @@ export class AgentController {
             .join("\n"),
         };
       },
+      (finalText, aborted) => this.hookEngine.runStop(finalText, aborted),
     );
   }
 
@@ -1378,29 +1379,12 @@ export class AgentController {
           ? `${envelope.content}\n\n<hook-context>\n${hookNotes.join("\n")}\n</hook-context>`
           : envelope.content;
 
-      const result = await this.reactLoop.runTurn(
+      await this.reactLoop.runTurn(
         this.session,
         finalPrompt,
         this.activeAbort.signal,
         envelope.images,
       );
-
-      // Run Stop Hook if not aborted
-      if (!result.aborted) {
-        const stopRes = await this.hookEngine.runStop(result.finalText, result.aborted);
-        if (stopRes.block && stopRes.reason) {
-          this.eventBus.emit({
-            type: "system_notice",
-            level: "warn",
-            message: `Stop hook requested continuation: ${stopRes.reason}`,
-          });
-          await this.reactLoop.runTurn(
-            this.session,
-            `<stop-hook-feedback>${stopRes.reason}</stop-hook-feedback>`,
-            this.activeAbort.signal,
-          );
-        }
-      }
     } catch (err) {
       this.eventBus.emit({
         type: "error",

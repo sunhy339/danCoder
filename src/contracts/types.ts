@@ -91,6 +91,8 @@ export interface DanCoderConfig {
   model: string;
   /** Optional low-latency model used for compaction summarization and read-only exploration subagents. */
   fastModel?: string;
+  /** Optional fallback model used automatically when the primary model fails with 503/529/overloaded/model_not_available. */
+  fallbackModel?: string;
   /** Idle watchdog timeout (ms) for LLM SSE streaming before aborting hung connections (default 90000). */
   streamIdleTimeoutMs?: number;
   /** Max simultaneously running subagents (default 4). */

@@ -17,6 +17,23 @@ export class ContextLengthExceededError extends Error {
   }
 }
 
+export function isMaxOutputTokensFinish(finishReason?: string): boolean {
+  if (!finishReason) return false;
+  const norm = finishReason.trim().toLowerCase();
+  return norm === "length" || norm === "max_tokens" || norm === "max_output_tokens";
+}
+
+export function isFallbackEligibleError(err: unknown): boolean {
+  if (err instanceof ContextLengthExceededError) return false;
+  if (err instanceof ProviderHTTPError) {
+    if (err.status === 503 || err.status === 529 || err.status === 502) return true;
+  }
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return /(503|529|model_not_available|overloaded|service[_\s-]?unavailable|temporarily unavailable|当前模型暂时不可用)/i.test(
+    msg,
+  );
+}
+
 export class ProviderHTTPError extends Error {
   constructor(
     public readonly status: number,

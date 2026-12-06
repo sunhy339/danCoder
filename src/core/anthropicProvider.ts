@@ -203,7 +203,9 @@ export class AnthropicNativeProvider implements LLMProvider {
           } else if (ev.type === "message_delta") {
             const delta = ev.delta as Record<string, unknown> | undefined;
             if (typeof delta?.stop_reason === "string") {
-              finishReason = delta.stop_reason === "tool_use" ? "tool_calls" : "stop";
+              if (delta.stop_reason === "tool_use") finishReason = "tool_calls";
+              else if (delta.stop_reason === "max_tokens") finishReason = "max_tokens";
+              else finishReason = "stop";
             }
             const u = ev.usage as Record<string, unknown> | undefined;
             if (u) {

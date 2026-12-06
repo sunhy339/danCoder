@@ -267,7 +267,13 @@ export class OpenAIResponsesProvider implements LLMProvider {
                 },
               };
             }
-            yield { type: "done", finishReason: parsed.response?.status ?? "stop" };
+            const status = parsed.response?.status;
+            const incompleteReason = parsed.response?.incomplete_details?.reason;
+            const doneReason =
+              status === "incomplete" && incompleteReason === "max_output_tokens"
+                ? "max_tokens"
+                : (status ?? "stop");
+            yield { type: "done", finishReason: doneReason };
             return;
           }
 
