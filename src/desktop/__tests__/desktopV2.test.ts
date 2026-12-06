@@ -99,6 +99,42 @@ describe("SchedulerEngine", () => {
     expect(reloaded.listTasks()).toHaveLength(0);
     expect(reloaded.deleteTask("non-existent")).toBe(false);
   });
+
+  it("persists description/model/timezone/notifyOnComplete on updateTask and blocks concurrent runNow re-entry (File #22)", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-sched-f22-"));
+    const storePath = path.join(tmpDir, "schedules.json");
+    let releaseRun!: () => void;
+    const engine = new SchedulerEngine({
+      filePath: storePath,
+      runPrompt: () =>
+        new Promise<string>((resolve) => {
+          releaseRun = () => resolve("ok");
+        }),
+    });
+
+    const created = engine.createTask({
+      name: "Nightly",
+      prompt: "Run tests",
+      scheduleType: "interval",
+      intervalMinutes: 60,
+    });
+    const updated = engine.updateTask(created.id, {
+      description: "Nightly CI sweep",
+      model: "gpt-4o-mini",
+      timezone: "UTC",
+      notifyOnComplete: false,
+    });
+    expect(updated?.description).toBe("Nightly CI sweep");
+    expect(updated?.model).toBe("gpt-4o-mini");
+    expect(updated?.timezone).toBe("UTC");
+    expect(updated?.notifyOnComplete).toBe(false);
+
+    // Concurrent runNow must reject while first execution is in flight
+    const p1 = engine.runNow(created.id);
+    await expect(engine.runNow(created.id)).rejects.toThrow("already running");
+    releaseRun();
+    await p1;
+  });
 });
 
 describe("PtyManager", () => {

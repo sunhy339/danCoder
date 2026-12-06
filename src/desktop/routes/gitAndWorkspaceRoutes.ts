@@ -38,7 +38,7 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
       if (method === "POST" && pathname === "/api/git-checkout") {
         const body = await readJsonBody(req);
         const branch = String(body.branch ?? "").trim();
-        if (!branch || !/^[a-zA-Z0-9._/-]+$/.test(branch)) {
+        if (!branch || branch.startsWith("-") || branch.includes("..") || !/^[a-zA-Z0-9._/-]+$/.test(branch)) {
           sendJson(res, 400, { error: "Invalid branch name" });
           return true;
         }
@@ -198,12 +198,20 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
         const body = await readJsonBody(req);
         const rawDir = String(body.path ?? "").trim();
         const name = String(body.name ?? "").trim();
-        const parentDir = rawDir || path.dirname(controller.config.workspaceRoot);
-        if (!name || /[<>:"|?*]/.test(name)) {
+        const parentDir = path.resolve(rawDir || path.dirname(controller.config.workspaceRoot));
+        if (!name || name === "." || name === ".." || /[<>:"|?*\/\\]/.test(name) || name.includes("..")) {
           sendJson(res, 400, { error: "请输入合法的文件夹名称" });
           return true;
         }
         const absPath = path.resolve(parentDir, name);
+        const insideParent =
+          process.platform === "win32"
+            ? absPath.toLowerCase().startsWith(parentDir.toLowerCase() + path.sep)
+            : absPath.startsWith(parentDir + path.sep);
+        if (!insideParent) {
+          sendJson(res, 400, { error: "文件夹路径超出目标父目录边界" });
+          return true;
+        }
         try {
           fs.mkdirSync(absPath, { recursive: true });
           const entry = workspaceRegistry.add(absPath);
@@ -467,7 +475,12 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
             }).trim();
             if (statusOut.startsWith("??")) {
               const abs = path.resolve(cwd, rel);
-              if (abs.startsWith(path.resolve(cwd) + path.sep) && fs.existsSync(abs)) {
+              const resolvedCwd = path.resolve(cwd);
+              const inside =
+                process.platform === "win32"
+                  ? abs.toLowerCase().startsWith(resolvedCwd.toLowerCase() + path.sep)
+                  : abs.startsWith(resolvedCwd + path.sep);
+              if (inside && fs.existsSync(abs)) {
                 fs.rmSync(abs, { recursive: true, force: true });
               }
             } else {

@@ -556,7 +556,7 @@ export async function handleStudioExtrasRoutes(ctx: RouteContext): Promise<boole
       if (method === "GET" && pathname === "/api/app/check-update") {
         const currentVersion = "0.1.0";
         try {
-          const resp = await fetch("https://api.github.com/repos/sunhy339/danCoder/releases/latest", {
+          const resp = await proxyFetch("https://api.github.com/repos/sunhy339/danCoder/releases/latest", {
             headers: {
               Accept: "application/vnd.github+json",
               "User-Agent": "DanCoder-Desktop",
@@ -705,7 +705,7 @@ export async function handleStudioExtrasRoutes(ctx: RouteContext): Promise<boole
               if (controller.config.apiKey) headers["x-api-key"] = controller.config.apiKey;
               headers["anthropic-version"] = "2023-06-01";
             } else if (proto === "gemini") {
-              probeUrl += `${probeUrl.includes("?") ? "&" : "?"}key=${encodeURIComponent(controller.config.apiKey || "")}`;
+              if (controller.config.apiKey) headers["x-goog-api-key"] = controller.config.apiKey;
             } else if (proto === "azure-openai") {
               if (controller.config.apiKey) headers["api-key"] = controller.config.apiKey;
             } else if (controller.config.apiKey) {

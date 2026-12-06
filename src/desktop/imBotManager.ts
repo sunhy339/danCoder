@@ -112,6 +112,7 @@ export class ImBotManager {
   private telegramBotUsername: string | null = null;
   private telegramLastError: string | null = null;
   private telegramAbort: AbortController | null = null;
+  private telegramPollGen = 0;
   private telegramOffset = 0;
   private feishuBotRunning = false;
   private feishuBotLastError: string | null = null;
@@ -168,7 +169,9 @@ export class ImBotManager {
   private saveConfig(): void {
     const file = getConfigPath();
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(this.config, null, 2), "utf8");
+    const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(this.config, null, 2), "utf8");
+    fs.renameSync(tmp, file);
   }
 
   getStatus(): ImStatusSnapshot {
@@ -362,16 +365,19 @@ export class ImBotManager {
     method: string,
     body?: Record<string, unknown>,
     signal?: AbortSignal,
+    timeoutMs = 15_000,
   ): Promise<{ ok: boolean; result?: T; description?: string }> {
     const token = this.config.telegram.botToken.trim();
     const url = `https://api.telegram.org/bot${token}/${method}`;
+    const timeoutSig = AbortSignal.timeout(timeoutMs);
+    const effectiveSignal = signal ? AbortSignal.any([signal, timeoutSig]) : timeoutSig;
     const res = await proxyFetch(
       url,
       {
         method: body ? "POST" : "GET",
         headers: body ? { "Content-Type": "application/json" } : undefined,
         body: body ? JSON.stringify(body) : undefined,
-        signal: signal ?? AbortSignal.timeout(15000),
+        signal: effectiveSignal,
       },
       this.getTelegramProxy(),
     );
@@ -395,10 +401,11 @@ export class ImBotManager {
       this.telegramBotUsername = me.result.username || me.result.first_name || "bot";
       this.telegramLastError = null;
       this.telegramRunning = true;
+      const pollGen = ++this.telegramPollGen;
       this.config.telegram.enabled = true;
       this.saveConfig();
       this.pushLog("telegram", "info", `已连接 @${this.telegramBotUsername} (${maskSecret(token)})`);
-      void this.pollTelegramLoop();
+      void this.pollTelegramLoop(pollGen);
       return { ok: true, username: this.telegramBotUsername };
     } catch (err) {
       this.telegramLastError = (err as Error).message;
@@ -409,6 +416,7 @@ export class ImBotManager {
 
   stopTelegram(): void {
     this.telegramRunning = false;
+    this.telegramPollGen++;
     if (this.telegramAbort) {
       try {
         this.telegramAbort.abort();
@@ -445,8 +453,8 @@ export class ImBotManager {
     }
   }
 
-  private async pollTelegramLoop(): Promise<void> {
-    while (this.telegramRunning) {
+  private async pollTelegramLoop(pollGen: number): Promise<void> {
+    while (this.telegramRunning && this.telegramPollGen === pollGen) {
       const ac = new AbortController();
       this.telegramAbort = ac;
       try {
@@ -459,8 +467,9 @@ export class ImBotManager {
           "getUpdates",
           { offset: this.telegramOffset, timeout: 25, allowed_updates: ["message"] },
           ac.signal,
+          40_000,
         );
-        if (!this.telegramRunning) break;
+        if (!this.telegramRunning || this.telegramPollGen !== pollGen) break;
         if (!res.ok) {
           this.telegramLastError = res.description || "getUpdates 返回错误";
           await new Promise((r) => setTimeout(r, 4000));

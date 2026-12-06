@@ -308,9 +308,18 @@ class PipeChildAdapter implements TerminalAdapter {
       onInitialBanner?.(banner);
     }
 
+    this.proc.stdin.on("error", () => {
+      // Prevent unhandled EPIPE when pipe shell exits early
+    });
+    this.proc.on("error", (err) => {
+      emit(`\x1b[31m[shell error] ${err.message}\x1b[0m\r\n`);
+      this._alive = false;
+      for (const cb of this.exitListeners) cb(1);
+    });
     this.proc.stdout.on("data", (buf: Buffer) => emit(buf.toString("utf8")));
     this.proc.stderr.on("data", (buf: Buffer) => emit(`\x1b[31m${buf.toString("utf8")}\x1b[0m`));
     this.proc.on("close", (code) => {
+      if (!this._alive) return;
       this._alive = false;
       for (const cb of this.exitListeners) cb(code ?? 0);
     });

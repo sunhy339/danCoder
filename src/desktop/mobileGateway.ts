@@ -908,6 +908,15 @@ export class MobileGateway {
 
   async rotateToken(): Promise<MobileGatewayStatus> {
     this.token = crypto.randomBytes(24).toString("base64url");
+    // Immediately revoke existing live connections (including SSE streams) authenticated with the old token
+    for (const sock of this.activeSockets) {
+      try {
+        sock.destroy();
+      } catch {
+        // ignore
+      }
+    }
+    this.activeSockets.clear();
     return this.getStatus();
   }
 

@@ -240,7 +240,7 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
             if (apiKey) headers["x-api-key"] = apiKey;
             headers["anthropic-version"] = "2023-06-01";
           } else if (protocol === "gemini") {
-            modelsUrl = `${modelsUrl}${modelsUrl.includes("?") ? "&" : "?"}key=${encodeURIComponent(apiKey)}`;
+            if (apiKey) headers["x-goog-api-key"] = apiKey;
           } else if (protocol === "azure-openai") {
             if (apiKey) headers["api-key"] = apiKey;
             if (!modelsUrl.includes("api-version=")) {
@@ -375,7 +375,7 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
       if (method === "GET" && pathname === "/api/marketplace/skills") {
         const q = (parsedUrl.searchParams.get("q") ?? "").trim() || "agent";
         try {
-          const r = await fetch(
+          const r = await proxyFetch(
             `https://skills.sh/api/search?q=${encodeURIComponent(q)}&limit=24`,
             { signal: AbortSignal.timeout(8000) },
           );
@@ -410,7 +410,7 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
         let content: string | null = null;
         for (const url of candidates) {
           try {
-            const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
+            const r = await proxyFetch(url, { signal: AbortSignal.timeout(8000) });
             if (r.ok) {
               const text = await r.text();
               if (text.trim().length > 10) {
@@ -443,7 +443,7 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
           const url = q
             ? `https://registry.modelcontextprotocol.io/v0/servers?limit=24&search=${encodeURIComponent(q)}`
             : `https://registry.modelcontextprotocol.io/v0/servers?limit=24`;
-          const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
+          const r = await proxyFetch(url, { signal: AbortSignal.timeout(8000) });
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
           const data = (await r.json()) as {
             servers?: Array<{

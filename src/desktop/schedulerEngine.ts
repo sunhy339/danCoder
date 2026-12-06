@@ -193,7 +193,9 @@ export class SchedulerEngine {
         tasks: this.tasks,
         notifications: this.notifications.slice(0, MAX_NOTIFICATIONS),
       };
-      fs.writeFileSync(this.filePath, JSON.stringify(payload, null, 2), "utf8");
+      const tmpPath = `${this.filePath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), "utf8");
+      fs.renameSync(tmpPath, this.filePath);
     } catch {
       // ignore persistence errors on read-only paths
     }
@@ -256,7 +258,13 @@ export class SchedulerEngine {
     const updated: ScheduledTask = {
       ...cur,
       name: patch.name !== undefined ? patch.name.trim() || cur.name : cur.name,
+      description:
+        patch.description !== undefined ? patch.description.trim() || undefined : cur.description,
       prompt: patch.prompt !== undefined ? patch.prompt.trim() || cur.prompt : cur.prompt,
+      model: patch.model !== undefined ? patch.model.trim() || undefined : cur.model,
+      timezone: patch.timezone !== undefined ? patch.timezone.trim() || cur.timezone : cur.timezone,
+      notifyOnComplete:
+        patch.notifyOnComplete !== undefined ? Boolean(patch.notifyOnComplete) : cur.notifyOnComplete,
       scheduleType: nextType,
       intervalMinutes:
         nextType === "interval"
@@ -389,6 +397,9 @@ export class SchedulerEngine {
   async runNow(id: string): Promise<{ task: ScheduledTask; notification: AppNotification } | null> {
     const task = this.tasks.find((t) => t.id === id);
     if (!task) return null;
+    if (this.runningTaskIds.has(id)) {
+      throw new Error(`Scheduled task "${task.name}" is already running.`);
+    }
     return this.executeTask(task);
   }
 
