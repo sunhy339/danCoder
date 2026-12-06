@@ -379,6 +379,10 @@ export class AgentController {
       .map((t) => (t.name === "codebase_search" ? t : { ...t, deferred: true }));
     const memoryTools = this.memoryStore.createTools().map((t) => ({ ...t, deferred: true }));
     const bgTaskTools = this.backgroundTasks.createTools();
+    const enterPlanTool = {
+      ...this.planTracker.createEnterPlanTool(),
+      deferred: true,
+    };
     const exitPlanTool = {
       ...this.planTracker.createExitPlanTool(),
       deferred: this.permissionGate.getMode() !== "plan",
@@ -399,6 +403,7 @@ export class AgentController {
       ...memoryTools,
       this.planTracker.createTool(),
       ...this.planTracker.createTaskTools(),
+      enterPlanTool,
       exitPlanTool,
       ...this.subagentRunner.createTools(),
       this.verifierGate.createTool({
@@ -1438,7 +1443,7 @@ export class AgentController {
   private async enqueueOrRunPrompt(rawPrompt: string, extraImages?: ImageAttachment[]): Promise<void> {
     const promptWithTeam =
       this.agentTeamEnabled && !rawPrompt.includes("<agent_team_directive>")
-        ? `${rawPrompt}\n\n<agent_team_directive>\nAgent Team Mode is ENABLED for this request:\n1. Break complex or multi-area work into independent sub-tasks and delegate them in parallel using \`spawn_subagent\` (roles: \`Explore\` for read-only discovery, \`Plan\` for architecture, \`general-purpose\` for implementation).\n2. Keep each subagent's scope focused and non-overlapping.\n3. After making code changes, dispatch a \`Verification\` subagent to independently run real builds, typechecks, tests, or smoke checks and report PASS/FAIL evidence before concluding.\n</agent_team_directive>`
+        ? `${rawPrompt}\n\n<agent_team_directive>\nAgent Team Mode is ENABLED for this request:\n1. Break complex or multi-area work into independent sub-tasks and delegate them in parallel using \`delegate_subagent\` (roles: \`Explore\` for read-only discovery, \`Plan\` for architecture, \`general-purpose\` for implementation).\n2. Keep each subagent's scope focused and non-overlapping.\n3. After making code changes, dispatch a \`Verification\` subagent to independently run real builds, typechecks, tests, or smoke checks and report PASS/FAIL evidence before concluding.\n</agent_team_directive>`
         : rawPrompt;
     const { expandedText, attachments, images } = expandFileMentions(
       promptWithTeam,

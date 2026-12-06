@@ -17,6 +17,11 @@ import type { HookEngine } from "./hookEngine.js";
 import type { PermissionGate } from "./permissionGate.js";
 import { guardToolOutput } from "./outputGuard.js";
 import { StreamingToolExecutor, type StreamingToolRunner } from "./streamingToolExecutor.js";
+import {
+  normalizeToolArguments,
+  resolveCanonicalToolName,
+  tryRepairMalformedJson,
+} from "./toolCallAdapter.js";
 
 export const DEFAULT_MAX_TOOL_CONCURRENCY = 10;
 
@@ -63,6 +68,7 @@ function normalizeCanonicalEditPath(rawPath: string, workspaceRoot?: string): st
 
 const SEQUENTIAL_SAFE_TOOLS = new Set([
   "ask_user_question",
+  "enter_plan_mode",
   "exit_plan_mode",
   "update_plan",
   "task_create",
@@ -92,8 +98,10 @@ export function partitionToolCallBatch(
   let editClaimedPaths = new Set<string>();
 
   for (const call of calls) {
-    const def = registry.get(call.name);
-    const isParallelRead = Boolean(def?.readOnly && !SEQUENTIAL_SAFE_TOOLS.has(call.name));
+    const canonicalName = resolveCanonicalToolName(call.name);
+    const def = registry.get(call.name) ?? registry.get(canonicalName);
+    const effectiveName = def ? (registry.has(call.name) ? call.name : canonicalName) : call.name;
+    const isParallelRead = Boolean(def?.readOnly && !SEQUENTIAL_SAFE_TOOLS.has(effectiveName));
     if (isParallelRead) {
       const prev = partitions[partitions.length - 1];
       if (prev && prev.kind === "read") {
@@ -105,11 +113,14 @@ export function partitionToolCallBatch(
       continue;
     }
 
-    const isFileEdit = call.name === "edit_file" || call.name === "write_file";
-    const rawPath =
+    const isFileEdit = effectiveName === "edit_file" || effectiveName === "write_file";
+    const rawArgsObj =
       isFileEdit && call.arguments && typeof call.arguments === "object"
-        ? String((call.arguments as Record<string, unknown>).path ?? "")
-        : "";
+        ? (call.arguments as Record<string, unknown>)
+        : null;
+    const rawPath = rawArgsObj
+      ? String(rawArgsObj.path ?? rawArgsObj.file_path ?? rawArgsObj.filepath ?? rawArgsObj.filePath ?? "")
+      : "";
     const canonicalPath = rawPath ? normalizeCanonicalEditPath(rawPath, workspaceRoot) : "";
 
     if (canParallelEdit && isFileEdit && canonicalPath) {
@@ -248,18 +259,38 @@ export class ToolPipeline implements ToolPipelineExecutor {
   }
 
   /**
-   * Returns KV-cache-stable tool schemas:
-   * 1) Always-on tools first in deterministic alphabetical order
-   * 2) Activated deferred tools appended strictly in activation order (append-only)
+   * Returns KV-cache-stable, capability-gated tool schemas:
+   * 1) In `plan` mode, physically strips all non-readOnly tools (and hides `enter_plan_mode`,
+   *    always exposes `exit_plan_mode`) so weaker models cannot drift into edits/shell calls.
+   * 2) In execution modes, hides `exit_plan_mode` and keeps always-on tools in alphabetical order,
+   *    with activated deferred tools appended strictly in activation order (append-only).
    */
   getToolSchemas(): LLMToolSchema[] {
+    const isPlanMode = this.permissionGate.getMode() === "plan";
+    const isVisibleInCurrentMode = (t: ToolDefinition<any>): boolean => {
+      if (isPlanMode) {
+        if (t.name === "enter_plan_mode") return false;
+        if (t.name === "exit_plan_mode") return true;
+        return Boolean(t.readOnly);
+      }
+      if (t.name === "exit_plan_mode") return false;
+      return true;
+    };
+
     const baseTools = [...this.registry.values()]
-      .filter((t) => !t.deferred)
+      .filter((t) => {
+        if (!isVisibleInCurrentMode(t)) return false;
+        if (isPlanMode && t.name === "exit_plan_mode") return true;
+        return !t.deferred;
+      })
       .sort((a, b) => a.name.localeCompare(b.name));
+    const baseNames = new Set(baseTools.map((t) => t.name));
+
     const deferredTools: ToolDefinition<any>[] = [];
     for (const name of this.activatedDeferredOrder) {
+      if (baseNames.has(name)) continue;
       const t = this.registry.get(name);
-      if (t && t.deferred) deferredTools.push(t);
+      if (t && t.deferred && isVisibleInCurrentMode(t)) deferredTools.push(t);
     }
     return [...baseTools, ...deferredTools].map((t) => ({
       name: t.name,
@@ -274,7 +305,33 @@ export class ToolPipeline implements ToolPipelineExecutor {
     for (const t of this.registry.values()) {
       if (t.aliases?.includes(name)) return t;
     }
+    const canonical = resolveCanonicalToolName(name);
+    if (canonical !== name) {
+      return this.registry.get(canonical);
+    }
     return undefined;
+  }
+
+  /**
+   * Attempts JSON repair (if rawArguments failed initial parse) and applies cross-model
+   * parameter alias normalization before Zod schema validation.
+   */
+  private prepareCallArguments(
+    canonicalToolName: string,
+    call: ToolCall,
+  ): { ok: true; args: Record<string, unknown> } | { ok: false; parseError: string } {
+    let rawObj: Record<string, unknown> = call.arguments ?? {};
+    if (typeof rawObj.__parseError === "string") {
+      const repaired =
+        typeof call.rawArguments === "string"
+          ? tryRepairMalformedJson(call.rawArguments)
+          : null;
+      if (!repaired) {
+        return { ok: false, parseError: rawObj.__parseError };
+      }
+      rawObj = repaired;
+    }
+    return { ok: true, args: normalizeToolArguments(canonicalToolName, rawObj) };
   }
 
   /**
@@ -287,11 +344,10 @@ export class ToolPipeline implements ToolPipelineExecutor {
     const def = this.lookupTool(call.name);
     if (!def || !def.readOnly || def.riskLevel !== "safe") return false;
     if (SEQUENTIAL_SAFE_TOOLS.has(def.name)) return false;
-    if (call.arguments && typeof call.arguments === "object" && "__parseError" in call.arguments) {
-      return false;
-    }
+    const prepared = this.prepareCallArguments(def.name, call);
+    if (!prepared.ok) return false;
     try {
-      const parsed = def.schema.safeParse(call.arguments ?? {});
+      const parsed = def.schema.safeParse(prepared.args);
       if (!parsed.success) return false;
       return this.permissionGate.wouldAutoAllow(def, parsed.data);
     } catch {
@@ -489,8 +545,9 @@ export class ToolPipeline implements ToolPipelineExecutor {
       });
     }
 
-    // 2. JSON parse error or Zod Schema validation -> return actionable self-healing error ToolResult
-    if (typeof call.arguments.__parseError === "string") {
+    // 2. JSON repair + cross-model parameter alias normalization + Zod Schema validation
+    const prepared = this.prepareCallArguments(tool.name, call);
+    if (!prepared.ok) {
       const raw = typeof call.rawArguments === "string" ? call.rawArguments : "";
       const rawLen = Buffer.byteLength(raw, "utf8");
       const preview = raw ? `\nYou sent (first ${Math.min(200, raw.length)} of ${rawLen} bytes): ${raw.slice(0, 200)}` : "";
@@ -498,14 +555,14 @@ export class ToolPipeline implements ToolPipelineExecutor {
         callId: call.id,
         toolName: tool.name,
         content:
-          `InputValidationError: ${tool.name} was called with arguments that could not be parsed as JSON (${call.arguments.__parseError}).${preview}\n` +
+          `InputValidationError: ${tool.name} was called with arguments that could not be parsed as JSON (${prepared.parseError}).${preview}\n` +
           `Common causes: unescaped backslashes in Windows paths (use / or \\\\), unescaped control characters, or truncated output. Retry with valid JSON.`,
         isError: true,
         durationMs: Date.now() - startMs,
       });
     }
 
-    const parsed = tool.schema.safeParse(call.arguments);
+    const parsed = tool.schema.safeParse(prepared.args);
     if (!parsed.success) {
       const issues = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
       const deferredHint =

@@ -417,6 +417,39 @@ export class PlanTracker {
   }
 
   /**
+   * Symmetric EnterPlanMode tool: allows the agent to proactively enter read-only Plan mode
+   * for complex architectural design or multi-file planning before requesting execution approval.
+   */
+  createEnterPlanTool(): ToolDefinition<{ reason?: string }> {
+    return {
+      name: "enter_plan_mode",
+      description:
+        "Switch the session into read-only Plan mode to explore the codebase and design a structured plan with update_plan before making any file edits or running shell commands.",
+      readOnly: true,
+      riskLevel: "safe",
+      schema: z.object({
+        reason: z.string().optional(),
+      }),
+      jsonSchema: {
+        type: "object",
+        properties: {
+          reason: { type: "string", description: "Optional brief reason for entering Plan mode" },
+        },
+      },
+      execute: async (args) => {
+        if (this.getPermissionMode && this.getPermissionMode() === "plan") {
+          return { output: "Already in read-only Plan mode. Continue exploring and call update_plan + exit_plan_mode when ready." };
+        }
+        this.setPermissionMode?.("plan");
+        const why = args.reason?.trim() ? ` (${args.reason.trim()})` : "";
+        return {
+          output: `Switched to read-only Plan mode${why}. Write/shell tools are now disabled until you call update_plan(goal, steps) and exit_plan_mode for user approval.`,
+        };
+      },
+    };
+  }
+
+  /**
    * Claude Code-style ExitPlanMode tool: pauses to show an interactive approval card in TUI,
    * and seamlessly switches to auto-edit or default mode on approval to continue executing in-turn.
    */

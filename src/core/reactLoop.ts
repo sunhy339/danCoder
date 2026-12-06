@@ -25,6 +25,7 @@ import {
 
 import type { StreamingToolRunner } from "../tools/streamingToolExecutor.js";
 import { enforceBatchToolResultBudget } from "../tools/outputGuard.js";
+import { resolveCanonicalToolName } from "../tools/toolCallAdapter.js";
 import { createTurnBudgetTracker, evaluateTurnTokenBudget } from "./tokenBudget.js";
 
 export interface ToolPipelineExecutor {
@@ -54,7 +55,25 @@ export type LoopTransitionReason =
   | "plan_completion_gate"
   | "stop_hook_blocking"
   | "token_budget_continuation"
+  | "repeat_failure_circuit_breaker"
   | "doom_loop_reflect";
+
+export const REPEAT_FAILURE_CIRCUIT_BREAKER_THRESHOLD = 2;
+
+function stableJsonStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map((v) => stableJsonStringify(v)).join(",")}]`;
+  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
+    a.localeCompare(b),
+  );
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableJsonStringify(v)}`).join(",")}}`;
+}
+
+export function computeSingleCallKey(call: Pick<ToolCall, "name" | "arguments">): string {
+  const canonical = resolveCanonicalToolName(call.name);
+  const raw = `${canonical}:${stableJsonStringify(call.arguments ?? {})}`;
+  return `${canonical}:${crypto.createHash("sha1").update(raw).digest("hex").slice(0, 12)}`;
+}
 
 export const MAX_OUTPUT_TOKENS_RECOVERY_LIMIT = 3;
 
@@ -215,6 +234,7 @@ export class ReActLoop {
 
     const recentCallSignatures: string[] = [];
     const recentErrorTools: string[] = [];
+    const consecutiveCallFailures = new Map<string, number>();
     let doomLoopWarned = false;
     let codeFilesModified = false;
     const modifiedCodePaths = new Set<string>();
@@ -404,7 +424,13 @@ export class ReActLoop {
                 if (delta) streamedAnyToUI = true;
                 this.eventBus.emit({ type: "text_delta", delta });
               },
-              onToolCallReady: (call) => activeStreamExec?.enqueue(call),
+              onToolCallReady: (call) => {
+                const key = computeSingleCallKey(call);
+                if ((consecutiveCallFailures.get(key) ?? 0) >= REPEAT_FAILURE_CIRCUIT_BREAKER_THRESHOLD) {
+                  return;
+                }
+                activeStreamExec?.enqueue(call);
+              },
             },
             abortSignal,
           );
@@ -850,18 +876,92 @@ export class ReActLoop {
           break;
         }
 
-        // 4. Dispatch ToolCallBatch (or finalize speculative StreamingToolExecutor)
+        // 4. Dispatch ToolCallBatch (with per-call repeat-failure circuit breaker + StreamingToolExecutor)
         this.emitStatus("tool_running", step, built.estimatedTokens, activeModelOverride);
         const execToFinalize = activeStreamExec;
         activeStreamExec = undefined;
-        const batchResult = execToFinalize
-          ? await execToFinalize.finalize(stepResult.toolCalls, turnId, step)
-          : await this.toolPipeline.executeBatch({
-              turnId,
-              step,
-              calls: stepResult.toolCalls,
-              abortSignal,
+
+        const allowedCalls: ToolCall[] = [];
+        const breakerResultsById = new Map<string, ToolResultBatch["results"][number]>();
+        for (const tc of stepResult.toolCalls) {
+          const callKey = computeSingleCallKey(tc);
+          const priorFails = consecutiveCallFailures.get(callKey) ?? 0;
+          if (priorFails >= REPEAT_FAILURE_CIRCUIT_BREAKER_THRESHOLD) {
+            const msg =
+              `CircuitBreaker: ${tc.name} with identical arguments already failed ${priorFails} times in a row. ` +
+              `Execution skipped to prevent an infinite retry loop. Diagnose the root cause, inspect relevant files/output, and try a different approach.`;
+            this.eventBus.emit({
+              type: "tool_start",
+              callId: tc.id,
+              toolName: tc.name,
+              args: tc.arguments,
             });
+            this.eventBus.emit({
+              type: "tool_end",
+              callId: tc.id,
+              toolName: tc.name,
+              isError: true,
+              summary: msg.slice(0, 120),
+              output: msg,
+              durationMs: 0,
+            });
+            breakerResultsById.set(tc.id, {
+              callId: tc.id,
+              toolName: tc.name,
+              content: msg,
+              isError: true,
+              durationMs: 0,
+            });
+          } else {
+            allowedCalls.push(tc);
+          }
+        }
+
+        if (breakerResultsById.size > 0) {
+          transitions.push("repeat_failure_circuit_breaker");
+          this.eventBus.emit({
+            type: "system_notice",
+            level: "warn",
+            message: `重复失败熔断器已拦截 ${breakerResultsById.size} 个连续失败的相同工具调用，强制模型切换策略。`,
+          });
+        }
+
+        const executedBatch =
+          allowedCalls.length === 0
+            ? (execToFinalize?.discard(), { turnId, step, results: [] })
+            : execToFinalize
+              ? await execToFinalize.finalize(allowedCalls, turnId, step)
+              : await this.toolPipeline.executeBatch({
+                  turnId,
+                  step,
+                  calls: allowedCalls,
+                  abortSignal,
+                });
+
+        const executedById = new Map(executedBatch.results.map((r) => [r.callId, r]));
+        const mergedResults: ToolResultBatch["results"] = [];
+        for (const tc of stepResult.toolCalls) {
+          const r = breakerResultsById.get(tc.id) ?? executedById.get(tc.id);
+          if (!r) continue;
+          const callKey = computeSingleCallKey(tc);
+          if (!breakerResultsById.has(tc.id)) {
+            if (r.isError) {
+              const nextFailCount = (consecutiveCallFailures.get(callKey) ?? 0) + 1;
+              consecutiveCallFailures.set(callKey, nextFailCount);
+              if (nextFailCount === REPEAT_FAILURE_CIRCUIT_BREAKER_THRESHOLD) {
+                mergedResults.push({
+                  ...r,
+                  content: `${r.content}\n\n[RepeatFailureWarning: identical ${r.toolName} call failed ${nextFailCount} times in a row. Next identical retry will be blocked by circuit breaker — change strategy or inspect the underlying error first.]`,
+                });
+                continue;
+              }
+            } else {
+              consecutiveCallFailures.delete(callKey);
+            }
+          }
+          mergedResults.push(r);
+        }
+        const batchResult: ToolResultBatch = { turnId, step, results: mergedResults };
 
         // Enforce per-batch aggregate byte budget across parallel tool results before persisting
         const batchBudget = enforceBatchToolResultBudget(
