@@ -145,7 +145,9 @@ export class SessionStore {
     }
     if (this.persisted) {
       const content = this.records.map((r) => JSON.stringify(r)).join("\n") + "\n";
-      fs.writeFileSync(this.jsonlPath, content, "utf8");
+      const tmpPath = `${this.jsonlPath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+      fs.writeFileSync(tmpPath, content, "utf8");
+      fs.renameSync(tmpPath, this.jsonlPath);
     }
   }
 
@@ -221,12 +223,22 @@ export class SessionStore {
         let messageCount = 0;
         let preview = "";
         for (const l of lines) {
-          const rec = JSON.parse(l) as SessionRecord;
+          let rec: SessionRecord;
+          try {
+            rec = JSON.parse(l) as SessionRecord;
+          } catch {
+            // Skip corrupted/truncated JSONL line so the rest of the session stays visible
+            continue;
+          }
           if (rec.type === "meta") createdAt = rec.createdAt;
           if (rec.type === "message") {
             messageCount += 1;
             if (!preview && rec.message.role === "user") {
               const cleaned = rec.message.content
+                .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "")
+                .replace(/<relevant-memories>[\s\S]*?<\/relevant-memories>/gi, "")
+                .replace(/<hook-context>[\s\S]*?<\/hook-context>/gi, "")
+                .replace(/<agent_team_directive>[\s\S]*?<\/agent_team_directive>/gi, "")
                 .replace(/<attached_(?:directory|file)\b[\s\S]*$/i, "")
                 .replace(/\s+/g, " ")
                 .trim();

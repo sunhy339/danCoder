@@ -70,9 +70,23 @@ export class CheckpointManager {
     }
   }
 
+  private isWithinWorkspace(absPath: string): boolean {
+    const resolvedRoot = path.resolve(this.workspaceRoot);
+    const resolvedTarget = path.resolve(absPath);
+    if (process.platform === "win32") {
+      const rootLow = resolvedRoot.toLowerCase();
+      const targetLow = resolvedTarget.toLowerCase();
+      return targetLow === rootLow || targetLow.startsWith(rootLow + path.sep);
+    }
+    return resolvedTarget === resolvedRoot || resolvedTarget.startsWith(resolvedRoot + path.sep);
+  }
+
   private save(): void {
     fs.mkdirSync(this.sessionDir, { recursive: true });
-    fs.writeFileSync(this.getMetaPath(), JSON.stringify(this.checkpoints, null, 2), "utf8");
+    const metaPath = this.getMetaPath();
+    const tmpPath = `${metaPath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(this.checkpoints, null, 2), "utf8");
+    fs.renameSync(tmpPath, metaPath);
   }
 
   beginTurn(promptText: string, recordCountBefore: number): CheckpointEntry {
@@ -82,6 +96,10 @@ export class CheckpointManager {
       id,
       turnIndex,
       promptPreview: promptText
+        .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "")
+        .replace(/<relevant-memories>[\s\S]*?<\/relevant-memories>/gi, "")
+        .replace(/<hook-context>[\s\S]*?<\/hook-context>/gi, "")
+        .replace(/<agent_team_directive>[\s\S]*?<\/agent_team_directive>/gi, "")
         .replace(/<attached_(?:directory|file)\b[\s\S]*$/i, "")
         .replace(/\s+/g, " ")
         .trim()
@@ -102,10 +120,12 @@ export class CheckpointManager {
    */
   snapshotFileBeforeMutation(absPath: string): void {
     if (!this.activeCheckpointId) return;
+    if (!this.isWithinWorkspace(absPath)) return;
     const entry = this.checkpoints.find((c) => c.id === this.activeCheckpointId);
     if (!entry) return;
 
     const rel = path.relative(this.workspaceRoot, absPath).replace(/\\/g, "/");
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return;
     if (entry.files[rel]) return; // already backed up before first edit in this turn
 
     if (fs.existsSync(absPath) && fs.statSync(absPath).isFile()) {
@@ -135,14 +155,17 @@ export class CheckpointManager {
     const target = this.checkpoints[targetIdx];
     const restoredSet = new Set<string>();
     const deletedSet = new Set<string>();
+    const discardedSnapFiles = new Set<string>();
 
     // Replay backups in reverse order from latest turn back to targetIdx
     for (let i = this.checkpoints.length - 1; i >= targetIdx; i--) {
       const cp = this.checkpoints[i];
       for (const [rel, rec] of Object.entries(cp.files)) {
+        if (rec.snapshotFile) discardedSnapFiles.add(rec.snapshotFile);
         const abs = path.resolve(this.workspaceRoot, rel);
+        if (!this.isWithinWorkspace(abs)) continue;
         if (rec.existed && rec.snapshotFile) {
-          const snapPath = path.join(this.getSnapshotsDir(), rec.snapshotFile);
+          const snapPath = path.join(this.getSnapshotsDir(), path.basename(rec.snapshotFile));
           if (fs.existsSync(snapPath)) {
             fs.mkdirSync(path.dirname(abs), { recursive: true });
             fs.copyFileSync(snapPath, abs);
@@ -159,7 +182,24 @@ export class CheckpointManager {
       }
     }
 
-    this.checkpoints = this.checkpoints.slice(0, targetIdx);
+    const kept = this.checkpoints.slice(0, targetIdx);
+    const keptSnapFiles = new Set<string>();
+    for (const cp of kept) {
+      for (const rec of Object.values(cp.files)) {
+        if (rec.snapshotFile) keptSnapFiles.add(rec.snapshotFile);
+      }
+    }
+    for (const snap of discardedSnapFiles) {
+      if (keptSnapFiles.has(snap)) continue;
+      const snapPath = path.join(this.getSnapshotsDir(), path.basename(snap));
+      try {
+        if (fs.existsSync(snapPath)) fs.unlinkSync(snapPath);
+      } catch {
+        // best-effort orphan cleanup
+      }
+    }
+
+    this.checkpoints = kept;
     this.activeCheckpointId = null;
     this.save();
 

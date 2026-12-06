@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { PlanTracker } from "../planTracker.js";
+import { CheckpointManager } from "../checkpointManager.js";
+import { BackgroundTaskManager } from "../backgroundTaskManager.js";
 import { AgentEventBus } from "../../core/eventBus.js";
 import { SessionStore } from "../../core/sessionStore.js";
 import { ContextManager } from "../../core/contextManager.js";
@@ -230,5 +232,91 @@ describe("Block 1: Living Task System & Plan Guards", () => {
       (m) => m.role === "user" && m.content.includes("Plan Completion Gate") && m.content.includes("[s2]"),
     );
     expect(hasGateMsg).toBe(true);
+  });
+
+  it("hardens PlanTracker cycles/clear/metadata, SessionStore corrupt-line resilience, CheckpointManager orphan cleanup, and BackgroundTaskManager tree stop (File #18)", async () => {
+    const root = makeTempDir();
+    const sessionsDir = path.join(root, "sessions");
+    const bus = new AgentEventBus();
+
+    // 1. PlanTracker: transitive cycle detection, update_plan metadata preservation, clear() disk cleanup
+    const planDir = path.join(root, "plan-session");
+    const tracker = new PlanTracker(planDir, bus);
+    tracker.addStep({ title: "Step 1", description: "Core DB", goal: "Ship v2" });
+    tracker.addStep({ title: "Step 2", description: "API layer", blockedBy: ["s1"] });
+    const cycleRes = tracker.updateStep({ taskId: "s1", addBlockedBy: ["s2"] });
+    expect(cycleRes.ok).toBe(false);
+    expect(cycleRes.error).toContain("circular dependency");
+
+    const updatePlanTool = tracker.createTool();
+    await updatePlanTool.execute(
+      {
+        goal: "Ship v2",
+        steps: [
+          { id: "s1", title: "Step 1", status: "done" },
+          { id: "s2", title: "Step 2", status: "in_progress" },
+        ],
+      },
+      { workspaceRoot: root, sessionId: "s", sandbox: {} as any, abortSignal: new AbortController().signal },
+    );
+    expect(tracker.getPlan()?.steps[1].description).toBe("API layer");
+    expect(tracker.getPlan()?.steps[1].blockedBy).toEqual(["s1"]);
+
+    tracker.clear();
+    expect(fs.existsSync(path.join(planDir, "plan.json"))).toBe(false);
+    expect(fs.existsSync(path.join(planDir, "plan.md"))).toBe(false);
+    const reloaded = new PlanTracker(planDir, bus);
+    expect(reloaded.getPlan()).toBeNull();
+
+    // 2. SessionStore.listSessions: survives corrupt trailing JSONL line & strips injected tags
+    const store = new SessionStore(sessionsDir, root, "test-model");
+    store.appendMessage({
+      role: "user",
+      content: "<relevant-memories>mem</relevant-memories>\n<hook-context>ctx</hook-context>\nFix the login bug",
+    });
+    store.appendMessage({ role: "assistant", content: "Done." });
+    fs.appendFileSync(store.jsonlPath, "{\"type\":\"message\",\"truncated\":", "utf8");
+    const listed = SessionStore.listSessions(sessionsDir);
+    expect(listed.length).toBe(1);
+    expect(listed[0].preview).toBe("Fix the login bug");
+    expect(listed[0].messageCount).toBe(2);
+
+    store.truncateToRecordCount(2);
+    expect(store.getRecordCount()).toBe(2);
+
+    // 3. CheckpointManager: cleans up orphaned .bak snapshots & strips preview tags & blocks outside-workspace paths
+    const wsFile = path.join(root, "app.ts");
+    fs.writeFileSync(wsFile, "v1", "utf8");
+    const outsideFile = path.join(os.tmpdir(), `dancoder-outside-${Date.now()}.txt`);
+    fs.writeFileSync(outsideFile, "keep-me", "utf8");
+
+    const cpMgr = new CheckpointManager(root, store.sessionDir);
+    const cp = cpMgr.beginTurn("<system-reminder>x</system-reminder>Refactor app.ts", 2);
+    expect(cp.promptPreview).toBe("Refactor app.ts");
+    cpMgr.snapshotFileBeforeMutation(wsFile);
+    cpMgr.snapshotFileBeforeMutation(outsideFile);
+    fs.writeFileSync(wsFile, "v2", "utf8");
+
+    const snapsDir = path.join(store.sessionDir, "checkpoints");
+    expect(fs.readdirSync(snapsDir).length).toBe(1);
+    const rw = cpMgr.rewindTo(cp.id);
+    expect(rw?.restoredFiles).toEqual(["app.ts"]);
+    expect(fs.readFileSync(wsFile, "utf8")).toBe("v1");
+    expect(fs.readdirSync(snapsDir).length).toBe(0);
+    expect(fs.existsSync(outsideFile)).toBe(true);
+    fs.unlinkSync(outsideFile);
+
+    // 4. BackgroundTaskManager: line buffering & clean stop
+    const bgMgr = new BackgroundTaskManager(root);
+    const rec = bgMgr.startTask(
+      process.platform === "win32"
+        ? "Write-Output 'hello-bg'; Start-Sleep -Seconds 10"
+        : "echo 'hello-bg'; sleep 10",
+      "bg-test",
+    );
+    await new Promise((r) => setTimeout(r, 600));
+    expect(bgMgr.stopTask(rec.id)).toBe(true);
+    await new Promise((r) => setTimeout(r, 600));
+    expect(bgMgr.getTaskOutput(rec.id)?.output).toContain("hello-bg");
   });
 });

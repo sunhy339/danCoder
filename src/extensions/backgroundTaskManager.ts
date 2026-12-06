@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { z } from "zod";
 import type { ToolDefinition } from "../contracts/types.js";
 import { isCatastrophicCommand } from "../tools/sandbox.js";
@@ -19,6 +19,43 @@ export interface BackgroundTaskRecord {
 
 const MAX_LOG_LINES = 500;
 
+function killProcessTree(child: ChildProcess, force = false): void {
+  const pid = child.pid;
+  if (!pid) {
+    try {
+      child.kill(force ? "SIGKILL" : "SIGTERM");
+    } catch {
+      // ignore
+    }
+    return;
+  }
+  if (process.platform === "win32") {
+    try {
+      const args = ["/PID", String(pid), "/T", "/F"];
+      const killer = execFile("taskkill", args, { windowsHide: true }, () => {
+        // best-effort process tree termination
+      });
+      killer.unref();
+    } catch {
+      try {
+        child.kill(force ? "SIGKILL" : "SIGTERM");
+      } catch {
+        // ignore
+      }
+    }
+    return;
+  }
+  try {
+    process.kill(-pid, force ? "SIGKILL" : "SIGTERM");
+  } catch {
+    try {
+      child.kill(force ? "SIGKILL" : "SIGTERM");
+    } catch {
+      // ignore
+    }
+  }
+}
+
 /**
  * Node: background_pty_tasks
  * Manages long-running daemon/watcher processes (dev servers, tests, builds)
@@ -26,17 +63,41 @@ const MAX_LOG_LINES = 500;
  */
 export class BackgroundTaskManager {
   private tasks = new Map<string, BackgroundTaskRecord>();
+  private workspaceRoot: string;
 
-  constructor(private readonly workspaceRoot: string) {}
+  constructor(workspaceRoot: string) {
+    this.workspaceRoot = workspaceRoot;
+  }
 
-  private appendLogs(rec: BackgroundTaskRecord, chunk: string): void {
-    const lines = chunk.split(/\r?\n/);
-    for (const l of lines) {
-      if (l === "") continue;
-      rec.logs.push(l);
-      if (rec.logs.length > MAX_LOG_LINES) {
-        rec.logs.shift();
-      }
+  setWorkspaceRoot(workspaceRoot: string): void {
+    this.workspaceRoot = workspaceRoot;
+  }
+
+  private pushLogLine(rec: BackgroundTaskRecord, line: string): void {
+    if (line === "") return;
+    rec.logs.push(line);
+    if (rec.logs.length > MAX_LOG_LINES) {
+      rec.logs.shift();
+    }
+  }
+
+  private appendChunkWithLineBuffer(
+    rec: BackgroundTaskRecord,
+    chunk: string,
+    carryRef: { value: string },
+  ): void {
+    const combined = carryRef.value + chunk;
+    const parts = combined.split(/\r?\n/);
+    carryRef.value = parts.pop() ?? "";
+    for (const line of parts) {
+      this.pushLogLine(rec, line);
+    }
+  }
+
+  private flushLineBuffer(rec: BackgroundTaskRecord, carryRef: { value: string }): void {
+    if (carryRef.value) {
+      this.pushLogLine(rec, carryRef.value);
+      carryRef.value = "";
     }
   }
 
@@ -53,7 +114,7 @@ export class BackgroundTaskManager {
           "-NoProfile",
           "-NonInteractive",
           "-Command",
-          `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; ${command}`,
+          `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; $global:LASTEXITCODE = $null; & { ${command} }; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }`,
         ]
       : ["-c", command];
 
@@ -61,6 +122,7 @@ export class BackgroundTaskManager {
       cwd: this.workspaceRoot,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
+      detached: !isWin,
     });
 
     const rec: BackgroundTaskRecord = {
@@ -75,15 +137,26 @@ export class BackgroundTaskManager {
       child,
     };
 
-    child.stdout?.on("data", (d: Buffer) => this.appendLogs(rec, d.toString("utf8")));
-    child.stderr?.on("data", (d: Buffer) => this.appendLogs(rec, d.toString("utf8")));
+    const stdoutCarry = { value: "" };
+    const stderrCarry = { value: "" };
+
+    child.stdout?.on("data", (d: Buffer) =>
+      this.appendChunkWithLineBuffer(rec, d.toString("utf8"), stdoutCarry),
+    );
+    child.stderr?.on("data", (d: Buffer) =>
+      this.appendChunkWithLineBuffer(rec, d.toString("utf8"), stderrCarry),
+    );
     child.on("close", (code) => {
+      this.flushLineBuffer(rec, stdoutCarry);
+      this.flushLineBuffer(rec, stderrCarry);
       rec.status = "exited";
       rec.exitCode = code ?? 0;
       rec.exitedAt = Date.now();
     });
     child.on("error", (err) => {
-      this.appendLogs(rec, `[process error] ${err.message}`);
+      this.flushLineBuffer(rec, stdoutCarry);
+      this.flushLineBuffer(rec, stderrCarry);
+      this.pushLogLine(rec, `[process error] ${err.message}`);
       rec.status = "exited";
       rec.exitCode = 1;
       rec.exitedAt = Date.now();
@@ -97,18 +170,10 @@ export class BackgroundTaskManager {
     const rec = this.tasks.get(id);
     if (!rec) return false;
     if (rec.status === "running") {
-      try {
-        rec.child.kill("SIGTERM");
-      } catch {
-        // ignore
-      }
+      killProcessTree(rec.child, false);
       setTimeout(() => {
         if (rec.status === "running") {
-          try {
-            rec.child.kill("SIGKILL");
-          } catch {
-            // ignore
-          }
+          killProcessTree(rec.child, true);
         }
       }, 1000).unref();
     }

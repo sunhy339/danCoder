@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -53,6 +54,13 @@ export class PlanTracker {
 
   clear(): void {
     this.current = null;
+    for (const p of [this.getJsonPath(), this.getMarkdownPath()]) {
+      try {
+        if (fs.existsSync(p)) fs.unlinkSync(p);
+      } catch {
+        // best-effort cleanup
+      }
+    }
     this.eventBus.emit({ type: "plan_update", plan: null });
   }
 
@@ -82,6 +90,12 @@ export class PlanTracker {
     }
   }
 
+  private atomicWriteFile(targetPath: string, content: string): void {
+    const tmpPath = `${targetPath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+    fs.writeFileSync(tmpPath, content, "utf8");
+    fs.renameSync(tmpPath, targetPath);
+  }
+
   update(goal: string, steps: PlanStep[]): PlanState {
     fs.mkdirSync(this.sessionDir, { recursive: true });
     const mdPath = this.getMarkdownPath();
@@ -93,8 +107,8 @@ export class PlanTracker {
     };
     this.current = state;
 
-    fs.writeFileSync(this.getJsonPath(), JSON.stringify(state, null, 2), "utf8");
-    fs.writeFileSync(mdPath, this.renderMarkdown(state), "utf8");
+    this.atomicWriteFile(this.getJsonPath(), JSON.stringify(state, null, 2));
+    this.atomicWriteFile(mdPath, this.renderMarkdown(state));
 
     this.eventBus.emit({ type: "plan_update", plan: state });
     return state;
@@ -227,7 +241,34 @@ export class PlanTracker {
     }
     if (input.status) target.status = input.status;
     if (input.addBlockedBy && input.addBlockedBy.length > 0) {
-      const merged = new Set([...(target.blockedBy ?? []), ...input.addBlockedBy.map((d) => d.trim()).filter((d) => d && d !== targetId)]);
+      const cleanedNewDeps = input.addBlockedBy
+        .map((d) => d.trim())
+        .filter((d) => d && d !== targetId);
+      const merged = new Set([...(target.blockedBy ?? []), ...cleanedNewDeps]);
+      // Detect transitive circular dependencies (e.g. target -> dep -> ... -> target)
+      const stepMap = new Map(steps.map((s) => [s.id, s]));
+      const reachesTarget = (startId: string): boolean => {
+        const visited = new Set<string>();
+        const stack = [startId];
+        while (stack.length > 0) {
+          const cur = stack.pop()!;
+          if (cur === targetId) return true;
+          if (visited.has(cur)) continue;
+          visited.add(cur);
+          const node = stepMap.get(cur);
+          if (node?.blockedBy) {
+            for (const dep of node.blockedBy) stack.push(dep);
+          }
+        }
+        return false;
+      };
+      const cyclic = cleanedNewDeps.filter((dep) => reachesTarget(dep));
+      if (cyclic.length > 0) {
+        return {
+          ok: false,
+          error: `Cannot add dependency [${cyclic.join(", ")}] to task [${targetId}]: would create a circular dependency cycle.`,
+        };
+      }
       target.blockedBy = merged.size > 0 ? [...merged] : undefined;
     }
 
@@ -354,11 +395,18 @@ export class PlanTracker {
         required: ["goal", "steps"],
       },
       execute: async (args) => {
-        const normalized: PlanStep[] = args.steps.map((s, idx) => ({
-          id: s.id || `s${idx + 1}`,
-          title: s.title,
-          status: s.status,
-        }));
+        const existingById = new Map((this.current?.steps ?? []).map((s) => [s.id, s]));
+        const normalized: PlanStep[] = args.steps.map((s, idx) => {
+          const id = s.id || `s${idx + 1}`;
+          const prev = existingById.get(id);
+          return {
+            id,
+            title: s.title,
+            status: s.status,
+            description: prev?.description,
+            blockedBy: prev?.blockedBy ? [...prev.blockedBy] : undefined,
+          };
+        });
         const saved = this.update(args.goal, normalized);
         const done = normalized.filter((s) => s.status === "done").length;
         return {
