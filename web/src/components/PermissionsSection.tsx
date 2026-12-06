@@ -16,6 +16,7 @@ import { toast } from "sonner";
 import type { AppState, PermissionsDiagnosticsPayload } from "../types";
 import { Badge, StatusDot } from "./ui/Badge";
 import { Card } from "./ui/Card";
+import { ModelBrandIcon } from "./ui/ModelBrandIcon";
 import { SettingsPageHeader } from "./settings/SettingsPrimitives";
 
 interface PermissionsSectionProps {
@@ -462,7 +463,16 @@ export const PermissionsSection: React.FC<PermissionsSectionProps> = ({ state, o
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-[12px]">
           <div className="flex items-center justify-between rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-2">
             <span className="text-[var(--dc-text-2)]">当前模型族适配</span>
-            <Badge tone="neutral" mono>
+            <Badge
+              tone="neutral"
+              mono
+              icon={
+                <ModelBrandIcon
+                  modelOrFamily={data?.modelFamily ?? state.runtimeCapabilities?.modelFamily}
+                  className="h-3 w-3"
+                />
+              }
+            >
               {formatModelFamilyLabel(data?.modelFamily ?? state.runtimeCapabilities?.modelFamily)}
             </Badge>
           </div>

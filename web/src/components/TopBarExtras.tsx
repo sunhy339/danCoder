@@ -28,6 +28,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Hint } from "./ui/tooltip";
 import { Badge, StatusDot } from "./ui/Badge";
+import { ModelBrandIcon } from "./ui/ModelBrandIcon";
 import { useUIStore } from "../stores/uiStore";
 
 interface SubagentDetailData {
@@ -698,7 +699,11 @@ export const ActivityPopoverButton: React.FC<{
                     <span>运行态与 Skills</span>
                   </div>
                   <div className="inline-flex items-center gap-1.5">
-                    <Badge tone="neutral" mono>
+                    <Badge
+                      tone="neutral"
+                      mono
+                      icon={<ModelBrandIcon modelOrFamily={state.runtimeCapabilities.modelFamily} className="h-3 w-3" />}
+                    >
                       {state.runtimeCapabilities.modelFamily}
                     </Badge>
                     {state.runtimeCapabilities.coordinatorMode && (

@@ -1,7 +1,9 @@
 import React, { memo, useEffect, useId, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 import rehypeHighlight from "rehype-highlight";
+import rehypeKatex from "rehype-katex";
 import hljs from "highlight.js";
 import { Check, Code2, Copy, Eye, FileCode2, GitBranch, Loader2, WrapText } from "lucide-react";
 import {
@@ -222,9 +224,16 @@ const PreBlock: React.FC<{ children?: React.ReactNode; streaming?: boolean }> = 
   );
 };
 
-const REMARK_PLUGINS = [remarkGfm];
-const REHYPE_PLUGINS_FINAL = [[rehypeHighlight, { detect: true, ignoreMissing: true }] as any];
-const REHYPE_PLUGINS_STREAMING = [[rehypeHighlight, { detect: false, ignoreMissing: true }] as any];
+const REMARK_PLUGINS = [remarkGfm, remarkMath];
+const KATEX_OPTS = { strict: false, throwOnError: false };
+const REHYPE_PLUGINS_FINAL = [
+  [rehypeKatex, KATEX_OPTS] as any,
+  [rehypeHighlight, { detect: true, ignoreMissing: true }] as any,
+];
+const REHYPE_PLUGINS_STREAMING = [
+  [rehypeKatex, KATEX_OPTS] as any,
+  [rehypeHighlight, { detect: false, ignoreMissing: true }] as any,
+];
 
 export const MarkdownView: React.FC<{ content: string; streaming?: boolean }> = memo(({ content, streaming = false }) => {
   const components = useMemo(

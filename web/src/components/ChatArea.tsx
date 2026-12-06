@@ -737,8 +737,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             </div>
           )}
 
-          {/* Composer Card */}
-          <div className="rounded-2xl border border-zinc-200/90 bg-white px-4 py-3 shadow-[0_2px_16px_rgba(0,0,0,0.04)] focus-within:border-zinc-300 focus-within:shadow-[0_4px_20px_rgba(0,0,0,0.06)] transition-all">
+          {/* Composer Dock Card */}
+          <div className="rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-4 py-3 shadow-[var(--dc-shadow-composer)] focus-within:border-[var(--dc-border-strong)] transition-[border-color,box-shadow] duration-150">
             {(() => {
               const composerMentions = extractMentions(input);
               if (images.length === 0 && composerMentions.length === 0) return null;
