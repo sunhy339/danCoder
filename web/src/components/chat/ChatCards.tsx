@@ -1,8 +1,9 @@
 import React, { useState } from "react";
-import { Check, ChevronDown, ChevronRight, CornerDownRight, FileCode2, FileDiff, Folder, HelpCircle, MessageSquare, MoreHorizontal, RotateCcw, Shield, Terminal, X } from "lucide-react";
+import { Bot, Check, ChevronDown, ChevronRight, CornerDownRight, FileCode2, FileDiff, FilePen, FilePlus, Folder, Globe, HelpCircle, MessageSquare, MoreHorizontal, Plug, RotateCcw, Shield, Terminal, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import type { TimelineItem } from "../../types";
 import { DiffView } from "../MarkdownView";
+import { Badge } from "../ui/Badge";
 
 export const MENTION_RE = /(?:^|(?<=\s))@([a-zA-Z0-9._\-\/\\]+(?:\.[a-zA-Z0-9]+|\/))(?=$|\s|[，。！？,;:)])/g;
 
@@ -70,9 +71,12 @@ export const UserMessageContent: React.FC<{
 };
 
 
+type ApprovalIconKind = "terminal" | "edit" | "write" | "delete" | "agent" | "web" | "mcp" | "shield";
+
 function describeApprovalRequest(toolName: string, rawSummary: string): {
   title: string;
   isCommand: boolean;
+  iconKind: ApprovalIconKind;
   displayBody: string;
 } {
   const cleaned = rawSummary.trim();
@@ -84,6 +88,7 @@ function describeApprovalRequest(toolName: string, rawSummary: string): {
     return {
       title: toolName === "start_background_task" ? "请求启动后台命令" : "请求执行命令",
       isCommand: true,
+      iconKind: "terminal",
       displayBody: cmd || cleaned,
     };
   }
@@ -91,6 +96,7 @@ function describeApprovalRequest(toolName: string, rawSummary: string): {
     return {
       title: "请求写入文件",
       isCommand: false,
+      iconKind: "write",
       displayBody: cleaned.replace(/^Write file:\s*/i, "").trim() || cleaned,
     };
   }
@@ -98,14 +104,69 @@ function describeApprovalRequest(toolName: string, rawSummary: string): {
     return {
       title: "请求编辑文件",
       isCommand: false,
+      iconKind: "edit",
       displayBody: cleaned.replace(/^Edit file:\s*/i, "").trim() || cleaned,
+    };
+  }
+  if (toolName === "delete_file" || toolName === "remove_file") {
+    return {
+      title: "请求删除文件",
+      isCommand: false,
+      iconKind: "delete",
+      displayBody: cleaned.replace(/^(?:Delete|Remove) file:\s*/i, "").trim() || cleaned,
+    };
+  }
+  if (toolName === "delegate_subagent") {
+    return {
+      title: "请求委派子代理",
+      isCommand: false,
+      iconKind: "agent",
+      displayBody: cleaned,
+    };
+  }
+  if (toolName.startsWith("browser_") || toolName === "web_fetch" || toolName === "web_search") {
+    return {
+      title: `请求网络/浏览器操作 · ${toolName}`,
+      isCommand: false,
+      iconKind: "web",
+      displayBody: cleaned,
+    };
+  }
+  if (toolName.startsWith("mcp__")) {
+    return {
+      title: `请求调用 MCP 工具 · ${toolName.replace(/^mcp__/, "")}`,
+      isCommand: false,
+      iconKind: "mcp",
+      displayBody: cleaned,
     };
   }
   return {
     title: `请求调用工具 · ${toolName}`,
     isCommand: false,
+    iconKind: "shield",
     displayBody: cleaned,
   };
+}
+
+function renderApprovalToolIcon(kind: ApprovalIconKind): React.ReactNode {
+  switch (kind) {
+    case "terminal":
+      return <Terminal className="h-3.5 w-3.5" />;
+    case "edit":
+      return <FilePen className="h-3.5 w-3.5" />;
+    case "write":
+      return <FilePlus className="h-3.5 w-3.5" />;
+    case "delete":
+      return <Trash2 className="h-3.5 w-3.5" />;
+    case "agent":
+      return <Bot className="h-3.5 w-3.5" />;
+    case "web":
+      return <Globe className="h-3.5 w-3.5" />;
+    case "mcp":
+      return <Plug className="h-3.5 w-3.5" />;
+    default:
+      return <Shield className="h-3.5 w-3.5" />;
+  }
 }
 
 export const ApprovalCard: React.FC<{
@@ -141,25 +202,34 @@ export const ApprovalCard: React.FC<{
   const isHighRisk = item.request.riskLevel === "high";
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-[0_6px_24px_rgba(0,0,0,0.06)]">
-      {/* Compact monochrome header */}
-      <div className="flex items-center justify-between px-4 pt-3 pb-2">
-        <div className="inline-flex items-center gap-2 text-[13px] font-semibold text-zinc-900">
-          {meta.isCommand ? (
-            <Terminal className="h-3.5 w-3.5 text-zinc-500" />
-          ) : (
-            <Shield className="h-3.5 w-3.5 text-zinc-500" />
+    <div className="overflow-hidden rounded-2xl border border-[var(--dc-border-strong)] bg-[var(--dc-surface)] shadow-[var(--dc-shadow-overlay)]">
+      {/* Semantic header with tool icon tile & scope rule */}
+      <div className="flex items-center justify-between gap-2 px-4 pt-3 pb-2">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span
+            className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border ${
+              isHighRisk
+                ? "border-[var(--dc-er-border)] bg-[var(--dc-er-soft)] text-[var(--dc-er-ink)]"
+                : "border-[var(--dc-wn-border)] bg-[var(--dc-wn-soft)] text-[var(--dc-wn-ink)]"
+            }`}
+          >
+            {renderApprovalToolIcon(meta.iconKind)}
+          </span>
+          <span className="truncate text-[13px] font-semibold text-[var(--dc-text)]">{meta.title}</span>
+          {item.request.scopeRule && (
+            <Badge tone="neutral" mono className="hidden max-w-[190px] truncate sm:inline-flex" title={`规则作用域：${item.request.scopeRule}`}>
+              {item.request.scopeRule}
+            </Badge>
           )}
-          <span>{meta.title}</span>
         </div>
         {isHighRisk ? (
-          <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-600">
+          <Badge tone="danger" pill>
             高风险操作
-          </span>
+          </Badge>
         ) : (
-          <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-500">
+          <Badge tone="warning" pill>
             等待确认
-          </span>
+          </Badge>
         )}
       </div>
 

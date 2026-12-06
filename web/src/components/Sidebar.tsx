@@ -28,6 +28,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Hint } from "./ui/tooltip";
 import { ConfirmModal } from "./ui/ConfirmModal";
+import { StatusDot } from "./ui/Badge";
 
 export type MainView = "chat" | "schedules" | "mobile" | "connectors" | "settings";
 
@@ -35,6 +36,8 @@ interface SidebarProps {
   workspaceRoot: string;
   workspaces: WorkspaceEntry[];
   activeSessionId: string;
+  runningSessionId?: string | null;
+  attentionSessionIds?: Set<string>;
   sessions: SessionSummary[];
   notifications: AppNotification[];
   activeView: MainView;
@@ -68,10 +71,51 @@ function formatRelTime(ts: number): string {
   return `${Math.floor(hrs / 24)}天前`;
 }
 
+function groupSessionsByTime(
+  sessions: SessionSummary[],
+  pinnedIds: string[],
+): Array<{ label: string; items: SessionSummary[] }> {
+  const pinnedSet = new Set(pinnedIds);
+  const pinned: SessionSummary[] = [];
+  const today: SessionSummary[] = [];
+  const yesterday: SessionSummary[] = [];
+  const last7Days: SessionSummary[] = [];
+  const earlier: SessionSummary[] = [];
+
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfYesterday = startOfToday - 24 * 60 * 60 * 1000;
+  const startOfLast7Days = startOfToday - 7 * 24 * 60 * 60 * 1000;
+
+  for (const s of sessions) {
+    if (pinnedSet.has(s.sessionId)) {
+      pinned.push(s);
+    } else if (s.createdAt >= startOfToday) {
+      today.push(s);
+    } else if (s.createdAt >= startOfYesterday) {
+      yesterday.push(s);
+    } else if (s.createdAt >= startOfLast7Days) {
+      last7Days.push(s);
+    } else {
+      earlier.push(s);
+    }
+  }
+
+  return [
+    { label: "置顶", items: pinned },
+    { label: "今天", items: today },
+    { label: "昨天", items: yesterday },
+    { label: "近 7 天", items: last7Days },
+    { label: "更早", items: earlier },
+  ].filter((g) => g.items.length > 0);
+}
+
 export const Sidebar: React.FC<SidebarProps> = ({
   workspaceRoot,
   workspaces,
   activeSessionId,
+  runningSessionId,
+  attentionSessionIds,
   sessions,
   notifications,
   activeView,
@@ -478,16 +522,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   <div className="space-y-0.5 pl-2.5">
                     {sessions.length === 0 ? (
                       <div className="px-3 py-2 text-[12px] text-zinc-400">暂无历史会话</div>
-                    ) : (
-                      [...sessions]
-                        .sort((a, b) => {
-                          const pa = pinnedSessions.includes(a.sessionId) ? 1 : 0;
-                          const pb = pinnedSessions.includes(b.sessionId) ? 1 : 0;
-                          return pb - pa;
-                        })
-                        .map((s) => {
+                    ) : (() => {
+                      const groups = groupSessionsByTime(sessions, pinnedSessions);
+                      const showGroupHeaders = groups.length > 1 || sessions.length >= 6;
+                      return groups.map((group) => (
+                        <div key={group.label} className="space-y-0.5">
+                          {showGroupHeaders && (
+                            <div className="px-3 pt-2 pb-0.5 text-[10.5px] font-medium tracking-wide text-[var(--dc-subtle)]">
+                              {group.label}
+                            </div>
+                          )}
+                          {group.items.map((s) => {
                         const isPinned = pinnedSessions.includes(s.sessionId);
                         const isActive = activeView === "chat" && s.sessionId === activeSessionId;
+                        const needsAttention = Boolean(attentionSessionIds?.has(s.sessionId));
+                        const isRunning = runningSessionId === s.sessionId;
                         const isRenaming = renamingSessionId === s.sessionId;
                         const isMenuOpen = openSessionMenuId === s.sessionId;
                         const submitRename = () => {
@@ -532,8 +581,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               />
                             ) : (
                               <>
-                                <span className="inline-flex min-w-0 flex-1 items-center gap-1">
-                                  {isPinned && <Pin className="h-3 w-3 shrink-0 text-blue-500" />}
+                                <span className="inline-flex min-w-0 flex-1 items-center gap-1.5">
+                                  {needsAttention ? (
+                                    <StatusDot tone="warning" pulse title="等待审批或回复" />
+                                  ) : isRunning ? (
+                                    <StatusDot tone="brand" pulse title="后台执行中" />
+                                  ) : isPinned ? (
+                                    <Pin className="h-3 w-3 shrink-0 text-blue-500" />
+                                  ) : null}
                                   <span className="truncate text-[12.5px]">{s.preview}</span>
                                 </span>
                                 <span className={`shrink-0 text-[11px] text-zinc-400 ${isMenuOpen ? "hidden" : "group-hover:hidden"}`}>
@@ -635,8 +690,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             )}
                           </div>
                         );
-                      })
-                    )}
+                          })}
+                        </div>
+                      ));
+                    })()}
                   </div>
                 )}
               </div>

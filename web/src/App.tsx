@@ -685,6 +685,14 @@ export const App: React.FC = () => {
                 workspaceRoot={state.workspaceRoot}
                 workspaces={workspaces}
                 activeSessionId={state.sessionId}
+                runningSessionId={state.runningSessionId}
+                attentionSessionIds={
+                  new Set([
+                    ...(state.pendingApprovals ?? []).map((p) => p.sessionId),
+                    ...(state.pendingQuestions ?? []).map((q) => q.sessionId),
+                    ...(state.pendingPlanApprovals ?? []).map((p) => p.sessionId),
+                  ])
+                }
                 sessions={state.sessions}
                 notifications={notifications}
                 activeView={activeView}

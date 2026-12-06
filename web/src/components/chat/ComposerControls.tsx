@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Check, ChevronDown, ChevronRight, Gavel, Shield, Sparkles, Zap } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Gavel, Shield, ShieldOff, Sparkles, Zap } from "lucide-react";
 import type { AppState } from "../../types";
 import type { DropdownOption } from "../Dropdown";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
@@ -68,10 +68,11 @@ export const PermissionModePopover: React.FC<{
 
   const current = PERMISSION_ITEMS.find((p) => p.value === value) ?? PERMISSION_ITEMS[0];
   const renderIcon = (v: string) => {
-    if (v === "auto-edit") return <Zap className="h-3.5 w-3.5 text-emerald-600" />;
+    if (v === "auto-edit") return <Zap className="h-3.5 w-3.5 text-[var(--dc-ok)]" />;
     if (v === "plan") return <Sparkles className="h-3.5 w-3.5 text-purple-600" />;
-    if (v === "bypass") return <Gavel className="h-3.5 w-3.5 text-rose-600" />;
-    return <Shield className="h-3.5 w-3.5 text-zinc-500" />;
+    if (v === "dontAsk") return <ShieldOff className="h-3.5 w-3.5 text-[var(--dc-wn)]" />;
+    if (v === "bypass") return <Gavel className="h-3.5 w-3.5 text-[var(--dc-er)]" />;
+    return <Shield className="h-3.5 w-3.5 text-[var(--dc-muted)]" />;
   };
 
   return (
@@ -82,8 +83,10 @@ export const PermissionModePopover: React.FC<{
           type="button"
           className={`inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-medium cursor-pointer outline-none ${
             value === "bypass"
-              ? "border-rose-200/90 bg-rose-50/70 text-rose-700 hover:bg-rose-50"
-              : "border-[var(--dc-border)] bg-white text-zinc-700 hover:bg-[var(--dc-hover)]"
+              ? "border-[var(--dc-er-border)] bg-[var(--dc-er-soft)] text-[var(--dc-er-ink)] hover:opacity-90"
+              : value === "dontAsk"
+                ? "border-[var(--dc-wn-border)] bg-[var(--dc-wn-soft)] text-[var(--dc-wn-ink)] hover:opacity-90"
+                : "border-[var(--dc-border)] bg-[var(--dc-surface)] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)]"
           }`}
         >
           {renderIcon(value)}
@@ -177,8 +180,13 @@ export const ContextRing: React.FC<{
   const clamped = Math.min(100, Math.max(0, pct));
   const remainPct = Math.max(0, 100 - clamped);
   const offset = c - (clamped / 100) * c;
-  const stroke = clamped >= 80 ? "#e11d48" : clamped >= 65 ? "#d97706" : "#2563eb";
-  const barColor = clamped >= 80 ? "bg-rose-500" : clamped >= 65 ? "bg-amber-500" : "bg-blue-600";
+  const stroke = clamped >= 80 ? "var(--dc-er)" : clamped >= 65 ? "var(--dc-wn)" : "var(--dc-brand)";
+  const barColor =
+    clamped >= 80
+      ? "bg-[var(--dc-er)]"
+      : clamped >= 65
+        ? "bg-[var(--dc-wn)]"
+        : "bg-[var(--dc-brand)]";
 
   const maxTokens = Math.max(1, state.maxContextTokens || 128000);
   const usedTokens = Math.max(0, state.contextTokens || 0);
