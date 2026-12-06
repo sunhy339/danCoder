@@ -339,6 +339,7 @@ export class ReActLoop {
               abortSignal,
               this.getDurableAnchor?.(),
               this.getRecentFilePaths?.(),
+              true,
             );
             this.onCompacted?.(session.getRecordCount(), step);
             built = this.contextManager.buildPayload(
@@ -473,6 +474,7 @@ export class ReActLoop {
                 abortSignal,
                 this.getDurableAnchor?.(),
                 this.getRecentFilePaths?.(),
+                true,
               );
               this.onCompacted?.(session.getRecordCount(), step);
               step -= 1;

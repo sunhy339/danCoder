@@ -199,17 +199,62 @@ export function buildPostCompactFileRestoreSection(
 }
 
 /**
- * Strips the model's <analysis> drafting scratchpad and extracts the structured <summary> body.
+ * Adjusts a tail-slice `startIndex` backwards whenever the kept range contains a `role="tool"`
+ * message whose originating `assistant.toolCalls` sits before `startIndex`, guaranteeing no
+ * orphaned `tool_result` blocks ever reach strict provider APIs.
+ */
+export function adjustSliceStartToPreserveToolPairs(
+  messages: readonly ChatMessage[],
+  startIndex: number,
+): number {
+  if (startIndex <= 0 || startIndex >= messages.length) {
+    return startIndex;
+  }
+  let adjusted = startIndex;
+  const neededIds = new Set<string>();
+  const presentUseIds = new Set<string>();
+
+  for (let i = startIndex; i < messages.length; i++) {
+    const m = messages[i];
+    if (m.role === "assistant" && m.toolCalls) {
+      for (const tc of m.toolCalls) presentUseIds.add(tc.id);
+    } else if (m.role === "tool" && m.toolCallId) {
+      neededIds.add(m.toolCallId);
+    }
+  }
+  for (const id of presentUseIds) neededIds.delete(id);
+
+  for (let i = adjusted - 1; i >= 0 && neededIds.size > 0; i--) {
+    const m = messages[i];
+    if (m.role === "assistant" && m.toolCalls) {
+      let matched = false;
+      for (const tc of m.toolCalls) {
+        if (neededIds.has(tc.id)) {
+          neededIds.delete(tc.id);
+          matched = true;
+        }
+      }
+      if (matched) {
+        adjusted = i;
+      }
+    }
+  }
+  return adjusted;
+}
+
+/**
+ * Strips the model's <analysis> drafting scratchpad, normalizes excessive blank lines,
+ * and extracts the structured <summary> body.
  */
 export function extractStructuredCompactSummary(raw: string): string {
   const trimmed = (raw || "").trim();
   if (!trimmed) return "";
   const summaryMatch = trimmed.match(/<summary>([\s\S]*?)<\/summary>/i);
-  if (summaryMatch && summaryMatch[1].trim()) {
-    return summaryMatch[1].trim();
-  }
-  const withoutAnalysis = trimmed.replace(/<analysis>[\s\S]*?<\/analysis>/gi, "").trim();
-  return withoutAnalysis || trimmed;
+  const body =
+    summaryMatch && summaryMatch[1].trim()
+      ? summaryMatch[1].trim()
+      : trimmed.replace(/<analysis>[\s\S]*?<\/analysis>/gi, "").trim() || trimmed;
+  return body.replace(/\n{3,}/g, "\n\n").trim();
 }
 
 /**
@@ -711,6 +756,7 @@ export class ContextManager {
     abortSignal?: AbortSignal,
     durableAnchor?: string | null,
     recentFilePaths?: readonly string[],
+    isAutoCompact = false,
   ): Promise<string> {
     const active = session.getActiveViewMessages();
     if (active.length <= 2) {
@@ -747,6 +793,7 @@ export class ContextManager {
       stablePrefix: [
         "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.",
         "You are a precision technical session compactor for a coding agent.",
+        "Up to 5 recently active workspace files, the durable plan state, and the full session transcript path on disk are preserved alongside your summary—use concise pointers (exact paths, symbols, commands) instead of copying large verbatim code blocks.",
         "First draft your chronological audit inside <analysis>...</analysis> (which will be stripped before injection), then emit a clean structured <summary>...</summary> containing exactly these 9 numbered sections:",
         "1. Primary Request & Intent",
         "2. Key Technical Stack, Constraints & Conventions",
@@ -836,6 +883,12 @@ export class ContextManager {
       if (restored) {
         finalSummary = `${finalSummary}\n\n${restored}`;
       }
+    }
+    if (session.jsonlPath) {
+      finalSummary = `${finalSummary}\n\nFull pre-compaction transcript on disk (readable if exact earlier wording or output is needed): ${session.jsonlPath}`;
+    }
+    if (isAutoCompact) {
+      finalSummary = `${finalSummary}\n\nAuto-compaction completed mid-turn: resume directly from where you left off without greeting, recapping the summary, or asking the user whether to continue.`;
     }
     session.appendSummaryAnchor(finalSummary);
     this.frozenMaskCutoffs.delete(session.sessionId);

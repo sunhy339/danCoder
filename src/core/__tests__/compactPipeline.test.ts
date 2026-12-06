@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   ContextManager,
+  adjustSliceStartToPreserveToolPairs,
   buildPostCompactFileRestoreSection,
   computeAutoCompactThreshold,
   computeSafeMicroCompactCutoff,
@@ -126,7 +127,7 @@ Step 2: checked bar.ts
     const summary = await cm.compact(session, provider);
     expect(attempts).toBe(2);
     expect(seenLengths[1]).toBeLessThan(seenLengths[0]);
-    expect(summary).toBe("1. Primary Request: Recovered after peel");
+    expect(summary).toContain("1. Primary Request: Recovered after peel");
   });
 
   it("recovers from 413/context overflow by stripping images before resorting to compaction", async () => {
@@ -444,7 +445,7 @@ describe("File #08 Deep Audit Fixes (compact.ts + grouping.ts + postCompactClean
     const summary = await cm.compact(session, provider);
     expect(attempts).toBe(4); // 1 initial + 3 PTL peel retries
     expect(lengths[3]).toBeLessThan(lengths[1]);
-    expect(summary).toBe("Recovered on 3rd PTL peel");
+    expect(summary).toContain("Recovered on 3rd PTL peel");
   });
 
   it("restores top-N recently accessed workspace files after compaction while excluding binary/meta files", () => {
@@ -462,5 +463,54 @@ describe("File #08 Deep Audit Fixes (compact.ts + grouping.ts + postCompactClean
     expect(section).toContain("export const x = 42;");
     expect(section).not.toContain("AGENTS.md");
     expect(section).not.toContain("img.bin");
+  });
+});
+
+describe("File #09 Deep Audit Fixes (sessionMemoryCompact.ts + prompt.ts)", () => {
+  it("adjusts slice start backwards to never leave an orphaned tool_result without its matching assistant tool_call", () => {
+    const msgs: ChatMessage[] = [
+      { role: "user", content: "start" },
+      {
+        role: "assistant",
+        content: "reading",
+        toolCalls: [
+          { id: "c1", name: "read_file", arguments: { path: "a.ts" } },
+          { id: "c2", name: "read_file", arguments: { path: "b.ts" } },
+        ],
+      },
+      { role: "tool", toolCallId: "c1", toolName: "read_file", content: "a" },
+      { role: "tool", toolCallId: "c2", toolName: "read_file", content: "b" },
+      { role: "assistant", content: "done" },
+    ];
+    // Slicing at index 3 (tool c2) would orphan c2 -> must walk back to index 1 (assistant emitting c1+c2)
+    expect(adjustSliceStartToPreserveToolPairs(msgs, 3)).toBe(1);
+    // Slicing at index 4 (final assistant) has no orphan tool_results -> stays at 4
+    expect(adjustSliceStartToPreserveToolPairs(msgs, 4)).toBe(4);
+  });
+
+  it("includes transcript path pointer, auto-compact seamless continuation directive, and collapses excess blank lines", async () => {
+    expect(extractStructuredCompactSummary("<summary>Line 1\n\n\n\nLine 2</summary>")).toBe(
+      "Line 1\n\nLine 2",
+    );
+
+    const { root, sessionsDir, config } = makeTempConfig();
+    const cm = new ContextManager(config);
+    const session = new SessionStore(sessionsDir, root, config.model);
+    session.appendMessage({ role: "user", content: "p1" });
+    session.appendMessage({ role: "assistant", content: "a1" });
+    session.appendMessage({ role: "user", content: "p2" });
+
+    const provider: LLMProvider = {
+      name: "mock-auto-summary",
+      async *stream(): AsyncIterable<StreamChunk> {
+        yield { type: "text_delta", delta: "<summary>Clean state</summary>" };
+        yield { type: "done", finishReason: "stop" };
+      },
+    };
+
+    const summary = await cm.compact(session, provider, undefined, undefined, null, undefined, true);
+    expect(summary).toContain("Clean state");
+    expect(summary).toContain(session.jsonlPath);
+    expect(summary).toContain("resume directly from where you left off");
   });
 });
