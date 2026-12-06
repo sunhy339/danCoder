@@ -75,6 +75,34 @@ export function computeSingleCallKey(call: Pick<ToolCall, "name" | "arguments">)
   return `${canonical}:${crypto.createHash("sha1").update(raw).digest("hex").slice(0, 12)}`;
 }
 
+/**
+ * Separates and coalesces drained steer-queue entries into internal background
+ * `<task-notification>` lifecycle updates vs. genuine user mid-turn steering messages.
+ */
+export function formatDrainedSteerNotes(notes: readonly string[]): string {
+  const taskNotifications: string[] = [];
+  const userSteers: string[] = [];
+  for (const n of notes) {
+    if (n.includes("<task-notification>")) {
+      taskNotifications.push(n.trim());
+    } else {
+      userSteers.push(n);
+    }
+  }
+  const sections: string[] = [];
+  if (taskNotifications.length > 0) {
+    sections.push(
+      `Background task notification(s) (internal lifecycle updates, NOT new user requests — synthesize settled results together, continue any remaining plan work, and do not thank or acknowledge each notification individually):\n${taskNotifications.join("\n\n")}`,
+    );
+  }
+  if (userSteers.length > 0) {
+    sections.push(
+      `User sent mid-turn steering update(s):\n${userSteers.map((s) => `- ${s}`).join("\n")}`,
+    );
+  }
+  return `<system-reminder>\n${sections.join("\n\n")}\n</system-reminder>`;
+}
+
 export const MAX_OUTPUT_TOKENS_RECOVERY_LIMIT = 3;
 
 const TASK_MANAGEMENT_TOOLS = new Set(["update_plan", "task_create", "task_update"]);
@@ -267,17 +295,17 @@ export class ReActLoop {
         stepLimit += decision.extraSteps ?? 10;
       }
 
-      // 1. PERCEIVE: Drain mid-turn steering messages, persist to JSONL so Prompt Cache stays stable
+      // 1. PERCEIVE: Drain mid-turn steering & background task notifications, persist to JSONL so Prompt Cache stays stable
       const steerNotes = this.drainSteerQueue();
       if (steerNotes.length > 0) {
         session.appendMessage({
           role: "user",
-          content: `<system-reminder>\nUser sent mid-turn steering update(s):\n${steerNotes.map((s) => `- ${s}`).join("\n")}\n</system-reminder>`,
+          content: formatDrainedSteerNotes(steerNotes),
         });
         this.eventBus.emit({
           type: "system_notice",
           level: "info",
-          message: `Injected & persisted ${steerNotes.length} mid-turn steer message(s).`,
+          message: `Injected & persisted ${steerNotes.length} queued update(s) (steer / task notifications).`,
         });
       }
 
@@ -981,6 +1009,8 @@ export class ReActLoop {
         // Persist all ToolResult messages strictly matched by toolCallId
         const answeredIds = new Set<string>();
         const callById = new Map(stepResult.toolCalls.map((tc) => [tc.id, tc]));
+        const hoistedImages: ImageAttachment[] = [];
+        const hoistedImageSources: string[] = [];
         for (const res of resultsToPersist) {
           answeredIds.add(res.callId);
           session.appendMessage({
@@ -993,6 +1023,13 @@ export class ReActLoop {
             durationMs: res.durationMs,
             diff: res.diff,
           });
+          if (res.images && res.images.length > 0 && hoistedImages.length < 4) {
+            for (const img of res.images) {
+              if (hoistedImages.length >= 4) break;
+              hoistedImages.push(img);
+              hoistedImageSources.push(`${res.toolName}(${res.callId})`);
+            }
+          }
 
           // Track code edits & verification sensor signals
           const tc = callById.get(res.callId);
@@ -1030,6 +1067,15 @@ export class ReActLoop {
         const missingCalls = stepResult.toolCalls.filter((tc) => !answeredIds.has(tc.id));
         if (missingCalls.length > 0) {
           this.persistSyntheticAbortedResults(session, missingCalls);
+        }
+
+        // Multimodal tool image hoisting: strictly AFTER all role="tool" results so provider tool-pair invariants stay valid
+        if (hoistedImages.length > 0 && !abortSignal.aborted) {
+          session.appendMessage({
+            role: "user",
+            content: `<tool-image-attachment>\nAttached ${hoistedImages.length} image(s) produced by tool call(s): ${hoistedImageSources.join(", ")}. Inspect the image(s) directly before answering.\n</tool-image-attachment>`,
+            images: hoistedImages,
+          });
         }
 
         if (abortSignal.aborted) {

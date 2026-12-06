@@ -2,6 +2,7 @@ import path from "node:path";
 import { z } from "zod";
 import type {
   DanCoderConfig,
+  ImageAttachment,
   LLMToolSchema,
   PermissionMode,
   SandboxBackend,
@@ -73,6 +74,33 @@ const SEQUENTIAL_SAFE_TOOLS = new Set([
   "update_plan",
   "task_create",
   "task_update",
+]);
+
+/**
+ * Tools physically exposed when Agent Team / Coordinator mode is active.
+ * Direct file mutation (`write_file`, `edit_file`) and shell execution (`run_shell`)
+ * are excluded so the coordinator delegates implementation & verification to subagents.
+ */
+export const COORDINATOR_MODE_ALLOWED_TOOLS = new Set([
+  "delegate_subagent",
+  "check_subagent",
+  "send_subagent_message",
+  "stop_subagent",
+  "update_plan",
+  "task_create",
+  "task_update",
+  "task_list",
+  "enter_plan_mode",
+  "exit_plan_mode",
+  "ask_user_question",
+  "read_file",
+  "glob",
+  "grep",
+  "codebase_search",
+  "tool_search",
+  "verify_changes",
+  "list_sessions",
+  "read_session",
 ]);
 
 export interface ToolCallPartition {
@@ -150,6 +178,15 @@ export class ToolPipeline implements ToolPipelineExecutor {
   private registry = new Map<string, ToolDefinition<any>>();
   private activatedDeferred = new Set<string>();
   private activatedDeferredOrder: string[] = [];
+  private coordinatorMode = false;
+
+  setCoordinatorMode(enabled: boolean): void {
+    this.coordinatorMode = enabled;
+  }
+
+  isCoordinatorMode(): boolean {
+    return this.coordinatorMode;
+  }
 
   constructor(
     private readonly config: DanCoderConfig,
@@ -268,6 +305,9 @@ export class ToolPipeline implements ToolPipelineExecutor {
   getToolSchemas(): LLMToolSchema[] {
     const isPlanMode = this.permissionGate.getMode() === "plan";
     const isVisibleInCurrentMode = (t: ToolDefinition<any>): boolean => {
+      if (this.coordinatorMode && !COORDINATOR_MODE_ALLOWED_TOOLS.has(t.name)) {
+        return false;
+      }
       if (isPlanMode) {
         if (t.name === "enter_plan_mode") return false;
         if (t.name === "exit_plan_mode") return true;
@@ -534,7 +574,18 @@ export class ToolPipeline implements ToolPipelineExecutor {
       });
     }
 
-    // 1b. Short-circuit immediately if already aborted before running schema/hooks/permissions
+    // 1b. Coordinator Mode physical enforcement: block direct write/shell execution in coordinator role
+    if (this.coordinatorMode && !COORDINATOR_MODE_ALLOWED_TOOLS.has(tool.name) && !tool.readOnly) {
+      return emitAndReturn({
+        callId: call.id,
+        toolName: tool.name,
+        content: `CoordinatorModeGuard: "${tool.name}" is disabled while Agent Team / Coordinator mode is active. Delegate file edits and shell commands to a subagent via delegate_subagent(read_only=false).`,
+        isError: true,
+        durationMs: Date.now() - startMs,
+      });
+    }
+
+    // 1c. Short-circuit immediately if already aborted before running schema/hooks/permissions
     if (abortSignal?.aborted) {
       return emitAndReturn({
         callId: call.id,
@@ -550,13 +601,13 @@ export class ToolPipeline implements ToolPipelineExecutor {
     if (!prepared.ok) {
       const raw = typeof call.rawArguments === "string" ? call.rawArguments : "";
       const rawLen = Buffer.byteLength(raw, "utf8");
-      const preview = raw ? `\nYou sent (first ${Math.min(200, raw.length)} of ${rawLen} bytes): ${raw.slice(0, 200)}` : "";
+      const preview = raw ? `\nRaw unparsed input (first ${Math.min(512, raw.length)} of ${rawLen} bytes): ${raw.slice(0, 512)}` : "";
       return emitAndReturn({
         callId: call.id,
         toolName: tool.name,
         content:
-          `InputValidationError: ${tool.name} was called with arguments that could not be parsed as JSON (${prepared.parseError}).${preview}\n` +
-          `Common causes: unescaped backslashes in Windows paths (use / or \\\\), unescaped control characters, or truncated output. Retry with valid JSON.`,
+          `InputValidationError: ${tool.name} was called with unparsed/malformed JSON arguments (${prepared.parseError}).${preview}\n` +
+          `Execution was aborted (never coerced to empty {}). Fix unescaped backslashes (use / or \\\\), unclosed quotes, or truncated JSON and retry with a valid JSON object.`,
         isError: true,
         durationMs: Date.now() - startMs,
       });
@@ -648,6 +699,7 @@ export class ToolPipeline implements ToolPipelineExecutor {
     let rawOutput = "";
     let isError = false;
     let diff: string | undefined;
+    let resultImages: ImageAttachment[] | undefined;
     try {
       const outcome = await tool.execute(finalArgs, {
         workspaceRoot: this.config.workspaceRoot,
@@ -668,6 +720,7 @@ export class ToolPipeline implements ToolPipelineExecutor {
       rawOutput = outcome.output;
       isError = Boolean(outcome.isError);
       diff = outcome.diff;
+      resultImages = outcome.images && outcome.images.length > 0 ? outcome.images : undefined;
     } catch (err) {
       rawOutput = `Tool execution threw an error: ${(err as Error).message}`;
       isError = true;
@@ -731,6 +784,7 @@ export class ToolPipeline implements ToolPipelineExecutor {
       isError,
       truncatedRef: guarded.truncatedRef,
       diff,
+      images: resultImages,
       durationMs: Date.now() - execStartMs,
     });
   }

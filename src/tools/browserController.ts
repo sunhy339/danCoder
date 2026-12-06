@@ -508,8 +508,19 @@ export class BrowserController {
         const absPath = path.join(shotsDir, filename);
         await page.screenshot({ path: absPath, fullPage: Boolean(args.fullPage) });
         const relPath = path.relative(this.workspaceRoot, absPath).replace(/\\/g, "/");
+        let images: Array<{ path: string; mimeType: string; dataUrl: string }> | undefined;
+        try {
+          const stat = fs.statSync(absPath);
+          if (stat.size > 0 && stat.size <= 2 * 1024 * 1024) {
+            const b64 = fs.readFileSync(absPath).toString("base64");
+            images = [{ path: relPath, mimeType: "image/png", dataUrl: `data:image/png;base64,${b64}` }];
+          }
+        } catch {
+          // best-effort multimodal attachment
+        }
         return {
           output: `Saved screenshot: ${relPath} (${absPath})`,
+          images,
         };
       },
     };

@@ -58,6 +58,7 @@ import {
   saveUserSettings,
 } from "./configLoader.js";
 import { expandFileMentions } from "./mentionExpander.js";
+import { classifyUserInputIntent } from "./inputIntent.js";
 import { handleSlashCommand } from "./slashCommands.js";
 import {
   buildDoctorSummary,
@@ -453,7 +454,7 @@ export class AgentController {
       ...this.pluginLoader.getTools(),
       ...this.mcpClient.createToolDefinitions(),
     ];
-    return new ToolPipeline(
+    const pipeline = new ToolPipeline(
       this.config,
       tools,
       this.hookEngine,
@@ -463,6 +464,8 @@ export class AgentController {
       () => this.session.outputsDir,
       () => this.session.sessionId,
     );
+    pipeline.setCoordinatorMode(this.agentTeamEnabled);
+    return pipeline;
   }
 
   private runAutoVerificationSensor(modifiedPaths: string[], abortSignal?: AbortSignal) {
@@ -1454,6 +1457,7 @@ export class AgentController {
 
   setAgentTeamEnabled(enabled: boolean): void {
     this.agentTeamEnabled = enabled;
+    this.toolPipeline.setCoordinatorMode(enabled);
   }
 
   private runDoctorSummary(): string {
@@ -1473,10 +1477,24 @@ export class AgentController {
   }
 
   private async enqueueOrRunPrompt(rawPrompt: string, extraImages?: ImageAttachment[]): Promise<void> {
+    const incompleteSteps = this.planTracker.getIncompleteSteps();
+    const incompletePlanSummary =
+      incompleteSteps.length > 0
+        ? incompleteSteps.map((s) => `- ${s.id} [${s.status}]: ${s.title}`).join("\n")
+        : null;
+    const runningSubagentCount = this.subagentRunner
+      .listSummaries()
+      .filter((a) => a.status === "running").length;
+    const intent = classifyUserInputIntent(rawPrompt, {
+      incompletePlanSummary,
+      runningSubagentCount,
+    });
+
+    const promptWithIntent = intent.systemNote ? `${rawPrompt}\n\n${intent.systemNote}` : rawPrompt;
     const promptWithTeam =
-      this.agentTeamEnabled && !rawPrompt.includes("<agent_team_directive>")
-        ? `${rawPrompt}\n\n<agent_team_directive>\nAgent Team Mode is ENABLED for this request:\n1. Break complex or multi-area work into independent sub-tasks and delegate them in parallel using \`delegate_subagent\` (roles: \`Explore\` for read-only discovery, \`Plan\` for architecture, \`general-purpose\` for implementation).\n2. Keep each subagent's scope focused and non-overlapping.\n3. After making code changes, dispatch a \`Verification\` subagent to independently run real builds, typechecks, tests, or smoke checks and report PASS/FAIL evidence before concluding.\n</agent_team_directive>`
-        : rawPrompt;
+      this.agentTeamEnabled && !promptWithIntent.includes("<agent_team_directive>")
+        ? `${promptWithIntent}\n\n<agent_team_directive>\nAgent Team Mode is ENABLED for this request:\n1. Break complex or multi-area work into independent sub-tasks and delegate them in parallel using \`delegate_subagent\` (roles: \`Explore\` for read-only discovery, \`Plan\` for architecture, \`general-purpose\` for implementation).\n2. Keep each subagent's scope focused and non-overlapping.\n3. After making code changes, dispatch a \`Verification\` subagent to independently run real builds, typechecks, tests, or smoke checks and report PASS/FAIL evidence before concluding.\n</agent_team_directive>`
+        : promptWithIntent;
     const { expandedText, attachments, images } = expandFileMentions(
       promptWithTeam,
       this.config.workspaceRoot,

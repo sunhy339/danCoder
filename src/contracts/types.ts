@@ -288,6 +288,8 @@ export interface ToolExecutionResult {
   isError?: boolean;
   diff?: string;
   exitCode?: number;
+  /** Optional multimodal images produced by the tool (e.g. screenshots), hoisted after tool_results for vision models. */
+  images?: ImageAttachment[];
 }
 
 export interface ToolDefinition<TArgs extends Record<string, unknown> = Record<string, unknown>> {
@@ -337,6 +339,7 @@ export interface ToolResult {
   truncatedRef?: string;
   diff?: string;
   durationMs: number;
+  images?: ImageAttachment[];
 }
 
 export interface ToolResultBatch {

@@ -131,8 +131,19 @@ export function createComputerUseTools(): ToolDefinition[] {
         Write-Output "$($bounds.Width)x$($bounds.Height)"
       `);
       const rel = path.relative(ctx.workspaceRoot, outAbs).replace(/\\/g, "/");
+      let images: Array<{ path: string; mimeType: string; dataUrl: string }> | undefined;
+      try {
+        const stat = fs.statSync(outAbs);
+        if (stat.size > 0 && stat.size <= 2 * 1024 * 1024) {
+          const b64 = fs.readFileSync(outAbs).toString("base64");
+          images = [{ path: rel, mimeType: "image/png", dataUrl: `data:image/png;base64,${b64}` }];
+        }
+      } catch {
+        // best-effort multimodal attachment
+      }
       return {
         output: `Saved desktop screenshot (${dims}) to ${rel}\nYou can preview it with: ![Desktop Screenshot](${rel})`,
+        images,
       };
     },
   };
