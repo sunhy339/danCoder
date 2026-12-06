@@ -9,6 +9,8 @@ import {
   resolveWorkspaceImageSrc,
   sanitizeMarkdownHref,
 } from "../lib/markdownUtils";
+import { computeWordDiff, type WordDiffSegment } from "../lib/wordDiff";
+import { ZoomableImage } from "./ui/ZoomableImage";
 
 let mermaidInitialized = false;
 const MERMAID_CACHE_MAX = 80;
@@ -260,20 +262,14 @@ export const MarkdownView: React.FC<{ content: string; streaming?: boolean }> = 
           </a>
         );
       },
-      img: ({ src, alt, ...props }: React.ImgHTMLAttributes<HTMLImageElement>) => {
+      img: ({ src, alt }: React.ImgHTMLAttributes<HTMLImageElement>) => {
         const resolvedSrc = resolveWorkspaceImageSrc(src);
         if (!resolvedSrc) return null;
         return (
-          <img
+          <ZoomableImage
             src={resolvedSrc}
             alt={alt || "image"}
-            loading="lazy"
-            onClick={() => {
-              window.open(resolvedSrc, "_blank", "noopener,noreferrer");
-            }}
-            title={alt ? `${alt}（点击查看大图）` : "点击查看大图"}
-            className="my-2 max-h-[420px] max-w-full rounded-xl border border-zinc-200/80 bg-zinc-50 object-contain shadow-2xs cursor-zoom-in"
-            {...props}
+            className="my-2 max-h-[420px] max-w-full rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] object-contain shadow-2xs"
           />
         );
       },
@@ -508,6 +504,47 @@ export const DiffView: React.FC<{
 
   const lang = useMemo(() => detectLangFromPath(filePath), [filePath]);
 
+  const inlineWordDiffs = useMemo(() => {
+    const map = new Map<number, WordDiffSegment[]>();
+    if (viewMode === "split") return map;
+    let i = 0;
+    while (i < parsed.length) {
+      if (parsed[i]?.kind !== "del") {
+        i++;
+        continue;
+      }
+      const delStart = i;
+      while (i < parsed.length && parsed[i]?.kind === "del") i++;
+      const addStart = i;
+      while (i < parsed.length && parsed[i]?.kind === "add") i++;
+      const pairCount = Math.min(addStart - delStart, i - addStart);
+      for (let k = 0; k < pairCount; k++) {
+        const wd = computeWordDiff(parsed[delStart + k]!.text, parsed[addStart + k]!.text);
+        if (wd) {
+          map.set(delStart + k, wd.left);
+          map.set(addStart + k, wd.right);
+        }
+      }
+    }
+    return map;
+  }, [parsed, viewMode]);
+
+  const renderWordSegments = (segments: WordDiffSegment[], kind: "add" | "del") => {
+    const markCls =
+      kind === "add"
+        ? "rounded-[2px] bg-[var(--dc-diff-add-word)] px-[1px]"
+        : "rounded-[2px] bg-[var(--dc-diff-del-word)] px-[1px]";
+    return segments.map((seg, i) =>
+      seg.changed ? (
+        <span key={i} className={markCls}>
+          {seg.text}
+        </span>
+      ) : (
+        <React.Fragment key={i}>{seg.text}</React.Fragment>
+      ),
+    );
+  };
+
   const onCopyPath = () => {
     if (!filePath) return;
     navigator.clipboard?.writeText(filePath);
@@ -546,36 +583,46 @@ export const DiffView: React.FC<{
               <div key={idx} className="bg-[var(--dc-info-soft)] px-3 py-0.5 text-[11.5px] font-semibold text-[var(--dc-info-ink)]">
                 {r.hunk}
               </div>
-            ) : (
-              <div key={idx} className="grid grid-cols-2 divide-x divide-[var(--dc-border)]">
-                <div
-                  className={`flex px-2.5 ${
-                    r.left?.kind === "del" ? "bg-[var(--dc-diff-del)] text-[var(--dc-er-ink)]" : "text-[var(--dc-text-2)]"
-                  }`}
-                >
-                  <span className="mr-2 w-8 shrink-0 select-none text-right text-[11px] text-[var(--dc-muted)] tabular-nums">
-                    {r.left?.oldNo || ""}
-                  </span>
-                  <span className="mr-1.5 w-3 shrink-0 select-none text-[var(--dc-er)]">
-                    {r.left?.kind === "del" ? "-" : " "}
-                  </span>
-                  <span className="whitespace-pre-wrap break-all">{r.left?.text ?? ""}</span>
+            ) : (() => {
+              const splitWordDiff =
+                r.left?.kind === "del" && r.right?.kind === "add"
+                  ? computeWordDiff(r.left.text, r.right.text)
+                  : null;
+              return (
+                <div key={idx} className="grid grid-cols-2 divide-x divide-[var(--dc-border)]">
+                  <div
+                    className={`flex px-2.5 ${
+                      r.left?.kind === "del" ? "bg-[var(--dc-diff-del)] text-[var(--dc-er-ink)]" : "text-[var(--dc-text-2)]"
+                    }`}
+                  >
+                    <span className="mr-2 w-8 shrink-0 select-none text-right text-[11px] text-[var(--dc-muted)] tabular-nums">
+                      {r.left?.oldNo || ""}
+                    </span>
+                    <span className="mr-1.5 w-3 shrink-0 select-none text-[var(--dc-er)]">
+                      {r.left?.kind === "del" ? "-" : " "}
+                    </span>
+                    <span className="whitespace-pre-wrap break-all">
+                      {splitWordDiff ? renderWordSegments(splitWordDiff.left, "del") : (r.left?.text ?? "")}
+                    </span>
+                  </div>
+                  <div
+                    className={`flex px-2.5 ${
+                      r.right?.kind === "add" ? "bg-[var(--dc-diff-add)] text-[var(--dc-ok-ink)]" : "text-[var(--dc-text-2)]"
+                    }`}
+                  >
+                    <span className="mr-2 w-8 shrink-0 select-none text-right text-[11px] text-[var(--dc-muted)] tabular-nums">
+                      {r.right?.newNo || ""}
+                    </span>
+                    <span className="mr-1.5 w-3 shrink-0 select-none text-[var(--dc-ok)]">
+                      {r.right?.kind === "add" ? "+" : " "}
+                    </span>
+                    <span className="whitespace-pre-wrap break-all">
+                      {splitWordDiff ? renderWordSegments(splitWordDiff.right, "add") : (r.right?.text ?? "")}
+                    </span>
+                  </div>
                 </div>
-                <div
-                  className={`flex px-2.5 ${
-                    r.right?.kind === "add" ? "bg-[var(--dc-diff-add)] text-[var(--dc-ok-ink)]" : "text-[var(--dc-text-2)]"
-                  }`}
-                >
-                  <span className="mr-2 w-8 shrink-0 select-none text-right text-[11px] text-[var(--dc-muted)] tabular-nums">
-                    {r.right?.newNo || ""}
-                  </span>
-                  <span className="mr-1.5 w-3 shrink-0 select-none text-[var(--dc-ok)]">
-                    {r.right?.kind === "add" ? "+" : " "}
-                  </span>
-                  <span className="whitespace-pre-wrap break-all">{r.right?.text ?? ""}</span>
-                </div>
-              </div>
-            ),
+              );
+            })(),
           )}
         </div>
       ) : (
@@ -626,10 +673,14 @@ export const DiffView: React.FC<{
                   {row.newNo ?? ""}
                 </span>
                 <span className={`w-4 shrink-0 select-none text-center ${signCls}`}>{sign}</span>
-                {html ? (
-                  <span className="whitespace-pre text-zinc-800 hljs" dangerouslySetInnerHTML={{ __html: html }} />
+                {inlineWordDiffs.has(idx) && (row.kind === "add" || row.kind === "del") ? (
+                  <span className="whitespace-pre text-[var(--dc-text)]">
+                    {renderWordSegments(inlineWordDiffs.get(idx)!, row.kind)}
+                  </span>
+                ) : html ? (
+                  <span className="whitespace-pre text-[var(--dc-text)] hljs" dangerouslySetInnerHTML={{ __html: html }} />
                 ) : (
-                  <span className="whitespace-pre text-zinc-800">{row.text || " "}</span>
+                  <span className="whitespace-pre text-[var(--dc-text)]">{row.text || " "}</span>
                 )}
               </div>
             );

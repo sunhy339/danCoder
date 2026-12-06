@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ArrowDown, Check, Copy, Loader2, RotateCcw } from "lucide-react";
 import type { CheckpointEntry, TimelineItem } from "../../types";
 import { StatusDot } from "../ui/Badge";
+import { ZoomableImage } from "../ui/ZoomableImage";
 import { DiffView, MarkdownView } from "../MarkdownView";
 import { ActivityGroup } from "../ActivityGroup";
 import { ApprovalCard, QuestionCard, TurnChangedFilesCard, UserMessageContent } from "./ChatCards";
@@ -236,11 +237,11 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
               {item.images && item.images.length > 0 ? (
                 <div className="mb-2 flex flex-wrap gap-2">
                   {item.images.map((src, idx) => (
-                    <img
+                    <ZoomableImage
                       key={idx}
                       src={src}
                       alt={`attachment-${idx}`}
-                      className="max-h-48 max-w-[240px] rounded-xl border border-zinc-200 object-contain bg-white"
+                      className="max-h-48 max-w-[240px] rounded-xl border border-[var(--dc-border)] object-contain bg-[var(--dc-surface)]"
                     />
                   ))}
                 </div>
