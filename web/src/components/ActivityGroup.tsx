@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { memo, useEffect, useMemo, useState } from "react";
 import {
   Bot,
   Check,
@@ -18,10 +18,22 @@ import {
   Terminal,
   Wrench,
 } from "lucide-react";
-import { toast } from "sonner";
-import type { TimelineItem } from "../types";
 import { DiffView, JsonCodeCard } from "./MarkdownView";
 import hljs from "highlight.js";
+import {
+  buildGroupSummary,
+  computeToolErrorSeverity,
+  countDiffLines,
+  describeTool,
+  detectShellLabel,
+  fmtDuration,
+  parseShellOutput,
+  type ActivityTimelineItem,
+  type ToolCategory,
+  type ToolErrorSeverity,
+} from "../lib/activityModel";
+
+export type { ActivityTimelineItem };
 
 function inferHljsLang(filePath?: string): string | undefined {
   if (!filePath) return undefined;
@@ -59,42 +71,15 @@ function highlightCodeLine(code: string, lang?: string): string {
   }
 }
 
-function parseShellOutput(raw: string, isError: boolean): { cleanOutput: string; exitCode: number } {
-  const text = raw || "";
-  const exitMatch =
-    text.match(/(?:^|\n)EXIT_CODE:\s*(\d+)\s*$/m) ||
-    text.match(/exit(?:ed with)? code\s+(\d+)/i);
-  const exitCode = exitMatch ? Number(exitMatch[1]) : isError ? 1 : 0;
-
-  const cleaned = text
-    .replace(/\r\n/g, "\n")
-    .replace(/(?:^|\n)EXIT_CODE:\s*\d+\s*$/m, "")
-    .replace(/^STDOUT:\s*\n?/m, "")
-    .replace(/\nSTDERR:\s*\n?/m, "\n")
-    .replace(/^STDERR:\s*\n?/m, "")
-    .trim();
-
-  return { cleanOutput: cleaned, exitCode };
-}
-
-function detectShellLabel(command: string): string {
-  if (/(?:Get-|Set-|Stop-|Start-|Invoke-|ForEach-Object|Where-Object|\$env:|\$_|-ErrorAction|-LocalPort)/i.test(command)) {
-    return "powershell";
-  }
-  if (typeof navigator !== "undefined" && /win/i.test(navigator.platform || "")) {
-    return "powershell";
-  }
-  return "shell";
-}
-
 const ShellToolCard: React.FC<{
   command: string;
   output: string;
   isError: boolean;
+  severity: ToolErrorSeverity;
   running: boolean;
   durationMs?: number;
   args: Record<string, unknown>;
-}> = ({ command, output, isError, running, durationMs }) => {
+}> = ({ command, output, isError, severity, running, durationMs }) => {
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -106,6 +91,13 @@ const ShellToolCard: React.FC<{
   const hiddenCount = lines.length - COLLAPSE_LIMIT;
   const shellLabel = detectShellLabel(command);
 
+  const badgeTone =
+    exitCode === 0 && !isError
+      ? "bg-emerald-50 text-emerald-700"
+      : severity === "recovered"
+        ? "bg-amber-50 text-amber-700"
+        : "bg-rose-50 text-rose-700";
+
   return (
     <div className="overflow-hidden rounded-xl border border-[var(--dc-border)] bg-white shadow-[var(--dc-shadow-sm)]">
       <div className="flex items-center justify-between border-b border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-1.5 text-[11.5px] text-zinc-500">
@@ -115,14 +107,9 @@ const ShellToolCard: React.FC<{
         </span>
         <div className="flex items-center gap-2">
           {!running && (
-            <span
-              className={`rounded-md px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${
-                exitCode === 0 && !isError
-                  ? "bg-emerald-50 text-emerald-700"
-                  : "bg-rose-50 text-rose-700"
-              }`}
-            >
+            <span className={`rounded-md px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${badgeTone}`}>
               退出码 {exitCode}
+              {severity === "recovered" ? " · 已恢复" : ""}
             </span>
           )}
           {durationMs ? <span className="font-mono text-[11px] text-zinc-400">{fmtDuration(durationMs)}</span> : null}
@@ -176,9 +163,10 @@ const ShellToolCard: React.FC<{
 const GenericToolCard: React.FC<{
   output: string;
   isError: boolean;
+  severity: ToolErrorSeverity;
   args: Record<string, unknown>;
   filePath?: string;
-}> = ({ output, isError, args, filePath }) => {
+}> = ({ output, isError, severity, args, filePath }) => {
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const lines = (output || "").split(/\r?\n/);
@@ -194,17 +182,34 @@ const GenericToolCard: React.FC<{
   );
   const showArgsCard = nonPathArgKeys.length > 0 || (!filePath && Object.keys(args).length > 0);
 
+  const borderCls =
+    severity === "blocking"
+      ? "border-rose-200"
+      : severity === "recovered"
+        ? "border-amber-200"
+        : "border-[var(--dc-border)]";
+
   return (
     <div className="space-y-2">
       {showArgsCard && <JsonCodeCard title="工具输入" data={args} defaultOpen={false} />}
-      <div
-        className={`overflow-hidden rounded-xl border bg-white shadow-[var(--dc-shadow-sm)] ${
-          isError ? "border-rose-200" : "border-[var(--dc-border)]"
-        }`}
-      >
+      <div className={`overflow-hidden rounded-xl border bg-white shadow-[var(--dc-shadow-sm)] ${borderCls}`}>
         <div className="flex items-center justify-between border-b border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-1.5 text-[11.5px] text-zinc-500">
-          <span className={isError ? "font-medium text-rose-600" : ""}>
-            {isError ? "工具报错" : filePath ? `工具输出 · ${filePath}` : "工具输出"}
+          <span
+            className={
+              severity === "blocking"
+                ? "font-medium text-rose-600"
+                : severity === "recovered"
+                  ? "font-medium text-amber-700"
+                  : ""
+            }
+          >
+            {severity === "blocking"
+              ? "工具报错"
+              : severity === "recovered"
+                ? "中间报错（后续已恢复）"
+                : filePath
+                  ? `工具输出 · ${filePath}`
+                  : "工具输出"}
           </span>
           <button
             type="button"
@@ -299,7 +304,6 @@ const ThinkingProse: React.FC<{ raw: string }> = ({ raw }) => {
             </div>
           );
         }
-        // Soft inline bold rendering without harsh black weight
         const parts = trimmed.split(/(\*\*[^*\n]+\*\*)/g);
         return (
           <p key={idx} className="whitespace-pre-wrap">
@@ -321,354 +325,12 @@ const ThinkingProse: React.FC<{ raw: string }> = ({ raw }) => {
   );
 };
 
-export type ActivityTimelineItem =
-  | Extract<TimelineItem, { kind: "thinking" }>
-  | Extract<TimelineItem, { kind: "tool" }>;
-
 interface ActivityGroupProps {
   items: ActivityTimelineItem[];
   defaultExpanded?: boolean;
   pendingApprovalCallIds?: Set<string>;
   onOpenDiffTab?: (relPath: string) => void;
   onOpenFileTab?: (relPath: string) => void;
-}
-
-function fmtDuration(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return "";
-  if (ms < 1000) return `${Math.round(ms)}ms`;
-  const sec = ms / 1000;
-  if (sec < 60) return `${sec >= 10 ? Math.round(sec) : sec.toFixed(1)}s`;
-  const mins = Math.floor(sec / 60);
-  const remSec = Math.round(sec % 60);
-  return remSec > 0 ? `${mins}m${remSec}s` : `${mins}m`;
-}
-
-function baseName(p: unknown): string {
-  if (typeof p !== "string" || !p.trim()) return "";
-  const clean = p.replace(/\\/g, "/").replace(/\/+$/, "");
-  const parts = clean.split("/");
-  return parts[parts.length - 1] || clean;
-}
-
-function countDiffLines(diff?: string): { added: number; removed: number } | null {
-  if (!diff) return null;
-  let added = 0;
-  let removed = 0;
-  for (const line of diff.split("\n")) {
-    if (line.startsWith("+") && !line.startsWith("+++")) added++;
-    else if (line.startsWith("-") && !line.startsWith("---")) removed++;
-  }
-  if (added === 0 && removed === 0) return null;
-  return { added, removed };
-}
-
-function countOutputLines(output?: string): number {
-  if (!output) return 0;
-  const trimmed = output.trim();
-  if (!trimmed) return 0;
-  return trimmed.split("\n").length;
-}
-
-type ToolCategory = "edit" | "shell" | "read" | "search" | "plan" | "web" | "subagent" | "other";
-
-function classifyTool(toolName: string): ToolCategory {
-  const n = toolName.toLowerCase();
-  if (n.includes("subagent")) return "subagent";
-  if (n.includes("background_task") || n.includes("task_output")) return "shell";
-  if (n.includes("edit") || n.includes("write") || n.includes("patch") || n.includes("create_file")) return "edit";
-  if (n.includes("shell") || n.includes("bash") || n.includes("exec") || n.includes("command")) return "shell";
-  if (n.includes("read") || n.includes("list_dir") || n.includes("ls") || n.includes("repomap") || n.includes("repo_map")) {
-    return "read";
-  }
-  if (n.includes("grep") || n.includes("glob") || n.includes("find") || n.includes("search")) return "search";
-  if (n.includes("plan") || n === "task_create" || n === "task_update" || n === "task_list") return "plan";
-  if (n.includes("web") || n.includes("fetch")) return "web";
-  return "other";
-}
-
-function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
-  category: ToolCategory;
-  label: string;
-  filePath?: string;
-  metaRight?: string;
-} {
-  const cat = classifyTool(item.toolName);
-  const args = item.args || {};
-  const rawPath =
-    (typeof args.path === "string" && args.path) ||
-    (typeof args.file_path === "string" && args.file_path) ||
-    (typeof args.filePath === "string" && args.filePath) ||
-    (typeof args.target_file === "string" && args.target_file) ||
-    "";
-  const file = baseName(rawPath);
-  const lowerName = item.toolName.toLowerCase();
-
-  if (lowerName === "codebase_search") {
-    const q = typeof args.query === "string" ? args.query.trim() : "";
-    const hitsMatch = item.output?.match(/\((\d+)\s+hits/i);
-    return {
-      category: "search",
-      label: q ? `语义检索代码 · ${q.slice(0, 48)}` : "语义检索代码库",
-      metaRight: hitsMatch ? `${hitsMatch[1]} 处命中` : undefined,
-    };
-  }
-  if (lowerName === "tool_search" || lowerName === "search_tools") {
-    const q = typeof args.query === "string" ? args.query.trim() : "";
-    return {
-      category: "search",
-      label: q ? `发现扩展工具 · ${q.slice(0, 40)}` : "发现扩展工具",
-    };
-  }
-  if (lowerName === "delegate_subagent" || lowerName === "spawn_subagent") {
-    const role = typeof args.role === "string" ? args.role : "general-purpose";
-    const task =
-      (typeof args.task === "string" && args.task) ||
-      (typeof args.description === "string" && args.description) ||
-      "";
-    return {
-      category: "subagent",
-      label: task ? `派发子代理 [${role}] · ${task.slice(0, 42)}` : `派发子代理 [${role}]`,
-    };
-  }
-  if (lowerName === "check_subagent") {
-    const id = (typeof args.agent_id === "string" && args.agent_id) || "";
-    return { category: "other", label: id ? `查看子代理 ${id.slice(0, 18)}` : "查看子代理状态" };
-  }
-  if (lowerName === "send_subagent_message") {
-    const id = (typeof args.agent_id === "string" && args.agent_id) || "";
-    return { category: "other", label: id ? `向子代理 ${id.slice(0, 18)} 发送追问` : "向子代理发送消息" };
-  }
-  if (lowerName === "list_sessions") {
-    return { category: "read", label: "检索历史会话列表" };
-  }
-  if (lowerName === "read_session") {
-    const sid = typeof args.sessionId === "string" ? args.sessionId : "";
-    return { category: "read", label: sid ? `读取历史会话 ${sid.slice(0, 20)}` : "读取历史会话" };
-  }
-
-  if (cat === "edit") {
-    const verb = item.toolName.toLowerCase().includes("write") ? "写入" : "编辑";
-    return { category: cat, label: file ? `${verb} ${file}` : `${verb}文件`, filePath: rawPath || undefined };
-  }
-  if (cat === "shell") {
-    const n = item.toolName.toLowerCase();
-    if (n.includes("start_background_task")) {
-      const label =
-        (typeof args.label === "string" && args.label.trim()) ||
-        (typeof args.command === "string" && args.command.trim().slice(0, 48)) ||
-        "后台进程";
-      return { category: cat, label: `后台启动 · ${label}` };
-    }
-    if (n.includes("read_task_output")) {
-      const tid = typeof args.task_id === "string" ? args.task_id : "";
-      const lines = countOutputLines(item.output);
-      return {
-        category: cat,
-        label: tid ? `查看后台输出 · ${tid}` : "查看后台输出",
-        metaRight: lines > 0 ? `${lines} 行` : undefined,
-      };
-    }
-    if (n.includes("stop_background_task")) {
-      const tid = typeof args.task_id === "string" ? args.task_id : "";
-      return { category: cat, label: tid ? `停止后台任务 · ${tid}` : "停止后台任务" };
-    }
-    const cmd =
-      (typeof args.command === "string" && args.command) ||
-      (typeof args.cmd === "string" && args.cmd) ||
-      item.toolName;
-    const shortCmd = cmd.trim().replace(/\s+/g, " ");
-    const { cleanOutput } = parseShellOutput(item.output || "", item.status === "error");
-    const lines = countOutputLines(cleanOutput);
-    return {
-      category: cat,
-      label: shortCmd.length > 68 ? `${shortCmd.slice(0, 68)}…` : shortCmd,
-      metaRight: lines > 0 ? `${lines} 行输出` : undefined,
-    };
-  }
-  if (cat === "read") {
-    if (item.toolName.toLowerCase().includes("repo")) {
-      const filesMatch = item.output?.match(/(\d+)\s+files/i);
-      return {
-        category: cat,
-        label: "扫描项目代码结构图",
-        metaRight: filesMatch ? `${filesMatch[1]} 文件` : undefined,
-      };
-    }
-    if (item.toolName.toLowerCase().includes("list")) {
-      const dir = (typeof args.dir === "string" && args.dir) || rawPath || ".";
-      const count = countOutputLines(item.output);
-      return { category: cat, label: `浏览目录 ${dir}`, metaRight: count > 0 ? `${count} 项` : undefined };
-    }
-    let readMeta: string | undefined;
-    const rangeMatch = item.output?.match(/lines\s+(\d+)-(\d+)\s+of\s+(\d+)/i);
-    if (rangeMatch) {
-      const count = Math.max(1, Number(rangeMatch[2]) - Number(rangeMatch[1]) + 1);
-      readMeta = `${count} 行`;
-    } else {
-      const lines = countOutputLines(item.output);
-      if (lines > 0) readMeta = `${lines} 行`;
-    }
-    return { category: cat, label: file ? `读取 ${file}` : `读取文件`, filePath: rawPath || undefined, metaRight: readMeta };
-  }
-  if (cat === "search") {
-    const q =
-      (typeof args.pattern === "string" && args.pattern) ||
-      (typeof args.query === "string" && args.query) ||
-      (typeof args.glob === "string" && args.glob) ||
-      "";
-    const hits = countOutputLines(item.output);
-    return {
-      category: cat,
-      label: q ? `搜索 ${q.slice(0, 48)}` : `检索代码`,
-      metaRight: hits > 0 ? `${hits} 处` : undefined,
-    };
-  }
-  if (cat === "plan") {
-    if (lowerName === "task_create") {
-      const t = typeof args.title === "string" ? args.title.trim() : "";
-      return { category: cat, label: t ? `新增任务 · ${t.slice(0, 44)}` : "新增任务" };
-    }
-    if (lowerName === "task_update") {
-      const tid = typeof args.task_id === "string" ? args.task_id : "";
-      const st = typeof args.status === "string" ? args.status : "";
-      const t = typeof args.title === "string" ? args.title.trim() : "";
-      const stMap: Record<string, string> = {
-        pending: "待处理",
-        in_progress: "进行中",
-        done: "已完成",
-        failed: "失败",
-        deleted: "已移除",
-      };
-      return {
-        category: cat,
-        label: tid ? `更新任务 ${tid}${t ? ` · ${t.slice(0, 32)}` : ""}` : "更新任务",
-        metaRight: st ? (stMap[st] || st) : undefined,
-      };
-    }
-    if (lowerName === "task_list") {
-      return { category: cat, label: "查看任务清单" };
-    }
-    const goal = typeof args.goal === "string" ? args.goal : "";
-    const steps = Array.isArray(args.steps) ? (args.steps as Array<{ status?: string }>) : [];
-    const doneCount = steps.filter((s) => s.status === "done").length;
-    return {
-      category: cat,
-      label: goal ? `更新计划 · ${goal.slice(0, 44)}` : "更新任务计划",
-      metaRight: steps.length > 0 ? `${doneCount}/${steps.length}` : undefined,
-    };
-  }
-  if (cat === "web") {
-    const q = (typeof args.query === "string" && args.query) || (typeof args.url === "string" && args.url) || "";
-    return { category: cat, label: q ? `网页检索 ${q.slice(0, 44)}` : "网页检索" };
-  }
-  if (cat === "subagent") {
-    const n = item.toolName.toLowerCase();
-    if (n.includes("delegate")) {
-      const role = typeof args.role === "string" ? args.role.trim() : "";
-      const task = typeof args.task === "string" ? args.task.trim() : "";
-      return {
-        category: cat,
-        label: role ? `委派子 Agent · ${role}` : "委派子 Agent",
-        metaRight: args.background ? "后台并行" : task ? `${Math.min(task.length, 999)}字任务` : undefined,
-      };
-    }
-    if (n.includes("check")) {
-      const aid = typeof args.agent_id === "string" ? args.agent_id : "";
-      return {
-        category: cat,
-        label: args.wait ? `等待子 Agent · ${aid || "完成"}` : `查看子 Agent · ${aid}`,
-      };
-    }
-    if (n.includes("send")) {
-      const aid = typeof args.agent_id === "string" ? args.agent_id : "";
-      return { category: cat, label: `向子 Agent 发送消息 · ${aid}` };
-    }
-  }
-  return { category: cat, label: item.toolName };
-}
-
-function buildGroupSummary(items: ActivityTimelineItem[]): { title: string; totalMs: number; running: boolean } {
-  let edits = 0;
-  let shells = 0;
-  let bgStarts = 0;
-  let bgStops = 0;
-  let bgReads = 0;
-  let subagents = 0;
-  let reads = 0;
-  let searches = 0;
-  let plans = 0;
-  let webs = 0;
-  let others = 0;
-  let hasThinking = false;
-  let totalMs = 0;
-  let running = false;
-
-  const editedFiles = new Set<string>();
-
-  for (const it of items) {
-    if (it.kind === "thinking") {
-      hasThinking = true;
-      if (it.streaming) running = true;
-      if (it.durationMs) totalMs += it.durationMs;
-      continue;
-    }
-    if (it.status === "running") running = true;
-    if (it.durationMs) totalMs += it.durationMs;
-
-    const tn = it.toolName.toLowerCase();
-    if (tn.includes("start_background_task")) {
-      bgStarts++;
-      continue;
-    }
-    if (tn.includes("stop_background_task")) {
-      bgStops++;
-      continue;
-    }
-    if (tn.includes("read_task_output")) {
-      bgReads++;
-      continue;
-    }
-
-    const info = describeTool(it);
-    if (info.category === "edit") {
-      edits++;
-      if (info.filePath) editedFiles.add(info.filePath);
-    } else if (info.category === "shell") {
-      shells++;
-    } else if (info.category === "subagent") {
-      subagents++;
-    } else if (info.category === "read") {
-      reads++;
-    } else if (info.category === "search") {
-      searches++;
-    } else if (info.category === "plan") {
-      plans++;
-    } else if (info.category === "web") {
-      webs++;
-    } else {
-      others++;
-    }
-  }
-
-  const parts: string[] = [];
-  if (edits > 0) parts.push(`编辑 ${editedFiles.size || edits} 个文件`);
-  if (bgStarts > 0) parts.push(`启动 ${bgStarts} 个后台服务`);
-  if (bgStops > 0) parts.push(`停止 ${bgStops} 个后台服务`);
-  if (bgReads > 0) parts.push(`查看 ${bgReads} 次任务日志`);
-  if (shells > 0) parts.push(`运行 ${shells} 条命令`);
-  if (subagents > 0) parts.push(`子代理协作 ${subagents} 次`);
-  if (reads > 0) parts.push(`查看 ${reads} 项代码`);
-  if (searches > 0) parts.push(`搜索 ${searches} 次`);
-  if (webs > 0) parts.push(`网页检索 ${webs} 次`);
-  if (plans > 0) parts.push(`更新计划`);
-  if (others > 0) parts.push(`调用 ${others} 个工具`);
-  if (parts.length === 0 && hasThinking) parts.push("已思考");
-
-  return {
-    title: parts.length > 0 ? parts.join("、") : "执行步骤",
-    totalMs,
-    running,
-  };
 }
 
 const CategoryIcon: React.FC<{ category: ToolCategory; running?: boolean }> = ({ category, running }) => {
@@ -694,14 +356,14 @@ const CategoryIcon: React.FC<{ category: ToolCategory; running?: boolean }> = ({
   }
 };
 
-export const ActivityGroup: React.FC<ActivityGroupProps> = ({
+export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
   items,
   defaultExpanded = false,
   pendingApprovalCallIds,
   onOpenDiffTab,
   onOpenFileTab,
 }) => {
-  const { title, totalMs, running } = buildGroupSummary(items);
+  const { title, totalMs, running, hasBlockingError } = useMemo(() => buildGroupSummary(items), [items]);
   const hasWaitingApproval = items.some(
     (it) => it.kind === "tool" && it.status === "running" && Boolean(pendingApprovalCallIds?.has(it.callId)),
   );
@@ -748,7 +410,7 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
 
   const durationText = fmtDuration(totalMs);
 
-  // Single standalone thinking item: ultra-clean disclosure matching modern minimal style
+  // Single standalone thinking item: ultra-clean disclosure
   if (items.length === 1 && items[0].kind === "thinking") {
     const only = items[0];
     return (
@@ -777,7 +439,7 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
 
   return (
     <div className="my-1">
-      {/* Summary Header — CC-Haha clean muted header */}
+      {/* Summary Header */}
       <button
         onClick={toggleGroup}
         className="group inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-[13px] text-zinc-500 hover:bg-zinc-100/80 hover:text-zinc-800 transition-colors cursor-pointer"
@@ -786,6 +448,8 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
           <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />
         ) : hasWaitingApproval ? (
           <span className="h-2 w-2 rounded-full bg-amber-500" />
+        ) : hasBlockingError ? (
+          <span className="h-2 w-2 rounded-full bg-rose-500" />
         ) : null}
         <span>{title}</span>
         {durationText && <span className="font-mono text-[12px] text-zinc-400">{durationText}</span>}
@@ -799,7 +463,7 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
       {/* Expanded Step List with Subtle Vertical Guide Line */}
       {groupOpen && (
         <div className="relative mt-1 ml-2.5 space-y-0.5 pl-4 before:absolute before:left-[2px] before:top-2.5 before:bottom-2.5 before:w-[1px] before:bg-zinc-200/80">
-          {items.map((item) => {
+          {items.map((item, itemIdx) => {
             const isRowOpen = Boolean(openRowIds[item.id]);
 
             if (item.kind === "thinking") {
@@ -837,8 +501,9 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
               );
             }
 
-            // Tool item
+            // Tool item with distinguished error severity (none | recovered | blocking)
             const info = describeTool(item);
+            const severity = computeToolErrorSeverity(items, itemIdx);
             const diffStats = countDiffLines(item.diff);
             const isAwaitingApproval =
               item.status === "running" && Boolean(pendingApprovalCallIds?.has(item.callId));
@@ -847,6 +512,24 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
               : item.status === "running"
                 ? "运行中"
                 : fmtDuration(item.durationMs ?? 0);
+
+            const labelTone =
+              severity === "blocking"
+                ? "text-rose-600 font-medium"
+                : severity === "recovered"
+                  ? "text-zinc-500"
+                  : "text-zinc-800";
+
+            const durTone =
+              severity === "blocking"
+                ? "text-rose-600"
+                : severity === "recovered"
+                  ? "text-amber-600"
+                  : isAwaitingApproval
+                    ? "text-amber-600 font-sans font-medium"
+                    : item.status === "running"
+                      ? "text-blue-600"
+                      : "text-zinc-400";
 
             return (
               <div key={item.id} className="relative">
@@ -862,13 +545,12 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
                         <CategoryIcon category={info.category} running={item.status === "running"} />
                       )}
                     </span>
-                    <span
-                      className={`truncate ${
-                        item.status === "error" ? "text-rose-600 font-medium" : "text-zinc-800"
-                      }`}
-                    >
-                      {info.label}
-                    </span>
+                    <span className={`truncate ${labelTone}`}>{info.label}</span>
+                    {severity === "recovered" && (
+                      <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.2 text-[10.5px] text-amber-700">
+                        已重试恢复
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex shrink-0 items-center gap-2 text-[12px]">
@@ -904,17 +586,7 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
                     )}
                     {info.metaRight && <span className="min-w-[60px] text-right text-zinc-400">{info.metaRight}</span>}
                     {dur && info.category !== "plan" && (
-                      <span
-                        className={`min-w-[44px] text-right font-mono text-[11.5px] tabular-nums ${
-                          item.status === "error"
-                            ? "text-rose-600"
-                            : isAwaitingApproval
-                              ? "text-amber-600 font-sans font-medium"
-                              : item.status === "running"
-                                ? "text-blue-600"
-                                : "text-zinc-400"
-                        }`}
-                      >
+                      <span className={`min-w-[44px] text-right font-mono text-[11.5px] tabular-nums ${durTone}`}>
                         {dur}
                       </span>
                     )}
@@ -958,6 +630,7 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
                         }
                         output={item.output || ""}
                         isError={item.status === "error"}
+                        severity={severity}
                         running={item.status === "running"}
                         durationMs={item.durationMs}
                         args={item.args || {}}
@@ -975,6 +648,7 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
                       <GenericToolCard
                         output={item.output || ""}
                         isError={item.status === "error"}
+                        severity={severity}
                         args={item.args || {}}
                         filePath={info.filePath}
                       />
@@ -988,4 +662,5 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = ({
       )}
     </div>
   );
-};
+});
+ActivityGroup.displayName = "ActivityGroup";

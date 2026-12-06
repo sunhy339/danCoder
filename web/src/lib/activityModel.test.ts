@@ -1,0 +1,150 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildGroupSummary,
+  computeToolErrorSeverity,
+  describeTool,
+  extractTurnChangedFiles,
+  groupTimelineEntries,
+  type ActivityTimelineItem,
+} from "./activityModel";
+import {
+  looksLikeMermaidDiagram,
+  resolveWorkspaceImageSrc,
+  sanitizeMarkdownHref,
+} from "./markdownUtils";
+import type { TimelineItem } from "../types";
+
+type ToolItem = Extract<TimelineItem, { kind: "tool" }>;
+
+function makeTool(overrides: Partial<ToolItem> & Pick<ToolItem, "id" | "callId" | "toolName">): ToolItem {
+  return {
+    kind: "tool",
+    args: {},
+    status: "ok",
+    output: "",
+    ...overrides,
+  };
+}
+
+describe("Block 7: Activity Model & Markdown Security Utilities", () => {
+  it("groups consecutive thinking/tool items into activity groups without merging chat turns", () => {
+    const timeline: TimelineItem[] = [
+      { id: "u1", kind: "user", text: "Fix bug" },
+      { id: "th1", kind: "thinking", text: "Checking..." },
+      makeTool({ id: "t1", callId: "c1", toolName: "read_file", args: { path: "a.ts" } }),
+      { id: "a1", kind: "assistant", text: "Found it" },
+      makeTool({ id: "t2", callId: "c2", toolName: "edit_file", args: { path: "a.ts" } }),
+    ];
+
+    const grouped = groupTimelineEntries(timeline);
+    expect(grouped.map((g) => g.kind)).toEqual(["single", "activity_group", "single", "activity_group"]);
+    if (grouped[1].kind === "activity_group") {
+      expect(grouped[1].items.length).toBe(2);
+    }
+  });
+
+  it("distinguishes self-recovered intermediate tool errors from terminal blocking errors", () => {
+    const items: ActivityTimelineItem[] = [
+      makeTool({ id: "t1", callId: "c1", toolName: "run_shell", args: { command: "npm test" }, status: "error", durationMs: 120 }),
+      makeTool({ id: "t2", callId: "c2", toolName: "edit_file", args: { path: "src/app.ts" }, status: "ok", durationMs: 40 }),
+      makeTool({ id: "t3", callId: "c3", toolName: "edit_file", args: { path: "src/app.ts" }, status: "ok", durationMs: 30 }),
+      makeTool({ id: "t4", callId: "c4", toolName: "run_shell", args: { command: "npm test" }, status: "error", durationMs: 90 }),
+    ];
+
+    expect(computeToolErrorSeverity(items, 0)).toBe("recovered");
+    expect(computeToolErrorSeverity(items, 1)).toBe("none");
+    expect(computeToolErrorSeverity(items, 3)).toBe("blocking");
+
+    const summary = buildGroupSummary(items);
+    expect(summary.hasBlockingError).toBe(true);
+    expect(summary.recoveredErrorCount).toBe(1);
+    expect(summary.title).toContain("编辑 1 个文件");
+    expect(summary.title).toContain("运行 2 条命令");
+    expect(summary.totalMs).toBe(280);
+  });
+
+  it("classifies all subagent tools cleanly under subagent category", () => {
+    const delegate = describeTool(
+      makeTool({
+        id: "1",
+        callId: "c1",
+        toolName: "delegate_subagent",
+        args: { role: "reviewer", task: "Check PR", background: true },
+      }),
+    );
+    const check = describeTool(
+      makeTool({
+        id: "2",
+        callId: "c2",
+        toolName: "check_subagent",
+        args: { agent_id: "sub_123", wait: true },
+      }),
+    );
+    const send = describeTool(
+      makeTool({
+        id: "3",
+        callId: "c3",
+        toolName: "send_subagent_message",
+        args: { agent_id: "sub_123" },
+      }),
+    );
+
+    expect(delegate.category).toBe("subagent");
+    expect(delegate.metaRight).toBe("后台并行");
+    expect(check.category).toBe("subagent");
+    expect(check.label).toContain("等待子代理");
+    expect(send.category).toBe("subagent");
+  });
+
+  it("aggregates changed file line stats strictly for the latest user turn", () => {
+    const timeline: TimelineItem[] = [
+      { id: "u1", kind: "user", text: "Turn 1" },
+      makeTool({
+        id: "t1",
+        callId: "c1",
+        toolName: "edit_file",
+        args: { path: "old.ts" },
+        diff: "--- a/old.ts\n+++ b/old.ts\n+added\n",
+      }),
+      { id: "u2", kind: "user", text: "Turn 2" },
+      makeTool({
+        id: "t2",
+        callId: "c2",
+        toolName: "edit_file",
+        args: { path: "src/index.ts" },
+        diff: "--- a/src/index.ts\n+++ b/src/index.ts\n-old1\n+new1\n+new2\n",
+      }),
+      makeTool({
+        id: "t3",
+        callId: "c3",
+        toolName: "edit_file",
+        args: { path: "src/index.ts" },
+        diff: "--- a/src/index.ts\n+++ b/src/index.ts\n+new3\n",
+      }),
+    ];
+
+    const files = extractTurnChangedFiles(timeline);
+    expect(files).toEqual([{ path: "src/index.ts", added: 3, removed: 1 }]);
+  });
+
+  it("sanitizes dangerous markdown links/images and detects Mermaid diagrams", () => {
+    expect(sanitizeMarkdownHref("javascript:alert(1)").kind).toBe("unsafe");
+    expect(sanitizeMarkdownHref("vbscript:msgbox(1)").kind).toBe("unsafe");
+    expect(sanitizeMarkdownHref("data:text/html,<script>alert(1)</script>").kind).toBe("unsafe");
+    expect(sanitizeMarkdownHref("https://example.com")).toEqual({ kind: "external", href: "https://example.com" });
+    expect(sanitizeMarkdownHref("#section-1")).toEqual({ kind: "anchor", href: "#section-1" });
+    expect(sanitizeMarkdownHref("file:///d:/py/app.ts")).toEqual({
+      kind: "workspace_file",
+      href: "d:/py/app.ts",
+    });
+
+    expect(resolveWorkspaceImageSrc("javascript:alert(1)")).toBeNull();
+    expect(resolveWorkspaceImageSrc("data:text/html,foo")).toBeNull();
+    expect(resolveWorkspaceImageSrc("data:image/png;base64,AAA")).toBe("data:image/png;base64,AAA");
+    expect(resolveWorkspaceImageSrc("./assets/demo shot.png")).toBe("/workspace-preview/assets/demo%20shot.png");
+
+    expect(looksLikeMermaidDiagram("%% comment\nflowchart TD\n  A --> B")).toBe(true);
+    expect(looksLikeMermaidDiagram("sequenceDiagram\n  A->>B: hi")).toBe(true);
+    expect(looksLikeMermaidDiagram("const x = 1;")).toBe(false);
+  });
+});

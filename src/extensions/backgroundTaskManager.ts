@@ -152,6 +152,36 @@ export class BackgroundTaskManager {
     return removed;
   }
 
+  getTaskOutput(
+    id: string,
+    tailLines = 80,
+  ): {
+    id: string;
+    label: string;
+    command: string;
+    status: "running" | "exited";
+    exitCode: number | null;
+    startedAt: number;
+    exitedAt?: number;
+    output: string;
+    totalLines: number;
+  } | null {
+    const rec = this.tasks.get(id);
+    if (!rec) return null;
+    const clamped = Math.max(1, Math.min(500, tailLines));
+    return {
+      id: rec.id,
+      label: rec.label,
+      command: rec.command,
+      status: rec.status,
+      exitCode: rec.exitCode,
+      startedAt: rec.startedAt,
+      exitedAt: rec.exitedAt,
+      output: rec.logs.slice(-clamped).join("\n"),
+      totalLines: rec.logs.length,
+    };
+  }
+
   getSummary(arg = ""): string {
     const parts = arg.trim().split(/\s+/).filter(Boolean);
     if (parts[0] === "stop" && parts[1]) {

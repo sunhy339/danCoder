@@ -945,6 +945,36 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      if (method === "GET" && pathname.startsWith("/api/background-tasks/") && pathname.endsWith("/output")) {
+        const taskId = decodeURIComponent(
+          pathname.slice("/api/background-tasks/".length, -"/output".length),
+        ).trim();
+        const tailParam = Number(parsedUrl.searchParams.get("tail") ?? "80");
+        const detail = controller.backgroundTasks.getTaskOutput(
+          taskId,
+          Number.isFinite(tailParam) ? tailParam : 80,
+        );
+        if (!detail) {
+          sendJson(res, 404, { error: `Background task "${taskId}" not found` });
+          return;
+        }
+        sendJson(res, 200, { ok: true, task: detail });
+        return;
+      }
+
+      if (method === "POST" && pathname.startsWith("/api/background-tasks/") && pathname.endsWith("/stop")) {
+        const taskId = decodeURIComponent(
+          pathname.slice("/api/background-tasks/".length, -"/stop".length),
+        ).trim();
+        const stopped = controller.backgroundTasks.stopTask(taskId);
+        if (!stopped) {
+          sendJson(res, 404, { error: `Background task "${taskId}" not found` });
+          return;
+        }
+        sendJson(res, 200, { ok: true, state: buildStateSnapshot() });
+        return;
+      }
+
       if (method === "POST" && pathname === "/api/open-explorer") {
         const body = await readJsonBody(req).catch(() => ({}));
         const requested = typeof (body as Record<string, unknown>).path === "string"

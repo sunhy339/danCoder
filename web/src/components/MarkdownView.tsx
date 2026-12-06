@@ -1,24 +1,46 @@
-import React, { useEffect, useId, useMemo, useState } from "react";
+import React, { memo, useEffect, useId, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
 import hljs from "highlight.js";
-import { Check, Code2, Copy, Eye, FileCode2, GitBranch, WrapText } from "lucide-react";
-import { toast } from "sonner";
+import { Check, Code2, Copy, Eye, FileCode2, GitBranch, Loader2, WrapText } from "lucide-react";
+import {
+  looksLikeMermaidDiagram,
+  resolveWorkspaceImageSrc,
+  sanitizeMarkdownHref,
+} from "../lib/markdownUtils";
 
 let mermaidInitialized = false;
+const MERMAID_CACHE_MAX = 80;
+const mermaidSvgCache = new Map<string, string>();
 
-const MermaidBlock: React.FC<{ code: string }> = ({ code }) => {
+function setMermaidCache(key: string, svg: string): void {
+  if (mermaidSvgCache.size >= MERMAID_CACHE_MAX) {
+    const firstKey = mermaidSvgCache.keys().next().value;
+    if (firstKey !== undefined) mermaidSvgCache.delete(firstKey);
+  }
+  mermaidSvgCache.set(key, svg);
+}
+
+const MermaidBlock: React.FC<{ code: string; streaming?: boolean }> = ({ code, streaming }) => {
   const uid = useId().replace(/[:]/g, "");
-  const [svg, setSvg] = useState<string>("");
+  const trimmed = code.trim();
+  const cached = !streaming && trimmed ? mermaidSvgCache.get(trimmed) ?? "" : "";
+  const [svg, setSvg] = useState<string>(cached);
   const [failed, setFailed] = useState(false);
   const [showSource, setShowSource] = useState(false);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
+    if (streaming || !trimmed) return;
+    const hit = mermaidSvgCache.get(trimmed);
+    if (hit) {
+      setSvg(hit);
+      setFailed(false);
+      return;
+    }
+
     let cancelled = false;
-    const trimmed = code.trim();
-    if (!trimmed) return;
     const timer = window.setTimeout(async () => {
       try {
         const mod = await import("mermaid");
@@ -36,18 +58,19 @@ const MermaidBlock: React.FC<{ code: string }> = ({ code }) => {
         const renderId = `dc-mermaid-${uid}-${Date.now().toString(36)}`;
         const { svg: rendered } = await mermaid.render(renderId, trimmed);
         if (!cancelled) {
+          setMermaidCache(trimmed, rendered);
           setSvg(rendered);
           setFailed(false);
         }
       } catch {
         if (!cancelled) setFailed(true);
       }
-    }, 180);
+    }, 120);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [code, uid]);
+  }, [trimmed, streaming, uid]);
 
   const onCopy = () => {
     navigator.clipboard?.writeText(code);
@@ -61,10 +84,16 @@ const MermaidBlock: React.FC<{ code: string }> = ({ code }) => {
         <span className="inline-flex items-center gap-1.5">
           <GitBranch className="h-3.5 w-3.5 text-blue-600" />
           <span className="font-medium text-zinc-700">mermaid</span>
-          {svg && !failed && <span className="rounded bg-blue-50 px-1.5 py-0.2 text-[10px] text-blue-600">图表</span>}
+          {streaming ? (
+            <span className="inline-flex items-center gap-1 rounded bg-zinc-100 px-1.5 py-0.2 text-[10px] font-sans text-zinc-500">
+              <Loader2 className="h-2.5 w-2.5 animate-spin" /> 生成中
+            </span>
+          ) : (
+            svg && !failed && <span className="rounded bg-blue-50 px-1.5 py-0.2 text-[10px] text-blue-600">图表</span>
+          )}
         </span>
         <div className="flex items-center gap-1">
-          {svg && !failed && (
+          {!streaming && svg && !failed && (
             <button
               type="button"
               onClick={() => setShowSource((v) => !v)}
@@ -84,7 +113,12 @@ const MermaidBlock: React.FC<{ code: string }> = ({ code }) => {
           </button>
         </div>
       </div>
-      {svg && !failed && !showSource ? (
+      {streaming ? (
+        <div className="flex items-center gap-2 bg-[#FAFAFA] px-4 py-3 text-[12px] text-zinc-500">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-500" />
+          <span>Mermaid 图表流式生成中，完成后自动渲染...</span>
+        </div>
+      ) : svg && !failed && !showSource ? (
         <div
           className="overflow-x-auto bg-white p-5 flex justify-center [&>svg]:max-w-full [&>svg]:h-auto"
           dangerouslySetInnerHTML={{ __html: svg }}
@@ -109,7 +143,7 @@ function extractText(node: React.ReactNode): string {
 
 const COLLAPSE_LINE_LIMIT = 20;
 
-const PreBlock: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
+const PreBlock: React.FC<{ children?: React.ReactNode; streaming?: boolean }> = ({ children, streaming }) => {
   const [copied, setCopied] = useState(false);
   const [wrapped, setWrapped] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -120,8 +154,13 @@ const PreBlock: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
     if (m) lang = m[1];
   }
   const rawCode = extractText(children).replace(/\n$/, "");
-  if (lang.toLowerCase() === "mermaid") {
-    return <MermaidBlock code={rawCode} />;
+  const lowerLang = lang.toLowerCase();
+  if (
+    lowerLang === "mermaid" ||
+    ((lowerLang === "text" || lowerLang === "plaintext" || lowerLang === "plain") &&
+      looksLikeMermaidDiagram(rawCode))
+  ) {
+    return <MermaidBlock code={rawCode} streaming={streaming} />;
   }
   const lineCount = rawCode ? rawCode.split(/\r?\n/).length : 0;
   const isLong = lineCount > COLLAPSE_LINE_LIMIT;
@@ -181,100 +220,99 @@ const PreBlock: React.FC<{ children?: React.ReactNode }> = ({ children }) => {
   );
 };
 
-export const MarkdownView: React.FC<{ content: string }> = ({ content }) => {
+const REMARK_PLUGINS = [remarkGfm];
+const REHYPE_PLUGINS_FINAL = [[rehypeHighlight, { detect: true, ignoreMissing: true }] as any];
+const REHYPE_PLUGINS_STREAMING = [[rehypeHighlight, { detect: false, ignoreMissing: true }] as any];
+
+export const MarkdownView: React.FC<{ content: string; streaming?: boolean }> = memo(({ content, streaming = false }) => {
+  const components = useMemo(
+    () => ({
+      a: ({ href, children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => {
+        const classified = sanitizeMarkdownHref(href);
+        if (classified.kind === "unsafe") {
+          return <span className="text-zinc-700">{children}</span>;
+        }
+        if (classified.kind === "workspace_file") {
+          return (
+            <a
+              href={classified.href}
+              onClick={(e) => {
+                e.preventDefault();
+                window.dispatchEvent(new CustomEvent("dancoder:open-file", { detail: { path: classified.href } }));
+              }}
+              title={`在工作台打开 ${classified.href}`}
+              className="text-blue-600 underline decoration-blue-300 underline-offset-2 hover:text-blue-700 hover:decoration-blue-500 cursor-pointer"
+              {...props}
+            >
+              {children}
+            </a>
+          );
+        }
+        return (
+          <a
+            href={classified.href}
+            target={classified.kind === "external" ? "_blank" : undefined}
+            rel={classified.kind === "external" ? "noopener noreferrer" : undefined}
+            className="text-blue-600 underline decoration-blue-300 underline-offset-2 hover:text-blue-700"
+            {...props}
+          >
+            {children}
+          </a>
+        );
+      },
+      img: ({ src, alt, ...props }: React.ImgHTMLAttributes<HTMLImageElement>) => {
+        const resolvedSrc = resolveWorkspaceImageSrc(src);
+        if (!resolvedSrc) return null;
+        return (
+          <img
+            src={resolvedSrc}
+            alt={alt || "image"}
+            loading="lazy"
+            onClick={() => {
+              window.open(resolvedSrc, "_blank", "noopener,noreferrer");
+            }}
+            title={alt ? `${alt}（点击查看大图）` : "点击查看大图"}
+            className="my-2 max-h-[420px] max-w-full rounded-xl border border-zinc-200/80 bg-zinc-50 object-contain shadow-2xs cursor-zoom-in"
+            {...props}
+          />
+        );
+      },
+      pre: ({ children }: { children?: React.ReactNode }) => <PreBlock streaming={streaming}>{children}</PreBlock>,
+      code: ({ className, children, ...props }: React.HTMLAttributes<HTMLElement>) => {
+        const isBlock = Boolean(className && (className.includes("hljs") || className.includes("language-")));
+        if (isBlock) {
+          return (
+            <code className={className} {...props}>
+              {children}
+            </code>
+          );
+        }
+        return (
+          <code
+            className="rounded-md border border-zinc-200/80 bg-zinc-100 px-1.5 py-0.5 font-mono text-[12.5px] text-zinc-800"
+            {...props}
+          >
+            {children}
+          </code>
+        );
+      },
+    }),
+    [streaming],
+  );
+
   return (
     <div className="dc-md dc-markdown space-y-2 leading-[1.72] text-zinc-800">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={[[rehypeHighlight, { detect: true, ignoreMissing: true }]]}
-        components={{
-          a: ({ href, children, ...props }) => {
-            const rawHref = (href ?? "").trim();
-            const isExternal = /^(https?:|mailto:|tel:)/i.test(rawHref);
-            const isAnchor = rawHref.startsWith("#");
-            if (rawHref && !isExternal && !isAnchor) {
-              return (
-                <a
-                  href={rawHref}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    window.dispatchEvent(new CustomEvent("dancoder:open-file", { detail: { path: rawHref } }));
-                  }}
-                  title={`在工作台打开 ${rawHref}`}
-                  className="text-blue-600 underline decoration-blue-300 underline-offset-2 hover:text-blue-700 hover:decoration-blue-500 cursor-pointer"
-                  {...props}
-                >
-                  {children}
-                </a>
-              );
-            }
-            return (
-              <a
-                href={rawHref}
-                target={isExternal ? "_blank" : undefined}
-                rel={isExternal ? "noreferrer" : undefined}
-                className="text-blue-600 underline decoration-blue-300 underline-offset-2 hover:text-blue-700"
-                {...props}
-              >
-                {children}
-              </a>
-            );
-          },
-          img: ({ src, alt, ...props }) => {
-            const rawSrc = (src ?? "").trim();
-            const isRemoteOrData = /^(https?:|data:|blob:|\/workspace-preview\/)/i.test(rawSrc);
-            let resolvedSrc = rawSrc;
-            if (rawSrc && !isRemoteOrData) {
-              const cleaned = rawSrc
-                .replace(/^file:\/\/\/?/i, "")
-                .replace(/\\/g, "/")
-                .replace(/^\.\//, "")
-                .replace(/^\/+/, "");
-              resolvedSrc = `/workspace-preview/${cleaned
-                .split("/")
-                .map((seg) => encodeURIComponent(seg))
-                .join("/")}`;
-            }
-            return (
-              <img
-                src={resolvedSrc}
-                alt={alt || "image"}
-                loading="lazy"
-                onClick={() => {
-                  if (resolvedSrc) window.open(resolvedSrc, "_blank", "noopener,noreferrer");
-                }}
-                title={alt ? `${alt}（点击查看大图）` : "点击查看大图"}
-                className="my-2 max-h-[420px] max-w-full rounded-xl border border-zinc-200/80 bg-zinc-50 object-contain shadow-2xs cursor-zoom-in"
-                {...props}
-              />
-            );
-          },
-          pre: ({ children }) => <PreBlock>{children}</PreBlock>,
-          code: ({ className, children, ...props }) => {
-            const isBlock = Boolean(className && className.includes("hljs"));
-            if (isBlock) {
-              return (
-                <code className={className} {...props}>
-                  {children}
-                </code>
-              );
-            }
-            return (
-              <code
-                className="rounded-md border border-zinc-200/80 bg-zinc-100 px-1.5 py-0.5 font-mono text-[12.5px] text-zinc-800"
-                {...props}
-              >
-                {children}
-              </code>
-            );
-          },
-        }}
+        remarkPlugins={REMARK_PLUGINS}
+        rehypePlugins={streaming ? REHYPE_PLUGINS_STREAMING : REHYPE_PLUGINS_FINAL}
+        components={components}
       >
         {content}
       </ReactMarkdown>
     </div>
   );
-};
+});
+MarkdownView.displayName = "MarkdownView";
 
 function detectLangFromPath(filePath?: string): string | undefined {
   if (!filePath) return undefined;

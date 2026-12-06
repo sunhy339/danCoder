@@ -1,51 +1,37 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
-  ArrowDown,
+  AlertCircle,
   ArrowUp,
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Copy,
   CornerDownRight,
   Download,
   FileCode2,
-  FileDiff,
   Folder,
-  FolderPlus,
-  Gavel,
-  GitBranch,
   Globe,
-  HelpCircle,
   Loader2,
   MessageCircleQuestion,
   MessageSquare,
   Monitor,
-  MoreHorizontal,
   Paperclip,
   Pencil,
   Plus,
-  RotateCcw,
   Search,
-  Shield,
-  ShieldAlert,
-  Sparkles,
   Square,
   Trash2,
   Users,
   Wand2,
   X,
-  Zap,
 } from "lucide-react";
-import { toast } from "sonner";
 import type { AppState, ImageChip, TimelineItem, WorkspaceEntry } from "../types";
-import { DiffView, MarkdownView } from "./MarkdownView";
 import { Dropdown, type DropdownOption } from "./Dropdown";
-import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
-import { ActivityGroup, type ActivityTimelineItem } from "./ActivityGroup";
 import { ContextRing, EFFORT_OPTIONS, PermissionModePopover, SLASH_HINTS, fmtK } from "./chat/ComposerControls";
-import { ApprovalCard, QuestionCard, TurnChangedFilesCard, UserMessageContent, extractMentions, type ChangedFileSummary } from "./chat/ChatCards";
+import { ApprovalCard, QuestionCard, extractMentions } from "./chat/ChatCards";
+import { BackgroundTasksStrip } from "./chat/BackgroundTasksStrip";
+import { MessageStream } from "./chat/MessageStream";
+import { WelcomeFooterPills } from "./chat/WelcomeEmptyState";
+import { WorkspaceBranchBar } from "./chat/WorkspaceBranchBar";
 import { TraceView } from "./TraceView";
+import { chatStore } from "../stores/chatStore";
 
 interface ChatAreaProps {
   state: AppState;
@@ -77,13 +63,6 @@ interface ChatAreaProps {
   onResolveApproval: (callId: string, decision: string, reason?: string) => void;
   onResolveQuestion: (id: string, selected: string[], customText?: string, cancelled?: boolean) => void;
   onResolvePlan: (id: string, decision: string) => void;
-}
-
-function formatMsgTime(ts?: number): string {
-  if (!ts || !Number.isFinite(ts)) return "";
-  const d = new Date(ts);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 export const ChatArea: React.FC<ChatAreaProps> = ({
@@ -118,12 +97,53 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   onResolvePlan,
 }) => {
   const [viewMode, setViewMode] = useState<"chat" | "trace">("chat");
-  const [isNearBottom, setIsNearBottom] = useState(true);
   const [popoverIdx, setPopoverIdx] = useState(0);
   const [atFiles, setAtFiles] = useState<Array<{ path: string; isDir: boolean }>>([]);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [polishing, setPolishing] = useState(false);
+  const [inlineError, setInlineError] = useState<string | null>(null);
+  const [showPlusMenu, setShowPlusMenu] = useState(false);
+  const [plusSearch, setPlusSearch] = useState("");
+  const [plusFileHits, setPlusFileHits] = useState<Array<{ path: string; isDir: boolean }>>([]);
+  const [dragOver, setDragOver] = useState(false);
+  const [browserEnabled, setBrowserEnabled] = useState(false);
+  const [browserToggling, setBrowserToggling] = useState(false);
+  const [computerUseEnabled, setComputerUseEnabled] = useState(false);
+  const [computerUseToggling, setComputerUseToggling] = useState(false);
+
   const historyIdxRef = useRef<number>(-1);
   const draftBeforeHistoryRef = useRef<string>("");
+  const plusMenuRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const errorTimerRef = useRef<number | null>(null);
+
+  const reportError = (msg: string) => {
+    setInlineError(msg);
+    if (errorTimerRef.current !== null) window.clearTimeout(errorTimerRef.current);
+    errorTimerRef.current = window.setTimeout(() => {
+      setInlineError(null);
+      errorTimerRef.current = null;
+    }, 6000);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (errorTimerRef.current !== null) window.clearTimeout(errorTimerRef.current);
+    };
+  }, []);
+
+  const refreshAuthoritativeState = async () => {
+    try {
+      const res = await fetch("/api/state");
+      if (res.ok) {
+        const s = (await res.json()) as AppState;
+        chatStore.applyAuthoritativeState(s);
+      }
+    } catch {
+      // ignore transient network errors
+    }
+  };
 
   const getSentHistory = (): string[] => {
     const out: string[] = [];
@@ -134,12 +154,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       seen.add(s);
       out.push(s);
     };
-    // Current session timeline (newest first)
     for (let i = timeline.length - 1; i >= 0; i--) {
       const it = timeline[i];
       if (it.kind === "user" && it.text) pushUnique(it.text);
     }
-    // Cross-session localStorage history fallback
     try {
       const saved = JSON.parse(localStorage.getItem("dancoder_input_history") || "[]");
       if (Array.isArray(saved)) {
@@ -166,41 +184,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       // ignore
     }
   };
-  const [showHelpPopover, setShowHelpPopover] = useState(false);
-  const [polishing, setPolishing] = useState(false);
-  const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
-  const [branches, setBranches] = useState<string[]>([]);
-  const [worktrees, setWorktrees] = useState<Array<{ path: string; head: string; branch: string; isMain: boolean }>>([]);
-  const [newWorktreeName, setNewWorktreeName] = useState("");
-  const [creatingWorktree, setCreatingWorktree] = useState(false);
-  const [showBranchMenu, setShowBranchMenu] = useState(false);
-  const [showWsMenu, setShowWsMenu] = useState(false);
-  const [newFolderName, setNewFolderName] = useState("");
-  const wsMenuRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!showWsMenu) return;
-    const onDown = (e: MouseEvent) => {
-      if (wsMenuRef.current && !wsMenuRef.current.contains(e.target as Node)) setShowWsMenu(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setShowWsMenu(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [showWsMenu]);
-  const [showPlusMenu, setShowPlusMenu] = useState(false);
-  const [plusSearch, setPlusSearch] = useState("");
-  const [plusFileHits, setPlusFileHits] = useState<Array<{ path: string; isDir: boolean }>>([]);
-  const [dragOver, setDragOver] = useState(false);
-  const [browserEnabled, setBrowserEnabled] = useState(false);
-  const [browserToggling, setBrowserToggling] = useState(false);
-  const [computerUseEnabled, setComputerUseEnabled] = useState(false);
-  const [computerUseToggling, setComputerUseToggling] = useState(false);
   const [sendKey, setSendKey] = useState<"enter" | "ctrl-enter">(() => {
     try {
       return localStorage.getItem("dc_send_key") === "ctrl-enter" ? "ctrl-enter" : "enter";
@@ -216,6 +200,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     window.addEventListener("dc-general-config-changed", onGeneralCfg);
     return () => window.removeEventListener("dc-general-config-changed", onGeneralCfg);
   }, []);
+
   const [agentTeamEnabled, setAgentTeamEnabled] = useState<boolean>(() => {
     try {
       return localStorage.getItem("dc_agent_team_enabled") === "1";
@@ -231,12 +216,9 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       } catch {
         // ignore
       }
-      toast.success(next ? "已开启智能体团队协作模式（并行子代理 + 独立验货）" : "已关闭智能体团队模式");
       return next;
     });
   };
-  const plusMenuRef = useRef<HTMLDivElement>(null);
-  const userMsgRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const pendingApprovals = useMemo(
     () =>
@@ -331,12 +313,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       if (res.ok) {
         const d = (await res.json()) as { enabled?: boolean };
         setComputerUseEnabled(Boolean(d.enabled));
-        toast.success(d.enabled ? "已开启操作电脑" : "已关闭操作电脑");
       } else {
-        toast.error("切换操作电脑失败");
+        reportError("切换操作电脑开关失败");
       }
     } catch {
-      toast.error("无法连接到后端服务");
+      reportError("无法连接到本地后端服务");
     } finally {
       setComputerUseToggling(false);
     }
@@ -356,104 +337,14 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         const d = (await res.json()) as { enabled?: boolean };
         setBrowserEnabled(Boolean(d.enabled));
       } else {
-        toast.error("切换浏览器操控失败");
+        reportError("切换浏览器操控开关失败");
       }
     } catch {
-      toast.error("无法连接到后端服务");
+      reportError("无法连接到本地后端服务");
     } finally {
       setBrowserToggling(false);
     }
   };
-
-  const openBranchPicker = async () => {
-    const next = !showBranchMenu;
-    setShowBranchMenu(next);
-    if (next) {
-      try {
-        const [brRes, wtRes] = await Promise.all([
-          fetch("/api/git-branches"),
-          fetch("/api/git-worktrees"),
-        ]);
-        const brData = (await brRes.json()) as { branches?: string[] };
-        setBranches(brData.branches ?? []);
-        const wtData = (await wtRes.json()) as {
-          worktrees?: Array<{ path: string; head: string; branch: string; isMain: boolean }>;
-        };
-        setWorktrees(wtData.worktrees ?? []);
-      } catch {
-        setBranches([]);
-        setWorktrees([]);
-      }
-    }
-  };
-
-  const createWorktree = async () => {
-    if (creatingWorktree) return;
-    setCreatingWorktree(true);
-    try {
-      const res = await fetch("/api/git-worktrees/create", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: newWorktreeName.trim() }),
-      });
-      const data = (await res.json()) as { ok?: boolean; path?: string; branch?: string; error?: string };
-      if (!res.ok || !data.path) {
-        toast.error(data.error || "创建 Worktree 失败");
-        return;
-      }
-      setNewWorktreeName("");
-      setShowBranchMenu(false);
-      toast.success(`已创建隔离工作树: ${data.branch}`);
-      onSwitchWorkspace?.(data.path);
-    } catch (err) {
-      toast.error(`创建 Worktree 失败: ${(err as Error).message}`);
-    } finally {
-      setCreatingWorktree(false);
-    }
-  };
-
-  const removeWorktree = async (wtPath: string) => {
-    try {
-      const res = await fetch("/api/git-worktrees/remove", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: wtPath }),
-      });
-      const data = (await res.json()) as { ok?: boolean; error?: string };
-      if (!res.ok) {
-        toast.error(data.error || "移除 Worktree 失败");
-        return;
-      }
-      setWorktrees((prev) => prev.filter((w) => w.path !== wtPath));
-    } catch (err) {
-      toast.error(`移除失败: ${(err as Error).message}`);
-    }
-  };
-
-  const checkoutBranch = async (branch: string) => {
-    setShowBranchMenu(false);
-    if (branch === state.gitBranch) return;
-    try {
-      const res = await fetch("/api/git-checkout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ branch }),
-      });
-      if (res.ok) {
-        onQuickCommand("/status");
-      } else {
-        const d = (await res.json().catch(() => ({}))) as { error?: string };
-        toast.error(d.error || "切换分支失败");
-      }
-    } catch (err) {
-      toast.error(`切换分支失败: ${(err as Error).message}`);
-    }
-  };
-
-  const userTurns = useMemo(
-    () => timeline.filter((it): it is Extract<TimelineItem, { kind: "user" }> => it.kind === "user"),
-    [timeline],
-  );
 
   const handlePolishPrompt = async () => {
     const raw = input.trim();
@@ -471,12 +362,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       const data = (await res.json()) as { reply?: string; error?: string };
       if (data.reply) {
         setInput(data.reply);
-        toast.success("已优化提示词");
       } else {
-        toast.error(data.error || "优化提示词失败");
+        reportError(data.error || "优化提示词失败");
       }
     } catch (err) {
-      toast.error(`优化失败: ${(err as Error).message}`);
+      reportError(`优化失败: ${(err as Error).message}`);
     } finally {
       setPolishing(false);
     }
@@ -495,18 +385,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     return () => clearInterval(timer);
   }, [busy, turnStartedAt]);
 
-  const scrollBoxRef = useRef<HTMLDivElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // Smart auto-scroll: only follow new tokens if user hasn't scrolled up to read history!
-  useEffect(() => {
-    const el = scrollBoxRef.current;
-    if (!el || !isNearBottom) return;
-    el.scrollTop = el.scrollHeight;
-  }, [timeline, isNearBottom]);
-
-  // Auto-grow textarea height smoothly
   useEffect(() => {
     const ta = textareaRef.current;
     if (!ta) return;
@@ -514,7 +392,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     ta.style.height = `${Math.min(200, Math.max(44, ta.scrollHeight))}px`;
   }, [input]);
 
-  // Detect @file mention token at end of input & query backend
   const atMatch = /(?:^|\s)@([^\s]*)$/.exec(input);
   const atQuery = atMatch ? atMatch[1] : null;
 
@@ -579,75 +456,32 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     });
   };
 
+  const handleExportMarkdown = async () => {
+    try {
+      const res = await fetch(`/api/sessions/${encodeURIComponent(state.sessionId)}/export`);
+      const data = (await res.json()) as { markdown?: string; title?: string; error?: string };
+      if (!res.ok || !data.markdown) {
+        reportError(data.error || "导出对话失败");
+        return;
+      }
+      const blob = new Blob([data.markdown], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${(data.title || state.sessionId).replace(/[\\/:*?"<>|]+/g, "_").slice(0, 48)}.md`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      reportError(`导出失败: ${(err as Error).message}`);
+    }
+  };
+
   const wsName = state.workspaceRoot.split(/[\\/]/).filter(Boolean).pop() || state.workspaceRoot;
   const currentSess = state.sessions.find((s) => s.sessionId === state.sessionId);
   const sessionTitle =
     currentSess?.preview?.replace(/<attached_(?:directory|file)\b[\s\S]*$/i, "").trim() || "新对话 · DanCoder 工作台";
   const ctxPct = Math.min(100, Math.round((state.contextTokens / Math.max(1, state.maxContextTokens)) * 100));
-
   const latestCp = state.checkpoints[state.checkpoints.length - 1];
-  const editedFilesCount = latestCp ? Object.keys(latestCp.files || {}).length : 0;
-
-  type GroupedEntry =
-    | { kind: "activity_group"; id: string; items: ActivityTimelineItem[] }
-    | { kind: "single"; item: TimelineItem };
-
-  const groupedTimeline = useMemo<GroupedEntry[]>(() => {
-    const out: GroupedEntry[] = [];
-    let buf: ActivityTimelineItem[] = [];
-    const flush = () => {
-      if (buf.length === 0) return;
-      out.push({ kind: "activity_group", id: `grp-${buf[0].id}`, items: buf });
-      buf = [];
-    };
-    for (const item of timeline) {
-      if (item.kind === "thinking" || item.kind === "tool") {
-        buf.push(item);
-      } else {
-        flush();
-        out.push({ kind: "single", item });
-      }
-    }
-    flush();
-    return out;
-  }, [timeline]);
-
-  const latestTurnFiles = useMemo<ChangedFileSummary[]>(() => {
-    let lastUserIdx = -1;
-    for (let i = timeline.length - 1; i >= 0; i--) {
-      if (timeline[i].kind === "user") {
-        lastUserIdx = i;
-        break;
-      }
-    }
-    const slice = lastUserIdx >= 0 ? timeline.slice(lastUserIdx + 1) : timeline;
-    const map = new Map<string, { added: number; removed: number }>();
-    for (const item of slice) {
-      if (item.kind !== "tool") continue;
-      const n = item.toolName.toLowerCase();
-      if (!n.includes("edit") && !n.includes("write") && !n.includes("patch") && !n.includes("create_file")) {
-        continue;
-      }
-      const args = item.args || {};
-      const rawPath =
-        (typeof args.path === "string" && args.path) ||
-        (typeof args.file_path === "string" && args.file_path) ||
-        (typeof args.filePath === "string" && args.filePath) ||
-        "";
-      if (!rawPath) continue;
-      let added = 0;
-      let removed = 0;
-      if (item.diff) {
-        for (const ln of item.diff.split(/\r?\n/)) {
-          if (ln.startsWith("+") && !ln.startsWith("+++")) added++;
-          else if (ln.startsWith("-") && !ln.startsWith("---")) removed++;
-        }
-      }
-      const prev = map.get(rawPath) || { added: 0, removed: 0 };
-      map.set(rawPath, { added: prev.added + added, removed: prev.removed + removed });
-    }
-    return Array.from(map.entries()).map(([path, stats]) => ({ path, ...stats }));
-  }, [timeline]);
 
   const modelOptions: DropdownOption[] = (
     models.includes(state.model) ? models : [state.model, ...models]
@@ -680,7 +514,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           <div className="text-[14px] font-medium text-blue-700">松开即可附加图片到当前对话</div>
         </div>
       )}
-      {/* CC-Haha Conversation Header */}
+
+      {/* Conversation Header */}
       <div className="flex shrink-0 items-center justify-between border-b border-[#EFEFEF] px-8 py-3">
         <div className="min-w-0 pr-4">
           <div className="truncate text-[14.5px] font-semibold text-zinc-900">{sessionTitle}</div>
@@ -706,7 +541,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           </div>
         </div>
 
-        {/* 对话 | 轨迹 Segmented Pill (shown once conversation has content) + Export + Quick Side Chat Trigger */}
         <div className="relative flex shrink-0 items-center gap-1.5">
           {timeline.length > 0 && (
             <>
@@ -734,26 +568,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               </div>
               <button
                 type="button"
-                onClick={async () => {
-                  try {
-                    const res = await fetch(`/api/sessions/${encodeURIComponent(state.sessionId)}/export`);
-                    const data = (await res.json()) as { markdown?: string; title?: string; error?: string };
-                    if (!res.ok || !data.markdown) {
-                      toast.error(data.error || "导出对话失败");
-                      return;
-                    }
-                    const blob = new Blob([data.markdown], { type: "text/markdown;charset=utf-8" });
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement("a");
-                    a.href = url;
-                    a.download = `${(data.title || state.sessionId).replace(/[\\/:*?"<>|]+/g, "_").slice(0, 48)}.md`;
-                    a.click();
-                    URL.revokeObjectURL(url);
-                    toast.success("已导出当前对话为 Markdown");
-                  } catch (err) {
-                    toast.error(`导出失败: ${(err as Error).message}`);
-                  }
-                }}
+                onClick={() => void handleExportMarkdown()}
                 title="导出当前对话为 Markdown"
                 className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
               >
@@ -761,338 +576,71 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               </button>
             </>
           )}
-          <button
-            onClick={() => (onOpenSideChat ? onOpenSideChat() : setShowHelpPopover((v) => !v))}
-            title="打开右侧临时侧边聊天（不污染主会话）"
-            className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
-          >
-            <MessageCircleQuestion className="h-4 w-4" />
-          </button>
+          {onOpenSideChat && (
+            <button
+              onClick={onOpenSideChat}
+              title="打开右侧临时侧边聊天（不污染主会话）"
+              className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
+            >
+              <MessageCircleQuestion className="h-4 w-4" />
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Trace View Mode vs Chat Stream */}
+      {/* Trace View Mode vs Modular Message Stream */}
       {viewMode === "trace" && timeline.length > 0 ? (
         <TraceView timeline={timeline} />
       ) : (
-      <div
-        ref={scrollBoxRef}
-        onScroll={() => {
-          const el = scrollBoxRef.current;
-          if (!el) return;
-          const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-          setIsNearBottom(dist < 90);
-          // Update active turn indicator for right-edge scrubber
-          let current: string | null = null;
-          for (const u of userTurns) {
-            const node = userMsgRefs.current[u.id];
-            if (node && node.offsetTop <= el.scrollTop + 140) {
-              current = u.id;
-            }
-          }
-          if (current !== activeTurnId) setActiveTurnId(current);
-        }}
-        className={
-          timeline.length === 0
-            ? "flex-1 flex flex-col justify-end px-8 pb-4"
-            : "flex-1 overflow-y-auto px-8 py-6"
-        }
-      >
-        <div className="mx-auto max-w-[780px] space-y-5">
-          {timeline.length === 0 ? (
-            <div className="text-center">
-              <div className="mx-auto mb-3.5 flex h-11 w-11 items-center justify-center rounded-2xl border border-zinc-200 bg-[#F7F7F8]">
-                <Sparkles className="h-5 w-5 text-blue-600" />
-              </div>
-              <h1 className="text-[22px] font-semibold tracking-tight text-zinc-900">
-                今天想在 {wsName} 里做点什么？
-              </h1>
-              <p className="mt-1.5 text-[13px] text-zinc-500">
-                DanCoder 可以读取项目、修改代码并运行命令。
-              </p>
-            </div>
-          ) : (
-            groupedTimeline.map((entry) => {
-              if (entry.kind === "activity_group") {
-                return (
-                  <ActivityGroup
-                    key={entry.id}
-                    items={entry.items}
-                    defaultExpanded={viewMode === "trace"}
-                    pendingApprovalCallIds={pendingApprovalCallIds}
-                    onOpenDiffTab={onOpenDiffTab}
-                    onOpenFileTab={onOpenFileTab}
-                  />
-                );
-              }
-              const item = entry.item;
-              if (item.kind === "user") {
-                return (
-                  <div
-                    key={item.id}
-                    ref={(el) => {
-                      userMsgRefs.current[item.id] = el;
-                    }}
-                    className="group flex flex-col items-end gap-1"
-                  >
-                    <div className="max-w-[82%] rounded-2xl rounded-br-md bg-[var(--dc-bubble)] px-4 py-2.5 text-[14.5px] leading-relaxed text-zinc-900 whitespace-pre-wrap">
-                      {item.images && item.images.length > 0 ? (
-                        <div className="mb-2 flex flex-wrap gap-2">
-                          {item.images.map((src, idx) => (
-                            <img
-                              key={idx}
-                              src={src}
-                              alt={`attachment-${idx}`}
-                              className="max-h-48 max-w-[240px] rounded-xl border border-zinc-200 object-contain bg-white"
-                            />
-                          ))}
-                        </div>
-                      ) : item.imagesCount ? (
-                        <div className="mb-1 font-mono text-[11px] text-zinc-500">
-                          [已附加 {item.imagesCount} 张图片]
-                        </div>
-                      ) : null}
-                      <UserMessageContent text={item.text} onOpenFileTab={onOpenFileTab} />
-                    </div>
-                    <div className="flex items-center gap-2 pr-1">
-                      <div className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-                        <button
-                          onClick={() => {
-                            navigator.clipboard?.writeText(item.text);
-                          }}
-                          className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
-                        >
-                          复制
-                        </button>
-                        <button
-                          onClick={() => {
-                            setInput(item.text);
-                            setTimeout(() => textareaRef.current?.focus(), 0);
-                          }}
-                          className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
-                        >
-                          重新编辑
-                        </button>
-                        {!busy && (
-                          <button
-                            onClick={() => onSend(item.text)}
-                            className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
-                          >
-                            重新发送
-                          </button>
-                        )}
-                      </div>
-                      {item.timestamp ? (
-                        <span className="text-[11px] text-zinc-400 select-none tabular-nums">
-                          {formatMsgTime(item.timestamp)}
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-                );
-              }
-              if (item.kind === "assistant") {
-                const idxInTl = timeline.findIndex((t) => t.id === item.id);
-                const nextItem = idxInTl >= 0 ? timeline[idxInTl + 1] : undefined;
-                const isFinalAssistantInTurn = !nextItem || nextItem.kind === "user";
-                const prevUserMsg = (() => {
-                  for (let k = idxInTl - 1; k >= 0; k--) {
-                    const prev = timeline[k];
-                    if (prev.kind === "user" && prev.text.trim()) return prev.text;
-                  }
-                  return "";
-                })();
-                return (
-                  <div key={item.id} className="group">
-                    <MarkdownView content={item.text} />
-                    {isFinalAssistantInTurn ? (
-                      <div className="mt-1.5 flex items-center gap-2">
-                        {item.timestamp ? (
-                          <span className="text-[11px] text-zinc-400 select-none tabular-nums">
-                            {formatMsgTime(item.timestamp)}
-                          </span>
-                        ) : null}
-                        <div className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-                          <button
-                            onClick={() => {
-                              navigator.clipboard?.writeText(item.text);
-                            }}
-                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
-                          >
-                            <Copy className="h-3 w-3" /> 复制全文
-                          </button>
-                          {prevUserMsg && !busy && (
-                            <button
-                              onClick={() => onSend(prevUserMsg)}
-                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
-                            >
-                              <RotateCcw className="h-3 w-3" /> 重新生成
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ) : null}
-                  </div>
-                );
-              }
-              if (item.kind === "approval") {
-                if (!item.resolved) return null;
-                return <ApprovalCard key={item.id} item={item} onResolve={onResolveApproval} />;
-              }
-              if (item.kind === "question") {
-                if (!item.resolved) return null;
-                return <QuestionCard key={item.id} item={item} onResolve={onResolveQuestion} />;
-              }
-              if (item.kind === "plan_approval") {
-                const done = Boolean(item.resolved);
-                if (done) {
-                  return (
-                    <div
-                      key={item.id}
-                      className="inline-flex max-w-full items-center gap-2 rounded-lg px-2 py-1 text-[12px] text-zinc-400"
-                    >
-                      <Check className="h-3.5 w-3.5 shrink-0 text-purple-600" />
-                      <span className="truncate">计划已处理 · {item.plan.goal}</span>
-                      <span className="shrink-0 font-mono text-[11px]">[{item.resolved}]</span>
-                    </div>
-                  );
-                }
-                return (
-                  <div
-                    key={item.id}
-                    className="rounded-2xl border border-purple-200 bg-purple-50/60 p-4 space-y-2.5"
-                  >
-                    <div className="text-[13.5px] font-semibold text-purple-900">
-                      计划已就绪：{item.plan.goal}
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        onClick={() => onResolvePlan(item.planId, "approve_auto_edit")}
-                        className="rounded-lg bg-zinc-900 px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
-                      >
-                        批准并自动编辑执行
-                      </button>
-                      <button
-                        onClick={() => onResolvePlan(item.planId, "approve_default")}
-                        className="rounded-lg border border-zinc-300 bg-white px-3.5 py-1.5 text-[12px] text-zinc-800 hover:bg-zinc-50 cursor-pointer"
-                      >
-                        批准（逐步审批）
-                      </button>
-                      <button
-                        onClick={() => onResolvePlan(item.planId, "keep_planning")}
-                        className="rounded-lg border border-zinc-200 bg-white px-3.5 py-1.5 text-[12px] text-zinc-500 cursor-pointer"
-                      >
-                        继续完善计划
-                      </button>
-                    </div>
-                  </div>
-                );
-              }
-              if (item.kind !== "notice") return null;
-              const isDiff = item.text.includes("diff --git ") || item.text.includes("\n@@ ");
-              return (
-                <div
-                  key={item.id}
-                  className={`rounded-xl border px-3.5 py-2.5 text-[12.5px] ${
-                    item.isError
-                      ? "border-rose-200 bg-rose-50 text-rose-700"
-                      : "border-zinc-200 bg-[#FAFAFA] text-zinc-600"
-                  }`}
-                >
-                  {isDiff ? (
-                    <DiffView diff={item.text} />
-                  ) : (
-                    <pre className="whitespace-pre-wrap break-words font-mono leading-relaxed">{item.text}</pre>
-                  )}
-                </div>
-              );
-            })
-          )}
-
-          {!busy && latestTurnFiles.length > 0 && (
-            <TurnChangedFilesCard
-              files={latestTurnFiles}
-              rewindCheckpointId={latestCp?.id}
-              onRewind={(cpId) => onQuickCommand(`/rewind ${cpId}`)}
-              onOpenDiffTab={onOpenDiffTab}
-              onOpenFileTab={onOpenFileTab}
-            />
-          )}
-
-          {/* Live Thinking / Working Indicator so the user ALWAYS sees immediate feedback */}
-          {busy && (
-            <div className="flex items-center gap-2.5 py-1 text-[13px] text-zinc-500">
-              <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
-              <span className="font-medium text-zinc-700">
-                {agentStatus.state === "tool_running"
-                  ? "正在执行工具..."
-                  : agentStatus.state === "waiting_approval"
-                    ? "等待你的权限确认..."
-                    : agentStatus.state === "compacting"
-                      ? "正在压缩上下文..."
-                      : "DanCoder 正在思考与生成..."}
-              </span>
-              <span className="font-mono text-[11.5px] text-zinc-400">
-                {elapsedSec.toFixed(1)}s{agentStatus.step > 0 ? ` · step ${agentStatus.step}` : ""}
-              </span>
-            </div>
-          )}
-        </div>
-      </div>
-      )}
-
-      {/* Right-Edge Conversation Turn Scrubber (- - - -) */}
-      {userTurns.length >= 2 && (
-        <div className="pointer-events-auto absolute right-2.5 top-1/2 z-20 -translate-y-1/2 flex flex-col items-end gap-1.5 py-2">
-          {userTurns.map((u, idx) => {
-            const isCur = activeTurnId ? activeTurnId === u.id : idx === userTurns.length - 1;
-            const preview = u.text.replace(/\s+/g, " ").slice(0, 28);
-            return (
-              <button
-                key={u.id}
-                onClick={() => {
-                  const node = userMsgRefs.current[u.id];
-                  node?.scrollIntoView({ behavior: "smooth", block: "start" });
-                  setActiveTurnId(u.id);
-                }}
-                title={`#${idx + 1} ${preview}`}
-                className="group relative flex h-2.5 items-center justify-end pl-3 cursor-pointer"
-              >
-                <span className="pointer-events-none absolute right-5 hidden whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] text-zinc-700 shadow-md group-hover:block">
-                  {preview}
-                  {u.text.length > 28 ? "…" : ""}
-                </span>
-                <span
-                  className={`block h-[2px] rounded-full transition-all ${
-                    isCur
-                      ? "w-3.5 bg-zinc-800"
-                      : "w-2 bg-zinc-300 group-hover:w-3.5 group-hover:bg-zinc-600"
-                  }`}
-                />
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Floating Jump-to-Bottom Pill when scrolled up */}
-      {!isNearBottom && (
-        <button
-          onClick={() => {
-            const el = scrollBoxRef.current;
-            if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-            setIsNearBottom(true);
+        <MessageStream
+          wsName={wsName}
+          timeline={timeline}
+          busy={busy}
+          elapsedSec={elapsedSec}
+          agentStatus={agentStatus}
+          latestCheckpoint={latestCp}
+          pendingApprovalCallIds={pendingApprovalCallIds}
+          onSend={(text) => onSend(text)}
+          onEditUserMessage={(text) => {
+            setInput(text);
+            setTimeout(() => textareaRef.current?.focus(), 0);
           }}
-          className="absolute bottom-36 left-1/2 -translate-x-1/2 inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-3 py-1 text-[12px] font-medium text-zinc-700 shadow-md hover:bg-zinc-50 cursor-pointer"
-        >
-          <ArrowDown className="h-3.5 w-3.5" /> 回到底部
-        </button>
+          onQuickCommand={onQuickCommand}
+          onOpenDiffTab={onOpenDiffTab}
+          onOpenFileTab={onOpenFileTab}
+          onResolveApproval={onResolveApproval}
+          onResolveQuestion={onResolveQuestion}
+          onResolvePlan={onResolvePlan}
+        />
       )}
 
-      {/* CC-Haha Floating Rounded Composer */}
+      {/* Floating Rounded Composer */}
       <div className={timeline.length === 0 ? "flex-1 px-8 pt-2 pb-10" : "px-8 pb-5 pt-2"}>
         <div className="relative mx-auto max-w-[780px]">
-          {/* Docked Pending Approval & Question Cards directly above Composer */}
+          {inlineError && (
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-[12px] text-rose-700">
+              <span className="inline-flex min-w-0 items-center gap-1.5">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{inlineError}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setInlineError(null)}
+                className="rounded p-0.5 text-rose-500 hover:bg-rose-100 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Docked Active Background Tasks & Subagents Strip */}
+          <BackgroundTasksStrip
+            backgroundTasks={state.backgroundTasks}
+            subagents={state.subagents}
+            onRefreshState={() => void refreshAuthoritativeState()}
+          />
+
+          {/* Docked Pending Approval & Question Cards */}
           {(pendingApprovals.length > 0 || pendingQuestions.length > 0) && (
             <div className="mb-3 space-y-2.5">
               {pendingApprovals.map((item) => (
@@ -1104,7 +652,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             </div>
           )}
 
-          {/* CC-Haha Style Dashed Queued Steering Pills */}
+          {/* Dashed Queued Steering Pills */}
           {queuedSteers.length > 0 && (
             <div className="mb-2 space-y-1.5">
               {queuedSteers.map((q) => (
@@ -1134,7 +682,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     </button>
                     <button
                       onClick={() => onRemoveQueuedSteer?.(q.id)}
-                      title="隐藏提示"
+                      title="移除排队"
                       className="rounded p-1 hover:bg-zinc-200/70 hover:text-rose-500 cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
@@ -1188,6 +736,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             </div>
           )}
 
+          {/* Composer Card */}
           <div className="rounded-2xl border border-zinc-200/90 bg-white px-4 py-3 shadow-[0_2px_16px_rgba(0,0,0,0.04)] focus-within:border-zinc-300 focus-within:shadow-[0_4px_20px_rgba(0,0,0,0.06)] transition-all">
             {(() => {
               const composerMentions = extractMentions(input);
@@ -1354,7 +903,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               className="w-full resize-none bg-transparent text-[14px] leading-relaxed text-zinc-900 placeholder-zinc-400 outline-none"
             />
 
-            {/* Bottom Controls — 100% Custom Popovers (Zero native <select>!) */}
+            {/* Bottom Controls */}
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
               <div ref={plusMenuRef} className="relative flex items-center gap-1">
                 <input
@@ -1414,7 +963,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                         timeline.length === 0 ? "top-full mt-2" : "bottom-full mb-2"
                       }`}
                     >
-                      {/* Search bar */}
                       <div className="flex items-center gap-2 border-b border-zinc-100 px-3 py-2.5">
                         <Search className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
                         <input
@@ -1482,7 +1030,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                         </div>
                       ) : (
                         <>
-                          {/* 给这次任务用 */}
                           <div className="p-2">
                             <div className="px-2 pb-1 text-[11px] font-medium text-zinc-400">给这次任务用</div>
                             <button
@@ -1497,7 +1044,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                             </button>
                           </div>
 
-                          {/* 运行方式 */}
                           <div className="border-t border-zinc-100 p-2">
                             <div className="px-2 pb-1 text-[11px] font-medium text-zinc-400">运行方式</div>
                             <button
@@ -1564,7 +1110,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                             </button>
                           </div>
 
-                          {/* Footer: / 斜杠命令 */}
                           <div className="border-t border-zinc-100 p-1.5">
                             <button
                               onClick={() => {
@@ -1647,7 +1192,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   </button>
                 ) : (
                   <button
-                    onClick={() => onSend(undefined, { agentTeam: agentTeamEnabled })}
+                    onClick={() => {
+                      recordInputHistory(input);
+                      onSend(undefined, { agentTeam: agentTeamEnabled });
+                    }}
                     disabled={!input.trim() && images.length === 0}
                     title={sendKey === "ctrl-enter" ? "发送 (Ctrl+Enter)" : "发送 (Enter)"}
                     className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 cursor-pointer"
@@ -1659,266 +1207,32 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             </div>
           </div>
 
-          {/* Interactive Workspace / New-Folder & Git Branch Bar under Composer */}
-          <div className="relative mt-2 flex items-center justify-between px-1.5 text-[11.5px] text-zinc-400">
-            <div className="flex items-center gap-2 min-w-0">
-              <div ref={wsMenuRef} className="relative">
-                <button
-                  type="button"
-                  onClick={() => setShowWsMenu((v) => !v)}
-                  title="选择项目目录或新建文件夹"
-                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 transition-colors cursor-pointer"
-                >
-                  <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                  <span className="max-w-[160px] truncate font-medium">{wsName}</span>
-                  <ChevronDown className="h-3 w-3 text-zinc-400" />
-                </button>
+          {/* Interactive Workspace / New-Folder & Git Branch / Worktree Bar */}
+          <WorkspaceBranchBar
+            wsName={wsName}
+            workspaceRoot={state.workspaceRoot}
+            gitBranch={state.gitBranch}
+            workspaces={workspaces}
+            isEmptyTimeline={timeline.length === 0}
+            onSwitchWorkspace={onSwitchWorkspace}
+            onAddWorkspace={onAddWorkspace}
+            onCreateWorkspace={onCreateWorkspace}
+            onQuickCommand={onQuickCommand}
+            onError={reportError}
+          />
 
-                {showWsMenu && (
-                  <div
-                    className={`dc-pop absolute left-0 z-50 w-[300px] rounded-2xl border border-zinc-200/90 bg-white p-2.5 shadow-[0_14px_40px_rgba(0,0,0,0.12)] ${
-                      timeline.length === 0 ? "top-full mt-1.5" : "bottom-full mb-1.5"
-                    }`}
-                  >
-                    <div className="px-2 pb-1.5 text-[11.5px] font-medium text-zinc-400">运行位置</div>
-                    <div className="max-h-44 overflow-y-auto space-y-0.5">
-                      {workspaces.map((ws) => {
-                        const isCur = ws.path.toLowerCase() === state.workspaceRoot.toLowerCase();
-                        return (
-                          <button
-                            key={ws.path}
-                            type="button"
-                            onClick={() => {
-                              setShowWsMenu(false);
-                              if (!isCur) onSwitchWorkspace?.(ws.path);
-                            }}
-                            className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12.5px] cursor-pointer ${
-                              isCur ? "bg-zinc-100 font-medium text-zinc-900" : "text-zinc-700 hover:bg-zinc-50"
-                            }`}
-                          >
-                            <span className="inline-flex min-w-0 items-center gap-2">
-                              <Folder className={`h-3.5 w-3.5 shrink-0 ${isCur ? "text-blue-600" : "text-zinc-400"}`} />
-                              <span className="truncate">{ws.name}</span>
-                            </span>
-                            {isCur && <Check className="h-3.5 w-3.5 shrink-0 text-blue-600" />}
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    <div className="my-2 border-t border-zinc-100 pt-2 space-y-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowWsMenu(false);
-                          onAddWorkspace?.();
-                        }}
-                        className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-left text-[12.5px] text-zinc-700 hover:bg-zinc-100 cursor-pointer"
-                      >
-                        <FolderPlus className="h-3.5 w-3.5 text-zinc-500" />
-                        <span>选择本地文件夹...</span>
-                      </button>
-
-                      <div className="flex items-center gap-1.5 px-1">
-                        <input
-                          value={newFolderName}
-                          onChange={(e) => setNewFolderName(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" && newFolderName.trim()) {
-                              e.preventDefault();
-                              onCreateWorkspace?.(newFolderName.trim());
-                              setNewFolderName("");
-                              setShowWsMenu(false);
-                            }
-                          }}
-                          placeholder="新建文件夹名称并选中..."
-                          className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-[#FAFAFA] px-2.5 py-1 text-[12px] text-zinc-800 outline-none focus:border-blue-500 focus:bg-white"
-                        />
-                        <button
-                          type="button"
-                          disabled={!newFolderName.trim()}
-                          onClick={() => {
-                            if (!newFolderName.trim()) return;
-                            onCreateWorkspace?.(newFolderName.trim());
-                            setNewFolderName("");
-                            setShowWsMenu(false);
-                          }}
-                          className="shrink-0 rounded-lg bg-zinc-900 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 cursor-pointer"
-                        >
-                          新建
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-              {state.gitBranch && (
-                <>
-                  <span>/</span>
-                  <div className="relative">
-                    <button
-                      onClick={() => void openBranchPicker()}
-                      title="点击切换本地 Git 分支"
-                      className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-mono text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 cursor-pointer"
-                    >
-                      <GitBranch className="h-3 w-3 shrink-0" />
-                      <span>{state.gitBranch}</span>
-                      <ChevronDown className="h-3 w-3 text-zinc-400" />
-                    </button>
-                    {showBranchMenu && (
-                      <div className="absolute bottom-7 left-0 z-40 w-64 rounded-2xl border border-[var(--dc-border)] bg-white p-2 shadow-[var(--dc-shadow-lg)] text-[12px]">
-                        <div className="px-2 pb-1 text-[10.5px] font-medium text-zinc-400">本地分支</div>
-                        <div className="max-h-36 overflow-y-auto space-y-0.5">
-                          {branches.length === 0 ? (
-                            <div className="px-2 py-1 text-zinc-400">暂无其他分支</div>
-                          ) : (
-                            branches.map((b) => (
-                              <button
-                                key={b}
-                                onClick={() => void checkoutBranch(b)}
-                                className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left font-mono cursor-pointer ${
-                                  b === state.gitBranch
-                                    ? "bg-zinc-100 font-semibold text-zinc-900"
-                                    : "text-zinc-600 hover:bg-zinc-50"
-                                }`}
-                              >
-                                <span className="truncate">{b}</span>
-                                {b === state.gitBranch && <Check className="h-3 w-3 shrink-0 text-blue-600" />}
-                              </button>
-                            ))
-                          )}
-                        </div>
-
-                        <div className="my-2 border-t border-zinc-100 pt-2">
-                          <div className="px-2 pb-1 text-[10.5px] font-medium text-zinc-400">
-                            独立 Worktree 工作树
-                          </div>
-                          {worktrees.length > 0 && (
-                            <div className="mb-2 max-h-28 overflow-y-auto space-y-0.5">
-                              {worktrees.map((wt) => {
-                                const isCur = wt.path.toLowerCase() === state.workspaceRoot.toLowerCase();
-                                return (
-                                  <div
-                                    key={wt.path}
-                                    className={`group flex items-center justify-between gap-1 rounded-lg px-2 py-1 ${
-                                      isCur ? "bg-blue-50/70 text-blue-900" : "hover:bg-zinc-50 text-zinc-700"
-                                    }`}
-                                  >
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setShowBranchMenu(false);
-                                        if (!isCur) onSwitchWorkspace?.(wt.path);
-                                      }}
-                                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
-                                      title={wt.path}
-                                    >
-                                      <span className="truncate font-mono text-[11.5px]">{wt.branch}</span>
-                                      {wt.isMain && (
-                                        <span className="shrink-0 rounded bg-zinc-100 px-1 py-0.2 text-[9.5px] text-zinc-500">
-                                          主树
-                                        </span>
-                                      )}
-                                    </button>
-                                    {!wt.isMain && !isCur && (
-                                      <button
-                                        type="button"
-                                        onClick={() => void removeWorktree(wt.path)}
-                                        title="清理此 Worktree"
-                                        className="rounded p-0.5 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-                                      >
-                                        <Trash2 className="h-3 w-3" />
-                                      </button>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
-                          <div className="flex items-center gap-1 px-1">
-                            <input
-                              value={newWorktreeName}
-                              onChange={(e) => setNewWorktreeName(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter") {
-                                  e.preventDefault();
-                                  void createWorktree();
-                                }
-                              }}
-                              placeholder="隔离分支名（可选）..."
-                              className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-[#FAFAFA] px-2 py-1 text-[11.5px] text-zinc-800 outline-none focus:border-blue-500 focus:bg-white"
-                            />
-                            <button
-                              type="button"
-                              disabled={creatingWorktree}
-                              onClick={() => void createWorktree()}
-                              className="shrink-0 rounded-lg bg-zinc-900 px-2 py-1 text-[11px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
-                            >
-                              {creatingWorktree ? "..." : "新建"}
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* Empty-state Quick Pills & Recent Sessions directly below Centered Composer */}
+          {/* Empty-state Quick Pills & Recent Sessions */}
           {timeline.length === 0 && (
-            <div className="mt-6">
-              <div className="flex flex-wrap items-center justify-center gap-2">
-                {[
-                  { label: "解释这个仓库的结构", prompt: "用 repo_map 梳理当前项目的核心模块与架构关系" },
-                  { label: "修复失败的测试", prompt: "运行当前项目的测试套件，如果失败请定位原因并修复" },
-                  {
-                    label: state.gitBranch ? "审查未提交的改动" : "梳理工作区文件",
-                    prompt: state.gitBranch ? "/diff" : "列出当前工作区的所有文件并简要说明各自用途",
-                  },
-                  { label: "写一个新功能", prompt: "帮我设计并实现一个新功能，请先询问需求细节" },
-                ].map((pill) => (
-                  <button
-                    key={pill.label}
-                    onClick={() => onSend(pill.prompt)}
-                    className="rounded-full border border-zinc-200 bg-white px-3.5 py-1.5 text-[12.5px] text-zinc-600 hover:border-zinc-300 hover:bg-[#FAFAFA] hover:text-zinc-900 transition-colors cursor-pointer"
-                  >
-                    {pill.label}
-                  </button>
-                ))}
-              </div>
-
-              {state.sessions.length > 0 && onResumeSession && (
-                <div className="mx-auto mt-8 max-w-[580px] text-left">
-                  <div className="mb-2 flex items-center gap-2 px-1 text-[12px] text-zinc-400">
-                    <span className="font-medium text-zinc-500">最近会话</span>
-                    <span>{wsName}</span>
-                  </div>
-                  <div className="space-y-1">
-                    {state.sessions.slice(0, 5).map((s) => (
-                      <button
-                        key={s.sessionId}
-                        onClick={() => onResumeSession(s.sessionId)}
-                        className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-[13px] text-zinc-700 hover:bg-[#F5F5F5] transition-colors cursor-pointer"
-                      >
-                        <span className="inline-flex min-w-0 items-center gap-2">
-                          <MessageSquare className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                          <span className="truncate">{s.preview}</span>
-                        </span>
-                        <span className="shrink-0 text-[11.5px] text-zinc-400">
-                          {new Date(s.createdAt).toLocaleDateString()}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
+            <WelcomeFooterPills
+              wsName={wsName}
+              gitBranch={state.gitBranch}
+              sessions={state.sessions}
+              onSend={(p) => onSend(p)}
+              onResumeSession={onResumeSession}
+            />
           )}
         </div>
       </div>
     </main>
   );
 };
-

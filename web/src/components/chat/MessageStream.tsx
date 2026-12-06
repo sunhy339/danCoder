@@ -1,0 +1,395 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, Check, Copy, Loader2, RotateCcw } from "lucide-react";
+import type { CheckpointEntry, TimelineItem } from "../../types";
+import { DiffView, MarkdownView } from "../MarkdownView";
+import { ActivityGroup } from "../ActivityGroup";
+import { ApprovalCard, QuestionCard, TurnChangedFilesCard, UserMessageContent } from "./ChatCards";
+import { TimelineItemBoundary } from "./TimelineItemBoundary";
+import { WelcomeHero } from "./WelcomeEmptyState";
+import { extractTurnChangedFiles, groupTimelineEntries } from "../../lib/activityModel";
+
+function formatMsgTime(ts?: number): string {
+  if (!ts || !Number.isFinite(ts)) return "";
+  const d = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+interface MessageStreamProps {
+  wsName: string;
+  timeline: TimelineItem[];
+  busy: boolean;
+  elapsedSec: number;
+  agentStatus: { state: string; step: number };
+  latestCheckpoint?: CheckpointEntry;
+  pendingApprovalCallIds: Set<string>;
+  onSend: (text?: string) => void;
+  onEditUserMessage: (text: string) => void;
+  onQuickCommand: (cmd: string) => void;
+  onOpenDiffTab?: (relPath: string) => void;
+  onOpenFileTab?: (relPath: string) => void;
+  onResolveApproval: (callId: string, decision: string, reason?: string) => void;
+  onResolveQuestion: (id: string, selected: string[], customText?: string, cancelled?: boolean) => void;
+  onResolvePlan: (id: string, decision: string) => void;
+}
+
+export const MessageStream: React.FC<MessageStreamProps> = ({
+  wsName,
+  timeline,
+  busy,
+  elapsedSec,
+  agentStatus,
+  latestCheckpoint,
+  pendingApprovalCallIds,
+  onSend,
+  onEditUserMessage,
+  onQuickCommand,
+  onOpenDiffTab,
+  onOpenFileTab,
+  onResolveApproval,
+  onResolveQuestion,
+  onResolvePlan,
+}) => {
+  const [isNearBottom, setIsNearBottom] = useState(true);
+  const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
+  const scrollBoxRef = useRef<HTMLDivElement>(null);
+  const userMsgRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  const groupedTimeline = useMemo(() => groupTimelineEntries(timeline), [timeline]);
+  const latestTurnFiles = useMemo(() => extractTurnChangedFiles(timeline), [timeline]);
+  const userTurns = useMemo(
+    () => timeline.filter((it): it is Extract<TimelineItem, { kind: "user" }> => it.kind === "user"),
+    [timeline],
+  );
+
+  // Build O(1) index map for assistant footer turn-boundary lookups
+  const timelineIndexById = useMemo(() => {
+    const map = new Map<string, number>();
+    for (let i = 0; i < timeline.length; i++) {
+      map.set(timeline[i].id, i);
+    }
+    return map;
+  }, [timeline]);
+
+  // Smart auto-scroll: follow new tokens only while user stays near bottom
+  useEffect(() => {
+    const el = scrollBoxRef.current;
+    if (!el || !isNearBottom) return;
+    el.scrollTop = el.scrollHeight;
+  }, [timeline, isNearBottom]);
+
+  return (
+    <>
+      <div
+        ref={scrollBoxRef}
+        onScroll={() => {
+          const el = scrollBoxRef.current;
+          if (!el) return;
+          const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+          setIsNearBottom(dist < 90);
+          let current: string | null = null;
+          for (const u of userTurns) {
+            const node = userMsgRefs.current[u.id];
+            if (node && node.offsetTop <= el.scrollTop + 140) {
+              current = u.id;
+            }
+          }
+          if (current !== activeTurnId) setActiveTurnId(current);
+        }}
+        className={
+          timeline.length === 0
+            ? "flex-1 flex flex-col justify-end px-8 pb-4"
+            : "flex-1 overflow-y-auto px-8 py-6"
+        }
+      >
+        <div className="mx-auto max-w-[780px] space-y-5">
+          {timeline.length === 0 ? (
+            <WelcomeHero wsName={wsName} />
+          ) : (
+            groupedTimeline.map((entry, entryIdx) => {
+              if (entry.kind === "activity_group") {
+                return (
+                  <TimelineItemBoundary key={entry.id} itemId={entry.id}>
+                    <ActivityGroup
+                      items={entry.items}
+                      defaultExpanded={false}
+                      pendingApprovalCallIds={pendingApprovalCallIds}
+                      onOpenDiffTab={onOpenDiffTab}
+                      onOpenFileTab={onOpenFileTab}
+                    />
+                  </TimelineItemBoundary>
+                );
+              }
+              const item = entry.item;
+              if (item.kind === "user") {
+                return (
+                  <TimelineItemBoundary key={item.id} itemId={item.id}>
+                    <div
+                      ref={(el) => {
+                        userMsgRefs.current[item.id] = el;
+                      }}
+                      className="group flex flex-col items-end gap-1"
+                    >
+                      <div className="max-w-[82%] rounded-2xl rounded-br-md bg-[var(--dc-bubble)] px-4 py-2.5 text-[14.5px] leading-relaxed text-zinc-900 whitespace-pre-wrap">
+                        {item.images && item.images.length > 0 ? (
+                          <div className="mb-2 flex flex-wrap gap-2">
+                            {item.images.map((src, idx) => (
+                              <img
+                                key={idx}
+                                src={src}
+                                alt={`attachment-${idx}`}
+                                className="max-h-48 max-w-[240px] rounded-xl border border-zinc-200 object-contain bg-white"
+                              />
+                            ))}
+                          </div>
+                        ) : item.imagesCount ? (
+                          <div className="mb-1 font-mono text-[11px] text-zinc-500">
+                            [已附加 {item.imagesCount} 张图片]
+                          </div>
+                        ) : null}
+                        <UserMessageContent text={item.text} onOpenFileTab={onOpenFileTab} />
+                      </div>
+                      <div className="flex items-center gap-2 pr-1">
+                        <div className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                          <button
+                            onClick={() => {
+                              navigator.clipboard?.writeText(item.text);
+                            }}
+                            className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
+                          >
+                            复制
+                          </button>
+                          <button
+                            onClick={() => onEditUserMessage(item.text)}
+                            className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
+                          >
+                            重新编辑
+                          </button>
+                          {!busy && (
+                            <button
+                              onClick={() => onSend(item.text)}
+                              className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
+                            >
+                              重新发送
+                            </button>
+                          )}
+                        </div>
+                        {item.timestamp ? (
+                          <span className="text-[11px] text-zinc-400 select-none tabular-nums">
+                            {formatMsgTime(item.timestamp)}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                  </TimelineItemBoundary>
+                );
+              }
+              if (item.kind === "assistant") {
+                const idxInTl = timelineIndexById.get(item.id) ?? -1;
+                const nextItem = idxInTl >= 0 ? timeline[idxInTl + 1] : undefined;
+                const isFinalAssistantInTurn = !nextItem || nextItem.kind === "user";
+                const isActivelyStreaming = busy && entryIdx === groupedTimeline.length - 1;
+                const prevUserMsg = (() => {
+                  for (let k = idxInTl - 1; k >= 0; k--) {
+                    const prev = timeline[k];
+                    if (prev.kind === "user" && prev.text.trim()) return prev.text;
+                  }
+                  return "";
+                })();
+                return (
+                  <TimelineItemBoundary key={item.id} itemId={item.id}>
+                    <div className="group">
+                      <MarkdownView content={item.text} streaming={isActivelyStreaming} />
+                      {isFinalAssistantInTurn && !isActivelyStreaming ? (
+                        <div className="mt-1.5 flex items-center gap-2">
+                          {item.timestamp ? (
+                            <span className="text-[11px] text-zinc-400 select-none tabular-nums">
+                              {formatMsgTime(item.timestamp)}
+                            </span>
+                          ) : null}
+                          <div className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                            <button
+                              onClick={() => {
+                                navigator.clipboard?.writeText(item.text);
+                              }}
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
+                            >
+                              <Copy className="h-3 w-3" /> 复制全文
+                            </button>
+                            {prevUserMsg && !busy && (
+                              <button
+                                onClick={() => onSend(prevUserMsg)}
+                                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
+                              >
+                                <RotateCcw className="h-3 w-3" /> 重新生成
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+                  </TimelineItemBoundary>
+                );
+              }
+              if (item.kind === "approval") {
+                if (!item.resolved) return null;
+                return (
+                  <TimelineItemBoundary key={item.id} itemId={item.id}>
+                    <ApprovalCard item={item} onResolve={onResolveApproval} />
+                  </TimelineItemBoundary>
+                );
+              }
+              if (item.kind === "question") {
+                if (!item.resolved) return null;
+                return (
+                  <TimelineItemBoundary key={item.id} itemId={item.id}>
+                    <QuestionCard item={item} onResolve={onResolveQuestion} />
+                  </TimelineItemBoundary>
+                );
+              }
+              if (item.kind === "plan_approval") {
+                const done = Boolean(item.resolved);
+                if (done) {
+                  return (
+                    <TimelineItemBoundary key={item.id} itemId={item.id}>
+                      <div className="inline-flex max-w-full items-center gap-2 rounded-lg px-2 py-1 text-[12px] text-zinc-400">
+                        <Check className="h-3.5 w-3.5 shrink-0 text-purple-600" />
+                        <span className="truncate">计划已处理 · {item.plan.goal}</span>
+                        <span className="shrink-0 font-mono text-[11px]">[{item.resolved}]</span>
+                      </div>
+                    </TimelineItemBoundary>
+                  );
+                }
+                return (
+                  <TimelineItemBoundary key={item.id} itemId={item.id}>
+                    <div className="rounded-2xl border border-purple-200 bg-purple-50/60 p-4 space-y-2.5">
+                      <div className="text-[13.5px] font-semibold text-purple-900">
+                        计划已就绪：{item.plan.goal}
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          onClick={() => onResolvePlan(item.planId, "approve_auto_edit")}
+                          className="rounded-lg bg-zinc-900 px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+                        >
+                          批准并自动编辑执行
+                        </button>
+                        <button
+                          onClick={() => onResolvePlan(item.planId, "approve_default")}
+                          className="rounded-lg border border-zinc-300 bg-white px-3.5 py-1.5 text-[12px] text-zinc-800 hover:bg-zinc-50 cursor-pointer"
+                        >
+                          批准（逐步审批）
+                        </button>
+                        <button
+                          onClick={() => onResolvePlan(item.planId, "keep_planning")}
+                          className="rounded-lg border border-zinc-200 bg-white px-3.5 py-1.5 text-[12px] text-zinc-500 cursor-pointer"
+                        >
+                          继续完善计划
+                        </button>
+                      </div>
+                    </div>
+                  </TimelineItemBoundary>
+                );
+              }
+              if (item.kind !== "notice") return null;
+              const isDiff = item.text.includes("diff --git ") || item.text.includes("\n@@ ");
+              return (
+                <TimelineItemBoundary key={item.id} itemId={item.id}>
+                  <div
+                    className={`rounded-xl border px-3.5 py-2.5 text-[12.5px] ${
+                      item.isError
+                        ? "border-rose-200 bg-rose-50 text-rose-700"
+                        : "border-zinc-200 bg-[#FAFAFA] text-zinc-600"
+                    }`}
+                  >
+                    {isDiff ? (
+                      <DiffView diff={item.text} />
+                    ) : (
+                      <pre className="whitespace-pre-wrap break-words font-mono leading-relaxed">{item.text}</pre>
+                    )}
+                  </div>
+                </TimelineItemBoundary>
+              );
+            })
+          )}
+
+          {!busy && latestTurnFiles.length > 0 && (
+            <TurnChangedFilesCard
+              files={latestTurnFiles}
+              rewindCheckpointId={latestCheckpoint?.id}
+              onRewind={(cpId) => onQuickCommand(`/rewind ${cpId}`)}
+              onOpenDiffTab={onOpenDiffTab}
+              onOpenFileTab={onOpenFileTab}
+            />
+          )}
+
+          {/* Live Thinking / Working Indicator */}
+          {busy && (
+            <div className="flex items-center gap-2.5 py-1 text-[13px] text-zinc-500">
+              <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
+              <span className="font-medium text-zinc-700">
+                {agentStatus.state === "tool_running"
+                  ? "正在执行工具..."
+                  : agentStatus.state === "waiting_approval"
+                    ? "等待你的权限确认..."
+                    : agentStatus.state === "compacting"
+                      ? "正在压缩上下文..."
+                      : "DanCoder 正在思考与生成..."}
+              </span>
+              <span className="font-mono text-[11.5px] text-zinc-400">
+                {elapsedSec.toFixed(1)}s{agentStatus.step > 0 ? ` · step ${agentStatus.step}` : ""}
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Right-Edge Conversation Turn Scrubber */}
+      {userTurns.length >= 2 && (
+        <div className="pointer-events-auto absolute right-2.5 top-1/2 z-20 -translate-y-1/2 flex flex-col items-end gap-1.5 py-2">
+          {userTurns.map((u, idx) => {
+            const isCur = activeTurnId ? activeTurnId === u.id : idx === userTurns.length - 1;
+            const preview = u.text.replace(/\s+/g, " ").slice(0, 28);
+            return (
+              <button
+                key={u.id}
+                onClick={() => {
+                  const node = userMsgRefs.current[u.id];
+                  node?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  setActiveTurnId(u.id);
+                }}
+                title={`#${idx + 1} ${preview}`}
+                className="group relative flex h-2.5 items-center justify-end pl-3 cursor-pointer"
+              >
+                <span className="pointer-events-none absolute right-5 hidden whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] text-zinc-700 shadow-md group-hover:block">
+                  {preview}
+                  {u.text.length > 28 ? "…" : ""}
+                </span>
+                <span
+                  className={`block h-[2px] rounded-full transition-all ${
+                    isCur
+                      ? "w-3.5 bg-zinc-800"
+                      : "w-2 bg-zinc-300 group-hover:w-3.5 group-hover:bg-zinc-600"
+                  }`}
+                />
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Floating Jump-to-Bottom Pill when scrolled up */}
+      {!isNearBottom && (
+        <button
+          onClick={() => {
+            const el = scrollBoxRef.current;
+            if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+            setIsNearBottom(true);
+          }}
+          className="absolute bottom-36 left-1/2 -translate-x-1/2 inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-3 py-1 text-[12px] font-medium text-zinc-700 shadow-md hover:bg-zinc-50 cursor-pointer"
+        >
+          <ArrowDown className="h-3.5 w-3.5" /> 回到底部
+        </button>
+      )}
+    </>
+  );
+};
