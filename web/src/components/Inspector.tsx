@@ -43,6 +43,7 @@ import { TerminalDrawer } from "./TerminalDrawer";
 import { GitReviewPane } from "./workbench/GitReviewPane";
 import { InlineFeedbackBanner } from "./ui/ConfirmModal";
 import { ZoomableImage } from "./ui/ZoomableImage";
+import { DataTablePreview } from "./ui/DataTablePreview";
 import { getFileBadge, normalizeWorkspaceFullPath, resolveBrowserTarget } from "../lib/workbenchUtils";
 import { useRovingTree, type TreeNavRow } from "../lib/useRovingTree";
 
@@ -872,6 +873,9 @@ export const Inspector: React.FC<InspectorProps> = ({
                   value={sideInput}
                   onChange={(e) => setSideInput(e.target.value)}
                   onKeyDown={(e) => {
+                    const isComposing =
+                      e.nativeEvent.isComposing || (e.nativeEvent as KeyboardEvent).keyCode === 229;
+                    if (isComposing) return;
                     if (e.key === "Enter" && !e.shiftKey) {
                       e.preventDefault();
                       void sendSideChat();
@@ -1112,10 +1116,14 @@ export const Inspector: React.FC<InspectorProps> = ({
               currentOpenTab.kind === "file" &&
               /\.(png|jpe?g|webp|gif|bmp|ico|svg)$/i.test(currentOpenTab.path);
             const isSvg = currentOpenTab.kind === "file" && /\.svg$/i.test(currentOpenTab.path);
-            const mode = fileViewMode[currentOpenTab.id] ?? (isMd || isImage ? "preview" : "source");
-            const imagePreviewSrc = isImage
-              ? `/api/preview/${encodeURIComponent(currentOpenTab.path.replace(/\\/g, "/")).replace(/%2F/g, "/")}`
-              : "";
+            const isPdf = currentOpenTab.kind === "file" && /\.pdf$/i.test(currentOpenTab.path);
+            const isCsv = currentOpenTab.kind === "file" && /\.(csv|tsv)$/i.test(currentOpenTab.path);
+            const mode =
+              fileViewMode[currentOpenTab.id] ?? (isMd || isImage || isPdf || isCsv ? "preview" : "source");
+            const previewUrl =
+              isImage || isPdf
+                ? `/api/preview/${encodeURIComponent(currentOpenTab.path.replace(/\\/g, "/")).replace(/%2F/g, "/")}`
+                : "";
             const draft = editDrafts[currentOpenTab.id];
             const isDirty = draft !== undefined && draft !== currentOpenTab.content;
             const segments = currentOpenTab.path.split(/[\\/]/).filter(Boolean);
@@ -1154,13 +1162,13 @@ export const Inspector: React.FC<InspectorProps> = ({
                         <span>保存</span>
                       </button>
                     )}
-                    {currentOpenTab.kind === "file" && (!isImage || isSvg) && (
+                    {currentOpenTab.kind === "file" && !isPdf && (!isImage || isSvg) && (
                       <button
                         onClick={() => {
                           if (mode === "edit") {
                             setFileViewMode((prev) => ({
                               ...prev,
-                              [currentOpenTab.id]: isMd ? "preview" : "source",
+                              [currentOpenTab.id]: isMd || isCsv ? "preview" : "source",
                             }));
                           } else {
                             if (editDrafts[currentOpenTab.id] === undefined) {
@@ -1213,7 +1221,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                     >
                       <PanelLeftClose className="h-3.5 w-3.5" />
                     </button>
-                    {(isMd || isSvg) && (
+                    {(isMd || isSvg || isCsv) && (
                       <button
                         onClick={() =>
                           setFileViewMode((prev) => ({
@@ -1273,10 +1281,20 @@ export const Inspector: React.FC<InspectorProps> = ({
                         onSave={() => void saveEditedFile(currentOpenTab)}
                       />
                     )
+                  ) : isPdf ? (
+                    <div className="flex h-full flex-col bg-[var(--dc-surface-2)]">
+                      <iframe
+                        src={previewUrl}
+                        title={currentOpenTab.title}
+                        className="h-full w-full border-0"
+                      />
+                    </div>
+                  ) : isCsv && mode === "preview" ? (
+                    <DataTablePreview content={currentOpenTab.content} filePath={currentOpenTab.path} />
                   ) : isImage && mode === "preview" ? (
                     <div className="flex h-full flex-col items-center justify-center overflow-auto bg-[var(--dc-surface-2)] p-8">
                       <ZoomableImage
-                        src={imagePreviewSrc}
+                        src={previewUrl}
                         alt={currentOpenTab.title}
                         downloadName={currentOpenTab.title}
                         className="max-h-[70vh] max-w-full rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] object-contain shadow-[var(--dc-shadow-card)]"

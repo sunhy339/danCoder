@@ -24,7 +24,14 @@ import { toast } from "sonner";
 import type { AppState } from "../types";
 import { Dropdown } from "./Dropdown";
 import { MarkdownView } from "./MarkdownView";
-import { SettingsPageHeader } from "./settings/SettingsPrimitives";
+import {
+  SettingsBlock,
+  SettingsGroup,
+  SettingsPageHeader,
+  SettingsRow,
+  SettingsSection,
+  SettingsSwitchRow,
+} from "./settings/SettingsPrimitives";
 
 interface MemoryItem {
   id: string;
@@ -801,48 +808,46 @@ export const TerminalSettingsCard: React.FC = () => {
   };
 
   return (
-    <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-4">
-      <div className="flex items-center justify-between gap-2">
-        <div className="inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
-          <TerminalIcon className="h-4 w-4 text-zinc-500" /> 内置终端设置
-        </div>
-        {saving && <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-400" />}
-      </div>
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div>
-          <label className="mb-1 block text-[12px] font-medium text-zinc-600">默认 Shell</label>
-          <Dropdown
-            value={shell}
-            options={shells
-              .filter((s) => s.available)
-              .map((s) => ({ value: s.id, label: s.label }))}
-            onChange={(v) => void updateConfig({ shell: v })}
-            maxWidthClass="max-w-none"
-          />
-        </div>
-        <div>
-          <label className="mb-1 block text-[12px] font-medium text-zinc-600">字体大小</label>
-          <Dropdown
-            value={String(fontSize)}
-            options={TERMINAL_SIZE_OPTIONS}
-            onChange={(v) => void updateConfig({ fontSize: Number(v) })}
-            maxWidthClass="max-w-none"
-          />
-        </div>
-        <div>
-          <label className="mb-1 block text-[12px] font-medium text-zinc-600">等宽字体</label>
-          <Dropdown
-            value={fontFamily}
-            options={TERMINAL_FONT_OPTIONS}
-            onChange={(v) => void updateConfig({ fontFamily: v })}
-            maxWidthClass="max-w-none"
-          />
-        </div>
-      </div>
-      <p className="text-[11.5px] text-zinc-400">
-        字体大小与字体族实时应用于底部终端（Ctrl+`）；切换 Shell 后点击终端右上角「重置」即可生效。
-      </p>
-    </div>
+    <SettingsSection
+      title="内置终端设置"
+      description="字体大小与字体族实时应用于底部终端（Ctrl+`）；切换 Shell 后点击终端右上角「重置」生效"
+      action={saving ? <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--dc-muted)]" /> : undefined}
+    >
+      <SettingsGroup>
+        <SettingsRow title="默认 Shell" description="新开内置终端时优先启动的命令行环境">
+          <div className="w-52">
+            <Dropdown
+              value={shell}
+              options={shells
+                .filter((s) => s.available)
+                .map((s) => ({ value: s.id, label: s.label }))}
+              onChange={(v) => void updateConfig({ shell: v })}
+              maxWidthClass="max-w-none"
+            />
+          </div>
+        </SettingsRow>
+        <SettingsRow title="字体大小" description="底部终端正文渲染字号">
+          <div className="w-36">
+            <Dropdown
+              value={String(fontSize)}
+              options={TERMINAL_SIZE_OPTIONS}
+              onChange={(v) => void updateConfig({ fontSize: Number(v) })}
+              maxWidthClass="max-w-none"
+            />
+          </div>
+        </SettingsRow>
+        <SettingsRow title="等宽字体" description="优先使用本机已安装的编程等宽字体">
+          <div className="w-52">
+            <Dropdown
+              value={fontFamily}
+              options={TERMINAL_FONT_OPTIONS}
+              onChange={(v) => void updateConfig({ fontFamily: v })}
+              maxWidthClass="max-w-none"
+            />
+          </div>
+        </SettingsRow>
+      </SettingsGroup>
+    </SettingsSection>
   );
 };
 
@@ -892,21 +897,15 @@ export const DoctorDiagnosticsCard: React.FC = () => {
   };
 
   return (
-    <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
-            <Activity className="h-4 w-4 text-zinc-500" /> 环境健康检查 (Doctor)
-          </div>
-          <div className="mt-0.5 text-[12px] text-zinc-500">
-            一键排查 Node、Git、工作区权限、本地存储与当前模型接口连通性
-          </div>
-        </div>
+    <SettingsSection
+      title="环境健康检查 (Doctor)"
+      description="一键排查 Node、Git、工作区权限、本地存储与当前模型接口连通性"
+      action={
         <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
             onClick={resetUiCache}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-[12px] font-medium text-zinc-600 hover:bg-zinc-50 cursor-pointer whitespace-nowrap"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1.5 text-[12px] font-medium text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer whitespace-nowrap"
           >
             <RotateCcw className="h-3.5 w-3.5 shrink-0" />
             <span>重置界面缓存</span>
@@ -915,32 +914,32 @@ export const DoctorDiagnosticsCard: React.FC = () => {
             type="button"
             disabled={running}
             onClick={() => void runDoctor()}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--dc-accent)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--dc-accent-fg)] hover:opacity-90 disabled:opacity-50 cursor-pointer whitespace-nowrap"
           >
             {running ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Activity className="h-3.5 w-3.5" />}
             <span>{running ? "诊断中..." : "运行健康检查"}</span>
           </button>
         </div>
-      </div>
-
+      }
+    >
       {checks && (
-        <div className="divide-y divide-zinc-100 rounded-xl border border-zinc-200/80 bg-white">
+        <SettingsGroup>
           {checks.map((c) => (
-            <div key={c.id} className="flex items-start justify-between gap-3 px-3.5 py-2.5 text-[12.5px]">
+            <div key={c.id} className="flex items-start justify-between gap-3 px-4 py-2.5 text-[12.5px]">
               <div className="flex items-center gap-2 shrink-0">
-                {c.status === "pass" && <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />}
-                {c.status === "warn" && <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0" />}
-                {c.status === "fail" && <XCircle className="h-4 w-4 text-rose-500 shrink-0" />}
-                <span className="font-medium text-zinc-800 whitespace-nowrap">{c.label}</span>
+                {c.status === "pass" && <CheckCircle2 className="h-4 w-4 text-[var(--dc-ok-ink)] shrink-0" />}
+                {c.status === "warn" && <AlertTriangle className="h-4 w-4 text-[var(--dc-wn-ink)] shrink-0" />}
+                {c.status === "fail" && <XCircle className="h-4 w-4 text-[var(--dc-er-ink)] shrink-0" />}
+                <span className="font-medium text-[var(--dc-text)] whitespace-nowrap">{c.label}</span>
               </div>
-              <span className="min-w-0 truncate text-right font-mono text-[11.5px] text-zinc-500" title={c.detail}>
+              <span className="min-w-0 truncate text-right font-mono text-[11.5px] text-[var(--dc-muted)]" title={c.detail}>
                 {c.detail}
               </span>
             </div>
           ))}
-        </div>
+        </SettingsGroup>
       )}
-    </div>
+    </SettingsSection>
   );
 };
 
@@ -1119,169 +1118,140 @@ export const GeneralPreferencesCard: React.FC = () => {
 
   return (
     <>
-      {/* Input, Display & External Editor */}
-      <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-4">
-        <div className="inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
-          <Keyboard className="h-4 w-4 text-zinc-500" /> 输入、显示与默认编辑器
-        </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div>
-            <label className="mb-1 block text-[12px] font-medium text-zinc-600">发送消息快捷键</label>
-            <Dropdown
-              value={cfg.sendKey}
-              options={[
-                { value: "enter", label: "Enter 发送", description: "Shift+Enter 换行" },
-                { value: "ctrl-enter", label: "Ctrl+Enter 发送", description: "Enter 直接换行，适合长提示词" },
-              ]}
-              onChange={(v) => void savePatch({ sendKey: v as "enter" | "ctrl-enter" }, "已更新发送快捷键")}
-              maxWidthClass="max-w-none"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-[12px] font-medium text-zinc-600">对话正文字号</label>
-            <Dropdown
-              value={cfg.chatFontSize}
-              options={[
-                { value: "compact", label: "紧凑 (13 px)" },
-                { value: "normal", label: "标准 (14 px)" },
-                { value: "comfortable", label: "舒适 (15 px)" },
-              ]}
-              onChange={(v) =>
-                void savePatch({ chatFontSize: v as "compact" | "normal" | "comfortable" }, "已更新对话字号")
-              }
-              maxWidthClass="max-w-none"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-[12px] font-medium text-zinc-600">默认外部编辑器</label>
-            <Dropdown
-              value={cfg.defaultEditor}
-              options={[
-                { value: "vscode", label: "VS Code" },
-                { value: "cursor", label: "Cursor" },
-                { value: "windsurf", label: "Windsurf" },
-                { value: "explorer", label: "文件资源管理器" },
-              ]}
-              onChange={(v) =>
-                void savePatch(
-                  { defaultEditor: v as "vscode" | "cursor" | "windsurf" | "explorer" },
-                  "已更新默认外部编辑器",
-                )
-              }
-              maxWidthClass="max-w-none"
-            />
-          </div>
-        </div>
-      </div>
+      <SettingsSection title="输入、显示与外部编辑器" description="定制对话发送方式、正文阅读字号与一键跳转的外部 IDE">
+        <SettingsGroup>
+          <SettingsRow title="发送消息快捷键" description="切换 Enter 直接发送或 Ctrl+Enter 发送">
+            <div className="w-52">
+              <Dropdown
+                value={cfg.sendKey}
+                options={[
+                  { value: "enter", label: "Enter 发送", description: "Shift+Enter 换行" },
+                  { value: "ctrl-enter", label: "Ctrl+Enter 发送", description: "Enter 直接换行，适合长提示词" },
+                ]}
+                onChange={(v) => void savePatch({ sendKey: v as "enter" | "ctrl-enter" }, "已更新发送快捷键")}
+                maxWidthClass="max-w-none"
+              />
+            </div>
+          </SettingsRow>
+          <SettingsRow title="对话正文字号" description="实时调节聊天消息流与 Markdown 正文大小">
+            <div className="w-40">
+              <Dropdown
+                value={cfg.chatFontSize}
+                options={[
+                  { value: "compact", label: "紧凑 (13 px)" },
+                  { value: "normal", label: "标准 (14 px)" },
+                  { value: "comfortable", label: "舒适 (15 px)" },
+                ]}
+                onChange={(v) =>
+                  void savePatch({ chatFontSize: v as "compact" | "normal" | "comfortable" }, "已更新对话字号")
+                }
+                maxWidthClass="max-w-none"
+              />
+            </div>
+          </SettingsRow>
+          <SettingsRow title="默认外部编辑器" description="顶部栏「在编辑器中打开」按钮的默认首选目标">
+            <div className="w-44">
+              <Dropdown
+                value={cfg.defaultEditor}
+                options={[
+                  { value: "vscode", label: "VS Code" },
+                  { value: "cursor", label: "Cursor" },
+                  { value: "windsurf", label: "Windsurf" },
+                  { value: "explorer", label: "文件资源管理器" },
+                ]}
+                onChange={(v) =>
+                  void savePatch(
+                    { defaultEditor: v as "vscode" | "cursor" | "windsurf" | "explorer" },
+                    "已更新默认外部编辑器",
+                  )
+                }
+                maxWidthClass="max-w-none"
+              />
+            </div>
+          </SettingsRow>
+        </SettingsGroup>
+      </SettingsSection>
 
-      {/* Global Network Proxy */}
-      <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-3">
-        <div className="inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
-          <Globe className="h-4 w-4 text-zinc-500" /> 全局网络代理
-        </div>
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <input
-            value={proxyDraft}
-            onChange={(e) => setProxyDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void savePatch({ globalProxyUrl: proxyDraft.trim() }, "已保存全局代理地址");
-            }}
-            placeholder="例如：http://127.0.0.1:7890（留空则自动跟随系统环境变量）"
-            className="min-w-0 flex-1 rounded-xl border border-zinc-200 bg-white px-3 py-2 font-mono text-[12px] text-zinc-900 outline-none focus:border-zinc-400"
-          />
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => void savePatch({ globalProxyUrl: proxyDraft.trim() }, "已保存全局代理地址")}
-            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-zinc-900 px-4 py-2 text-[12.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-          >
-            {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            <span>应用</span>
-          </button>
-        </div>
-        <p className="text-[11.5px] text-zinc-400">
-          所有「跟随全局」的模型服务商、GitHub 更新检查及 IM 通道将优先使用此代理；可在「模型配置」里为单个国内模型单独设为「直连」。
-        </p>
-      </div>
+      <SettingsSection
+        title="全局网络代理"
+        description="所有「跟随全局」的模型服务商、GitHub 更新检查及 IM 通道将优先使用此代理；可在「模型配置」里为单个国内模型单独设为「直连」"
+      >
+        <SettingsGroup>
+          <SettingsRow title="代理地址" description="留空则自动跟随系统环境变量 HTTP_PROXY / HTTPS_PROXY" layout="stack">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <input
+                value={proxyDraft}
+                onChange={(e) => setProxyDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void savePatch({ globalProxyUrl: proxyDraft.trim() }, "已保存全局代理地址");
+                }}
+                placeholder="例如：http://127.0.0.1:7890"
+                className="min-w-0 flex-1 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1.5 font-mono text-[12px] text-[var(--dc-text)] outline-none focus:border-[var(--dc-border-strong)]"
+              />
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void savePatch({ globalProxyUrl: proxyDraft.trim() }, "已保存全局代理地址")}
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--dc-accent)] px-4 py-1.5 text-[12px] font-medium text-[var(--dc-accent-fg)] hover:opacity-90 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              >
+                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>应用</span>
+              </button>
+            </div>
+          </SettingsRow>
+        </SettingsGroup>
+      </SettingsSection>
 
-      {/* Notifications & Power Management */}
-      <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-3.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
-            <Bell className="h-4 w-4 text-zinc-500" /> 桌面通知与防休眠
-          </div>
+      <SettingsSection
+        title="桌面通知与电源管理"
+        description="控制后台任务提醒、提示音、防休眠与开机自启动"
+        action={
           <button
             type="button"
             onClick={() => void triggerTestNotification()}
-            className="rounded-xl border border-zinc-200 bg-white px-3 py-1 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer whitespace-nowrap"
+            className="rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1 text-[12px] font-medium text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer whitespace-nowrap"
           >
             测试通知
           </button>
-        </div>
+        }
+      >
+        <SettingsGroup>
+          <SettingsSwitchRow
+            title="任务完成 / 等待审批时发送桌面通知"
+            description="窗口切到后台时，通过系统通知提醒你及时查看结果或放行审批"
+            checked={cfg.desktopNotify}
+            onChange={(next) => void savePatch({ desktopNotify: next })}
+          />
+          <SettingsSwitchRow
+            title="完成后播放轻提示音"
+            description="长任务结束或弹出确认卡片时播放简短柔和提示音"
+            checked={cfg.soundNotify}
+            onChange={(next) => {
+              if (next) playSoftNotificationTone();
+              void savePatch({ soundNotify: next });
+            }}
+          />
+          <SettingsSwitchRow
+            title="阻止系统自动休眠（Keep Awake）"
+            description="适合挂机跑长任务或通过手机 / IM 远程操控电脑时保持在线"
+            checked={cfg.keepAwake}
+            onChange={(next) => void savePatch({ keepAwake: next })}
+          />
+          <SettingsSwitchRow
+            title="开机自动启动 DanCoder"
+            description="登录系统后自动启动，方便开机自动恢复手机远程隧道、IM 机器人与定时任务"
+            checked={cfg.autoLaunch}
+            onChange={(next) =>
+              void savePatch({ autoLaunch: next }, next ? "已开启开机自启" : "已关闭开机自启")
+            }
+          />
+        </SettingsGroup>
+      </SettingsSection>
 
-        <div className="divide-y divide-zinc-200/70 rounded-xl border border-zinc-200/80 bg-white">
-          {[
-            {
-              title: "任务完成 / 等待审批时发送桌面通知",
-              desc: "窗口切到后台时，通过系统通知提醒你及时查看结果或放行审批",
-              checked: cfg.desktopNotify,
-              onToggle: () => void savePatch({ desktopNotify: !cfg.desktopNotify }),
-            },
-            {
-              title: "完成后播放轻提示音",
-              desc: "长任务结束或弹出确认卡片时播放简短柔和提示音",
-              checked: cfg.soundNotify,
-              onToggle: () => {
-                const next = !cfg.soundNotify;
-                if (next) playSoftNotificationTone();
-                void savePatch({ soundNotify: next });
-              },
-            },
-            {
-              title: "阻止系统自动休眠（Keep Awake）",
-              desc: "适合挂机跑长任务或通过手机 / IM 远程操控电脑时保持在线",
-              checked: cfg.keepAwake,
-              onToggle: () => void savePatch({ keepAwake: !cfg.keepAwake }),
-            },
-            {
-              title: "开机自动启动 DanCoder",
-              desc: "登录系统后自动启动，方便开机自动恢复手机远程隧道、IM 机器人与定时任务",
-              checked: cfg.autoLaunch,
-              onToggle: () =>
-                void savePatch({ autoLaunch: !cfg.autoLaunch }, !cfg.autoLaunch ? "已开启开机自启" : "已关闭开机自启"),
-            },
-          ].map((row) => (
-            <div key={row.title} className="flex items-center justify-between gap-4 px-4 py-3">
-              <div>
-                <div className="text-[13px] font-medium text-zinc-900">{row.title}</div>
-                <div className="text-[11.5px] text-zinc-500">{row.desc}</div>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={row.checked}
-                onClick={row.onToggle}
-                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                  row.checked ? "bg-zinc-900" : "bg-zinc-300"
-                }`}
-              >
-                <span
-                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
-                    row.checked ? "translate-x-5" : "translate-x-0.5"
-                  }`}
-                />
-              </button>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* WebSearch Providers */}
-      <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-3.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="inline-flex items-center gap-2 text-[14px] font-semibold text-zinc-900">
-            <Search className="h-4 w-4 text-zinc-500" /> 联网搜索 (WebSearch)
-          </div>
+      <SettingsSection
+        title="联网搜索 (WebSearch)"
+        description="留空时默认使用内置免费网页搜索；配置 Tavily 或 Brave 后搜索质量与稳定性会显著提升"
+        action={
           <button
             type="button"
             disabled={saving}
@@ -1295,46 +1265,48 @@ export const GeneralPreferencesCard: React.FC = () => {
                 "已保存联网搜索配置并立即生效",
               )
             }
-            className="rounded-xl bg-zinc-900 px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            className="rounded-lg bg-[var(--dc-accent)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--dc-accent-fg)] hover:opacity-90 disabled:opacity-50 cursor-pointer whitespace-nowrap"
           >
             保存搜索配置
           </button>
-        </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div>
-            <label className="mb-1 block text-[12px] font-medium text-zinc-600">Tavily API Key</label>
-            <input
-              type="password"
-              value={tavilyDraft}
-              onChange={(e) => setTavilyDraft(e.target.value)}
-              placeholder="tvly-..."
-              className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12px] text-zinc-900 outline-none focus:border-zinc-400"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-[12px] font-medium text-zinc-600">Brave Search API Key</label>
-            <input
-              type="password"
-              value={braveDraft}
-              onChange={(e) => setBraveDraft(e.target.value)}
-              placeholder="BSA..."
-              className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12px] text-zinc-900 outline-none focus:border-zinc-400"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-[12px] font-medium text-zinc-600">自建 SearXNG 地址（可选）</label>
-            <input
-              value={searxngDraft}
-              onChange={(e) => setSearxngDraft(e.target.value)}
-              placeholder="https://searx.example.com"
-              className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12px] text-zinc-900 outline-none focus:border-zinc-400"
-            />
-          </div>
-        </div>
-        <p className="text-[11.5px] text-zinc-400">
-          留空时 DanCoder 默认使用内置免费网页搜索；配置 Tavily 或 Brave 后搜索质量与稳定性会显著提升。
-        </p>
-      </div>
+        }
+      >
+        <SettingsGroup>
+          <SettingsBlock>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-[12px] font-medium text-[var(--dc-text-2)]">Tavily API Key</label>
+                <input
+                  type="password"
+                  value={tavilyDraft}
+                  onChange={(e) => setTavilyDraft(e.target.value)}
+                  placeholder="tvly-..."
+                  className="w-full rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1.5 font-mono text-[12px] text-[var(--dc-text)] outline-none focus:border-[var(--dc-border-strong)]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[12px] font-medium text-[var(--dc-text-2)]">Brave Search API Key</label>
+                <input
+                  type="password"
+                  value={braveDraft}
+                  onChange={(e) => setBraveDraft(e.target.value)}
+                  placeholder="BSA..."
+                  className="w-full rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1.5 font-mono text-[12px] text-[var(--dc-text)] outline-none focus:border-[var(--dc-border-strong)]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[12px] font-medium text-[var(--dc-text-2)]">自建 SearXNG 地址（可选）</label>
+                <input
+                  value={searxngDraft}
+                  onChange={(e) => setSearxngDraft(e.target.value)}
+                  placeholder="https://searx.example.com"
+                  className="w-full rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1.5 font-mono text-[12px] text-[var(--dc-text)] outline-none focus:border-[var(--dc-border-strong)]"
+                />
+              </div>
+            </div>
+          </SettingsBlock>
+        </SettingsGroup>
+      </SettingsSection>
     </>
   );
 };

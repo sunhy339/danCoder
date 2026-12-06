@@ -809,62 +809,60 @@ export const SettingsView: React.FC<{
 
               <UpdateCheckCard />
 
-              <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-5 space-y-3">
-                <div className="text-[13.5px] font-semibold text-zinc-900">常用快捷键</div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-[12.5px]">
+              <SettingsSection title="常用快捷键" description="桌面端全局高频快捷键一览">
+                <SettingsGroup>
                   {[
-                    ["全局命令与搜索", "Ctrl+K"],
-                    ["切换底部内置终端", "Ctrl+`"],
-                    ["切换右侧工作台", "Ctrl+P"],
-                    ["快速切换标签页", "Ctrl+T"],
-                  ].map(([desc, key]) => (
-                    <div
-                      key={key}
-                      className="flex items-center justify-between rounded-xl border border-zinc-200/80 bg-white px-3 py-2"
-                    >
-                      <span className="text-zinc-600">{desc}</span>
-                      <kbd className="rounded-md border border-zinc-200 bg-[#FAFAFA] px-1.5 py-0.5 font-mono text-[11px] text-zinc-700">
-                        {key}
-                      </kbd>
-                    </div>
+                    ["全局命令与搜索", "Ctrl", "K"],
+                    ["切换底部内置终端", "Ctrl", "`"],
+                    ["切换右侧工作台", "Ctrl", "P"],
+                    ["快速切换标签页", "Ctrl", "T"],
+                  ].map(([desc, mod, key]) => (
+                    <SettingsRow key={`${mod}+${key}`} title={desc}>
+                      <span className="inline-flex items-center gap-1">
+                        <Kbd>{mod}</Kbd>
+                        <Kbd>{key}</Kbd>
+                      </span>
+                    </SettingsRow>
                   ))}
-                </div>
-              </div>
+                </SettingsGroup>
+              </SettingsSection>
 
-              <div className="rounded-2xl border border-zinc-200 bg-[#FAFAFA] overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setShowDiagnostics((v) => !v)}
-                  className="flex w-full items-center justify-between px-5 py-3.5 text-left text-[13.5px] font-semibold text-zinc-900 hover:bg-zinc-100/60 transition-colors cursor-pointer"
-                >
-                  <span>系统诊断信息（LSP / 后台任务 / 子代理）</span>
-                  <ChevronDown
-                    className={`h-4 w-4 text-zinc-400 transition-transform ${showDiagnostics ? "rotate-180" : ""}`}
-                  />
-                </button>
-                {showDiagnostics && (
-                  <div className="border-t border-zinc-200 px-5 py-4 space-y-2.5">
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const text = [state.lspSummary, state.tasksSummary, state.subagentsSummary].join("\n\n");
-                          navigator.clipboard?.writeText(text);
-                          setCopiedDiag(true);
-                          setTimeout(() => setCopiedDiag(false), 1500);
-                        }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] font-medium text-zinc-600 hover:bg-zinc-50 cursor-pointer"
-                      >
-                        {copiedDiag ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-                        <span>{copiedDiag ? "已复制" : "复制诊断信息"}</span>
-                      </button>
-                    </div>
-                    <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl border border-zinc-200 bg-white p-3 font-mono text-[12px] leading-relaxed text-zinc-600">
-                      {[state.lspSummary, state.tasksSummary, state.subagentsSummary].filter(Boolean).join("\n\n")}
-                    </pre>
-                  </div>
-                )}
-              </div>
+              <SettingsSection title="系统诊断信息" description="展开查看 LSP 语言服务、后台任务与子代理实时快照">
+                <SettingsGroup>
+                  <button
+                    type="button"
+                    onClick={() => setShowDiagnostics((v) => !v)}
+                    className="flex w-full items-center justify-between px-4 py-3 text-left text-[13px] font-medium text-[var(--dc-text)] hover:bg-[var(--dc-hover)] transition-colors cursor-pointer"
+                  >
+                    <span>LSP / 后台任务 / 子代理状态详情</span>
+                    <ChevronDown
+                      className={`h-4 w-4 text-[var(--dc-muted)] transition-transform ${showDiagnostics ? "rotate-180" : ""}`}
+                    />
+                  </button>
+                  {showDiagnostics && (
+                    <SettingsBlock className="space-y-2.5">
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const text = [state.lspSummary, state.tasksSummary, state.subagentsSummary].join("\n\n");
+                            navigator.clipboard?.writeText(text);
+                            setCopiedDiag(true);
+                            setTimeout(() => setCopiedDiag(false), 1500);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer"
+                        >
+                          {copiedDiag ? <Check className="h-3 w-3 text-[var(--dc-ok-ink)]" /> : <Copy className="h-3 w-3" />}
+                          <span>{copiedDiag ? "已复制" : "复制诊断信息"}</span>
+                        </button>
+                      </div>
+                      <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] p-3 font-mono text-[12px] leading-relaxed text-[var(--dc-text-2)]">
+                        {[state.lspSummary, state.tasksSummary, state.subagentsSummary].filter(Boolean).join("\n\n")}
+                      </pre>
+                    </SettingsBlock>
+                  )}
+                </SettingsGroup>
+              </SettingsSection>
             </>
           )}
         </div>
