@@ -21,12 +21,18 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
 
       - name: Install root dependencies
         run: npm ci
 
       - name: Install web dependencies
         run: npm --prefix web ci
+
+      - name: Run full test suite before packaging
+        run: npm test
 
       - name: Build Windows NSIS installer (.exe)
         run: npm run dist:win
