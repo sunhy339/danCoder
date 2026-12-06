@@ -1,10 +1,31 @@
 import fs from "node:fs";
 import path from "node:path";
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "zod";
 import type { LspServerConfig, ToolDefinition } from "../contracts/types.js";
 import { resolveSafePath } from "../tools/sandbox.js";
+
+function killLspProcessTree(proc: ChildProcessWithoutNullStreams | null): void {
+  if (!proc) return;
+  const pid = proc.pid;
+  if (pid && process.platform === "win32") {
+    try {
+      const killer = execFile("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true }, () => {
+        // best-effort process tree cleanup
+      });
+      killer.unref();
+      return;
+    } catch {
+      // fall through
+    }
+  }
+  try {
+    proc.kill();
+  } catch {
+    // ignore
+  }
+}
 
 export interface LspLocation {
   file: string;
@@ -72,6 +93,7 @@ export class StdioLspClient {
   private diagnosticsByUri = new Map<string, LspDiagnosticItem[]>();
   private initialized = false;
   private failed = false;
+  private startingPromise: Promise<boolean> | null = null;
 
   constructor(
     readonly config: LspServerConfig,
@@ -85,53 +107,63 @@ export class StdioLspClient {
   async ensureStarted(): Promise<boolean> {
     if (this.initialized && this.proc && !this.proc.killed) return true;
     if (this.failed) return false;
+    if (this.startingPromise) return this.startingPromise;
 
-    try {
-      const child = spawn(this.config.command, this.config.args ?? [], {
-        cwd: this.workspaceRoot,
-        stdio: ["pipe", "pipe", "pipe"],
-        windowsHide: true,
-        shell: process.platform === "win32" && !path.isAbsolute(this.config.command),
-      });
-      this.proc = child;
+    this.startingPromise = (async () => {
+      try {
+        const child = spawn(this.config.command, this.config.args ?? [], {
+          cwd: this.workspaceRoot,
+          stdio: ["pipe", "pipe", "pipe"],
+          windowsHide: true,
+          shell: process.platform === "win32" && !path.isAbsolute(this.config.command),
+        });
+        this.proc = child;
 
-      child.stdout.on("data", (chunk: Buffer) => this.onData(chunk));
-      child.on("error", () => {
-        this.failed = true;
-        this.rejectAll(new Error(`LSP server "${this.config.command}" failed to start.`));
-      });
-      child.on("exit", () => {
-        this.initialized = false;
-        this.proc = null;
-        this.rejectAll(new Error(`LSP server "${this.config.command}" exited.`));
-      });
+        child.stdin.on("error", () => {
+          // Prevent unhandled EPIPE if LSP server closes early
+        });
+        child.stdout.on("data", (chunk: Buffer) => this.onData(chunk));
+        child.on("error", () => {
+          this.failed = true;
+          this.rejectAll(new Error(`LSP server "${this.config.command}" failed to start.`));
+        });
+        child.on("exit", () => {
+          this.initialized = false;
+          this.proc = null;
+          this.rejectAll(new Error(`LSP server "${this.config.command}" exited.`));
+        });
 
-      const rootUri = pathToFileURL(this.workspaceRoot).href;
-      await this.request(
-        "initialize",
-        {
-          processId: process.pid,
-          rootUri,
-          workspaceFolders: [{ uri: rootUri, name: path.basename(this.workspaceRoot) }],
-          capabilities: {
-            textDocument: {
-              hover: { contentFormat: ["markdown", "plaintext"] },
-              definition: {},
-              references: {},
-              publishDiagnostics: {},
+        const rootUri = pathToFileURL(this.workspaceRoot).href;
+        await this.request(
+          "initialize",
+          {
+            processId: process.pid,
+            rootUri,
+            workspaceFolders: [{ uri: rootUri, name: path.basename(this.workspaceRoot) }],
+            capabilities: {
+              textDocument: {
+                hover: { contentFormat: ["markdown", "plaintext"] },
+                definition: {},
+                references: {},
+                publishDiagnostics: {},
+              },
             },
           },
-        },
-        5000,
-      );
-      this.notify("initialized", {});
-      this.initialized = true;
-      return true;
-    } catch {
-      this.failed = true;
-      this.dispose();
-      return false;
-    }
+          5000,
+        );
+        this.notify("initialized", {});
+        this.initialized = true;
+        return true;
+      } catch {
+        this.failed = true;
+        this.dispose();
+        return false;
+      } finally {
+        this.startingPromise = null;
+      }
+    })();
+
+    return this.startingPromise;
   }
 
   private onData(chunk: Buffer): void {
@@ -322,19 +354,20 @@ export class StdioLspClient {
   }
 
   dispose(): void {
-    if (!this.proc) return;
-    try {
-      this.notify("exit", {});
-    } catch {
-      // ignore
-    }
-    try {
-      this.proc.kill();
-    } catch {
-      // ignore
-    }
+    const proc = this.proc;
     this.proc = null;
     this.initialized = false;
+    if (proc) {
+      try {
+        if (proc.stdin.writable) {
+          const json = JSON.stringify({ jsonrpc: "2.0", method: "exit", params: {} });
+          proc.stdin.write(`Content-Length: ${Buffer.byteLength(json, "utf8")}\r\n\r\n${json}`, "utf8");
+        }
+      } catch {
+        // ignore
+      }
+      killLspProcessTree(proc);
+    }
     this.rejectAll(new Error("LSP client disposed."));
   }
 }
@@ -348,6 +381,7 @@ export class InProcessTsLspEngine {
   private service: import("typescript").LanguageService | null = null;
   private fileVersions = new Map<string, number>();
   private unavailable = false;
+  private initPromise: Promise<boolean> | null = null;
 
   constructor(private readonly workspaceRoot: string) {}
 
@@ -388,62 +422,70 @@ export class InProcessTsLspEngine {
   async ensureInitialized(): Promise<boolean> {
     if (this.service) return true;
     if (this.unavailable) return false;
-    try {
-      const ts = await import("typescript");
-      this.tsMod = ts;
-      const files = this.collectWorkspaceTsFiles();
-      for (const f of files) this.fileVersions.set(f, 1);
+    if (this.initPromise) return this.initPromise;
 
-      let compilerOptions: import("typescript").CompilerOptions = {
-        allowJs: true,
-        checkJs: false,
-        target: ts.ScriptTarget.ES2022,
-        module: ts.ModuleKind.NodeNext,
-        moduleResolution: ts.ModuleResolutionKind.NodeNext,
-        jsx: ts.JsxEmit.ReactJSX,
-        strict: true,
-        noEmit: true,
-      };
+    this.initPromise = (async () => {
+      try {
+        const ts = await import("typescript");
+        this.tsMod = ts;
+        const files = this.collectWorkspaceTsFiles();
+        for (const f of files) this.fileVersions.set(f, 1);
 
-      const tsconfigPath = path.join(this.workspaceRoot, "tsconfig.json");
-      if (fs.existsSync(tsconfigPath)) {
-        const read = ts.readConfigFile(tsconfigPath, ts.sys.readFile);
-        if (!read.error && read.config) {
-          const parsed = ts.parseJsonConfigFileContent(
-            read.config,
-            ts.sys,
-            this.workspaceRoot,
-          );
-          compilerOptions = parsed.options;
-          for (const f of parsed.fileNames) {
-            this.fileVersions.set(this.normalize(f), 1);
+        let compilerOptions: import("typescript").CompilerOptions = {
+          allowJs: true,
+          checkJs: false,
+          target: ts.ScriptTarget.ES2022,
+          module: ts.ModuleKind.NodeNext,
+          moduleResolution: ts.ModuleResolutionKind.NodeNext,
+          jsx: ts.JsxEmit.ReactJSX,
+          strict: true,
+          noEmit: true,
+        };
+
+        const tsconfigPath = path.join(this.workspaceRoot, "tsconfig.json");
+        if (fs.existsSync(tsconfigPath)) {
+          const read = ts.readConfigFile(tsconfigPath, ts.sys.readFile);
+          if (!read.error && read.config) {
+            const parsed = ts.parseJsonConfigFileContent(
+              read.config,
+              ts.sys,
+              this.workspaceRoot,
+            );
+            compilerOptions = parsed.options;
+            for (const f of parsed.fileNames) {
+              this.fileVersions.set(this.normalize(f), 1);
+            }
           }
         }
+
+        const host: import("typescript").LanguageServiceHost = {
+          getScriptFileNames: () => [...this.fileVersions.keys()],
+          getScriptVersion: (fileName) => String(this.fileVersions.get(this.normalize(fileName)) ?? 1),
+          getScriptSnapshot: (fileName) => {
+            if (!fs.existsSync(fileName)) return undefined;
+            return ts.ScriptSnapshot.fromString(fs.readFileSync(fileName, "utf8"));
+          },
+          getCurrentDirectory: () => this.workspaceRoot,
+          getCompilationSettings: () => compilerOptions,
+          getDefaultLibFileName: (opts) => ts.getDefaultLibFilePath(opts),
+          fileExists: ts.sys.fileExists,
+          readFile: ts.sys.readFile,
+          readDirectory: ts.sys.readDirectory,
+          directoryExists: ts.sys.directoryExists,
+          getDirectories: ts.sys.getDirectories,
+        };
+
+        this.service = ts.createLanguageService(host, ts.createDocumentRegistry());
+        return true;
+      } catch {
+        this.unavailable = true;
+        return false;
+      } finally {
+        this.initPromise = null;
       }
+    })();
 
-      const host: import("typescript").LanguageServiceHost = {
-        getScriptFileNames: () => [...this.fileVersions.keys()],
-        getScriptVersion: (fileName) => String(this.fileVersions.get(this.normalize(fileName)) ?? 1),
-        getScriptSnapshot: (fileName) => {
-          if (!fs.existsSync(fileName)) return undefined;
-          return ts.ScriptSnapshot.fromString(fs.readFileSync(fileName, "utf8"));
-        },
-        getCurrentDirectory: () => this.workspaceRoot,
-        getCompilationSettings: () => compilerOptions,
-        getDefaultLibFileName: (opts) => ts.getDefaultLibFilePath(opts),
-        fileExists: ts.sys.fileExists,
-        readFile: ts.sys.readFile,
-        readDirectory: ts.sys.readDirectory,
-        directoryExists: ts.sys.directoryExists,
-        getDirectories: ts.sys.getDirectories,
-      };
-
-      this.service = ts.createLanguageService(host, ts.createDocumentRegistry());
-      return true;
-    } catch {
-      this.unavailable = true;
-      return false;
-    }
+    return this.initPromise;
   }
 
   notifyFileChanged(absPath: string): void {
@@ -460,7 +502,8 @@ export class InProcessTsLspEngine {
     for (let i = 0; i < targetLine; i++) {
       offset += lines[i].length + 1;
     }
-    return offset + Math.max(0, col1Based - 1);
+    const lineTextLen = lines[targetLine].replace(/\r$/, "").length;
+    return offset + Math.max(0, Math.min(lineTextLen, col1Based - 1));
   }
 
   private offsetToLineCol(fileName: string, pos: number): { line: number; column: number } {

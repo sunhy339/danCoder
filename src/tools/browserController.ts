@@ -76,6 +76,31 @@ export function detectSystemBrowsers(): DetectedBrowsers {
   };
 }
 
+export function validateBrowserNavigationUrl(rawUrl: string): { ok: true; url: string } | { ok: false; error: string } {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return { ok: false, error: `Invalid URL: "${rawUrl}"` };
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return {
+      ok: false,
+      error: `Blocked unsafe URL scheme "${parsed.protocol}". Only http:// and https:// URLs are allowed.`,
+    };
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    host === "169.254.169.254" ||
+    host === "metadata.google.internal" ||
+    host === "fd00:ec2::254" ||
+    host.startsWith("169.254.")
+  ) {
+    return { ok: false, error: `Blocked cloud metadata / link-local endpoint: "${host}".` };
+  }
+  return { ok: true, url: parsed.toString() };
+}
+
 /**
  * Node: browser_cdp_automation
  * Opt-in Playwright browser automation controller.
@@ -90,6 +115,7 @@ export class BrowserController {
   private browser: Browser | null = null;
   private context: BrowserContext | null = null;
   private page: Page | null = null;
+  private ensuringPage: Promise<Page> | null = null;
   private isCdpConnection = false;
   private consoleLogs: Array<{ time: number; level: string; text: string }> = [];
   private networkLogs: Array<{ time: number; method: string; status: number; url: string; resourceType: string }> = [];
@@ -208,43 +234,54 @@ export class BrowserController {
     if (this.page && !this.page.isClosed() && this.browser?.isConnected()) {
       return this.page;
     }
-
-    await this.closeBrowser();
-
-    if (this.cdpUrl) {
-      const browser = await chromium.connectOverCDP(this.cdpUrl);
-      this.browser = browser;
-      this.isCdpConnection = true;
-      const existingContexts = browser.contexts();
-      const ctx = existingContexts[0] ?? (await browser.newContext());
-      this.context = ctx;
-      const existingPages = ctx.pages();
-      this.page = existingPages[0] ?? (await ctx.newPage());
-      this.attachPageListeners(this.page);
-      return this.page;
+    if (this.ensuringPage) {
+      return this.ensuringPage;
     }
 
-    const fallbackChannel: BrowserChannel = this.channel === "msedge" ? "chrome" : "msedge";
-    let browser: Browser;
-    try {
-      browser = await chromium.launch({
-        channel: this.channel,
-        headless: this.headless,
-      });
-    } catch {
-      browser = await chromium.launch({
-        channel: fallbackChannel,
-        headless: this.headless,
-      });
-      this.channel = fallbackChannel;
-    }
+    this.ensuringPage = (async () => {
+      try {
+        await this.closeBrowser();
 
-    this.browser = browser;
-    this.isCdpConnection = false;
-    this.context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-    this.page = await this.context.newPage();
-    this.attachPageListeners(this.page);
-    return this.page;
+        if (this.cdpUrl) {
+          const browser = await chromium.connectOverCDP(this.cdpUrl);
+          this.browser = browser;
+          this.isCdpConnection = true;
+          const existingContexts = browser.contexts();
+          const ctx = existingContexts[0] ?? (await browser.newContext());
+          this.context = ctx;
+          const existingPages = ctx.pages();
+          this.page = existingPages[0] ?? (await ctx.newPage());
+          this.attachPageListeners(this.page);
+          return this.page;
+        }
+
+        const fallbackChannel: BrowserChannel = this.channel === "msedge" ? "chrome" : "msedge";
+        let browser: Browser;
+        try {
+          browser = await chromium.launch({
+            channel: this.channel,
+            headless: this.headless,
+          });
+        } catch {
+          browser = await chromium.launch({
+            channel: fallbackChannel,
+            headless: this.headless,
+          });
+          this.channel = fallbackChannel;
+        }
+
+        this.browser = browser;
+        this.isCdpConnection = false;
+        this.context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+        this.page = await this.context.newPage();
+        this.attachPageListeners(this.page);
+        return this.page;
+      } finally {
+        this.ensuringPage = null;
+      }
+    })();
+
+    return this.ensuringPage;
   }
 
   async closeBrowser(): Promise<void> {
@@ -298,8 +335,12 @@ export class BrowserController {
         required: ["url"],
       },
       execute: async (args) => {
+        const checked = validateBrowserNavigationUrl(args.url);
+        if (!checked.ok) {
+          return { output: checked.error, isError: true };
+        }
         const page = await this.ensurePage();
-        await page.goto(args.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+        await page.goto(checked.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
         const title = await page.title();
         return {
           output: `Opened: ${page.url()}\nTitle: ${title || "(untitled)"}`,
@@ -327,19 +368,20 @@ export class BrowserController {
           const els = Array.from(
             document.querySelectorAll('a, button, input, textarea, select, [role="button"], [role="link"]'),
           ).slice(0, 40);
+          const escAttr = (v: string) => v.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
           const interactive = els.map((el) => {
             const tag = el.tagName.toLowerCase();
             let selector = tag;
             if (el.id) {
               selector = `#${CSS.escape(el.id)}`;
             } else if (el.getAttribute("name")) {
-              selector = `${tag}[name="${el.getAttribute("name")}"]`;
+              selector = `${tag}[name="${escAttr(el.getAttribute("name")!)}"]`;
             } else if (el.getAttribute("aria-label")) {
-              selector = `${tag}[aria-label="${el.getAttribute("aria-label")}"]`;
+              selector = `${tag}[aria-label="${escAttr(el.getAttribute("aria-label")!)}"]`;
             } else if (el.getAttribute("placeholder")) {
-              selector = `${tag}[placeholder="${el.getAttribute("placeholder")}"]`;
+              selector = `${tag}[placeholder="${escAttr(el.getAttribute("placeholder")!)}"]`;
             } else if (el.getAttribute("href")) {
-              selector = `a[href="${el.getAttribute("href")}"]`;
+              selector = `a[href="${escAttr(el.getAttribute("href")!)}"]`;
             }
             const label =
               (el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 60) ||
@@ -520,7 +562,7 @@ export class BrowserController {
       name: "browser_eval",
       description:
         "Evaluate a bounded JavaScript expression in the active browser page context to inspect DOM state, computed styles, or window variables.",
-      readOnly: true,
+      readOnly: false,
       riskLevel: "moderate",
       schema: z.object({
         expression: z.string().min(1),

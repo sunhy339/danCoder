@@ -2,6 +2,73 @@ import { z } from "zod";
 import type { ToolDefinition, WebSearchConfig } from "../contracts/types.js";
 import { proxyFetch } from "../core/proxyFetch.js";
 
+const MAX_WEB_FETCH_BYTES = 2 * 1024 * 1024; // 2 MB cap to prevent OOM on binary downloads
+
+function combineAbortAndTimeout(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
+  const timeoutSig = AbortSignal.timeout(timeoutMs);
+  if (!signal) return timeoutSig;
+  return AbortSignal.any([signal, timeoutSig]);
+}
+
+export function isBlockedWebFetchUrl(rawUrl: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return "Invalid URL.";
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return "Only http:// and https:// URLs are allowed.";
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    host === "169.254.169.254" ||
+    host === "metadata.google.internal" ||
+    host === "fd00:ec2::254" ||
+    host === "0.0.0.0" ||
+    host.startsWith("169.254.")
+  ) {
+    return `Blocked cloud metadata / link-local endpoint: "${host}".`;
+  }
+  return null;
+}
+
+async function readResponseTextBounded(res: Response, maxBytes: number): Promise<string> {
+  const contentLen = Number(res.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLen) && contentLen > maxBytes) {
+    throw new Error(`Response too large (${contentLen} bytes, limit ${maxBytes} bytes).`);
+  }
+  if (!res.body) {
+    return res.text();
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  let truncated = false;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        if (total + value.byteLength > maxBytes) {
+          const remaining = maxBytes - total;
+          if (remaining > 0) chunks.push(value.subarray(0, remaining));
+          truncated = true;
+          await reader.cancel().catch(() => {});
+          break;
+        }
+        chunks.push(value);
+        total += value.byteLength;
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = Buffer.concat(chunks);
+  const text = merged.toString("utf8");
+  return truncated ? `${text}\n... [response body capped at ${maxBytes} bytes]` : text;
+}
+
 export interface SearchHit {
   title: string;
   url: string;
@@ -41,7 +108,7 @@ async function searchTavily(
       max_results: limit,
       search_depth: "basic",
     }),
-    signal: signal ?? AbortSignal.timeout(12000),
+    signal: combineAbortAndTimeout(signal, 12000),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = (await res.json()) as {
@@ -66,7 +133,7 @@ async function searchBrave(
       Accept: "application/json",
       "X-Subscription-Token": apiKey,
     },
-    signal: signal ?? AbortSignal.timeout(12000),
+    signal: combineAbortAndTimeout(signal, 12000),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = (await res.json()) as {
@@ -91,7 +158,7 @@ async function searchSearxng(
     : `${cleanBase}/search?format=json&q=${encodeURIComponent(query)}`;
   const res = await proxyFetch(endpoint, {
     headers: { Accept: "application/json", "User-Agent": "DanCoder/0.1" },
-    signal: signal ?? AbortSignal.timeout(12000),
+    signal: combineAbortAndTimeout(signal, 12000),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = (await res.json()) as {
@@ -117,7 +184,7 @@ async function searchDuckDuckGo(
       Accept: "text/html,application/xhtml+xml",
       "Accept-Language": "en-US,en;q=0.9",
     },
-    signal: signal ?? AbortSignal.timeout(12000),
+    signal: combineAbortAndTimeout(signal, 12000),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const html = await res.text();
@@ -157,7 +224,7 @@ async function searchBingRss(
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
       Accept: "application/rss+xml,application/xml,text/xml;q=0.9,*/*;q=0.8",
     },
-    signal: signal ?? AbortSignal.timeout(12000),
+    signal: combineAbortAndTimeout(signal, 12000),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const xml = await res.text();
@@ -189,7 +256,7 @@ async function searchWikipedia(
   const url = `https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=${limit}&srsearch=${encodeURIComponent(query)}`;
   const res = await proxyFetch(url, {
     headers: { Accept: "application/json", "User-Agent": "DanCoder/0.1 (coding-agent)" },
-    signal: signal ?? AbortSignal.timeout(10000),
+    signal: combineAbortAndTimeout(signal, 10000),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = (await res.json()) as {
@@ -268,6 +335,9 @@ export function createWebTools(searchConfig: WebSearchConfig = {}): ToolDefiniti
       );
 
       for (const p of providers) {
+        if (ctx.abortSignal?.aborted) {
+          return { output: "web_search cancelled by user.", isError: true };
+        }
         try {
           const hits = await p.run();
           if (hits.length > 0) {
@@ -281,6 +351,9 @@ export function createWebTools(searchConfig: WebSearchConfig = {}): ToolDefiniti
           }
           errors.push(`${p.name}: 0 results`);
         } catch (err) {
+          if (ctx.abortSignal?.aborted) {
+            return { output: "web_search cancelled by user.", isError: true };
+          }
           errors.push(`${p.name}: ${(err as Error).message}`);
         }
       }
@@ -311,8 +384,9 @@ export function createWebTools(searchConfig: WebSearchConfig = {}): ToolDefiniti
       required: ["url"],
     },
     async execute(args, ctx) {
-      if (!/^https?:\/\//i.test(args.url)) {
-        return { output: "Only http:// and https:// URLs are allowed.", isError: true };
+      const blockedReason = isBlockedWebFetchUrl(args.url);
+      if (blockedReason) {
+        return { output: blockedReason, isError: true };
       }
       const maxChars = args.max_chars ?? 10000;
       try {
@@ -321,13 +395,13 @@ export function createWebTools(searchConfig: WebSearchConfig = {}): ToolDefiniti
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) DanCoder/0.1",
             Accept: "text/html,application/json,text/plain",
           },
-          signal: ctx.abortSignal ?? AbortSignal.timeout(15000),
+          signal: combineAbortAndTimeout(ctx.abortSignal, 15000),
         });
         if (!res.ok) {
           return { output: `web_fetch HTTP ${res.status} for ${args.url}`, isError: true };
         }
         const ct = res.headers.get("content-type") ?? "";
-        const raw = await res.text();
+        const raw = await readResponseTextBounded(res, MAX_WEB_FETCH_BYTES);
         const text = ct.includes("html") ? stripHtmlToText(raw) : raw.trim();
         const clipped =
           text.length > maxChars

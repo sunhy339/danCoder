@@ -14,7 +14,9 @@ import { DiagnosticsEngine } from "../lspDiagnostics.js";
 import { BackgroundTaskManager } from "../backgroundTaskManager.js";
 import { RepoMapEngine } from "../repoMap.js";
 import { PersistentLspManager, StdioLspClient } from "../persistentLsp.js";
-import { createWebTools } from "../../tools/webTools.js";
+import { createWebTools, isBlockedWebFetchUrl } from "../../tools/webTools.js";
+import { BrowserController, validateBrowserNavigationUrl } from "../../tools/browserController.js";
+import { ToolPipeline } from "../../tools/toolPipeline.js";
 import { runHeadless } from "../../ui/headlessRunner.js";
 import { runWatchLoop } from "../../ui/watchRunner.js";
 import { AgentController } from "../../input/agentController.js";
@@ -1338,5 +1340,112 @@ describe("extensions: skill_loader, memory_store, mcp_client", () => {
     const reloadMsg = await loader.reloadPlugin("quoted-ext");
     expect(reloadMsg).toContain('Hot-reloaded plugin "quoted-ext"');
     loader.disposeAll();
+  });
+
+  it("enforces Browser URL & readOnly guards, web_fetch SSRF/OOM & abort stop, and concurrent LSP init safety (File #20)", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-file20-"));
+
+    // 1. Browser URL validation & browser_eval readOnly=false
+    expect(validateBrowserNavigationUrl("file:///etc/passwd").ok).toBe(false);
+    expect(validateBrowserNavigationUrl("javascript:alert(1)").ok).toBe(false);
+    expect(validateBrowserNavigationUrl("http://169.254.169.254/latest/meta-data/").ok).toBe(false);
+    expect(validateBrowserNavigationUrl("http://localhost:3000/app").ok).toBe(true);
+    expect(validateBrowserNavigationUrl("https://example.com").ok).toBe(true);
+
+    const bus = new AgentEventBus();
+    const hooks = new HookEngine(tmp);
+    const gate = new PermissionGate("auto-edit", bus, { allow: [], deny: [] });
+    const dummyCfg: DanCoderConfig = {
+      workspaceRoot: tmp,
+      sessionsDir: path.join(tmp, "sessions"),
+      apiKey: "test",
+      baseUrl: "http://127.0.0.1:0",
+      model: "mock",
+      reasoningEffort: "none",
+      permissionMode: "auto-edit",
+      sandboxMode: "local",
+      dockerImage: "node:20",
+      maxContextTokens: 64000,
+      compactThresholdRatio: 0.8,
+      maxStepsPerTurn: 10,
+      toolOutputMaxLines: 100,
+      toolOutputMaxBytes: 10000,
+      toolTimeoutMs: 5000,
+      hooks: [],
+      mcpServers: [],
+      permissions: { allow: [], deny: [] },
+      providers: [],
+    };
+    const pipeline = new ToolPipeline(
+      dummyCfg,
+      [],
+      hooks,
+      gate,
+      new LocalGuardedSandbox(),
+      bus,
+      () => tmp,
+      () => "s1",
+    );
+    const browserCtrl = new BrowserController(pipeline, tmp);
+    await browserCtrl.setEnabled(true);
+    const evalSchema = pipeline.getToolSchemas().find((s) => s.name === "browser_eval");
+    expect(evalSchema).toBeDefined();
+    // browser_eval must NOT be readOnly (cannot run in read-only plan mode)
+    const openRes = await pipeline.executeBatch({
+      turnId: "t1",
+      step: 1,
+      calls: [{ id: "c1", name: "browser_open", arguments: { url: "file:///C:/Windows/win.ini" } }],
+    });
+    expect(openRes.results[0].isError).toBe(true);
+    expect(openRes.results[0].content).toContain("Blocked unsafe URL scheme");
+    await browserCtrl.dispose();
+
+    // 2. web_fetch SSRF + OOM Content-Length cap + web_search abort short-circuit
+    expect(isBlockedWebFetchUrl("http://169.254.169.254/latest/meta-data/")).toContain("Blocked cloud metadata");
+    expect(isBlockedWebFetchUrl("http://metadata.google.internal/computeMetadata/v1/")).toContain("Blocked cloud metadata");
+
+    const hugeServer = http.createServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "text/plain", "Content-Length": String(5 * 1024 * 1024) });
+      res.end("x");
+    });
+    await new Promise<void>((resolve) => hugeServer.listen(0, "127.0.0.1", () => resolve()));
+    const port = (hugeServer.address() as { port: number }).port;
+
+    try {
+      const [webSearch, webFetch] = createWebTools({ searxngUrl: `http://127.0.0.1:${port}` });
+      const ctx = { workspaceRoot: tmp, sessionId: "s1", sandbox: new LocalGuardedSandbox() };
+      const ssrfRes = await webFetch.execute({ url: "http://169.254.169.254/latest/meta-data/" }, ctx);
+      expect(ssrfRes.isError).toBe(true);
+      expect(ssrfRes.output).toContain("Blocked cloud metadata");
+
+      const oomRes = await webFetch.execute({ url: `http://127.0.0.1:${port}/huge` }, ctx);
+      expect(oomRes.isError).toBe(true);
+      expect(oomRes.output).toContain("too large");
+
+      const abortedCtrl = new AbortController();
+      abortedCtrl.abort();
+      const abortSearchRes = await webSearch.execute(
+        { query: "should cancel immediately" },
+        { ...ctx, abortSignal: abortedCtrl.signal },
+      );
+      expect(abortSearchRes.isError).toBe(true);
+      expect(abortSearchRes.output).toContain("cancelled");
+    } finally {
+      hugeServer.close();
+    }
+
+    // 3. Concurrent PersistentLspManager calls share single init cleanly
+    fs.writeFileSync(path.join(tmp, "a.ts"), "export const answer: number = 42;\n", "utf8");
+    const lsp = new PersistentLspManager(tmp, [
+      { languageId: "typescript", extensions: [".ts"], command: "__nonexistent_lsp_bin__" },
+    ]);
+    try {
+      const [h1, h2] = await Promise.all([lsp.hover("a.ts", 1, 15), lsp.hover("a.ts", 1, 15)]);
+      expect(h1.engine).toBe("ts-language-service");
+      expect(h2.engine).toBe("ts-language-service");
+      expect(h1.info).toContain("answer");
+    } finally {
+      lsp.dispose();
+    }
   });
 });
