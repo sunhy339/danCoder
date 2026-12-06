@@ -686,6 +686,9 @@ export class HookEngine {
         finish(code ?? 1);
       });
 
+      child.stdin?.on("error", () => {
+        // Ignore EPIPE / broken pipe when short-lived hook commands exit before reading stdin
+      });
       try {
         child.stdin?.write(JSON.stringify(payload));
         child.stdin?.end();

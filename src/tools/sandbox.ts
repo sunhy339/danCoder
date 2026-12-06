@@ -422,6 +422,27 @@ function hasBinary(bin: string): boolean {
   }
 }
 
+let bwrapUsableCache: boolean | null = null;
+
+function canUseBwrap(): boolean {
+  if (bwrapUsableCache !== null) return bwrapUsableCache;
+  if (process.platform !== "linux" || !hasBinary("bwrap")) {
+    bwrapUsableCache = false;
+    return false;
+  }
+  try {
+    // Probe whether user namespaces & AppArmor actually permit unprivileged bwrap
+    execFileSync("bwrap", ["--ro-bind", "/", "/", "--unshare-net", "--", "true"], {
+      stdio: "ignore",
+      timeout: 3000,
+    });
+    bwrapUsableCache = true;
+  } catch {
+    bwrapUsableCache = false;
+  }
+  return bwrapUsableCache;
+}
+
 /**
  * Node: native_os_light_sandbox
  * Cross-platform No-Docker OS lightweight sandbox:
@@ -458,18 +479,18 @@ export class NativeOsSandbox implements SandboxBackend {
     let bin: string;
     let args: string[];
 
-    if (process.platform === "linux" && hasBinary("bwrap")) {
+    if (canUseBwrap()) {
       bin = "bwrap";
       args = [
         "--ro-bind",
         "/",
         "/",
         "--bind",
-        absCwd,
-        absCwd,
-        "--bind",
         tmpDir,
         "/tmp",
+        "--bind",
+        absCwd,
+        absCwd,
         "--unshare-net",
         "--die-with-parent",
         "--chdir",
