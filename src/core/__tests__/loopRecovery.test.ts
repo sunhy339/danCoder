@@ -11,8 +11,17 @@ import {
   ProviderHTTPError,
   isFallbackEligibleError,
   isMaxOutputTokensFinish,
+  parseProviderContextLimit,
 } from "../llmProvider.js";
-import type { DanCoderConfig, LLMProvider, LLMRequestPayload, StreamChunk } from "../../contracts/types.js";
+import { enforceBatchToolResultBudget } from "../../tools/outputGuard.js";
+import type {
+  AgentEvent,
+  DanCoderConfig,
+  LLMProvider,
+  LLMRequestPayload,
+  StreamChunk,
+  ToolCallBatch,
+} from "../../contracts/types.js";
 
 function makeTempConfig(overrides?: Partial<DanCoderConfig>): {
   root: string;
@@ -191,5 +200,268 @@ describe("Block 2: Loop State Machine & Fault Recovery", () => {
     expect(turnEnds).toBe(1);
     expect(res.finalText).toBe("Reply with checklist");
     expect(res.transitions).toEqual(["stop_hook_blocking"]);
+  });
+});
+
+describe("File #01 Deep Audit Fixes (query.ts vs reactLoop.ts)", () => {
+  it("parses provider-reported context limits across OpenAI/Anthropic/Gemini formats", () => {
+    expect(parseProviderContextLimit("This model's maximum context length is 128000 tokens.")).toBe(128000);
+    expect(parseProviderContextLimit("prompt is too long: 215400 tokens > 200000 maximum")).toBe(200000);
+    expect(parseProviderContextLimit("Request exceeds the maximum number of tokens allowed (131,072)")).toBe(131072);
+    expect(parseProviderContextLimit("HTTP 413 Request Entity Too Large")).toBeNull();
+    expect(parseProviderContextLimit("max context length: 500 tokens")).toBeNull();
+  });
+
+  it("learns provider context ceiling only after compacted retry succeeds and resets emergencyCompacted across forward tool turns", async () => {
+    const { root, sessionsDir, config } = makeTempConfig({ maxContextTokens: 200000 });
+    const bus = new AgentEventBus();
+    const session = new SessionStore(sessionsDir, root, config.model);
+    const cm = new ContextManager(config);
+    // Pre-populate enough messages so ContextManager.compact() summarizes (> 2 messages)
+    session.appendMessage({ role: "user", content: "Prior prompt 1" });
+    session.appendMessage({ role: "assistant", content: "Prior answer 1" });
+
+    let streamCalls = 0;
+    const provider: LLMProvider = {
+      name: "mock-learn-and-reset",
+      async *stream(payload: LLMRequestPayload): AsyncIterable<StreamChunk> {
+        // Compaction summarization calls have tools.length === 0 and prompt asking for <summary>
+        if (payload.tools.length === 0 && payload.stablePrefix.includes("session compactor")) {
+          yield { type: "text_delta", delta: "<summary>Compacted state</summary>" };
+          yield { type: "done", finishReason: "stop" };
+          return;
+        }
+        streamCalls += 1;
+        if (streamCalls === 1) {
+          throw new ContextLengthExceededError("maximum context length is 64000 tokens");
+        }
+        if (streamCalls === 2) {
+          // After 1st emergency compact, emit a tool call so the loop advances a forward tool turn
+          yield {
+            type: "tool_call_delta",
+            index: 0,
+            id: "call_1",
+            name: "read_file",
+            argumentsDelta: '{"path":"a.ts"}',
+          };
+          yield { type: "tool_call_done", index: 0 };
+          yield { type: "done", finishReason: "tool_calls" };
+          return;
+        }
+        if (streamCalls === 3) {
+          // Second overflow AFTER forward tool turn must still be recoverable (emergencyCompacted reset!)
+          throw new ContextLengthExceededError("maximum context length is 48000 tokens");
+        }
+        yield { type: "text_delta", delta: "Completed after two recoveries" };
+        yield { type: "done", finishReason: "stop" };
+      },
+    };
+
+    const toolPipeline = {
+      getToolSchemas: () => [{ name: "read_file", description: "read", parameters: {} }],
+      executeBatch: async (b: ToolCallBatch) => ({
+        turnId: b.turnId,
+        step: b.step,
+        results: b.calls.map((c) => ({
+          callId: c.id,
+          toolName: c.name,
+          content: "file contents",
+          isError: false,
+          durationMs: 5,
+        })),
+      }),
+    };
+
+    const loop = new ReActLoop(config, cm, provider, toolPipeline, bus, () => [], () => 0);
+    const res = await loop.runTurn(session, "Run long multi-step job", new AbortController().signal);
+    expect(res.finalText).toBe("Completed after two recoveries");
+    expect(res.transitions.filter((t) => t === "reactive_compact_retry").length).toBe(2);
+    expect(cm.getLearnedContextLimit("primary-model")).toBe(48000);
+    expect(cm.getEffectiveMaxContextTokens("primary-model")).toBe(48000);
+  });
+
+  it("emits stream_reset tombstone on mid-stream 503 fallback and strips prior thinking on fallback payload", async () => {
+    const { root, sessionsDir, config } = makeTempConfig({ fallbackModel: "backup-model" });
+    const bus = new AgentEventBus();
+    const events: AgentEvent[] = [];
+    bus.subscribe((ev) => events.push(ev));
+
+    const session = new SessionStore(sessionsDir, root, config.model);
+    session.appendMessage({ role: "user", content: "hi" });
+    session.appendMessage({ role: "assistant", content: "hello", thinking: "secret primary reasoning" });
+
+    const cm = new ContextManager(config);
+    const seenPayloads: LLMRequestPayload[] = [];
+    const provider: LLMProvider = {
+      name: "mock-midstream-503",
+      async *stream(payload: LLMRequestPayload): AsyncIterable<StreamChunk> {
+        seenPayloads.push(payload);
+        if (payload.model === "primary-model") {
+          yield { type: "thinking_delta", delta: "partial primary thought" };
+          yield { type: "text_delta", delta: "halfway broken..." };
+          throw new ProviderHTTPError(503, "overloaded");
+        }
+        yield { type: "text_delta", delta: "clean backup answer" };
+        yield { type: "done", finishReason: "stop" };
+      },
+    };
+
+    const loop = new ReActLoop(config, cm, provider, noopPipeline, bus, () => [], () => 0);
+    const res = await loop.runTurn(session, "continue", new AbortController().signal);
+    expect(res.finalText).toBe("clean backup answer");
+    expect(events.some((e) => e.type === "stream_reset" && e.reason === "model_fallback")).toBe(true);
+    // Fallback payload must have thinking stripped from historical messages
+    expect(seenPayloads.length).toBe(2);
+    expect(seenPayloads[1].messages.some((m) => Boolean(m.thinking))).toBe(false);
+  });
+
+  it("does NOT mark verifiedAfterEdit when run_shell test command fails (isError=true)", async () => {
+    const { root, sessionsDir, config } = makeTempConfig();
+    const bus = new AgentEventBus();
+    const session = new SessionStore(sessionsDir, root, config.model);
+    const cm = new ContextManager(config);
+
+    let llmStep = 0;
+    const provider: LLMProvider = {
+      name: "mock-failed-test",
+      async *stream(): AsyncIterable<StreamChunk> {
+        llmStep += 1;
+        if (llmStep === 1) {
+          yield {
+            type: "tool_call_delta",
+            index: 0,
+            id: "c_edit",
+            name: "edit_file",
+            argumentsDelta: '{"path":"src/app.ts"}',
+          };
+          yield { type: "tool_call_done", index: 0 };
+          yield { type: "done", finishReason: "tool_calls" };
+          return;
+        }
+        if (llmStep === 2) {
+          yield {
+            type: "tool_call_delta",
+            index: 0,
+            id: "c_test",
+            name: "run_shell",
+            argumentsDelta: '{"command":"npm test"}',
+          };
+          yield { type: "tool_call_done", index: 0 };
+          yield { type: "done", finishReason: "tool_calls" };
+          return;
+        }
+        yield { type: "text_delta", delta: llmStep === 3 ? "All done!" : "Actually fixed and verified." };
+        yield { type: "done", finishReason: "stop" };
+      },
+    };
+
+    const toolPipeline = {
+      getToolSchemas: () => [
+        { name: "edit_file", description: "edit", parameters: {} },
+        { name: "run_shell", description: "shell", parameters: {} },
+      ],
+      executeBatch: async (b: ToolCallBatch) => ({
+        turnId: b.turnId,
+        step: b.step,
+        results: b.calls.map((c) => ({
+          callId: c.id,
+          toolName: c.name,
+          content: c.name === "run_shell" ? "FAIL: 1 test failed" : "Edited src/app.ts",
+          isError: c.name === "run_shell",
+          durationMs: 10,
+        })),
+      }),
+    };
+
+    const loop = new ReActLoop(config, cm, provider, toolPipeline, bus, () => [], () => 0);
+    const res = await loop.runTurn(session, "Fix app.ts", new AbortController().signal);
+    expect(res.transitions).toContain("verification_gate");
+    expect(llmStep).toBe(4);
+  });
+
+  it("enforces aggregate batch tool result budget by spilling oversized parallel outputs to disk", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-batch-budget-"));
+    const big = "X".repeat(25_000);
+    const results = [
+      { callId: "c1", toolName: "read_file", content: big, isError: false, durationMs: 5 },
+      { callId: "c2", toolName: "read_file", content: big, isError: false, durationMs: 5 },
+      { callId: "c3", toolName: "read_file", content: big, isError: false, durationMs: 5 },
+      { callId: "c4", toolName: "task_list", content: "T".repeat(3_000), isError: false, durationMs: 1 },
+      { callId: "c5", toolName: "grep", content: "small match", isError: false, durationMs: 1 },
+    ];
+
+    const budgeted = enforceBatchToolResultBudget(results, tmpDir, { maxBatchBytes: 20_000 });
+    expect(budgeted.trimmedCount).toBeGreaterThan(0);
+    expect(budgeted.finalTotalBytes).toBeLessThanOrEqual(20_000);
+    // Protected task_list & small grep remain untouched
+    expect(budgeted.results[3].content).toBe("T".repeat(3_000));
+    expect(budgeted.results[4].content).toBe("small match");
+    // Trimmed outputs were spilled to disk with valid paths
+    const refPath = budgeted.results[0].truncatedRef;
+    expect(refPath).toBeTruthy();
+    expect(fs.existsSync(refPath!)).toBe(true);
+    expect(fs.readFileSync(refPath!, "utf8")).toBe(big);
+  });
+
+  it("terminates cleanly without calling provider when rapid-refill compact circuit breaker trips", async () => {
+    // Huge stable prefix (~6000 tokens) vs tiny 4000-token context window ensures compaction can't shrink below threshold
+    const { root, sessionsDir, config } = makeTempConfig({
+      maxContextTokens: 4000,
+      compactThresholdRatio: 0.5,
+      maxStepsPerTurn: 10,
+    });
+    const bus = new AgentEventBus();
+    const events: AgentEvent[] = [];
+    bus.subscribe((ev) => events.push(ev));
+
+    const session = new SessionStore(sessionsDir, root, config.model);
+    // Seed > 2 messages so compact() actually runs each step
+    session.appendMessage({ role: "user", content: "Seed 1" });
+    session.appendMessage({ role: "assistant", content: "Seed 2" });
+    const cm = new ContextManager(config, ["STABLE_BLOCK ".repeat(800)]);
+
+    let normalModelCalls = 0;
+    const provider: LLMProvider = {
+      name: "mock-rapid-refill",
+      async *stream(payload: LLMRequestPayload): AsyncIterable<StreamChunk> {
+        if (payload.tools.length === 0 && payload.stablePrefix.includes("session compactor")) {
+          yield { type: "text_delta", delta: "<summary>Short summary</summary>" };
+          yield { type: "done", finishReason: "stop" };
+          return;
+        }
+        normalModelCalls += 1;
+        // Emit a tool call on each step so the loop continues and triggers rapid-refill compaction again
+        yield {
+          type: "tool_call_delta",
+          index: 0,
+          id: `c_${normalModelCalls}`,
+          name: "read_file",
+          argumentsDelta: '{"path":"a.ts"}',
+        };
+        yield { type: "tool_call_done", index: 0 };
+        yield { type: "done", finishReason: "tool_calls" };
+      },
+    };
+
+    const toolPipeline = {
+      getToolSchemas: () => [{ name: "read_file", description: "read", parameters: {} }],
+      executeBatch: async (b: ToolCallBatch) => ({
+        turnId: b.turnId,
+        step: b.step,
+        results: b.calls.map((c) => ({
+          callId: c.id,
+          toolName: c.name,
+          content: "ok",
+          isError: false,
+          durationMs: 1,
+        })),
+      }),
+    };
+
+    const loop = new ReActLoop(config, cm, provider, toolPipeline, bus, () => [], () => 0);
+    await loop.runTurn(session, "Run", new AbortController().signal);
+    // Should trip on step 4 (after 3 rapid-refill compactions) and stop BEFORE making a 4th LLM call
+    expect(normalModelCalls).toBe(3);
+    expect(events.some((e) => e.type === "error" && e.message.includes("熔断"))).toBe(true);
   });
 });

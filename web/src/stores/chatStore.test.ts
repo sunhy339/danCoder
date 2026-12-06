@@ -155,4 +155,22 @@ describe("Block 6: Frontend ChatStore & Authoritative State Sync", () => {
     expect(tl.length).toBe(1);
     expect(tl[0].kind === "notice" && tl[0].text).toBe("HTTP 503");
   });
+
+  it("removes orphaned partial thinking/assistant bubbles on stream_reset tombstone before fallback retry", () => {
+    const store = new ChatStore();
+    store.applyAuthoritativeState(makeAppState({ timeline: [{ id: "u1", kind: "user", text: "Hello" }] }));
+
+    // Primary model streams partial thinking + text, then fails mid-stream
+    store.applyServerEvent({ type: "thinking_delta", sessionId: "sess_a", delta: "Primary half thought..." });
+    store.applyServerEvent({ type: "text_delta", sessionId: "sess_a", delta: "Halfway corrupted" });
+    store.applyServerEvent({ type: "stream_reset", sessionId: "sess_a", reason: "model_fallback" });
+
+    // Fallback model streams a clean response
+    store.applyServerEvent({ type: "text_delta", sessionId: "sess_a", delta: "Clean fallback answer." });
+    store.applyServerEvent({ type: "turn_end", sessionId: "sess_a" });
+
+    const tl = store.getSnapshot().timelinesBySession["sess_a"] ?? [];
+    expect(tl.map((i) => i.kind)).toEqual(["user", "assistant"]);
+    expect(tl[1].kind === "assistant" && tl[1].text).toBe("Clean fallback answer.");
+  });
 });

@@ -112,6 +112,7 @@ export class ChatStore {
   private idSeq = 0;
   private activeAssistantId: string | null = null;
   private activeThinkingId: string | null = null;
+  private activeStepStreamIds = new Set<string>();
   private prevBusy = false;
   private streamMetrics = { startedAt: 0, lastDeltaAt: 0, chars: 0 };
 
@@ -134,6 +135,7 @@ export class ChatStore {
   resetStreamCursors(): void {
     this.activeAssistantId = null;
     this.activeThinkingId = null;
+    this.activeStepStreamIds.clear();
     this.streamMetrics = { startedAt: 0, lastDeltaAt: 0, chars: 0 };
     if (this.snapshot.tokensPerSec !== 0) {
       this.setSnapshot({ tokensPerSec: 0 });
@@ -315,6 +317,7 @@ export class ChatStore {
         if (!curId) {
           const id = this.nextId();
           this.activeThinkingId = id;
+          this.activeStepStreamIds.add(id);
           updateTarget((prev) => [
             ...prev,
             { id, kind: "thinking", text: delta, streaming: true, startedAt: Date.now() },
@@ -345,6 +348,7 @@ export class ChatStore {
         if (!curId) {
           const id = this.nextId();
           this.activeAssistantId = id;
+          this.activeStepStreamIds.add(id);
           updateTarget((prev) => [...prev, { id, kind: "assistant", text: delta, timestamp: Date.now() }]);
         } else {
           updateTarget((prev) =>
@@ -353,8 +357,19 @@ export class ChatStore {
         }
         break;
       }
+      case "stream_reset": {
+        const dropIds = new Set<string>(this.activeStepStreamIds);
+        if (this.activeAssistantId) dropIds.add(this.activeAssistantId);
+        if (this.activeThinkingId) dropIds.add(this.activeThinkingId);
+        if (dropIds.size > 0) {
+          updateTarget((prev) => prev.filter((it) => !dropIds.has(it.id)));
+        }
+        this.resetStreamCursors();
+        break;
+      }
       case "tool_start": {
         this.activeAssistantId = null;
+        this.activeStepStreamIds.clear();
         const tid = this.activeThinkingId;
         this.activeThinkingId = null;
         const now = Date.now();
@@ -523,6 +538,7 @@ export class ChatStore {
       case "turn_end": {
         this.activeAssistantId = null;
         this.activeThinkingId = null;
+        this.activeStepStreamIds.clear();
         this.streamMetrics = { startedAt: 0, lastDeltaAt: 0, chars: 0 };
         const now = Date.now();
         updateTarget((prev) =>

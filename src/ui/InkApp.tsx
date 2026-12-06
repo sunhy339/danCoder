@@ -585,6 +585,14 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
           scheduleStreamFlush();
           break;
 
+        case "stream_reset":
+          clearStreamFlush();
+          streamTextRef.current = "";
+          streamThinkingRef.current = "";
+          setStreamText("");
+          setStreamThinking("");
+          break;
+
         case "tool_start": {
           clearStreamFlush();
           // Flush any accumulated assistant text before tool card for clean chronological order

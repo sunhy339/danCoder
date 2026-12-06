@@ -923,6 +923,9 @@ export function renderMobileH5Html(): string {
             activeAssistantEl.innerHTML = renderMiniMd(activeAssistantRaw);
             scrollBottom();
           }
+        } else if (ev.type === "stream_reset") {
+          if (activeAssistantEl) { activeAssistantEl.remove(); activeAssistantEl = null; activeAssistantRaw = ""; }
+          if (activeThinkingEl) { activeThinkingEl.remove(); activeThinkingEl = null; }
         } else if (ev.type === "tool_start") {
           activeAssistantEl = null; activeAssistantRaw = ""; activeThinkingEl = null;
           upsertTool(ev.callId, ev.toolName, "running", "", { args: ev.args });

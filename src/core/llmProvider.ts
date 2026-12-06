@@ -10,10 +10,48 @@ import type {
 } from "../contracts/types.js";
 import { proxyFetch } from "./proxyFetch.js";
 
+const MIN_LEARNED_CONTEXT_TOKENS = 4_000;
+const MAX_LEARNED_CONTEXT_TOKENS = 2_000_000;
+
+/**
+ * Extracts a provider-reported context token ceiling from standard 400/413 overflow error messages
+ * (e.g. OpenAI "maximum context length is 128000 tokens", Anthropic "215000 tokens > 200000 maximum",
+ * Gemini "maximum number of tokens allowed (131072)"). Returns null when no trustworthy limit is present.
+ */
+export function parseProviderContextLimit(errorMessage: string): number | null {
+  if (!errorMessage) return null;
+  const patterns: RegExp[] = [
+    /maximum context length(?:\s+is|\s*:|\s+of)?\s*([\d,]+)\s*tokens?/i,
+    /max(?:imum)?\s+(?:input\s+|prompt\s+)?context\s*(?:window|length|size|tokens?)(?:\s+is|\s*:|\s+of)?\s*([\d,]+)/i,
+    /tokens?\s*>\s*([\d,]+)\s*maximum/i,
+    /exceeds?\s+(?:the\s+)?max(?:imum)?(?:\s+number\s+of)?\s*(?:input\s+|prompt\s+|context\s+)?tokens?(?:\s+allowed)?\s*\(?([\d,]+)\)?/i,
+    /(?:context|token)\s+limit(?:\s+is|\s+of|\s*:)?\s*([\d,]+)\s*tokens?/i,
+  ];
+  for (const re of patterns) {
+    const match = errorMessage.match(re);
+    if (!match?.[1]) continue;
+    const parsed = Number.parseInt(match[1].replace(/,/g, ""), 10);
+    if (
+      Number.isFinite(parsed) &&
+      parsed >= MIN_LEARNED_CONTEXT_TOKENS &&
+      parsed <= MAX_LEARNED_CONTEXT_TOKENS
+    ) {
+      return parsed;
+    }
+  }
+  return null;
+}
+
 export class ContextLengthExceededError extends Error {
+  readonly reportedContextLimit?: number;
+
   constructor(message: string) {
     super(message);
     this.name = "ContextLengthExceededError";
+    const parsed = parseProviderContextLimit(message);
+    if (parsed !== null) {
+      this.reportedContextLimit = parsed;
+    }
   }
 }
 

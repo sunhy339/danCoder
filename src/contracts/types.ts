@@ -425,6 +425,10 @@ export type AgentEvent =
   | { type: "turn_start"; turnId: string; userText: string }
   | { type: "thinking_delta"; delta: string }
   | { type: "text_delta"; delta: string }
+  | {
+      type: "stream_reset";
+      reason: "model_fallback" | "reactive_compact" | "media_strip" | "empty_retry";
+    }
   | { type: "tool_start"; callId: string; toolName: string; args: Record<string, unknown> }
   | { type: "tool_output_delta"; callId: string; toolName: string; chunk: string }
   | {

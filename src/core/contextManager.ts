@@ -144,8 +144,10 @@ Core operating principles:
  */
 export function getEffectiveMaxContextTokens(
   config: Pick<DanCoderConfig, "model" | "maxContextTokens" | "modelContextLimits">,
+  modelOverride?: string,
 ): number {
-  const override = config.modelContextLimits?.[config.model];
+  const activeModel = (modelOverride || config.model || "").trim();
+  const override = activeModel ? config.modelContextLimits?.[activeModel] : undefined;
   if (typeof override === "number" && Number.isFinite(override) && override >= 4000) {
     return override;
   }
@@ -163,6 +165,8 @@ export class ContextManager {
   private frozenMaskCutoffs = new Map<string, number>();
   /** Per-session failure ledger ("Tried & Failed") preserved across compactions. */
   private failureLedgers = new Map<string, string[]>();
+  /** Runtime provider-reported context token ceilings learned from confirmed 400/413 recoveries. */
+  private learnedContextLimits = new Map<string, number>();
 
   constructor(
     private readonly config: DanCoderConfig,
@@ -170,6 +174,32 @@ export class ContextManager {
     private readonly promptCacheKeyOverride?: string,
   ) {
     this.stablePrefix = this.buildStablePrefix(extraStableSections);
+  }
+
+  /**
+   * Records a provider-reported context window ceiling after a compacted retry confirms it.
+   */
+  learnProviderContextLimit(model: string, limitTokens: number): void {
+    const key = model.trim();
+    if (!key || !Number.isFinite(limitTokens) || limitTokens < 4_000 || limitTokens > 2_000_000) {
+      return;
+    }
+    const existing = this.learnedContextLimits.get(key);
+    this.learnedContextLimits.set(key, existing ? Math.min(existing, limitTokens) : limitTokens);
+  }
+
+  getLearnedContextLimit(model?: string): number | undefined {
+    const key = (model || this.config.model || "").trim();
+    return key ? this.learnedContextLimits.get(key) : undefined;
+  }
+
+  getEffectiveMaxContextTokens(modelOverride?: string): number {
+    const configured = getEffectiveMaxContextTokens(this.config, modelOverride);
+    const learned = this.getLearnedContextLimit(modelOverride);
+    if (typeof learned === "number" && learned >= 4_000) {
+      return Math.min(configured, learned);
+    }
+    return configured;
   }
 
   recordFailure(sessionId: string, entry: string): void {
@@ -377,8 +407,8 @@ export class ContextManager {
     return { messages: out, compactedCount, cutoffUsed: cutoff };
   }
 
-  shouldMicroCompact(estimatedTokens: number): boolean {
-    return estimatedTokens >= getEffectiveMaxContextTokens(this.config) * 0.65;
+  shouldMicroCompact(estimatedTokens: number, modelOverride?: string): boolean {
+    return estimatedTokens >= this.getEffectiveMaxContextTokens(modelOverride) * 0.65;
   }
 
   /**
@@ -402,7 +432,7 @@ export class ContextManager {
     tools: LLMToolSchema[],
     dynamicReminders: string[] = [],
     abortSignal?: AbortSignal,
-    modelOrOptions?: string | { modelOverride?: string; stripImages?: boolean },
+    modelOrOptions?: string | { modelOverride?: string; stripImages?: boolean; stripThinking?: boolean },
   ): {
     payload: LLMRequestPayload;
     estimatedTokens: number;
@@ -413,6 +443,8 @@ export class ContextManager {
       typeof modelOrOptions === "string" ? modelOrOptions : modelOrOptions?.modelOverride;
     const stripImages =
       typeof modelOrOptions === "object" && Boolean(modelOrOptions?.stripImages);
+    const stripThinking =
+      typeof modelOrOptions === "object" && Boolean(modelOrOptions?.stripThinking);
 
     const active = session.getActiveViewMessages();
     if (dynamicReminders.length > 0) {
@@ -425,6 +457,9 @@ export class ContextManager {
     let normalized = this.normalizeMessages(active);
     if (stripImages) {
       normalized = stripImagesFromMessages(normalized, false).messages;
+    }
+    if (stripThinking) {
+      normalized = normalized.map((m) => (m.thinking ? { ...m, thinking: undefined } : m));
     }
     let estimatedTokens = this.estimatePayloadTokens(normalized, tools);
     let microCompactedCount = 0;
@@ -447,7 +482,7 @@ export class ContextManager {
       }
     }
 
-    if (this.shouldMicroCompact(estimatedTokens)) {
+    if (this.shouldMicroCompact(estimatedTokens, modelOverride)) {
       const candidateCutoff = Math.max(0, normalized.length - 6);
       if (candidateCutoff > frozenCutoff) {
         const micro = this.microCompactMessages(normalized, 6, 600, candidateCutoff);
@@ -478,8 +513,11 @@ export class ContextManager {
     };
   }
 
-  shouldCompact(estimatedTokens: number): boolean {
-    return estimatedTokens >= getEffectiveMaxContextTokens(this.config) * this.config.compactThresholdRatio;
+  shouldCompact(estimatedTokens: number, modelOverride?: string): boolean {
+    return (
+      estimatedTokens >=
+      this.getEffectiveMaxContextTokens(modelOverride) * this.config.compactThresholdRatio
+    );
   }
 
   /**
