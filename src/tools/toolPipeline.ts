@@ -480,7 +480,8 @@ export class ToolPipeline implements ToolPipelineExecutor {
           if (batch.abortSignal?.aborted) break;
 
           // Shell sibling cascade: if an earlier run_shell in this batch failed, skip dependent subsequent run_shell calls
-          if (failedShellDesc && call.name === "run_shell") {
+          const canonicalCallName = resolveCanonicalToolName(call.name);
+          if (failedShellDesc && canonicalCallName === "run_shell") {
             const skipped = emitSyntheticSkip(
               call,
               `Cancelled: earlier shell command ${failedShellDesc} errored.`,
@@ -492,9 +493,9 @@ export class ToolPipeline implements ToolPipelineExecutor {
           // Interactive rejection cascade: if the user explicitly rejected an approval dialog in this batch,
           // don't bombard them with more approval prompts for remaining approval-gated tools in the same batch.
           if (batchUserRejected) {
-            const def = this.registry.get(call.name);
+            const def = this.lookupTool(call.name);
             const autoAllowed = def
-              ? this.permissionGate.wouldAutoAllow(def, call.arguments ?? {})
+              ? this.permissionGate.wouldAutoAllow(def, normalizeToolArguments(def.name, call.arguments ?? {}))
               : false;
             if (!autoAllowed) {
               const skipped = emitSyntheticSkip(
@@ -512,7 +513,7 @@ export class ToolPipeline implements ToolPipelineExecutor {
             },
           });
           resultMap.set(res.callId, res);
-          if (call.name === "run_shell" && res.isError && !failedShellDesc) {
+          if (canonicalCallName === "run_shell" && res.isError && !failedShellDesc) {
             failedShellDesc = this.describeShellCall(call);
           }
         }

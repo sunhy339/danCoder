@@ -62,7 +62,7 @@ const BUILTIN_HELP = [
   "  /model [name]               Pick or switch active LLM model",
   "  /provider [use|set|save]    View, pick, or hot-swap LLM provider (baseUrl / apiKey)",
   "  /effort [none|low|medium|high]  Pick or switch reasoning effort",
-  "  /mode [default|auto-edit|plan|bypass]  Pick or switch permission mode",
+  "  /mode [default|auto-edit|plan|dontAsk|bypass]  Pick or switch permission mode",
   "  /team [on|off]              Toggle Agent Team parallel subagent & verification mode",
   "  /doctor                     Run local environment & runtime health diagnostics",
   "  /plan [task]                Enter read-only Plan mode (optionally decompose a task)",

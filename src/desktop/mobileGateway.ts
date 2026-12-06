@@ -376,6 +376,9 @@ export class MobileGateway {
     delete headers.host;
     delete headers.cookie;
     delete headers.authorization;
+    for (const h of PROXY_TRACE_HEADERS) {
+      delete headers[h];
+    }
     headers.host = `${this.localHost}:${localPort}`;
 
     const isSse = parsedUrl.pathname === "/api/events" || parsedUrl.pathname === "/api/term/stream";

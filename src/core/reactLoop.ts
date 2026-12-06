@@ -25,7 +25,7 @@ import {
 
 import type { StreamingToolRunner } from "../tools/streamingToolExecutor.js";
 import { enforceBatchToolResultBudget } from "../tools/outputGuard.js";
-import { resolveCanonicalToolName } from "../tools/toolCallAdapter.js";
+import { normalizeToolArguments, resolveCanonicalToolName } from "../tools/toolCallAdapter.js";
 import { createTurnBudgetTracker, evaluateTurnTokenBudget } from "./tokenBudget.js";
 
 export interface ToolPipelineExecutor {
@@ -1031,11 +1031,12 @@ export class ReActLoop {
             }
           }
 
-          // Track code edits & verification sensor signals
+          // Track code edits & verification sensor signals (normalize aliases so Bash/Edit work identically)
           const tc = callById.get(res.callId);
-          const args = (tc?.arguments && typeof tc.arguments === "object" ? tc.arguments : {}) as Record<string, unknown>;
+          const rawArgs = (tc?.arguments && typeof tc.arguments === "object" ? tc.arguments : {}) as Record<string, unknown>;
+          const args = normalizeToolArguments(res.toolName, rawArgs);
           if (!res.isError && (res.toolName === "edit_file" || res.toolName === "write_file")) {
-            const p = String(args.path ?? args.file_path ?? "");
+            const p = String(args.path ?? "");
             if (/\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|cpp|c|h|cs|json|css|html|vue|svelte)$/i.test(p)) {
               codeFilesModified = true;
               if (p) modifiedCodePaths.add(p);

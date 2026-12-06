@@ -21,7 +21,7 @@ import { SessionStore } from "../core/sessionStore.js";
 import { renderDesktopHtml } from "./desktopHtml.js";
 import { PtyManager } from "./ptyManager.js";
 import { SchedulerEngine } from "./schedulerEngine.js";
-import { MobileGateway } from "./mobileGateway.js";
+import { MobileGateway, isProxiedRequest } from "./mobileGateway.js";
 import { ImBotManager } from "./imBotManager.js";
 import { WorkspaceRegistry } from "./workspaceRegistry.js";
 import { readJsonBody, sendJson, type RouteContext } from "./routes/routeContext.js";
@@ -480,6 +480,13 @@ export async function startDesktopBridgeServer(
     const pathname = parsedUrl.pathname;
 
     try {
+      if (pathname.startsWith("/api/") && isProxiedRequest(req.headers)) {
+        sendJson(res, 403, {
+          error: "Direct reverse-proxy access to local bridge API is blocked. Use MobileGateway with token auth.",
+        });
+        return;
+      }
+
       if (method === "GET" && (pathname === "/" || pathname === "/index.html")) {
         if (staticUiDir) {
           res.writeHead(200, {

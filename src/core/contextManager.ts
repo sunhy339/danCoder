@@ -10,6 +10,7 @@ import type {
 import type { SessionStore } from "./sessionStore.js";
 import { ContextLengthExceededError } from "./llmProvider.js";
 import { buildAdaptedBasePrompt } from "./promptAdapter.js";
+import { resolveCanonicalToolName } from "../tools/toolCallAdapter.js";
 
 const IMAGE_TOKEN_ESTIMATE = 1800;
 
@@ -552,8 +553,13 @@ export class ContextManager {
       const m = messages[i];
       if (m.role === "assistant" && m.toolCalls) {
         for (const tc of m.toolCalls) {
-          if (tc.name === "read_file" && tc.arguments && typeof tc.arguments === "object") {
-            const p = String((tc.arguments as Record<string, unknown>).path ?? "").trim();
+          if (
+            resolveCanonicalToolName(tc.name) === "read_file" &&
+            tc.arguments &&
+            typeof tc.arguments === "object"
+          ) {
+            const a = tc.arguments as Record<string, unknown>;
+            const p = String(a.path ?? a.file_path ?? a.filepath ?? a.filePath ?? "").trim();
             if (p) readCallPathById.set(tc.id, p);
           }
         }

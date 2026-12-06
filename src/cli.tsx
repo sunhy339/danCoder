@@ -96,7 +96,12 @@ function parseArgs(argv: string[]) {
     } else if (a === "--effort" && argv[i + 1]) {
       args.effort = argv[++i] as ReasoningEffort;
     } else if (a === "--mode" && argv[i + 1]) {
-      args.mode = argv[++i] as PermissionMode;
+      const m = argv[++i];
+      if (!["default", "auto-edit", "plan", "dontAsk", "bypass"].includes(m)) {
+        console.error(`Invalid --mode "${m}". Use: default | auto-edit | plan | dontAsk | bypass`);
+        process.exit(1);
+      }
+      args.mode = m as PermissionMode;
     } else if (a === "--sandbox" && argv[i + 1]) {
       args.sandbox = argv[++i] as SandboxMode;
     } else if (a === "--docker-image" && argv[i + 1]) {

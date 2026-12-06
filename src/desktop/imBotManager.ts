@@ -378,7 +378,7 @@ export class ImBotManager {
               if (text === "/help" || text === "/start") {
                 await replyText(
                   msgId,
-                  "DanCoder 飞书远程助手已就绪。\n可用指令：\n/status - 查看工作区与模型状态\n/new - 开启新会话\n/stop - 中断当前任务\n直接发消息即可让 DanCoder 处理任务。",
+                  "DanCoder 飞书远程助手已就绪。\n可用指令：\n/status - 查看工作区与模型状态\n/agent <任务> - 在主会话运行完整工具链（支持远程审批）\n/new - 开启新会话\n/stop - 中断当前任务\n直接发消息即可让 DanCoder 轻量问答。",
                 );
                 return;
               }
@@ -408,9 +408,19 @@ export class ImBotManager {
                 this.pushLog("feishu", "out", `已回复飞书 Agent 任务 (${reply.length} 字)`);
                 return;
               }
-              const reply = await this.callbacks.runPromptAndGetReply(text);
-              await replyText(msgId, reply);
-              this.pushLog("feishu", "out", `已回复飞书消息 (${reply.length} 字)`);
+              this.messageBuffer.push("feishu:chat", text, (merged) => {
+                void (async () => {
+                  try {
+                    const reply = await this.callbacks.runPromptAndGetReply(merged);
+                    await replyText(msgId, reply);
+                    this.pushLog("feishu", "out", `已回复飞书消息 (${reply.length} 字)`);
+                  } catch (err) {
+                    const errMsg = (err as Error).message || String(err);
+                    this.pushLog("feishu", "error", `回复失败: ${errMsg}`);
+                    await replyText(msgId, `执行失败: ${errMsg}`).catch(() => {});
+                  }
+                })();
+              });
             } catch (err) {
               const errMsg = (err as Error).message || String(err);
               this.pushLog("feishu", "error", `回复失败: ${errMsg}`);
@@ -606,7 +616,7 @@ export class ImBotManager {
       if (text === "/start" || text === "/help") {
         await this.sendTelegramText(
           chatId,
-          `DanCoder 远程助手已就绪。\n你的 Chat ID: ${chatId}\n\n可用指令：\n/status - 查看工作区与模型状态\n/new - 开启新会话\n/stop - 中断当前任务\n直接发送消息即可让 DanCoder 执行代码与问答任务。`,
+          `DanCoder 远程助手已就绪。\n你的 Chat ID: ${chatId}\n\n可用指令：\n/status - 查看工作区与模型状态\n/agent <任务> - 在主会话运行完整工具链（支持远程审批）\n/new - 开启新会话\n/stop - 中断当前任务\n直接发送消息即可让 DanCoder 轻量问答。`,
         );
         return;
       }
