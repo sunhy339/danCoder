@@ -170,6 +170,111 @@ export function detectShadowedAllowRules(
 export const DENIAL_TRACKER_MAX_CONSECUTIVE = 3;
 export const DENIAL_TRACKER_MAX_TOTAL = 20;
 
+const READ_ONLY_STANDALONE_BINS = new Set([
+  "pwd",
+  "get-location",
+  "ls",
+  "dir",
+  "get-childitem",
+  "test-path",
+  "where",
+  "which",
+  "whoami",
+  "hostname",
+  "uname",
+  "select-object",
+  "measure-object",
+  "sort-object",
+  "select-string",
+  "findstr",
+  "wc",
+]);
+
+const VERSION_ONLY_BINS = new Set([
+  "node",
+  "npm",
+  "npx",
+  "pnpm",
+  "yarn",
+  "go",
+  "rustc",
+  "cargo",
+  "tsc",
+  "docker",
+  "java",
+  "dotnet",
+]);
+
+const GIT_READ_ONLY_SUBCOMMANDS = new Set([
+  "status",
+  "diff",
+  "log",
+  "show",
+  "rev-parse",
+  "describe",
+  "ls-files",
+]);
+
+/**
+ * Fail-closed deterministic check for strictly read-only shell commands (e.g. `git status`,
+ * `git diff`, `ls`, `Get-ChildItem`, `node --version`). Rejects any redirection, scriptblock,
+ * subexpression, variable/env expansion, git `-c` injection, or output-file flag.
+ */
+export function isSafeReadOnlyShellCommand(command: string): boolean {
+  const trimmed = (command || "").trim();
+  if (!trimmed || trimmed.length > 500) return false;
+  if (isCatastrophicCommand(trimmed) || hasDangerousShellPrimitive(trimmed)) return false;
+
+  // Reject redirections, scriptblocks, subexpressions, backticks, env/variable expansion, file-writing cmdlets
+  if (/[<>`{}]|\$\(|\$env:|@\{|\b(?:out-file|set-content|add-content|tee-object)\b/i.test(trimmed)) {
+    return false;
+  }
+
+  const segments = splitShellSegments(trimmed);
+  if (segments.length === 0) return false;
+
+  for (const seg of segments) {
+    const tokens = seg.trim().split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return false;
+    const rawBin = tokens[0]!.replace(/^['"]|['"]$/g, "");
+    const bin = (rawBin.split(/[\\/]/).pop() ?? rawBin).toLowerCase().replace(/\.exe$/, "");
+    const rest = tokens.slice(1);
+
+    // Reject file-writing output flags across all commands
+    if (rest.some((t) => /^(?:-o|--output(?:=.*)?|--ext-diff|--exec(?:=.*)?)$/i.test(t))) {
+      return false;
+    }
+
+    if (bin === "git") {
+      // Reject global flags before subcommand like `git -c core.pager=...`
+      const sub = rest[0]?.toLowerCase();
+      if (!sub || sub.startsWith("-")) return false;
+      if (GIT_READ_ONLY_SUBCOMMANDS.has(sub)) continue;
+      if (sub === "branch") {
+        const branchArgs = rest.slice(1);
+        const safeBranchFlags = new Set(["--show-current", "-a", "--all", "-l", "--list", "-v", "-vv", "-r", "--remotes"]);
+        if (branchArgs.every((a) => safeBranchFlags.has(a.toLowerCase()))) continue;
+      }
+      return false;
+    }
+
+    if (READ_ONLY_STANDALONE_BINS.has(bin)) {
+      continue;
+    }
+
+    if (VERSION_ONLY_BINS.has(bin)) {
+      if (rest.length === 1 && /^(?:-v|-V|--version|version)$/i.test(rest[0]!)) {
+        continue;
+      }
+      return false;
+    }
+
+    return false;
+  }
+
+  return true;
+}
+
 /**
  * Node: tool_pipeline_in (Fine-Grained Rule-Based Permission Gate)
  * Supports permissionMode, settings.json allow/deny rules, and command-prefix session grants.
@@ -286,6 +391,9 @@ export class PermissionGate {
     if (this.mode === "plan") return false;
     if (this.mode === "bypass") return true;
     if (tool.name === "run_shell" && typeof args.command === "string") {
+      if (isSafeReadOnlyShellCommand(args.command)) {
+        return true;
+      }
       // Never auto-allow dangerous execution primitives or shell subexpressions via coarse prefix rules
       if (hasDangerousShellPrimitive(args.command) || /\$\(/.test(args.command)) {
         return false;
@@ -360,18 +468,43 @@ export class PermissionGate {
     if (hookPermission?.decision !== "ask") {
       // PreToolUse hook 'allow' skips the interactive prompt after passing catastrophic + static deny + plan checks
       if (hookPermission?.decision === "allow") {
-        return { callId: call.id, decision: "allow", decisionSource: "hook_allow" };
+        return this.finalizeDecision({
+          callId: call.id,
+          decision: "allow",
+          decisionSource: "hook_allow",
+        });
       }
 
       if (this.mode === "auto-edit" && tool.riskLevel === "moderate") {
-        return { callId: call.id, decision: "allow", decisionSource: "auto_edit" };
+        return this.finalizeDecision({
+          callId: call.id,
+          decision: "allow",
+          decisionSource: "auto_edit",
+        });
       }
 
       if (!dangerousPrimitive) {
         const combinedAllow = [...this.staticRules.allow, ...this.sessionAllowedRules];
         if (this.isAllAllowedByRules(allScopeRules, combinedAllow)) {
-          return { callId: call.id, decision: "allow", decisionSource: "allow_rule" };
+          return this.finalizeDecision({
+            callId: call.id,
+            decision: "allow",
+            decisionSource: "allow_rule",
+          });
         }
+      }
+
+      // Strictly read-only shell commands (e.g. `git status`, `git diff`, `ls`, `node --version`) auto-allow safely
+      if (
+        tool.name === "run_shell" &&
+        typeof validatedArgs.command === "string" &&
+        isSafeReadOnlyShellCommand(validatedArgs.command)
+      ) {
+        return this.finalizeDecision({
+          callId: call.id,
+          decision: "allow",
+          decisionSource: "read_only",
+        });
       }
     }
 

@@ -208,6 +208,8 @@ function parseFrontmatter(raw: string): {
 export class SkillLoader {
   private skills = new Map<string, SkillMeta>();
   private activatedConditionalSkills = new Set<string>();
+  /** Ordered list of all skill names activated in the current session (via load_skill or path match), preserved across compactions. */
+  private invokedSkillOrder: string[] = [];
 
   constructor(private readonly workspaceRoot: string) {
     this.reload();
@@ -215,11 +217,57 @@ export class SkillLoader {
 
   resetSessionActivations(): void {
     this.activatedConditionalSkills.clear();
+    this.invokedSkillOrder = [];
+  }
+
+  recordSkillInvoked(name: string): void {
+    const key = name.toLowerCase();
+    if (!this.skills.has(key)) return;
+    if (!this.invokedSkillOrder.includes(key)) {
+      this.invokedSkillOrder.push(key);
+    }
+  }
+
+  getInvokedSkillNames(): string[] {
+    return [...this.invokedSkillOrder];
+  }
+
+  /**
+   * Builds a bounded restoration block of skills activated in the current session so
+   * post-compaction durable anchors preserve active workflow rules across auto/manual compacts.
+   */
+  buildPostCompactSkillsRestoration(options?: {
+    maxPerSkillChars?: number;
+    maxTotalChars?: number;
+  }): string | null {
+    if (this.invokedSkillOrder.length === 0) return null;
+    const maxPer = options?.maxPerSkillChars ?? 2_500;
+    const maxTotal = options?.maxTotalChars ?? 6_000;
+    const blocks: string[] = [];
+    let total = 0;
+
+    for (const name of this.invokedSkillOrder) {
+      if (total >= maxTotal) break;
+      const body = this.readSkillBody(name);
+      if (!body) continue;
+      const cap = Math.min(maxPer, maxTotal - total);
+      if (cap < 200) break;
+      const snippet =
+        body.length > cap
+          ? `${body.slice(0, cap)}\n... [truncated; call load_skill("${name}") if full text is needed]`
+          : body;
+      blocks.push(`<restored-skill name="${name}">\n${snippet}\n</restored-skill>`);
+      total += snippet.length;
+    }
+
+    if (blocks.length === 0) return null;
+    return `Active Session Skills (preserved across compaction):\n${blocks.join("\n\n")}`;
   }
 
   reload(): void {
     this.skills.clear();
     this.activatedConditionalSkills.clear();
+    this.invokedSkillOrder = [];
 
     const home = os.homedir();
     const roots: Array<{ dir: string; scope: "user" | "project"; source: string }> = [
@@ -312,6 +360,7 @@ export class SkillLoader {
       });
       if (hit) {
         this.activatedConditionalSkills.add(skill.name);
+        this.recordSkillInvoked(skill.name);
         matched.push(skill);
       }
     }
@@ -382,6 +431,7 @@ export class SkillLoader {
         if (!body) {
           return { output: `Skill "${args.name}" has empty or unreadable SKILL.md.`, isError: true };
         }
+        this.recordSkillInvoked(meta.name);
         onSkillActivated?.(meta);
         return {
           output: `<skill name="${meta.name}" source="${meta.filePath}">\n${body}\n</skill>`,

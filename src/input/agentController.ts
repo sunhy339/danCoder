@@ -508,6 +508,10 @@ export class AgentController {
     if (touchedFiles.length > 0) {
       sections.push(`Modified Files in Current Turn: ${touchedFiles.slice(0, 20).join(", ")}`);
     }
+    const restoredSkills = this.skillLoader.buildPostCompactSkillsRestoration();
+    if (restoredSkills) {
+      sections.push(restoredSkills);
+    }
     if (sections.length === 0) return null;
     return `=== Durable Progress Anchor (Authoritative) ===\n${sections.join("\n\n")}`;
   }

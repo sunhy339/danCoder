@@ -22,7 +22,12 @@ import {
   parseImApprovalReply,
 } from "../../desktop/imBotManager.js";
 import { HookEngine } from "../hookEngine.js";
-import { PermissionGate, detectShadowedAllowRules } from "../permissionGate.js";
+import {
+  PermissionGate,
+  detectShadowedAllowRules,
+  isSafeReadOnlyShellCommand,
+} from "../permissionGate.js";
+import { SkillLoader } from "../../extensions/skillLoader.js";
 import { NativeOsSandbox } from "../sandbox.js";
 import {
   normalizeToolArguments,
@@ -506,5 +511,66 @@ describe("Stage 4: dontAsk PermissionMode, decisionSource & IM Permission Relay"
     expect(d2.reason).not.toContain("DenialTracker:");
     expect(d3.reason).toContain("DenialTracker: 3 consecutive");
     expect(gate.getDenialStats().thresholdReached).toBe(true);
+  });
+
+  it("preserves invoked skills for post-compact anchors and auto-allows strictly read-only shell commands fail-closed (Stage 11 & 12)", async () => {
+    // Stage 11: Post-compact skill restoration
+    const ws = makeTempDir("dc-skill-restore-");
+    const skillDir = path.join(ws, ".dancoder", "skills", "release-guard");
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(skillDir, "SKILL.md"),
+      "---\nname: release-guard\ndescription: Release checklist\npaths:\n  - release/**\n---\nAlways run full tests before tagging.",
+      "utf8",
+    );
+    const loader = new SkillLoader(ws);
+    expect(loader.buildPostCompactSkillsRestoration()).toBeNull();
+    loader.matchConditionalSkillsForPath("release/v1.md");
+    const restored = loader.buildPostCompactSkillsRestoration();
+    expect(restored).toContain('<restored-skill name="release-guard">');
+    expect(restored).toContain("Always run full tests before tagging.");
+    loader.resetSessionActivations();
+    expect(loader.buildPostCompactSkillsRestoration()).toBeNull();
+
+    // Stage 12: Fail-closed read-only shell classification
+    expect(isSafeReadOnlyShellCommand("git status")).toBe(true);
+    expect(isSafeReadOnlyShellCommand("git diff --stat")).toBe(true);
+    expect(isSafeReadOnlyShellCommand("git branch --show-current")).toBe(true);
+    expect(isSafeReadOnlyShellCommand("Get-ChildItem src | Select-Object Name")).toBe(true);
+    expect(isSafeReadOnlyShellCommand("node --version")).toBe(true);
+
+    // Must reject write/injection/env-leak/mutation vectors
+    expect(isSafeReadOnlyShellCommand("git status > out.txt")).toBe(false);
+    expect(isSafeReadOnlyShellCommand("git diff --output=patch.diff")).toBe(false);
+    expect(isSafeReadOnlyShellCommand("git -c core.pager=evil log")).toBe(false);
+    expect(isSafeReadOnlyShellCommand("git branch -D main")).toBe(false);
+    expect(isSafeReadOnlyShellCommand("echo $env:OPENAI_API_KEY")).toBe(false);
+    expect(isSafeReadOnlyShellCommand("ls; rm -rf src")).toBe(false);
+    expect(isSafeReadOnlyShellCommand("node -e \"console.log(1)\"")).toBe(false);
+
+    // Verify PermissionGate auto-allows `git status` even in `default` mode without prompting
+    const bus = new AgentEventBus();
+    const askSpy = vi.fn();
+    bus.subscribe((ev) => {
+      if (ev.type === "ask_approval") askSpy();
+    });
+    const gate = new PermissionGate("default", bus);
+    const shellTool: ToolDefinition<{ command: string }> = {
+      name: "run_shell",
+      description: "shell",
+      readOnly: false,
+      riskLevel: "high",
+      schema: z.object({ command: z.string() }),
+      jsonSchema: { type: "object", properties: { command: { type: "string" } }, required: ["command"] },
+      execute: async () => ({ output: "ok" }),
+    };
+    const res = await gate.authorize(
+      { id: "ro_1", name: "run_shell", arguments: { command: "git status" } },
+      shellTool,
+      { command: "git status" },
+    );
+    expect(res.decision).toBe("allow");
+    expect(res.decisionSource).toBe("read_only");
+    expect(askSpy).not.toHaveBeenCalled();
   });
 });
