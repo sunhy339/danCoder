@@ -41,6 +41,27 @@ export interface MobileGatewayOptions {
 
 const COOKIE_NAME = "dc_mobile_token";
 
+const PROXY_TRACE_HEADERS = [
+  "forwarded",
+  "x-forwarded-for",
+  "x-forwarded-host",
+  "x-forwarded-proto",
+  "x-real-ip",
+  "via",
+  "cf-connecting-ip",
+] as const;
+
+/**
+ * Returns true if the incoming HTTP request carries reverse-proxy headers, preventing
+ * proxied external traffic arriving via 127.0.0.1 from being mistaken for direct loopback access.
+ */
+export function isProxiedRequest(headers: http.IncomingHttpHeaders): boolean {
+  return PROXY_TRACE_HEADERS.some((h) => {
+    const val = headers[h];
+    return typeof val === "string" ? val.trim().length > 0 : Array.isArray(val) && val.length > 0;
+  });
+}
+
 export function detectPrimaryLanIp(): string {
   const ifaces = os.networkInterfaces();
   const candidates: Array<{ address: string; score: number }> = [];

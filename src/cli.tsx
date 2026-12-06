@@ -28,7 +28,7 @@ Options:
   --resume <sessionId>        Resume a specific previous session by ID
   --model <name>              Override active LLM model
   --effort <level>            Reasoning effort: none | low | medium | high
-  --mode <mode>               Permission mode: default | auto-edit | plan | bypass
+  --mode <mode>               Permission mode: default | auto-edit | plan | dontAsk | bypass
   --sandbox <backend>         Sandbox backend: local | os-sandbox | docker
   --docker-image <image>      Docker image for docker sandbox (default: node:22-alpine)
   --max-context <tokens>      Context window budget in tokens (e.g. 128000)

@@ -1,7 +1,47 @@
+import crypto from "node:crypto";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { z } from "zod";
 import type { McpServerConfig, ToolDefinition } from "../contracts/types.js";
 import { proxyFetch } from "../core/proxyFetch.js";
+
+/**
+ * Expands `${VAR}` and `${VAR:-default}` placeholders in MCP configuration strings
+ * so secrets stay in environment variables rather than committed settings files.
+ */
+export function expandMcpEnvString(
+  raw: string,
+  env: NodeJS.ProcessEnv = process.env,
+): { expanded: string; missingVars: string[] } {
+  const missingVars: string[] = [];
+  const expanded = raw.replace(/\$\{([^}]+)\}/g, (match, expr: string) => {
+    const sepIdx = expr.indexOf(":-");
+    const varName = (sepIdx >= 0 ? expr.slice(0, sepIdx) : expr).trim();
+    const fallback = sepIdx >= 0 ? expr.slice(sepIdx + 2) : undefined;
+    const val = env[varName];
+    if (val !== undefined) return val;
+    if (fallback !== undefined) return fallback;
+    missingVars.push(varName);
+    return match;
+  });
+  return { expanded, missingVars };
+}
+
+/**
+ * Normalizes an MCP namespaced tool identifier to satisfy strict provider API limits
+ * (`^[a-zA-Z0-9_-]{1,64}$`), hashing the suffix deterministically if > 64 chars.
+ */
+export function normalizeMcpToolName(serverName: string, toolName: string): string {
+  const cleanPart = (s: string) =>
+    s
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]/g, "_")
+      .replace(/_+/g, "_")
+      .replace(/^_|_$/g, "") || "tool";
+  const full = `mcp__${cleanPart(serverName)}__${cleanPart(toolName)}`;
+  if (full.length <= 64) return full;
+  const hash = crypto.createHash("sha1").update(full).digest("hex").slice(0, 8);
+  return `${full.slice(0, 55)}_${hash}`;
+}
 
 function killMcpChildTree(child: ChildProcess | null): void {
   if (!child) return;
@@ -68,9 +108,15 @@ class StdioMcpConnection implements McpConnection {
     if (!this.config.command) {
       throw new Error(`Stdio MCP server "${this.config.name}" is missing "command".`);
     }
-    this.child = spawn(this.config.command, this.config.args ?? [], {
+    const expandedCmd = expandMcpEnvString(this.config.command).expanded;
+    const expandedArgs = (this.config.args ?? []).map((a) => expandMcpEnvString(a).expanded);
+    const expandedEnv: Record<string, string> = {};
+    for (const [k, v] of Object.entries(this.config.env ?? {})) {
+      expandedEnv[k] = expandMcpEnvString(v).expanded;
+    }
+    this.child = spawn(expandedCmd, expandedArgs, {
       stdio: ["pipe", "pipe", "pipe"],
-      env: { ...process.env, ...(this.config.env ?? {}) },
+      env: { ...process.env, ...expandedEnv },
       windowsHide: true,
     });
 
@@ -246,17 +292,25 @@ class HttpMcpConnection implements McpConnection {
     this.sessionId = undefined;
   }
 
+  private getExpandedUrl(): string {
+    return expandMcpEnvString(this.config.url!).expanded;
+  }
+
   private buildHeaders(): Record<string, string> {
+    const expandedHeaders: Record<string, string> = {};
+    for (const [k, v] of Object.entries(this.config.headers ?? {})) {
+      expandedHeaders[k] = expandMcpEnvString(v).expanded;
+    }
     return {
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
       ...(this.sessionId ? { "Mcp-Session-Id": this.sessionId } : {}),
-      ...(this.config.headers ?? {}),
+      ...expandedHeaders,
     };
   }
 
   private async notify(method: string, params: Record<string, unknown>): Promise<void> {
-    await proxyFetch(this.config.url!, {
+    await proxyFetch(this.getExpandedUrl(), {
       method: "POST",
       headers: this.buildHeaders(),
       body: JSON.stringify({ jsonrpc: "2.0", method, params }),
@@ -291,7 +345,7 @@ class HttpMcpConnection implements McpConnection {
 
   private async request(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
     const id = this.nextId++;
-    const res = await proxyFetch(this.config.url!, {
+    const res = await proxyFetch(this.getExpandedUrl(), {
       method: "POST",
       headers: this.buildHeaders(),
       body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
@@ -356,7 +410,7 @@ export class McpClientManager {
     for (const conn of this.connections) {
       if (!conn.connected) continue;
       for (const tool of conn.tools) {
-        const namespaced = `mcp__${conn.config.name}__${tool.name}`.replace(/[^a-zA-Z0-9_-]/g, "_");
+        const namespaced = normalizeMcpToolName(conn.config.name, tool.name);
         defs.push({
           name: namespaced,
           description: `[MCP:${conn.config.name}] ${tool.description ?? tool.name}`,

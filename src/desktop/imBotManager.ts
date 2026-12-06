@@ -124,11 +124,49 @@ export function parseImApprovalReply(
   return { behavior: allow ? "allow" : "deny", code };
 }
 
+/**
+ * Debounce buffer for rapid-fire IM messages on the same chat key:
+ * coalesces bursts sent within `windowMs` into a single newline-joined prompt.
+ */
+export class ImMessageBuffer {
+  private buckets = new Map<string, { texts: string[]; timer: NodeJS.Timeout }>();
+
+  constructor(private readonly windowMs = 1200) {}
+
+  push(key: string, text: string, onFlush: (merged: string) => void): void {
+    const existing = this.buckets.get(key);
+    if (existing) {
+      clearTimeout(existing.timer);
+      existing.texts.push(text);
+      existing.timer = setTimeout(() => {
+        this.buckets.delete(key);
+        onFlush(existing.texts.join("\n"));
+      }, this.windowMs);
+      return;
+    }
+    const entry = {
+      texts: [text],
+      timer: setTimeout(() => {
+        this.buckets.delete(key);
+        onFlush(entry.texts.join("\n"));
+      }, this.windowMs),
+    };
+    this.buckets.set(key, entry);
+  }
+
+  clear(): void {
+    for (const b of this.buckets.values()) clearTimeout(b.timer);
+    this.buckets.clear();
+  }
+}
+
 export interface ImBotCallbacks {
   getStatusText: () => string;
   interruptCurrent: () => void;
   startNewSession: () => string;
   runPromptAndGetReply: (prompt: string) => Promise<string>;
+  /** Optional full Agent session runner (tools + ReAct loop + IM permission relay). Triggered via `/agent <task>`. */
+  runAgentSessionPrompt?: (prompt: string) => Promise<string>;
   /** Optional multi-source racing hook: resolves a pending tool approval from IM. Returns true if claimed. */
   resolvePendingApproval?: (callId: string, decision: "allow" | "deny") => boolean;
 }
@@ -154,6 +192,7 @@ export class ImBotManager {
   private activeTelegramChatId: number | null = null;
   private pendingRelayByCode = new Map<string, { callId: string; toolName: string; summary: string }>();
   private relayCodeByCallId = new Map<string, string>();
+  private messageBuffer = new ImMessageBuffer(1200);
 
   constructor(private readonly callbacks: ImBotCallbacks) {
     this.config = this.loadConfig();
@@ -355,6 +394,18 @@ export class ImBotManager {
               if (text === "/new") {
                 const sid = this.callbacks.startNewSession();
                 await replyText(msgId, `已新建会话: ${sid}`);
+                return;
+              }
+              if (text.startsWith("/agent ")) {
+                const task = text.slice(7).trim();
+                if (!task) {
+                  await replyText(msgId, "用法: /agent <任务描述>（将在主会话中运行完整工具链与权限审批中继）");
+                  return;
+                }
+                const runner = this.callbacks.runAgentSessionPrompt ?? this.callbacks.runPromptAndGetReply;
+                const reply = await runner(task);
+                await replyText(msgId, reply);
+                this.pushLog("feishu", "out", `已回复飞书 Agent 任务 (${reply.length} 字)`);
                 return;
               }
               const reply = await this.callbacks.runPromptAndGetReply(text);
@@ -573,11 +624,34 @@ export class ImBotManager {
         await this.sendTelegramText(chatId, `已新建会话: ${sid}`);
         return;
       }
+      if (text.startsWith("/agent ")) {
+        const task = text.slice(7).trim();
+        if (!task) {
+          await this.sendTelegramText(chatId, "用法: /agent <任务描述>（将在主会话中运行完整工具链与权限审批中继）");
+          return;
+        }
+        void this.tgCall("sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
+        const runner = this.callbacks.runAgentSessionPrompt ?? this.callbacks.runPromptAndGetReply;
+        const reply = await runner(task);
+        await this.sendTelegramText(chatId, reply);
+        this.pushLog("telegram", "out", `[${chatId}] 已回复 Agent 任务 (${reply.length} 字)`);
+        return;
+      }
 
-      void this.tgCall("sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
-      const reply = await this.callbacks.runPromptAndGetReply(text);
-      await this.sendTelegramText(chatId, reply);
-      this.pushLog("telegram", "out", `[${chatId}] 已回复 (${reply.length} 字)`);
+      this.messageBuffer.push(`tg:${chatId}`, text, (merged) => {
+        void (async () => {
+          try {
+            void this.tgCall("sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
+            const reply = await this.callbacks.runPromptAndGetReply(merged);
+            await this.sendTelegramText(chatId, reply);
+            this.pushLog("telegram", "out", `[${chatId}] 已回复 (${reply.length} 字)`);
+          } catch (err) {
+            const msg = (err as Error).message || String(err);
+            this.pushLog("telegram", "error", `处理失败: ${msg}`);
+            await this.sendTelegramText(chatId, `执行失败: ${msg}`).catch(() => {});
+          }
+        })();
+      });
     } catch (err) {
       const msg = (err as Error).message || String(err);
       this.pushLog("telegram", "error", `处理失败: ${msg}`);
@@ -822,6 +896,7 @@ export class ImBotManager {
   dispose(): void {
     this.stopTelegram();
     this.stopFeishuBot();
+    this.messageBuffer.clear();
     this.pendingRelayByCode.clear();
     this.relayCodeByCallId.clear();
   }

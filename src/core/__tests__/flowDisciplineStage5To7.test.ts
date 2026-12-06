@@ -17,10 +17,13 @@ import { SessionStore } from "../sessionStore.js";
 import { classifyUserInputIntent } from "../../input/inputIntent.js";
 import { HookEngine } from "../../tools/hookEngine.js";
 import { PermissionGate } from "../../tools/permissionGate.js";
-import { NativeOsSandbox } from "../../tools/sandbox.js";
+import { NativeOsSandbox, hasDangerousShellPrimitive, normalizePowerShellAltDashes } from "../../tools/sandbox.js";
 import { formatZodValidationErrorForLLM } from "../../tools/toolCallAdapter.js";
 import { ToolPipeline } from "../../tools/toolPipeline.js";
 import { SkillLoader } from "../../extensions/skillLoader.js";
+import { expandMcpEnvString, normalizeMcpToolName } from "../../extensions/mcpClient.js";
+import { ImMessageBuffer } from "../../desktop/imBotManager.js";
+import { isProxiedRequest } from "../../desktop/mobileGateway.js";
 
 const tmpDirs: string[] = [];
 
@@ -295,5 +298,41 @@ describe("Stage 8 & 9: LLM-friendly Zod errors & Skill session hooks (with once:
     // Second PostToolUse does not fire again
     const second = await engine.runPostToolUse("read_file", { path: "a.ts" }, "ok", false);
     expect(second.extraNotes?.some((n) => n.includes("skill-hook-fired"))).toBeFalsy();
+  });
+});
+
+describe("Stage 13: MCP env/name normalization, PS alt-dash security, IM debounce & proxy header detection", () => {
+  it("expands ${VAR} and ${VAR:-default} and normalizes MCP tool names within 64 chars", () => {
+    const res = expandMcpEnvString("Bearer ${MY_TOKEN} @ ${HOST:-localhost}:${MISSING_VAR}", {
+      MY_TOKEN: "secret-123",
+    });
+    expect(res.expanded).toBe("Bearer secret-123 @ localhost:${MISSING_VAR}");
+    expect(res.missingVars).toEqual(["MISSING_VAR"]);
+
+    expect(normalizeMcpToolName("my.server name", "get/user")).toBe("mcp__my_server_name__get_user");
+    const longName = normalizeMcpToolName("very_long_mcp_server_namespace_alpha", "extremely_verbose_operation_identifier_beta_gamma");
+    expect(longName.length).toBeLessThanOrEqual(64);
+    expect(longName).toMatch(/^[a-zA-Z0-9_-]{1,64}$/);
+  });
+
+  it("normalizes PowerShell alternative dashes & slash prefixes to catch privilege escalation bypasses", () => {
+    expect(normalizePowerShellAltDashes("Start-Process cmd \u2013Verb RunAs")).toContain("-Verb RunAs");
+    expect(normalizePowerShellAltDashes("Start-Process cmd /Verb RunAs")).toContain("-Verb RunAs");
+    expect(hasDangerousShellPrimitive("Start-Process cmd \u2014Verb RunAs")).toBeTruthy();
+    expect(hasDangerousShellPrimitive("New-Object \u2015ComObject WScript.Shell")).toBeTruthy();
+  });
+
+  it("coalesces rapid IM messages in ImMessageBuffer and detects reverse-proxy trace headers", async () => {
+    const flushed: string[] = [];
+    const buf = new ImMessageBuffer(40);
+    buf.push("tg:1", "first line", (m) => flushed.push(m));
+    buf.push("tg:1", "second line", (m) => flushed.push(m));
+    await new Promise((r) => setTimeout(r, 90));
+    expect(flushed).toEqual(["first line\nsecond line"]);
+    buf.clear();
+
+    expect(isProxiedRequest({ host: "127.0.0.1:3847" })).toBe(false);
+    expect(isProxiedRequest({ "x-forwarded-for": "203.0.113.5" })).toBe(true);
+    expect(isProxiedRequest({ forwarded: "for=203.0.113.5" })).toBe(true);
   });
 });

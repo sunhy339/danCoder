@@ -10,6 +10,7 @@ import {
   getDestructiveCommandWarning,
   hasDangerousShellPrimitive,
   isCatastrophicCommand,
+  normalizePowerShellAltDashes,
 } from "./sandbox.js";
 
 const TWO_WORD_BINARIES = new Set(["git", "npm", "npx", "pnpm", "yarn", "docker", "pip", "winget", "cargo"]);
@@ -221,7 +222,7 @@ const GIT_READ_ONLY_SUBCOMMANDS = new Set([
  * subexpression, variable/env expansion, git `-c` injection, or output-file flag.
  */
 export function isSafeReadOnlyShellCommand(command: string): boolean {
-  const trimmed = (command || "").trim();
+  const trimmed = normalizePowerShellAltDashes((command || "").trim());
   if (!trimmed || trimmed.length > 500) return false;
   if (isCatastrophicCommand(trimmed) || hasDangerousShellPrimitive(trimmed)) return false;
 

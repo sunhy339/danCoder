@@ -426,6 +426,20 @@ export async function startDesktopBridgeServer(
         systemPrompt: `You are DanCoder responding via IM remote control. Current workspace: ${controller.config.workspaceRoot}. Be concise, clear, and helpful.`,
       });
     },
+    runAgentSessionPrompt: async (prompt: string) => {
+      let finalReply = "";
+      const unsub = controller.eventBus.subscribe((ev) => {
+        if (ev.type === "turn_end" && typeof ev.finalText === "string" && ev.finalText.trim()) {
+          finalReply = ev.finalText.trim();
+        }
+      });
+      try {
+        await controller.submitInput(prompt);
+        return finalReply || "任务已执行完成（无文本输出）。";
+      } finally {
+        unsub();
+      }
+    },
     resolvePendingApproval: (callId: string, decision: "allow" | "deny") => {
       const entry = pendingApprovals.get(callId);
       if (!entry) return false;

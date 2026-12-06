@@ -34,8 +34,19 @@ const CATASTROPHIC_PATTERNS: RegExp[] = [
   /\bdd\s+if=.*of=\/dev\//i,
 ];
 
+/**
+ * Normalizes alternative PowerShell parameter-prefix characters (en-dash, em-dash,
+ * horizontal bar, and Windows PowerShell `/Param` flags) to ASCII `-` for security matching.
+ */
+export function normalizePowerShellAltDashes(command: string): string {
+  return command
+    .replace(/[\u2013\u2014\u2015]/g, "-")
+    .replace(/(\s)\/([a-zA-Z][a-zA-Z0-9_-]*)/g, "$1-$2");
+}
+
 export function isCatastrophicCommand(command: string): boolean {
-  return CATASTROPHIC_PATTERNS.some((re) => re.test(command));
+  const normalized = normalizePowerShellAltDashes(command);
+  return CATASTROPHIC_PATTERNS.some((re) => re.test(command) || re.test(normalized));
 }
 
 const DESTRUCTIVE_WARNING_PATTERNS: Array<{ pattern: RegExp; warning: string }> = [
@@ -60,8 +71,9 @@ const DESTRUCTIVE_WARNING_PATTERNS: Array<{ pattern: RegExp; warning: string }> 
  * or null if no known destructive pattern matches.
  */
 export function getDestructiveCommandWarning(command: string): string | null {
+  const normalized = normalizePowerShellAltDashes(command);
   for (const { pattern, warning } of DESTRUCTIVE_WARNING_PATTERNS) {
-    if (pattern.test(command)) return warning;
+    if (pattern.test(command) || pattern.test(normalized)) return warning;
   }
   const primitive = hasDangerousShellPrimitive(command);
   if (primitive) return primitive;
@@ -88,8 +100,9 @@ const DANGEROUS_SHELL_PRIMITIVES: Array<{ pattern: RegExp; reason: string }> = [
  * silently auto-approved via coarse prefix allow rules.
  */
 export function hasDangerousShellPrimitive(command: string): string | null {
+  const normalized = normalizePowerShellAltDashes(command);
   for (const { pattern, reason } of DANGEROUS_SHELL_PRIMITIVES) {
-    if (pattern.test(command)) return reason;
+    if (pattern.test(command) || pattern.test(normalized)) return reason;
   }
   return null;
 }
