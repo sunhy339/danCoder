@@ -101,6 +101,24 @@ export class PermissionGate {
     this.sessionAllowedRules.clear();
   }
 
+  /**
+   * Synchronous check for whether a tool call is immediately allowed without
+   * prompting the user (and is not blocked by any explicit deny rule).
+   */
+  wouldAutoAllow(tool: ToolDefinition, args: Record<string, unknown>): boolean {
+    const scopeRule = deriveScopeRule(tool.name, args);
+    if (this.staticRules.deny.some((r) => matchesRule(r, scopeRule))) {
+      return false;
+    }
+    if (tool.readOnly) return true;
+    if (this.mode === "plan") return false;
+    if (this.mode === "bypass") return true;
+    if (this.mode === "auto-edit" && tool.riskLevel === "moderate") return true;
+    if (this.staticRules.allow.some((r) => matchesRule(r, scopeRule))) return true;
+    if ([...this.sessionAllowedRules].some((r) => matchesRule(r, scopeRule))) return true;
+    return false;
+  }
+
   async authorize(
     call: ToolCall,
     tool: ToolDefinition,

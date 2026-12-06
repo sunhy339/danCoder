@@ -239,6 +239,7 @@ export type StreamChunk =
   | { type: "thinking_delta"; delta: string }
   | { type: "text_delta"; delta: string }
   | { type: "tool_call_delta"; index: number; id?: string; name?: string; argumentsDelta?: string }
+  | { type: "tool_call_done"; index: number }
   | { type: "usage"; usage: TokenUsage }
   | { type: "done"; finishReason: string };
 

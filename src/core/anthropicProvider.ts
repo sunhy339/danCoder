@@ -139,6 +139,7 @@ export class AnthropicNativeProvider implements LLMProvider {
     let cachedTokens = 0;
     let finishReason = "stop";
     let toolCallIndex = -1;
+    let activeToolBlockIndex: number | null = null;
 
     try {
       while (true) {
@@ -177,12 +178,18 @@ export class AnthropicNativeProvider implements LLMProvider {
             const block = ev.content_block as Record<string, unknown> | undefined;
             if (block?.type === "tool_use") {
               toolCallIndex += 1;
+              activeToolBlockIndex = toolCallIndex;
               yield {
                 type: "tool_call_delta",
                 index: toolCallIndex,
                 id: String(block.id ?? `call_${toolCallIndex}`),
                 name: String(block.name ?? ""),
               };
+            }
+          } else if (ev.type === "content_block_stop") {
+            if (activeToolBlockIndex !== null) {
+              yield { type: "tool_call_done", index: activeToolBlockIndex };
+              activeToolBlockIndex = null;
             }
           } else if (ev.type === "content_block_delta") {
             const delta = ev.delta as Record<string, unknown> | undefined;

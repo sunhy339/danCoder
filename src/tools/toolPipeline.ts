@@ -15,6 +15,7 @@ import type { ToolPipelineExecutor } from "../core/reactLoop.js";
 import type { HookEngine } from "./hookEngine.js";
 import type { PermissionGate } from "./permissionGate.js";
 import { guardToolOutput } from "./outputGuard.js";
+import { StreamingToolExecutor, type StreamingToolRunner } from "./streamingToolExecutor.js";
 
 const SEQUENTIAL_SAFE_TOOLS = new Set([
   "ask_user_question",
@@ -219,6 +220,37 @@ export class ToolPipeline implements ToolPipelineExecutor {
       description: t.description,
       parameters: t.jsonSchema,
     }));
+  }
+
+  /**
+   * Returns true if a tool call is safe to start speculatively while the LLM is still streaming:
+   * - Registered read-only tool
+   * - Not in SEQUENTIAL_SAFE_TOOLS
+   * - Risk level is "safe" and PermissionGate immediately allows it without interactive approval
+   */
+  canRunSpeculatively(call: ToolCall): boolean {
+    const def = this.registry.get(call.name);
+    if (!def || !def.readOnly || def.riskLevel !== "safe") return false;
+    if (SEQUENTIAL_SAFE_TOOLS.has(call.name)) return false;
+    if (call.arguments && typeof call.arguments === "object" && "__parseError" in call.arguments) {
+      return false;
+    }
+    return this.permissionGate.wouldAutoAllow(def, call.arguments ?? {});
+  }
+
+  createStreamingExecutor(
+    abortSignal?: AbortSignal,
+    onFirstEarlyStart?: () => void,
+  ): StreamingToolRunner {
+    return new StreamingToolExecutor(
+      {
+        canRunSpeculatively: (call) => this.canRunSpeculatively(call),
+        executeSingle: (call, sig) => this.executeSingle(call, sig),
+        executeRemainingBatch: (batch) => this.executeBatch(batch),
+        onFirstEarlyStart,
+      },
+      abortSignal,
+    );
   }
 
   async executeBatch(batch: ToolCallBatch): Promise<ToolResultBatch> {

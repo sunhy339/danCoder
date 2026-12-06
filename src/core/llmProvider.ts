@@ -160,6 +160,8 @@ export class OpenAICompatProvider implements LLMProvider {
     const idleTimeoutMs = this.options.streamIdleTimeoutMs ?? 90_000;
     let buffer = "";
     let finishReason = "stop";
+    let activeToolIndex: number | null = null;
+    const closedToolIndices = new Set<number>();
 
     const readChunkWithWatchdog = async () => {
       if (idleTimeoutMs <= 0) return reader.read();
@@ -196,6 +198,11 @@ export class OpenAICompatProvider implements LLMProvider {
 
           const dataStr = trimmed.slice(5).trim();
           if (dataStr === "[DONE]") {
+            if (activeToolIndex !== null && !closedToolIndices.has(activeToolIndex)) {
+              closedToolIndices.add(activeToolIndex);
+              yield { type: "tool_call_done", index: activeToolIndex };
+              activeToolIndex = null;
+            }
             yield { type: "done", finishReason };
             return;
           }
@@ -229,6 +236,15 @@ export class OpenAICompatProvider implements LLMProvider {
 
           if (typeof choice.finish_reason === "string" && choice.finish_reason) {
             finishReason = choice.finish_reason;
+            if (
+              (finishReason === "tool_calls" || finishReason === "stop") &&
+              activeToolIndex !== null &&
+              !closedToolIndices.has(activeToolIndex)
+            ) {
+              closedToolIndices.add(activeToolIndex);
+              yield { type: "tool_call_done", index: activeToolIndex };
+              activeToolIndex = null;
+            }
           }
 
           const delta = choice.delta as Record<string, unknown> | undefined;
@@ -250,9 +266,19 @@ export class OpenAICompatProvider implements LLMProvider {
           if (Array.isArray(toolCalls)) {
             for (const tc of toolCalls) {
               const fn = tc.function as Record<string, unknown> | undefined;
+              const idx = Number(tc.index ?? 0);
+              if (
+                activeToolIndex !== null &&
+                idx !== activeToolIndex &&
+                !closedToolIndices.has(activeToolIndex)
+              ) {
+                closedToolIndices.add(activeToolIndex);
+                yield { type: "tool_call_done", index: activeToolIndex };
+              }
+              activeToolIndex = idx;
               yield {
                 type: "tool_call_delta",
-                index: Number(tc.index ?? 0),
+                index: idx,
                 id: typeof tc.id === "string" ? tc.id : undefined,
                 name: typeof fn?.name === "string" ? fn.name : undefined,
                 argumentsDelta: typeof fn?.arguments === "string" ? fn.arguments : undefined,
@@ -260,6 +286,10 @@ export class OpenAICompatProvider implements LLMProvider {
             }
           }
         }
+      }
+      if (activeToolIndex !== null && !closedToolIndices.has(activeToolIndex)) {
+        closedToolIndices.add(activeToolIndex);
+        yield { type: "tool_call_done", index: activeToolIndex };
       }
       yield { type: "done", finishReason };
     } finally {
@@ -367,14 +397,42 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+function parseAccumulatedToolCall(entry: { id: string; name: string; rawArgs: string }): ToolCall {
+  let parsedArgs: Record<string, unknown> = {};
+  if (entry.rawArgs.trim()) {
+    try {
+      const parsed = JSON.parse(entry.rawArgs);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        parsedArgs = parsed as Record<string, unknown>;
+      } else {
+        parsedArgs = { __raw: entry.rawArgs, __parseError: "Arguments must be a JSON object." };
+      }
+    } catch (e) {
+      parsedArgs = {
+        __raw: entry.rawArgs,
+        __parseError: `Invalid JSON arguments: ${(e as Error).message}`,
+      };
+    }
+  }
+  return {
+    id: entry.id,
+    name: entry.name,
+    arguments: parsedArgs,
+    rawArguments: entry.rawArgs,
+  };
+}
+
 /**
  * Collects StreamChunks into a structured AssistantStepResult, forwarding deltas via callbacks.
+ * When a provider emits `tool_call_done`, invokes `onToolCallReady` immediately so safe read-only
+ * tools can start executing concurrently before the rest of the LLM response finishes streaming.
  */
 export async function collectAssistantStep(
   stream: AsyncIterable<StreamChunk>,
   callbacks: {
     onThinking?: (delta: string) => void;
     onText?: (delta: string) => void;
+    onToolCallReady?: (call: ToolCall) => void;
   },
   abortSignal?: AbortSignal,
 ): Promise<AssistantStepResult> {
@@ -384,6 +442,18 @@ export async function collectAssistantStep(
   let usage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0 };
 
   const toolAcc = new Map<number, { id: string; name: string; rawArgs: string }>();
+  const finalizedCalls = new Map<number, ToolCall>();
+
+  const finalizeIndex = (index: number, notify: boolean): void => {
+    if (finalizedCalls.has(index)) return;
+    const entry = toolAcc.get(index);
+    if (!entry || !entry.name) return;
+    const call = parseAccumulatedToolCall(entry);
+    finalizedCalls.set(index, call);
+    if (notify) {
+      callbacks.onToolCallReady?.(call);
+    }
+  };
 
   let aborted = false;
   try {
@@ -413,6 +483,9 @@ export async function collectAssistantStep(
           toolAcc.set(chunk.index, entry);
           break;
         }
+        case "tool_call_done":
+          finalizeIndex(chunk.index, true);
+          break;
         case "usage":
           usage = chunk.usage;
           break;
@@ -430,29 +503,12 @@ export async function collectAssistantStep(
   }
 
   const toolCalls: ToolCall[] = [];
-  for (const [, entry] of [...toolAcc.entries()].sort((a, b) => a[0] - b[0])) {
-    let parsedArgs: Record<string, unknown> = {};
-    if (entry.rawArgs.trim()) {
-      try {
-        const parsed = JSON.parse(entry.rawArgs);
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          parsedArgs = parsed as Record<string, unknown>;
-        } else {
-          parsedArgs = { __raw: entry.rawArgs, __parseError: "Arguments must be a JSON object." };
-        }
-      } catch (e) {
-        parsedArgs = {
-          __raw: entry.rawArgs,
-          __parseError: `Invalid JSON arguments: ${(e as Error).message}`,
-        };
-      }
+  for (const [idx] of [...toolAcc.entries()].sort((a, b) => a[0] - b[0])) {
+    if (!finalizedCalls.has(idx)) {
+      finalizeIndex(idx, false);
     }
-    toolCalls.push({
-      id: entry.id,
-      name: entry.name,
-      arguments: parsedArgs,
-      rawArguments: entry.rawArgs,
-    });
+    const call = finalizedCalls.get(idx);
+    if (call) toolCalls.push(call);
   }
 
   return { text, thinking, toolCalls, usage, finishReason, aborted };

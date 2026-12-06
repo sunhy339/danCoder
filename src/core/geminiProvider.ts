@@ -245,13 +245,15 @@ export class GeminiNativeProvider implements LLMProvider {
               }
               if (part.functionCall && typeof part.functionCall.name === "string") {
                 const id = `gemini_call_${crypto.randomBytes(4).toString("hex")}`;
+                const thisIdx = callIdx++;
                 yield {
                   type: "tool_call_delta",
-                  index: callIdx++,
+                  index: thisIdx,
                   id,
                   name: part.functionCall.name,
                   argumentsDelta: JSON.stringify(part.functionCall.args ?? {}),
                 };
+                yield { type: "tool_call_done", index: thisIdx };
               }
             }
           }

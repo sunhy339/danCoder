@@ -171,6 +171,7 @@ export class OpenAIResponsesProvider implements LLMProvider {
     let currentEventType = "";
     let nextCallIdx = 0;
     const itemIdToIndex = new Map<string, number>();
+    const closedToolIndices = new Set<number>();
 
     try {
       while (true) {
@@ -249,6 +250,19 @@ export class OpenAIResponsesProvider implements LLMProvider {
               index: idx,
               argumentsDelta: parsed.delta,
             };
+            continue;
+          }
+
+          if (
+            evType === "response.function_call_arguments.done" ||
+            (evType === "response.output_item.done" && parsed.item?.type === "function_call")
+          ) {
+            const itemId = String(parsed.item_id || parsed.item?.id || parsed.item?.call_id || "");
+            const idx = itemIdToIndex.get(itemId);
+            if (idx !== undefined && !closedToolIndices.has(idx)) {
+              closedToolIndices.add(idx);
+              yield { type: "tool_call_done", index: idx };
+            }
             continue;
           }
 

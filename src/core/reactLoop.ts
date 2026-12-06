@@ -24,9 +24,15 @@ import {
   isMaxOutputTokensFinish,
 } from "./llmProvider.js";
 
+import type { StreamingToolRunner } from "../tools/streamingToolExecutor.js";
+
 export interface ToolPipelineExecutor {
   getToolSchemas(): LLMToolSchema[];
   executeBatch(batch: ToolCallBatch): Promise<ToolResultBatch>;
+  createStreamingExecutor?(
+    abortSignal?: AbortSignal,
+    onFirstEarlyStart?: () => void,
+  ): StreamingToolRunner;
 }
 
 export interface ActivePlanStatus {
@@ -327,7 +333,10 @@ export class ReActLoop {
 
       this.emitStatus("thinking", step, built.estimatedTokens);
 
-      // 2. DECIDE: Stream from LLMProvider
+      // 2. DECIDE: Stream from LLMProvider (with speculative StreamingToolExecutor for safe leading reads)
+      const streamExec = this.toolPipeline.createStreamingExecutor?.(abortSignal, () => {
+        this.emitStatus("tool_running", step, built.estimatedTokens);
+      });
       let stepResult;
       try {
         stepResult = await collectAssistantStep(
@@ -335,10 +344,12 @@ export class ReActLoop {
           {
             onThinking: (delta) => this.eventBus.emit({ type: "thinking_delta", delta }),
             onText: (delta) => this.eventBus.emit({ type: "text_delta", delta }),
+            onToolCallReady: (call) => streamExec?.enqueue(call),
           },
           abortSignal,
         );
       } catch (err) {
+        streamExec?.discard();
         if (err instanceof ContextLengthExceededError) {
           // Tier 1 recovery: if payload carries images, strip images first without losing any text context
           if (built.hasImages && !stripImagesForTurn && !abortSignal.aborted) {
@@ -419,6 +430,7 @@ export class ReActLoop {
       }
 
       if (stepResult.aborted || abortSignal.aborted) {
+        streamExec?.discard();
         // Consistency repair: synthesize tool_results for any emitted tool_calls
         if (stepResult.toolCalls.length > 0) {
           this.persistSyntheticAbortedResults(session, stepResult.toolCalls);
@@ -585,14 +597,16 @@ export class ReActLoop {
         break;
       }
 
-      // 4. Dispatch ToolCallBatch to tool_pipeline
+      // 4. Dispatch ToolCallBatch (or finalize speculative StreamingToolExecutor)
       this.emitStatus("tool_running", step, built.estimatedTokens);
-      const batchResult = await this.toolPipeline.executeBatch({
-        turnId,
-        step,
-        calls: stepResult.toolCalls,
-        abortSignal,
-      });
+      const batchResult = streamExec
+        ? await streamExec.finalize(stepResult.toolCalls, turnId, step)
+        : await this.toolPipeline.executeBatch({
+            turnId,
+            step,
+            calls: stepResult.toolCalls,
+            abortSignal,
+          });
 
       // Persist all ToolResult messages strictly matched by toolCallId
       const answeredIds = new Set<string>();
