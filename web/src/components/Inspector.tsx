@@ -9,17 +9,14 @@ import {
   ChevronRight,
   Circle,
   Code2,
-  Columns2,
   Copy,
   ExternalLink,
   Eye,
   FileText,
   Folder,
   FolderOpen,
-  GitBranch,
   GitCompare,
   Globe,
-  History,
   Loader2,
   MessageSquare,
   Mic,
@@ -29,25 +26,23 @@ import {
   Pencil,
   Plus,
   RefreshCw,
-  RotateCcw,
-  Rows2,
   Save,
   Search,
   Sparkles,
   Terminal,
   Trash2,
-  Undo2,
   Wand2,
   X,
-  Zap,
 } from "lucide-react";
-import { toast } from "sonner";
 import type { AppState, FileEntry, GitChange } from "../types";
 import { DiffView, MarkdownView } from "./MarkdownView";
 import { CodeEditor } from "./CodeEditor";
 import { Dropdown, type DropdownOption } from "./Dropdown";
 import { PermissionModePopover } from "./chat/ComposerControls";
 import { TerminalDrawer } from "./TerminalDrawer";
+import { GitReviewPane } from "./workbench/GitReviewPane";
+import { InlineFeedbackBanner } from "./ui/ConfirmModal";
+import { getFileBadge, normalizeWorkspaceFullPath, resolveBrowserTarget } from "../lib/workbenchUtils";
 
 export interface OpenWorkbenchTab {
   id: string;
@@ -139,47 +134,6 @@ function renderFileTypeIcon(fileName: string): React.ReactNode {
   }
 }
 
-function fileBadge(filePath: string, kind: OpenWorkbenchTab["kind"]): { label: string; colorClass: string } {
-  if (kind === "diff") return { label: "DIFF", colorClass: "text-emerald-600" };
-  const ext = filePath.split(".").pop()?.toLowerCase() ?? "";
-  switch (ext) {
-    case "ts":
-      return { label: "TS", colorClass: "text-blue-600" };
-    case "tsx":
-      return { label: "TSX", colorClass: "text-indigo-600" };
-    case "js":
-    case "jsx":
-    case "mjs":
-      return { label: "JS", colorClass: "text-amber-600" };
-    case "html":
-    case "htm":
-      return { label: "HTML", colorClass: "text-orange-600" };
-    case "css":
-      return { label: "CSS", colorClass: "text-sky-600" };
-    case "json":
-      return { label: "JSON", colorClass: "text-yellow-600" };
-    case "md":
-      return { label: "MD", colorClass: "text-zinc-500" };
-    case "py":
-      return { label: "PY", colorClass: "text-emerald-600" };
-    default:
-      return { label: ext ? ext.toUpperCase().slice(0, 4) : "FILE", colorClass: "text-zinc-500" };
-  }
-}
-
-function resolveBrowserTarget(raw: string): string {
-  const s = raw.trim();
-  if (!s) return "";
-  if (s.startsWith("/api/preview/")) return s;
-  if (/^https?:\/\//i.test(s)) return s;
-  if (/^(localhost|127\.0\.0\.1)(:\d+)?(\/.*)?$/i.test(s)) return `http://${s}`;
-  if (/^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(s) && !s.endsWith(".html") && !s.endsWith(".htm")) {
-    return `https://${s}`;
-  }
-  const clean = s.replace(/^\/+/, "");
-  return `/api/preview/${clean}`;
-}
-
 export const Inspector: React.FC<InspectorProps> = ({
   state,
   models,
@@ -209,14 +163,10 @@ export const Inspector: React.FC<InspectorProps> = ({
   const termCounterRef = useRef(1);
   const wsName = state.workspaceRoot.split(/[\\/]/).filter(Boolean).pop() || "workspace";
 
-  // Review tab states
-  const [reviewLayout, setReviewLayout] = useState<"inline" | "split">("inline");
+  // Review tab states (diff loading owned here so tab-switch refreshes stay synchronized)
   const [reviewDiffs, setReviewDiffs] = useState<Array<{ path: string; status: string; diff: string }>>([]);
   const [reviewLoading, setReviewLoading] = useState(false);
-  const [selectedReviewPath, setSelectedReviewPath] = useState<string | null>(null);
-  const [commitMsg, setCommitMsg] = useState("");
-  const [generatingCommit, setGeneratingCommit] = useState(false);
-  const [committing, setCommitting] = useState(false);
+  const [panelError, setPanelError] = useState<string | null>(null);
 
   // Browser tab states
   const [browserInput, setBrowserInput] = useState("");
@@ -275,7 +225,7 @@ export const Inspector: React.FC<InspectorProps> = ({
       (window as unknown as { SpeechRecognition?: any; webkitSpeechRecognition?: any }).SpeechRecognition ||
       (window as unknown as { webkitSpeechRecognition?: any }).webkitSpeechRecognition;
     if (!SpeechRec) {
-      toast.error("当前环境不支持 Web Speech 语音输入");
+      setPanelError("当前环境不支持 Web Speech 语音输入");
       return;
     }
     try {
@@ -372,7 +322,6 @@ export const Inspector: React.FC<InspectorProps> = ({
       const data = (await res.json()) as { reply?: string; error?: string };
       if (data.reply) {
         setSideInput(data.reply);
-        toast.success("已润色侧边聊天提示词");
       }
     } finally {
       setSidePolishing(false);
@@ -507,6 +456,7 @@ export const Inspector: React.FC<InspectorProps> = ({
     const draft = editDrafts[tab.id];
     if (draft === undefined || savingFile) return;
     setSavingFile(true);
+    setPanelError(null);
     try {
       const res = await fetch("/api/file/save", {
         method: "POST",
@@ -515,7 +465,7 @@ export const Inspector: React.FC<InspectorProps> = ({
       });
       if (!res.ok) {
         const d = (await res.json().catch(() => ({}))) as { error?: string };
-        toast.error(d.error || "保存失败");
+        setPanelError(d.error || "保存文件失败");
         return;
       }
       setOpenTabs((prev) => prev.map((t) => (t.id === tab.id ? { ...t, content: draft } : t)));
@@ -524,76 +474,11 @@ export const Inspector: React.FC<InspectorProps> = ({
         delete next[tab.id];
         return next;
       });
-      toast.success(`已保存 ${tab.title}`);
       void loadGitChanges();
     } catch (err) {
-      toast.error(`保存失败: ${(err as Error).message}`);
+      setPanelError(`保存失败: ${(err as Error).message}`);
     } finally {
       setSavingFile(false);
-    }
-  };
-
-  const runGitFileAction = async (action: "stage" | "discard", relPath: string) => {
-    try {
-      const res = await fetch(`/api/git/${action}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: relPath }),
-      });
-      if (!res.ok) {
-        const d = (await res.json().catch(() => ({}))) as { error?: string };
-        toast.error(d.error || "Git 操作失败");
-        return;
-      }
-      await loadReviewDiffs();
-      void loadGitChanges();
-    } catch (err) {
-      toast.error(`Git 操作失败: ${(err as Error).message}`);
-    }
-  };
-
-  const generateCommitMessage = async () => {
-    if (generatingCommit) return;
-    setGeneratingCommit(true);
-    try {
-      const res = await fetch("/api/git/generate-commit", { method: "POST" });
-      const data = (await res.json()) as { message?: string; error?: string };
-      if (!res.ok || !data.message) {
-        toast.error(data.error || "生成提交信息失败");
-        return;
-      }
-      setCommitMsg(data.message);
-    } catch (err) {
-      toast.error(`生成失败: ${(err as Error).message}`);
-    } finally {
-      setGeneratingCommit(false);
-    }
-  };
-
-  const submitGitCommit = async () => {
-    const msg = commitMsg.trim();
-    if (!msg || committing) return;
-    setCommitting(true);
-    try {
-      const res = await fetch("/api/git/commit", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: msg }),
-      });
-      const data = (await res.json()) as { ok?: boolean; error?: string };
-      if (!res.ok) {
-        toast.error(data.error || "提交失败");
-        return;
-      }
-      setCommitMsg("");
-      setSelectedReviewPath(null);
-      toast.success("已成功提交到本地仓库");
-      await loadReviewDiffs();
-      void loadGitChanges();
-    } catch (err) {
-      toast.error(`提交失败: ${(err as Error).message}`);
-    } finally {
-      setCommitting(false);
     }
   };
 
@@ -615,9 +500,7 @@ export const Inspector: React.FC<InspectorProps> = ({
 
   const openFileExternally = async (editor: "vscode" | "explorer" | "default", relPath?: string) => {
     try {
-      const fullPath = relPath
-        ? `${state.workspaceRoot.replace(/[\\/]+$/, "")}/${relPath.replace(/^\/+/, "")}`
-        : state.workspaceRoot;
+      const fullPath = normalizeWorkspaceFullPath(state.workspaceRoot, relPath);
       if (editor === "explorer") {
         await fetch("/api/open-explorer", {
           method: "POST",
@@ -632,7 +515,7 @@ export const Inspector: React.FC<InspectorProps> = ({
         });
       }
     } catch {
-      toast.error("打开外部应用失败");
+      setPanelError("打开外部应用失败");
     }
   };
 
@@ -641,13 +524,12 @@ export const Inspector: React.FC<InspectorProps> = ({
       const res = await fetch(`/api/file-content?path=${encodeURIComponent(relPath)}`);
       const data = (await res.json()) as { content?: string; error?: string };
       if (!res.ok || typeof data.content !== "string") {
-        toast.error(data.error || "读取文件内容失败");
+        setPanelError(data.error || "读取文件内容失败");
         return;
       }
       await navigator.clipboard?.writeText(data.content);
-      toast.success("已复制文件内容");
     } catch {
-      toast.error("复制文件内容失败");
+      setPanelError("复制文件内容失败");
     }
   };
 
@@ -742,7 +624,7 @@ export const Inspector: React.FC<InspectorProps> = ({
       case "terminal":
         return <Terminal className="h-3.5 w-3.5 text-zinc-500" />;
       default: {
-        const badge = fileBadge(ot.path, ot.kind);
+        const badge = getFileBadge(ot.path, ot.kind);
         return <span className={`font-mono text-[10px] font-bold ${badge.colorClass}`}>{badge.label}</span>;
       }
     }
@@ -887,6 +769,11 @@ export const Inspector: React.FC<InspectorProps> = ({
 
       {/* Tab Content */}
       <div className="flex-1 overflow-hidden">
+        {panelError && (
+          <div className="px-3 pt-2">
+            <InlineFeedbackBanner message={panelError} onDismiss={() => setPanelError(null)} />
+          </div>
+        )}
         {!currentOpenTab ? (
           <div className="flex h-full flex-col items-center justify-center p-6 text-center text-zinc-400">
             <div className="text-[13px] text-zinc-500">右侧工作台已清空</div>
@@ -1167,148 +1054,14 @@ export const Inspector: React.FC<InspectorProps> = ({
             )}
           </div>
         ) : currentOpenTab.kind === "review" ? (
-          /* Independent Review Tab */
-          <div className="flex h-full flex-col bg-white">
-            <div className="flex items-center justify-between border-b border-[#EAEAEA] px-3 py-2 text-[12px]">
-              <div className="flex items-center gap-2">
-                <span className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 font-medium text-zinc-700">
-                  <GitBranch className="h-3.5 w-3.5 text-emerald-600" />
-                  未提交改动 ({gitChanges.length})
-                </span>
-              </div>
-              <div className="flex items-center gap-1">
-                <button
-                  onClick={() => setReviewLayout("inline")}
-                  title="行内视图"
-                  className={`rounded-md p-1.5 cursor-pointer ${
-                    reviewLayout === "inline" ? "bg-zinc-200/70 text-zinc-900" : "text-zinc-400 hover:bg-zinc-100"
-                  }`}
-                >
-                  <Rows2 className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  onClick={() => setReviewLayout("split")}
-                  title="分栏对比视图"
-                  className={`rounded-md p-1.5 cursor-pointer ${
-                    reviewLayout === "split" ? "bg-zinc-200/70 text-zinc-900" : "text-zinc-400 hover:bg-zinc-100"
-                  }`}
-                >
-                  <Columns2 className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  onClick={() => void loadReviewDiffs()}
-                  title="刷新改动"
-                  className="rounded-md p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 cursor-pointer"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${reviewLoading ? "animate-spin" : ""}`} />
-                </button>
-              </div>
-            </div>
-
-            {/* Git Commit + Changed Files Bar */}
-            {isGitRepo && gitChanges.length > 0 && (
-              <div className="border-b border-[#EFEFEF] bg-[#FAFAFA] px-3 py-2.5 space-y-2">
-                <div className="flex items-center gap-1.5">
-                  <input
-                    value={commitMsg}
-                    onChange={(e) => setCommitMsg(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-                        e.preventDefault();
-                        void submitGitCommit();
-                      }
-                    }}
-                    placeholder="输入 Commit 信息（或点击右侧 AI 自动生成）..."
-                    className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[12px] text-zinc-800 outline-none focus:border-blue-500"
-                  />
-                  <button
-                    onClick={() => void generateCommitMessage()}
-                    disabled={generatingCommit}
-                    title="AI 根据当前 Diff 生成规范 Commit 信息"
-                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
-                  >
-                    {generatingCommit ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5 text-blue-600" />}
-                    <span>AI 生成</span>
-                  </button>
-                  <button
-                    onClick={() => void submitGitCommit()}
-                    disabled={!commitMsg.trim() || committing}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-zinc-900 px-3 py-1.5 text-[11.5px] font-medium text-white hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 cursor-pointer"
-                  >
-                    {committing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-                    <span>提交</span>
-                  </button>
-                </div>
-
-                {/* Compact File List with Stage / Discard */}
-                <div className="max-h-28 overflow-y-auto space-y-0.5">
-                  {gitChanges.map((ch) => {
-                    const isSel = selectedReviewPath === ch.path;
-                    return (
-                      <div
-                        key={ch.path}
-                        onClick={() => setSelectedReviewPath(isSel ? null : ch.path)}
-                        className={`group flex items-center justify-between gap-2 rounded-md px-2 py-1 text-[11.5px] cursor-pointer ${
-                          isSel ? "bg-white font-medium text-zinc-900 ring-1 ring-zinc-200" : "text-zinc-600 hover:bg-zinc-200/50"
-                        }`}
-                      >
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          <span className="w-5 shrink-0 font-mono text-[10.5px] font-semibold text-amber-600">
-                            {ch.status}
-                          </span>
-                          <span className="truncate font-mono">{ch.path}</span>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1 opacity-70 group-hover:opacity-100" onClick={(e) => e.stopPropagation()}>
-                          <button
-                            onClick={() => void runGitFileAction("stage", ch.path)}
-                            title="暂存此文件 (git add)"
-                            className="rounded p-0.5 text-zinc-500 hover:bg-emerald-50 hover:text-emerald-700 cursor-pointer"
-                          >
-                            <Plus className="h-3 w-3" />
-                          </button>
-                          <button
-                            onClick={() => void runGitFileAction("discard", ch.path)}
-                            title="撤销此文件未提交修改"
-                            className="rounded p-0.5 text-zinc-500 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-                          >
-                            <Undo2 className="h-3 w-3" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5">
-              {reviewLoading ? (
-                <div className="flex items-center justify-center py-20 text-zinc-400">
-                  <Loader2 className="h-5 w-5 animate-spin" />
-                </div>
-              ) : !isGitRepo ? (
-                <div className="rounded-xl border border-zinc-200 bg-[#FAFAFA] p-6 text-center text-[12.5px] text-zinc-500">
-                  当前工作区不是 Git 仓库
-                </div>
-              ) : reviewDiffs.length === 0 ? (
-                <div className="rounded-xl border border-zinc-200 bg-[#FAFAFA] p-6 text-center text-[12.5px] text-zinc-500">
-                  工作区干净，暂无未提交改动
-                </div>
-              ) : (
-                reviewDiffs
-                  .filter((item) => !selectedReviewPath || item.path === selectedReviewPath)
-                  .map((item) => (
-                    <DiffView
-                      key={item.path}
-                      diff={item.diff}
-                      filePath={item.path}
-                      maxLines={400}
-                      viewMode={reviewLayout}
-                    />
-                  ))
-              )}
-            </div>
-          </div>
+          <GitReviewPane
+            isGitRepo={isGitRepo}
+            gitChanges={gitChanges}
+            reviewDiffs={reviewDiffs}
+            reviewLoading={reviewLoading}
+            onRefresh={loadReviewDiffs}
+            onChangesMutated={() => void loadGitChanges()}
+          />
         ) : currentOpenTab.kind === "diff" || currentOpenTab.kind === "file" ? (
           (() => {
             const isMd = currentOpenTab.kind === "file" && /\.(md|markdown)$/i.test(currentOpenTab.path);
@@ -1632,9 +1385,8 @@ export const Inspector: React.FC<InspectorProps> = ({
           <button
             type="button"
             onClick={() => {
-              const full = `${state.workspaceRoot.replace(/[\\/]+$/, "")}/${ctxMenu.entry.path.replace(/^\/+/, "")}`;
+              const full = normalizeWorkspaceFullPath(state.workspaceRoot, ctxMenu.entry.path);
               navigator.clipboard?.writeText(full);
-              toast.success("已复制路径");
               setCtxMenu(null);
             }}
             className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"

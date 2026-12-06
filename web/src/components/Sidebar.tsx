@@ -23,11 +23,11 @@ import {
   Store,
   Trash2,
 } from "lucide-react";
-import { toast } from "sonner";
 import type { AppNotification, SessionSummary, WorkspaceEntry } from "../types";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Hint } from "./ui/tooltip";
+import { ConfirmModal } from "./ui/ConfirmModal";
 
 export type MainView = "chat" | "schedules" | "mobile" | "connectors" | "settings";
 
@@ -140,6 +140,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     });
   };
 
+  const [pendingDeleteSession, setPendingDeleteSession] = useState<SessionSummary | null>(null);
+
   const openInExplorer = async (targetPath: string) => {
     setOpenMenuPath(null);
     try {
@@ -149,7 +151,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         body: JSON.stringify({ path: targetPath }),
       });
     } catch {
-      toast.error("打开资源管理器失败");
+      // ignore launch failure silently
     }
   };
 
@@ -450,7 +452,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           onClick={() => {
                             setOpenMenuPath(null);
                             navigator.clipboard?.writeText(ws.path);
-                            toast.success("已复制工作区路径");
                           }}
                           className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-zinc-700 hover:bg-zinc-100 cursor-pointer"
                         >
@@ -588,44 +589,42 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                               `/api/sessions/${encodeURIComponent(s.sessionId)}/export`,
                                             );
                                             const data = await res.json();
-                                            if (!res.ok || !data.markdown) {
-                                              toast.error(data.error || "导出失败");
-                                              return;
+                                              if (!res.ok || !data.markdown) {
+                                                return;
+                                              }
+                                              const blob = new Blob([data.markdown], {
+                                                type: "text/markdown;charset=utf-8",
+                                              });
+                                              const url = URL.createObjectURL(blob);
+                                              const a = document.createElement("a");
+                                              const safeName = (data.title || s.sessionId)
+                                                .replace(/[\\/:*?"<>|]+/g, "_")
+                                                .slice(0, 48);
+                                              a.href = url;
+                                              a.download = `${safeName}.md`;
+                                              a.click();
+                                              URL.revokeObjectURL(url);
+                                            } catch {
+                                              // ignore export failure
                                             }
-                                            const blob = new Blob([data.markdown], {
-                                              type: "text/markdown;charset=utf-8",
-                                            });
-                                            const url = URL.createObjectURL(blob);
-                                            const a = document.createElement("a");
-                                            const safeName = (data.title || s.sessionId)
-                                              .replace(/[\\/:*?"<>|]+/g, "_")
-                                              .slice(0, 48);
-                                            a.href = url;
-                                            a.download = `${safeName}.md`;
-                                            a.click();
-                                            URL.revokeObjectURL(url);
-                                          } catch (err) {
-                                            toast.error(`导出失败: ${(err as Error).message}`);
-                                          }
-                                        }}
-                                      >
-                                        <Download className="h-3.5 w-3.5 text-zinc-500" />
-                                        <span>导出 Markdown</span>
-                                      </DropdownMenuItem>
-                                      <DropdownMenuItem
-                                        onSelect={() => {
-                                          navigator.clipboard?.writeText(s.sessionId);
-                                          toast.success("已复制会话 ID");
-                                        }}
-                                      >
-                                        <Copy className="h-3.5 w-3.5 text-zinc-500" />
-                                        <span>复制 ID</span>
-                                      </DropdownMenuItem>
-                                      <DropdownMenuSeparator />
-                                      <DropdownMenuItem
-                                        onSelect={() => onDeleteSession?.(s.sessionId)}
-                                        className="text-rose-600 focus:bg-rose-50 focus:text-rose-700"
-                                      >
+                                          }}
+                                        >
+                                          <Download className="h-3.5 w-3.5 text-zinc-500" />
+                                          <span>导出 Markdown</span>
+                                        </DropdownMenuItem>
+                                        <DropdownMenuItem
+                                          onSelect={() => {
+                                            navigator.clipboard?.writeText(s.sessionId);
+                                          }}
+                                        >
+                                          <Copy className="h-3.5 w-3.5 text-zinc-500" />
+                                          <span>复制 ID</span>
+                                        </DropdownMenuItem>
+                                        <DropdownMenuSeparator />
+                                        <DropdownMenuItem
+                                          onSelect={() => setPendingDeleteSession(s)}
+                                          className="text-rose-600 focus:bg-rose-50 focus:text-rose-700"
+                                        >
                                         <Trash2 className="h-3.5 w-3.5" />
                                         <span>删除会话</span>
                                       </DropdownMenuItem>
@@ -663,6 +662,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
           v0.1.0
         </span>
       </div>
+      <ConfirmModal
+        open={Boolean(pendingDeleteSession)}
+        title="删除此会话?"
+        confirmLabel="确认删除"
+        cancelLabel="取消"
+        variant="danger"
+        onCancel={() => setPendingDeleteSession(null)}
+        onConfirm={() => {
+          if (pendingDeleteSession) {
+            onDeleteSession?.(pendingDeleteSession.sessionId);
+            setPendingDeleteSession(null);
+          }
+        }}
+      >
+        <p className="text-[13px] leading-relaxed text-zinc-600">
+          删除后将永久移除该会话的历史对话记录，无法恢复：
+        </p>
+        {pendingDeleteSession && (
+          <div className="mt-3 rounded-xl border border-zinc-200 bg-[#FAFAFA] px-3 py-2 text-[12.5px] text-zinc-800 break-words">
+            {pendingDeleteSession.preview || pendingDeleteSession.sessionId}
+          </div>
+        )}
+      </ConfirmModal>
     </aside>
   );
 };

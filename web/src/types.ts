@@ -10,6 +10,8 @@ export interface TokenUsage {
 export interface PlanStep {
   id: string;
   title: string;
+  description?: string;
+  blockedBy?: string[];
   status: "pending" | "in_progress" | "done" | "failed";
 }
 
@@ -82,6 +84,7 @@ export interface AppState {
   permissionMode: "default" | "auto-edit" | "plan" | "bypass";
   sandboxMode: "local" | "os-sandbox" | "docker";
   fastModel?: string;
+  fallbackModel?: string;
   streamIdleTimeoutMs?: number;
   maxConcurrentSubagents?: number;
   customShellPath?: string;

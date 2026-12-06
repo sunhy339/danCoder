@@ -12,10 +12,10 @@ import {
   Sparkles,
   XCircle,
 } from "lucide-react";
-import { toast } from "sonner";
 import type { AppState } from "../types";
 import { Dropdown } from "./Dropdown";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
+import { InlineFeedbackBanner } from "./ui/ConfirmModal";
 
 type ProviderProtocol = "openai" | "openai-responses" | "anthropic" | "gemini" | "azure-openai";
 type ProxyMode = "system" | "direct" | "custom";
@@ -286,9 +286,13 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
     setModalOpen(true);
   };
 
+  const [modalFeedback, setModalFeedback] = useState<{ tone: "error" | "success"; text: string } | null>(null);
+  const [sectionFeedback, setSectionFeedback] = useState<{ tone: "error" | "success"; text: string } | null>(null);
+
   const handleSaveProvider = async () => {
+    setModalFeedback(null);
     if (!provUrl.trim()) {
-      toast.error("请填写接口地址");
+      setModalFeedback({ tone: "error", text: "请填写接口地址" });
       return;
     }
     setSaving(true);
@@ -314,25 +318,27 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
       });
       const data = (await res.json()) as { ok?: boolean; error?: string };
       if (res.ok) {
-        toast.success(
-          editingOriginalName
-            ? `已保存服务商「${provName.trim() || "自定义模型 API"}」`
-            : `已保存并启用「${provName.trim() || "自定义模型 API"}」`,
-        );
         setModalOpen(false);
         setProvKey("");
+        setSectionFeedback({
+          tone: "success",
+          text: editingOriginalName
+            ? `已保存服务商「${provName.trim() || "自定义模型 API"}」`
+            : `已保存并启用「${provName.trim() || "自定义模型 API"}」`,
+        });
         onRefreshState?.();
       } else {
-        toast.error(data.error || "保存失败");
+        setModalFeedback({ tone: "error", text: data.error || "保存失败" });
       }
     } catch (err) {
-      toast.error(`保存失败: ${(err as Error).message}`);
+      setModalFeedback({ tone: "error", text: `保存失败: ${(err as Error).message}` });
     } finally {
       setSaving(false);
     }
   };
 
   const handleActivateProvider = async (row: ProviderRow) => {
+    setSectionFeedback(null);
     try {
       const res = await fetch("/api/provider", {
         method: "POST",
@@ -354,15 +360,16 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
         onRefreshState?.();
       } else {
         const d = (await res.json().catch(() => ({}))) as { error?: string };
-        toast.error(d.error || "切换失败");
+        setSectionFeedback({ tone: "error", text: d.error || "切换失败" });
       }
     } catch (err) {
-      toast.error(`切换失败: ${(err as Error).message}`);
+      setSectionFeedback({ tone: "error", text: `切换失败: ${(err as Error).message}` });
     }
   };
 
   const handleTestProvider = async (row: ProviderRow) => {
     const key = row.name;
+    setSectionFeedback(null);
     setTestMap((prev) => ({ ...prev, [key]: { loading: true } }));
     try {
       const res = await fetch("/api/provider/test", {
@@ -392,7 +399,7 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
         },
       }));
       if (!data.ok && data.error) {
-        toast.error(`测试失败: ${data.error}`);
+        setSectionFeedback({ tone: "error", text: `连通测试失败: ${data.error}` });
       }
     } catch (err) {
       setTestMap((prev) => ({
@@ -403,8 +410,9 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
   };
 
   const handleFetchModels = async () => {
+    setModalFeedback(null);
     if (!provUrl.trim()) {
-      toast.error("请先填写接口地址");
+      setModalFeedback({ tone: "error", text: "请先填写接口地址" });
       return;
     }
     setFetchingModels(true);
@@ -424,12 +432,15 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
       if (data.ok && Array.isArray(data.models) && data.models.length > 0) {
         setFetchedModels(data.models);
         if (!provModel.trim()) setProvModel(data.models[0]);
-        toast.success(`已获取 ${data.models.length} 个可用模型`);
+        setModalFeedback({ tone: "success", text: `已获取 ${data.models.length} 个可用模型` });
       } else {
-        toast.error(data.error || "未能获取到模型列表，请检查接口地址与 API Key");
+        setModalFeedback({
+          tone: "error",
+          text: data.error || "未能获取到模型列表，请检查接口地址与 API Key",
+        });
       }
     } catch (err) {
-      toast.error(`获取模型失败: ${(err as Error).message}`);
+      setModalFeedback({ tone: "error", text: `获取模型失败: ${(err as Error).message}` });
     } finally {
       setFetchingModels(false);
     }
@@ -439,6 +450,13 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
 
   return (
     <>
+      {sectionFeedback && (
+        <InlineFeedbackBanner
+          message={sectionFeedback.text}
+          tone={sectionFeedback.tone}
+          onDismiss={() => setSectionFeedback(null)}
+        />
+      )}
       {/* Top Header with + 添加模型 CTA */}
       <div className="flex items-start justify-between gap-4 border-b border-zinc-100 pb-5">
         <div>
@@ -662,6 +680,13 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
           </div>
 
           <div className="max-h-[75vh] overflow-y-auto px-6 py-4 space-y-4">
+            {modalFeedback && (
+              <InlineFeedbackBanner
+                message={modalFeedback.text}
+                tone={modalFeedback.tone}
+                onDismiss={() => setModalFeedback(null)}
+              />
+            )}
             {/* Presets */}
             <div>
               <div className="mb-2 text-[12px] font-medium text-zinc-600">预设</div>

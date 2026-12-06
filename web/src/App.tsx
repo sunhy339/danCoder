@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
-import { toast } from "sonner";
 import { CalendarClock, PanelLeft, PanelRight, Settings, Smartphone, Store, Terminal, X } from "lucide-react";
+import { InlineFeedbackBanner } from "./components/ui/ConfirmModal";
 import type { AppNotification, AppState, ImageChip, TimelineItem, WorkspaceEntry } from "./types";
 import { chatStore, useChatStore } from "./stores/chatStore";
 import { EventStreamClient } from "./api/eventStream";
@@ -30,6 +30,7 @@ export const App: React.FC = () => {
   } = useChatStore();
   const [workspaces, setWorkspaces] = useState<WorkspaceEntry[]>([]);
   const [models, setModels] = useState<string[]>([]);
+  const [shellError, setShellError] = useState<string | null>(null);
 
   const notifyUserIfEnabled = (title: string, body: string, onlyWhenHidden = false) => {
     try {
@@ -254,7 +255,7 @@ export const App: React.FC = () => {
         );
       }
     } catch {
-      toast.error("重命名会话失败");
+      setShellError("重命名会话失败");
     }
   };
 
@@ -274,7 +275,7 @@ export const App: React.FC = () => {
         }
       }
     } catch {
-      toast.error("删除会话失败");
+      setShellError("删除会话失败");
     }
   };
 
@@ -548,7 +549,7 @@ export const App: React.FC = () => {
         workspace?: WorkspaceEntry;
       };
       if (!res.ok || !data.ok) {
-        toast.error(data.error || "添加项目文件夹失败");
+        setShellError(data.error || "添加项目文件夹失败");
         return;
       }
       if (data.state) {
@@ -558,7 +559,7 @@ export const App: React.FC = () => {
       }
       setFolderModalOpen(false);
     } catch (err) {
-      toast.error(`添加项目失败：${(err as Error).message}`);
+      setShellError(`添加项目失败：${(err as Error).message}`);
     }
   };
 
@@ -596,12 +597,12 @@ export const App: React.FC = () => {
         workspaces?: WorkspaceEntry[];
       };
       if (!res.ok || !data.ok || !data.state) {
-        toast.error(data.error || "切换项目失败");
+        setShellError(data.error || "切换项目失败");
         return;
       }
       applySwitchedWorkspaceState(data.state, data.workspaces);
     } catch (err) {
-      toast.error(`切换项目失败：${(err as Error).message}`);
+      setShellError(`切换项目失败：${(err as Error).message}`);
     }
   };
 
@@ -617,7 +618,7 @@ export const App: React.FC = () => {
         setWorkspaces(data.workspaces);
       }
     } catch {
-      toast.error("置顶操作失败");
+      setShellError("置顶操作失败");
     }
   };
 
@@ -637,12 +638,12 @@ export const App: React.FC = () => {
         workspaces?: WorkspaceEntry[];
       };
       if (!res.ok || !data.ok || !data.state) {
-        toast.error(data.error || "新建文件夹失败");
+        setShellError(data.error || "新建文件夹失败");
         return;
       }
       applySwitchedWorkspaceState(data.state, data.workspaces);
     } catch (err) {
-      toast.error(`新建文件夹失败：${(err as Error).message}`);
+      setShellError(`新建文件夹失败：${(err as Error).message}`);
     }
   };
 
@@ -658,7 +659,7 @@ export const App: React.FC = () => {
         setWorkspaces(data.workspaces);
       }
     } catch {
-      toast.error("移除项目失败");
+      setShellError("移除项目失败");
     }
   };
 
@@ -916,6 +917,12 @@ export const App: React.FC = () => {
                 </Hint>
               </div>
             </header>
+
+            {shellError && (
+              <div className="border-b border-[#EAEAEA] bg-white px-4 py-2">
+                <InlineFeedbackBanner message={shellError} onDismiss={() => setShellError(null)} />
+              </div>
+            )}
 
             {/* Vertical Split: Main View + Optional Bottom Terminal */}
             <div className="flex-1 overflow-hidden">

@@ -13,12 +13,13 @@ import {
   Loader2,
   RefreshCw,
   RotateCcw,
+  Square,
   Terminal,
   X,
   XCircle,
 } from "lucide-react";
-import { toast } from "sonner";
 import type { AppState } from "../types";
+import { computePlanProgress, getBlockingStepIds } from "../lib/workbenchUtils";
 import { MarkdownView } from "./MarkdownView";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -285,16 +286,15 @@ export const OpenInEditorButton: React.FC = () => {
     return () => window.removeEventListener("dc-general-config-changed", onCfg);
   }, []);
 
-  const launch = async (target: "vscode" | "cursor" | "windsurf" | "explorer" | "terminal", label: string) => {
+  const launch = async (target: "vscode" | "cursor" | "windsurf" | "explorer" | "terminal") => {
     try {
-      const res = await fetch("/api/open-in-editor", {
+      await fetch("/api/open-in-editor", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ target }),
       });
-      if (!res.ok) toast.error(`无法启动 ${label}`);
     } catch {
-      toast.error(`无法启动 ${label}`);
+      // ignore launch error silently
     }
   };
 
@@ -329,7 +329,7 @@ export const OpenInEditorButton: React.FC = () => {
       </Hint>
       <DropdownMenuContent align="end" className="w-52">
         {orderedEditors.map((item) => (
-          <DropdownMenuItem key={item.id} onSelect={() => void launch(item.id, item.short)}>
+          <DropdownMenuItem key={item.id} onSelect={() => void launch(item.id)}>
             {item.icon}
             <span className="flex-1">{item.label}</span>
             {item.id === defaultEditor && (
@@ -337,7 +337,7 @@ export const OpenInEditorButton: React.FC = () => {
             )}
           </DropdownMenuItem>
         ))}
-        <DropdownMenuItem onSelect={() => void launch("terminal", "系统终端")}>
+        <DropdownMenuItem onSelect={() => void launch("terminal")}>
           <Terminal className="h-3.5 w-3.5 text-zinc-500" />
           <span>系统终端 (PowerShell)</span>
         </DropdownMenuItem>
@@ -353,13 +353,15 @@ export const ActivityPopoverButton: React.FC<{
   onOpenSubagent: (id: string) => void;
 }> = ({ state, onRefreshState, onQuickCommand, onOpenSubagent }) => {
   const [open, setOpen] = useState(false);
+  const [stoppingTaskId, setStoppingTaskId] = useState<string | null>(null);
 
   const steps = state.plan?.steps ?? [];
-  const doneSteps = steps.filter((s) => s.status === "done").length;
+  const planProgress = computePlanProgress(steps);
+  const doneSteps = planProgress.done;
   const subagents = state.subagents ?? [];
   const bgTasks = state.backgroundTasks ?? [];
   const hasRunning =
-    steps.some((s) => s.status === "in_progress") ||
+    planProgress.inProgress > 0 ||
     subagents.some((a) => a.status === "running") ||
     bgTasks.some((t) => t.status === "running");
 
@@ -368,10 +370,24 @@ export const ActivityPopoverButton: React.FC<{
       const res = await fetch("/api/tasks/clear-done", { method: "POST" });
       if (res.ok) {
         onRefreshState();
-        toast.success("已清除完成的后台任务");
       }
     } catch {
       // ignore
+    }
+  };
+
+  const stopBackgroundTask = async (taskId: string) => {
+    if (stoppingTaskId) return;
+    setStoppingTaskId(taskId);
+    try {
+      const res = await fetch(`/api/background-tasks/${encodeURIComponent(taskId)}/stop`, {
+        method: "POST",
+      });
+      if (res.ok) onRefreshState();
+    } catch {
+      // ignore
+    } finally {
+      setStoppingTaskId(null);
     }
   };
 
@@ -450,26 +466,41 @@ export const ActivityPopoverButton: React.FC<{
                 <div className="text-[12px] text-zinc-400">暂无活动计划步骤（可输入 /plan 拆解任务）</div>
               ) : (
                 <div className="space-y-2">
-                  {steps.map((s) => (
-                    <div key={s.id} className="flex items-start gap-2.5 text-[12.5px]">
-                      {s.status === "done" ? (
-                        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" />
-                      ) : s.status === "in_progress" ? (
-                        <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-blue-600" />
-                      ) : s.status === "failed" ? (
-                        <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" />
-                      ) : (
-                        <Circle className="mt-0.5 h-4 w-4 shrink-0 text-zinc-300" />
-                      )}
-                      <span
-                        className={`truncate ${
-                          s.status === "done" ? "text-zinc-400 line-through" : "text-zinc-800"
-                        }`}
-                      >
-                        {s.title}
-                      </span>
-                    </div>
-                  ))}
+                  {steps.map((s) => {
+                    const blockedBy = getBlockingStepIds(s, steps);
+                    return (
+                      <div key={s.id} className="flex items-start gap-2.5 text-[12.5px]">
+                        {s.status === "done" ? (
+                          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" />
+                        ) : s.status === "in_progress" ? (
+                          <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-blue-600" />
+                        ) : s.status === "failed" ? (
+                          <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" />
+                        ) : (
+                          <Circle className="mt-0.5 h-4 w-4 shrink-0 text-zinc-300" />
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`truncate ${
+                                s.status === "done" ? "text-zinc-400 line-through" : "text-zinc-800"
+                              }`}
+                            >
+                              {s.title}
+                            </span>
+                            {blockedBy.length > 0 && (
+                              <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.2 font-mono text-[10px] text-amber-700">
+                                等待 {blockedBy.join(",")}
+                              </span>
+                            )}
+                          </div>
+                          {s.description && s.status !== "done" && (
+                            <div className="mt-0.5 truncate text-[11px] text-zinc-400">{s.description}</div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -564,6 +595,18 @@ export const ActivityPopoverButton: React.FC<{
                         <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] text-zinc-500">
                           <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />
                           <span>{m.label}</span>
+                          {t.status === "running" && (
+                            <button
+                              type="button"
+                              disabled={stoppingTaskId === t.id}
+                              onClick={() => void stopBackgroundTask(t.id)}
+                              title="停止后台进程"
+                              className="ml-1 inline-flex items-center gap-0.5 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10.5px] text-rose-700 hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+                            >
+                              <Square className="h-2.5 w-2.5 fill-current" />
+                              <span>停止</span>
+                            </button>
+                          )}
                         </span>
                       </div>
                     );

@@ -19,9 +19,9 @@ import {
   Sliders,
   X,
 } from "lucide-react";
-import { toast } from "sonner";
 import type { AppState, SessionSummary } from "../types";
 import { Dropdown } from "./Dropdown";
+import { BypassPermissionModal, InlineFeedbackBanner } from "./ui/ConfirmModal";
 import { ModelSettingsSection } from "./ModelSettingsSection";
 import {
   DoctorDiagnosticsCard,
@@ -69,9 +69,18 @@ export const SettingsView: React.FC<{
     setRatio(String(Math.round(state.compactThresholdRatio * 100)));
   }, [state.compactThresholdRatio]);
   const [fastModelInput, setFastModelInput] = useState(state.fastModel ?? "");
+  const [fallbackModelInput, setFallbackModelInput] = useState(state.fallbackModel ?? "");
+  const [confirmBypassOpen, setConfirmBypassOpen] = useState(false);
+  const [browserError, setBrowserError] = useState<string | null>(null);
   const [streamTimeoutSec, setStreamTimeoutSec] = useState(
     String(Math.round((state.streamIdleTimeoutMs ?? 90_000) / 1000)),
   );
+  useEffect(() => {
+    setFastModelInput(state.fastModel ?? "");
+  }, [state.fastModel]);
+  useEffect(() => {
+    setFallbackModelInput(state.fallbackModel ?? "");
+  }, [state.fallbackModel]);
   const [maxSubagents, setMaxSubagents] = useState(String(state.maxConcurrentSubagents ?? 4));
   const [customShellInput, setCustomShellInput] = useState(state.customShellPath ?? "");
   const [retentionDays, setRetentionDays] = useState(String(state.sessionRetentionDays ?? 0));
@@ -112,9 +121,9 @@ export const SettingsView: React.FC<{
 
   const applyBrowserConfig = async (
     patch: Partial<{ enabled: boolean; headless: boolean; channel: "msedge" | "chrome"; cdpUrl: string }>,
-    msg?: string,
   ) => {
     setBrowserSaving(true);
+    setBrowserError(null);
     try {
       const res = await fetch("/api/browser/config", {
         method: "POST",
@@ -126,10 +135,10 @@ export const SettingsView: React.FC<{
         setBrowserStatus(data);
         setBrowserCdpInput(data.cdpUrl || "");
       } else {
-        toast.error("更新浏览器操控配置失败");
+        setBrowserError("更新浏览器操控配置失败");
       }
     } catch (err) {
-      toast.error(`请求失败: ${(err as Error).message}`);
+      setBrowserError(`请求失败: ${(err as Error).message}`);
     } finally {
       setBrowserSaving(false);
     }
@@ -240,7 +249,13 @@ export const SettingsView: React.FC<{
                         { value: "plan", label: "规划模式", description: "仅只读分析与制定方案", dotClass: "bg-purple-500" },
                         { value: "bypass", label: "Turbo 自动放行", description: "自动放行所有非高危操作", dotClass: "bg-rose-500" },
                       ]}
-                      onChange={(v) => onQuickCommand(`/config set mode ${v}`)}
+                      onChange={(v) => {
+                        if (v === "bypass" && state.permissionMode !== "bypass") {
+                          setConfirmBypassOpen(true);
+                          return;
+                        }
+                        onQuickCommand(`/config set mode ${v}`);
+                      }}
                       maxWidthClass="max-w-none"
                     />
                   </div>
@@ -372,7 +387,7 @@ export const SettingsView: React.FC<{
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-[12px] font-medium text-zinc-600">
-                      快模型路由（压缩摘要 & 只读子代理）
+                      快模型路由（压缩摘要、记忆提炼 & 只读子代理）
                     </label>
                     <input
                       value={fastModelInput}
@@ -389,6 +404,28 @@ export const SettingsView: React.FC<{
                         }
                       }}
                       placeholder="留空则继承主模型（如 gpt-4o-mini / deepseek-chat）"
+                      className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[12px] font-medium text-zinc-600">
+                      容灾兜底模型（主模型 503/529 过载自动切换）
+                    </label>
+                    <input
+                      value={fallbackModelInput}
+                      onChange={(e) => setFallbackModelInput(e.target.value)}
+                      onBlur={() => {
+                        const next = fallbackModelInput.trim();
+                        if (next !== (state.fallbackModel ?? "")) {
+                          onQuickCommand(`/config set fallbackModel ${next || "off"}`);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          onQuickCommand(`/config set fallbackModel ${fallbackModelInput.trim() || "off"}`);
+                        }
+                      }}
+                      placeholder="留空则回退至快模型或主模型"
                       className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
                     />
                   </div>
@@ -493,11 +530,22 @@ export const SettingsView: React.FC<{
               <GeneralPreferencesCard />
 
               <TerminalSettingsCard />
+
+              <BypassPermissionModal
+                open={confirmBypassOpen}
+                workspaceRoot={state.workspaceRoot}
+                onCancel={() => setConfirmBypassOpen(false)}
+                onConfirm={() => {
+                  setConfirmBypassOpen(false);
+                  onQuickCommand("/config set mode bypass");
+                }}
+              />
             </>
           )}
 
           {section === "browser" && (
             <>
+              <InlineFeedbackBanner message={browserError} onDismiss={() => setBrowserError(null)} />
               <div className="flex items-start justify-between gap-4">
                 <div>
                   <h1 className="text-[20px] font-semibold text-zinc-900">浏览器操控</h1>
@@ -513,10 +561,7 @@ export const SettingsView: React.FC<{
                     aria-checked={browserStatus.enabled}
                     disabled={browserSaving}
                     onClick={() =>
-                      void applyBrowserConfig(
-                        { enabled: !browserStatus.enabled },
-                        !browserStatus.enabled ? "已启用浏览器操控（已注册 5 个浏览器工具）" : "已关闭浏览器操控（零 Token 消耗）",
-                      )
+                      void applyBrowserConfig({ enabled: !browserStatus.enabled })
                     }
                     className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
                       browserStatus.enabled ? "bg-blue-600" : "bg-zinc-300"

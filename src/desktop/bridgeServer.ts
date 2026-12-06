@@ -221,6 +221,7 @@ export async function startDesktopBridgeServer(
       })),
       reasoningEffort: controller.config.reasoningEffort,
       fastModel: controller.config.fastModel ?? "",
+      fallbackModel: controller.config.fallbackModel ?? "",
       streamIdleTimeoutMs: controller.config.streamIdleTimeoutMs ?? 90_000,
       maxConcurrentSubagents: controller.config.maxConcurrentSubagents ?? 4,
       customShellPath: controller.config.customShellPath ?? "",
