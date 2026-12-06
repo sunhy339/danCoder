@@ -156,4 +156,131 @@ describe("Block 4: FileStateTracker, Ordered Partitioning & Lifecycle Hooks", ()
     expect(pre.join("\n")).toContain("preserve-schema-notes");
     expect(post.join("\n")).toContain("post-compact-ok");
   });
+
+  it("deduplicates unchanged read_file ranges, guards binary/empty/out-of-range reads, and suggests similar filenames (F11-2/F11-3/F11-4)", async () => {
+    const dir = makeTempDir();
+    fs.writeFileSync(path.join(dir, "empty.txt"), "", "utf8");
+    fs.writeFileSync(path.join(dir, "notes.ts"), "line1\nline2\nline3\n", "utf8");
+    fs.writeFileSync(path.join(dir, "raw.dat"), Buffer.from([0x41, 0x00, 0x42, 0x43]));
+    fs.writeFileSync(path.join(dir, "pic.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+    const tracker = new FileStateTracker();
+    const tools = createBuiltinTools({ fileStateTracker: tracker });
+    const readTool = tools.find((t) => t.name === "read_file")!;
+    const editTool = tools.find((t) => t.name === "edit_file")!;
+    const ctx = {
+      workspaceRoot: dir,
+      sessionId: "s_f11",
+      sandbox: {} as any,
+      abortSignal: new AbortController().signal,
+    };
+
+    // Blocked device path
+    const devRes = await readTool.execute({ path: "/dev/zero" }, ctx);
+    expect(devRes.isError).toBe(true);
+    expect(devRes.output).toContain("device file");
+
+    // Binary extension & NUL byte detection
+    const pngRes = await readTool.execute({ path: "pic.png" }, ctx);
+    expect(pngRes.isError).toBe(true);
+    expect(pngRes.output).toContain("binary file");
+    const datRes = await readTool.execute({ path: "raw.dat" }, ctx);
+    expect(datRes.isError).toBe(true);
+    expect(datRes.output).toContain("NUL bytes");
+
+    // Empty file & out-of-range start_line warnings
+    const emptyRes = await readTool.execute({ path: "empty.txt" }, ctx);
+    expect(emptyRes.isError).toBeFalsy();
+    expect(emptyRes.output).toContain("contents are empty");
+
+    const oobRes = await readTool.execute({ path: "notes.ts", start_line: 50 }, ctx);
+    expect(oobRes.isError).toBeFalsy();
+    expect(oobRes.output).toContain("shorter than start_line (50)");
+
+    // ENOENT similar file suggestion
+    const missingRes = await readTool.execute({ path: "notes.js" }, ctx);
+    expect(missingRes.isError).toBe(true);
+    expect(missingRes.output).toContain('Did you mean "notes.ts"');
+
+    // Same-range unchanged dedup, invalidated after edit_file
+    const r1 = await readTool.execute({ path: "notes.ts" }, ctx);
+    expect(r1.output).toContain("1: line1");
+    const r2 = await readTool.execute({ path: "notes.ts" }, ctx);
+    expect(r2.output).toContain("unchanged since your earlier read_file");
+
+    const ed = await editTool.execute({ path: "notes.ts", old_str: "line2", new_str: "LINE_TWO" }, ctx);
+    expect(ed.isError).toBeFalsy();
+    const r3 = await readTool.execute({ path: "notes.ts" }, ctx);
+    expect(r3.output).toContain("2: LINE_TWO");
+  });
+
+  it("preserves tab indentation, curly quotes, CRLF endings, supports replace_all, and blocks partial-read full overwrite (F11-1/F11-4/F11-5)", async () => {
+    const dir = makeTempDir();
+    // Tab-indented + CRLF file
+    const tabFile = path.join(dir, "tabs.ts");
+    fs.writeFileSync(tabFile, "function demo() {\r\n\tconst x = 1;\r\n\treturn x;\r\n}\r\n", "utf8");
+    // Curly-quote + multi-occurrence file
+    const quoteFile = path.join(dir, "copy.md");
+    fs.writeFileSync(quoteFile, "Say \u201chello\u201d to foo and foo.\n", "utf8");
+    // Multi-line file for partial read guard
+    const bigFile = path.join(dir, "big.txt");
+    fs.writeFileSync(bigFile, Array.from({ length: 20 }, (_, i) => `row ${i + 1}`).join("\n"), "utf8");
+
+    const tracker = new FileStateTracker();
+    const tools = createBuiltinTools({ fileStateTracker: tracker });
+    const readTool = tools.find((t) => t.name === "read_file")!;
+    const editTool = tools.find((t) => t.name === "edit_file")!;
+    const writeTool = tools.find((t) => t.name === "write_file")!;
+    const ctx = {
+      workspaceRoot: dir,
+      sessionId: "s_f11_edit",
+      sandbox: {} as any,
+      abortSignal: new AbortController().signal,
+    };
+
+    // Identical old_str === new_str rejected cleanly
+    await readTool.execute({ path: "tabs.ts" }, ctx);
+    const noopRes = await editTool.execute({ path: "tabs.ts", old_str: "const x = 1;", new_str: "const x = 1;" }, ctx);
+    expect(noopRes.isError).toBe(true);
+    expect(noopRes.output).toContain("identical");
+
+    // Spaces in old_str matching tabs on disk -> preserves tab indentation AND CRLF
+    const tabEdit = await editTool.execute(
+      { path: "tabs.ts", old_str: "  const x = 1;\n  return x;", new_str: "  const x = 42;\n  return x;" },
+      ctx,
+    );
+    expect(tabEdit.isError).toBeFalsy();
+    const updatedTab = fs.readFileSync(tabFile, "utf8");
+    expect(updatedTab).toBe("function demo() {\r\n\tconst x = 42;\r\n\treturn x;\r\n}\r\n");
+
+    // Curly quotes preserved + replace_all works
+    await readTool.execute({ path: "copy.md" }, ctx);
+    const curlyEdit = await editTool.execute(
+      { path: "copy.md", old_str: 'Say "hello"', new_str: 'Say "world"' },
+      ctx,
+    );
+    expect(curlyEdit.isError).toBeFalsy();
+    expect(fs.readFileSync(quoteFile, "utf8")).toContain("Say \u201cworld\u201d");
+
+    const multiFail = await editTool.execute({ path: "copy.md", old_str: "foo", new_str: "bar" }, ctx);
+    expect(multiFail.isError).toBe(true);
+    expect(multiFail.output).toContain("replace_all: true");
+
+    const multiOk = await editTool.execute(
+      { path: "copy.md", old_str: "foo", new_str: "bar", replace_all: true },
+      ctx,
+    );
+    expect(multiOk.isError).toBeFalsy();
+    expect(fs.readFileSync(quoteFile, "utf8")).toContain("bar and bar.");
+
+    // Partial read blocks full write_file overwrite; full read allows it
+    await readTool.execute({ path: "big.txt", start_line: 1, end_line: 5 }, ctx);
+    const partialOverwrite = await writeTool.execute({ path: "big.txt", content: "wiped\n" }, ctx);
+    expect(partialOverwrite.isError).toBe(true);
+    expect(partialOverwrite.output).toContain("partial range");
+
+    await readTool.execute({ path: "big.txt" }, ctx);
+    const fullOverwrite = await writeTool.execute({ path: "big.txt", content: "updated\n" }, ctx);
+    expect(fullOverwrite.isError).toBeFalsy();
+  });
 });

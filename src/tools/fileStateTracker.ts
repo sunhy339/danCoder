@@ -7,6 +7,7 @@ export interface TrackedFileState {
   mtimeMs: number;
   sha1: string;
   isPartial: boolean;
+  lastReadRange?: { startLine: number; endLine: number };
   lastAccessAt: number;
 }
 
@@ -34,7 +35,13 @@ export class FileStateTracker {
   private readonly states = new Map<string, TrackedFileState>();
   private readonly pathLocks = new Map<string, Promise<void>>();
 
-  recordRead(absPath: string, content: string, mtimeMs: number, isPartial = false): void {
+  recordRead(
+    absPath: string,
+    content: string,
+    mtimeMs: number,
+    isPartial = false,
+    readRange?: { startLine: number; endLine: number },
+  ): void {
     const resolved = path.resolve(absPath);
     const key = normalizeFileKey(resolved);
     this.states.set(key, {
@@ -42,8 +49,23 @@ export class FileStateTracker {
       mtimeMs: Math.floor(mtimeMs),
       sha1: sha1Of(content),
       isPartial,
+      lastReadRange: readRange,
       lastAccessAt: Date.now(),
     });
+  }
+
+  /**
+   * Returns true if the exact same line range was already read in this session
+   * and the file's on-disk mtime has not changed since that read.
+   */
+  isUnchangedReadRange(absPath: string, startLine: number, endLine: number, diskMtimeMs: number): boolean {
+    const tracked = this.states.get(normalizeFileKey(absPath));
+    if (!tracked?.lastReadRange) return false;
+    return (
+      tracked.lastReadRange.startLine === startLine &&
+      tracked.lastReadRange.endLine === endLine &&
+      Math.floor(diskMtimeMs) === tracked.mtimeMs
+    );
   }
 
   recordWrite(absPath: string, content: string): void {
@@ -60,6 +82,7 @@ export class FileStateTracker {
       mtimeMs: Math.floor(mtimeMs),
       sha1: sha1Of(content),
       isPartial: false,
+      lastReadRange: undefined,
       lastAccessAt: Date.now(),
     });
   }
@@ -109,6 +132,13 @@ export class FileStateTracker {
           mode === "edit"
             ? `Guard blocked edit_file(${displayPath}): file has not been read yet in this session. Call read_file("${displayPath}") first so your edit matches current disk contents.`
             : `Guard blocked write_file(${displayPath}): overwriting an existing file that has not been read yet in this session. Call read_file("${displayPath}") first to avoid accidentally losing existing code.`,
+      };
+    }
+
+    if (mode === "overwrite" && tracked.isPartial) {
+      return {
+        ok: false,
+        reason: `Guard blocked write_file(${displayPath}): only a partial range of this existing file has been read in this session. Use edit_file for targeted changes, or read the full file before overwriting it.`,
       };
     }
 
