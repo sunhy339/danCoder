@@ -3,6 +3,68 @@ import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 
+interface DetectedOpenTarget {
+  id: string;
+  label: string;
+  kind: "ide" | "file_manager" | "terminal";
+}
+
+const IDE_TARGET_REGISTRY: Array<{
+  id: string;
+  label: string;
+  winBins: string[];
+  posixBins: string[];
+}> = [
+  { id: "vscode", label: "VS Code", winBins: ["code.cmd", "code.exe"], posixBins: ["code"] },
+  { id: "cursor", label: "Cursor", winBins: ["cursor.cmd", "cursor.exe"], posixBins: ["cursor"] },
+  { id: "antigravity", label: "Antigravity", winBins: ["antigravity.cmd", "antigravity.exe"], posixBins: ["antigravity"] },
+  { id: "windsurf", label: "Windsurf", winBins: ["windsurf.cmd", "windsurf.exe"], posixBins: ["windsurf"] },
+  { id: "subl", label: "Sublime Text", winBins: ["subl.exe"], posixBins: ["subl"] },
+  { id: "goland", label: "GoLand", winBins: ["goland.cmd", "goland64.exe"], posixBins: ["goland"] },
+  { id: "pycharm", label: "PyCharm", winBins: ["pycharm.cmd", "pycharm64.exe"], posixBins: ["pycharm"] },
+];
+
+let cachedOpenTargets: { expiresAt: number; targets: DetectedOpenTarget[] } | null = null;
+
+function hasCliBinary(bin: string): boolean {
+  try {
+    execFileSync(process.platform === "win32" ? "where" : "which", [bin], {
+      stdio: "ignore",
+      timeout: 1500,
+      windowsHide: true,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function detectInstalledOpenTargets(): DetectedOpenTarget[] {
+  const now = Date.now();
+  if (cachedOpenTargets && cachedOpenTargets.expiresAt > now) {
+    return cachedOpenTargets.targets;
+  }
+  const detected: DetectedOpenTarget[] = [];
+  for (const entry of IDE_TARGET_REGISTRY) {
+    const bins = process.platform === "win32" ? entry.winBins : entry.posixBins;
+    if (bins.some((b) => hasCliBinary(b))) {
+      detected.push({ id: entry.id, label: entry.label, kind: "ide" });
+    }
+  }
+  detected.push({
+    id: "explorer",
+    label: process.platform === "darwin" ? "Finder" : process.platform === "win32" ? "文件资源管理器" : "文件管理器",
+    kind: "file_manager",
+  });
+  detected.push({
+    id: "terminal",
+    label: process.platform === "win32" ? "系统终端 (PowerShell)" : "系统终端",
+    kind: "terminal",
+  });
+  cachedOpenTargets = { expiresAt: now + 60_000, targets: detected };
+  return detected;
+}
+
 export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<boolean> {
   const {
     req,
@@ -368,6 +430,14 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
         return true;
       }
 
+      if (method === "GET" && pathname === "/api/open-in-editor/targets") {
+        sendJson(res, 200, {
+          platform: process.platform,
+          targets: detectInstalledOpenTargets(),
+        });
+        return true;
+      }
+
       if (method === "POST" && pathname === "/api/open-in-editor") {
         const body = await readJsonBody(req).catch(() => ({}));
         const target = String((body as Record<string, unknown>).target ?? "vscode");
@@ -423,23 +493,18 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
             } else {
               spawn("x-terminal-emulator", [], { cwd: ws, detached: true, stdio: "ignore" }).unref();
             }
-          } else if (target === "windsurf") {
-            spawn(process.platform === "win32" ? "windsurf.cmd" : "windsurf", [openTarget], {
-              detached: true,
-              stdio: "ignore",
-              shell: process.platform === "win32",
-            }).unref();
-          } else if (target === "cursor") {
-            spawn(process.platform === "win32" ? "cursor.cmd" : "cursor", [openTarget], {
-              detached: true,
-              stdio: "ignore",
-              shell: process.platform === "win32",
-            }).unref();
           } else {
-            spawn(process.platform === "win32" ? "code.cmd" : "code", [openTarget], {
+            const ideSpec = IDE_TARGET_REGISTRY.find((item) => item.id === target);
+            if (!ideSpec) {
+              sendJson(res, 400, { error: `Unsupported open target: ${target}` });
+              return true;
+            }
+            const bins = process.platform === "win32" ? ideSpec.winBins : ideSpec.posixBins;
+            const chosen = bins.find((b) => hasCliBinary(b)) ?? bins[0]!;
+            spawn(chosen, [openTarget], {
               detached: true,
               stdio: "ignore",
-              shell: process.platform === "win32",
+              shell: process.platform === "win32" && chosen.endsWith(".cmd"),
             }).unref();
           }
           sendJson(res, 200, { ok: true, target });

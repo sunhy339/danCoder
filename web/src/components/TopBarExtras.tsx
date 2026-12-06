@@ -270,83 +270,132 @@ export const SubagentDetailView: React.FC<{
   );
 };
 
+interface DetectedOpenTargetItem {
+  id: string;
+  label: string;
+  kind: "ide" | "file_manager" | "terminal";
+}
+
+const FALLBACK_OPEN_TARGETS: DetectedOpenTargetItem[] = [
+  { id: "vscode", label: "VS Code", kind: "ide" },
+  { id: "explorer", label: "文件资源管理器", kind: "file_manager" },
+  { id: "terminal", label: "系统终端", kind: "terminal" },
+];
+
 export const OpenInEditorButton: React.FC = () => {
-  const [defaultEditor, setDefaultEditor] = useState<"vscode" | "cursor" | "windsurf" | "explorer">(() => {
+  const [targets, setTargets] = useState<DetectedOpenTargetItem[]>(FALLBACK_OPEN_TARGETS);
+  const [preferredId, setPreferredId] = useState<string>(() => {
     try {
-      const saved = localStorage.getItem("dc_default_editor");
-      if (saved === "cursor" || saved === "windsurf" || saved === "explorer") return saved;
+      return localStorage.getItem("dc_default_editor") || "vscode";
     } catch {
-      // ignore
+      return "vscode";
     }
-    return "vscode";
   });
 
   useEffect(() => {
+    let cancelled = false;
+    const loadTargets = async () => {
+      try {
+        const res = await fetch("/api/open-in-editor/targets");
+        if (!res.ok) return;
+        const data = (await res.json()) as { targets?: DetectedOpenTargetItem[] };
+        if (!cancelled && Array.isArray(data.targets) && data.targets.length > 0) {
+          setTargets(data.targets);
+        }
+      } catch {
+        // keep fallback targets
+      }
+    };
+    void loadTargets();
+
     const onCfg = (ev: Event) => {
-      const d = (ev as CustomEvent<{ defaultEditor?: "vscode" | "cursor" | "windsurf" | "explorer" }>).detail;
-      if (d?.defaultEditor) setDefaultEditor(d.defaultEditor);
+      const d = (ev as CustomEvent<{ defaultEditor?: string }>).detail;
+      if (d?.defaultEditor) setPreferredId(d.defaultEditor);
     };
     window.addEventListener("dc-general-config-changed", onCfg);
-    return () => window.removeEventListener("dc-general-config-changed", onCfg);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("dc-general-config-changed", onCfg);
+    };
   }, []);
 
-  const launch = async (target: "vscode" | "cursor" | "windsurf" | "explorer" | "terminal") => {
+  const primaryTarget =
+    targets.find((t) => t.id === preferredId) ??
+    targets.find((t) => t.kind === "ide") ??
+    targets[0] ??
+    FALLBACK_OPEN_TARGETS[0];
+
+  const launch = async (targetId: string) => {
     try {
-      await fetch("/api/open-in-editor", {
+      const res = await fetch("/api/open-in-editor", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ target }),
+        body: JSON.stringify({ target: targetId }),
       });
+      if (res.ok && targetId !== "terminal") {
+        setPreferredId(targetId);
+        try {
+          localStorage.setItem("dc_default_editor", targetId);
+        } catch {
+          // ignore storage failure
+        }
+      }
     } catch {
       // ignore launch error silently
     }
   };
 
-  const editorItems: Array<{
-    id: "vscode" | "cursor" | "windsurf" | "explorer";
-    label: string;
-    short: string;
-    icon: React.ReactNode;
-  }> = [
-    { id: "vscode", label: "在 VS Code 中打开", short: "VS Code", icon: <Code2 className="h-3.5 w-3.5 text-blue-600" /> },
-    { id: "cursor", label: "在 Cursor 中打开", short: "Cursor", icon: <Code2 className="h-3.5 w-3.5 text-zinc-700" /> },
-    { id: "windsurf", label: "在 Windsurf 中打开", short: "Windsurf", icon: <Code2 className="h-3.5 w-3.5 text-emerald-600" /> },
-    { id: "explorer", label: "文件资源管理器", short: "文件资源管理器", icon: <FolderOpen className="h-3.5 w-3.5 text-amber-600" /> },
-  ];
-  const orderedEditors = [
-    ...editorItems.filter((e) => e.id === defaultEditor),
-    ...editorItems.filter((e) => e.id !== defaultEditor),
+  const renderTargetIcon = (item: DetectedOpenTargetItem) => {
+    if (item.kind === "terminal") return <Terminal className="h-3.5 w-3.5 text-[var(--dc-muted)]" />;
+    if (item.kind === "file_manager") return <FolderOpen className="h-3.5 w-3.5 text-[var(--dc-wn)]" />;
+    if (item.id === "vscode") return <Code2 className="h-3.5 w-3.5 text-[var(--dc-brand)]" />;
+    if (item.id === "windsurf") return <Code2 className="h-3.5 w-3.5 text-[var(--dc-ok)]" />;
+    return <Code2 className="h-3.5 w-3.5 text-[var(--dc-text-2)]" />;
+  };
+
+  const orderedTargets = [
+    ...targets.filter((t) => t.id === primaryTarget.id),
+    ...targets.filter((t) => t.id !== primaryTarget.id && t.kind !== "terminal"),
+    ...targets.filter((t) => t.id !== primaryTarget.id && t.kind === "terminal"),
   ];
 
   return (
-    <DropdownMenu>
-      <Hint label="在外部编辑器 / 终端打开">
-        <DropdownMenuTrigger asChild>
-          <button
-            type="button"
-            className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--dc-border)] bg-white px-2 text-zinc-600 shadow-[var(--dc-shadow-sm)] hover:border-[var(--dc-border-strong)] hover:text-zinc-900 cursor-pointer outline-none"
-          >
-            <Code2 className="h-3.5 w-3.5 text-blue-600" />
-            <ChevronDown className="h-3 w-3 text-zinc-400" />
-          </button>
-        </DropdownMenuTrigger>
+    <div className="inline-flex h-7 items-center overflow-hidden rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] shadow-[var(--dc-shadow-sm)]">
+      <Hint label={`在 ${primaryTarget.label} 中打开工作区`}>
+        <button
+          type="button"
+          onClick={() => void launch(primaryTarget.id)}
+          className="inline-flex h-full items-center gap-1.5 px-2 text-[12px] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer outline-none"
+        >
+          {renderTargetIcon(primaryTarget)}
+        </button>
       </Hint>
-      <DropdownMenuContent align="end" className="w-52">
-        {orderedEditors.map((item) => (
-          <DropdownMenuItem key={item.id} onSelect={() => void launch(item.id)}>
-            {item.icon}
-            <span className="flex-1">{item.label}</span>
-            {item.id === defaultEditor && (
-              <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] text-zinc-500">默认</span>
-            )}
-          </DropdownMenuItem>
-        ))}
-        <DropdownMenuItem onSelect={() => void launch("terminal")}>
-          <Terminal className="h-3.5 w-3.5 text-zinc-500" />
-          <span>系统终端 (PowerShell)</span>
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+      <DropdownMenu>
+        <Hint label="选择其他已安装的编辑器或终端">
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              className="inline-flex h-full items-center border-l border-[var(--dc-border)] px-1 text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer outline-none"
+            >
+              <ChevronDown className="h-3 w-3" />
+            </button>
+          </DropdownMenuTrigger>
+        </Hint>
+        <DropdownMenuContent align="end" className="w-52">
+          {orderedTargets.map((item) => (
+            <DropdownMenuItem key={item.id} onSelect={() => void launch(item.id)}>
+              {renderTargetIcon(item)}
+              <span className="flex-1 truncate">
+                {item.kind === "ide" ? `在 ${item.label} 中打开` : item.label}
+              </span>
+              {item.id === primaryTarget.id && (
+                <Badge tone="neutral">默认</Badge>
+              )}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
   );
 };
 

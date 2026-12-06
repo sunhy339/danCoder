@@ -297,6 +297,19 @@ describe("AgentController.switchWorkspace & Bridge /api/workspaces", () => {
       };
       expect(permAfterDel.allow).not.toContain("run_shell:npm test");
       expect(permAfterDel.shadowed.length).toBe(0);
+
+      // 7. GET /api/open-in-editor/targets returns file_manager + terminal, and POST rejects unknown target
+      const targetsRes = (await (await fetch(`${bridge.url}/api/open-in-editor/targets`)).json()) as {
+        targets: Array<{ id: string; kind: string }>;
+      };
+      expect(targetsRes.targets.some((t) => t.id === "explorer")).toBe(true);
+      expect(targetsRes.targets.some((t) => t.id === "terminal")).toBe(true);
+      const badOpenRes = await fetch(`${bridge.url}/api/open-in-editor`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target: "malicious-unknown-bin" }),
+      });
+      expect(badOpenRes.status).toBe(400);
     } finally {
       await bridge.close();
       controller.dispose();
