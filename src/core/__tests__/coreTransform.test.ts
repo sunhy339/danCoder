@@ -1,7 +1,12 @@
+import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { parseRetryAfterMs, ProviderHTTPError } from "../llmProvider.js";
+import { shouldBypassProxy } from "../proxyFetch.js";
+import { AnthropicNativeProvider } from "../anthropicProvider.js";
+import { GeminiNativeProvider } from "../geminiProvider.js";
 import type {
   DanCoderConfig,
   LLMProvider,
@@ -344,5 +349,105 @@ describe("core_transform ring subsystem", () => {
     expect(out).toContain("[ ] 2. Module B");
     const active = session.getActiveViewMessages();
     expect(active[0]?.content).toContain("=== Durable Progress Anchor (Authoritative) ===");
+  });
+
+  it("parses Retry-After, bypasses loopback/NO_PROXY, throws 529 on Anthropic SSE overloaded_error, and retries Gemini with merged user turns & header key (File #17)", async () => {
+    // F17-2: Retry-After parsing (delta seconds, HTTP-date, cap at 30s)
+    expect(parseRetryAfterMs("3")).toBe(3000);
+    expect(parseRetryAfterMs("120")).toBe(30_000);
+    const futureDate = new Date(Date.now() + 2000).toUTCString();
+    const parsedDate = parseRetryAfterMs(futureDate, Date.now());
+    expect(parsedDate).not.toBeNull();
+    expect(parsedDate!).toBeGreaterThanOrEqual(0);
+    expect(parsedDate!).toBeLessThanOrEqual(3000);
+
+    // F17-4: loopback & NO_PROXY bypass
+    expect(shouldBypassProxy("http://127.0.0.1:11434/v1/chat/completions", "")).toBe(true);
+    expect(shouldBypassProxy("http://localhost:8000/v1", "")).toBe(true);
+    expect(shouldBypassProxy("https://api.internal.corp/v1", ".internal.corp")).toBe(true);
+    expect(shouldBypassProxy("https://api.openai.com/v1", ".internal.corp")).toBe(false);
+
+    // F17-1 / F17-3 / F17-5: local mock server testing Anthropic SSE error + Gemini retry/header/user-merge
+    let geminiAttempts = 0;
+    let seenGeminiKeyHeader = "";
+    let seenGeminiUrl = "";
+    let seenGeminiContentsCount = 0;
+
+    const srv = http.createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(c as Buffer);
+      const bodyStr = Buffer.concat(chunks).toString("utf8");
+
+      if (req.url?.includes("/v1/messages")) {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.end(`data: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n`);
+        return;
+      }
+
+      if (req.url?.includes(":streamGenerateContent")) {
+        geminiAttempts += 1;
+        seenGeminiKeyHeader = String(req.headers["x-goog-api-key"] ?? "");
+        seenGeminiUrl = req.url;
+        const parsed = JSON.parse(bodyStr) as { contents: Array<{ role: string; parts: unknown[] }> };
+        seenGeminiContentsCount = parsed.contents.length;
+        if (geminiAttempts === 1) {
+          res.writeHead(429, { "Retry-After": "0" });
+          res.end("rate limited");
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        // Deliberately omit trailing newline to verify tail buffer flush
+        res.end(`data: {"candidates":[{"content":{"parts":[{"text":"Gemini recovered!"}]},"finishReason":"STOP"}]}`);
+        return;
+      }
+
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((r) => srv.listen(0, "127.0.0.1", () => r()));
+    const port = (srv.address() as { port: number }).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      const anth = new AnthropicNativeProvider({ apiKey: "sk-anth", baseUrl, maxRetries: 0 });
+      let anthErr: unknown;
+      try {
+        for await (const _ of anth.stream({
+          model: "claude-sonnet-4",
+          stablePrefix: "sys",
+          messages: [{ role: "user", content: "hi" }],
+          tools: [],
+        })) {
+          // consume
+        }
+      } catch (e) {
+        anthErr = e;
+      }
+      expect(anthErr).toBeInstanceOf(ProviderHTTPError);
+      expect((anthErr as ProviderHTTPError).status).toBe(529);
+
+      const gem = new GeminiNativeProvider({ apiKey: "gem-secret-key", baseUrl, maxRetries: 2, baseRetryDelayMs: 10 });
+      let gemText = "";
+      for await (const ch of gem.stream({
+        model: "gemini-2.5-pro",
+        stablePrefix: "sys",
+        messages: [
+          { role: "user", content: "first user" },
+          { role: "user", content: "second adjacent user" },
+        ],
+        tools: [],
+      })) {
+        if (ch.type === "text_delta") gemText += ch.delta;
+      }
+      expect(geminiAttempts).toBe(2);
+      expect(gemText).toBe("Gemini recovered!");
+      expect(seenGeminiKeyHeader).toBe("gem-secret-key");
+      expect(seenGeminiUrl).not.toContain("gem-secret-key");
+      // Two adjacent user messages merged into 1 Gemini user content entry
+      expect(seenGeminiContentsCount).toBe(1);
+    } finally {
+      await new Promise<void>((r) => srv.close(() => r()));
+    }
   });
 });

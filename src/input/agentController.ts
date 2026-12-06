@@ -245,6 +245,7 @@ export class AgentController {
       return new OpenAIResponsesProvider({
         apiKey: this.config.apiKey,
         baseUrl: this.config.baseUrl,
+        streamIdleTimeoutMs: this.config.streamIdleTimeoutMs,
         ...proxy,
       });
     }
@@ -252,6 +253,7 @@ export class AgentController {
       return new GeminiNativeProvider({
         apiKey: this.config.apiKey,
         baseUrl: this.config.baseUrl,
+        streamIdleTimeoutMs: this.config.streamIdleTimeoutMs,
         ...proxy,
       });
     }
@@ -269,6 +271,7 @@ export class AgentController {
       return new AnthropicNativeProvider({
         apiKey: this.config.apiKey,
         baseUrl: this.config.baseUrl,
+        streamIdleTimeoutMs: this.config.streamIdleTimeoutMs,
         ...proxy,
       });
     }

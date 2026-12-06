@@ -53,9 +53,54 @@ async function loadUndici(): Promise<UndiciLike | null> {
   return undiciPromise;
 }
 
-async function resolveDispatcher(opts?: ProxyFetchOptions): Promise<unknown | undefined> {
+/**
+ * Determines whether a target URL should bypass system HTTP(S) proxies
+ * (loopback hosts like localhost/127.0.0.1/::1 and NO_PROXY / no_proxy entries).
+ */
+export function shouldBypassProxy(
+  input: string | URL,
+  noProxyRaw = process.env.NO_PROXY || process.env.no_proxy || "",
+): boolean {
+  let url: URL;
+  try {
+    url = input instanceof URL ? input : new URL(String(input));
+  } catch {
+    return false;
+  }
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const port = url.port || (url.protocol === "https:" ? "443" : "80");
+
+  // Always bypass loopback hosts in system proxy mode so local Ollama/vLLM/LM Studio never route through external proxies
+  if (host === "localhost" || host === "::1" || host === "0.0.0.0" || host.endsWith(".localhost") || host.startsWith("127.")) {
+    return true;
+  }
+
+  const entries = noProxyRaw
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  for (const entry of entries) {
+    if (entry === "*") return true;
+    const colonIdx = entry.lastIndexOf(":");
+    let patternHost = entry;
+    let patternPort: string | null = null;
+    if (colonIdx > 0 && !entry.includes("]")) {
+      patternHost = entry.slice(0, colonIdx);
+      patternPort = entry.slice(colonIdx + 1);
+    }
+    if (patternPort && patternPort !== port) continue;
+    const cleanPattern = patternHost.startsWith(".") ? patternHost.slice(1) : patternHost;
+    if (!cleanPattern) continue;
+    if (host === cleanPattern || host.endsWith(`.${cleanPattern}`)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function resolveDispatcher(targetInput: string | URL, opts?: ProxyFetchOptions): Promise<unknown | undefined> {
   const mode: ProxyMode = opts?.proxyMode ?? "system";
-  if (mode === "direct") {
+  if (mode === "direct" || (mode === "system" && shouldBypassProxy(targetInput))) {
     const u = await loadUndici();
     if (!u) return undefined;
     if (!directAgent) directAgent = new u.Agent();
@@ -106,7 +151,7 @@ export async function proxyFetch(
   init?: RequestInit,
   proxy?: ProxyFetchOptions,
 ): Promise<Response> {
-  const dispatcher = await resolveDispatcher(proxy);
+  const dispatcher = await resolveDispatcher(input, proxy);
   if (!dispatcher) {
     return fetch(input, init);
   }

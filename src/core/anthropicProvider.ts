@@ -5,7 +5,12 @@ import type {
   ProxyMode,
   StreamChunk,
 } from "../contracts/types.js";
-import { ContextLengthExceededError, ProviderHTTPError } from "./llmProvider.js";
+import {
+  ContextLengthExceededError,
+  ProviderHTTPError,
+  fetchWithProviderRetry,
+  readChunkWithIdleTimeout,
+} from "./llmProvider.js";
 import { proxyFetch } from "./proxyFetch.js";
 
 interface AnthropicMessage {
@@ -81,6 +86,9 @@ export class AnthropicNativeProvider implements LLMProvider {
       maxTokens?: number;
       proxyMode?: ProxyMode;
       proxyUrl?: string;
+      maxRetries?: number;
+      baseRetryDelayMs?: number;
+      streamIdleTimeoutMs?: number;
     },
   ) {}
 
@@ -133,6 +141,7 @@ export class AnthropicNativeProvider implements LLMProvider {
 
     const reader = res.body.getReader();
     const decoder = new TextDecoder("utf-8");
+    const idleTimeoutMs = this.options.streamIdleTimeoutMs ?? 90_000;
     let buffer = "";
     let promptTokens = 0;
     let completionTokens = 0;
@@ -141,10 +150,100 @@ export class AnthropicNativeProvider implements LLMProvider {
     let toolCallIndex = -1;
     let activeToolBlockIndex: number | null = null;
 
+    const processLine = (line: string): StreamChunk[] | "STOP" => {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith("data:")) return [];
+      const dataStr = trimmed.slice(5).trim();
+      if (!dataStr || dataStr === "[DONE]") return [];
+
+      let ev: Record<string, unknown>;
+      try {
+        ev = JSON.parse(dataStr) as Record<string, unknown>;
+      } catch {
+        return [];
+      }
+
+      if (ev.type === "error") {
+        const errObj = ev.error as Record<string, unknown> | undefined;
+        const errType = String(errObj?.type ?? "");
+        const errMsg = String(errObj?.message ?? JSON.stringify(errObj ?? ev));
+        if (/prompt is too long|context_length|maximum context|request_too_large/i.test(errMsg)) {
+          throw new ContextLengthExceededError(errMsg);
+        }
+        if (errType === "overloaded_error" || /overloaded/i.test(errMsg)) {
+          throw new ProviderHTTPError(529, errMsg);
+        }
+        if (errType === "rate_limit_error") {
+          throw new ProviderHTTPError(429, errMsg);
+        }
+        throw new ProviderHTTPError(500, errMsg);
+      }
+
+      const chunks: StreamChunk[] = [];
+      if (ev.type === "message_start") {
+        const msg = ev.message as Record<string, unknown> | undefined;
+        const u = msg?.usage as Record<string, unknown> | undefined;
+        if (u) {
+          promptTokens =
+            Number(u.input_tokens ?? 0) +
+            Number(u.cache_creation_input_tokens ?? 0) +
+            Number(u.cache_read_input_tokens ?? 0);
+          cachedTokens = Number(u.cache_read_input_tokens ?? 0);
+        }
+      } else if (ev.type === "content_block_start") {
+        const block = ev.content_block as Record<string, unknown> | undefined;
+        if (block?.type === "tool_use") {
+          toolCallIndex += 1;
+          activeToolBlockIndex = toolCallIndex;
+          chunks.push({
+            type: "tool_call_delta",
+            index: toolCallIndex,
+            id: String(block.id ?? `call_${toolCallIndex}`),
+            name: String(block.name ?? ""),
+          });
+        }
+      } else if (ev.type === "content_block_stop") {
+        if (activeToolBlockIndex !== null) {
+          chunks.push({ type: "tool_call_done", index: activeToolBlockIndex });
+          activeToolBlockIndex = null;
+        }
+      } else if (ev.type === "content_block_delta") {
+        const delta = ev.delta as Record<string, unknown> | undefined;
+        if (delta?.type === "text_delta" && typeof delta.text === "string") {
+          chunks.push({ type: "text_delta", delta: delta.text });
+        } else if (delta?.type === "thinking_delta" && typeof delta.thinking === "string") {
+          chunks.push({ type: "thinking_delta", delta: delta.thinking });
+        } else if (
+          delta?.type === "input_json_delta" &&
+          typeof delta.partial_json === "string"
+        ) {
+          chunks.push({
+            type: "tool_call_delta",
+            index: Math.max(0, toolCallIndex),
+            argumentsDelta: delta.partial_json,
+          });
+        }
+      } else if (ev.type === "message_delta") {
+        const delta = ev.delta as Record<string, unknown> | undefined;
+        if (typeof delta?.stop_reason === "string") {
+          if (delta.stop_reason === "tool_use") finishReason = "tool_calls";
+          else if (delta.stop_reason === "max_tokens") finishReason = "max_tokens";
+          else finishReason = "stop";
+        }
+        const u = ev.usage as Record<string, unknown> | undefined;
+        if (u) {
+          completionTokens = Number(u.output_tokens ?? completionTokens);
+        }
+      } else if (ev.type === "message_stop") {
+        return "STOP";
+      }
+      return chunks;
+    };
+
     try {
       while (true) {
         if (payload.abortSignal?.aborted) break;
-        const { done, value } = await reader.read();
+        const { done, value } = await readChunkWithIdleTimeout(reader, idleTimeoutMs);
         if (done) break;
 
         buffer += decoder.decode(value, { stream: true });
@@ -152,73 +251,12 @@ export class AnthropicNativeProvider implements LLMProvider {
         buffer = lines.pop() ?? "";
 
         for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith("data:")) continue;
-          const dataStr = trimmed.slice(5).trim();
-          if (!dataStr || dataStr === "[DONE]") continue;
-
-          let ev: Record<string, unknown>;
-          try {
-            ev = JSON.parse(dataStr) as Record<string, unknown>;
-          } catch {
-            continue;
-          }
-
-          if (ev.type === "message_start") {
-            const msg = ev.message as Record<string, unknown> | undefined;
-            const u = msg?.usage as Record<string, unknown> | undefined;
-            if (u) {
-              promptTokens =
-                Number(u.input_tokens ?? 0) +
-                Number(u.cache_creation_input_tokens ?? 0) +
-                Number(u.cache_read_input_tokens ?? 0);
-              cachedTokens = Number(u.cache_read_input_tokens ?? 0);
-            }
-          } else if (ev.type === "content_block_start") {
-            const block = ev.content_block as Record<string, unknown> | undefined;
-            if (block?.type === "tool_use") {
-              toolCallIndex += 1;
-              activeToolBlockIndex = toolCallIndex;
-              yield {
-                type: "tool_call_delta",
-                index: toolCallIndex,
-                id: String(block.id ?? `call_${toolCallIndex}`),
-                name: String(block.name ?? ""),
-              };
-            }
-          } else if (ev.type === "content_block_stop") {
+          const out = processLine(line);
+          if (out === "STOP") {
             if (activeToolBlockIndex !== null) {
               yield { type: "tool_call_done", index: activeToolBlockIndex };
               activeToolBlockIndex = null;
             }
-          } else if (ev.type === "content_block_delta") {
-            const delta = ev.delta as Record<string, unknown> | undefined;
-            if (delta?.type === "text_delta" && typeof delta.text === "string") {
-              yield { type: "text_delta", delta: delta.text };
-            } else if (delta?.type === "thinking_delta" && typeof delta.thinking === "string") {
-              yield { type: "thinking_delta", delta: delta.thinking };
-            } else if (
-              delta?.type === "input_json_delta" &&
-              typeof delta.partial_json === "string"
-            ) {
-              yield {
-                type: "tool_call_delta",
-                index: Math.max(0, toolCallIndex),
-                argumentsDelta: delta.partial_json,
-              };
-            }
-          } else if (ev.type === "message_delta") {
-            const delta = ev.delta as Record<string, unknown> | undefined;
-            if (typeof delta?.stop_reason === "string") {
-              if (delta.stop_reason === "tool_use") finishReason = "tool_calls";
-              else if (delta.stop_reason === "max_tokens") finishReason = "max_tokens";
-              else finishReason = "stop";
-            }
-            const u = ev.usage as Record<string, unknown> | undefined;
-            if (u) {
-              completionTokens = Number(u.output_tokens ?? completionTokens);
-            }
-          } else if (ev.type === "message_stop") {
             yield {
               type: "usage",
               usage: {
@@ -231,7 +269,18 @@ export class AnthropicNativeProvider implements LLMProvider {
             yield { type: "done", finishReason };
             return;
           }
+          for (const ch of out) yield ch;
         }
+      }
+      const tail = (buffer + decoder.decode()).trim();
+      if (tail) {
+        const out = processLine(tail);
+        if (out !== "STOP") {
+          for (const ch of out) yield ch;
+        }
+      }
+      if (activeToolBlockIndex !== null) {
+        yield { type: "tool_call_done", index: activeToolBlockIndex };
       }
       yield {
         type: "usage",
@@ -252,44 +301,20 @@ export class AnthropicNativeProvider implements LLMProvider {
     endpoint: string,
     body: Record<string, unknown>,
     abortSignal?: AbortSignal,
-    maxRetries = 3,
   ): Promise<Response> {
-    for (let attempt = 0; attempt <= maxRetries; attempt++) {
-      if (abortSignal?.aborted) throw new Error("Request aborted.");
-      const res = await proxyFetch(
-        endpoint,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-api-key": this.options.apiKey,
-            "anthropic-version": "2023-06-01",
-          },
-          body: JSON.stringify(body),
-          signal: abortSignal,
-        },
-        { proxyMode: this.options.proxyMode, proxyUrl: this.options.proxyUrl },
-      );
-
-      if (res.ok) return res;
-
-      const errText = await res.text().catch(() => "");
-      if (
-        res.status === 413 ||
-        (res.status === 400 && /prompt is too long|context_length|maximum context|request_too_large/i.test(errText))
-      ) {
-        throw new ContextLengthExceededError(errText);
-      }
-
-      const retryable = res.status === 429 || res.status === 529 || res.status >= 500;
-      if (retryable && attempt < maxRetries) {
-        const delayMs = 600 * Math.pow(2, attempt);
-        await new Promise((r) => setTimeout(r, delayMs));
-        continue;
-      }
-      throw new ProviderHTTPError(res.status, errText.slice(0, 400));
-    }
-    throw new Error("Anthropic API request failed after retries.");
+    return fetchWithProviderRetry({
+      endpoint,
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": this.options.apiKey,
+        "anthropic-version": "2023-06-01",
+      },
+      body,
+      proxy: { proxyMode: this.options.proxyMode, proxyUrl: this.options.proxyUrl },
+      abortSignal,
+      maxRetries: this.options.maxRetries ?? 3,
+      baseRetryDelayMs: this.options.baseRetryDelayMs ?? 600,
+    });
   }
 
   async listModels(): Promise<string[]> {

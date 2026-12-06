@@ -6,7 +6,11 @@ import type {
   ProxyMode,
   StreamChunk,
 } from "../contracts/types.js";
-import { ContextLengthExceededError, ProviderHTTPError } from "./llmProvider.js";
+import {
+  ProviderHTTPError,
+  fetchWithProviderRetry,
+  readChunkWithIdleTimeout,
+} from "./llmProvider.js";
 import { proxyFetch } from "./proxyFetch.js";
 
 export interface OpenAIResponsesProviderOptions {
@@ -14,6 +18,9 @@ export interface OpenAIResponsesProviderOptions {
   baseUrl: string;
   proxyMode?: ProxyMode;
   proxyUrl?: string;
+  maxRetries?: number;
+  baseRetryDelayMs?: number;
+  streamIdleTimeoutMs?: number;
 }
 
 function toResponsesInput(messages: ChatMessage[]): Array<Record<string, unknown>> {
@@ -139,44 +146,156 @@ export class OpenAIResponsesProvider implements LLMProvider {
       body.prompt_cache_key = payload.promptCacheKey;
     }
 
-    const res = await proxyFetch(
+    const res = await fetchWithProviderRetry({
       endpoint,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${this.options.apiKey}`,
-        },
-        body: JSON.stringify(body),
-        signal: payload.abortSignal,
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${this.options.apiKey}`,
       },
-      { proxyMode: this.options.proxyMode, proxyUrl: this.options.proxyUrl },
-    );
+      body,
+      proxy: { proxyMode: this.options.proxyMode, proxyUrl: this.options.proxyUrl },
+      abortSignal: payload.abortSignal,
+      maxRetries: this.options.maxRetries ?? 3,
+      baseRetryDelayMs: this.options.baseRetryDelayMs ?? 1000,
+    });
 
-    if (!res.ok || !res.body) {
-      const errText = await res.text().catch(() => "");
-      if (
-        res.status === 413 ||
-        (res.status === 400 &&
-          /context_length_exceeded|maximum context length|too many tokens|prompt is too long/i.test(errText))
-      ) {
-        throw new ContextLengthExceededError(errText);
-      }
-      throw new ProviderHTTPError(res.status, errText.slice(0, 400));
+    if (!res.body) {
+      throw new Error("OpenAI Responses API returned an empty response body.");
     }
 
     const reader = res.body.getReader();
     const decoder = new TextDecoder("utf-8");
+    const idleTimeoutMs = this.options.streamIdleTimeoutMs ?? 90_000;
     let buffer = "";
     let currentEventType = "";
     let nextCallIdx = 0;
     const itemIdToIndex = new Map<string, number>();
     const closedToolIndices = new Set<number>();
 
+    const processLine = (rawLine: string): StreamChunk[] | { doneReason: string } => {
+      const line = rawLine.trim();
+      if (!line) {
+        currentEventType = "";
+        return [];
+      }
+      if (line.startsWith("event:")) {
+        currentEventType = line.slice(6).trim();
+        return [];
+      }
+      if (!line.startsWith("data:")) return [];
+      const dataStr = line.slice(5).trim();
+      if (dataStr === "[DONE]") {
+        return { doneReason: "stop" };
+      }
+
+      let parsed: Record<string, any>;
+      try {
+        parsed = JSON.parse(dataStr);
+      } catch {
+        return [];
+      }
+
+      const evType = String(parsed.type || currentEventType || "");
+      const chunks: StreamChunk[] = [];
+
+      if (evType === "response.output_text.delta" && typeof parsed.delta === "string") {
+        chunks.push({ type: "text_delta", delta: parsed.delta });
+        return chunks;
+      }
+
+      if (
+        (evType === "response.reasoning_summary_text.delta" ||
+          evType === "response.reasoning_text.delta") &&
+        typeof parsed.delta === "string"
+      ) {
+        chunks.push({ type: "thinking_delta", delta: parsed.delta });
+        return chunks;
+      }
+
+      if (evType === "response.output_item.added" && parsed.item?.type === "function_call") {
+        const itemId = String(parsed.item.id || parsed.item.call_id || `fc_${nextCallIdx}`);
+        const callId = String(parsed.item.call_id || parsed.item.id || itemId);
+        const idx = nextCallIdx++;
+        itemIdToIndex.set(itemId, idx);
+        chunks.push({
+          type: "tool_call_delta",
+          index: idx,
+          id: callId,
+          name: parsed.item.name,
+          argumentsDelta: typeof parsed.item.arguments === "string" ? parsed.item.arguments : "",
+        });
+        return chunks;
+      }
+
+      if (evType === "response.function_call_arguments.delta" && typeof parsed.delta === "string") {
+        const itemId = String(parsed.item_id || "");
+        let idx = itemIdToIndex.get(itemId);
+        if (idx === undefined) {
+          idx = nextCallIdx++;
+          itemIdToIndex.set(itemId, idx);
+        }
+        chunks.push({
+          type: "tool_call_delta",
+          index: idx,
+          argumentsDelta: parsed.delta,
+        });
+        return chunks;
+      }
+
+      if (
+        evType === "response.function_call_arguments.done" ||
+        (evType === "response.output_item.done" && parsed.item?.type === "function_call")
+      ) {
+        const itemId = String(parsed.item_id || parsed.item?.id || parsed.item?.call_id || "");
+        const idx = itemIdToIndex.get(itemId);
+        if (idx !== undefined && !closedToolIndices.has(idx)) {
+          closedToolIndices.add(idx);
+          chunks.push({ type: "tool_call_done", index: idx });
+        }
+        return chunks;
+      }
+
+      if (evType === "response.completed" || evType === "response.done") {
+        const usage = parsed.response?.usage;
+        if (usage) {
+          const promptTokens = Number(usage.input_tokens ?? 0);
+          const completionTokens = Number(usage.output_tokens ?? 0);
+          const cachedTokens = Number(usage.input_tokens_details?.cached_tokens ?? 0);
+          chunks.push({
+            type: "usage",
+            usage: {
+              promptTokens,
+              completionTokens,
+              totalTokens: Number(usage.total_tokens ?? promptTokens + completionTokens),
+              cachedTokens,
+            },
+          });
+        }
+        const status = parsed.response?.status;
+        const incompleteReason = parsed.response?.incomplete_details?.reason;
+        const doneReason =
+          status === "incomplete" && incompleteReason === "max_output_tokens"
+            ? "max_tokens"
+            : (status ?? "stop");
+        chunks.push({ type: "done", finishReason: doneReason });
+        return chunks;
+      }
+
+      if (evType === "error" || evType === "response.failed") {
+        const errMsg =
+          parsed.error?.message ||
+          parsed.response?.error?.message ||
+          "Responses API stream failed";
+        throw new ProviderHTTPError(500, String(errMsg));
+      }
+
+      return chunks;
+    };
+
     try {
       while (true) {
         if (payload.abortSignal?.aborted) break;
-        const { done, value } = await reader.read();
+        const { done, value } = await readChunkWithIdleTimeout(reader, idleTimeoutMs);
         if (done) break;
 
         buffer += decoder.decode(value, { stream: true });
@@ -184,120 +303,24 @@ export class OpenAIResponsesProvider implements LLMProvider {
         buffer = lines.pop() ?? "";
 
         for (const rawLine of lines) {
-          const line = rawLine.trim();
-          if (!line) {
-            currentEventType = "";
-            continue;
-          }
-          if (line.startsWith("event:")) {
-            currentEventType = line.slice(6).trim();
-            continue;
-          }
-          if (!line.startsWith("data:")) continue;
-          const dataStr = line.slice(5).trim();
-          if (dataStr === "[DONE]") {
-            yield { type: "done", finishReason: "stop" };
+          const resChunks = processLine(rawLine);
+          if (!Array.isArray(resChunks)) {
+            yield { type: "done", finishReason: resChunks.doneReason };
             return;
           }
-
-          let parsed: Record<string, any>;
-          try {
-            parsed = JSON.parse(dataStr);
-          } catch {
-            continue;
+          for (const ch of resChunks) {
+            yield ch;
+            if (ch.type === "done") return;
           }
-
-          const evType = String(parsed.type || currentEventType || "");
-
-          if (evType === "response.output_text.delta" && typeof parsed.delta === "string") {
-            yield { type: "text_delta", delta: parsed.delta };
-            continue;
-          }
-
-          if (
-            (evType === "response.reasoning_summary_text.delta" ||
-              evType === "response.reasoning_text.delta") &&
-            typeof parsed.delta === "string"
-          ) {
-            yield { type: "thinking_delta", delta: parsed.delta };
-            continue;
-          }
-
-          if (evType === "response.output_item.added" && parsed.item?.type === "function_call") {
-            const itemId = String(parsed.item.id || parsed.item.call_id || `fc_${nextCallIdx}`);
-            const callId = String(parsed.item.call_id || parsed.item.id || itemId);
-            const idx = nextCallIdx++;
-            itemIdToIndex.set(itemId, idx);
-            yield {
-              type: "tool_call_delta",
-              index: idx,
-              id: callId,
-              name: parsed.item.name,
-              argumentsDelta: typeof parsed.item.arguments === "string" ? parsed.item.arguments : "",
-            };
-            continue;
-          }
-
-          if (evType === "response.function_call_arguments.delta" && typeof parsed.delta === "string") {
-            const itemId = String(parsed.item_id || "");
-            let idx = itemIdToIndex.get(itemId);
-            if (idx === undefined) {
-              idx = nextCallIdx++;
-              itemIdToIndex.set(itemId, idx);
-            }
-            yield {
-              type: "tool_call_delta",
-              index: idx,
-              argumentsDelta: parsed.delta,
-            };
-            continue;
-          }
-
-          if (
-            evType === "response.function_call_arguments.done" ||
-            (evType === "response.output_item.done" && parsed.item?.type === "function_call")
-          ) {
-            const itemId = String(parsed.item_id || parsed.item?.id || parsed.item?.call_id || "");
-            const idx = itemIdToIndex.get(itemId);
-            if (idx !== undefined && !closedToolIndices.has(idx)) {
-              closedToolIndices.add(idx);
-              yield { type: "tool_call_done", index: idx };
-            }
-            continue;
-          }
-
-          if (evType === "response.completed" || evType === "response.done") {
-            const usage = parsed.response?.usage;
-            if (usage) {
-              const promptTokens = Number(usage.input_tokens ?? 0);
-              const completionTokens = Number(usage.output_tokens ?? 0);
-              const cachedTokens = Number(usage.input_tokens_details?.cached_tokens ?? 0);
-              yield {
-                type: "usage",
-                usage: {
-                  promptTokens,
-                  completionTokens,
-                  totalTokens: Number(usage.total_tokens ?? promptTokens + completionTokens),
-                  cachedTokens,
-                },
-              };
-            }
-            const status = parsed.response?.status;
-            const incompleteReason = parsed.response?.incomplete_details?.reason;
-            const doneReason =
-              status === "incomplete" && incompleteReason === "max_output_tokens"
-                ? "max_tokens"
-                : (status ?? "stop");
-            yield { type: "done", finishReason: doneReason };
-            return;
-          }
-
-          if (evType === "error" || evType === "response.failed") {
-            const errMsg =
-              parsed.error?.message ||
-              parsed.response?.error?.message ||
-              "Responses API stream failed";
-            throw new ProviderHTTPError(500, String(errMsg));
+        }
+      }
+      const tail = (buffer + decoder.decode()).trim();
+      if (tail) {
+        const resChunks = processLine(tail);
+        if (Array.isArray(resChunks)) {
+          for (const ch of resChunks) {
+            yield ch;
+            if (ch.type === "done") return;
           }
         }
       }
