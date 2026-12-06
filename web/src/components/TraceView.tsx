@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from "react";
-import { Clock, EyeOff, Search, Wrench } from "lucide-react";
+import { AlertCircle, Clock, EyeOff, Search, Wrench } from "lucide-react";
 import type { TimelineItem } from "../types";
 import { DiffView } from "./MarkdownView";
+import { Badge } from "./ui/Badge";
 
 interface TraceRow {
   id: string;
@@ -43,6 +44,7 @@ export const TraceView: React.FC<{
 }> = ({ timeline }) => {
   const [sortByDuration, setSortByDuration] = useState(false);
   const [hideTools, setHideTools] = useState(false);
+  const [onlyErrors, setOnlyErrors] = useState(false);
   const [query, setQuery] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
@@ -103,11 +105,16 @@ export const TraceView: React.FC<{
     () => allRows.reduce((acc, r) => acc + (r.durationMs ?? 0), 0),
     [allRows],
   );
+  const maxStepMs = useMemo(
+    () => allRows.reduce((m, r) => Math.max(m, r.durationMs ?? 0), 0),
+    [allRows],
+  );
 
   const visibleRows = useMemo(() => {
     const q = query.trim().toLowerCase();
     let list = allRows.filter((r) => {
       if (hideTools && r.lane === "tool") return false;
+      if (onlyErrors && !r.isError) return false;
       if (!q) return true;
       return (
         r.summary.toLowerCase().includes(q) ||
@@ -119,7 +126,26 @@ export const TraceView: React.FC<{
       list = [...list].sort((a, b) => (b.durationMs ?? 0) - (a.durationMs ?? 0));
     }
     return list;
-  }, [allRows, hideTools, query, sortByDuration]);
+  }, [allRows, hideTools, onlyErrors, query, sortByDuration]);
+
+  const handleListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (visibleRows.length === 0) return;
+    if (e.key === "Escape") {
+      setExpandedId(null);
+      return;
+    }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const idx = expandedId ? visibleRows.findIndex((r) => r.id === expandedId) : -1;
+    const nextIdx =
+      e.key === "ArrowDown"
+        ? Math.min(visibleRows.length - 1, idx + 1)
+        : idx <= 0
+          ? visibleRows.length - 1
+          : idx - 1;
+    const target = visibleRows[nextIdx];
+    if (target) setExpandedId(target.id);
+  };
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden bg-white">
@@ -136,6 +162,8 @@ export const TraceView: React.FC<{
             <span>按耗时</span>
           </button>
           <button
+            type="button"
+            aria-pressed={hideTools}
             onClick={() => setHideTools((v) => !v)}
             className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 transition-colors cursor-pointer ${
               hideTools ? "bg-zinc-900 font-medium text-white" : "text-zinc-600 hover:bg-zinc-100"
@@ -143,6 +171,24 @@ export const TraceView: React.FC<{
           >
             {hideTools ? <EyeOff className="h-3.5 w-3.5" /> : <Wrench className="h-3.5 w-3.5" />}
             <span>{hideTools ? "已隐藏工具" : "隐藏工具"}</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={onlyErrors}
+            onClick={() => setOnlyErrors((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 transition-colors cursor-pointer ${
+              onlyErrors
+                ? "bg-[var(--dc-er-soft)] font-medium text-[var(--dc-er-ink)] border border-[var(--dc-er-border)]"
+                : "text-zinc-600 hover:bg-zinc-100"
+            }`}
+          >
+            <AlertCircle className="h-3.5 w-3.5" />
+            <span>仅看失败</span>
+            {errCount > 0 && (
+              <Badge tone="danger" pill className="ml-0.5">
+                {errCount}
+              </Badge>
+            )}
           </button>
         </div>
 
@@ -203,37 +249,59 @@ export const TraceView: React.FC<{
       )}
 
       {/* Structured Trace Rows */}
-      <div className="flex-1 overflow-y-auto px-5 py-3">
+      <div
+        tabIndex={0}
+        onKeyDown={handleListKeyDown}
+        className="flex-1 overflow-y-auto px-5 py-3 outline-none"
+      >
         {visibleRows.length === 0 ? (
           <div className="py-16 text-center text-[13px] text-zinc-400">没有匹配的轨迹步骤</div>
         ) : (
           <div className="divide-y divide-zinc-100">
             {visibleRows.map((row) => {
               const isExp = expandedId === row.id;
+              const durRatio =
+                maxStepMs > 0 && row.durationMs ? Math.max(4, Math.round((row.durationMs / maxStepMs) * 100)) : 0;
+              const badgeTone = row.isError
+                ? "danger"
+                : row.lane === "input"
+                  ? "brand"
+                  : row.lane === "tool"
+                    ? "info"
+                    : "neutral";
               return (
                 <div key={row.id} className="py-1">
                   <button
                     type="button"
                     onClick={() => setExpandedId(isExp ? null : row.id)}
-                    className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-[#FAFAFA] transition-colors cursor-pointer"
+                    className={`flex w-full items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-left transition-colors cursor-pointer ${
+                      isExp ? "bg-[var(--dc-active)]" : "hover:bg-[var(--dc-hover)]"
+                    }`}
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span
-                        className={`w-10 shrink-0 rounded-md py-0.5 text-center text-[11px] font-medium ${
-                          row.isError
-                            ? "bg-rose-50 text-rose-600"
-                            : row.lane === "input"
-                              ? "bg-blue-50 text-blue-600"
-                              : "bg-zinc-100 text-zinc-600"
-                        }`}
-                      >
+                      <Badge tone={badgeTone} className="w-11 justify-center">
                         {row.badge}
-                      </span>
-                      <span className="truncate font-mono text-[12.5px] text-zinc-800">{row.summary}</span>
+                      </Badge>
+                      <span className="truncate font-mono text-[12.5px] text-[var(--dc-text)]">{row.summary}</span>
                     </div>
-                    <span className="shrink-0 font-mono text-[11.5px] text-zinc-400 tabular-nums">
-                      {fmtDur(row.durationMs)}
-                    </span>
+                    <div className="flex shrink-0 items-center gap-2">
+                      {durRatio > 0 && (
+                        <span
+                          aria-hidden="true"
+                          className="hidden h-1.5 w-14 overflow-hidden rounded-full bg-[var(--dc-surface-2)] sm:inline-block"
+                        >
+                          <span
+                            className={`block h-full rounded-full ${
+                              row.isError ? "bg-[var(--dc-er)]" : "bg-[var(--dc-brand)]"
+                            }`}
+                            style={{ width: `${durRatio}%` }}
+                          />
+                        </span>
+                      )}
+                      <span className="w-12 text-right font-mono text-[11.5px] text-[var(--dc-muted)] tabular-nums">
+                        {fmtDur(row.durationMs)}
+                      </span>
+                    </div>
                   </button>
 
                   {isExp && (

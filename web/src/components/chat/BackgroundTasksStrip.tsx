@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { Bot, ChevronDown, ChevronUp, Loader2, RefreshCw, Square, Terminal, X } from "lucide-react";
 import type { AppState } from "../../types";
 import { fmtDuration } from "../../lib/activityModel";
+import { Badge, StatusDot } from "../ui/Badge";
 
 interface BackgroundTasksStripProps {
   backgroundTasks?: AppState["backgroundTasks"];
@@ -167,14 +168,22 @@ export const BackgroundTasksStrip: React.FC<BackgroundTasksStripProps> = ({
             return (
               <div
                 key={s.id}
-                className="flex items-center justify-between gap-2 rounded-lg border border-zinc-100 bg-[#FAFAFA] px-2.5 py-1.5 text-[12px]"
+                className="flex items-center justify-between gap-2 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-2.5 py-1.5 text-[12px]"
               >
                 <div className="flex min-w-0 items-center gap-2">
-                  <Bot className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
-                  <span className="truncate font-medium text-zinc-800">[{s.role}]</span>
-                  {s.lastStep && <span className="truncate text-[11.5px] text-zinc-500">{s.lastStep}</span>}
+                  <StatusDot tone="brand" pulse />
+                  <Bot className="h-3.5 w-3.5 shrink-0 text-[var(--dc-brand)]" />
+                  <span className="truncate font-medium text-[var(--dc-text)]">{s.role}</span>
+                  <Badge tone={s.readOnly ? "neutral" : "warning"}>
+                    {s.readOnly ? "只读" : "读写"}
+                  </Badge>
+                  {s.lastStep && <span className="truncate text-[11.5px] text-[var(--dc-muted)]">{s.lastStep}</span>}
                 </div>
-                <span className="shrink-0 font-mono text-[11px] text-zinc-400">{elapsed}</span>
+                <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] text-[var(--dc-muted)] tabular-nums">
+                  {typeof s.traceCount === "number" && s.traceCount > 0 && <span>{s.traceCount} 步</span>}
+                  {s.tokens > 0 && <span>{(s.tokens / 1000).toFixed(1)}k tok</span>}
+                  <span>{elapsed}</span>
+                </div>
               </div>
             );
           })}

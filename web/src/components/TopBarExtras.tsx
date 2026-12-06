@@ -27,7 +27,7 @@ import { MarkdownView } from "./MarkdownView";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Hint } from "./ui/tooltip";
-import { Badge } from "./ui/Badge";
+import { Badge, StatusDot } from "./ui/Badge";
 
 interface SubagentDetailData {
   id: string;
@@ -546,10 +546,31 @@ export const ActivityPopoverButton: React.FC<{
                           >
                             <Bot className="h-3.5 w-3.5" />
                           </span>
-                          <span className="truncate text-[13px] font-medium text-zinc-800">{a.role}</span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-[13px] font-medium text-[var(--dc-text)]">{a.role}</span>
+                              <Badge tone={a.readOnly ? "neutral" : "warning"}>
+                                {a.readOnly ? "只读" : "读写"}
+                              </Badge>
+                            </div>
+                            {(a.lastStep || a.tokens > 0) && (
+                              <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-[var(--dc-muted)]">
+                                {a.tokens > 0 && (
+                                  <span className="shrink-0 font-mono tabular-nums">
+                                    {(a.tokens / 1000).toFixed(1)}k tok
+                                  </span>
+                                )}
+                                {a.lastStep && <span className="truncate">{a.lastStep}</span>}
+                              </div>
+                            )}
+                          </div>
                         </div>
                         <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] text-zinc-500">
-                          <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />
+                          {a.status === "running" ? (
+                            <StatusDot tone="brand" pulse />
+                          ) : (
+                            <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />
+                          )}
                           <span>{m.label}</span>
                           <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />
                         </span>

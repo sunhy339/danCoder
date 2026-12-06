@@ -43,6 +43,7 @@ import { TerminalDrawer } from "./TerminalDrawer";
 import { GitReviewPane } from "./workbench/GitReviewPane";
 import { InlineFeedbackBanner } from "./ui/ConfirmModal";
 import { getFileBadge, normalizeWorkspaceFullPath, resolveBrowserTarget } from "../lib/workbenchUtils";
+import { useRovingTree, type TreeNavRow } from "../lib/useRovingTree";
 
 export interface OpenWorkbenchTab {
   id: string;
@@ -444,6 +445,34 @@ export const Inspector: React.FC<InspectorProps> = ({
     return list.filter((e) => e.name.toLowerCase().includes(q) || e.path.toLowerCase().includes(q));
   }, [treeMap, fileFilter]);
 
+  const visibleTreeRows = useMemo<TreeNavRow[]>(() => {
+    const out: TreeNavRow[] = [];
+    const walk = (dir: string, depth: number) => {
+      const entries = dir === "" ? filteredRootEntries : treeMap[dir] ?? [];
+      for (const ent of entries) {
+        const isOpen = Boolean(expanded[ent.path]);
+        out.push({ path: ent.path, depth, isDir: ent.isDir, expanded: isOpen });
+        if (ent.isDir && isOpen) {
+          walk(ent.path, depth + 1);
+        }
+      }
+    };
+    walk("", 0);
+    return out;
+  }, [filteredRootEntries, treeMap, expanded]);
+
+  const activeFilePath = useMemo(() => {
+    const cur = openTabs.find((t) => t.id === activeTab);
+    return cur?.kind === "file" ? cur.path : null;
+  }, [openTabs, activeTab]);
+
+  const { activePath: treeActivePath, handleKeyDown: handleTreeKeyDown, registerRow: registerTreeRow, setFocusedPath: setTreeFocusedPath } =
+    useRovingTree(visibleTreeRows, {
+      selectedPath: activeFilePath,
+      onActivate: (row) => (row.isDir ? toggleDir(row.path) : onOpenFileTab(row.path)),
+      onToggleDir: (row) => toggleDir(row.path),
+    });
+
   const openNewTerminalTab = () => {
     const idx = termCounterRef.current++;
     const id = `terminal:${idx}`;
@@ -541,13 +570,25 @@ export const Inspector: React.FC<InspectorProps> = ({
       return (
         <div key={ent.path}>
           <div
+            ref={registerTreeRow(ent.path)}
+            role="treeitem"
+            aria-level={depth + 1}
+            aria-expanded={ent.isDir ? isOpen : undefined}
+            aria-selected={isCurrent}
+            tabIndex={treeActivePath === ent.path ? 0 : -1}
             style={{ paddingLeft: `${8 + depth * 16}px` }}
-            className={`group flex items-center justify-between rounded-md py-[5px] pr-2 text-[13px] cursor-pointer transition-colors ${
+            className={`group flex items-center justify-between rounded-md py-[5px] pr-2 text-[13px] cursor-pointer outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--dc-brand-border)] ${
               isCurrent
                 ? "bg-zinc-100 font-medium text-zinc-900"
                 : "text-zinc-700 hover:bg-zinc-100/90"
             }`}
-            onClick={() => (ent.isDir ? toggleDir(ent.path) : onOpenFileTab(ent.path))}
+            onFocus={() => setTreeFocusedPath(ent.path)}
+            onKeyDown={(e) => handleTreeKeyDown(e, { path: ent.path, depth, isDir: ent.isDir, expanded: isOpen })}
+            onClick={() => {
+              setTreeFocusedPath(ent.path);
+              if (ent.isDir) toggleDir(ent.path);
+              else onOpenFileTab(ent.path);
+            }}
             onContextMenu={(e) => {
               e.preventDefault();
               e.stopPropagation();
