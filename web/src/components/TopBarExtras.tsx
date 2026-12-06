@@ -27,6 +27,7 @@ import { MarkdownView } from "./MarkdownView";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Hint } from "./ui/tooltip";
+import { Badge } from "./ui/Badge";
 
 interface SubagentDetailData {
   id: string;
@@ -626,25 +627,23 @@ export const ActivityPopoverButton: React.FC<{
                     <span>运行态与 Skills</span>
                   </div>
                   <div className="inline-flex items-center gap-1.5">
-                    <span className="rounded-md border border-zinc-200 bg-[#FAFAFA] px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-600">
+                    <Badge tone="neutral" mono>
                       {state.runtimeCapabilities.modelFamily}
-                    </span>
+                    </Badge>
                     {state.runtimeCapabilities.coordinatorMode && (
-                      <span className="rounded-md border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[10.5px] font-medium text-violet-700">
-                        Coordinator
-                      </span>
+                      <Badge tone="brand">Coordinator</Badge>
                     )}
                     {state.runtimeCapabilities.sessionHookCount > 0 && (
-                      <span className="rounded-md border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10.5px] text-blue-700">
+                      <Badge tone="info" mono>
                         {state.runtimeCapabilities.sessionHookCount} hook
-                      </span>
+                      </Badge>
                     )}
                   </div>
                 </div>
 
                 {state.runtimeCapabilities.shadowedRuleCount > 0 && (
-                  <div className="flex items-center gap-2 rounded-lg border border-amber-200/80 bg-amber-50/70 px-2.5 py-1.5 text-[11.5px] text-amber-800">
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                  <div className="flex items-center gap-2 rounded-lg border border-[var(--dc-wn-border)] bg-[var(--dc-wn-soft)] px-2.5 py-1.5 text-[11.5px] text-[var(--dc-wn-ink)]">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--dc-wn)]" />
                     <span>
                       存在 {state.runtimeCapabilities.shadowedRuleCount} 条被覆盖的权限规则，可在「设置 → 权限与规则」排查
                     </span>
@@ -660,21 +659,15 @@ export const ActivityPopoverButton: React.FC<{
                     {state.runtimeCapabilities.activeSkills.map((sk) => (
                       <div
                         key={sk.name}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-[#FAFAFA] px-2.5 py-1.5"
+                        className="flex items-center justify-between gap-2 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-2.5 py-1.5"
                       >
                         <div className="flex min-w-0 items-center gap-2">
-                          <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-                          <span className="truncate font-mono text-[12px] text-zinc-800">{sk.name}</span>
+                          <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--dc-wn)]" />
+                          <span className="truncate font-mono text-[12px] text-[var(--dc-text)]">{sk.name}</span>
                         </div>
-                        <span
-                          className={`shrink-0 rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${
-                            sk.activation === "conditional"
-                              ? "border-blue-200 bg-blue-50 text-blue-700"
-                              : "border-emerald-200 bg-emerald-50 text-emerald-700"
-                          }`}
-                        >
+                        <Badge tone={sk.activation === "conditional" ? "info" : "success"} pill>
                           {sk.activation === "conditional" ? "路径命中" : "已激活 · Compact 保留"}
-                        </span>
+                        </Badge>
                       </div>
                     ))}
                   </div>

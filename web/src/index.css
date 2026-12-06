@@ -17,9 +17,41 @@
   --dc-bubble: #f4f4f3;
   --dc-accent: #18181b;
   --dc-accent-fg: #ffffff;
+  /* Semantic status token pairs (WCAG AA/AAA calibrated) */
+  --dc-brand: #0169cc;
+  --dc-brand-soft: #ebf5ff;
+  --dc-brand-ink: #0157ad;
+  --dc-brand-border: #b3d7ff;
+  --dc-ok: #008a36;
+  --dc-ok-soft: #ebf7f0;
+  --dc-ok-ink: #00692a;
+  --dc-ok-border: #b7e4c7;
+  --dc-wn: #b8470b;
+  --dc-wn-soft: #fdf2eb;
+  --dc-wn-ink: #923b0f;
+  --dc-wn-border: #f3c8ad;
+  --dc-er: #ba2623;
+  --dc-er-soft: #fdf0f0;
+  --dc-er-ink: #911e1b;
+  --dc-er-border: #f5bcbc;
+  --dc-info: #0169cc;
+  --dc-info-soft: #ebf5ff;
+  --dc-info-ink: #0157ad;
+  --dc-info-border: #b3d7ff;
+  /* Diff semantic surfaces */
+  --dc-diff-add: #ecf8f0;
+  --dc-diff-add-gutter: #ddf3e4;
+  --dc-diff-add-word: #c6ead1;
+  --dc-diff-del: #fdf0f0;
+  --dc-diff-del-gutter: #fadede;
+  --dc-diff-del-word: #f6c8c8;
+  /* Calm neutral elevation tiers */
   --dc-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
   --dc-shadow-md: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px -4px rgba(0, 0, 0, 0.08);
   --dc-shadow-lg: 0 2px 6px rgba(0, 0, 0, 0.05), 0 18px 44px -8px rgba(0, 0, 0, 0.14);
+  --dc-shadow-card: 0 0 0 0.5px rgba(0, 0, 0, 0.055), 0 1px 2px rgba(0, 0, 0, 0.03), 0 4px 12px -4px rgba(0, 0, 0, 0.05);
+  --dc-shadow-composer: 0 0 0 1px rgba(0, 0, 0, 0.04), 0 2px 8px rgba(0, 0, 0, 0.04), 0 8px 20px -10px rgba(0, 0, 0, 0.07);
+  --dc-shadow-overlay: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 2px 6px rgba(0, 0, 0, 0.04), 0 10px 24px -8px rgba(0, 0, 0, 0.09);
   --dc-chat-font-size: 14px;
 }
 
@@ -43,9 +75,41 @@ html.dark {
   --dc-bubble: #1d222c;
   --dc-accent: #3b82f6;
   --dc-accent-fg: #ffffff;
+  /* Semantic status token pairs (dark mode) */
+  --dc-brand: #339cff;
+  --dc-brand-soft: #16273a;
+  --dc-brand-ink: #83c3ff;
+  --dc-brand-border: #2b4e73;
+  --dc-ok: #40c977;
+  --dc-ok-soft: #16291e;
+  --dc-ok-ink: #5dd68d;
+  --dc-ok-border: #244a34;
+  --dc-wn: #ff8549;
+  --dc-wn-soft: #2e1f16;
+  --dc-wn-ink: #ffa06e;
+  --dc-wn-border: #593824;
+  --dc-er: #fa423e;
+  --dc-er-soft: #2f1919;
+  --dc-er-ink: #ff807d;
+  --dc-er-border: #5c2828;
+  --dc-info: #66b5ff;
+  --dc-info-soft: #16273a;
+  --dc-info-ink: #83c3ff;
+  --dc-info-border: #2b4e73;
+  /* Diff semantic surfaces (dark mode) */
+  --dc-diff-add: #16271d;
+  --dc-diff-add-gutter: #1c3325;
+  --dc-diff-add-word: #23422f;
+  --dc-diff-del: #2d1919;
+  --dc-diff-del-gutter: #3b2020;
+  --dc-diff-del-word: #4c2828;
+  /* Calm neutral elevation tiers (dark mode) */
   --dc-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
   --dc-shadow-md: 0 2px 8px rgba(0, 0, 0, 0.35), 0 12px 28px -4px rgba(0, 0, 0, 0.45);
   --dc-shadow-lg: 0 4px 12px rgba(0, 0, 0, 0.4), 0 20px 48px -8px rgba(0, 0, 0, 0.55);
+  --dc-shadow-card: 0 0 0 0.5px rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.24), 0 4px 12px -4px rgba(0, 0, 0, 0.30);
+  --dc-shadow-composer: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 2px 8px rgba(0, 0, 0, 0.26), 0 10px 24px -10px rgba(0, 0, 0, 0.38);
+  --dc-shadow-overlay: 0 0 0 0.5px rgba(255, 255, 255, 0.10), 0 2px 8px rgba(0, 0, 0, 0.28), 0 12px 28px -8px rgba(0, 0, 0, 0.44);
 }
 
 @layer base {
@@ -113,12 +177,12 @@ html.dark {
 .dc-card {
   background-color: var(--dc-surface);
   border: 1px solid var(--dc-border);
-  box-shadow: var(--dc-shadow-sm);
+  box-shadow: var(--dc-shadow-card);
 }
 .dc-popover {
   background-color: var(--dc-surface);
   border: 1px solid var(--dc-border);
-  box-shadow: var(--dc-shadow-md);
+  box-shadow: var(--dc-shadow-overlay);
 }
 .dc-dialog {
   background-color: var(--dc-surface);
@@ -311,4 +375,30 @@ html.dark .bg-amber-50, html.dark .bg-amber-50\/60 { background-color: rgba(210,
 }
 .dc-radix-dialog[data-state="open"] {
   animation: dc-dialog-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes dc-pulse-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.86); }
+}
+
+@keyframes dc-composer-flash {
+  0% { box-shadow: 0 0 0 2px var(--dc-brand-border), var(--dc-shadow-composer); }
+  100% { box-shadow: var(--dc-shadow-composer); }
+}
+
+.dc-pulse-dot {
+  animation: dc-pulse-dot 1.6s ease-in-out infinite;
+}
+
+.dc-composer-flash {
+  animation: dc-composer-flash 520ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dc-pulse-dot,
+  .dc-composer-flash,
+  .dc-pop {
+    animation: none !important;
+  }
 }

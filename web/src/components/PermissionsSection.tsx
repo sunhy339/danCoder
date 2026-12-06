@@ -14,6 +14,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import type { AppState, PermissionsDiagnosticsPayload } from "../types";
+import { Badge, StatusDot } from "./ui/Badge";
+import { Card } from "./ui/Card";
 
 interface PermissionsSectionProps {
   state: AppState;
@@ -163,83 +165,82 @@ export const PermissionsSection: React.FC<PermissionsSectionProps> = ({ state, o
 
       {/* 3-Column Tabular Metrics Grid */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="dc-card rounded-xl p-3.5">
-          <div className="text-[11.5px] text-zinc-500">已配置规则</div>
-          <div className="mt-1 flex items-baseline gap-2 font-mono text-[20px] font-semibold tabular-nums text-zinc-900">
+        <Card padding="sm">
+          <div className="text-[11.5px] text-[var(--dc-muted)]">已配置规则</div>
+          <div className="mt-1 flex items-baseline gap-2 font-mono text-[20px] font-semibold tabular-nums text-[var(--dc-text)]">
             <span>{totalRules}</span>
-            <span className="text-[11px] font-normal text-zinc-400">
+            <span className="text-[11px] font-normal text-[var(--dc-subtle)]">
               {data?.allow.length ?? 0} allow · {data?.deny.length ?? 0} deny · {data?.sessionAllow.length ?? 0} 临时
             </span>
           </div>
-        </div>
+        </Card>
 
-        <div className="dc-card rounded-xl p-3.5">
-          <div className="flex items-center justify-between text-[11.5px] text-zinc-500">
+        <Card padding="sm">
+          <div className="flex items-center justify-between text-[11.5px] text-[var(--dc-muted)]">
             <span>被覆盖规则 (Shadowed)</span>
             {shadowedList.length > 0 ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10.5px] font-medium text-amber-700 border border-amber-200/80">
-                <AlertTriangle className="h-3 w-3" /> 需处理
-              </span>
+              <Badge tone="warning" pill icon={<AlertTriangle className="h-3 w-3" />}>
+                需处理
+              </Badge>
             ) : (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10.5px] font-medium text-emerald-700 border border-emerald-200/80">
-                <CheckCircle2 className="h-3 w-3" /> 健康
-              </span>
+              <Badge tone="success" pill icon={<CheckCircle2 className="h-3 w-3" />}>
+                健康
+              </Badge>
             )}
           </div>
           <div
-            className={`mt-1 font-mono text-[20px] font-semibold tabular-nums ${
-              shadowedList.length > 0 ? "text-amber-600" : "text-zinc-900"
-            }`}
+            className="mt-1 font-mono text-[20px] font-semibold tabular-nums"
+            style={{ color: shadowedList.length > 0 ? "var(--dc-wn-ink)" : "var(--dc-text)" }}
           >
             {shadowedList.length}
           </div>
-        </div>
+        </Card>
 
-        <div className="dc-card rounded-xl p-3.5">
-          <div className="flex items-center justify-between text-[11.5px] text-zinc-500">
+        <Card padding="sm">
+          <div className="flex items-center justify-between text-[11.5px] text-[var(--dc-muted)]">
             <span>DenialTracker 计数</span>
             {denialStats.thresholdReached && (
-              <span className="rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10.5px] font-medium text-rose-700">
+              <Badge tone="danger" pill>
                 已触发引导
-              </span>
+              </Badge>
             )}
           </div>
-          <div className="mt-1 flex items-baseline gap-2 font-mono text-[20px] font-semibold tabular-nums text-zinc-900">
+          <div className="mt-1 flex items-baseline gap-2 font-mono text-[20px] font-semibold tabular-nums text-[var(--dc-text)]">
             <span>{denialStats.totalDenials}</span>
-            <span className="text-[11px] font-normal text-zinc-400">
+            <span className="text-[11px] font-normal text-[var(--dc-subtle)]">
               连续拒绝 {denialStats.consecutiveDenials} 次
             </span>
           </div>
-        </div>
+        </Card>
       </div>
 
       {/* Shadowed Rules Diagnostic Alert */}
       {shadowedList.length > 0 && (
-        <div className="rounded-xl border border-amber-200/90 bg-amber-50/60 p-4 space-y-2.5">
-          <div className="flex items-center gap-2 text-[13px] font-semibold text-amber-900">
-            <ShieldAlert className="h-4 w-4 text-amber-600 shrink-0" />
+        <div className="rounded-xl border border-[var(--dc-wn-border)] bg-[var(--dc-wn-soft)] p-4 space-y-2.5">
+          <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--dc-wn-ink)]">
+            <ShieldAlert className="h-4 w-4 text-[var(--dc-wn)] shrink-0" />
             <span>检测到 {shadowedList.length} 条 Allow 规则被更高优先级的 Deny 规则覆盖</span>
           </div>
-          <p className="text-[12px] text-amber-800/90">
+          <p className="text-[12px] text-[var(--dc-wn-ink)] opacity-90">
             Deny 规则永远优先于 Allow 规则。下列放行规则在实际执行时不会生效，建议移除冗余条目或调整对应 Deny 规则：
           </p>
           <div className="space-y-1.5">
             {shadowedList.map((item, idx) => (
               <div
                 key={`${item.source}-${item.allowRule}-${idx}`}
-                className="flex items-center justify-between gap-3 rounded-lg border border-amber-200/80 bg-white px-3 py-2 text-[12px]"
+                className="flex items-center justify-between gap-3 rounded-lg border border-[var(--dc-wn-border)] bg-[var(--dc-surface)] px-3 py-2 text-[12px]"
               >
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-1.5 font-mono text-[12px]">
-                    <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700 border border-emerald-200/70">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge tone="success" mono>
                       allow: {item.allowRule}
-                    </span>
-                    <span className="text-zinc-400">被覆盖于</span>
-                    <span className="rounded bg-rose-50 px-1.5 py-0.5 text-rose-700 border border-rose-200/70">
+                    </Badge>
+                    <span className="text-[11px] text-[var(--dc-muted)]">被覆盖于</span>
+                    <Badge tone="danger" mono>
                       deny: {item.shadowedBy}
-                    </span>
+                    </Badge>
                   </div>
-                  <div className="text-[11.5px] text-zinc-500">{item.fix}</div>
+                  <div className="text-[11.5px] text-[var(--dc-muted)]">{item.fix}</div>
                 </div>
                 <button
                   type="button"
@@ -247,7 +248,7 @@ export const PermissionsSection: React.FC<PermissionsSectionProps> = ({ state, o
                   onClick={() =>
                     void handleDeleteRule(item.source === "session" ? "sessionAllow" : "allow", item.allowRule)
                   }
-                  className="shrink-0 rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11.5px] font-medium text-amber-800 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+                  className="shrink-0 rounded-md border border-[var(--dc-wn-border)] bg-[var(--dc-wn-soft)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--dc-wn-ink)] hover:opacity-85 disabled:opacity-50 cursor-pointer"
                 >
                   移除此 Allow
                 </button>
@@ -461,28 +462,28 @@ export const PermissionsSection: React.FC<PermissionsSectionProps> = ({ state, o
           <span>内置运行时安全与多模型护栏</span>
         </div>
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-[12px]">
-          <div className="flex items-center justify-between rounded-lg border border-zinc-200/80 bg-[#FAFAFA] px-3 py-2">
-            <span className="text-zinc-600">当前模型族适配</span>
-            <span className="rounded-md bg-white px-2 py-0.5 font-mono text-[11.5px] font-medium text-zinc-800 border border-zinc-200">
+          <div className="flex items-center justify-between rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-2">
+            <span className="text-[var(--dc-text-2)]">当前模型族适配</span>
+            <Badge tone="neutral" mono>
               {formatModelFamilyLabel(data?.modelFamily ?? state.runtimeCapabilities?.modelFamily)}
+            </Badge>
+          </div>
+          <div className="flex items-center justify-between rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-2">
+            <span className="text-[var(--dc-text-2)]">只读 Shell 自动放行</span>
+            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--dc-ok-ink)]">
+              <StatusDot tone="success" /> Fail-Closed 白名单
             </span>
           </div>
-          <div className="flex items-center justify-between rounded-lg border border-zinc-200/80 bg-[#FAFAFA] px-3 py-2">
-            <span className="text-zinc-600">只读 Shell 自动放行</span>
-            <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> Fail-Closed 白名单
+          <div className="flex items-center justify-between rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-2">
+            <span className="text-[var(--dc-text-2)]">PowerShell 参数混淆防护</span>
+            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--dc-ok-ink)]">
+              <StatusDot tone="success" /> 已启用
             </span>
           </div>
-          <div className="flex items-center justify-between rounded-lg border border-zinc-200/80 bg-[#FAFAFA] px-3 py-2">
-            <span className="text-zinc-600">PowerShell 参数混淆防护</span>
-            <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> 已启用
-            </span>
-          </div>
-          <div className="flex items-center justify-between rounded-lg border border-zinc-200/80 bg-[#FAFAFA] px-3 py-2">
-            <span className="text-zinc-600">反代直连桥接阻断</span>
-            <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> 已启用
+          <div className="flex items-center justify-between rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-2">
+            <span className="text-[var(--dc-text-2)]">反代直连桥接阻断</span>
+            <span className="inline-flex items-center gap-1.5 font-medium text-[var(--dc-ok-ink)]">
+              <StatusDot tone="success" /> 已启用
             </span>
           </div>
         </div>
