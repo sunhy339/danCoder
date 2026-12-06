@@ -74,10 +74,30 @@ export async function startDesktopBridgeServer(
   const desiredPort = options.port ?? 3847;
 
   const sseClients = new Set<http.ServerResponse>();
-  const pendingApprovals = new Map<string, (d: ApprovalDecision) => void>();
-  const pendingQuestions = new Map<string, (a: UserQuestionAnswer) => void>();
-  const pendingPlanApprovals = new Map<string, (d: PlanApprovalDecision) => void>();
+  const pendingApprovals = new Map<
+    string,
+    { resolve: (d: ApprovalDecision) => void; request: Record<string, unknown>; sessionId: string }
+  >();
+  const pendingQuestions = new Map<
+    string,
+    { resolve: (a: UserQuestionAnswer) => void; request: Record<string, unknown>; sessionId: string }
+  >();
+  const pendingPlanApprovals = new Map<
+    string,
+    { resolve: (d: PlanApprovalDecision) => void; plan: Record<string, unknown>; sessionId: string }
+  >();
   const pendingContinues = new Map<string, (d: ContinueDecision) => void>();
+
+  const sseHeartbeatTimer = setInterval(() => {
+    for (const res of sseClients) {
+      try {
+        res.write(`: heartbeat ${Date.now()}\n\n`);
+      } catch {
+        sseClients.delete(res);
+      }
+    }
+  }, 20_000);
+  sseHeartbeatTimer.unref?.();
 
   const sessionContextTokens = new Map<string, number>();
 
@@ -228,6 +248,20 @@ export async function startDesktopBridgeServer(
       subagentsSummary: controller.subagentRunner.getSummary(""),
       subagents: controller.subagentRunner.listSummaries(),
       backgroundTasks: controller.backgroundTasks.listSummaries(),
+      pendingApprovals: [...pendingApprovals.values()].map((p) => ({
+        sessionId: p.sessionId,
+        request: p.request,
+      })),
+      pendingQuestions: [...pendingQuestions.entries()].map(([id, p]) => ({
+        id,
+        sessionId: p.sessionId,
+        request: p.request,
+      })),
+      pendingPlanApprovals: [...pendingPlanApprovals.entries()].map(([id, p]) => ({
+        id,
+        sessionId: p.sessionId,
+        plan: p.plan,
+      })),
     };
   };
 
@@ -238,20 +272,35 @@ export async function startDesktopBridgeServer(
       return;
     }
     if (ev.type === "ask_approval") {
-      pendingApprovals.set(ev.request.callId, ev.resolve);
-      broadcast({ type: "ask_approval", request: ev.request });
+      const sid = controller.getRunningSessionId() ?? controller.getSessionId();
+      pendingApprovals.set(ev.request.callId, {
+        resolve: ev.resolve,
+        request: ev.request as unknown as Record<string, unknown>,
+        sessionId: sid,
+      });
+      broadcast({ type: "ask_approval", request: ev.request, sessionId: sid });
       return;
     }
     if (ev.type === "ask_user_question") {
       const id = `q_${crypto.randomBytes(4).toString("hex")}`;
-      pendingQuestions.set(id, ev.resolve);
-      broadcast({ type: "ask_user_question", id, request: ev.request });
+      const sid = controller.getRunningSessionId() ?? controller.getSessionId();
+      pendingQuestions.set(id, {
+        resolve: ev.resolve,
+        request: ev.request as unknown as Record<string, unknown>,
+        sessionId: sid,
+      });
+      broadcast({ type: "ask_user_question", id, request: ev.request, sessionId: sid });
       return;
     }
     if (ev.type === "ask_plan_approval") {
       const id = `p_${crypto.randomBytes(4).toString("hex")}`;
-      pendingPlanApprovals.set(id, ev.resolve);
-      broadcast({ type: "ask_plan_approval", id, plan: ev.plan });
+      const sid = controller.getRunningSessionId() ?? controller.getSessionId();
+      pendingPlanApprovals.set(id, {
+        resolve: ev.resolve,
+        plan: ev.plan as unknown as Record<string, unknown>,
+        sessionId: sid,
+      });
+      broadcast({ type: "ask_plan_approval", id, plan: ev.plan, sessionId: sid });
       return;
     }
     if (ev.type === "ask_continue") {
@@ -766,6 +815,7 @@ export async function startDesktopBridgeServer(
           Connection: "keep-alive",
         });
         res.write(`: connected\n\n`);
+        res.write(`data: ${JSON.stringify({ type: "sync_state", state: buildStateSnapshot() })}\n\n`);
         sseClients.add(res);
         req.on("close", () => sseClients.delete(res));
         return;
@@ -1024,13 +1074,13 @@ export async function startDesktopBridgeServer(
       if (method === "POST" && pathname === "/api/approval") {
         const body = await readJsonBody(req);
         const callId = String(body.callId ?? "");
-        const resolver = pendingApprovals.get(callId);
-        if (!resolver) {
+        const entry = pendingApprovals.get(callId);
+        if (!entry) {
           sendJson(res, 404, { error: "Approval request not found" });
           return;
         }
         pendingApprovals.delete(callId);
-        resolver({
+        entry.resolve({
           callId,
           decision: (body.decision as ApprovalDecision["decision"]) ?? "deny",
           reason: typeof body.reason === "string" ? body.reason : undefined,
@@ -1042,13 +1092,13 @@ export async function startDesktopBridgeServer(
       if (method === "POST" && pathname === "/api/question") {
         const body = await readJsonBody(req);
         const id = String(body.id ?? "");
-        const resolver = pendingQuestions.get(id);
-        if (!resolver) {
+        const entry = pendingQuestions.get(id);
+        if (!entry) {
           sendJson(res, 404, { error: "Question request not found" });
           return;
         }
         pendingQuestions.delete(id);
-        resolver({
+        entry.resolve({
           selected: Array.isArray(body.selected) ? body.selected.map(String) : [],
           customText: typeof body.customText === "string" ? body.customText : undefined,
           cancelled: Boolean(body.cancelled),
@@ -1060,13 +1110,13 @@ export async function startDesktopBridgeServer(
       if (method === "POST" && pathname === "/api/plan-approval") {
         const body = await readJsonBody(req);
         const id = String(body.id ?? "");
-        const resolver = pendingPlanApprovals.get(id);
-        if (!resolver) {
+        const entry = pendingPlanApprovals.get(id);
+        if (!entry) {
           sendJson(res, 404, { error: "Plan approval request not found" });
           return;
         }
         pendingPlanApprovals.delete(id);
-        resolver({
+        entry.resolve({
           decision: (body.decision as PlanApprovalDecision["decision"]) ?? "keep_planning",
           feedback: typeof body.feedback === "string" ? body.feedback : undefined,
         });
@@ -1224,6 +1274,7 @@ export async function startDesktopBridgeServer(
           // ignore
         }
       }
+      clearInterval(sseHeartbeatTimer);
       wss.close();
       for (const res of sseClients) {
         try {

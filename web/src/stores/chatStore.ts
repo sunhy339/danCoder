@@ -1,0 +1,547 @@
+import { useSyncExternalStore } from "react";
+import type { AppNotification, AppState, TimelineItem } from "../types";
+
+export type ConnectionStatus = "connecting" | "connected" | "reconnecting";
+
+export interface AgentRuntimeStatus {
+  state: string;
+  step: number;
+  sessionId?: string;
+}
+
+export interface QueuedSteerItem {
+  id: string;
+  text: string;
+}
+
+export interface SessionTabItem {
+  sessionId: string;
+  title: string;
+}
+
+export interface ChatStoreSnapshot {
+  appState: AppState | null;
+  timelinesBySession: Record<string, TimelineItem[]>;
+  agentStatus: AgentRuntimeStatus;
+  turnStartedAt: number;
+  tokensPerSec: number;
+  queuedSteers: QueuedSteerItem[];
+  openSessionTabs: SessionTabItem[];
+  notifications: AppNotification[];
+  connectionStatus: ConnectionStatus;
+}
+
+export interface ChatStoreCallbacks {
+  onRefreshState?: () => void;
+  onNotify?: (title: string, body: string, onlyWhenHidden?: boolean) => void;
+}
+
+function hydrateBaseTimeline(s: AppState, nextId: () => string): TimelineItem[] {
+  if (s.timeline && s.timeline.length > 0) return s.timeline;
+  return (s.recentMessages ?? []).map((m) =>
+    m.role === "user"
+      ? { id: nextId(), kind: "user" as const, text: m.content, images: m.images, imagesCount: m.images?.length }
+      : { id: nextId(), kind: "assistant" as const, text: m.content },
+  );
+}
+
+/**
+ * Merges server-authoritative pending interactive items (approvals, questions, plan approvals)
+ * into a session timeline without duplicating items already present.
+ */
+function mergeAuthoritativePendingItems(
+  items: TimelineItem[],
+  s: AppState,
+  targetSid: string,
+  nextId: () => string,
+): TimelineItem[] {
+  let out = items;
+  let cloned = false;
+  const push = (item: TimelineItem) => {
+    if (!cloned) {
+      out = [...items];
+      cloned = true;
+    }
+    out.push(item);
+  };
+
+  for (const pa of s.pendingApprovals ?? []) {
+    if (pa.sessionId && pa.sessionId !== targetSid) continue;
+    const exists = out.some((it) => it.kind === "approval" && it.request.callId === pa.request.callId);
+    if (!exists) {
+      push({ id: nextId(), kind: "approval", request: pa.request });
+    }
+  }
+  for (const pq of s.pendingQuestions ?? []) {
+    if (pq.sessionId && pq.sessionId !== targetSid) continue;
+    const exists = out.some((it) => it.kind === "question" && it.questionId === pq.id);
+    if (!exists) {
+      push({ id: nextId(), kind: "question", questionId: pq.id, request: pq.request });
+    }
+  }
+  for (const pp of s.pendingPlanApprovals ?? []) {
+    if (pp.sessionId && pp.sessionId !== targetSid) continue;
+    const exists = out.some((it) => it.kind === "plan_approval" && it.planId === pp.id);
+    if (!exists) {
+      push({ id: nextId(), kind: "plan_approval", planId: pp.id, plan: pp.plan });
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Decoupled, unit-testable frontend state store (using React 18 useSyncExternalStore).
+ * Holds authoritative session state, per-session timelines, streaming accumulators,
+ * queued steers, tabs, and reconnect synchronization.
+ */
+export class ChatStore {
+  private snapshot: ChatStoreSnapshot = {
+    appState: null,
+    timelinesBySession: {},
+    agentStatus: { state: "idle", step: 0 },
+    turnStartedAt: 0,
+    tokensPerSec: 0,
+    queuedSteers: [],
+    openSessionTabs: [],
+    notifications: [],
+    connectionStatus: "connecting",
+  };
+
+  private listeners = new Set<() => void>();
+  private idSeq = 0;
+  private activeAssistantId: string | null = null;
+  private activeThinkingId: string | null = null;
+  private prevBusy = false;
+  private streamMetrics = { startedAt: 0, lastDeltaAt: 0, chars: 0 };
+
+  nextId = (): string => `t_${++this.idSeq}`;
+
+  getSnapshot = (): ChatStoreSnapshot => this.snapshot;
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  private setSnapshot(patch: Partial<ChatStoreSnapshot>): void {
+    this.snapshot = { ...this.snapshot, ...patch };
+    for (const l of this.listeners) l();
+  }
+
+  resetStreamCursors(): void {
+    this.activeAssistantId = null;
+    this.activeThinkingId = null;
+    this.streamMetrics = { startedAt: 0, lastDeltaAt: 0, chars: 0 };
+    if (this.snapshot.tokensPerSec !== 0) {
+      this.setSnapshot({ tokensPerSec: 0 });
+    }
+  }
+
+  setConnectionStatus(connectionStatus: ConnectionStatus): void {
+    if (this.snapshot.connectionStatus === connectionStatus) return;
+    this.setSnapshot({ connectionStatus });
+  }
+
+  setNotifications(
+    updater: AppNotification[] | ((prev: AppNotification[]) => AppNotification[]),
+  ): void {
+    const next = typeof updater === "function" ? updater(this.snapshot.notifications) : updater;
+    this.setSnapshot({ notifications: next });
+  }
+
+  setQueuedSteers(
+    updater: QueuedSteerItem[] | ((prev: QueuedSteerItem[]) => QueuedSteerItem[]),
+  ): void {
+    const next = typeof updater === "function" ? updater(this.snapshot.queuedSteers) : updater;
+    this.setSnapshot({ queuedSteers: next });
+  }
+
+  setOpenSessionTabs(
+    updater: SessionTabItem[] | ((prev: SessionTabItem[]) => SessionTabItem[]),
+  ): void {
+    const next = typeof updater === "function" ? updater(this.snapshot.openSessionTabs) : updater;
+    this.setSnapshot({ openSessionTabs: next });
+  }
+
+  upsertSessionTab(sessionId: string, title: string): void {
+    const prev = this.snapshot.openSessionTabs;
+    const idx = prev.findIndex((t) => t.sessionId === sessionId);
+    if (idx >= 0) {
+      if (prev[idx].title === title) return;
+      this.setSnapshot({
+        openSessionTabs: prev.map((t, i) => (i === idx ? { ...t, title } : t)),
+      });
+      return;
+    }
+    this.setSnapshot({ openSessionTabs: [...prev, { sessionId, title }] });
+  }
+
+  setSessionTimeline(
+    sid: string,
+    updater: TimelineItem[] | ((prev: TimelineItem[]) => TimelineItem[]),
+  ): void {
+    if (!sid) return;
+    const prev = this.snapshot.timelinesBySession[sid] ?? [];
+    const next = typeof updater === "function" ? updater(prev) : updater;
+    if (next === prev) return;
+    this.setSnapshot({
+      timelinesBySession: { ...this.snapshot.timelinesBySession, [sid]: next },
+    });
+  }
+
+  setActiveTimeline(updater: TimelineItem[] | ((prev: TimelineItem[]) => TimelineItem[])): void {
+    const sid = this.snapshot.appState?.sessionId;
+    if (sid) this.setSessionTimeline(sid, updater);
+  }
+
+  /**
+   * Applies an authoritative AppState snapshot from /api/state, /api/action, or SSE sync_state.
+   * Preserves in-flight live streaming timelines unless `forceHydrate` is true or cache is empty.
+   */
+  applyAuthoritativeState(
+    nextState: AppState,
+    options?: { forceHydrate?: boolean; replaceTabs?: boolean },
+  ): void {
+    const sid = nextState.sessionId;
+    const sess = nextState.sessions.find((s) => s.sessionId === sid);
+    const title = sess?.preview || "新对话";
+    const isThisSessionRunning = nextState.runningSessionId === sid;
+    const existing = this.snapshot.timelinesBySession[sid] ?? [];
+
+    let nextTimelines = this.snapshot.timelinesBySession;
+    const shouldHydrate =
+      Boolean(options?.forceHydrate) ||
+      existing.length === 0 ||
+      (!isThisSessionRunning && (nextState.timeline?.length ?? 0) > existing.length);
+
+    if (shouldHydrate) {
+      const base = hydrateBaseTimeline(nextState, this.nextId);
+      const merged = mergeAuthoritativePendingItems(base, nextState, sid, this.nextId);
+      nextTimelines = { ...nextTimelines, [sid]: merged };
+    } else {
+      const merged = mergeAuthoritativePendingItems(existing, nextState, sid, this.nextId);
+      if (merged !== existing) {
+        nextTimelines = { ...nextTimelines, [sid]: merged };
+      }
+    }
+
+    let nextTabs = this.snapshot.openSessionTabs;
+    if (options?.replaceTabs) {
+      nextTabs = [{ sessionId: sid, title }];
+    } else {
+      const idx = nextTabs.findIndex((t) => t.sessionId === sid);
+      if (idx >= 0) {
+        if (nextTabs[idx].title !== title) {
+          nextTabs = nextTabs.map((t, i) => (i === idx ? { ...t, title } : t));
+        }
+      } else {
+        nextTabs = [...nextTabs, { sessionId: sid, title }];
+      }
+    }
+
+    let nextAgentStatus = this.snapshot.agentStatus;
+    let nextTurnStartedAt = this.snapshot.turnStartedAt;
+    if (isThisSessionRunning) {
+      if (nextAgentStatus.state === "idle" || nextAgentStatus.sessionId !== sid) {
+        nextAgentStatus = { state: "thinking", step: nextAgentStatus.step || 1, sessionId: sid };
+      }
+      if (nextTurnStartedAt <= 0) nextTurnStartedAt = Date.now();
+    } else if (!nextState.runningSessionId && nextAgentStatus.state !== "idle") {
+      nextAgentStatus = { state: "idle", step: 0, sessionId: sid };
+      nextTurnStartedAt = 0;
+    }
+
+    this.setSnapshot({
+      appState: nextState,
+      timelinesBySession: nextTimelines,
+      openSessionTabs: nextTabs,
+      agentStatus: nextAgentStatus,
+      turnStartedAt: nextTurnStartedAt,
+    });
+  }
+
+  /**
+   * Immediately updates local UI state when user clicks Stop so queued steers & active cursors clear right away.
+   */
+  markImmediateStop(): void {
+    this.resetStreamCursors();
+    this.setSnapshot({ queuedSteers: [] });
+  }
+
+  /**
+   * Pure event reducer for server-sent events from /api/events.
+   */
+  applyServerEvent(ev: Record<string, any>, callbacks?: ChatStoreCallbacks): void {
+    const activeSid = this.snapshot.appState?.sessionId ?? "";
+    const evSid: string = typeof ev.sessionId === "string" && ev.sessionId ? ev.sessionId : activeSid;
+
+    const updateTarget = (updater: (prev: TimelineItem[]) => TimelineItem[]) => {
+      if (evSid) this.setSessionTimeline(evSid, updater);
+    };
+
+    const bumpTokensPerSec = (delta: string) => {
+      const nowTs = Date.now();
+      if (!this.streamMetrics.startedAt || nowTs - this.streamMetrics.lastDeltaAt > 3000) {
+        this.streamMetrics = { startedAt: nowTs, lastDeltaAt: nowTs, chars: 0 };
+      }
+      this.streamMetrics.lastDeltaAt = nowTs;
+      this.streamMetrics.chars += delta.length;
+      const elapsedS = Math.max(0.25, (nowTs - this.streamMetrics.startedAt) / 1000);
+      this.setSnapshot({
+        tokensPerSec: Math.max(1, Math.round(this.streamMetrics.chars / 3.5 / elapsedS)),
+      });
+    };
+
+    switch (ev.type) {
+      case "sync_state": {
+        if (ev.state) {
+          this.applyAuthoritativeState(ev.state as AppState);
+        }
+        break;
+      }
+      case "state_snapshot": {
+        if (ev.state) {
+          this.applyAuthoritativeState(ev.state as AppState);
+        }
+        break;
+      }
+      case "thinking_delta": {
+        const delta = String(ev.delta ?? "");
+        bumpTokensPerSec(delta);
+        const curId = this.activeThinkingId;
+        if (!curId) {
+          const id = this.nextId();
+          this.activeThinkingId = id;
+          updateTarget((prev) => [
+            ...prev,
+            { id, kind: "thinking", text: delta, streaming: true, startedAt: Date.now() },
+          ]);
+        } else {
+          updateTarget((prev) =>
+            prev.map((it) => (it.id === curId && it.kind === "thinking" ? { ...it, text: it.text + delta } : it)),
+          );
+        }
+        break;
+      }
+      case "text_delta": {
+        const delta = String(ev.delta ?? "");
+        bumpTokensPerSec(delta);
+        if (this.activeThinkingId) {
+          const tid = this.activeThinkingId;
+          this.activeThinkingId = null;
+          const now = Date.now();
+          updateTarget((prev) =>
+            prev.map((it) =>
+              it.id === tid && it.kind === "thinking"
+                ? { ...it, streaming: false, durationMs: it.startedAt ? now - it.startedAt : it.durationMs }
+                : it,
+            ),
+          );
+        }
+        const curId = this.activeAssistantId;
+        if (!curId) {
+          const id = this.nextId();
+          this.activeAssistantId = id;
+          updateTarget((prev) => [...prev, { id, kind: "assistant", text: delta, timestamp: Date.now() }]);
+        } else {
+          updateTarget((prev) =>
+            prev.map((it) => (it.id === curId && it.kind === "assistant" ? { ...it, text: it.text + delta } : it)),
+          );
+        }
+        break;
+      }
+      case "tool_start": {
+        this.activeAssistantId = null;
+        const tid = this.activeThinkingId;
+        this.activeThinkingId = null;
+        const now = Date.now();
+        updateTarget((prev) => {
+          const cleaned = prev.map((it) =>
+            (tid && it.id === tid && it.kind === "thinking") || (it.kind === "thinking" && it.streaming)
+              ? { ...it, streaming: false, durationMs: it.startedAt ? now - it.startedAt : it.durationMs }
+              : it,
+          );
+          if (cleaned.some((it) => it.kind === "tool" && it.callId === ev.callId)) {
+            return cleaned;
+          }
+          return [
+            ...cleaned,
+            {
+              id: this.nextId(),
+              kind: "tool",
+              callId: ev.callId,
+              toolName: ev.toolName,
+              args: ev.args ?? {},
+              status: "running",
+              output: "",
+              startedAt: now,
+            },
+          ];
+        });
+        break;
+      }
+      case "tool_output_delta": {
+        updateTarget((prev) =>
+          prev.map((it) =>
+            it.kind === "tool" && it.callId === ev.callId ? { ...it, output: it.output + String(ev.chunk ?? "") } : it,
+          ),
+        );
+        break;
+      }
+      case "tool_end": {
+        const endNow = Date.now();
+        updateTarget((prev) =>
+          prev.map((it) =>
+            it.kind === "tool" && it.callId === ev.callId
+              ? {
+                  ...it,
+                  status: ev.isError ? "error" : "ok",
+                  output: ev.output || ev.summary || "",
+                  diff: ev.diff,
+                  durationMs:
+                    typeof ev.durationMs === "number" && ev.durationMs > 0
+                      ? ev.durationMs
+                      : (it as { startedAt?: number }).startedAt
+                        ? Math.max(1, endNow - ((it as { startedAt?: number }).startedAt ?? endNow))
+                        : it.durationMs,
+                }
+              : it,
+          ),
+        );
+        callbacks?.onRefreshState?.();
+        break;
+      }
+      case "ask_approval": {
+        updateTarget((prev) => {
+          if (prev.some((it) => it.kind === "approval" && it.request.callId === ev.request?.callId)) return prev;
+          return [...prev, { id: this.nextId(), kind: "approval", request: ev.request }];
+        });
+        callbacks?.onNotify?.(
+          "DanCoder 等待你的审批",
+          `工具 ${ev.request?.toolName || ""} 需要确认后继续执行`,
+          true,
+        );
+        break;
+      }
+      case "ask_user_question": {
+        updateTarget((prev) => {
+          if (prev.some((it) => it.kind === "question" && it.questionId === ev.id)) return prev;
+          return [...prev, { id: this.nextId(), kind: "question", questionId: ev.id, request: ev.request }];
+        });
+        callbacks?.onNotify?.("DanCoder 有问题需要你确认", ev.request?.question || "请返回窗口选择方案", true);
+        break;
+      }
+      case "ask_plan_approval": {
+        updateTarget((prev) => {
+          if (prev.some((it) => it.kind === "plan_approval" && it.planId === ev.id)) return prev;
+          return [...prev, { id: this.nextId(), kind: "plan_approval", planId: ev.id, plan: ev.plan }];
+        });
+        break;
+      }
+      case "agent_status": {
+        const nextBusy = ev.state !== "idle";
+        if (this.prevBusy && !nextBusy) {
+          callbacks?.onNotify?.("DanCoder 任务已完成", "请返回工作台查看执行结果", true);
+        }
+        this.prevBusy = nextBusy;
+        this.setSnapshot({
+          agentStatus: { state: ev.state, step: ev.step ?? 0, sessionId: evSid || undefined },
+          turnStartedAt: nextBusy ? (this.snapshot.turnStartedAt > 0 ? this.snapshot.turnStartedAt : Date.now()) : 0,
+        });
+        if (ev.state === "idle") callbacks?.onRefreshState?.();
+        break;
+      }
+      case "status_update": {
+        const nextBusy = ev.state !== "idle";
+        const curState = this.snapshot.appState;
+        this.setSnapshot({
+          agentStatus: { state: ev.state, step: ev.step, sessionId: evSid || undefined },
+          turnStartedAt: nextBusy ? (this.snapshot.turnStartedAt > 0 ? this.snapshot.turnStartedAt : Date.now()) : 0,
+          appState: curState
+            ? {
+                ...curState,
+                contextTokens: ev.contextTokens,
+                maxContextTokens: ev.maxContextTokens,
+                usage: ev.usage,
+              }
+            : curState,
+        });
+        break;
+      }
+      case "notification": {
+        if (ev.notification) {
+          const notif = ev.notification as AppNotification;
+          this.setNotifications((prev) => [notif, ...prev.filter((n) => n.id !== notif.id)].slice(0, 50));
+        }
+        break;
+      }
+      case "system_notice": {
+        const msg = String(ev.message ?? "");
+        if (
+          /^(Switched (permission mode|model|reasoning effort|sandbox)|Resumed session:|Started (?:a )?new session|Cleared (?:current )?session|Updated \w+ = )/i.test(
+            msg,
+          )
+        ) {
+          break;
+        }
+        if (msg.startsWith("Queued steering message")) {
+          break;
+        }
+        if (msg.startsWith("Injected & persisted") && msg.includes("steer message")) {
+          const steers = this.snapshot.queuedSteers;
+          if (steers.length > 0) {
+            updateTarget((tl) => [
+              ...tl,
+              ...steers.map((q) => ({ id: this.nextId(), kind: "user" as const, text: q.text })),
+            ]);
+            this.setSnapshot({ queuedSteers: [] });
+          }
+          break;
+        }
+        if (msg.includes("not a git repository") || msg.includes("当前工作区不是 Git 仓库")) {
+          break;
+        }
+        updateTarget((prev) => {
+          const last = prev[prev.length - 1];
+          if (last && last.kind === "notice" && last.text === msg) return prev;
+          return [...prev, { id: this.nextId(), kind: "notice", text: msg, isError: ev.level === "error" }];
+        });
+        break;
+      }
+      case "error": {
+        const errMsg = String(ev.message || "请求异常");
+        updateTarget((prev) => {
+          const last = prev[prev.length - 1];
+          if (last && last.kind === "notice" && last.text === errMsg && last.isError) return prev;
+          return [...prev, { id: this.nextId(), kind: "notice", text: errMsg, isError: true }];
+        });
+        break;
+      }
+      case "turn_end": {
+        this.activeAssistantId = null;
+        this.activeThinkingId = null;
+        this.streamMetrics = { startedAt: 0, lastDeltaAt: 0, chars: 0 };
+        const now = Date.now();
+        updateTarget((prev) =>
+          prev.map((it) =>
+            it.kind === "thinking" && it.streaming
+              ? { ...it, streaming: false, durationMs: it.startedAt ? now - it.startedAt : it.durationMs }
+              : it,
+          ),
+        );
+        this.setSnapshot({ queuedSteers: [], turnStartedAt: 0 });
+        callbacks?.onRefreshState?.();
+        break;
+      }
+    }
+  }
+}
+
+export const chatStore = new ChatStore();
+
+export function useChatStore(): ChatStoreSnapshot {
+  return useSyncExternalStore(chatStore.subscribe, chatStore.getSnapshot, chatStore.getSnapshot);
+}

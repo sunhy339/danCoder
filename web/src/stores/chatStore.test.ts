@@ -1,0 +1,158 @@
+import { describe, expect, it } from "vitest";
+import { ChatStore } from "./chatStore";
+import type { AppState } from "../types";
+
+function makeAppState(overrides?: Partial<AppState>): AppState {
+  return {
+    workspaceRoot: "D:/py/demo",
+    sessionId: "sess_a",
+    runningSessionId: null,
+    model: "gpt-6-luna",
+    protocol: "openai",
+    baseUrl: "https://api.example.com/v1",
+    providers: [],
+    reasoningEffort: "medium",
+    permissionMode: "default",
+    sandboxMode: "local",
+    maxContextTokens: 128000,
+    compactThresholdRatio: 0.85,
+    contextTokens: 1000,
+    usage: { promptTokens: 800, completionTokens: 200, totalTokens: 1000, cachedTokens: 600 },
+    cacheHitRate: 0.75,
+    estimatedCostUsd: 0.01,
+    plan: null,
+    checkpoints: [],
+    sessions: [{ sessionId: "sess_a", createdAt: 1, messageCount: 2, preview: "Build dashboard" }],
+    recentMessages: [],
+    timeline: [
+      { id: "h1", kind: "user", text: "Build dashboard" },
+      { id: "h2", kind: "assistant", text: "Done." },
+    ],
+    plugins: [],
+    pluginsSummary: "",
+    lspSummary: "",
+    mcpSummary: "",
+    tasksSummary: "",
+    subagentsSummary: "",
+    ...overrides,
+  };
+}
+
+describe("Block 6: Frontend ChatStore & Authoritative State Sync", () => {
+  it("hydrates resumed session timelines cleanly and never leaves empty timeline on resume", () => {
+    const store = new ChatStore();
+    store.applyAuthoritativeState(makeAppState());
+    const snap = store.getSnapshot();
+    expect(snap.appState?.sessionId).toBe("sess_a");
+    expect(snap.timelinesBySession["sess_a"]?.length).toBe(2);
+    expect(snap.openSessionTabs).toEqual([{ sessionId: "sess_a", title: "Build dashboard" }]);
+
+    // Switching to another session hydrates its full history immediately
+    store.applyAuthoritativeState(
+      makeAppState({
+        sessionId: "sess_b",
+        sessions: [
+          { sessionId: "sess_a", createdAt: 1, messageCount: 2, preview: "Build dashboard" },
+          { sessionId: "sess_b", createdAt: 2, messageCount: 4, preview: "Fix backend" },
+        ],
+        timeline: [
+          { id: "b1", kind: "user", text: "Fix backend" },
+          { id: "b2", kind: "assistant", text: "Checking..." },
+          { id: "b3", kind: "notice", text: "HTTP 503", isError: true },
+        ],
+      }),
+    );
+    const snap2 = store.getSnapshot();
+    expect(snap2.timelinesBySession["sess_b"]?.length).toBe(3);
+    expect(snap2.timelinesBySession["sess_a"]?.length).toBe(2);
+  });
+
+  it("reconciles pending approvals/questions on SSE sync_state reconnect without duplicates", () => {
+    const store = new ChatStore();
+    const stateWithPending = makeAppState({
+      runningSessionId: "sess_a",
+      pendingApprovals: [
+        {
+          sessionId: "sess_a",
+          request: {
+            callId: "call_99",
+            toolName: "run_shell",
+            args: { command: "npm test" },
+            riskLevel: "high",
+            summary: "Run npm test",
+            scopeRule: "run_shell:npm test",
+          },
+        },
+      ],
+      pendingQuestions: [
+        {
+          id: "q_1",
+          sessionId: "sess_a",
+          request: { question: "Pick DB?", options: [{ label: "H2" }, { label: "Postgres" }] },
+        },
+      ],
+    });
+
+    store.applyServerEvent({ type: "sync_state", state: stateWithPending });
+    // Second reconnect sync with the same pending items must not duplicate cards
+    store.applyServerEvent({ type: "sync_state", state: stateWithPending });
+
+    const tl = store.getSnapshot().timelinesBySession["sess_a"] ?? [];
+    expect(tl.filter((i) => i.kind === "approval").length).toBe(1);
+    expect(tl.filter((i) => i.kind === "question").length).toBe(1);
+    expect(store.getSnapshot().agentStatus.state).toBe("thinking");
+  });
+
+  it("reduces streaming deltas, tool events, and routes events strictly by sessionId", () => {
+    const store = new ChatStore();
+    store.applyAuthoritativeState(makeAppState({ timeline: [] }));
+
+    store.applyServerEvent({ type: "thinking_delta", sessionId: "sess_a", delta: "Analyzing " });
+    store.applyServerEvent({ type: "thinking_delta", sessionId: "sess_a", delta: "code" });
+    store.applyServerEvent({ type: "tool_start", sessionId: "sess_a", callId: "t1", toolName: "read_file", args: { path: "a.ts" } });
+    store.applyServerEvent({ type: "tool_output_delta", sessionId: "sess_a", callId: "t1", chunk: "line1\n" });
+    store.applyServerEvent({ type: "tool_end", sessionId: "sess_a", callId: "t1", output: "line1\nline2", durationMs: 42, isError: false });
+    store.applyServerEvent({ type: "text_delta", sessionId: "sess_a", delta: "All " });
+    store.applyServerEvent({ type: "text_delta", sessionId: "sess_a", delta: "fixed." });
+    store.applyServerEvent({ type: "turn_end", sessionId: "sess_a" });
+
+    // Background event for another session must not leak into sess_a
+    store.applyServerEvent({ type: "error", sessionId: "sess_other", message: "Other session err" });
+
+    const tlA = store.getSnapshot().timelinesBySession["sess_a"] ?? [];
+    expect(tlA.map((i) => i.kind)).toEqual(["thinking", "tool", "assistant"]);
+    const thinking = tlA[0];
+    if (thinking.kind === "thinking") {
+      expect(thinking.text).toBe("Analyzing code");
+      expect(thinking.streaming).toBe(false);
+    }
+    const tool = tlA[1];
+    if (tool.kind === "tool") {
+      expect(tool.status).toBe("ok");
+      expect(tool.durationMs).toBe(42);
+    }
+    const assistant = tlA[2];
+    if (assistant.kind === "assistant") {
+      expect(assistant.text).toBe("All fixed.");
+    }
+    expect(store.getSnapshot().timelinesBySession["sess_other"]?.length).toBe(1);
+  });
+
+  it("clears queued steers immediately on stop and filters internal noise notices", () => {
+    const store = new ChatStore();
+    store.applyAuthoritativeState(makeAppState({ timeline: [] }));
+    store.setQueuedSteers([{ id: "q1", text: "follow up" }]);
+
+    store.markImmediateStop();
+    expect(store.getSnapshot().queuedSteers).toEqual([]);
+
+    store.applyServerEvent({ type: "system_notice", sessionId: "sess_a", message: "Resumed session: sess_a" });
+    store.applyServerEvent({ type: "system_notice", sessionId: "sess_a", message: "Switched model to gpt-6-luna" });
+    store.applyServerEvent({ type: "error", sessionId: "sess_a", message: "HTTP 503" });
+    store.applyServerEvent({ type: "error", sessionId: "sess_a", message: "HTTP 503" });
+
+    const tl = store.getSnapshot().timelinesBySession["sess_a"] ?? [];
+    expect(tl.length).toBe(1);
+    expect(tl[0].kind === "notice" && tl[0].text).toBe("HTTP 503");
+  });
+});

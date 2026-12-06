@@ -1,8 +1,10 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
-import { Toaster, toast } from "sonner";
+import { toast } from "sonner";
 import { CalendarClock, PanelLeft, PanelRight, Settings, Smartphone, Store, Terminal, X } from "lucide-react";
 import type { AppNotification, AppState, ImageChip, TimelineItem, WorkspaceEntry } from "./types";
+import { chatStore, useChatStore } from "./stores/chatStore";
+import { EventStreamClient } from "./api/eventStream";
 import { Sidebar, type MainView } from "./components/Sidebar";
 import { ChatArea } from "./components/ChatArea";
 import { Inspector, type OpenWorkbenchTab } from "./components/Inspector";
@@ -16,13 +18,18 @@ import { TooltipProvider, Hint } from "./components/ui/tooltip";
 
 export const App: React.FC = () => {
   const isElectron = Boolean(window.dancoderDesktop?.isElectron);
-  const [state, setState] = useState<AppState | null>(null);
+  const {
+    appState: state,
+    timelinesBySession,
+    agentStatus,
+    turnStartedAt,
+    tokensPerSec,
+    queuedSteers,
+    openSessionTabs,
+    notifications,
+  } = useChatStore();
   const [workspaces, setWorkspaces] = useState<WorkspaceEntry[]>([]);
   const [models, setModels] = useState<string[]>([]);
-  const [timelinesBySession, setTimelinesBySession] = useState<Record<string, TimelineItem[]>>({});
-  const timelinesBySessionRef = useRef<Record<string, TimelineItem[]>>({});
-  const activeSessionIdRef = useRef<string>("");
-  const prevBusyRef = useRef<boolean>(false);
 
   const notifyUserIfEnabled = (title: string, body: string, onlyWhenHidden = false) => {
     try {
@@ -50,41 +57,32 @@ export const App: React.FC = () => {
   const setSessionTimeline = (
     sid: string,
     updater: TimelineItem[] | ((prev: TimelineItem[]) => TimelineItem[]),
-  ) => {
-    if (!sid) return;
-    setTimelinesBySession((prev) => {
-      const cur = prev[sid] ?? [];
-      const next = typeof updater === "function" ? updater(cur) : updater;
-      const merged = { ...prev, [sid]: next };
-      timelinesBySessionRef.current = merged;
-      return merged;
-    });
-  };
+  ) => chatStore.setSessionTimeline(sid, updater);
 
-  const setTimeline = (updater: TimelineItem[] | ((prev: TimelineItem[]) => TimelineItem[])) => {
-    const sid = activeSessionIdRef.current;
-    if (sid) setSessionTimeline(sid, updater);
-  };
+  const setTimeline = (updater: TimelineItem[] | ((prev: TimelineItem[]) => TimelineItem[])) =>
+    chatStore.setActiveTimeline(updater);
 
-  const hydrateFromState = (s: AppState): TimelineItem[] => {
-    if (s.timeline && s.timeline.length > 0) return s.timeline;
-    return s.recentMessages.map((m) =>
-      m.role === "user"
-        ? { id: nextId(), kind: "user" as const, text: m.content, images: m.images, imagesCount: m.images?.length }
-        : { id: nextId(), kind: "assistant" as const, text: m.content },
-    );
-  };
-  const [agentStatus, setAgentStatus] = useState<{ state: string; step: number; sessionId?: string }>({
-    state: "idle",
-    step: 0,
-  });
+  const setQueuedSteers = (
+    updater:
+      | Array<{ id: string; text: string }>
+      | ((prev: Array<{ id: string; text: string }>) => Array<{ id: string; text: string }>),
+  ) => chatStore.setQueuedSteers(updater);
+
+  const setNotifications = (
+    updater: AppNotification[] | ((prev: AppNotification[]) => AppNotification[]),
+  ) => chatStore.setNotifications(updater);
+
+  const setOpenSessionTabs = (
+    updater:
+      | Array<{ sessionId: string; title: string }>
+      | ((prev: Array<{ sessionId: string; title: string }>) => Array<{ sessionId: string; title: string }>),
+  ) => chatStore.setOpenSessionTabs(updater);
+
+  const nextId = () => chatStore.nextId();
   const [input, setInput] = useState("");
   const [images, setImages] = useState<ImageChip[]>([]);
-  const [queuedSteers, setQueuedSteers] = useState<Array<{ id: string; text: string }>>([]);
   const [activeView, setActiveView] = useState<MainView>("chat");
   const [openCenterTabs, setOpenCenterTabs] = useState<Array<"schedules" | "mobile" | "connectors" | "settings">>([]);
-  const [notifications, setNotifications] = useState<AppNotification[]>([]);
-  const [openSessionTabs, setOpenSessionTabs] = useState<Array<{ sessionId: string; title: string }>>([]);
   const [showLeft, setShowLeft] = useState(true);
   const [showRight, setShowRight] = useState(true);
   const [showTerminal, setShowTerminal] = useState(false);
@@ -116,36 +114,10 @@ export const App: React.FC = () => {
     void window.dancoderDesktop?.setTitleBarTheme?.(false);
   }, []);
 
-  const idSeq = useRef(0);
-  const nextId = () => `t_${++idSeq.current}`;
-  const activeAssistantId = useRef<string | null>(null);
-  const activeThinkingId = useRef<string | null>(null);
-  const streamMetricsRef = useRef<{ startedAt: number; lastDeltaAt: number; chars: number }>({
-    startedAt: 0,
-    lastDeltaAt: 0,
-    chars: 0,
-  });
-  const [tokensPerSec, setTokensPerSec] = useState(0);
-  const [turnStartedAt, setTurnStartedAt] = useState(0);
-
-  const upsertSessionTab = (sessionId: string, title: string) => {
-    setOpenSessionTabs((prev) => {
-      const idx = prev.findIndex((t) => t.sessionId === sessionId);
-      if (idx >= 0) {
-        if (prev[idx].title === title) return prev;
-        return prev.map((t, i) => (i === idx ? { ...t, title } : t));
-      }
-      return [...prev, { sessionId, title }];
-    });
-  };
-
-  const refreshState = async () => {
+  const refreshState = async (forceHydrate = false) => {
     const res = await fetch("/api/state");
     const data = (await res.json()) as AppState;
-    activeSessionIdRef.current = data.sessionId;
-    setState(data);
-    const cur = data.sessions.find((s) => s.sessionId === data.sessionId);
-    upsertSessionTab(data.sessionId, cur?.preview || "新对话");
+    chatStore.applyAuthoritativeState(data, { forceHydrate });
     return data;
   };
 
@@ -173,12 +145,7 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    void refreshState().then((s) => {
-      const hydrated = hydrateFromState(s);
-      if (hydrated.length > 0) {
-        setSessionTimeline(s.sessionId, hydrated);
-      }
-    });
+    void refreshState(true);
     void fetch("/api/models")
       .then((r) => r.json())
       .then((d: { models?: string[] }) => {
@@ -198,256 +165,21 @@ export const App: React.FC = () => {
       })
       .catch(() => {});
 
-    const es = new EventSource("/api/events");
-    es.onmessage = (e) => {
-      const ev = JSON.parse(e.data);
-      const evSid: string = typeof ev.sessionId === "string" && ev.sessionId ? ev.sessionId : activeSessionIdRef.current;
-      const updateTarget = (updater: (prev: TimelineItem[]) => TimelineItem[]) => {
-        if (evSid) setSessionTimeline(evSid, updater);
-      };
-      switch (ev.type) {
-        case "thinking_delta": {
-          const nowTs = Date.now();
-          if (!streamMetricsRef.current.startedAt || nowTs - streamMetricsRef.current.lastDeltaAt > 3000) {
-            streamMetricsRef.current = { startedAt: nowTs, lastDeltaAt: nowTs, chars: 0 };
-          }
-          streamMetricsRef.current.lastDeltaAt = nowTs;
-          streamMetricsRef.current.chars += String(ev.delta ?? "").length;
-          const elapsedS = Math.max(0.25, (nowTs - streamMetricsRef.current.startedAt) / 1000);
-          setTokensPerSec(Math.max(1, Math.round(streamMetricsRef.current.chars / 3.5 / elapsedS)));
-          const curId = activeThinkingId.current;
-          if (!curId) {
-            const id = nextId();
-            activeThinkingId.current = id;
-            updateTarget((prev) => [
-              ...prev,
-              { id, kind: "thinking", text: ev.delta, streaming: true, startedAt: Date.now() },
-            ]);
-          } else {
-            updateTarget((prev) =>
-              prev.map((it) => (it.id === curId && it.kind === "thinking" ? { ...it, text: it.text + ev.delta } : it)),
-            );
-          }
-          break;
-        }
-        case "text_delta": {
-          const nowTs = Date.now();
-          if (!streamMetricsRef.current.startedAt || nowTs - streamMetricsRef.current.lastDeltaAt > 3000) {
-            streamMetricsRef.current = { startedAt: nowTs, lastDeltaAt: nowTs, chars: 0 };
-          }
-          streamMetricsRef.current.lastDeltaAt = nowTs;
-          streamMetricsRef.current.chars += String(ev.delta ?? "").length;
-          const elapsedS = Math.max(0.25, (nowTs - streamMetricsRef.current.startedAt) / 1000);
-          setTokensPerSec(Math.max(1, Math.round(streamMetricsRef.current.chars / 3.5 / elapsedS)));
-          if (activeThinkingId.current) {
-            const tid = activeThinkingId.current;
-            activeThinkingId.current = null;
-            const now = Date.now();
-            updateTarget((prev) =>
-              prev.map((it) =>
-                it.id === tid && it.kind === "thinking"
-                  ? { ...it, streaming: false, durationMs: it.startedAt ? now - it.startedAt : it.durationMs }
-                  : it,
-              ),
-            );
-          }
-          const curId = activeAssistantId.current;
-          if (!curId) {
-            const id = nextId();
-            activeAssistantId.current = id;
-            updateTarget((prev) => [...prev, { id, kind: "assistant", text: ev.delta, timestamp: Date.now() }]);
-          } else {
-            updateTarget((prev) =>
-              prev.map((it) => (it.id === curId && it.kind === "assistant" ? { ...it, text: it.text + ev.delta } : it)),
-            );
-          }
-          break;
-        }
-        case "tool_start": {
-          activeAssistantId.current = null;
-          const tid = activeThinkingId.current;
-          activeThinkingId.current = null;
-          const now = Date.now();
-          updateTarget((prev) => {
-            const cleaned = prev.map((it) =>
-              (tid && it.id === tid && it.kind === "thinking") || (it.kind === "thinking" && it.streaming)
-                ? { ...it, streaming: false, durationMs: it.startedAt ? now - it.startedAt : it.durationMs }
-                : it,
-            );
-            if (cleaned.some((it) => it.kind === "tool" && it.callId === ev.callId)) {
-              return cleaned;
-            }
-            return [
-              ...cleaned,
-              {
-                id: nextId(),
-                kind: "tool",
-                callId: ev.callId,
-                toolName: ev.toolName,
-                args: ev.args ?? {},
-                status: "running",
-                output: "",
-                startedAt: now,
-              },
-            ];
-          });
-          break;
-        }
-        case "tool_output_delta": {
-          updateTarget((prev) =>
-            prev.map((it) =>
-              it.kind === "tool" && it.callId === ev.callId ? { ...it, output: it.output + ev.chunk } : it,
-            ),
-          );
-          break;
-        }
-        case "tool_end": {
-          const endNow = Date.now();
-          updateTarget((prev) =>
-            prev.map((it) =>
-              it.kind === "tool" && it.callId === ev.callId
-                ? {
-                    ...it,
-                    status: ev.isError ? "error" : "ok",
-                    output: ev.output || ev.summary,
-                    diff: ev.diff,
-                    durationMs:
-                      typeof ev.durationMs === "number" && ev.durationMs > 0
-                        ? ev.durationMs
-                        : (it as { startedAt?: number }).startedAt
-                          ? Math.max(1, endNow - ((it as { startedAt?: number }).startedAt ?? endNow))
-                          : it.durationMs,
-                  }
-                : it,
-            ),
-          );
-          void refreshState();
-          break;
-        }
-        case "ask_approval": {
-          updateTarget((prev) => [...prev, { id: nextId(), kind: "approval", request: ev.request }]);
-          notifyUserIfEnabled("DanCoder 等待你的审批", `工具 ${ev.request?.toolName || ""} 需要确认后继续执行`, true);
-          break;
-        }
-        case "ask_user_question": {
-          updateTarget((prev) => [
-            ...prev,
-            { id: nextId(), kind: "question", questionId: ev.id, request: ev.request },
-          ]);
-          notifyUserIfEnabled("DanCoder 有问题需要你确认", ev.request?.question || "请返回窗口选择方案", true);
-          break;
-        }
-        case "ask_plan_approval": {
-          updateTarget((prev) => [
-            ...prev,
-            { id: nextId(), kind: "plan_approval", planId: ev.id, plan: ev.plan },
-          ]);
-          break;
-        }
-        case "agent_status": {
-          const nextBusy = ev.state !== "idle";
-          if (prevBusyRef.current && !nextBusy) {
-            notifyUserIfEnabled("DanCoder 任务已完成", "请返回工作台查看执行结果", true);
-          }
-          prevBusyRef.current = nextBusy;
-          setAgentStatus({ state: ev.state, step: ev.step ?? 0, sessionId: evSid || undefined });
-          setTurnStartedAt((prev) => (nextBusy ? (prev > 0 ? prev : Date.now()) : 0));
-          if (ev.state === "idle") void refreshState();
-          break;
-        }
-        case "status_update": {
-          setAgentStatus({ state: ev.state, step: ev.step, sessionId: evSid || undefined });
-          setTurnStartedAt((prev) => (ev.state !== "idle" ? (prev > 0 ? prev : Date.now()) : 0));
-          setState((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  contextTokens: ev.contextTokens,
-                  maxContextTokens: ev.maxContextTokens,
-                  usage: ev.usage,
-                }
-              : prev,
-          );
-          break;
-        }
-        case "state_snapshot": {
-          if (ev.state) {
-            setState(ev.state as AppState);
-          }
-          break;
-        }
-        case "notification": {
-          if (ev.notification) {
-            const notif = ev.notification as AppNotification;
-            setNotifications((prev) => [notif, ...prev.filter((n) => n.id !== notif.id)].slice(0, 50));
-            toast.info(notif.title);
-          }
-          break;
-        }
-        case "system_notice": {
-          const msg = String(ev.message ?? "");
-          if (msg.includes("上下文") && msg.includes("压缩")) {
-            toast.info(msg);
-          }
-          if (
-            /^(Switched (permission mode|model|reasoning effort|sandbox)|Resumed session:|Started (?:a )?new session|Cleared (?:current )?session|Updated \w+ = )/i.test(
-              msg,
-            )
-          ) {
-            break;
-          }
-          if (msg.startsWith("Queued steering message")) {
-            break;
-          }
-          if (msg.startsWith("Injected & persisted") && msg.includes("steer message")) {
-            setQueuedSteers((prev) => {
-              if (prev.length > 0) {
-                updateTarget((tl) => [
-                  ...tl,
-                  ...prev.map((q) => ({ id: nextId(), kind: "user" as const, text: q.text })),
-                ]);
-              }
-              return [];
-            });
-            break;
-          }
-          if (msg.includes("not a git repository") || msg.includes("当前工作区不是 Git 仓库")) {
-            toast.info("当前工作区不是 Git 仓库");
-            break;
-          }
-          updateTarget((prev) => {
-            const last = prev[prev.length - 1];
-            if (last && last.kind === "notice" && last.text === msg) return prev;
-            return [...prev, { id: nextId(), kind: "notice", text: msg, isError: ev.level === "error" }];
-          });
-          break;
-        }
-        case "error": {
-          const errMsg = String(ev.message || "请求异常");
-          toast.error(errMsg.length > 68 ? `${errMsg.slice(0, 68)}…` : errMsg);
-          updateTarget((prev) => [...prev, { id: nextId(), kind: "notice", text: errMsg, isError: true }]);
-          break;
-        }
-        case "turn_end": {
-          activeAssistantId.current = null;
-          activeThinkingId.current = null;
-          streamMetricsRef.current = { startedAt: 0, lastDeltaAt: 0, chars: 0 };
-          const now = Date.now();
-          updateTarget((prev) =>
-            prev.map((it) =>
-              it.kind === "thinking" && it.streaming
-                ? { ...it, streaming: false, durationMs: it.startedAt ? now - it.startedAt : it.durationMs }
-                : it,
-            ),
-          );
-          setQueuedSteers([]);
-          setTurnStartedAt(0);
-          void refreshState();
-          break;
-        }
-      }
-    };
-    return () => es.close();
+    const streamClient = new EventStreamClient({
+      url: "/api/events",
+      onStatusChange: (st) => chatStore.setConnectionStatus(st),
+      onReconnect: () => {
+        void refreshState(false);
+      },
+      onEvent: (ev) => {
+        chatStore.applyServerEvent(ev, {
+          onRefreshState: () => void refreshState(false),
+          onNotify: notifyUserIfEnabled,
+        });
+      },
+    });
+    streamClient.start();
+    return () => streamClient.stop();
   }, []);
 
   const handleQuickCommand = async (command: string) => {
@@ -462,64 +194,14 @@ export const App: React.FC = () => {
       command.trim(),
     );
     if (data.state) {
-      activeSessionIdRef.current = data.state.sessionId;
-      setState(data.state);
-      if (isRewind) {
-        setSessionTimeline(data.state.sessionId, hydrateFromState(data.state));
-      }
+      chatStore.applyAuthoritativeState(data.state, { forceHydrate: isRewind });
     }
-    if (data.output) {
-      const trimmedCmd = command.trim();
-      const isNoToastCmd = /^\/(mode|model|effort|sandbox|status)\b/.test(trimmedCmd);
-      if (!isNoToastCmd) {
-        const formatFriendlyToast = (raw: string): string => {
-          const line = raw.split(/\r?\n/)[0]?.trim() || "已保存";
-          const upd = /^Updated\s+(\w+)\s*=\s*(.+?)\s*\((?:saved|current)/i.exec(line);
-          if (upd) {
-            const keyLabels: Record<string, string> = {
-              maxContextTokens: "全局默认上下文上限",
-              modelContext: "当前模型上下文上限",
-              compactThresholdRatio: "自动压缩阈值",
-              maxStepsPerTurn: "单轮最大步数",
-              toolTimeoutMs: "工具超时",
-              fastModel: "快模型路由",
-              streamIdleTimeoutMs: "流式看门狗超时",
-              maxConcurrentSubagents: "子代理最大并发",
-              customShellPath: "自定义 Shell",
-              outputStyle: "输出风格",
-              sessionRetentionDays: "会话保留天数",
-              permissionMode: "默认权限模式",
-              reasoningEffort: "默认推理强度",
-              sandboxMode: "命令执行隔离",
-              model: "默认模型",
-            };
-            const valLabels: Record<string, string> = {
-              default: "默认",
-              "auto-edit": "自动编辑",
-              plan: "规划模式",
-              bypass: "Turbo 自动放行",
-              local: "本地护栏",
-              "os-sandbox": "轻量隔离",
-              docker: "Docker 隔离",
-              concise: "极简精炼",
-              detailed: "详细讲解",
-            };
-            const label = keyLabels[upd[1]] ?? upd[1];
-            const rawVal = upd[2].trim();
-            const niceVal = valLabels[rawVal] ?? rawVal.replace(/^0\.\d+\s*\((\d+%)\)$/, "$1");
-            return `已保存 · ${label}：${niceVal}`;
-          }
-          return line.length > 48 ? `${line.slice(0, 48)}…` : line;
-        };
-        toast.success(formatFriendlyToast(data.output));
-      }
-      if (activeView === "chat" && !isSilentStateCmd) {
-        setTimeline((prev) => {
-          const last = prev[prev.length - 1];
-          if (last && last.kind === "notice" && last.text === data.output) return prev;
-          return [...prev, { id: nextId(), kind: "notice", text: data.output! }];
-        });
-      }
+    if (data.output && activeView === "chat" && !isSilentStateCmd) {
+      setTimeline((prev) => {
+        const last = prev[prev.length - 1];
+        if (last && last.kind === "notice" && last.text === data.output) return prev;
+        return [...prev, { id: nextId(), kind: "notice", text: data.output! }];
+      });
     }
   };
 
@@ -533,20 +215,15 @@ export const App: React.FC = () => {
     setTimeline([]);
     setActiveView("chat");
     setActiveSubagentId(null);
-    activeAssistantId.current = null;
-    activeThinkingId.current = null;
-    streamMetricsRef.current = { startedAt: 0, lastDeltaAt: 0, chars: 0 };
-    setTokensPerSec(0);
+    chatStore.resetStreamCursors();
     if (data.state) {
-      activeSessionIdRef.current = data.state.sessionId;
-      setState(data.state);
+      chatStore.applyAuthoritativeState(data.state, { forceHydrate: true });
       setSessionTimeline(data.state.sessionId, []);
-      upsertSessionTab(data.state.sessionId, "新对话");
     }
   };
 
   const handleResumeSession = async (id: string) => {
-    const cachedLen = (timelinesBySessionRef.current[id] ?? []).length;
+    const cachedLen = (chatStore.getSnapshot().timelinesBySession[id] ?? []).length;
     if (state && state.sessionId === id && activeView === "chat" && cachedLen > 0) return;
     const res = await fetch("/api/action", {
       method: "POST",
@@ -556,28 +233,9 @@ export const App: React.FC = () => {
     const data = (await res.json()) as { state?: AppState };
     setActiveView("chat");
     setActiveSubagentId(null);
-    activeAssistantId.current = null;
-    activeThinkingId.current = null;
-    streamMetricsRef.current = { startedAt: 0, lastDeltaAt: 0, chars: 0 };
-    setTokensPerSec(0);
+    chatStore.resetStreamCursors();
     if (data.state) {
-      const nextSid = data.state.sessionId;
-      activeSessionIdRef.current = nextSid;
-      setState(data.state);
-      const sess = data.state.sessions.find((s) => s.sessionId === nextSid);
-      upsertSessionTab(nextSid, sess?.preview || "会话");
-      const isThisSessionRunning = data.state.runningSessionId === nextSid;
-      const existingCached = timelinesBySessionRef.current[nextSid];
-      if (!isThisSessionRunning || !existingCached || existingCached.length === 0) {
-        setSessionTimeline(nextSid, hydrateFromState(data.state));
-      }
-      if (isThisSessionRunning) {
-        setAgentStatus((prev) =>
-          prev.state !== "idle" && prev.sessionId === nextSid
-            ? prev
-            : { state: "thinking", step: prev.step || 1, sessionId: nextSid },
-        );
-      }
+      chatStore.applyAuthoritativeState(data.state);
     }
   };
 
@@ -590,7 +248,7 @@ export const App: React.FC = () => {
       });
       const data = (await res.json()) as { ok?: boolean; state?: AppState };
       if (res.ok && data.state) {
-        setState(data.state);
+        chatStore.applyAuthoritativeState(data.state);
         setOpenSessionTabs((prev) =>
           prev.map((t) => (t.sessionId === sessionId ? { ...t, title } : t)),
         );
@@ -609,7 +267,7 @@ export const App: React.FC = () => {
       });
       const data = (await res.json()) as { ok?: boolean; state?: AppState };
       if (res.ok && data.state) {
-        setState(data.state);
+        chatStore.applyAuthoritativeState(data.state);
         setOpenSessionTabs((prev) => prev.filter((t) => t.sessionId !== sessionId));
         if (state?.sessionId === sessionId) {
           await handleNewSession();
@@ -648,7 +306,7 @@ export const App: React.FC = () => {
       setQueuedSteers((prev) => [...prev, { id: nextId(), text }]);
     } else {
       if (!isLocalInstantCmd) {
-        setAgentStatus({ state: "thinking", step: 1, sessionId: state?.sessionId });
+        chatStore.applyServerEvent({ type: "agent_status", state: "thinking", step: 1, sessionId: state?.sessionId });
       }
       setTimeline((prev) => [
         ...prev,
@@ -674,12 +332,20 @@ export const App: React.FC = () => {
       });
       if (!res.ok) {
         const errData = (await res.json().catch(() => ({}))) as { error?: string };
-        setAgentStatus({ state: "idle", step: 0 });
-        toast.error(errData.error || `请求失败 (HTTP ${res.status})`);
+        chatStore.applyServerEvent({ type: "agent_status", state: "idle", step: 0, sessionId: state?.sessionId });
+        chatStore.applyServerEvent({
+          type: "error",
+          sessionId: state?.sessionId,
+          message: errData.error || `请求失败 (HTTP ${res.status})`,
+        });
       }
     } catch (err) {
-      setAgentStatus({ state: "idle", step: 0 });
-      toast.error(`无法连接到本地 DanCoder 服务: ${(err as Error).message}`);
+      chatStore.applyServerEvent({ type: "agent_status", state: "idle", step: 0, sessionId: state?.sessionId });
+      chatStore.applyServerEvent({
+        type: "error",
+        sessionId: state?.sessionId,
+        message: `无法连接到本地 DanCoder 服务: ${(err as Error).message}`,
+      });
     }
   };
 
@@ -839,18 +505,10 @@ export const App: React.FC = () => {
   };
 
   const applySwitchedWorkspaceState = (nextState: AppState, nextWorkspaces?: WorkspaceEntry[]) => {
-    activeSessionIdRef.current = nextState.sessionId;
-    activeAssistantId.current = null;
-    activeThinkingId.current = null;
-    streamMetricsRef.current = { startedAt: 0, lastDeltaAt: 0, chars: 0 };
-    setTokensPerSec(0);
-    setAgentStatus({ state: "idle", step: 0 });
-    setQueuedSteers([]);
-    setState(nextState);
+    chatStore.resetStreamCursors();
+    chatStore.setQueuedSteers([]);
+    chatStore.applyAuthoritativeState(nextState, { forceHydrate: true, replaceTabs: true });
     if (nextWorkspaces) setWorkspaces(nextWorkspaces);
-    const cur = nextState.sessions.find((s) => s.sessionId === nextState.sessionId);
-    setOpenSessionTabs([{ sessionId: nextState.sessionId, title: cur?.preview || "新对话" }]);
-    setSessionTimeline(nextState.sessionId, hydrateFromState(nextState));
     setActiveView("chat");
   };
 
@@ -1305,7 +963,10 @@ export const App: React.FC = () => {
                         images={images}
                         setImages={setImages}
                         onSend={(t, opts) => void handleSend(t, opts)}
-                        onStop={() => void fetch("/api/interrupt", { method: "POST" })}
+                        onStop={() => {
+                          chatStore.markImmediateStop();
+                          void fetch("/api/interrupt", { method: "POST" });
+                        }}
                         onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
                         onOpenSideChat={() => openWorkbenchSingleton("side_chat", "侧边聊天")}
                         onOpenDiffTab={(p) => void handleOpenDiffTab(p)}

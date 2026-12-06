@@ -131,6 +131,31 @@ export interface AppState {
     exitedAt?: number;
     exitCode: number | null;
   }>;
+  pendingApprovals?: Array<{
+    sessionId: string;
+    request: {
+      callId: string;
+      toolName: string;
+      args: Record<string, unknown>;
+      riskLevel: string;
+      summary: string;
+      scopeRule: string;
+    };
+  }>;
+  pendingQuestions?: Array<{
+    id: string;
+    sessionId: string;
+    request: {
+      question: string;
+      options: Array<{ label: string; description?: string }>;
+      multiSelect?: boolean;
+    };
+  }>;
+  pendingPlanApprovals?: Array<{
+    id: string;
+    sessionId: string;
+    plan: PlanState;
+  }>;
 }
 
 export interface FileEntry {
