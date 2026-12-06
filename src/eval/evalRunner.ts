@@ -455,6 +455,13 @@ export function createDeterministicEvalMockProvider(): LLMProvider {
           yield {
             type: "tool_call_delta",
             index: 0,
+            id: "ev_1_read",
+            name: "read_file",
+            argumentsDelta: JSON.stringify({ path: "math.js" }),
+          };
+          yield {
+            type: "tool_call_delta",
+            index: 1,
             id: "ev_1",
             name: "edit_file",
             argumentsDelta: JSON.stringify({

@@ -25,6 +25,7 @@ import { estimateUsageCostUsd } from "../core/costEstimator.js";
 import { ReActLoop } from "../core/reactLoop.js";
 import { SessionStore } from "../core/sessionStore.js";
 import { createBuiltinTools } from "../tools/builtinTools.js";
+import { FileStateTracker } from "../tools/fileStateTracker.js";
 import { createWebTools } from "../tools/webTools.js";
 import { createImageGenTool } from "../tools/imageGenTool.js";
 import { createComputerUseTools, loadComputerUseConfig } from "../tools/computerUseTool.js";
@@ -88,6 +89,7 @@ export class AgentController {
   repoMapEngine: RepoMapEngine;
   persistentLsp: PersistentLspManager;
   readonly browserController: BrowserController;
+  readonly fileStateTracker = new FileStateTracker();
   contextManager: ContextManager;
   private sandbox: SandboxBackend;
   private toolPipeline: ToolPipeline;
@@ -376,7 +378,7 @@ export class AgentController {
     }
 
     const tools = [
-      ...createBuiltinTools(),
+      ...createBuiltinTools({ fileStateTracker: this.fileStateTracker }),
       ...webTools,
       imageGenTool,
       ...(loadComputerUseConfig().enabled ? createComputerUseTools() : []),
@@ -457,6 +459,11 @@ export class AgentController {
       () => this.buildDurableProgressAnchor(),
       (recordCount, step) => {
         this.checkpointManager.beginTurn(`[auto-compact milestone @ step ${step}]`, recordCount);
+        void this.hookEngine.runSimpleEvent("PostCompact", {
+          session_id: this.session.sessionId,
+          step,
+          record_count: recordCount,
+        });
       },
       () => {
         const incomplete = this.planTracker.getIncompleteSteps();
@@ -941,6 +948,7 @@ export class AgentController {
     this.reactLoop = this.createLoop();
     this.reactLoop.resetUsage();
     this.permissionGate.clearSessionAllowed();
+    this.fileStateTracker.clear();
     this.applySessionPermissionMode(this.defaultPermissionMode, false);
 
     this.pluginLoader.registerService("sandbox", this.sandbox);
@@ -1059,6 +1067,7 @@ export class AgentController {
           this.reactLoop = this.createLoop();
           this.reactLoop.resetUsage();
           this.permissionGate.clearSessionAllowed();
+          this.fileStateTracker.clear();
           this.applySessionPermissionMode(this.defaultPermissionMode, false);
         },
         resumeSession: (id: string) => {
@@ -1079,6 +1088,7 @@ export class AgentController {
           this.checkpointManager.switchSessionDir(this.session.sessionDir);
           this.reactLoop.setCumulativeUsage(this.session.getCumulativeUsage());
           this.permissionGate.clearSessionAllowed();
+          this.fileStateTracker.clear();
           const savedMode =
             this.sessionPermissionModes.get(targetId) ??
             this.readPersistedSessionMode(this.session.sessionDir) ??
@@ -1088,7 +1098,23 @@ export class AgentController {
           return true;
         },
         compactSession: async (focus?: string) => {
-          return this.contextManager.compact(this.session, this.provider, focus);
+          const preNotes = await this.hookEngine.runSimpleEvent("PreCompact", {
+            session_id: this.session.sessionId,
+            focus: focus ?? "",
+          });
+          const mergedFocus = [focus?.trim(), ...preNotes].filter(Boolean).join("\n") || undefined;
+          const summary = await this.contextManager.compact(
+            this.session,
+            this.provider,
+            mergedFocus,
+            undefined,
+            this.buildDurableProgressAnchor(),
+          );
+          await this.hookEngine.runSimpleEvent("PostCompact", {
+            session_id: this.session.sessionId,
+            summary_length: summary.length,
+          });
+          return summary;
         },
         getContextSummary: () => {
           const built = this.contextManager.buildPayload(

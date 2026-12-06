@@ -14,6 +14,8 @@ export type HookEventName =
   | "UserPromptSubmit"
   | "PreToolUse"
   | "PostToolUse"
+  | "PreCompact"
+  | "PostCompact"
   | "Stop";
 
 export interface HookCommandRule {

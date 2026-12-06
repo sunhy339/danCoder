@@ -2,6 +2,7 @@ import { z } from "zod";
 import type {
   DanCoderConfig,
   LLMToolSchema,
+  PermissionMode,
   SandboxBackend,
   ToolCall,
   ToolCallBatch,
@@ -14,6 +15,74 @@ import type { ToolPipelineExecutor } from "../core/reactLoop.js";
 import type { HookEngine } from "./hookEngine.js";
 import type { PermissionGate } from "./permissionGate.js";
 import { guardToolOutput } from "./outputGuard.js";
+
+const SEQUENTIAL_SAFE_TOOLS = new Set([
+  "ask_user_question",
+  "exit_plan_mode",
+  "update_plan",
+  "task_create",
+  "task_update",
+]);
+
+export interface ToolCallPartition {
+  kind: "read" | "edit" | "serial";
+  mode: "parallel" | "serial";
+  calls: ToolCall[];
+}
+
+/**
+ * Order-preserving batch partitioner:
+ * - Groups consecutive concurrency-safe read-only tools into a parallel batch
+ * - In auto-edit/bypass mode, groups consecutive disjoint file-edit calls (distinct paths) into a parallel batch
+ * - Keeps side-effect / shell / sequential-safe tools strictly in order so read-after-write causality is never violated
+ */
+export function partitionToolCallBatch(
+  calls: ToolCall[],
+  registry: ReadonlyMap<string, Pick<ToolDefinition<any>, "readOnly">>,
+  permissionMode: PermissionMode,
+): ToolCallPartition[] {
+  const canParallelEdit = permissionMode === "bypass" || permissionMode === "auto-edit";
+  const partitions: ToolCallPartition[] = [];
+  let editClaimedPaths = new Set<string>();
+
+  for (const call of calls) {
+    const def = registry.get(call.name);
+    const isParallelRead = Boolean(def?.readOnly && !SEQUENTIAL_SAFE_TOOLS.has(call.name));
+    if (isParallelRead) {
+      const prev = partitions[partitions.length - 1];
+      if (prev && prev.kind === "read") {
+        prev.calls.push(call);
+      } else {
+        partitions.push({ kind: "read", mode: "parallel", calls: [call] });
+      }
+      editClaimedPaths = new Set<string>();
+      continue;
+    }
+
+    const isFileEdit = call.name === "edit_file" || call.name === "write_file";
+    const rawPath =
+      isFileEdit && call.arguments && typeof call.arguments === "object"
+        ? String((call.arguments as Record<string, unknown>).path ?? "").replace(/\\/g, "/").toLowerCase()
+        : "";
+
+    if (canParallelEdit && isFileEdit && rawPath) {
+      const prev = partitions[partitions.length - 1];
+      if (prev && prev.kind === "edit" && !editClaimedPaths.has(rawPath)) {
+        prev.calls.push(call);
+        editClaimedPaths.add(rawPath);
+      } else {
+        partitions.push({ kind: "edit", mode: "parallel", calls: [call] });
+        editClaimedPaths = new Set<string>([rawPath]);
+      }
+      continue;
+    }
+
+    partitions.push({ kind: "serial", mode: "serial", calls: [call] });
+    editClaimedPaths = new Set<string>();
+  }
+
+  return partitions;
+}
 
 /**
  * Orchestrates tool_pipeline_in -> tool_pipeline_core -> tool_pipeline_out.
@@ -153,69 +222,24 @@ export class ToolPipeline implements ToolPipelineExecutor {
   }
 
   async executeBatch(batch: ToolCallBatch): Promise<ToolResultBatch> {
-    const readOnlyCalls: ToolCall[] = [];
-    const mutatingCalls: ToolCall[] = [];
-
-    const SEQUENTIAL_SAFE_TOOLS = new Set([
-      "ask_user_question",
-      "exit_plan_mode",
-      "update_plan",
-      "task_create",
-      "task_update",
-    ]);
-    for (const call of batch.calls) {
-      const def = this.registry.get(call.name);
-      if (def?.readOnly && !SEQUENTIAL_SAFE_TOOLS.has(call.name)) {
-        readOnlyCalls.push(call);
-      } else {
-        mutatingCalls.push(call);
-      }
-    }
-
+    const mode = this.permissionGate.getMode();
+    const partitions = partitionToolCallBatch(batch.calls, this.registry, mode);
     const resultMap = new Map<string, ToolResult>();
 
-    // Execute read-only tools in parallel
-    if (readOnlyCalls.length > 0) {
-      const settled = await Promise.all(
-        readOnlyCalls.map((call) => this.executeSingle(call, batch.abortSignal)),
-      );
-      for (const r of settled) resultMap.set(r.callId, r);
-    }
-
-    // Execute mutating tools:
-    // Disjoint file-edit calls (edit_file / write_file targeting distinct paths) can safely run in parallel
-    // when permission mode does not require interactive per-edit prompts; all other mutating/shell calls run sequentially.
-    const mode = this.permissionGate.getMode();
-    const canParallelEdit = mode === "bypass" || mode === "auto-edit";
-    const parallelFileEdits: ToolCall[] = [];
-    const sequentialMutating: ToolCall[] = [];
-    const claimedPaths = new Set<string>();
-
-    for (const call of mutatingCalls) {
-      const isFileEdit = call.name === "edit_file" || call.name === "write_file";
-      const rawPath =
-        isFileEdit && call.arguments && typeof call.arguments === "object"
-          ? String((call.arguments as Record<string, unknown>).path ?? "").replace(/\\/g, "/").toLowerCase()
-          : "";
-      if (canParallelEdit && isFileEdit && rawPath && !claimedPaths.has(rawPath)) {
-        claimedPaths.add(rawPath);
-        parallelFileEdits.push(call);
-      } else {
-        sequentialMutating.push(call);
-      }
-    }
-
-    if (parallelFileEdits.length > 0 && !batch.abortSignal?.aborted) {
-      const settled = await Promise.all(
-        parallelFileEdits.map((call) => this.executeSingle(call, batch.abortSignal)),
-      );
-      for (const r of settled) resultMap.set(r.callId, r);
-    }
-
-    for (const call of sequentialMutating) {
+    for (const part of partitions) {
       if (batch.abortSignal?.aborted) break;
-      const res = await this.executeSingle(call, batch.abortSignal);
-      resultMap.set(res.callId, res);
+      if (part.mode === "parallel") {
+        const settled = await Promise.all(
+          part.calls.map((call) => this.executeSingle(call, batch.abortSignal)),
+        );
+        for (const r of settled) resultMap.set(r.callId, r);
+      } else {
+        for (const call of part.calls) {
+          if (batch.abortSignal?.aborted) break;
+          const res = await this.executeSingle(call, batch.abortSignal);
+          resultMap.set(res.callId, res);
+        }
+      }
     }
 
     // Preserve original call order

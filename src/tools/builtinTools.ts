@@ -4,6 +4,12 @@ import { execFileSync } from "node:child_process";
 import { z } from "zod";
 import type { ToolDefinition } from "../contracts/types.js";
 import { resolveSafePath } from "./sandbox.js";
+import type { FileStateTracker } from "./fileStateTracker.js";
+
+export interface BuiltinToolsOptions {
+  /** Optional session-scoped file state & write-lock guard (read-before-edit, mtime/sha1 staleness, path locks). */
+  fileStateTracker?: FileStateTracker;
+}
 
 const IGNORED_DIRS = new Set(["node_modules", ".git", "dist", ".arch", ".dancoder"]);
 
@@ -119,7 +125,8 @@ function buildRemainingOutline(absPath: string, lines: string[], endLine: number
  * Node: tool_pipeline_core
  * 6 atomic cross-platform coding tools with strict workspace path guards.
  */
-export function createBuiltinTools(): ToolDefinition<any>[] {
+export function createBuiltinTools(options?: BuiltinToolsOptions): ToolDefinition<any>[] {
+  const fileStateTracker = options?.fileStateTracker;
   const readFileTool: ToolDefinition<{
     path: string;
     start_line?: number;
@@ -153,9 +160,12 @@ export function createBuiltinTools(): ToolDefinition<any>[] {
       if (stat.isDirectory()) {
         return { output: `Path is a directory, not a file: ${args.path}`, isError: true };
       }
-      const lines = fs.readFileSync(abs, "utf8").split(/\r?\n/);
+      const rawText = fs.readFileSync(abs, "utf8");
+      const lines = rawText.split(/\r?\n/);
       const start = Math.max(1, args.start_line ?? 1);
       const end = Math.min(lines.length, args.end_line ?? Math.min(lines.length, start + 299));
+      const isPartial = start > 1 || end < lines.length;
+      fileStateTracker?.recordRead(abs, rawText, stat.mtimeMs, isPartial);
       const slice = lines.slice(start - 1, end).map((line, i) => `${start + i}: ${line}`);
       const header = `File: ${args.path} (lines ${start}-${end} of ${lines.length})`;
       const outline = buildRemainingOutline(abs, lines, end);
@@ -316,31 +326,41 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
     },
     async execute(args, ctx) {
       const abs = resolveSafePath(ctx.workspaceRoot, args.path);
-      const existed = fs.existsSync(abs);
-      let prevContent = "";
-      if (existed) {
-        try {
-          const stat = fs.statSync(abs);
-          if (stat.size <= 120_000) prevContent = fs.readFileSync(abs, "utf8");
-        } catch {
-          prevContent = "";
+      const run = () => {
+        if (fileStateTracker) {
+          const guard = fileStateTracker.assertSafeToMutate(abs, args.path, "overwrite");
+          if (!guard.ok) {
+            return { output: guard.reason || `Cannot overwrite ${args.path} before reading it.`, isError: true };
+          }
         }
-      }
-      fs.mkdirSync(path.dirname(abs), { recursive: true });
-      fs.writeFileSync(abs, args.content, "utf8");
-      const lines = args.content.split(/\r?\n/).length;
-      const diff =
-        args.content.length <= 120_000
-          ? buildSimpleDiff(args.path, prevContent, args.content)
-          : undefined;
-      const syntaxErr = quickSyntaxCheck(abs, args.content);
-      const syntaxNote = syntaxErr
-        ? `\n\n[SYNTAX ERROR detected by post-edit check — fix immediately]:\n${syntaxErr}`
-        : "";
-      return {
-        output: `Wrote ${args.path} (${lines} lines, ${Buffer.byteLength(args.content)} bytes).${syntaxNote}`,
-        diff,
+        const existed = fs.existsSync(abs);
+        let prevContent = "";
+        if (existed) {
+          try {
+            const stat = fs.statSync(abs);
+            if (stat.size <= 120_000) prevContent = fs.readFileSync(abs, "utf8");
+          } catch {
+            prevContent = "";
+          }
+        }
+        fs.mkdirSync(path.dirname(abs), { recursive: true });
+        fs.writeFileSync(abs, args.content, "utf8");
+        fileStateTracker?.recordWrite(abs, args.content);
+        const lines = args.content.split(/\r?\n/).length;
+        const diff =
+          args.content.length <= 120_000
+            ? buildSimpleDiff(args.path, prevContent, args.content)
+            : undefined;
+        const syntaxErr = quickSyntaxCheck(abs, args.content);
+        const syntaxNote = syntaxErr
+          ? `\n\n[SYNTAX ERROR detected by post-edit check — fix immediately]:\n${syntaxErr}`
+          : "";
+        return {
+          output: `Wrote ${args.path} (${lines} lines, ${Buffer.byteLength(args.content)} bytes).${syntaxNote}`,
+          diff,
+        };
       };
+      return fileStateTracker ? fileStateTracker.withPathLock(abs, run) : run();
     },
   };
 
@@ -396,10 +416,17 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
     },
     async execute(args, ctx) {
       const abs = resolveSafePath(ctx.workspaceRoot, args.path);
-      if (!fs.existsSync(abs)) {
-        return { output: `File not found: ${args.path}`, isError: true };
-      }
-      const original = fs.readFileSync(abs, "utf8");
+      const run = () => {
+        if (!fs.existsSync(abs)) {
+          return { output: `File not found: ${args.path}`, isError: true };
+        }
+        if (fileStateTracker) {
+          const guard = fileStateTracker.assertSafeToMutate(abs, args.path, "edit");
+          if (!guard.ok) {
+            return { output: guard.reason || `Cannot edit ${args.path} before reading it.`, isError: true };
+          }
+        }
+        const original = fs.readFileSync(abs, "utf8");
       const batch =
         args.edits && args.edits.length > 0
           ? args.edits
@@ -573,11 +600,13 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
       if (syntaxErr) {
         // Transactional rollback: never leave broken syntax on disk
         fs.writeFileSync(abs, original, "utf8");
+        fileStateTracker?.recordWrite(abs, original);
         return {
           output: `Transactional rollback — ${args.path} restored to previous valid state because the edit introduced a syntax error:\n${syntaxErr}`,
           isError: true,
         };
       }
+      fileStateTracker?.recordWrite(abs, updated);
       const diff = located
         .map((h) => buildSimpleDiff(args.path, h.old_str, h.new_str))
         .join("\n");
@@ -585,6 +614,8 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
         output: `Edited ${args.path} successfully (${located.length} edit${located.length > 1 ? "s" : ""}).\n${diff}`,
         diff,
       };
+      };
+      return fileStateTracker ? fileStateTracker.withPathLock(abs, run) : run();
     },
   };
 

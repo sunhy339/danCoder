@@ -163,7 +163,10 @@ export class HookEngine {
     return { block: false };
   }
 
-  async runSimpleEvent(event: "SessionStart" | "UserPromptSubmit", payload: Record<string, unknown>): Promise<string[]> {
+  async runSimpleEvent(
+    event: "SessionStart" | "UserPromptSubmit" | "PreCompact" | "PostCompact",
+    payload: Record<string, unknown>,
+  ): Promise<string[]> {
     const notes: string[] = [];
     for (const rule of this.matchingRules(event)) {
       const exec = await this.runExternalHook(rule, { event, ...payload });
