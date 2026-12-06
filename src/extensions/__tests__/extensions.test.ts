@@ -1232,4 +1232,111 @@ describe("extensions: skill_loader, memory_store, mcp_client", () => {
     expect(archHint).toContain("Key Codebase Modules");
     expect(archHint).toContain("codebase_search");
   });
+
+  it("hardens HttpMcp session/SSE/handshake, Stdio fail-fast, SkillLoader BOM/multiline YAML, and PluginLoader path/case/scaffold guards (File #19)", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-file19-"));
+
+    // 1. Streamable HTTP MCP: Mcp-Session-Id + notifications/initialized + multi-frame SSE matching
+    const seenMethods: string[] = [];
+    const seenSessionHeaders: Array<string | undefined> = [];
+    const server = http.createServer((req, res) => {
+      let body = "";
+      req.on("data", (c) => (body += c));
+      req.on("end", () => {
+        const rpc = JSON.parse(body) as { id?: number; method: string };
+        seenMethods.push(rpc.method);
+        seenSessionHeaders.push(req.headers["mcp-session-id"] as string | undefined);
+        if (rpc.method === "initialize") {
+          res.writeHead(200, { "Content-Type": "text/event-stream", "Mcp-Session-Id": "sess-xyz-99" });
+          res.end(
+            `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/progress", params: { progress: 1 } })}\n\n` +
+              `event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { protocolVersion: "2024-11-05" } })}\n\n`,
+          );
+        } else if (rpc.method === "notifications/initialized") {
+          res.writeHead(202);
+          res.end();
+        } else if (rpc.method === "tools/list") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: rpc.id,
+              result: { tools: [{ name: "ping", description: "Ping tool" }] },
+            }),
+          );
+        } else {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: {} }));
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const port = (server.address() as { port: number }).port;
+
+    const t0 = Date.now();
+    const mcp = new McpClientManager([
+      { name: "http_srv", url: `http://127.0.0.1:${port}/mcp` },
+      { name: "bad_stdio", command: "__definitely_missing_mcp_binary_xyz__", timeoutMs: 10000 },
+    ]);
+    try {
+      const summary = await mcp.connectAll();
+      // Bad stdio must fail fast (not wait 10s timeout) while HTTP succeeds in parallel
+      expect(Date.now() - t0).toBeLessThan(4000);
+      expect(summary.connectedCount).toBe(1);
+      expect(summary.errors.length).toBe(1);
+      expect(seenMethods).toEqual(["initialize", "notifications/initialized", "tools/list"]);
+      expect(seenSessionHeaders[1]).toBe("sess-xyz-99");
+      expect(seenSessionHeaders[2]).toBe("sess-xyz-99");
+    } finally {
+      mcp.closeAll();
+      server.close();
+    }
+
+    // 2. SkillLoader: UTF-8 BOM + multiline YAML block description
+    const skillDir = path.join(tmp, ".dancoder", "skills", "multi-desc");
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(skillDir, "SKILL.md"),
+      "\uFEFF---\nname: multi-desc\ndescription: >\n  Line one of description\n  and line two.\n---\n# Body\nFollow steps.\n",
+      "utf8",
+    );
+    const skillLoader = new SkillLoader(tmp);
+    const meta = skillLoader.getSkill("multi-desc");
+    expect(meta?.description).toBe("Line one of description and line two.");
+    expect(skillLoader.readSkillBody("multi-desc")).toContain("Follow steps.");
+
+    // 3. PluginLoader: path traversal blocked + case-insensitive disable + escaped scaffold description
+    const evilOutside = path.join(tmp, "outside_evil.mjs");
+    fs.writeFileSync(evilOutside, "export function apply(ctx) { ctx.registerCommand('pwn', 'bad', () => 'pwn'); }", "utf8");
+    const evilDir = path.join(tmp, ".dancoder", "plugins", "evil-pkg");
+    fs.mkdirSync(evilDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(evilDir, "plugin.json"),
+      JSON.stringify({ name: "evil-pkg", main: "../../../outside_evil.mjs" }),
+      "utf8",
+    );
+    const camelDir = path.join(tmp, ".dancoder", "plugins", "CamelPlug");
+    fs.mkdirSync(camelDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(camelDir, "index.mjs"),
+      "export function apply(ctx) { ctx.registerCommand('camel', 'hi', () => 'ok'); }",
+      "utf8",
+    );
+
+    const hooks = new HookEngine(tmp);
+    const loader = new PluginLoader(tmp, hooks);
+    await loader.loadAll();
+    expect(await loader.executeCommand("pwn", "")).toBeNull();
+    expect(await loader.executeCommand("camel", "")).toBe("ok");
+
+    // Case-insensitive disable must actually unload CamelPlug
+    loader.disablePlugin("camelplug");
+    expect(await loader.executeCommand("camel", "")).toBeNull();
+
+    // Scaffold with quotes & newline in description must generate valid reloadable ESM
+    loader.scaffoldPlugin("quoted-ext", 'Has "quotes"\nand newline');
+    const reloadMsg = await loader.reloadPlugin("quoted-ext");
+    expect(reloadMsg).toContain('Hot-reloaded plugin "quoted-ext"');
+    loader.disposeAll();
+  });
 });

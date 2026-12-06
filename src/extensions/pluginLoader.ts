@@ -193,8 +193,13 @@ export class PluginLoader {
             }
           }
           const mainFile = manifest.main ?? "index.mjs";
-          const entryPath = path.join(pkgDir, mainFile);
-          if (fs.existsSync(entryPath)) {
+          const resolvedPkg = path.resolve(pkgDir);
+          const entryPath = path.resolve(pkgDir, mainFile);
+          const isInsidePkg =
+            process.platform === "win32"
+              ? entryPath.toLowerCase().startsWith(resolvedPkg.toLowerCase() + path.sep)
+              : entryPath.startsWith(resolvedPkg + path.sep);
+          if (isInsidePkg && fs.existsSync(entryPath)) {
             const name = manifest.name || ent.name;
             byName.set(name, { name, filePath: entryPath, scope, manifest });
           }
@@ -339,8 +344,9 @@ export class PluginLoader {
       let importUrl = baseUrl;
       if (bustCache) {
         const src = fs.readFileSync(disc.filePath, "utf8");
-        const hasRelativeImport = /(?:from|import)\s*(?:\(\s*)?["']\.\.?\//.test(src);
-        if (!hasRelativeImport) {
+        const hasRelativeOrMetaUrl =
+          /(?:from|import)\s*(?:\(\s*)?["']\.\.?\//.test(src) || /\bimport\.meta\.url\b/.test(src);
+        if (!hasRelativeOrMetaUrl) {
           importUrl = `data:text/javascript;base64,${Buffer.from(src, "utf8").toString("base64")}`;
         } else {
           importUrl = `${baseUrl}?t=${Date.now()}_${++this.reloadEpoch}`;
@@ -490,11 +496,13 @@ export class PluginLoader {
   disablePlugin(name: string): string {
     const clean = name.trim();
     if (!clean) return "Usage: /plugins disable <name>";
-    this.disabledSet.add(clean.toLowerCase());
-    const scope = this.scopes.get(clean);
-    if (scope) {
-      this.unloadPlugin(clean);
-      this.scopes.set(clean, {
+    const lower = clean.toLowerCase();
+    this.disabledSet.add(lower);
+    const matchedKey = [...this.scopes.keys()].find((k) => k.toLowerCase() === lower);
+    const scope = matchedKey ? this.scopes.get(matchedKey) : undefined;
+    if (matchedKey && scope) {
+      this.unloadPlugin(matchedKey);
+      this.scopes.set(matchedKey, {
         info: {
           ...scope.info,
           enabled: false,
@@ -508,7 +516,7 @@ export class PluginLoader {
         disposers: [],
       });
     }
-    return `Disabled plugin "${clean}" and cleanly unwound all its tools, hooks & listeners.`;
+    return `Disabled plugin "${matchedKey ?? clean}" and cleanly unwound all its tools, hooks & listeners.`;
   }
 
   async enablePlugin(name: string): Promise<string> {
@@ -552,7 +560,7 @@ export class PluginLoader {
 export function apply(ctx) {
   ctx.registerTool({
     name: "${safeName.replace(/-/g, "_")}_tool",
-    description: "${description}",
+    description: ${JSON.stringify(description)},
     readOnly: true,
     parameters: {
       type: "object",
@@ -565,7 +573,7 @@ export function apply(ctx) {
     },
   });
 
-  ctx.registerCommand("${safeName}", "${description}", (arg) => {
+  ctx.registerCommand("${safeName}", ${JSON.stringify(description)}, (arg) => {
     return \`[${safeName}] command invoked: \${arg || "ok"}\`;
   });
 }

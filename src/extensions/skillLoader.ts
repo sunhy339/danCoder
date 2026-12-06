@@ -12,20 +12,40 @@ export interface SkillMeta {
   source?: string;
 }
 
+const MAX_SKILL_BODY_CHARS = 128 * 1024;
+
 function parseFrontmatter(raw: string): { name?: string; description?: string; body: string } {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(raw);
-  if (!match) return { body: raw };
+  const normalized = raw.replace(/^\uFEFF/, "");
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(normalized);
+  if (!match) return { body: normalized };
 
   const yamlBlock = match[1];
   const body = match[2];
   let name: string | undefined;
   let description: string | undefined;
 
-  for (const line of yamlBlock.split(/\r?\n/)) {
+  const lines = yamlBlock.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^\s/.test(line) || !line.trim()) continue;
     const idx = line.indexOf(":");
     if (idx === -1) continue;
     const key = line.slice(0, idx).trim().toLowerCase();
-    const val = line.slice(idx + 1).trim().replace(/^["']|["']$/g, "");
+    const rawVal = line.slice(idx + 1).trim();
+
+    let val: string;
+    if (/^[|>][+-]?$/.test(rawVal)) {
+      const folded = rawVal.startsWith(">");
+      const blockLines: string[] = [];
+      while (i + 1 < lines.length && (/^\s+/.test(lines[i + 1]) || lines[i + 1].trim() === "")) {
+        i++;
+        blockLines.push(lines[i].trim());
+      }
+      val = (folded ? blockLines.join(" ") : blockLines.join("\n")).trim();
+    } else {
+      val = rawVal.replace(/^["']|["']$/g, "");
+    }
+
     if (key === "name") name = val;
     if (key === "description") description = val;
   }
@@ -103,7 +123,11 @@ export class SkillLoader {
     const meta = this.getSkill(name);
     if (!meta || !fs.existsSync(meta.filePath)) return null;
     const raw = fs.readFileSync(meta.filePath, "utf8");
-    return parseFrontmatter(raw).body.trim();
+    const body = parseFrontmatter(raw).body.trim();
+    if (body.length > MAX_SKILL_BODY_CHARS) {
+      return `${body.slice(0, MAX_SKILL_BODY_CHARS)}\n\n[Truncated: SKILL.md exceeded ${MAX_SKILL_BODY_CHARS} chars]`;
+    }
+    return body;
   }
 
   /**
