@@ -45,19 +45,8 @@ import {
   SettingsSection,
   SettingsSwitchRow,
 } from "./settings/SettingsPrimitives";
+import { useUIStore, type SettingsTabId } from "../stores/uiStore";
 export { ConnectorsMarketplace as ConnectorsView } from "./ConnectorsMarketplace";
-
-type SettingsTabId =
-  | "model"
-  | "general"
-  | "permissions"
-  | "im"
-  | "agents"
-  | "memory"
-  | "browser"
-  | "computer"
-  | "usage"
-  | "about";
 
 interface BrowserAutomationStatus {
   enabled: boolean;
@@ -78,7 +67,8 @@ export const SettingsView: React.FC<{
   onQuickCommand: (cmd: string) => void;
   onRefreshState?: () => void;
 }> = ({ state, models, onQuickCommand, onRefreshState }) => {
-  const [section, setSection] = useState<SettingsTabId>("model");
+  const section = useUIStore((s) => s.activeSettingsTab);
+  const setSection = useUIStore((s) => s.setActiveSettingsTab);
   const [navFilter, setNavFilter] = useState("");
   const filterRef = useRef<HTMLInputElement>(null);
 

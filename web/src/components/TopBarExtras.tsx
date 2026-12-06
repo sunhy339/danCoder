@@ -28,6 +28,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Hint } from "./ui/tooltip";
 import { Badge, StatusDot } from "./ui/Badge";
+import { useUIStore } from "../stores/uiStore";
 
 interface SubagentDetailData {
   id: string;
@@ -712,12 +713,22 @@ export const ActivityPopoverButton: React.FC<{
                 </div>
 
                 {state.runtimeCapabilities.shadowedRuleCount > 0 && (
-                  <div className="flex items-center gap-2 rounded-lg border border-[var(--dc-wn-border)] bg-[var(--dc-wn-soft)] px-2.5 py-1.5 text-[11.5px] text-[var(--dc-wn-ink)]">
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--dc-wn)]" />
-                    <span>
-                      存在 {state.runtimeCapabilities.shadowedRuleCount} 条被覆盖的权限规则，可在「设置 → 权限与规则」排查
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      useUIStore.getState().openSettingsSection("permissions");
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--dc-wn-border)] bg-[var(--dc-wn-soft)] px-2.5 py-1.5 text-left text-[11.5px] text-[var(--dc-wn-ink)] hover:opacity-90 cursor-pointer"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--dc-wn)]" />
+                      <span className="truncate">
+                        存在 {state.runtimeCapabilities.shadowedRuleCount} 条被覆盖的权限规则，点击排查
+                      </span>
                     </span>
-                  </div>
+                    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--dc-wn)]" />
+                  </button>
                 )}
 
                 {state.runtimeCapabilities.activeSkills.length === 0 ? (

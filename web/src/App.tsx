@@ -4,6 +4,7 @@ import { CalendarClock, PanelLeft, PanelRight, Settings, Smartphone, Store, Term
 import { InlineFeedbackBanner } from "./components/ui/ConfirmModal";
 import type { AppNotification, AppState, ImageChip, TimelineItem, WorkspaceEntry } from "./types";
 import { chatStore, useChatStore } from "./stores/chatStore";
+import { useUIStore } from "./stores/uiStore";
 import { EventStreamClient } from "./api/eventStream";
 import { Sidebar, type MainView } from "./components/Sidebar";
 import { ChatArea } from "./components/ChatArea";
@@ -83,16 +84,23 @@ export const App: React.FC = () => {
   const nextId = () => chatStore.nextId();
   const [input, setInput] = useState("");
   const [images, setImages] = useState<ImageChip[]>([]);
-  const [activeView, setActiveView] = useState<MainView>("chat");
-  const [openCenterTabs, setOpenCenterTabs] = useState<Array<"schedules" | "mobile" | "connectors" | "settings">>([]);
-  const [showLeft, setShowLeft] = useState(true);
-  const [showRight, setShowRight] = useState(true);
-  const [showTerminal, setShowTerminal] = useState(false);
+  const activeView = useUIStore((s) => s.activeView);
+  const setActiveView = useUIStore((s) => s.setActiveView);
+  const openView = useUIStore((s) => s.openView);
+  const openCenterTabs = useUIStore((s) => s.openCenterTabs);
+  const closeCenterTab = useUIStore((s) => s.closeCenterTab);
+  const showLeft = useUIStore((s) => s.showLeft);
+  const setShowLeft = useUIStore((s) => s.setShowLeft);
+  const showRight = useUIStore((s) => s.showRight);
+  const setShowRight = useUIStore((s) => s.setShowRight);
+  const showTerminal = useUIStore((s) => s.showTerminal);
+  const setShowTerminal = useUIStore((s) => s.setShowTerminal);
+  const showPalette = useUIStore((s) => s.showPalette);
+  const setShowPalette = useUIStore((s) => s.setShowPalette);
   const [rightTab, setRightTab] = useState("files");
   const [openTabs, setOpenTabs] = useState<OpenWorkbenchTab[]>([
     { id: "files", title: "文件", kind: "files", path: "", content: "" },
   ]);
-  const [showPalette, setShowPalette] = useState(false);
   const [activeSubagentId, setActiveSubagentId] = useState<string | null>(null);
   const [folderModalOpen, setFolderModalOpen] = useState(false);
   const [folderModalPath, setFolderModalPath] = useState("");
@@ -697,12 +705,7 @@ export const App: React.FC = () => {
                 sessions={state.sessions}
                 notifications={notifications}
                 activeView={activeView}
-                onSelectView={(v) => {
-                  if (v === "schedules" || v === "mobile" || v === "connectors" || v === "settings") {
-                    setOpenCenterTabs((prev) => (prev.includes(v) ? prev : [...prev, v]));
-                  }
-                  setActiveView(v);
-                }}
+                onSelectView={(v) => openView(v)}
                 onNewSession={() => void handleNewSession()}
                 onResumeSession={(id) => void handleResumeSession(id)}
                 onRenameSession={(id, title) => void handleRenameSession(id, title)}
@@ -805,8 +808,7 @@ export const App: React.FC = () => {
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
-                        setOpenCenterTabs((prev) => prev.filter((t) => t !== "schedules"));
-                        if (activeView === "schedules") setActiveView("chat");
+                        closeCenterTab("schedules");
                       }}
                       title="关闭标签页"
                       className="rounded p-0.5 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 cursor-pointer"
@@ -830,8 +832,7 @@ export const App: React.FC = () => {
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
-                        setOpenCenterTabs((prev) => prev.filter((t) => t !== "mobile"));
-                        if (activeView === "mobile") setActiveView("chat");
+                        closeCenterTab("mobile");
                       }}
                       title="关闭标签页"
                       className="rounded p-0.5 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 cursor-pointer"
@@ -855,8 +856,7 @@ export const App: React.FC = () => {
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
-                        setOpenCenterTabs((prev) => prev.filter((t) => t !== "connectors"));
-                        if (activeView === "connectors") setActiveView("chat");
+                        closeCenterTab("connectors");
                       }}
                       title="关闭标签页"
                       className="rounded p-0.5 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 cursor-pointer"
@@ -880,8 +880,7 @@ export const App: React.FC = () => {
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
-                        setOpenCenterTabs((prev) => prev.filter((t) => t !== "settings"));
-                        if (activeView === "settings") setActiveView("chat");
+                        closeCenterTab("settings");
                       }}
                       title="关闭标签页"
                       className="rounded p-0.5 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 cursor-pointer"
@@ -1071,12 +1070,7 @@ export const App: React.FC = () => {
           onResumeSession={(id) => void handleResumeSession(id)}
           onOpenFile={(relPath) => void handleOpenFileTab(relPath)}
           onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
-          onNavigate={(v) => {
-            if (v === "connectors" || v === "settings") {
-              setOpenCenterTabs((prev) => (prev.includes(v) ? prev : [...prev, v]));
-            }
-            setActiveView(v);
-          }}
+          onNavigate={(v) => openView(v)}
         />
       )}
 
