@@ -18,7 +18,9 @@ import { classifyUserInputIntent } from "../../input/inputIntent.js";
 import { HookEngine } from "../../tools/hookEngine.js";
 import { PermissionGate } from "../../tools/permissionGate.js";
 import { NativeOsSandbox } from "../../tools/sandbox.js";
+import { formatZodValidationErrorForLLM } from "../../tools/toolCallAdapter.js";
 import { ToolPipeline } from "../../tools/toolPipeline.js";
+import { SkillLoader } from "../../extensions/skillLoader.js";
 
 const tmpDirs: string[] = [];
 
@@ -222,5 +224,76 @@ describe("Stage 6 & 7: Task-notification coalescing & tool image hoisting", () =
     expect(step2Msgs[3]!.content).toContain("<tool-image-attachment>");
     expect(step2Msgs[3]!.images).toHaveLength(1);
     expect(step2Msgs[3]!.images![0]!.path).toBe("/tmp/shot.png");
+  });
+});
+
+describe("Stage 8 & 9: LLM-friendly Zod errors & Skill session hooks (with once: true)", () => {
+  it("formats Zod validation errors into missing, invalid, unexpected, and expected schema fields", () => {
+    const schema = z
+      .object({
+        path: z.string().min(1),
+        start_line: z.number().int().positive().optional(),
+      })
+      .strict();
+    const parsed = schema.safeParse({ start_line: "bad", extra_key: 1 });
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) {
+      const msg = formatZodValidationErrorForLLM("read_file", parsed.error, {
+        type: "object",
+        properties: { path: { type: "string" }, start_line: { type: "integer" } },
+        required: ["path"],
+      });
+      expect(msg).toContain("Missing required parameter(s): path");
+      expect(msg).toContain("start_line (expected number, received string)");
+      expect(msg).toContain("Unexpected parameter(s): extra_key");
+      expect(msg).toContain("Expected schema fields: path (required), start_line");
+    }
+  });
+
+  it("parses SKILL.md frontmatter hooks and executes one-shot (once: true) session hooks only once", async () => {
+    const ws = makeTempDir("dc-skill-hooks-");
+    const skillDir = path.join(ws, ".dancoder", "skills", "guard-shell");
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(skillDir, "SKILL.md"),
+      [
+        "---",
+        "name: guard-shell",
+        "description: Adds a one-shot PreToolUse hook",
+        "hooks:",
+        "  - event: PostToolUse",
+        "    matcher: read_file",
+        "    command: echo skill-hook-fired",
+        "    once: true",
+        "---",
+        "Skill body.",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const loader = new SkillLoader(ws);
+    const meta = loader.getSkill("guard-shell");
+    expect(meta?.hooks).toHaveLength(1);
+    expect(meta?.hooks?.[0]?.once).toBe(true);
+    expect(meta?.hooks?.[0]?.event).toBe("PostToolUse");
+
+    const engine = new HookEngine(ws);
+    const loadTool = loader.createTool((m) => {
+      for (const h of m.hooks ?? []) engine.addSessionCommandRule(h);
+    });
+    await loadTool.execute(
+      { name: "guard-shell" },
+      { workspaceRoot: ws, sessionId: "s-hook", sandbox: new NativeOsSandbox() },
+    );
+    expect(engine.getSessionCommandRules()).toHaveLength(1);
+
+    // First PostToolUse fires the once:true hook and removes it
+    const first = await engine.runPostToolUse("read_file", { path: "a.ts" }, "ok", false);
+    expect(first.extraNotes?.some((n) => n.includes("skill-hook-fired"))).toBe(true);
+    expect(engine.getSessionCommandRules()).toHaveLength(0);
+
+    // Second PostToolUse does not fire again
+    const second = await engine.runPostToolUse("read_file", { path: "a.ts" }, "ok", false);
+    expect(second.extraNotes?.some((n) => n.includes("skill-hook-fired"))).toBeFalsy();
   });
 });

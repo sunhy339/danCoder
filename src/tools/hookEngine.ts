@@ -75,11 +75,41 @@ export class HookEngine {
   private postToolMiddlewares: PostToolMiddleware[] = [];
   private postToolFailureMiddlewares: PostToolFailureMiddleware[] = [];
   private stopMiddlewares: StopMiddleware[] = [];
+  private sessionCommandRules: HookCommandRule[] = [];
 
   constructor(
     private readonly workspaceRoot: string,
     private readonly commandRules: HookCommandRule[] = [],
   ) {}
+
+  /**
+   * Registers a session-scoped command hook (e.g. from an activated Skill frontmatter).
+   * Returns a disposer function; cleared automatically on `clearSessionCommandRules()`.
+   */
+  addSessionCommandRule(rule: HookCommandRule): () => void {
+    const duplicate = this.sessionCommandRules.some(
+      (r) =>
+        r.event === rule.event &&
+        (r.matcher ?? "") === (rule.matcher ?? "") &&
+        r.command === rule.command &&
+        (r.source ?? "") === (rule.source ?? ""),
+    );
+    if (!duplicate) {
+      this.sessionCommandRules.push(rule);
+    }
+    return () => {
+      const idx = this.sessionCommandRules.indexOf(rule);
+      if (idx >= 0) this.sessionCommandRules.splice(idx, 1);
+    };
+  }
+
+  clearSessionCommandRules(): void {
+    this.sessionCommandRules.length = 0;
+  }
+
+  getSessionCommandRules(): readonly HookCommandRule[] {
+    return this.sessionCommandRules;
+  }
 
   registerPreTool(fn: PreToolMiddleware): () => void {
     this.preToolMiddlewares.push(fn);
@@ -114,7 +144,7 @@ export class HookEngine {
   }
 
   getRules(): readonly HookCommandRule[] {
-    return this.commandRules;
+    return [...this.commandRules, ...this.sessionCommandRules];
   }
 
   async runPreToolUse(
@@ -547,7 +577,7 @@ export class HookEngine {
   }
 
   private matchingRules(event: HookEventName, target?: string): HookCommandRule[] {
-    return this.commandRules.filter((r) => {
+    return [...this.commandRules, ...this.sessionCommandRules].filter((r) => {
       if (r.event !== event) return false;
       if (!r.matcher || !target) return true;
       try {
@@ -556,6 +586,14 @@ export class HookEngine {
         return r.matcher === target;
       }
     });
+  }
+
+  private removeOneShotRuleIfNeeded(rule: HookCommandRule): void {
+    if (!rule.once) return;
+    const idx = this.sessionCommandRules.indexOf(rule);
+    if (idx >= 0) {
+      this.sessionCommandRules.splice(idx, 1);
+    }
   }
 
   private runExternalHook(
@@ -613,6 +651,7 @@ export class HookEngine {
         if (abortSignal) {
           abortSignal.removeEventListener("abort", onAbort);
         }
+        this.removeOneShotRuleIfNeeded(rule);
         resolve({
           exitCode,
           stdout,

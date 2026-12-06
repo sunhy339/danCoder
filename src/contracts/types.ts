@@ -26,6 +26,10 @@ export interface HookCommandRule {
   matcher?: string; // regex or tool name, e.g. "run_shell|edit_file"
   command: string;
   timeoutMs?: number;
+  /** When true on a session-scoped hook (e.g. from a Skill), automatically removes itself after its first execution. */
+  once?: boolean;
+  /** Optional origin label (e.g. "skill:sql-migrations") for traceability. */
+  source?: string;
 }
 
 export interface McpServerConfig {

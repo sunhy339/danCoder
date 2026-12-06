@@ -210,6 +210,11 @@ export class AgentController {
         try {
           const triggered = this.skillLoader.matchConditionalSkillsForPath(args.path);
           for (const skill of triggered) {
+            if (skill.hooks && skill.hooks.length > 0) {
+              for (const h of skill.hooks) {
+                this.hookEngine.addSessionCommandRule(h);
+              }
+            }
             const body = this.skillLoader.readSkillBody(skill.name);
             if (body) {
               const snippet = body.length > 8_000 ? `${body.slice(0, 8_000)}\n... [truncated; call load_skill("${skill.name}") for full text]` : body;
@@ -420,7 +425,13 @@ export class AgentController {
       ...this.planTracker.createExitPlanTool(),
       deferred: this.permissionGate.getMode() !== "plan",
     };
-    const skillTool = this.skillLoader.createTool();
+    const skillTool = this.skillLoader.createTool((meta) => {
+      if (meta.hooks && meta.hooks.length > 0) {
+        for (const h of meta.hooks) {
+          this.hookEngine.addSessionCommandRule(h);
+        }
+      }
+    });
     if (this.skillLoader.listSkills().length === 0) {
       skillTool.deferred = true;
     }
@@ -1050,6 +1061,8 @@ export class AgentController {
     this.reactLoop = this.createLoop();
     this.reactLoop.resetUsage();
     this.permissionGate.clearSessionAllowed();
+    this.skillLoader.resetSessionActivations();
+    this.hookEngine.clearSessionCommandRules();
     this.fileStateTracker.clear();
     this.applySessionPermissionMode(this.defaultPermissionMode, false);
 
@@ -1173,6 +1186,8 @@ export class AgentController {
           this.reactLoop = this.createLoop();
           this.reactLoop.resetUsage();
           this.permissionGate.clearSessionAllowed();
+    this.skillLoader.resetSessionActivations();
+    this.hookEngine.clearSessionCommandRules();
           this.fileStateTracker.clear();
           this.applySessionPermissionMode(this.defaultPermissionMode, false);
         },
@@ -1194,6 +1209,8 @@ export class AgentController {
           this.checkpointManager.switchSessionDir(this.session.sessionDir);
           this.reactLoop.setCumulativeUsage(this.session.getCumulativeUsage());
           this.permissionGate.clearSessionAllowed();
+    this.skillLoader.resetSessionActivations();
+    this.hookEngine.clearSessionCommandRules();
           this.fileStateTracker.clear();
           const savedMode =
             this.sessionPermissionModes.get(targetId) ??

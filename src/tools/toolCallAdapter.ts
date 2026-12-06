@@ -1,3 +1,5 @@
+import type { z } from "zod";
+
 /**
  * Deterministic multi-model tool-call adapter.
  *
@@ -268,4 +270,68 @@ export function normalizeToolArguments(
   }
 
   return args;
+}
+
+function formatIssuePath(pathSegments: readonly (string | number)[]): string {
+  if (pathSegments.length === 0) return "(root)";
+  return pathSegments.reduce<string>((acc, seg, idx) => {
+    if (typeof seg === "number") return `${acc}[${seg}]`;
+    return idx === 0 ? seg : `${acc}.${seg}`;
+  }, "");
+}
+
+/**
+ * Formats Zod validation errors into a concise, structured, LLM-friendly diagnostic
+ * grouped by missing required fields, type/value mismatches, and unexpected keys,
+ * plus an expected-fields summary from the tool's JSON Schema.
+ */
+export function formatZodValidationErrorForLLM(
+  toolName: string,
+  error: z.ZodError,
+  jsonSchema?: Record<string, unknown>,
+): string {
+  const missing: string[] = [];
+  const mismatches: string[] = [];
+  const unexpected: string[] = [];
+
+  for (const issue of error.issues) {
+    const field = formatIssuePath(issue.path);
+    if (issue.code === "invalid_type" && issue.received === "undefined") {
+      missing.push(field);
+    } else if (issue.code === "unrecognized_keys") {
+      for (const k of issue.keys) unexpected.push(k);
+    } else if (issue.code === "invalid_type") {
+      mismatches.push(`${field} (expected ${issue.expected}, received ${issue.received})`);
+    } else {
+      mismatches.push(`${field}: ${issue.message}`);
+    }
+  }
+
+  const lines: string[] = [`Schema validation failed for ${toolName}:`];
+  if (missing.length > 0) {
+    lines.push(`- Missing required parameter(s): ${[...new Set(missing)].join(", ")}`);
+  }
+  if (mismatches.length > 0) {
+    lines.push(`- Invalid parameter(s): ${mismatches.join("; ")}`);
+  }
+  if (unexpected.length > 0) {
+    lines.push(`- Unexpected parameter(s): ${[...new Set(unexpected)].join(", ")}`);
+  }
+
+  const props = jsonSchema?.properties;
+  if (props && typeof props === "object" && !Array.isArray(props)) {
+    const requiredSet = new Set(
+      Array.isArray(jsonSchema?.required)
+        ? (jsonSchema.required as unknown[]).map((r) => String(r))
+        : [],
+    );
+    const fieldList = Object.keys(props as Record<string, unknown>)
+      .map((k) => (requiredSet.has(k) ? `${k} (required)` : k))
+      .join(", ");
+    if (fieldList) {
+      lines.push(`- Expected schema fields: ${fieldList}`);
+    }
+  }
+
+  return lines.join("\n");
 }

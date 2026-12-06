@@ -2,7 +2,20 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
-import type { ToolDefinition } from "../contracts/types.js";
+import type { HookCommandRule, HookEventName, ToolDefinition } from "../contracts/types.js";
+
+const VALID_HOOK_EVENTS = new Set<HookEventName>([
+  "SessionStart",
+  "UserPromptSubmit",
+  "PreToolUse",
+  "PostToolUse",
+  "PostToolUseFailure",
+  "PreCompact",
+  "PostCompact",
+  "SubagentStart",
+  "SubagentStop",
+  "Stop",
+]);
 
 export interface SkillMeta {
   name: string;
@@ -12,6 +25,8 @@ export interface SkillMeta {
   source?: string;
   /** Optional path globs from frontmatter (`paths:` / `globs:`). When set, the skill auto-activates when files matching any glob are touched. */
   paths?: string[];
+  /** Optional session-scoped hooks declared in SKILL.md frontmatter (`hooks:`). */
+  hooks?: HookCommandRule[];
 }
 
 const MAX_SKILL_BODY_CHARS = 128 * 1024;
@@ -65,10 +80,57 @@ function parsePathsList(rawVal: string, blockLines?: string[]): string[] {
   return [...new Set(items)];
 }
 
+function parseHooksBlock(blockLines: string[], skillSource: string): HookCommandRule[] {
+  const rules: HookCommandRule[] = [];
+  let current: Partial<HookCommandRule> | null = null;
+
+  const flush = () => {
+    if (current && current.event && current.command) {
+      rules.push({
+        event: current.event,
+        command: current.command,
+        matcher: current.matcher,
+        timeoutMs: current.timeoutMs,
+        once: current.once,
+        source: skillSource,
+      });
+    }
+    current = null;
+  };
+
+  for (const rawLine of blockLines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const isNewItem = trimmed.startsWith("-");
+    const kvLine = isNewItem ? trimmed.slice(1).trim() : trimmed;
+    if (isNewItem) flush();
+    if (!current) current = {};
+    const colon = kvLine.indexOf(":");
+    if (colon === -1) continue;
+    const k = kvLine.slice(0, colon).trim().toLowerCase();
+    const v = kvLine.slice(colon + 1).trim().replace(/^["']|["']$/g, "");
+    if (k === "event" && VALID_HOOK_EVENTS.has(v as HookEventName)) {
+      current.event = v as HookEventName;
+    } else if (k === "matcher" && v) {
+      current.matcher = v;
+    } else if (k === "command" && v) {
+      current.command = v;
+    } else if (k === "once") {
+      current.once = v.toLowerCase() === "true";
+    } else if (k === "timeoutms" || k === "timeout_ms") {
+      const n = Number.parseInt(v, 10);
+      if (Number.isFinite(n) && n > 0) current.timeoutMs = n;
+    }
+  }
+  flush();
+  return rules;
+}
+
 function parseFrontmatter(raw: string): {
   name?: string;
   description?: string;
   paths?: string[];
+  hooks?: HookCommandRule[];
   body: string;
 } {
   const normalized = raw.replace(/^\uFEFF/, "");
@@ -80,6 +142,7 @@ function parseFrontmatter(raw: string): {
   let name: string | undefined;
   let description: string | undefined;
   let paths: string[] | undefined;
+  let hookLines: string[] | undefined;
 
   const lines = yamlBlock.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
@@ -106,6 +169,16 @@ function parseFrontmatter(raw: string): {
       continue;
     }
 
+    if (key === "hooks" && !rawVal) {
+      const collected: string[] = [];
+      while (i + 1 < lines.length && (/^\s+/.test(lines[i + 1]) || lines[i + 1].trim() === "")) {
+        i++;
+        if (lines[i].trim()) collected.push(lines[i]);
+      }
+      if (collected.length > 0) hookLines = collected;
+      continue;
+    }
+
     let val: string;
     if (/^[|>][+-]?$/.test(rawVal)) {
       const folded = rawVal.startsWith(">");
@@ -123,7 +196,8 @@ function parseFrontmatter(raw: string): {
     if (key === "description") description = val;
   }
 
-  return { name, description, paths, body };
+  const hooks = hookLines ? parseHooksBlock(hookLines, `skill:${name || "unknown"}`) : undefined;
+  return { name, description, paths, hooks: hooks && hooks.length > 0 ? hooks : undefined, body };
 }
 
 /**
@@ -183,6 +257,7 @@ export class SkillLoader {
             scope,
             source,
             paths: parsed.paths,
+            hooks: parsed.hooks?.map((h) => ({ ...h, source: `skill:${name}` })),
           });
         } catch {
           // Skip unreadable skill
@@ -275,7 +350,7 @@ export class SkillLoader {
   /**
    * Read-only tool allowing the LLM to autonomously load a skill's SKILL.md on demand.
    */
-  createTool(): ToolDefinition<{ name: string }> {
+  createTool(onSkillActivated?: (meta: SkillMeta) => void): ToolDefinition<{ name: string }> {
     return {
       name: "load_skill",
       description:
@@ -307,6 +382,7 @@ export class SkillLoader {
         if (!body) {
           return { output: `Skill "${args.name}" has empty or unreadable SKILL.md.`, isError: true };
         }
+        onSkillActivated?.(meta);
         return {
           output: `<skill name="${meta.name}" source="${meta.filePath}">\n${body}\n</skill>`,
         };

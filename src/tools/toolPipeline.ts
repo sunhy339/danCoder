@@ -19,6 +19,7 @@ import type { PermissionGate } from "./permissionGate.js";
 import { guardToolOutput } from "./outputGuard.js";
 import { StreamingToolExecutor, type StreamingToolRunner } from "./streamingToolExecutor.js";
 import {
+  formatZodValidationErrorForLLM,
   normalizeToolArguments,
   resolveCanonicalToolName,
   tryRepairMalformedJson,
@@ -615,7 +616,7 @@ export class ToolPipeline implements ToolPipelineExecutor {
 
     const parsed = tool.schema.safeParse(prepared.args);
     if (!parsed.success) {
-      const issues = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+      const formattedErr = formatZodValidationErrorForLLM(tool.name, parsed.error, tool.jsonSchema);
       const deferredHint =
         tool.deferred && !this.activatedDeferred.has(tool.name)
           ? `\n\nThis tool is deferred and its full schema has not been loaded into your prompt yet. Call tool_search with query "${tool.name}" first to load its schema, then retry.`
@@ -623,7 +624,7 @@ export class ToolPipeline implements ToolPipelineExecutor {
       return emitAndReturn({
         callId: call.id,
         toolName: tool.name,
-        content: `Schema validation failed for ${tool.name}: ${issues}${deferredHint}`,
+        content: `${formattedErr}${deferredHint}`,
         isError: true,
         durationMs: Date.now() - startMs,
       });
