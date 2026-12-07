@@ -876,11 +876,19 @@ export const Inspector: React.FC<InspectorProps> = ({
                       </div>
                     </div>
                   ) : (
-                    <CodeEditor
-                      value={currentOpenTab.content}
-                      filePath={currentOpenTab.path}
-                      readOnly
-                    />
+                    <Suspense
+                      fallback={
+                        <div className="flex h-full items-center justify-center text-[12px] text-zinc-400">
+                          加载代码预览中...
+                        </div>
+                      }
+                    >
+                      <CodeEditor
+                        value={currentOpenTab.content}
+                        filePath={currentOpenTab.path}
+                        readOnly
+                      />
+                    </Suspense>
                   )}
 
                   {/* Floating In-App File Tree Drawer Overlay */}

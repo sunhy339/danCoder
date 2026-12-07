@@ -1012,17 +1012,19 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
         </div>
       )}
 
-      {/* Floating Jump-to-Bottom Pill */}
+      {/* Floating Jump-to-Latest Pill */}
       {!isNearBottom && (
         <button
+          type="button"
           onClick={() => {
             const el = scrollBoxRef.current;
             if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
             setIsNearBottom(true);
           }}
-          className="absolute bottom-36 left-1/2 -translate-x-1/2 inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-3 py-1 text-[12px] font-medium text-zinc-700 shadow-md hover:bg-zinc-50 cursor-pointer"
+          className="absolute bottom-36 left-1/2 z-30 -translate-x-1/2 inline-flex items-center gap-1.5 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--dc-text)] shadow-[0_4px_16px_rgba(0,0,0,0.08)] hover:bg-[var(--dc-surface-2)] transition-all cursor-pointer"
         >
-          <ArrowDown className="h-3.5 w-3.5" /> 回到底部
+          <ArrowDown className="h-3.5 w-3.5" />
+          <span>回到最新</span>
         </button>
       )}
     </>

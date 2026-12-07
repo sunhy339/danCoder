@@ -10,6 +10,7 @@ import { EventStreamClient } from "./api/eventStream";
 import { Sidebar, type MainView } from "./components/Sidebar";
 import { ChatArea } from "./components/ChatArea";
 import { Inspector, type OpenWorkbenchTab } from "./components/Inspector";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { applyGeneralPrefsToDom, playSoftNotificationTone, type GeneralPrefsConfig } from "./components/SettingsExtrasSections";
 import { ActivityPopoverButton, OpenInEditorButton, SubagentDetailView } from "./components/TopBarExtras";
 import { StatusDot } from "./components/ui/Badge";
@@ -1105,24 +1106,32 @@ export const App: React.FC = () => {
           <>
             <PanelResizeHandle className="w-[1px] bg-[#EAEAEA]" />
             <Panel defaultSize={26} minSize={16} maxSize={45}>
-              <Inspector
-                state={state}
-                models={models}
-                activeTab={rightTab}
-                setActiveTab={setRightTab}
-                openTabs={openTabs}
-                setOpenTabs={setOpenTabs}
-                onOpenFileTab={(p) => void handleOpenFileTab(p)}
-                onOpenDiffTab={(p) => void handleOpenDiffTab(p)}
-                onCloseTab={handleCloseTab}
-                onAttachFile={(p) => {
-                  setActiveView("chat");
-                  setInput((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@${p} `);
+              <ErrorBoundary
+                scope="工作台"
+                onReset={() => {
+                  setOpenTabs((prev) => prev.filter((t) => t.kind !== "file" && t.kind !== "diff"));
+                  setRightTab("files");
                 }}
-                onRefresh={() => void refreshState()}
-                onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
-                onToggleTerminal={() => setShowTerminal((v) => !v)}
-              />
+              >
+                <Inspector
+                  state={state}
+                  models={models}
+                  activeTab={rightTab}
+                  setActiveTab={setRightTab}
+                  openTabs={openTabs}
+                  setOpenTabs={setOpenTabs}
+                  onOpenFileTab={(p) => void handleOpenFileTab(p)}
+                  onOpenDiffTab={(p) => void handleOpenDiffTab(p)}
+                  onCloseTab={handleCloseTab}
+                  onAttachFile={(p) => {
+                    setActiveView("chat");
+                    setInput((prev) => `${prev}${prev && !prev.endsWith(" ") ? " " : ""}@${p} `);
+                  }}
+                  onRefresh={() => void refreshState()}
+                  onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
+                  onToggleTerminal={() => setShowTerminal((v) => !v)}
+                />
+              </ErrorBoundary>
             </Panel>
           </>
         )}
