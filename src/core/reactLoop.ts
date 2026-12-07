@@ -640,7 +640,7 @@ export class ReActLoop {
               recoverable: true,
             });
           } else if (abortSignal.aborted) {
-            session.appendNotice("已中断当前步骤", false);
+            session.appendNotice("已停止", false);
           }
           break;
         }

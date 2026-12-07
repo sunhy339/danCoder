@@ -650,7 +650,7 @@ export class ChatStore {
           }
           break;
         }
-        const msg = /^(Interrupt signal sent|Turn interrupted|Stopped after \d+ steps)/i.test(rawMsg.trim())
+        const msg = /^(Interrupt signal sent|Turn interrupted|Stopped after \d+ steps|已中断当前步骤)/i.test(rawMsg.trim())
           ? "已停止"
           : rawMsg;
         if (isNoisyInternalNotice(msg, isErr)) {

@@ -348,7 +348,10 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleSend = async (overrideText?: string, options?: { agentTeam?: boolean }) => {
+  const handleSend = async (
+    overrideText?: string,
+    options?: { agentTeam?: boolean; forceImmediate?: boolean },
+  ) => {
     const text = (overrideText ?? input).trim();
     if (!text && images.length === 0) return;
     if (!overrideText) setInput("");
@@ -356,15 +359,17 @@ export const App: React.FC = () => {
     if (!overrideText) setImages([]);
 
     setActiveView("chat");
-    const isCurrentlyBusy = agentStatus.state !== "idle";
-    const isLocalInstantCmd = /^\/(lsp|cost|diff|status|help|permissions|mode|model|effort|sandbox|plugins|clear|rewind|repomap)\b/i.test(
+    const liveSnap = chatStore.getSnapshot();
+    const liveSessionId = liveSnap.appState?.sessionId ?? state?.sessionId;
+    const isCurrentlyBusy = !options?.forceImmediate && liveSnap.agentStatus.state !== "idle";
+    const isLocalInstantCmd = /^\/(lsp|cost|diff|status|help|permissions|mode|model|effort|sandbox|plugins|clear|rewind|repomap|agents)\b/i.test(
       text,
     );
     if (isCurrentlyBusy) {
       setQueuedSteers((prev) => [...prev, { id: nextId(), text }]);
     } else {
       if (!isLocalInstantCmd) {
-        chatStore.applyServerEvent({ type: "agent_status", state: "thinking", step: 1, sessionId: state?.sessionId });
+        chatStore.applyServerEvent({ type: "agent_status", state: "thinking", step: 1, sessionId: liveSessionId });
       }
       setTimeline((prev) => [
         ...prev,
@@ -1019,9 +1024,13 @@ export const App: React.FC = () => {
                           setQueuedSteers((prev) => prev.filter((q) => q.id !== id));
                           void (async () => {
                             await fetch("/api/interrupt", { method: "POST" });
-                            setTimeout(() => {
-                              void handleSend(text);
-                            }, 350);
+                            // Wait briefly for the aborted turn to settle to idle before sending immediately
+                            const deadline = Date.now() + 1500;
+                            while (Date.now() < deadline) {
+                              if (chatStore.getSnapshot().agentStatus.state === "idle") break;
+                              await new Promise((r) => setTimeout(r, 40));
+                            }
+                            await handleSend(text, { forceImmediate: true });
                           })();
                         }}
                         input={input}
