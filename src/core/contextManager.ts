@@ -10,6 +10,7 @@ import type {
 import type { SessionStore } from "./sessionStore.js";
 import { ContextLengthExceededError } from "./llmProvider.js";
 import { buildAdaptedBasePrompt } from "./promptAdapter.js";
+import { detectWorkspaceLayout } from "./workspaceBoundary.js";
 import { resolveCanonicalToolName } from "../tools/toolCallAdapter.js";
 
 const IMAGE_TOKEN_ESTIMATE = 1800;
@@ -418,44 +419,10 @@ export class ContextManager {
 
   private buildStableEnvSuffix(extraStableSections: string[]): string {
     const sections: string[] = [];
-    let topLevelHint = "";
-    try {
-      const ignored = new Set([".git", "node_modules", "dist", ".dancoder", ".arch", "release", "__pycache__"]);
-      const treeEntries: string[] = [];
-      const topEntries = fs
-        .readdirSync(this.config.workspaceRoot, { withFileTypes: true })
-        .filter((e) => !ignored.has(e.name))
-        .sort((a, b) => a.name.localeCompare(b.name));
-      for (const ent of topEntries) {
-        if (treeEntries.length >= 45) break;
-        if (ent.isDirectory()) {
-          let subEntries: fs.Dirent[] = [];
-          try {
-            subEntries = fs
-              .readdirSync(path.join(this.config.workspaceRoot, ent.name), { withFileTypes: true })
-              .filter((s) => !ignored.has(s.name))
-              .sort((a, b) => a.name.localeCompare(b.name));
-          } catch {
-            subEntries = [];
-          }
-          if (subEntries.length === 0 || subEntries.length > 18) {
-            treeEntries.push(`${ent.name}/`);
-          } else {
-            for (const sub of subEntries) {
-              if (treeEntries.length >= 45) break;
-              treeEntries.push(`${ent.name}/${sub.name}${sub.isDirectory() ? "/" : ""}`);
-            }
-          }
-        } else {
-          treeEntries.push(ent.name);
-        }
-      }
-      if (treeEntries.length > 0 && treeEntries.length <= 45) {
-        topLevelHint = `\n- Workspace File Tree (depth<=2, ${treeEntries.length} entries): ${treeEntries.join(", ")}`;
-      }
-    } catch {
-      // ignore unreadable workspace root
-    }
+    const layout = detectWorkspaceLayout(this.config.workspaceRoot);
+    const layoutNote = layout.isContainer
+      ? "\n- Workspace Layout: Multi-project container directory (root has no project manifest; create a new independent subdirectory for any new standalone app rather than modifying unrelated existing subprojects)."
+      : "";
     const shellNote = this.config.customShellPath
       ? `\n- Custom Shell Binary: ${this.config.customShellPath}`
       : "";
@@ -465,7 +432,7 @@ export class ContextManager {
         : this.config.outputStyle === "detailed"
           ? "\n- Output Style: Detailed — include clear step-by-step explanations and architectural rationale in final replies."
           : "";
-    const osInfo = `Runtime Environment:\n- OS: ${process.platform} (${process.arch})\n- Workspace Root: ${this.config.workspaceRoot}\n- Sandbox Mode: ${this.config.sandboxMode}${shellNote}${styleNote}${topLevelHint}`;
+    const osInfo = `Runtime Environment:\n- OS: ${process.platform} (${process.arch})\n- Workspace Root: ${this.config.workspaceRoot}\n- Is Git Repository: ${layout.isGitRepo ? "Yes" : "No"}\n- Sandbox Mode: ${this.config.sandboxMode}${layoutNote}${shellNote}${styleNote}`;
     sections.push(osInfo);
 
     // Discover project instruction files (AGENTS.md or CLAUDE.md)

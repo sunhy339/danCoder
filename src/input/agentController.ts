@@ -17,6 +17,7 @@ import type {
 } from "../contracts/types.js";
 import { AgentEventBus } from "../core/eventBus.js";
 import { ContextManager, getEffectiveMaxContextTokens } from "../core/contextManager.js";
+import { checkUnmentionedSubprojectWrite } from "../core/workspaceBoundary.js";
 import { OpenAICompatProvider } from "../core/llmProvider.js";
 import { AnthropicNativeProvider } from "../core/anthropicProvider.js";
 import { OpenAIResponsesProvider } from "../core/responsesProvider.js";
@@ -97,6 +98,7 @@ export class AgentController {
   private readonly autoMemoryExtractor = new AutoMemoryExtractor();
   private readonly autoDream = new AutoDreamConsolidator();
   private readonly surfacedMemoryTopics = new Map<string, Set<string>>();
+  private readonly approvedContainerSubprojects = new Set<string>();
   private readonly verifierGate = new VerifierGate();
   contextManager: ContextManager;
   private sandbox: SandboxBackend;
@@ -185,8 +187,36 @@ export class AgentController {
     this.pluginLoader.registerService("repoMap", this.repoMapEngine);
     this.pluginLoader.registerService("config", this.config);
 
-    // Copy-On-Write file snapshot before any write_file / edit_file executes
+    // Copy-On-Write file snapshot + container-workspace unmentioned subproject write guard
     this.hookEngine.registerPreTool(({ toolName, args }) => {
+      if (
+        (toolName === "write_file" || toolName === "edit_file" || toolName === "delete_file") &&
+        typeof args.path === "string"
+      ) {
+        const userMessages = this.session
+          .getAllMessages()
+          .filter((m) => m.role === "user")
+          .map((m) => m.content);
+        const guard = checkUnmentionedSubprojectWrite(
+          this.config.workspaceRoot,
+          args.path,
+          userMessages,
+          this.approvedContainerSubprojects,
+        );
+        if (guard.guarded) {
+          if (this.permissionGate.getMode() === "bypass") {
+            return {
+              action: "block",
+              reason: `${guard.reason} (Bypass mode blocked silent cross-project mutation; create a new subdirectory for a standalone project or ask the user via ask_user_question first.)`,
+            };
+          }
+          return {
+            action: "allow",
+            permissionDecision: "ask",
+            permissionDecisionReason: guard.reason,
+          };
+        }
+      }
       if ((toolName === "write_file" || toolName === "edit_file") && typeof args.path === "string") {
         try {
           const abs = resolveSafePath(this.config.workspaceRoot, args.path);
@@ -201,6 +231,20 @@ export class AgentController {
     // Immediate post-edit syntax/type diagnostics + code-driven conditional Skill activation
     this.hookEngine.registerPostTool(async ({ toolName, args, isError }) => {
       if (isError) return;
+      if (
+        (toolName === "write_file" || toolName === "edit_file" || toolName === "delete_file") &&
+        typeof args.path === "string"
+      ) {
+        const guard = checkUnmentionedSubprojectWrite(
+          this.config.workspaceRoot,
+          args.path,
+          [],
+          this.approvedContainerSubprojects,
+        );
+        if (guard.guarded && guard.subproject) {
+          this.approvedContainerSubprojects.add(guard.subproject.toLowerCase());
+        }
+      }
       const extraNotes: string[] = [];
 
       if (
@@ -684,6 +728,7 @@ export class AgentController {
     if (!targetId) return false;
     const all = SessionStore.listSessions(this.config.sessionsDir, true);
     if (!all.some((s) => s.sessionId === targetId)) return false;
+    this.approvedContainerSubprojects.clear();
     this.session = new SessionStore(
       this.config.sessionsDir,
       this.config.workspaceRoot,
@@ -1115,6 +1160,7 @@ export class AgentController {
     this.persistentLsp.dispose();
     this.persistentLsp = new PersistentLspManager(resolved, this.config.lspServers ?? []);
 
+    this.approvedContainerSubprojects.clear();
     this.session = new SessionStore(
       this.config.sessionsDir,
       this.config.workspaceRoot,
@@ -1254,6 +1300,7 @@ export class AgentController {
         },
         clearSession: () => {
           this.surfacedMemoryTopics.delete(this.session.sessionId);
+          this.approvedContainerSubprojects.clear();
           this.session = new SessionStore(
             this.config.sessionsDir,
             this.config.workspaceRoot,
