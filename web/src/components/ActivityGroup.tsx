@@ -538,22 +538,16 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
                 : fmtDuration(item.durationMs ?? 0);
 
             const labelTone =
-              severity === "blocking"
-                ? "text-rose-600 font-medium"
-                : severity === "recovered"
-                  ? "text-zinc-500"
-                  : "text-zinc-800";
+              severity === "recovered" ? "text-zinc-500" : "text-[var(--dc-text)]";
 
             const durTone =
-              severity === "blocking"
-                ? "text-rose-600"
-                : severity === "recovered"
-                  ? "text-amber-600"
-                  : isAwaitingApproval
-                    ? "text-amber-600 font-sans font-medium"
-                    : item.status === "running"
-                      ? "text-blue-600"
-                      : "text-zinc-400";
+              severity === "recovered"
+                ? "text-amber-600"
+                : isAwaitingApproval
+                  ? "text-amber-600 font-sans font-medium"
+                  : item.status === "running"
+                    ? "text-blue-600"
+                    : "text-zinc-400";
 
             return (
               <div key={item.id} className="relative">
@@ -573,6 +567,11 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
                     {severity === "recovered" && (
                       <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.2 text-[10.5px] text-amber-700">
                         已重试恢复
+                      </span>
+                    )}
+                    {severity === "blocking" && (
+                      <span className="shrink-0 rounded bg-rose-50 px-1.5 py-0.2 text-[10.5px] text-rose-600">
+                        失败
                       </span>
                     )}
                   </div>
