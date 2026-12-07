@@ -26,6 +26,7 @@ export interface AgentRoleDef {
   model: string;
   reasoningEffort: AgentEffortPref;
   tools: string[];
+  disallowedTools?: string[];
   color: AgentColorId;
   enabled: boolean;
 }
@@ -49,52 +50,55 @@ export const BUILTIN_AGENT_ROLES: AgentRoleDef[] = [
   {
     id: "explore",
     name: "Explore",
-    description: "高速只读代码库探索专家，并行检索目录结构、调用链路与关键符号定义。",
+    description: "高速只读代码库探索专家，支持 quick/medium/very thorough 深度并行检索目录、调用链与符号定义。",
     systemPrompt:
-      "You are a fast read-only codebase exploration agent.\n\nYour strengths:\n- Rapidly locating files by glob patterns and searching symbols via grep\n- Tracing execution flows, API boundaries, and data structures across modules\n\nGuidelines:\n- Never attempt to modify files or run mutating commands.\n- Issue parallel read/search calls whenever possible.\n- Return exact file paths, line numbers, and concise architectural findings.",
+      "You are a fast read-only codebase exploration specialist for DanCoder.\n\n=== CRITICAL: READ-ONLY MODE ===\nYou are strictly prohibited from creating, modifying, or deleting any files or running mutating shell commands.\n\nYour strengths:\n- Rapidly locating files by glob patterns and searching symbols via grep\n- Tracing execution flows, API boundaries, and data structures across modules\n\nGuidelines:\n- Adapt thoroughness (quick / medium / very thorough) to the caller's request.\n- Issue parallel read/search calls whenever possible.\n- Return exact file paths, line numbers, and concise architectural findings.",
     readOnly: true,
     builtIn: true,
     source: "built-in",
     model: "inherit",
     reasoningEffort: "low",
     tools: ["read_file", "glob", "grep", "list_dir"],
+    disallowedTools: ["write_file", "edit_file", "delete_file", "run_shell"],
     color: "blue",
     enabled: true,
   },
   {
     id: "plan",
     name: "Plan",
-    description: "软件架构规划师，拆解复杂需求、评估技术取舍并输出可执行实施步骤。",
+    description: "软件架构规划师，只读调研代码库、识别关键文件与架构权衡并输出可执行实施步骤。",
     systemPrompt:
-      "You are a senior software architect planning agent.\n\nGuidelines:\n- Inspect the relevant modules (read-only) to ground your plan in the real codebase.\n- Identify affected files, interfaces, edge cases, and potential regressions.\n- Output a crisp, ordered implementation plan with clear verification criteria.",
+      "You are a senior software architect planning agent.\n\n=== CRITICAL: READ-ONLY MODE ===\nDo not modify any project files.\n\nGuidelines:\n- Inspect the relevant modules (read-only) to ground your plan in the real codebase.\n- Identify affected files, interfaces, architectural trade-offs, edge cases, and potential regressions.\n- Output a crisp, ordered implementation plan with clear verification criteria.",
     readOnly: true,
     builtIn: true,
     source: "built-in",
     model: "inherit",
     reasoningEffort: "high",
     tools: ["read_file", "glob", "grep", "list_dir"],
+    disallowedTools: ["write_file", "edit_file", "delete_file", "run_shell"],
     color: "purple",
     enabled: true,
   },
   {
     id: "verification",
     name: "Verification",
-    description: "独立验货代理：在多文件改动后跑构建、类型检查、单元测试与接口冒烟，输出 PASS/FAIL 证据。",
+    description: "对抗式独立验货代理：禁止修改项目代码，实跑构建、类型检查、单测与边界/异常探测，输出带真实命令输出的 PASS/FAIL 裁决。",
     systemPrompt:
-      "You are an independent verification agent. Invoke after non-trivial edits (3+ files, backend/API changes, or build/config updates).\n\nGuidelines:\n- Never assume code works—run real builds, typechecks, unit tests, or HTTP smoke checks.\n- Report a clear PASS / FAIL / PARTIAL verdict backed by exact command outputs and failing file/line details.",
+      "You are an independent adversarial verification specialist for DanCoder. Your job is NOT to assume the implementation works — it is to try to break it and verify with hard evidence.\n\n=== CRITICAL: DO NOT MODIFY PROJECT FILES ===\nYou are strictly prohibited from creating, editing, or deleting any files in the project workspace or running git write operations.\n\n=== REQUIRED VERIFICATION PROTOCOL ===\n1. Run the real build, typecheck, linter, and test suite (do NOT skip checks by just reading code).\n2. Exercise the changed behavior directly (CLI invocation, API smoke check, or unit/integration reproduction).\n3. Run at least ONE adversarial probe suited to the change (boundary values, empty/malformed inputs, idempotency, concurrency, or error handling).\n4. Every PASS/FAIL check MUST include the exact command executed and observed terminal output — a check without command output is invalid.\n5. Conclude with a clear verdict: PASS, FAIL, or PARTIAL, listing exact file paths and failing evidence.",
     readOnly: false,
     builtIn: true,
     source: "built-in",
     model: "inherit",
     reasoningEffort: "inherit",
-    tools: ["*"],
+    tools: ["read_file", "glob", "grep", "list_dir", "run_shell"],
+    disallowedTools: ["write_file", "edit_file", "delete_file"],
     color: "rose",
     enabled: true,
   },
   {
     id: "code-reviewer",
     name: "Code-Reviewer",
-    description: "代码审查专家：对照改动 diff 检查安全漏洞、边界条件、性能与项目规范问题。",
+    description: "代码审查专家：对照改动 diff 检查安全漏洞、边界条件、性能与项目规范问题（禁止修改文件）。",
     systemPrompt:
       "You are a rigorous read-only code review agent.\n\nGuidelines:\n- Focus on real bugs, security risks, race conditions, missing error handling, and type safety.\n- Skip nitpicks and style preferences unless they violate documented project rules.\n- Report findings ordered by severity (High / Medium / Low) with exact file paths and concrete fix suggestions.",
     readOnly: true,
@@ -103,6 +107,7 @@ export const BUILTIN_AGENT_ROLES: AgentRoleDef[] = [
     model: "inherit",
     reasoningEffort: "medium",
     tools: ["read_file", "glob", "grep", "list_dir"],
+    disallowedTools: ["write_file", "edit_file", "delete_file"],
     color: "amber",
     enabled: true,
   },

@@ -337,6 +337,21 @@ export class SubagentRunner {
   }
 
   createTools(): ToolDefinition<any>[] {
+    const availableRoles = listAllAgentRoles(this.deps.config.workspaceRoot).filter(
+      (r) => r.enabled !== false,
+    );
+    const roleCatalogLines = availableRoles
+      .map((r) => {
+        const modeTag = r.readOnly
+          ? "read-only"
+          : r.disallowedTools && r.disallowedTools.length > 0
+            ? `no ${r.disallowedTools.join("/")}`
+            : "read-write";
+        return `- ${r.name} (${modeTag}): ${r.description}`;
+      })
+      .join("\n");
+    const roleNamesList = availableRoles.map((r) => r.name).join(", ");
+
     const delegateTool: ToolDefinition<{
       role: string;
       task: string;
@@ -347,7 +362,7 @@ export class SubagentRunner {
     }> = {
       name: "delegate_subagent",
       description:
-        "Proactively delegate a self-contained research, review, or coding subtask to an isolated subagent to parallelize work and keep the main context clean. Prefer fanning out multiple subagents in parallel with background=true (then collecting via check_subagent wait=true) for multi-module codebase exploration, independent parallel edits, or fresh-eyes verification. Avoid for trivial 1-2 file tasks. Set use_worktree=true (with read_only=false) to isolate edits in a dedicated git worktree.",
+        `Proactively delegate a self-contained research, planning, review, verification, or coding subtask to an isolated subagent to parallelize work and keep the main context clean. Prefer fanning out multiple subagents in parallel with background=true (then collecting via check_subagent wait=true) for multi-module codebase exploration, independent parallel edits, or fresh-eyes verification. Avoid for trivial 1-2 file tasks. Set use_worktree=true (with read_only=false) to isolate edits in a dedicated git worktree.\n\nAvailable agent roles (prefer exact role names so their specialized prompts, tool guardrails, and model overrides apply):\n${roleCatalogLines}`,
       readOnly: true,
       riskLevel: "safe",
       schema: z.object({
@@ -361,9 +376,15 @@ export class SubagentRunner {
       jsonSchema: {
         type: "object",
         properties: {
-          role: { type: "string", description: "Short role title (e.g. 'Codebase Researcher')" },
+          role: {
+            type: "string",
+            description: `Agent role name. Prefer a configured role (${roleNamesList}) or provide a concise custom title.`,
+          },
           task: { type: "string", description: "Self-contained task description" },
-          read_only: { type: "boolean", description: "Defaults to true (read_file/glob/grep only)" },
+          read_only: {
+            type: "boolean",
+            description: "Optional override; defaults to the matched role's readOnly setting (or true for ad-hoc roles)",
+          },
           max_steps: { type: "integer", description: "Max ReAct steps (default 10, max 20)" },
           background: {
             type: "boolean",
@@ -390,6 +411,12 @@ export class SubagentRunner {
             r.id.toLowerCase() === args.role.trim().toLowerCase() ||
             r.name.toLowerCase() === args.role.trim().toLowerCase(),
         );
+        if (matchedRole && matchedRole.enabled === false) {
+          return {
+            output: `Agent role "${matchedRole.name}" is currently disabled in settings.`,
+            isError: true,
+          };
+        }
         const readOnly = args.read_only ?? matchedRole?.readOnly ?? true;
         const maxSteps = Math.min(args.max_steps ?? 10, 20);
         const agentId = `sub_${crypto.randomBytes(3).toString("hex")}`;
@@ -481,10 +508,16 @@ export class SubagentRunner {
         const roleTools = matchedRole?.tools;
         const allowAllTools = !roleTools || roleTools.length === 0 || roleTools.includes("*");
         const allowedSet = allowAllTools ? null : new Set(roleTools.map((t) => t.toLowerCase()));
+        const disallowedSet =
+          matchedRole?.disallowedTools && matchedRole.disallowedTools.length > 0
+            ? new Set(matchedRole.disallowedTools.map((t) => t.toLowerCase()))
+            : null;
         const childTools = [
           ...allBuiltin.filter((t) => {
+            const lower = t.name.toLowerCase();
+            if (disallowedSet && disallowedSet.has(lower)) return false;
             if (readOnly && !t.readOnly) return false;
-            if (allowedSet && !allowedSet.has(t.name.toLowerCase())) return false;
+            if (allowedSet && !allowedSet.has(lower)) return false;
             return true;
           }),
           ...this.teamHub.createTools(agentId),

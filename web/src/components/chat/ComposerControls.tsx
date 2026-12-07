@@ -14,6 +14,7 @@ export const SLASH_HINTS = [
   { cmd: "/cost", desc: "查看 Token 预算、缓存命中率与美元费用" },
   { cmd: "/plugins reload", desc: "热重载全部 Mini-Cordis 插件" },
   { cmd: "/lsp", desc: "查看常驻 LSP 与 TS 引擎状态" },
+  { cmd: "/agents", desc: "查看内置与自定义 Agent 角色、模型与工具边界" },
   { cmd: "/permissions", desc: "查看或撤销已放行的工具权限规则" },
 ];
 

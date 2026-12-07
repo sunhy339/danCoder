@@ -18,6 +18,7 @@ import type {
 import { AgentEventBus } from "../core/eventBus.js";
 import { ContextManager, getEffectiveMaxContextTokens } from "../core/contextManager.js";
 import { checkUnmentionedSubprojectWrite } from "../core/workspaceBoundary.js";
+import { listAllAgentRoles } from "../desktop/routes/studioExtrasRoutes.js";
 import { OpenAICompatProvider } from "../core/llmProvider.js";
 import { AnthropicNativeProvider } from "../core/anthropicProvider.js";
 import { OpenAIResponsesProvider } from "../core/responsesProvider.js";
@@ -1464,6 +1465,20 @@ export class AgentController {
             return this.pluginLoader.scaffoldPlugin(parts[1], parts.slice(2).join(" ") || undefined);
           }
           return "Usage: /plugins [list | reload [name] | enable <name> | disable <name> | scaffold <name> [desc]]";
+        },
+        handleAgentsCommand: () => {
+          const roles = listAllAgentRoles(this.config.workspaceRoot);
+          const lines = roles.map((r) => {
+            const status = r.enabled === false ? "disabled" : "active";
+            const modelTag = r.model === "inherit" ? "inherit" : r.model;
+            const guard = r.readOnly
+              ? "read-only"
+              : r.disallowedTools && r.disallowedTools.length > 0
+                ? `no ${r.disallowedTools.join("/")}`
+                : "read-write";
+            return `- ${r.name} [${r.source}, ${status}] model=${modelTag} effort=${r.reasoningEffort} (${guard})\n  ${r.description}`;
+          });
+          return `Configured Agent Roles (${roles.length}):\n${lines.join("\n")}`;
         },
         handleSubagentsCommand: (arg: string) => this.subagentRunner.getSummary(arg),
         handleTasksCommand: (arg: string) => this.backgroundTasks.getSummary(arg),

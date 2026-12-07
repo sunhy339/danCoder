@@ -31,6 +31,7 @@ interface AgentRoleItem {
   model: string;
   reasoningEffort: AgentEffortPref;
   tools: string[];
+  disallowedTools?: string[];
   color: AgentColorId;
   enabled: boolean;
 }
@@ -387,6 +388,19 @@ export const AgentsSettingsSection: React.FC<{ models?: string[] }> = ({ models 
                   </span>
                 ))}
               </div>
+              {selectedAgent.disallowedTools && selectedAgent.disallowedTools.length > 0 && (
+                <div className="pt-1.5 flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11.5px] text-zinc-400">禁止工具:</span>
+                  {selectedAgent.disallowedTools.map((t) => (
+                    <span
+                      key={t}
+                      className="rounded-md border border-rose-200/80 bg-rose-50/70 px-2 py-0.5 font-mono text-[11.5px] text-rose-700"
+                    >
+                      {t}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>

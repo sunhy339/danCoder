@@ -50,6 +50,7 @@ const BUILTIN_COMMANDS: SuggestionItem[] = [
   { value: "/memory", label: "/memory", description: "View or record cross-session memory" },
   { value: "/mcp", label: "/mcp", description: "View connected MCP servers & tools" },
   { value: "/plugins", label: "/plugins [reload|enable|disable|scaffold]", description: "Manage Mini-Cordis plugins with hot-reload" },
+  { value: "/agents", label: "/agents", description: "List built-in & custom subagent roles, models, and tool guardrails" },
   { value: "/subagents", label: "/subagents [id|cleanup]", description: "Inspect subagent traces or cleanup worktrees" },
   { value: "/tasks", label: "/tasks [id|stop <id>]", description: "Manage background daemon tasks & logs" },
   { value: "/repomap", label: "/repomap [dir]", description: "Show ranked structural RepoMap of workspace" },

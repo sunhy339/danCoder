@@ -31,6 +31,7 @@ export interface SlashCommandContext {
   listMcpSummary(): string;
   handlePluginsCommand(arg: string): Promise<string> | string;
   handleSubagentsCommand(arg: string): string;
+  handleAgentsCommand?(): string;
   handleTasksCommand(arg: string): string;
   handleRepoMapCommand(arg: string): string;
   handleLspCommand(): string;
@@ -76,6 +77,7 @@ const BUILTIN_HELP = [
   "  /dream                      Run AutoDream 4-phase memory consolidation across recent sessions",
   "  /mcp                        Show connected MCP servers and external tools",
   "  /plugins [reload|enable|disable|scaffold]  Manage Mini-Cordis plugins with hot-reload",
+  "  /agents                     List built-in & custom subagent roles, models, and tool boundaries",
   "  /subagents [id|cleanup]     List subagents, inspect readable trace, or cleanup git worktrees",
   "  /tasks [id|stop <id>]       List background daemon tasks, view logs, or stop a task",
   "  /repomap [dir]              Display reference-ranked structural RepoMap of workspace",
@@ -243,6 +245,12 @@ export async function handleSlashCommand(
 
     case "plugins":
       return { handled: true, output: await ctx.handlePluginsCommand(arg) };
+
+    case "agents":
+      return {
+        handled: true,
+        output: ctx.handleAgentsCommand ? ctx.handleAgentsCommand() : "No agent roles registry available.",
+      };
 
     case "subagents":
       return { handled: true, output: ctx.handleSubagentsCommand(arg) };

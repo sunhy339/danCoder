@@ -130,8 +130,14 @@ export function renderMobileH5Html(): string {
     .msg.assistant pre { margin: 8px 0; padding: 10px 12px; border-radius: 10px; background: var(--code-bg); border: 1px solid var(--border); overflow-x: auto; font-family: ui-monospace, monospace; font-size: 12px; line-height: 1.5; }
     .msg.assistant code { font-family: ui-monospace, monospace; font-size: 13px; background: var(--code-bg); padding: 1px 5px; border-radius: 5px; }
     .msg.assistant pre code { background: none; padding: 0; }
-    .msg.notice { align-self: center; background: var(--surface); color: var(--muted); font-size: 12px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--border); }
-    .msg.error { align-self: stretch; background: rgba(225,29,72,.08); color: var(--rose); border: 1px solid rgba(225,29,72,.25); padding: 9px 12px; border-radius: 12px; font-size: 13px; }
+    .msg.notice { align-self: center; background: transparent; color: var(--muted); font-size: 12px; padding: 2px 6px; border: none; }
+    .msg.error { align-self: flex-start; max-width: 100%; background: transparent; color: var(--rose); border: none; padding: 2px 0; font-size: 13px; line-height: 1.55; }
+    .err-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .err-btn { background: transparent; border: none; padding: 2px 6px; border-radius: 6px; font-size: 12px; color: var(--muted); cursor: pointer; }
+    .err-btn:active { background: var(--surface-2); color: var(--text); }
+    .err-raw { margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); color: var(--muted); font-family: ui-monospace, monospace; font-size: 11px; white-space: pre-wrap; word-break: break-all; display: none; }
+    .err-raw.show { display: block; }
+    .mention-chip { display: inline-flex; align-items: center; padding: 1px 6px; margin: 0 2px; border-radius: 5px; background: #eaf3ff; color: #1456a8; font-size: 13px; font-weight: 500; }
     .msg-time { font-size: 11px; color: var(--muted); margin-top: 3px; opacity: .8; font-variant-numeric: tabular-nums; }
     .msg-time.user { align-self: flex-end; padding-right: 4px; }
     .msg-time.assistant { align-self: flex-start; }
@@ -768,11 +774,72 @@ export function renderMobileH5Html(): string {
       return (d.getMonth() + 1) + "月" + d.getDate() + "日 " + p(d.getHours()) + ":" + p(d.getMinutes());
     }
 
+    let lastUserPromptText = "";
+    function parseFriendlyError(raw) {
+      const text = String(raw || "Error").trim();
+      const m = /^HTTP\\s+(\\d{3})\\s*:\\s*(\\{[\\s\\S]*\\})$/i.exec(text);
+      if (m) {
+        try {
+          const parsed = JSON.parse(m[2]);
+          const msg = parsed && parsed.error && typeof parsed.error.message === "string"
+            ? parsed.error.message.replace(/\\s*\\(request id:[^)]+\\)/i, "").trim()
+            : "";
+          if (msg) return { summary: "HTTP " + m[1] + " · " + msg, raw: text };
+        } catch {}
+      }
+      return { summary: text, raw: null };
+    }
+    function formatUserBubbleHtml(raw) {
+      const safe = escHtml(String(raw || ""));
+      return safe
+        .replace(/(^|\\s)@(?:skill|mcp):([a-zA-Z0-9._-]+)/g, '$1<span class="mention-chip">@$2</span>')
+        .replace(/^(\\/(?:mcp:)?[a-zA-Z0-9._-]+)(?=$|\\s)/, '<span class="mention-chip">$1</span>');
+    }
     function appendMsg(cls, text, ts) {
       const div = document.createElement("div");
       div.className = "msg " + cls;
-      if (cls === "assistant") div.innerHTML = renderMiniMd(text);
-      else div.textContent = text;
+      if (cls === "assistant") {
+        div.innerHTML = renderMiniMd(text);
+      } else if (cls === "user") {
+        lastUserPromptText = String(text || "").trim() || lastUserPromptText;
+        div.innerHTML = formatUserBubbleHtml(text);
+      } else if (cls === "error") {
+        const parsed = parseFriendlyError(text);
+        const row = document.createElement("div");
+        row.className = "err-row";
+        const span = document.createElement("span");
+        span.textContent = parsed.summary;
+        row.appendChild(span);
+        if (parsed.raw) {
+          const rawBox = document.createElement("pre");
+          rawBox.className = "err-raw";
+          rawBox.textContent = parsed.raw;
+          const toggle = document.createElement("button");
+          toggle.type = "button";
+          toggle.className = "err-btn";
+          toggle.textContent = "详情";
+          toggle.onclick = () => rawBox.classList.toggle("show");
+          row.appendChild(toggle);
+          div.appendChild(row);
+          div.appendChild(rawBox);
+        } else {
+          div.appendChild(row);
+        }
+        if (lastUserPromptText) {
+          const retry = document.createElement("button");
+          retry.type = "button";
+          retry.className = "err-btn";
+          retry.textContent = "↻ 重试";
+          retry.onclick = () => {
+            if (!lastUserPromptText) return;
+            promptEl.value = lastUserPromptText;
+            sendBtn.click();
+          };
+          row.appendChild(retry);
+        }
+      } else {
+        div.textContent = text;
+      }
       streamEl.appendChild(div);
       if (ts && (cls === "user" || cls === "assistant")) {
         const t = document.createElement("div");
@@ -1045,8 +1112,13 @@ export function renderMobileH5Html(): string {
         } else if (ev.type === "agent_status" || ev.type === "status_update") {
           setBusy(Boolean(ev.state && ev.state !== "idle"));
         } else if (ev.type === "system_notice" && ev.message) {
-          if (!/^Switched (permission mode|model|reasoning effort|sandbox)/i.test(ev.message)) {
-            appendMsg("notice", ev.message);
+          const m = String(ev.message).trim();
+          if (/^(Interrupt signal sent|Turn interrupted)/i.test(m)) {
+            appendMsg("notice", "已停止");
+          } else if (
+            !/^(Switched (permission mode|model|reasoning effort|sandbox)|Auto-saved durable memory|AutoDream|\\[subagent:|Persisted allow rule|Loaded plugins|Connected MCP|Auto-verification|Verification gate|Doom loop)/i.test(m)
+          ) {
+            appendMsg("notice", m);
           }
         } else if (ev.type === "error") {
           appendMsg("error", ev.message || "Error");
@@ -1197,6 +1269,7 @@ export function renderMobileH5Html(): string {
     // Mobile H5 slash (commands + skills + MCP) and @ (skills + MCP + files) autocomplete
     const suggestPopEl = document.getElementById("suggestPop");
     const MOBILE_BUILTIN_CMDS = [
+      { cmd: "/agents", desc: "查看内置与自定义 Agent 角色" },
       { cmd: "/compact", desc: "压缩历史对话并释放上下文" },
       { cmd: "/plan", desc: "进入只读规划模式" },
       { cmd: "/execute", desc: "批准计划并执行" },
