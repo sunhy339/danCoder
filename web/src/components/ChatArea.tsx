@@ -98,6 +98,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 }) => {
   const [viewMode, setViewMode] = useState<"chat" | "trace">("chat");
   const [popoverIdx, setPopoverIdx] = useState(0);
+  const [slashMenuPinned, setSlashMenuPinned] = useState(false);
+  const popoverListRef = useRef<HTMLDivElement>(null);
   const [atFiles, setAtFiles] = useState<Array<{ path: string; isDir: boolean }>>([]);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [polishing, setPolishing] = useState(false);
@@ -415,13 +417,18 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     };
   }, [atQuery]);
 
-  const slashMatches =
-    input.startsWith("/") && !input.includes(" ")
-      ? SLASH_HINTS.filter((h) => h.cmd.startsWith(input.toLowerCase()))
-      : [];
+  const slashMatch = input.startsWith("/") ? /^\/([^\s]*)/.exec(input) : null;
+  const slashMenuOpen =
+    slashMatch !== null && (!input.includes(" ") || slashMenuPinned);
+  const slashMatches = slashMenuOpen
+    ? SLASH_HINTS.filter((h) => h.cmd.startsWith(`/${slashMatch[1]}`.toLowerCase()))
+    : [];
 
   useEffect(() => {
     setPopoverIdx(0);
+    if (!input.startsWith("/")) {
+      setSlashMenuPinned(false);
+    }
   }, [input]);
 
   const activePopoverMode: "at" | "slash" | null =
@@ -431,15 +438,37 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         ? "slash"
         : null;
 
+  const applySlashCommand = (cmd: string) => {
+    setSlashMenuPinned(false);
+    setInput((prev) => {
+      const trimmed = prev.trimStart();
+      if (trimmed.startsWith("/")) {
+        const rest = trimmed.replace(/^\/[^\s]*/, "").trimStart();
+        return rest ? `${cmd} ${rest}` : `${cmd} `;
+      }
+      return trimmed ? `${cmd} ${trimmed}` : `${cmd} `;
+    });
+    requestAnimationFrame(() => textareaRef.current?.focus());
+  };
+
   const acceptPopoverItem = (idx: number) => {
     if (activePopoverMode === "at" && atFiles[idx]) {
       const chosen = atFiles[idx].path;
       setInput((prev) => prev.replace(/@[^\s]*$/, `@${chosen} `));
       setAtFiles([]);
+      requestAnimationFrame(() => textareaRef.current?.focus());
     } else if (activePopoverMode === "slash" && slashMatches[idx]) {
-      setInput(slashMatches[idx].cmd + " ");
+      applySlashCommand(slashMatches[idx].cmd);
     }
   };
+
+  useEffect(() => {
+    if (!activePopoverMode) return;
+    const container = popoverListRef.current;
+    if (!container) return;
+    const activeEl = container.querySelector<HTMLElement>(`[data-popover-idx="${popoverIdx}"]`);
+    activeEl?.scrollIntoView({ block: "nearest" });
+  }, [activePopoverMode, popoverIdx]);
 
   const handleImageFiles = (files: FileList | null) => {
     if (!files) return;
@@ -696,15 +725,23 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
           {/* Keyboard-First Popover for @files or /commands */}
           {activePopoverMode && (
-            <div className="absolute bottom-full left-0 right-0 z-40 mb-2 overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-xl">
-              <div className="max-h-60 overflow-y-auto p-1">
+            <div
+              onMouseDown={(e) => e.preventDefault()}
+              className="absolute bottom-full left-0 right-0 z-40 mb-2 overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-xl"
+            >
+              <div ref={popoverListRef} className="max-h-60 overflow-y-auto p-1">
                 {activePopoverMode === "at"
                   ? atFiles.map((f, idx) => (
                       <button
                         key={f.path}
+                        type="button"
+                        data-popover-idx={idx}
+                        onMouseEnter={() => setPopoverIdx(idx)}
                         onClick={() => acceptPopoverItem(idx)}
-                        className={`flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-left text-[12.5px] cursor-pointer ${
-                          idx === popoverIdx ? "bg-zinc-100 text-zinc-900 font-medium" : "text-zinc-600 hover:bg-zinc-50"
+                        className={`flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-left text-[12.5px] cursor-pointer transition-colors ${
+                          idx === popoverIdx
+                            ? "bg-blue-50/90 text-blue-950 font-medium ring-1 ring-inset ring-blue-200/80"
+                            : "text-zinc-600 hover:bg-zinc-50"
                         }`}
                       >
                         <span className="inline-flex items-center gap-2 truncate font-mono">
@@ -721,9 +758,14 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   : slashMatches.map((h, idx) => (
                       <button
                         key={h.cmd}
+                        type="button"
+                        data-popover-idx={idx}
+                        onMouseEnter={() => setPopoverIdx(idx)}
                         onClick={() => acceptPopoverItem(idx)}
-                        className={`flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-left text-[12.5px] cursor-pointer ${
-                          idx === popoverIdx ? "bg-zinc-100 text-zinc-900 font-medium" : "text-zinc-600 hover:bg-zinc-50"
+                        className={`flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-left text-[12.5px] cursor-pointer transition-colors ${
+                          idx === popoverIdx
+                            ? "bg-blue-50/90 text-blue-950 font-medium ring-1 ring-inset ring-blue-200/80"
+                            : "text-zinc-600 hover:bg-zinc-50"
                         }`}
                       >
                         <span className="font-mono font-semibold text-blue-600">{h.cmd}</span>
@@ -837,6 +879,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   if (e.key === "Escape") {
                     e.preventDefault();
                     setAtFiles([]);
+                    setSlashMenuPinned(false);
                     return;
                   }
                 }
@@ -1028,9 +1071,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                                     <button
                                       key={h.cmd}
                                       onClick={() => {
-                                        setInput(`${h.cmd} `);
+                                        applySlashCommand(h.cmd);
                                         setShowPlusMenu(false);
-                                        textareaRef.current?.focus();
                                       }}
                                       className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] hover:bg-zinc-100 cursor-pointer"
                                     >
@@ -1129,8 +1171,19 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                             <button
                               onClick={() => {
                                 setShowPlusMenu(false);
-                                setInput("/");
-                                setTimeout(() => textareaRef.current?.focus(), 0);
+                                setSlashMenuPinned(true);
+                                setInput((prev) => {
+                                  if (!prev) return "/";
+                                  if (prev.startsWith("/")) return prev;
+                                  return `/ ${prev}`;
+                                });
+                                setTimeout(() => {
+                                  const ta = textareaRef.current;
+                                  if (ta) {
+                                    ta.focus();
+                                    ta.setSelectionRange(1, 1);
+                                  }
+                                }, 0);
                               }}
                               className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] text-zinc-700 hover:bg-zinc-100 transition-colors cursor-pointer"
                             >
