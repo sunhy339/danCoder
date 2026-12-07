@@ -248,6 +248,7 @@ export const ApprovalCard: React.FC<{
               value={reason}
               onChange={(e) => setReason(e.target.value)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || (e.nativeEvent as KeyboardEvent).keyCode === 229) return;
                 if (e.key === "Enter") {
                   e.preventDefault();
                   onResolve(item.request.callId, "deny", reason.trim() || undefined);
@@ -397,6 +398,7 @@ export const QuestionCard: React.FC<{
           value={custom}
           onChange={(e) => setCustom(e.target.value)}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || (e.nativeEvent as KeyboardEvent).keyCode === 229) return;
             if (e.key === "Enter" && (selected.length > 0 || custom.trim())) {
               e.preventDefault();
               onResolve(item.questionId, selected, custom.trim() || undefined, false);

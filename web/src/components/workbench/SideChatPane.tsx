@@ -15,6 +15,7 @@ import type { AppState } from "../../types";
 import { Dropdown, type DropdownOption } from "../Dropdown";
 import { PermissionModePopover } from "../chat/ComposerControls";
 import { MarkdownView } from "../MarkdownView";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../ui/dropdown-menu";
 
 const SIDE_EFFORT_OPTIONS: DropdownOption[] = [
   { value: "none", label: "无" },
@@ -241,43 +242,37 @@ export const SideChatPane: React.FC<SideChatPaneProps> = ({
           />
           <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
             <div className="relative flex items-center gap-1" ref={sidePlusRef}>
-              <button
-                type="button"
-                onClick={() => setShowSidePlusMenu((v) => !v)}
-                title="更多操作"
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] transition-colors cursor-pointer"
-              >
-                <Plus className="h-4 w-4" />
-              </button>
-              {showSidePlusMenu && (
-                <div className="absolute bottom-9 left-0 z-30 w-44 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] p-1 shadow-[var(--dc-shadow-overlay)] text-[12px]">
+              <DropdownMenu open={showSidePlusMenu} onOpenChange={setShowSidePlusMenu}>
+                <DropdownMenuTrigger asChild>
                   <button
                     type="button"
-                    onClick={() => {
-                      setShowSidePlusMenu(false);
+                    title="更多操作"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] transition-colors cursor-pointer outline-none"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" side="top" sideOffset={6} className="w-44">
+                  <DropdownMenuItem
+                    onSelect={() => {
                       setSideInput((prev) =>
                         prev ? `${prev}\n工作区: ${state.workspaceRoot}` : `工作区: ${state.workspaceRoot}\n`,
                       );
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer"
                   >
                     <Folder className="h-3.5 w-3.5 text-[var(--dc-muted)]" />
                     <span>插入工作区路径</span>
-                  </button>
-                  <button
-                    type="button"
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
                     disabled={sideMsgs.length === 0}
-                    onClick={() => {
-                      setShowSidePlusMenu(false);
-                      setSideMsgs([]);
-                    }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--dc-er-ink)] hover:bg-[var(--dc-er-soft)] disabled:opacity-40 cursor-pointer"
+                    onSelect={() => setSideMsgs([])}
+                    className="text-rose-600 focus:bg-rose-50 focus:text-rose-700"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     <span>清空临时对话</span>
-                  </button>
-                </div>
-              )}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
 
             <div className="flex flex-wrap items-center gap-1">

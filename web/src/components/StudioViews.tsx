@@ -931,6 +931,7 @@ export const CommandPalette: React.FC<{
   }, [query]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || (e.nativeEvent as KeyboardEvent).keyCode === 229) return;
     if (e.key === "Escape") {
       e.preventDefault();
       onClose();

@@ -1194,6 +1194,11 @@ export class AgentController {
         getReasoningEffort: () => this.config.reasoningEffort,
         setReasoningEffort: (effort: ReasoningEffort) => {
           this.config.reasoningEffort = effort;
+          try {
+            saveUserSettings({ reasoningEffort: effort });
+          } catch {
+            // non-fatal persistence failure
+          }
         },
         getPermissionMode: () => this.permissionGate.getMode(),
         setPermissionMode: (mode: PermissionMode) => {

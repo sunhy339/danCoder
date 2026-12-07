@@ -1127,6 +1127,22 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      const resolveSessionLocation = (
+        sessionId: string,
+      ): { sessionsDir: string; workspaceRoot: string } | null => {
+        const curDir = controller.config.sessionsDir;
+        if (SessionStore.listSessions(curDir, true).some((s) => s.sessionId === sessionId)) {
+          return { sessionsDir: curDir, workspaceRoot: controller.config.workspaceRoot };
+        }
+        for (const ws of workspaceRegistry.list()) {
+          const dir = getProjectSessionsDir(ws.path);
+          if (SessionStore.listSessions(dir, true).some((s) => s.sessionId === sessionId)) {
+            return { sessionsDir: dir, workspaceRoot: ws.path };
+          }
+        }
+        return null;
+      };
+
       if (method === "POST" && pathname === "/api/sessions/rename") {
         const body = await readJsonBody(req);
         const sessionId = String(body.sessionId ?? "").trim();
@@ -1135,7 +1151,8 @@ export async function startDesktopBridgeServer(
           sendJson(res, 400, { error: "sessionId and title are required" });
           return;
         }
-        const ok = SessionStore.renameSession(controller.config.sessionsDir, sessionId, title);
+        const loc = resolveSessionLocation(sessionId);
+        const ok = loc ? SessionStore.renameSession(loc.sessionsDir, sessionId, title) : false;
         if (!ok) {
           sendJson(res, 404, { error: "Session not found" });
           return;
@@ -1151,7 +1168,8 @@ export async function startDesktopBridgeServer(
           sendJson(res, 400, { error: "sessionId is required" });
           return;
         }
-        const ok = SessionStore.deleteSession(controller.config.sessionsDir, sessionId);
+        const loc = resolveSessionLocation(sessionId);
+        const ok = loc ? SessionStore.deleteSession(loc.sessionsDir, sessionId) : false;
         if (!ok) {
           sendJson(res, 404, { error: "Session not found" });
           return;
@@ -1168,9 +1186,13 @@ export async function startDesktopBridgeServer(
           sendJson(res, 400, { error: "sessionId is required" });
           return;
         }
+        const loc = resolveSessionLocation(sessionId) ?? {
+          sessionsDir: controller.config.sessionsDir,
+          workspaceRoot: controller.config.workspaceRoot,
+        };
         const store = new SessionStore(
-          controller.config.sessionsDir,
-          controller.config.workspaceRoot,
+          loc.sessionsDir,
+          loc.workspaceRoot,
           controller.config.model,
           sessionId,
         );
@@ -1178,7 +1200,7 @@ export async function startDesktopBridgeServer(
           sendJson(res, 404, { error: "Session not found" });
           return;
         }
-        const titlePath = path.join(controller.config.sessionsDir, sessionId, "title.txt");
+        const titlePath = path.join(loc.sessionsDir, sessionId, "title.txt");
         let title = sessionId;
         try {
           if (fs.existsSync(titlePath)) {

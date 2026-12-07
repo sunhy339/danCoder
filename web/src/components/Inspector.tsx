@@ -31,6 +31,7 @@ import { GitReviewPane } from "./workbench/GitReviewPane";
 import { SideChatPane } from "./workbench/SideChatPane";
 import { PreviewBrowserPane } from "./workbench/PreviewBrowserPane";
 import { InlineFeedbackBanner } from "./ui/ConfirmModal";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { ZoomableImage } from "./ui/ZoomableImage";
 import { DataTablePreview } from "./ui/DataTablePreview";
 import { getFileBadge, normalizeWorkspaceFullPath, resolveBrowserTarget } from "../lib/workbenchUtils";
@@ -542,97 +543,63 @@ export const Inspector: React.FC<InspectorProps> = ({
 
         {/* + Action Menu Button */}
         <div className={`relative shrink-0 ${isElectron ? "electron-no-drag" : ""}`} ref={plusMenuRef}>
-          <button
-            onClick={() => setShowPlusMenu((v) => !v)}
-            title="新建工作台标签页"
-            className={`rounded-md p-1.5 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900 cursor-pointer ${
-              showPlusMenu ? "bg-zinc-200/70 text-zinc-900" : ""
-            }`}
-          >
-            <Plus className="h-4 w-4" />
-          </button>
-
-          {showPlusMenu && (
-            <div className="absolute right-0 top-9 z-40 w-56 rounded-2xl border border-zinc-200/90 bg-white p-1.5 shadow-xl text-[13px]">
+          <DropdownMenu open={showPlusMenu} onOpenChange={setShowPlusMenu}>
+            <DropdownMenuTrigger asChild>
               <button
-                onClick={() => {
-                  setShowPlusMenu(false);
-                  openSingletonTab("side_chat", "侧边聊天");
-                }}
-                className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-zinc-800 hover:bg-zinc-100 cursor-pointer"
+                type="button"
+                title="新建工作台标签页"
+                className={`rounded-md p-1.5 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900 cursor-pointer outline-none ${
+                  showPlusMenu ? "bg-zinc-200/70 text-zinc-900" : ""
+                }`}
               >
+                <Plus className="h-4 w-4" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" side="bottom" sideOffset={6} className="w-56">
+              <DropdownMenuItem onSelect={() => openSingletonTab("side_chat", "侧边聊天")} className="justify-between">
                 <span className="inline-flex items-center gap-2.5">
                   <MessageSquare className="h-4 w-4 text-zinc-500" />
                   <span>侧边聊天</span>
                 </span>
-              </button>
-
-              <button
+              </DropdownMenuItem>
+              <DropdownMenuItem
                 disabled={!isGitRepo}
-                onClick={() => {
-                  setShowPlusMenu(false);
-                  openSingletonTab("review", "审查");
-                }}
-                className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left transition-colors ${
-                  isGitRepo
-                    ? "text-zinc-800 hover:bg-zinc-100 cursor-pointer"
-                    : "text-zinc-300 cursor-not-allowed"
-                }`}
+                onSelect={() => openSingletonTab("review", "审查")}
+                className="justify-between"
               >
                 <span className="inline-flex items-center gap-2.5">
-                  <GitCompare className="h-4 w-4" />
+                  <GitCompare className="h-4 w-4 text-zinc-500" />
                   <span>审查</span>
                 </span>
                 {!isGitRepo ? (
-                  <span className="text-[11.5px] text-zinc-300">不是 Git 仓库</span>
+                  <span className="text-[11px] text-zinc-400">不是 Git 仓库</span>
                 ) : (
                   <span className="font-mono text-[11px] text-zinc-400">{gitChanges.length}</span>
                 )}
-              </button>
-
-              <button
-                onClick={() => {
-                  setShowPlusMenu(false);
-                  openNewTerminalTab();
-                }}
-                className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-zinc-800 hover:bg-zinc-100 cursor-pointer"
-              >
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => openNewTerminalTab()} className="justify-between">
                 <span className="inline-flex items-center gap-2.5">
                   <Terminal className="h-4 w-4 text-zinc-500" />
                   <span>终端</span>
                 </span>
-                <span className="font-mono text-[11.5px] text-zinc-400">Ctrl+`</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  setShowPlusMenu(false);
-                  openSingletonTab("browser", "新标签页");
-                }}
-                className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-zinc-800 hover:bg-zinc-100 cursor-pointer"
-              >
+                <span className="font-mono text-[11px] text-zinc-400">Ctrl+`</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => openSingletonTab("browser", "新标签页")} className="justify-between">
                 <span className="inline-flex items-center gap-2.5">
                   <Globe className="h-4 w-4 text-zinc-500" />
                   <span>浏览器</span>
                 </span>
-                <span className="font-mono text-[11.5px] text-zinc-400">Ctrl+T</span>
-              </button>
-
-              <button
-                onClick={() => {
-                  setShowPlusMenu(false);
-                  openSingletonTab("files", "文件");
-                }}
-                className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-zinc-800 hover:bg-zinc-100 cursor-pointer"
-              >
+                <span className="font-mono text-[11px] text-zinc-400">Ctrl+T</span>
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => openSingletonTab("files", "文件")} className="justify-between">
                 <span className="inline-flex items-center gap-2.5">
                   <Folder className="h-4 w-4 text-zinc-500" />
                   <span>文件</span>
                 </span>
-                <span className="font-mono text-[11.5px] text-zinc-400">Ctrl+P</span>
-              </button>
-            </div>
-          )}
+                <span className="font-mono text-[11px] text-zinc-400">Ctrl+P</span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
 

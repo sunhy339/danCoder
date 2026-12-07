@@ -262,21 +262,21 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
       0,
     reasoningEffort:
       overrides.reasoningEffort ??
-      envEffort ??
       projectSettings.reasoningEffort ??
       userSettings.reasoningEffort ??
+      envEffort ??
       "medium",
     permissionMode:
       overrides.permissionMode ??
-      envPerm ??
       projectSettings.permissionMode ??
       userSettings.permissionMode ??
+      envPerm ??
       "default",
     sandboxMode:
       overrides.sandboxMode ??
-      envSandbox ??
       projectSettings.sandboxMode ??
       userSettings.sandboxMode ??
+      envSandbox ??
       "local",
     dockerImage:
       overrides.dockerImage ?? projectSettings.dockerImage ?? userSettings.dockerImage ?? "node:22-alpine",

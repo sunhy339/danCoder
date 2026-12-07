@@ -583,6 +583,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                 onChange={(e) => setRenameDraft(e.target.value)}
                                 onBlur={submitRename}
                                 onKeyDown={(e) => {
+                                  if (e.nativeEvent.isComposing || (e.nativeEvent as KeyboardEvent).keyCode === 229) return;
                                   if (e.key === "Enter") submitRename();
                                   if (e.key === "Escape") setRenamingSessionId(null);
                                 }}
