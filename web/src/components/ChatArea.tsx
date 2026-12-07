@@ -400,6 +400,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     () => new Set((state.mcpServers ?? []).map((m) => m.name)),
     [state.mcpServers],
   );
+  const knownCommandNames = useMemo(
+    () => new Set(SLASH_HINTS.map((h) => h.cmd)),
+    [],
+  );
 
   const atSource = textBeforeCaret !== null ? textBeforeCaret : input;
   const atMatch = /(?:^|\s)@([^\s]*)$/.exec(atSource);
@@ -1005,6 +1009,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               value={input}
               knownSkillNames={knownSkillNames}
               knownMcpNames={knownMcpNames}
+              knownCommandNames={knownCommandNames}
               onChange={(next, beforeCaret) => {
                 historyIdxRef.current = -1;
                 setInput(next);
@@ -1210,13 +1215,13 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                                     <button
                                       key={h.cmd}
                                       onClick={() => {
-                                        applySlashCommand(h.cmd);
+                                        applySlashCommand(h.cmd, h.kind);
                                         setShowPlusMenu(false);
                                       }}
                                       className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] hover:bg-zinc-100 cursor-pointer"
                                     >
-                                      <span className="font-mono font-medium text-blue-600">{h.cmd}</span>
-                                      <span className="truncate text-[11.5px] text-zinc-500">{h.desc}</span>
+                                      <span className="font-medium text-zinc-900">{h.cmd}</span>
+                                      <span className="truncate text-[11.5px] text-zinc-400">{h.desc}</span>
                                     </button>
                                   ))}
                                 </div>
@@ -1317,7 +1322,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                                   return `/ ${prev}`;
                                 });
                                 setTimeout(() => {
-                                  composerRef.current?.focus(true);
+                                  composerRef.current?.focusAfterLeadingSlash();
                                 }, 0);
                               }}
                               className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] text-zinc-700 hover:bg-zinc-100 transition-colors cursor-pointer"
@@ -1397,6 +1402,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   <button
                     onClick={() => {
                       recordInputHistory(input);
+                      setTextBeforeCaret(null);
                       onSend(undefined, { agentTeam: agentTeamEnabled });
                     }}
                     disabled={!input.trim() && images.length === 0}

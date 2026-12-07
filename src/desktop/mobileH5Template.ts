@@ -1236,8 +1236,7 @@ export function renderMobileH5Html(): string {
               tagCls: "skill",
               desc: s.description || "技能",
               apply: () => {
-                const before = val.replace(/@[^\\s]*$/, "").trim();
-                promptEl.value = before ? val.replace(/@[^\\s]*$/, "@skill:" + s.name + " ") : "/" + s.name + " ";
+                promptEl.value = val.replace(/@[^\\s]*$/, "@skill:" + s.name + " ");
               },
             })),
           });
@@ -1252,8 +1251,7 @@ export function renderMobileH5Html(): string {
               tagCls: "mcp",
               desc: m.toolCount > 0 ? "MCP 服务 · " + m.toolCount + " 个工具" : "MCP 服务",
               apply: () => {
-                const before = val.replace(/@[^\\s]*$/, "").trim();
-                promptEl.value = before ? val.replace(/@[^\\s]*$/, "@mcp:" + m.name + " ") : "/mcp:" + m.name + " ";
+                promptEl.value = val.replace(/@[^\\s]*$/, "@mcp:" + m.name + " ");
               },
             })),
           });

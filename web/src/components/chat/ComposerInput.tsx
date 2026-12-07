@@ -4,6 +4,7 @@ export type ComposerChipKind = "skill" | "mcp" | "file" | "folder" | "command";
 
 export interface ComposerInputHandle {
   focus: (moveToEnd?: boolean) => void;
+  focusAfterLeadingSlash: () => void;
   insertAtChip: (token: string, label: string, kind: ComposerChipKind) => void;
   insertLeadingSlashChip: (token: string, label: string, kind: ComposerChipKind) => void;
   getTextBeforeCaret: () => string;
@@ -22,6 +23,7 @@ interface ComposerInputProps {
   className?: string;
   knownSkillNames?: Set<string>;
   knownMcpNames?: Set<string>;
+  knownCommandNames?: Set<string>;
 }
 
 const ICON_SVG: Record<ComposerChipKind, string> = {
@@ -119,6 +121,7 @@ function renderValueIntoEditor(
   value: string,
   knownSkillNames?: Set<string>,
   knownMcpNames?: Set<string>,
+  knownCommandNames?: Set<string>,
 ): void {
   el.innerHTML = "";
   if (!value) return;
@@ -133,7 +136,7 @@ function renderValueIntoEditor(
 
   let cursor = 0;
 
-  // Check leading /skill or /mcp:server token when followed by space (i.e. already committed)
+  // Check leading /skill, /mcp:server, or /command token when followed by space (i.e. already committed)
   const leadingSlash = /^\/(mcp:[a-zA-Z0-9._-]+|[a-zA-Z0-9._-]+)(?=\s)/.exec(value);
   if (leadingSlash) {
     const full = leadingSlash[0];
@@ -144,6 +147,9 @@ function renderValueIntoEditor(
       cursor = full.length;
     } else if (knownSkillNames?.has(body)) {
       el.appendChild(createChipElement(full, `/${body}`, "skill"));
+      cursor = full.length;
+    } else if (knownCommandNames?.has(full)) {
+      el.appendChild(createChipElement(full, full, "command"));
       cursor = full.length;
     }
   }
@@ -231,6 +237,7 @@ export const ComposerInput = React.forwardRef<ComposerInputHandle, ComposerInput
       className,
       knownSkillNames,
       knownMcpNames,
+      knownCommandNames,
     },
     ref,
   ) {
@@ -244,15 +251,15 @@ export const ComposerInput = React.forwardRef<ComposerInputHandle, ComposerInput
       if (!el) return;
       if (value === lastSerializedRef.current) return;
       lastSerializedRef.current = value;
-      renderValueIntoEditor(el, value, knownSkillNames, knownMcpNames);
-    }, [value, knownSkillNames, knownMcpNames]);
+      renderValueIntoEditor(el, value, knownSkillNames, knownMcpNames, knownCommandNames);
+    }, [value, knownSkillNames, knownMcpNames, knownCommandNames]);
 
     // Initial mount sync
     useEffect(() => {
       const el = editorRef.current;
       if (!el) return;
       if (value) {
-        renderValueIntoEditor(el, value, knownSkillNames, knownMcpNames);
+        renderValueIntoEditor(el, value, knownSkillNames, knownMcpNames, knownCommandNames);
         lastSerializedRef.current = value;
       }
       // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -275,6 +282,25 @@ export const ComposerInput = React.forwardRef<ComposerInputHandle, ComposerInput
         if (moveToEnd) {
           placeCaretAtEnd(el);
         }
+      },
+
+      focusAfterLeadingSlash() {
+        const el = editorRef.current;
+        if (!el) return;
+        el.focus();
+        const first = el.firstChild;
+        if (first && first.nodeType === Node.TEXT_NODE && (first.textContent ?? "").startsWith("/")) {
+          const sel = window.getSelection();
+          if (sel) {
+            const range = document.createRange();
+            range.setStart(first, 1);
+            range.collapse(true);
+            sel.removeAllRanges();
+            sel.addRange(range);
+            return;
+          }
+        }
+        placeCaretAtEnd(el);
       },
 
       getTextBeforeCaret() {
@@ -338,7 +364,7 @@ export const ComposerInput = React.forwardRef<ComposerInputHandle, ComposerInput
             : current
               ? `${current} ${token} `
               : `${token} `;
-          renderValueIntoEditor(el, next, knownSkillNames, knownMcpNames);
+          renderValueIntoEditor(el, next, knownSkillNames, knownMcpNames, knownCommandNames);
           placeCaretAtEnd(el);
         }
 
@@ -361,7 +387,7 @@ export const ComposerInput = React.forwardRef<ComposerInputHandle, ComposerInput
         el.appendChild(space);
         if (rest) {
           const restFrag = document.createElement("div");
-          renderValueIntoEditor(restFrag, rest, knownSkillNames, knownMcpNames);
+          renderValueIntoEditor(restFrag, rest, knownSkillNames, knownMcpNames, knownCommandNames);
           while (restFrag.firstChild) {
             el.appendChild(restFrag.firstChild);
           }
@@ -418,12 +444,49 @@ export const ComposerInput = React.forwardRef<ComposerInputHandle, ComposerInput
             }
           }}
           onKeyDown={(e) => {
+            const isComposing = e.nativeEvent.isComposing || e.keyCode === 229;
             // Insert plain newline on Shift+Enter consistently
-            if (e.key === "Enter" && e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+            if (e.key === "Enter" && e.shiftKey && !isComposing) {
               e.preventDefault();
               document.execCommand("insertLineBreak");
               emitChange();
               return;
+            }
+            // Atomic Backspace / Delete for adjacent contentEditable="false" chips
+            if (!isComposing && (e.key === "Backspace" || e.key === "Delete")) {
+              const el = editorRef.current;
+              const sel = window.getSelection();
+              if (el && sel && sel.rangeCount > 0) {
+                const range = sel.getRangeAt(0);
+                if (range.collapsed && el.contains(range.startContainer)) {
+                  const node = range.startContainer;
+                  const offset = range.startOffset;
+                  let targetChip: HTMLElement | null = null;
+                  if (e.key === "Backspace") {
+                    if (node.nodeType === Node.TEXT_NODE && offset === 0) {
+                      const prev = node.previousSibling;
+                      if (prev instanceof HTMLElement && prev.dataset.token) targetChip = prev;
+                    } else if (node.nodeType === Node.ELEMENT_NODE && offset > 0) {
+                      const prev = node.childNodes[offset - 1];
+                      if (prev instanceof HTMLElement && prev.dataset.token) targetChip = prev;
+                    }
+                  } else {
+                    if (node.nodeType === Node.TEXT_NODE && offset === (node.textContent?.length ?? 0)) {
+                      const next = node.nextSibling;
+                      if (next instanceof HTMLElement && next.dataset.token) targetChip = next;
+                    } else if (node.nodeType === Node.ELEMENT_NODE && offset < node.childNodes.length) {
+                      const next = node.childNodes[offset];
+                      if (next instanceof HTMLElement && next.dataset.token) targetChip = next;
+                    }
+                  }
+                  if (targetChip) {
+                    e.preventDefault();
+                    targetChip.remove();
+                    emitChange();
+                    return;
+                  }
+                }
+              }
             }
             onKeyDown?.(e);
           }}

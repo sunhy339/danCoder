@@ -301,7 +301,10 @@ export class SessionStore {
                 .replace(/<relevant-memories>[\s\S]*?<\/relevant-memories>/gi, "")
                 .replace(/<hook-context>[\s\S]*?<\/hook-context>/gi, "")
                 .replace(/<agent_team_directive>[\s\S]*?<\/agent_team_directive>/gi, "")
+                .replace(/<skill-activated\b[\s\S]*?<\/skill-activated>/gi, "")
+                .replace(/<mcp_directive\b[\s\S]*?<\/mcp_directive>/gi, "")
                 .replace(/<attached_(?:directory|file)\b[\s\S]*$/i, "")
+                .replace(/@(?:skill|mcp):([a-zA-Z0-9._-]+)/g, "@$1")
                 .replace(/\s+/g, " ")
                 .trim();
               preview = cleaned.slice(0, 60);
