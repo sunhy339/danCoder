@@ -1137,8 +1137,24 @@ export async function startDesktopBridgeServer(
       }
 
       if (method === "GET" && pathname === "/api/models") {
-        const models = await controller.listAvailableModels(false);
-        sendJson(res, 200, { models });
+        const includeRemote = parsedUrl.searchParams.get("remote") === "1";
+        if (includeRemote) {
+          const models = await controller.listAvailableModels(false);
+          sendJson(res, 200, { models });
+          return;
+        }
+        const configured: string[] = [];
+        const pushUnique = (m?: string | null) => {
+          const v = typeof m === "string" ? m.trim() : "";
+          if (v && !configured.includes(v)) configured.push(v);
+        };
+        pushUnique(controller.config.model);
+        for (const p of controller.config.providers ?? []) {
+          pushUnique(p.defaultModel);
+        }
+        pushUnique(controller.config.fastModel);
+        pushUnique(controller.config.fallbackModel);
+        sendJson(res, 200, { models: configured });
         return;
       }
 
