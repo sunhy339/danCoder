@@ -985,17 +985,23 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           {/* Composer Dock Card */}
           <div className="rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-4 py-3 shadow-[var(--dc-shadow-composer)] focus-within:border-[var(--dc-border-strong)] transition-[border-color,box-shadow] duration-150">
             {images.length > 0 && (
-              <div className="mb-2 flex flex-wrap gap-1.5">
+              <div className="mb-2.5 flex flex-wrap gap-2">
                 {images.map((img, i) => (
                   <div
                     key={i}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11.5px] font-mono text-zinc-600"
+                    title={img.path}
+                    className="group relative h-16 w-16 shrink-0"
                   >
-                    <img src={img.dataUrl} alt="" className="h-5 w-5 rounded object-cover" />
-                    <span className="max-w-[140px] truncate">{img.path}</span>
+                    <img
+                      src={img.dataUrl}
+                      alt={img.path}
+                      className="h-full w-full rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] object-cover shadow-2xs"
+                    />
                     <button
+                      type="button"
                       onClick={() => setImages((prev) => prev.filter((_, idx) => idx !== i))}
-                      className="text-zinc-400 hover:text-rose-500 cursor-pointer"
+                      title="移除图片"
+                      className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-zinc-900/75 text-white shadow-sm transition-colors hover:bg-rose-500 cursor-pointer"
                     >
                       <X className="h-3 w-3" />
                     </button>

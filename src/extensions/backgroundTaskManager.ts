@@ -101,12 +101,36 @@ export class BackgroundTaskManager {
     }
   }
 
+  private nextTaskSeq = 1;
+
+  private allocateTaskId(label?: string): string {
+    const slug = (label || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 28);
+    if (slug) {
+      let candidate = slug;
+      let suffix = 2;
+      while (this.tasks.has(candidate)) {
+        candidate = `${slug}-${suffix++}`;
+      }
+      return candidate;
+    }
+    let candidate = `task-${this.nextTaskSeq++}`;
+    while (this.tasks.has(candidate)) {
+      candidate = `task-${this.nextTaskSeq++}`;
+    }
+    return candidate;
+  }
+
   startTask(command: string, label?: string): BackgroundTaskRecord {
     if (isCatastrophicCommand(command)) {
       throw new Error("Blocked catastrophic shell command by security guard.");
     }
 
-    const id = `bg_${crypto.randomBytes(3).toString("hex")}`;
+    const id = this.allocateTaskId(label);
     const isWin = process.platform === "win32";
     const file = isWin ? "powershell.exe" : "/bin/sh";
     const args = isWin

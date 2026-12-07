@@ -537,7 +537,7 @@ describe("extensions: skill_loader, memory_store, mcp_client", () => {
       ctx,
     );
     expect(startRes.isError).toBeFalsy();
-    const match = /(bg_[a-f0-9]+)/.exec(startRes.output);
+    const match = /Started background task ([^\s(]+)/.exec(startRes.output);
     expect(match).not.toBeNull();
     const taskId = match![1];
 
