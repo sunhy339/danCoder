@@ -291,6 +291,7 @@ export class ReActLoop {
     let verificationNudged = false;
     let planCompletionNudged = false;
     let verifierGateRan = false;
+    let lastContextTokens = 0;
 
     while (true) {
       if (abortSignal.aborted) {
@@ -451,6 +452,7 @@ export class ReActLoop {
         }
       }
 
+      lastContextTokens = built.estimatedTokens;
       this.emitStatus("thinking", step, built.estimatedTokens, activeModelOverride);
 
       // 2. DECIDE: Stream from LLMProvider (with speculative StreamingToolExecutor for safe leading reads)
@@ -1186,7 +1188,7 @@ export class ReActLoop {
       }
     }
 
-    this.emitStatus("idle", step, 0, activeModelOverride);
+    this.emitStatus("idle", step, lastContextTokens, activeModelOverride);
     this.eventBus.emit({
       type: "turn_end",
       turnId,

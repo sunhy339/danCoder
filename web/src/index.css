@@ -272,10 +272,15 @@ html.dark .bg-amber-50, html.dark .bg-amber-50\/60 { background-color: rgba(210,
   padding-left: 1.35rem;
   margin: 0.45rem 0;
 }
-.dc-md ul ul {
+.dc-md ul ul,
+.dc-md ol ul {
   list-style: circle;
-  padding-left: 1.35rem;
-  margin: 0.2rem 0 0.25rem;
+  padding-left: 1.15rem;
+  margin: 0.15rem 0 0.2rem;
+}
+.dc-md ul ul li,
+.dc-md ol ul li {
+  margin: 0.12rem 0;
 }
 .dc-md ul ul ul {
   list-style: square;

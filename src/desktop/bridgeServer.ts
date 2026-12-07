@@ -439,7 +439,9 @@ export async function startDesktopBridgeServer(
   const unsubscribe = controller.eventBus.subscribe((ev: AgentEvent) => {
     if (ev.type === "status_update") {
       const runningSid = controller.getRunningSessionId() ?? controller.getSessionId();
-      sessionContextTokens.set(runningSid, ev.contextTokens);
+      if (ev.contextTokens > 0) {
+        sessionContextTokens.set(runningSid, ev.contextTokens);
+      }
       broadcast(ev as unknown as Record<string, unknown>);
       return;
     }

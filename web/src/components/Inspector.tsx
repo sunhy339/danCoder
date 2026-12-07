@@ -615,10 +615,39 @@ export const Inspector: React.FC<InspectorProps> = ({
       </div>
 
       {/* Tab Content */}
-      <div className="flex-1 overflow-hidden">
+      <div className="relative flex-1 overflow-hidden">
         {panelError && (
           <div className="px-3 pt-2">
             <InlineFeedbackBanner message={panelError} onDismiss={() => setPanelError(null)} />
+          </div>
+        )}
+        {openTabs.some((t) => t.kind === "browser") && (
+          <div className={currentOpenTab?.kind === "browser" ? "h-full w-full" : "hidden"}>
+            <PreviewBrowserPane
+              isElectron={isElectron}
+              browserInput={browserInput}
+              setBrowserInput={setBrowserInput}
+              browserUrl={browserUrl}
+              browserHistory={browserHistory}
+              browserHistIdx={browserHistIdx}
+              browserRefreshKey={browserRefreshKey}
+              onBack={() => {
+                if (browserHistIdx <= 0) return;
+                const idx = browserHistIdx - 1;
+                setBrowserHistIdx(idx);
+                setBrowserUrl(browserHistory[idx]);
+                setBrowserInput(browserHistory[idx]);
+              }}
+              onForward={() => {
+                if (browserHistIdx >= browserHistory.length - 1) return;
+                const idx = browserHistIdx + 1;
+                setBrowserHistIdx(idx);
+                setBrowserUrl(browserHistory[idx]);
+                setBrowserInput(browserHistory[idx]);
+              }}
+              onRefresh={() => setBrowserRefreshKey((k) => k + 1)}
+              onNavigate={navigateBrowser}
+            />
           </div>
         )}
         {!currentOpenTab ? (
@@ -631,7 +660,7 @@ export const Inspector: React.FC<InspectorProps> = ({
               打开文件树
             </button>
           </div>
-        ) : currentOpenTab.kind === "terminal" ? (
+        ) : currentOpenTab.kind === "browser" ? null : currentOpenTab.kind === "terminal" ? (
           <Suspense fallback={<div className="flex h-full items-center justify-center text-[12px] text-zinc-400">加载终端中...</div>}>
             <TerminalDrawer
               embedded
@@ -646,32 +675,6 @@ export const Inspector: React.FC<InspectorProps> = ({
             models={models}
             onQuickCommand={onQuickCommand}
             onReportError={setPanelError}
-          />
-        ) : currentOpenTab.kind === "browser" ? (
-          <PreviewBrowserPane
-            isElectron={isElectron}
-            browserInput={browserInput}
-            setBrowserInput={setBrowserInput}
-            browserUrl={browserUrl}
-            browserHistory={browserHistory}
-            browserHistIdx={browserHistIdx}
-            browserRefreshKey={browserRefreshKey}
-            onBack={() => {
-              if (browserHistIdx <= 0) return;
-              const idx = browserHistIdx - 1;
-              setBrowserHistIdx(idx);
-              setBrowserUrl(browserHistory[idx]);
-              setBrowserInput(browserHistory[idx]);
-            }}
-            onForward={() => {
-              if (browserHistIdx >= browserHistory.length - 1) return;
-              const idx = browserHistIdx + 1;
-              setBrowserHistIdx(idx);
-              setBrowserUrl(browserHistory[idx]);
-              setBrowserInput(browserHistory[idx]);
-            }}
-            onRefresh={() => setBrowserRefreshKey((k) => k + 1)}
-            onNavigate={navigateBrowser}
           />
         ) : currentOpenTab.kind === "review" ? (
           <GitReviewPane

@@ -82,7 +82,8 @@ export const PreviewBrowserPane: React.FC<PreviewBrowserPaneProps> = ({
       {browserUrl ? (
         isElectron ? (
           <webview
-            key={`${browserUrl}:${browserRefreshKey}`}
+            key={browserRefreshKey}
+            partition="persist:dancoder-preview"
             src={browserUrl.startsWith("/") ? `${window.location.origin}${browserUrl}` : browserUrl}
             className="h-full w-full flex-1 bg-white"
           />
