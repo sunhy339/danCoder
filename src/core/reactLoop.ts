@@ -556,9 +556,9 @@ export class ReActLoop {
               continue;
             }
           }
-          // Automatic Model Fallback on 503/529/model_not_available/overloaded
+          // Automatic Model Fallback ONLY when user explicitly configured `fallbackModel` (never silently downgrade main coding turns to `fastModel`)
           const currentEffectiveModel = activeModelOverride || this.config.model;
-          const candidateFallback = (this.config.fallbackModel || this.config.fastModel || "").trim();
+          const candidateFallback = (this.config.fallbackModel || "").trim();
           if (
             !activeModelOverride &&
             candidateFallback &&
@@ -681,8 +681,7 @@ export class ReActLoop {
               step -= 1;
               continue;
             }
-            const candidateFallback =
-              (this.config.fallbackModel ?? "").trim() || (this.config.fastModel ?? "").trim();
+            const candidateFallback = (this.config.fallbackModel ?? "").trim();
             const currentEffectiveModel = activeModelOverride ?? this.config.model;
             if (
               candidateFallback &&

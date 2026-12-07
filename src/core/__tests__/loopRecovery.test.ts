@@ -477,4 +477,32 @@ describe("File #01 Deep Audit Fixes (query.ts vs reactLoop.ts)", () => {
     expect(isHandingBackToUser("Currently blocked by missing API key. Please confirm how to proceed.")).toBe(true);
     expect(isHandingBackToUser("已修改 src/app.ts 并完成了登录接口。")).toBe(false);
   });
+
+  it("never silently downgrades main turns to fastModel when fallbackModel is unset", async () => {
+    const { root, sessionsDir, config } = makeTempConfig({
+      model: "primary-sol",
+      fastModel: "fast-luna",
+      fallbackModel: undefined,
+    });
+    const bus = new AgentEventBus();
+    const events: AgentEvent[] = [];
+    bus.subscribe((ev) => events.push(ev));
+    const session = new SessionStore(sessionsDir, root, config.model);
+    const cm = new ContextManager(config);
+    const seenModels: string[] = [];
+
+    const provider: LLMProvider = {
+      name: "mock-no-fast-fallback",
+      async *stream(payload: LLMRequestPayload): AsyncIterable<StreamChunk> {
+        seenModels.push(payload.model);
+        throw new ProviderHTTPError(503, "primary overloaded");
+      },
+    };
+
+    const loop = new ReActLoop(config, cm, provider, noopPipeline, bus, () => [], () => 0);
+    await expect(
+      loop.runTurn(session, "Implement feature", new AbortController().signal),
+    ).rejects.toThrow("primary overloaded");
+    expect(seenModels).toEqual(["primary-sol"]);
+  });
 });
