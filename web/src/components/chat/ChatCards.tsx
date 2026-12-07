@@ -1,11 +1,12 @@
 import React, { useState } from "react";
-import { Bot, Check, ChevronDown, ChevronRight, CornerDownRight, FileCode2, FileDiff, FilePen, FilePlus, Folder, Globe, HelpCircle, MessageSquare, MoreHorizontal, Plug, RotateCcw, Shield, Terminal, Trash2, X } from "lucide-react";
+import { Bot, Box, Check, ChevronDown, ChevronRight, CornerDownRight, FileCode2, FileDiff, FilePen, FilePlus, Folder, Globe, HelpCircle, MessageSquare, MoreHorizontal, Plug, RotateCcw, Shield, Terminal, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import type { TimelineItem } from "../../types";
 import { DiffView } from "../MarkdownView";
 import { Badge } from "../ui/Badge";
 
-export const MENTION_RE = /(?:^|(?<=\s))@([a-zA-Z0-9._\-\/\\]+(?:\.[a-zA-Z0-9]+|\/))(?=$|\s|[，。！？,;:)])/g;
+export const MENTION_RE =
+  /(?:^|(?<=\s))@((?:skill|mcp):[a-zA-Z0-9._-]+|[a-zA-Z0-9._\-\/\\]+(?:\.[a-zA-Z0-9]+|\/))(?=$|\s|[，。！？,;:)])/g;
 
 export function extractMentions(text: string): string[] {
   const found: string[] = [];
@@ -27,69 +28,101 @@ export const UserMessageContent: React.FC<{
   onOpenFileTab?: (relPath: string) => void;
 }> = ({ text, onOpenFileTab }) => {
   const withoutXml = text.replace(/<attached_(?:directory|file)\b[\s\S]*$/i, "").trim();
+  const source = withoutXml || text;
 
-  // Extract leading /skill or /mcp:server command token into a clean monochrome pill
-  let leadingCmd: { label: string; isMcp: boolean } | null = null;
-  let bodyText = withoutXml;
-  const leadingMatch = /^\/(mcp:[a-zA-Z0-9._-]+|[a-zA-Z0-9._-]+)(?:\s+([\s\S]*))?$/.exec(withoutXml);
+  const nodes: React.ReactNode[] = [];
+  let cursor = 0;
+
+  // Optional leading /skill or /mcp:server command token
+  const leadingMatch = /^\/(mcp:[a-zA-Z0-9._-]+|[a-zA-Z0-9._-]+)(?=$|\s)/.exec(source);
   if (leadingMatch) {
-    leadingCmd = {
-      label: leadingMatch[1],
-      isMcp: leadingMatch[1].startsWith("mcp:"),
-    };
-    bodyText = (leadingMatch[2] ?? "").trim();
-  }
-
-  const mentions = extractMentions(bodyText);
-  if (!leadingCmd && mentions.length === 0) {
-    return <>{withoutXml || text}</>;
-  }
-  const cleanedText = bodyText
-    .replace(new RegExp(MENTION_RE.source, "g"), "")
-    .replace(/[ \t]{2,}/g, " ")
-    .trim();
-
-  return (
-    <div className="space-y-1.5">
-      <div className="flex flex-wrap items-center gap-1.5">
-        {leadingCmd && (
-          <span className="inline-flex items-center gap-1 rounded-md border border-zinc-200/90 bg-white px-2 py-0.5 font-mono text-[12px] font-medium text-zinc-800 shadow-2xs">
-            <span className="text-zinc-400">{leadingCmd.isMcp ? "⌘" : "/"}</span>
-            <span>{leadingCmd.label}</span>
-          </span>
+    const full = leadingMatch[0];
+    const body = leadingMatch[1];
+    const isMcp = body.startsWith("mcp:");
+    nodes.push(
+      <span
+        key="leading-cmd"
+        className="inline-flex items-center gap-1 align-baseline rounded-[5px] bg-[#EAF3FF] px-1.5 py-[1px] mx-[1px] text-[13px] font-medium text-[#1456A8]"
+      >
+        {isMcp ? (
+          <Globe className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
+        ) : (
+          <Box className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
         )}
-        {mentions.map((m) => {
-          const isSkillOrMcp = m.startsWith("skill:") || m.startsWith("mcp:");
-          const isDir = !isSkillOrMcp && (m.endsWith("/") || m.endsWith("\\"));
-          const label = isSkillOrMcp
-            ? m.replace(/^(?:skill|mcp):/, "")
-            : m.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || m;
-          return (
-            <button
-              key={m}
-              type="button"
-              onClick={() => {
-                if (!isDir && !isSkillOrMcp) onOpenFileTab?.(m);
-              }}
-              title={isSkillOrMcp ? m : isDir ? `目录：${m}` : `点击在右侧打开：${m}`}
-              className={`inline-flex max-w-full items-center gap-1.5 rounded-md border border-zinc-200/90 bg-white px-2 py-0.5 font-mono text-[12px] text-zinc-700 shadow-2xs transition-colors ${
-                isDir || isSkillOrMcp ? "cursor-default" : "hover:border-zinc-300 hover:text-zinc-950 cursor-pointer"
-              }`}
-            >
-              {isDir ? (
-                <Folder className="h-3.5 w-3.5 shrink-0 text-blue-500" />
-              ) : (
-                <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-              )}
-              <span className="truncate max-w-[220px]">{m}</span>
-              {label !== m && <span className="sr-only">{label}</span>}
-            </button>
-          );
-        })}
-      </div>
-      {cleanedText && <div className="whitespace-pre-wrap">{cleanedText}</div>}
-    </div>
-  );
+        <span>{full}</span>
+      </span>,
+    );
+    cursor = full.length;
+  }
+
+  const rest = source.slice(cursor);
+  const re = new RegExp(MENTION_RE.source, "g");
+  let lastIdx = 0;
+  let m: RegExpExecArray | null;
+  let keyIdx = 0;
+
+  while ((m = re.exec(rest)) !== null) {
+    const raw = m[1];
+    const token = `@${raw}`;
+    const start = m.index + (m[0].length - token.length);
+    if (start > lastIdx) {
+      nodes.push(<React.Fragment key={`t-${keyIdx++}`}>{rest.slice(lastIdx, start)}</React.Fragment>);
+    }
+
+    const isSkill = raw.startsWith("skill:");
+    const isMcp = raw.startsWith("mcp:");
+    const isDir = !isSkill && !isMcp && (raw.endsWith("/") || raw.endsWith("\\"));
+
+    if (isSkill || isMcp) {
+      const displayName = raw.replace(/^(?:skill|mcp):/, "");
+      nodes.push(
+        <span
+          key={`m-${keyIdx++}`}
+          title={token}
+          className="inline-flex items-center gap-1 align-baseline rounded-[5px] bg-[#EAF3FF] px-1.5 py-[1px] mx-[1px] text-[13px] font-medium text-[#1456A8]"
+        >
+          {isMcp ? (
+            <Globe className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
+          ) : (
+            <Box className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
+          )}
+          <span>@{displayName}</span>
+        </span>,
+      );
+    } else {
+      nodes.push(
+        <button
+          key={`m-${keyIdx++}`}
+          type="button"
+          onClick={() => {
+            if (!isDir) onOpenFileTab?.(raw);
+          }}
+          title={isDir ? `目录：${raw}` : `点击在右侧打开：${raw}`}
+          className={`inline-flex max-w-full items-center gap-1 align-baseline rounded-[5px] bg-[#F1F5F9] px-1.5 py-[1px] mx-[1px] text-[12.5px] font-medium text-[#334155] transition-colors ${
+            isDir ? "cursor-default" : "hover:bg-[#E2E8F0] hover:text-zinc-950 cursor-pointer"
+          }`}
+        >
+          {isDir ? (
+            <Folder className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
+          ) : (
+            <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
+          )}
+          <span className="truncate max-w-[220px]">@{raw}</span>
+        </button>,
+      );
+    }
+    lastIdx = start + token.length;
+  }
+
+  if (lastIdx < rest.length) {
+    nodes.push(<React.Fragment key={`t-${keyIdx++}`}>{rest.slice(lastIdx)}</React.Fragment>);
+  }
+
+  if (nodes.length === 0) {
+    return <>{source}</>;
+  }
+
+  return <div className="whitespace-pre-wrap leading-relaxed">{nodes}</div>;
 };
 
 

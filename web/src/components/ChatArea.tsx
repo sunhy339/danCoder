@@ -28,7 +28,8 @@ import {
 import type { AppState, ImageChip, TimelineItem, WorkspaceEntry } from "../types";
 import { Dropdown, type DropdownOption } from "./Dropdown";
 import { ContextRing, EFFORT_OPTIONS, PermissionModePopover, SLASH_HINTS, fmtK } from "./chat/ComposerControls";
-import { ApprovalCard, QuestionCard, extractMentions } from "./chat/ChatCards";
+import { ApprovalCard, QuestionCard } from "./chat/ChatCards";
+import { ComposerInput, type ComposerChipKind, type ComposerInputHandle } from "./chat/ComposerInput";
 import { BackgroundTasksStrip } from "./chat/BackgroundTasksStrip";
 import { MessageStream } from "./chat/MessageStream";
 import { WelcomeFooterPills } from "./chat/WelcomeEmptyState";
@@ -102,6 +103,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [viewMode, setViewMode] = useState<"chat" | "trace">("chat");
   const [popoverIdx, setPopoverIdx] = useState(0);
   const [slashMenuPinned, setSlashMenuPinned] = useState(false);
+  const [textBeforeCaret, setTextBeforeCaret] = useState<string | null>(null);
   const popoverListRef = useRef<HTMLDivElement>(null);
   const [atFiles, setAtFiles] = useState<Array<{ path: string; isDir: boolean }>>([]);
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -119,7 +121,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const historyIdxRef = useRef<number>(-1);
   const draftBeforeHistoryRef = useRef<string>("");
   const plusMenuRef = useRef<HTMLDivElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const composerRef = useRef<ComposerInputHandle>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const errorTimerRef = useRef<number | null>(null);
 
@@ -390,14 +392,17 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     return () => clearInterval(timer);
   }, [busy, turnStartedAt]);
 
-  useEffect(() => {
-    const ta = textareaRef.current;
-    if (!ta) return;
-    ta.style.height = "auto";
-    ta.style.height = `${Math.min(200, Math.max(44, ta.scrollHeight))}px`;
-  }, [input]);
+  const knownSkillNames = useMemo(
+    () => new Set((state.skills ?? []).map((s) => s.name)),
+    [state.skills],
+  );
+  const knownMcpNames = useMemo(
+    () => new Set((state.mcpServers ?? []).map((m) => m.name)),
+    [state.mcpServers],
+  );
 
-  const atMatch = /(?:^|\s)@([^\s]*)$/.exec(input);
+  const atSource = textBeforeCaret !== null ? textBeforeCaret : input;
+  const atMatch = /(?:^|\s)@([^\s]*)$/.exec(atSource);
   const atQuery = atMatch ? atMatch[1] : null;
 
   useEffect(() => {
@@ -561,39 +566,50 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         ? "slash"
         : null;
 
-  const applySlashCommand = (cmd: string) => {
+  const applySlashCommand = (cmd: string, kindHint?: SlashEntry["kind"]) => {
     setSlashMenuPinned(false);
-    setInput((prev) => {
-      const trimmed = prev.trimStart();
-      if (trimmed.startsWith("/")) {
-        const rest = trimmed.replace(/^\/[^\s]*/, "").trimStart();
-        return rest ? `${cmd} ${rest}` : `${cmd} `;
-      }
-      return trimmed ? `${cmd} ${trimmed}` : `${cmd} `;
-    });
-    requestAnimationFrame(() => textareaRef.current?.focus());
+    const chipKind: ComposerChipKind =
+      kindHint === "skill"
+        ? "skill"
+        : kindHint === "mcp" || cmd.startsWith("/mcp:")
+          ? "mcp"
+          : knownSkillNames.has(cmd.slice(1))
+            ? "skill"
+            : "command";
+    if (composerRef.current) {
+      composerRef.current.insertLeadingSlashChip(cmd, cmd, chipKind);
+    } else {
+      setInput((prev) => {
+        const trimmed = prev.trimStart();
+        if (trimmed.startsWith("/")) {
+          const rest = trimmed.replace(/^\/[^\s]*/, "").trimStart();
+          return rest ? `${cmd} ${rest}` : `${cmd} `;
+        }
+        return trimmed ? `${cmd} ${trimmed}` : `${cmd} `;
+      });
+    }
+    requestAnimationFrame(() => composerRef.current?.focus());
   };
 
   const acceptPopoverItem = (idx: number) => {
     if (activePopoverMode === "at" && atEntries[idx]) {
       const entry = atEntries[idx];
       if (entry.kind === "skill") {
-        setInput((prev) => {
-          const before = prev.replace(/@[^\s]*$/, "").trim();
-          return before ? prev.replace(/@[^\s]*$/, `@skill:${entry.name} `) : `/${entry.name} `;
-        });
+        composerRef.current?.insertAtChip(`@skill:${entry.name}`, `@${entry.name}`, "skill");
       } else if (entry.kind === "mcp") {
-        setInput((prev) => {
-          const before = prev.replace(/@[^\s]*$/, "").trim();
-          return before ? prev.replace(/@[^\s]*$/, `@mcp:${entry.name} `) : `/mcp:${entry.name} `;
-        });
+        composerRef.current?.insertAtChip(`@mcp:${entry.name}`, `@${entry.name}`, "mcp");
       } else {
-        setInput((prev) => prev.replace(/@[^\s]*$/, `@${entry.path} `));
+        composerRef.current?.insertAtChip(
+          `@${entry.path}`,
+          `@${entry.path}`,
+          entry.isDir ? "folder" : "file",
+        );
       }
       setAtFiles([]);
-      requestAnimationFrame(() => textareaRef.current?.focus());
+      setTextBeforeCaret(null);
+      requestAnimationFrame(() => composerRef.current?.focus());
     } else if (activePopoverMode === "slash" && slashMatches[idx]) {
-      applySlashCommand(slashMatches[idx].cmd);
+      applySlashCommand(slashMatches[idx].cmd, slashMatches[idx].kind);
     }
   };
 
@@ -768,7 +784,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           onSend={(text) => onSend(text)}
           onEditUserMessage={(text) => {
             setInput(text);
-            setTimeout(() => textareaRef.current?.focus(), 0);
+            setTextBeforeCaret(null);
+            setTimeout(() => composerRef.current?.focus(true), 0);
           }}
           onQuickCommand={onQuickCommand}
           onOpenDiffTab={onOpenDiffTab}
@@ -963,80 +980,53 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
           {/* Composer Dock Card */}
           <div className="rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-4 py-3 shadow-[var(--dc-shadow-composer)] focus-within:border-[var(--dc-border-strong)] transition-[border-color,box-shadow] duration-150">
-            {(() => {
-              const composerMentions = extractMentions(input);
-              if (images.length === 0 && composerMentions.length === 0) return null;
-              return (
-                <div className="mb-2 flex flex-wrap gap-1.5">
-                  {composerMentions.map((m) => {
-                    const isDir = m.endsWith("/") || m.endsWith("\\");
-                    return (
-                      <div
-                        key={m}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-2 py-1 font-mono text-[11.5px] text-[var(--dc-text-2)] transition-colors hover:border-[var(--dc-border-strong)]"
-                      >
-                        <button
-                          type="button"
-                          disabled={isDir || !onOpenFileTab}
-                          title={isDir ? m : `点击在右侧工作台预览 ${m}`}
-                          onClick={() => {
-                            if (!isDir) onOpenFileTab?.(m);
-                          }}
-                          className={`inline-flex items-center gap-1.5 min-w-0 ${
-                            !isDir && onOpenFileTab ? "hover:text-[var(--dc-text)] cursor-pointer" : "cursor-default"
-                          }`}
-                        >
-                          {isDir ? (
-                            <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--dc-brand-ink)]" />
-                          ) : (
-                            <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[var(--dc-muted)]" />
-                          )}
-                          <span className="max-w-[200px] truncate">{m}</span>
-                        </button>
-                        <button
-                          type="button"
-                          title="移除引用"
-                          onClick={() => {
-                            const escaped = m.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-                            setInput((prev) =>
-                              prev
-                                .replace(new RegExp(`(?:^|(?<=\\s))@${escaped}(?=$|\\s|[，。！？,;:)])`, "g"), "")
-                                .replace(/[ \t]{2,}/g, " ")
-                                .trimStart(),
-                            );
-                          }}
-                          className="text-[var(--dc-muted)] hover:text-[var(--dc-er-ink)] cursor-pointer"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </div>
-                    );
-                  })}
-                  {images.map((img, i) => (
-                    <div
-                      key={i}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11.5px] font-mono text-zinc-600"
+            {images.length > 0 && (
+              <div className="mb-2 flex flex-wrap gap-1.5">
+                {images.map((img, i) => (
+                  <div
+                    key={i}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11.5px] font-mono text-zinc-600"
+                  >
+                    <img src={img.dataUrl} alt="" className="h-5 w-5 rounded object-cover" />
+                    <span className="max-w-[140px] truncate">{img.path}</span>
+                    <button
+                      onClick={() => setImages((prev) => prev.filter((_, idx) => idx !== i))}
+                      className="text-zinc-400 hover:text-rose-500 cursor-pointer"
                     >
-                      <img src={img.dataUrl} alt="" className="h-5 w-5 rounded object-cover" />
-                      <span className="max-w-[140px] truncate">{img.path}</span>
-                      <button
-                        onClick={() => setImages((prev) => prev.filter((_, idx) => idx !== i))}
-                        className="text-zinc-400 hover:text-rose-500 cursor-pointer"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              );
-            })()}
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
 
-            <textarea
-              ref={textareaRef}
+            <ComposerInput
+              ref={composerRef}
               value={input}
-              onChange={(e) => {
+              knownSkillNames={knownSkillNames}
+              knownMcpNames={knownMcpNames}
+              onChange={(next, beforeCaret) => {
                 historyIdxRef.current = -1;
-                setInput(e.target.value);
+                setInput(next);
+                setTextBeforeCaret(beforeCaret ?? next);
+              }}
+              onCaretChange={(beforeCaret) => {
+                setTextBeforeCaret(beforeCaret);
+              }}
+              onClickFileChip={(relPath) => {
+                onOpenFileTab?.(relPath);
+              }}
+              onPasteImages={(files) => {
+                files.forEach((f) => {
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    setImages((prev) => [
+                      ...prev,
+                      { path: f.name || `clipboard-${Date.now()}.png`, mimeType: f.type, dataUrl: String(reader.result) },
+                    ]);
+                  };
+                  reader.readAsDataURL(f);
+                });
               }}
               onKeyDown={(e) => {
                 // Never intercept IME composition Enter/arrows (Chinese/Japanese/Korean input)
@@ -1062,12 +1052,12 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     e.preventDefault();
                     setAtFiles([]);
                     setSlashMenuPinned(false);
+                    setTextBeforeCaret("");
                     return;
                   }
                 }
                 if (e.key === "ArrowUp" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
-                  const ta = e.currentTarget;
-                  const onFirstLine = !input.slice(0, ta.selectionStart ?? 0).includes("\n");
+                  const onFirstLine = composerRef.current?.isOnFirstLine() ?? true;
                   if (input.length === 0 || historyIdxRef.current >= 0 || onFirstLine) {
                     const hist = getSentHistory();
                     if (hist.length > 0) {
@@ -1079,19 +1069,14 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       historyIdxRef.current = nextIdx;
                       const nextVal = hist[nextIdx];
                       setInput(nextVal);
-                      requestAnimationFrame(() => {
-                        if (textareaRef.current) {
-                          textareaRef.current.selectionStart = nextVal.length;
-                          textareaRef.current.selectionEnd = nextVal.length;
-                        }
-                      });
+                      setTextBeforeCaret(null);
+                      requestAnimationFrame(() => composerRef.current?.focus(true));
                       return;
                     }
                   }
                 }
                 if (e.key === "ArrowDown" && historyIdxRef.current >= 0 && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey) {
-                  const ta = e.currentTarget;
-                  const onLastLine = !input.slice(ta.selectionEnd ?? input.length).includes("\n");
+                  const onLastLine = composerRef.current?.isOnLastLine() ?? true;
                   if (onLastLine) {
                     const hist = getSentHistory();
                     e.preventDefault();
@@ -1099,12 +1084,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     historyIdxRef.current = nextIdx;
                     const nextVal = nextIdx < 0 ? draftBeforeHistoryRef.current : (hist[nextIdx] ?? "");
                     setInput(nextVal);
-                    requestAnimationFrame(() => {
-                      if (textareaRef.current) {
-                        textareaRef.current.selectionStart = nextVal.length;
-                        textareaRef.current.selectionEnd = nextVal.length;
-                      }
-                    });
+                    setTextBeforeCaret(null);
+                    requestAnimationFrame(() => composerRef.current?.focus(true));
                     return;
                   }
                 }
@@ -1112,35 +1093,17 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
                     e.preventDefault();
                     recordInputHistory(input);
+                    setTextBeforeCaret(null);
                     onSend(undefined, { agentTeam: agentTeamEnabled });
                   }
                 } else if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   recordInputHistory(input);
+                  setTextBeforeCaret(null);
                   onSend(undefined, { agentTeam: agentTeamEnabled });
                 }
               }}
-              onPaste={(e) => {
-                const items = e.clipboardData?.items;
-                if (!items) return;
-                for (const item of Array.from(items)) {
-                  if (item.type.startsWith("image/")) {
-                    const f = item.getAsFile();
-                    if (!f) continue;
-                    const reader = new FileReader();
-                    reader.onload = () => {
-                      setImages((prev) => [
-                        ...prev,
-                        { path: `clipboard-${Date.now()}.png`, mimeType: f.type, dataUrl: String(reader.result) },
-                      ]);
-                    };
-                    reader.readAsDataURL(f);
-                  }
-                }
-              }}
-              rows={1}
-              placeholder="让 DanCoder 编辑、调试或解释代码...（支持 @文件、/命令、Ctrl+V 贴图）"
-              className="w-full resize-none bg-transparent text-[14px] leading-relaxed text-zinc-900 placeholder-zinc-400 outline-none"
+              placeholder="让 DanCoder 编辑、调试或解释代码...（支持 @技能/文件、/命令、Ctrl+V 贴图）"
             />
 
             {/* Bottom Controls */}
@@ -1226,7 +1189,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                                       onClick={() => {
                                         setInput((prev) => `${prev ? `${prev} ` : ""}@${f.path} `);
                                         setShowPlusMenu(false);
-                                        textareaRef.current?.focus();
+                                        requestAnimationFrame(() => composerRef.current?.focus(true));
                                       }}
                                       className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-zinc-700 hover:bg-zinc-100 cursor-pointer"
                                     >
@@ -1354,11 +1317,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                                   return `/ ${prev}`;
                                 });
                                 setTimeout(() => {
-                                  const ta = textareaRef.current;
-                                  if (ta) {
-                                    ta.focus();
-                                    ta.setSelectionRange(1, 1);
-                                  }
+                                  composerRef.current?.focus(true);
                                 }, 0);
                               }}
                               className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] text-zinc-700 hover:bg-zinc-100 transition-colors cursor-pointer"
