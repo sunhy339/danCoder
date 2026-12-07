@@ -35,7 +35,7 @@ import { InlineFeedbackBanner } from "./ui/ConfirmModal";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { ZoomableImage } from "./ui/ZoomableImage";
 import { DataTablePreview } from "./ui/DataTablePreview";
-import { getFileBadge, normalizeWorkspaceFullPath, resolveBrowserTarget } from "../lib/workbenchUtils";
+import { getFileBadge, normalizeWorkspaceFullPath } from "../lib/workbenchUtils";
 import { useRovingTree, type TreeNavRow } from "../lib/useRovingTree";
 
 export interface OpenWorkbenchTab {
@@ -60,8 +60,6 @@ interface InspectorProps {
   onRefresh: () => void;
   onQuickCommand: (cmd: string) => void;
   onToggleTerminal?: () => void;
-  pendingBrowserUrl?: string | null;
-  onConsumePendingBrowserUrl?: () => void;
 }
 
 function renderFileTypeIcon(fileName: string): React.ReactNode {
@@ -129,8 +127,6 @@ export const Inspector: React.FC<InspectorProps> = ({
   onAttachFile,
   onRefresh,
   onQuickCommand,
-  pendingBrowserUrl,
-  onConsumePendingBrowserUrl,
 }) => {
   const isElectron = Boolean(window.dancoderDesktop?.isElectron);
   const [treeMap, setTreeMap] = useState<Record<string, FileEntry[]>>({});
@@ -152,13 +148,6 @@ export const Inspector: React.FC<InspectorProps> = ({
   const [reviewDiffs, setReviewDiffs] = useState<Array<{ path: string; status: string; diff: string }>>([]);
   const [reviewLoading, setReviewLoading] = useState(false);
   const [panelError, setPanelError] = useState<string | null>(null);
-
-  // Browser tab states
-  const [browserInput, setBrowserInput] = useState("");
-  const [browserUrl, setBrowserUrl] = useState("");
-  const [browserHistory, setBrowserHistory] = useState<string[]>([]);
-  const [browserHistIdx, setBrowserHistIdx] = useState(-1);
-  const [browserRefreshKey, setBrowserRefreshKey] = useState(0);
 
   const activeTabElRef = useRef<HTMLDivElement | null>(null);
   const plusMenuRef = useRef<HTMLDivElement>(null);
@@ -252,28 +241,15 @@ export const Inspector: React.FC<InspectorProps> = ({
     setActiveTab(kind);
   };
 
-  const navigateBrowser = (rawTarget: string) => {
-    const resolved = resolveBrowserTarget(rawTarget);
-    if (!resolved) return;
-    setBrowserInput(rawTarget);
-    setBrowserUrl(resolved);
-    setBrowserHistory((prev) => {
-      const next = [...prev.slice(0, browserHistIdx + 1), resolved];
-      setBrowserHistIdx(next.length - 1);
-      return next;
-    });
+  const openNewBrowserTab = (initialUrl = "", title = "新标签页") => {
+    const id = `browser:${Date.now()}`;
+    setOpenTabs((prev) => [...prev, { id, title, kind: "browser", path: initialUrl, content: "" }]);
+    setActiveTab(id);
   };
-
-  useEffect(() => {
-    if (!pendingBrowserUrl) return;
-    navigateBrowser(pendingBrowserUrl);
-    onConsumePendingBrowserUrl?.();
-  }, [pendingBrowserUrl]);
 
   const openPreviewInBrowser = (relPath: string) => {
     const target = `/api/preview/${relPath.replace(/^\/+/, "")}`;
-    openSingletonTab("browser", relPath.split("/").pop() || "预览");
-    navigateBrowser(target);
+    openNewBrowserTab(target, relPath.split("/").pop() || "预览");
   };
 
   const toggleDir = (relPath: string) => {
@@ -595,7 +571,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                 </span>
                 <span className="font-mono text-[11px] text-zinc-400">Ctrl+`</span>
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => openSingletonTab("browser", "新标签页")} className="justify-between">
+              <DropdownMenuItem onSelect={() => openNewBrowserTab()} className="justify-between">
                 <span className="inline-flex items-center gap-2.5">
                   <Globe className="h-4 w-4 text-zinc-500" />
                   <span>浏览器</span>
@@ -621,35 +597,21 @@ export const Inspector: React.FC<InspectorProps> = ({
             <InlineFeedbackBanner message={panelError} onDismiss={() => setPanelError(null)} />
           </div>
         )}
-        {openTabs.some((t) => t.kind === "browser") && (
-          <div className={currentOpenTab?.kind === "browser" ? "h-full w-full" : "hidden"}>
-            <PreviewBrowserPane
-              isElectron={isElectron}
-              browserInput={browserInput}
-              setBrowserInput={setBrowserInput}
-              browserUrl={browserUrl}
-              browserHistory={browserHistory}
-              browserHistIdx={browserHistIdx}
-              browserRefreshKey={browserRefreshKey}
-              onBack={() => {
-                if (browserHistIdx <= 0) return;
-                const idx = browserHistIdx - 1;
-                setBrowserHistIdx(idx);
-                setBrowserUrl(browserHistory[idx]);
-                setBrowserInput(browserHistory[idx]);
-              }}
-              onForward={() => {
-                if (browserHistIdx >= browserHistory.length - 1) return;
-                const idx = browserHistIdx + 1;
-                setBrowserHistIdx(idx);
-                setBrowserUrl(browserHistory[idx]);
-                setBrowserInput(browserHistory[idx]);
-              }}
-              onRefresh={() => setBrowserRefreshKey((k) => k + 1)}
-              onNavigate={navigateBrowser}
-            />
-          </div>
-        )}
+        {openTabs
+          .filter((t) => t.kind === "browser")
+          .map((bt) => (
+            <div key={bt.id} className={currentOpenTab?.id === bt.id ? "h-full w-full" : "hidden"}>
+              <PreviewBrowserPane
+                isElectron={isElectron}
+                initialUrl={bt.path}
+                onTitleChange={(nextTitle) => {
+                  setOpenTabs((prev) =>
+                    prev.map((t) => (t.id === bt.id && t.title !== nextTitle ? { ...t, title: nextTitle } : t)),
+                  );
+                }}
+              />
+            </div>
+          ))}
         {!currentOpenTab ? (
           <div className="flex h-full flex-col items-center justify-center p-6 text-center text-zinc-400">
             <div className="text-[13px] text-zinc-500">右侧工作台已清空</div>
@@ -970,8 +932,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                       } catch {
                         // ignore
                       }
-                      openSingletonTab("browser", title);
-                      navigateBrowser(target);
+                      openNewBrowserTab(target, title);
                     }
                   }}
                   placeholder="筛选文件..."

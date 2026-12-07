@@ -461,29 +461,40 @@ export const App: React.FC = () => {
     return () => window.removeEventListener("dancoder:open-file", onOpenFileEvent);
   }, [state?.workspaceRoot]);
 
-  const [pendingBrowserUrl, setPendingBrowserUrl] = useState<string | null>(null);
-
   useEffect(() => {
     const onOpenUrlEvent = (ev: Event) => {
       const url = (ev as CustomEvent<{ url?: string }>).detail?.url?.trim();
       if (!url) return;
       let tabTitle = "浏览器";
+      let originKey = url;
       try {
         const parsed = new URL(url);
         tabTitle = parsed.host || parsed.hostname || "浏览器";
+        originKey = parsed.origin || url;
       } catch {
         // fallback title
       }
       setActiveView("chat");
       setShowRight(true);
+      let targetTabId = "";
       setOpenTabs((prev) => {
-        const exists = prev.some((t) => t.id === "browser");
-        return exists
-          ? prev.map((t) => (t.id === "browser" ? { ...t, title: tabTitle } : t))
-          : [...prev, { id: "browser", title: tabTitle, kind: "browser", path: "", content: "" }];
+        const match = prev.find((t) => {
+          if (t.kind !== "browser") return false;
+          if (!t.path) return false;
+          try {
+            return new URL(t.path).origin === originKey;
+          } catch {
+            return t.path === url;
+          }
+        });
+        if (match) {
+          targetTabId = match.id;
+          return prev.map((t) => (t.id === match.id ? { ...t, path: url, title: tabTitle } : t));
+        }
+        targetTabId = `browser:${Date.now()}`;
+        return [...prev, { id: targetTabId, title: tabTitle, kind: "browser", path: url, content: "" }];
       });
-      setRightTab("browser");
-      setPendingBrowserUrl(url);
+      setRightTab(targetTabId);
     };
     window.addEventListener("dancoder:open-url", onOpenUrlEvent);
     return () => window.removeEventListener("dancoder:open-url", onOpenUrlEvent);
@@ -1158,8 +1169,6 @@ export const App: React.FC = () => {
                   onRefresh={() => void refreshState()}
                   onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
                   onToggleTerminal={() => setShowTerminal((v) => !v)}
-                  pendingBrowserUrl={pendingBrowserUrl}
-                  onConsumePendingBrowserUrl={() => setPendingBrowserUrl(null)}
                 />
               </ErrorBoundary>
             </Panel>

@@ -14,6 +14,7 @@ export interface BackgroundTaskRecord {
   exitCode: number | null;
   startedAt: number;
   exitedAt?: number;
+  previewUrl?: string;
   logs: string[];
   child?: ChildProcess;
 }
@@ -27,6 +28,32 @@ interface PersistedBackgroundTask {
   exitCode: number | null;
   startedAt: number;
   exitedAt?: number;
+  previewUrl?: string;
+}
+
+const ANSI_ESCAPE_RE = /\x1B\[[0-9;]*[A-Za-z]/g;
+
+/**
+ * Extracts a local HTTP(S) preview URL from a background daemon log line
+ * (e.g. Vite "Local: http://127.0.0.1:5180/", Next.js, Uvicorn, or Spring Boot Tomcat port logs).
+ */
+export function detectLocalPreviewUrl(rawLine: string): string | null {
+  const line = rawLine.replace(ANSI_ESCAPE_RE, "").trim();
+  if (!line) return null;
+
+  const urlMatch = line.match(/https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):\d{2,5}(?:\/[^\s"'<>)]*)?/i);
+  if (urlMatch) {
+    return urlMatch[0]
+      .replace(/\/\/(?:0\.0\.0\.0|\[::1\])/i, "//127.0.0.1")
+      .replace(/[.,;:]+$/, "");
+  }
+
+  const tomcatMatch = line.match(/\b(?:Tomcat|Netty|Jetty|Undertow)\s+started\s+on\s+port(?:\(s\))?\s*:?\s*(\d{2,5})\b/i);
+  if (tomcatMatch) {
+    return `http://127.0.0.1:${tomcatMatch[1]}`;
+  }
+
+  return null;
 }
 
 const MAX_LOG_LINES = 500;
@@ -123,6 +150,7 @@ export class BackgroundTaskManager {
           exitCode: item.exitCode ?? (status === "exited" ? 0 : null),
           startedAt: item.startedAt || Date.now(),
           exitedAt: status === "exited" ? (item.exitedAt ?? Date.now()) : undefined,
+          previewUrl: item.previewUrl,
           logs:
             status === "exited"
               ? ["[Process is no longer running (stopped before or during app restart)]"]
@@ -150,6 +178,7 @@ export class BackgroundTaskManager {
           exitCode: r.exitCode,
           startedAt: r.startedAt,
           exitedAt: r.exitedAt,
+          previewUrl: r.previewUrl,
         }));
       fs.writeFileSync(file, JSON.stringify(entries, null, 2), "utf8");
     } catch {
@@ -162,6 +191,13 @@ export class BackgroundTaskManager {
     rec.logs.push(line);
     if (rec.logs.length > MAX_LOG_LINES) {
       rec.logs.shift();
+    }
+    if (!rec.previewUrl) {
+      const detected = detectLocalPreviewUrl(line);
+      if (detected) {
+        rec.previewUrl = detected;
+        this.savePersistedTasks();
+      }
     }
   }
 
@@ -333,6 +369,7 @@ export class BackgroundTaskManager {
     startedAt: number;
     exitedAt?: number;
     exitCode: number | null;
+    previewUrl?: string;
   }> {
     return [...this.tasks.values()].map((r) => ({
       id: r.id,
@@ -342,6 +379,7 @@ export class BackgroundTaskManager {
       startedAt: r.startedAt,
       exitedAt: r.exitedAt,
       exitCode: r.exitCode,
+      previewUrl: r.previewUrl,
     }));
   }
 

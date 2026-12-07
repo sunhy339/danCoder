@@ -137,6 +137,7 @@ export interface AppState {
     startedAt: number;
     exitedAt?: number;
     exitCode: number | null;
+    previewUrl?: string;
   }>;
   pendingApprovals?: Array<{
     sessionId: string;
