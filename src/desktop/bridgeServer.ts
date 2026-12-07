@@ -856,6 +856,16 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      if (method === "POST" && pathname === "/api/term/dispose") {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const termId = String((body as Record<string, unknown>).id ?? "").trim();
+        if (termId) {
+          ptyManager.dispose(termId);
+        }
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
       // Scheduled tasks & notification center endpoints
       if (method === "GET" && pathname === "/api/schedules") {
         sendJson(res, 200, {
@@ -1149,7 +1159,15 @@ export async function startDesktopBridgeServer(
           if (v && !configured.includes(v)) configured.push(v);
         };
         pushUnique(controller.config.model);
+        // Only include provider defaultModels from user-configured providers (skip unconfigured
+        // built-in presets like openai/anthropic/deepseek/openrouter/ollama).
+        const presetNames = new Set(["openai", "anthropic", "deepseek", "openrouter", "ollama"]);
         for (const p of controller.config.providers ?? []) {
+          const hasRealKey =
+            typeof p.apiKey === "string" &&
+            p.apiKey.trim().length > 0 &&
+            !(p.name === "ollama" && p.apiKey.trim() === "ollama");
+          if (presetNames.has(p.name) && !hasRealKey) continue;
           pushUnique(p.defaultModel);
         }
         pushUnique(controller.config.fastModel);
