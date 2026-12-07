@@ -109,6 +109,8 @@ export interface AppState {
   recentMessages: Array<{ role: "user" | "assistant"; content: string; images?: string[] }>;
   timeline?: TimelineItem[];
   plugins: LoadedPluginInfo[];
+  skills?: Array<{ name: string; description: string; scope: string }>;
+  mcpServers?: Array<{ name: string; toolCount: number; tools: string[] }>;
   pluginsSummary: string;
   lspSummary: string;
   mcpSummary: string;

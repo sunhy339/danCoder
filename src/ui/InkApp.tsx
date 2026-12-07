@@ -324,6 +324,23 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
     if (input.startsWith("!")) {
       return { mode: "shell", items: [], replaceStart: 0 };
     }
+    const getMcpServerList = () => {
+      const counts = new Map<string, number>();
+      for (const srv of controller.config.mcpServers ?? []) {
+        if (srv.name) counts.set(srv.name, 0);
+      }
+      try {
+        for (const td of controller.mcpClient.createToolDefinitions()) {
+          const m = td.name.match(/^mcp__([^_]+)__/);
+          const srv = m ? m[1] : "mcp";
+          counts.set(srv, (counts.get(srv) ?? 0) + 1);
+        }
+      } catch {
+        // ignore
+      }
+      return [...counts.entries()].map(([name, toolCount]) => ({ name, toolCount }));
+    };
+
     if (input.startsWith("/")) {
       if (!input.includes(" ")) {
         const items = getSlashSuggestions(
@@ -331,6 +348,7 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
           controller.config.workspaceRoot,
           controller.skillLoader.listSkills(),
           controller.pluginLoader.getCommands(),
+          getMcpServerList(),
         );
         return { mode: items.length > 0 ? "slash" : "none", items, replaceStart: 0 };
       }
@@ -340,7 +358,12 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
       }
       return { mode: "none", items: [], replaceStart: 0 };
     }
-    const fileCtx = getFileMentionContext(input, controller.config.workspaceRoot);
+    const fileCtx = getFileMentionContext(
+      input,
+      controller.config.workspaceRoot,
+      controller.skillLoader.listSkills(),
+      getMcpServerList(),
+    );
     if (fileCtx && fileCtx.suggestions.length > 0) {
       return { mode: "file", items: fileCtx.suggestions, replaceStart: fileCtx.tokenStart };
     }

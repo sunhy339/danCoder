@@ -187,6 +187,16 @@ export async function startDesktopBridgeServer(
   };
 
   const sanitizeDisplayMessage = (raw: string): string => {
+    const mcpMatch = raw.match(
+      /^<mcp_directive\s+server="([^"]+)">[\s\S]*?<\/mcp_directive>\s*([\s\S]*)$/i,
+    );
+    if (mcpMatch) {
+      const serverName = mcpMatch[1].trim();
+      const tail = mcpMatch[2].trim();
+      const reqMatch = tail.match(/^User request:\s*([\s\S]*)$/i);
+      const userReq = reqMatch ? reqMatch[1].trim() : tail;
+      return userReq ? `/mcp:${serverName} ${userReq}` : `/mcp:${serverName}`;
+    }
     const skillMatch = raw.match(
       /^Follow the instructions of skill "\/?([^"]+)" below:\s*<skill\s+name="[^"]+">[\s\S]*?<\/skill>\s*([\s\S]*)$/i,
     );
@@ -213,6 +223,8 @@ export async function startDesktopBridgeServer(
       .replace(/<hook-context>[\s\S]*?<\/hook-context>/gi, "")
       .replace(/<subagent-hook-context>[\s\S]*?<\/subagent-hook-context>/gi, "")
       .replace(/<agent_team_directive>[\s\S]*?<\/agent_team_directive>/gi, "")
+      .replace(/<skill-activated\b[\s\S]*?<\/skill-activated>/gi, "")
+      .replace(/<mcp_directive\b[\s\S]*?<\/mcp_directive>/gi, "")
       .trim();
   };
 
@@ -331,6 +343,40 @@ export async function startDesktopBridgeServer(
       recentMessages,
       timeline: controller.getSessionTimeline(400),
       plugins: controller.pluginLoader.getLoadedPlugins(),
+      skills: (() => {
+        try {
+          controller.skillLoader.reload();
+          return controller.skillLoader.listSkills().map((s) => ({
+            name: s.name,
+            description: s.description,
+            scope: s.scope,
+          }));
+        } catch {
+          return [];
+        }
+      })(),
+      mcpServers: (() => {
+        const byServer = new Map<string, string[]>();
+        for (const srv of controller.config.mcpServers ?? []) {
+          if (srv.name) byServer.set(srv.name, []);
+        }
+        try {
+          for (const td of controller.mcpClient.createToolDefinitions()) {
+            const m = td.name.match(/^mcp__([^_]+)__(.+)$/);
+            const srv = m ? m[1] : "mcp";
+            const list = byServer.get(srv) ?? [];
+            list.push(td.name);
+            byServer.set(srv, list);
+          }
+        } catch {
+          // ignore
+        }
+        return [...byServer.entries()].map(([name, tools]) => ({
+          name,
+          toolCount: tools.length,
+          tools,
+        }));
+      })(),
       pluginsSummary: controller.pluginLoader.getStatusSummary(),
       lspSummary: controller.persistentLsp.getStatusSummary(),
       mcpSummary: controller.mcpClient.getStatusSummary(),

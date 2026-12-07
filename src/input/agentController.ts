@@ -729,6 +729,16 @@ export class AgentController {
 
   getSessionTimeline(limit = 400): Array<Record<string, unknown>> {
     const sanitizeUser = (raw: string): string => {
+      const mcpMatch = raw.match(
+        /^<mcp_directive\s+server="([^"]+)">[\s\S]*?<\/mcp_directive>\s*([\s\S]*)$/i,
+      );
+      if (mcpMatch) {
+        const serverName = mcpMatch[1].trim();
+        const tail = mcpMatch[2].trim();
+        const reqMatch = tail.match(/^User request:\s*([\s\S]*)$/i);
+        const userReq = reqMatch ? reqMatch[1].trim() : tail;
+        return userReq ? `/mcp:${serverName} ${userReq}` : `/mcp:${serverName}`;
+      }
       const skillMatch = raw.match(
         /^Follow the instructions of skill "\/?([^"]+)" below:\s*<skill\s+name="[^"]+">[\s\S]*?<\/skill>\s*([\s\S]*)$/i,
       );
@@ -754,6 +764,8 @@ export class AgentController {
         .replace(/<relevant-memories>[\s\S]*?<\/relevant-memories>/gi, "")
         .replace(/<hook-context>[\s\S]*?<\/hook-context>/gi, "")
         .replace(/<agent_team_directive>[\s\S]*?<\/agent_team_directive>/gi, "")
+        .replace(/<skill-activated\b[\s\S]*?<\/skill-activated>/gi, "")
+        .replace(/<mcp_directive\b[\s\S]*?<\/mcp_directive>/gi, "")
         .trim();
     };
 
@@ -1323,12 +1335,30 @@ export class AgentController {
             .join("\n");
         },
         resolveSkillPrompt: (name: string, arg: string) => {
+          this.skillLoader.reload();
           const body = this.skillLoader.readSkillBody(name);
           if (!body) return null;
           return [
             `Follow the instructions of skill "/${name}" below:`,
             `<skill name="${name}">\n${body}\n</skill>`,
             arg ? `User request: ${arg}` : "Apply this skill to the current workspace.",
+          ].join("\n\n");
+        },
+        resolveMcpPrompt: (serverName: string, arg: string) => {
+          const prefix = `mcp__${serverName}__`;
+          const matchedTools = this.mcpClient
+            .createToolDefinitions()
+            .filter((t) => t.name.startsWith(prefix))
+            .map((t) => t.name);
+          const hasConfigured = (this.config.mcpServers ?? []).some((s) => s.name === serverName);
+          if (matchedTools.length === 0 && !hasConfigured) return null;
+          const toolsHint =
+            matchedTools.length > 0
+              ? `Available tools on MCP server "${serverName}": ${matchedTools.join(", ")}. Use tool_search if needed to activate deferred schemas, then invoke these tools to complete the user request.`
+              : `MCP server "${serverName}" is configured. Inspect available MCP tools via tool_search for "${serverName}" and use them to complete the user request.`;
+          return [
+            `<mcp_directive server="${serverName}">\n${toolsHint}\n</mcp_directive>`,
+            arg ? `User request: ${arg}` : `Use MCP server "${serverName}" to inspect available capabilities or assist with the current workspace.`,
           ].join("\n\n");
         },
         handleMemoryCommand: (arg: string) => {
@@ -1552,13 +1582,50 @@ export class AgentController {
       promptWithTeam,
       this.config.workspaceRoot,
     );
+
+    // Expand inline @skill:<name> and @mcp:<server> mentions
+    const inlineDirectives: string[] = [];
+    const skillMentionRe = /(?:^|\s)@skill:([a-zA-Z0-9._-]+)/g;
+    const seenInlineSkills = new Set<string>();
+    let sm: RegExpExecArray | null;
+    while ((sm = skillMentionRe.exec(rawPrompt)) !== null) {
+      const sName = sm[1];
+      if (seenInlineSkills.has(sName)) continue;
+      seenInlineSkills.add(sName);
+      this.skillLoader.reload();
+      const body = this.skillLoader.readSkillBody(sName);
+      if (body) {
+        inlineDirectives.push(`<skill-activated name="${sName}">\n${body}\n</skill-activated>`);
+      }
+    }
+
+    const mcpMentionRe = /(?:^|\s)@mcp:([a-zA-Z0-9._-]+)/g;
+    const seenInlineMcp = new Set<string>();
+    let mm: RegExpExecArray | null;
+    while ((mm = mcpMentionRe.exec(rawPrompt)) !== null) {
+      const srv = mm[1];
+      if (seenInlineMcp.has(srv)) continue;
+      seenInlineMcp.add(srv);
+      const prefix = `mcp__${srv}__`;
+      const tools = this.mcpClient
+        .createToolDefinitions()
+        .filter((t) => t.name.startsWith(prefix))
+        .map((t) => t.name);
+      const hint =
+        tools.length > 0
+          ? `Available tools on MCP server "${srv}": ${tools.join(", ")}. Use tool_search if needed and invoke these tools to satisfy the user request.`
+          : `MCP server "${srv}" is referenced. Use tool_search for "${srv}" and invoke its tools to satisfy the user request.`;
+      inlineDirectives.push(`<mcp_directive server="${srv}">\n${hint}\n</mcp_directive>`);
+    }
+
     const preflight = !this.running
       ? this.buildPreflightContext(
           rawPrompt,
           attachments.map((a) => a.path),
         )
       : "";
-    const finalExpandedText = preflight ? `${expandedText}${preflight}` : expandedText;
+    const directiveSuffix = inlineDirectives.length > 0 ? `\n\n${inlineDirectives.join("\n\n")}` : "";
+    const finalExpandedText = `${expandedText}${directiveSuffix}${preflight}`;
     const mergedImages = [...images, ...(extraImages ?? [])];
 
     const envelope: InputEnvelope = {

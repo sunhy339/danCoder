@@ -25,6 +25,7 @@ export interface SlashCommandContext {
   listHooksSummary(): string;
   listSkillsSummary(): string;
   resolveSkillPrompt(name: string, arg: string): string | null;
+  resolveMcpPrompt?(serverName: string, arg: string): string | null;
   handleMemoryCommand(arg: string): string;
   handleDreamCommand?(): Promise<string>;
   listMcpSummary(): string;
@@ -337,6 +338,16 @@ export async function handleSlashCommand(
       const pluginOut = await ctx.executePluginCommand(cmd, arg);
       if (pluginOut !== null) {
         return { handled: true, output: pluginOut };
+      }
+      // Check /mcp:<server> [args] direct MCP invocation
+      if (cmd.startsWith("mcp:") && ctx.resolveMcpPrompt) {
+        const serverName = cmd.slice(4).trim();
+        if (serverName) {
+          const mcpPrompt = ctx.resolveMcpPrompt(serverName, arg);
+          if (mcpPrompt) {
+            return { handled: true, expandedPrompt: mcpPrompt };
+          }
+        }
       }
       // Check discovered SKILL.md skills (/<skill-name> [args])
       const skillPrompt = ctx.resolveSkillPrompt(cmd, arg);

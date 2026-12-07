@@ -156,7 +156,48 @@ export function renderMobileH5Html(): string {
     .pending-left { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; min-width: 0; }
 
     /* Bottom Composer */
-    .foot { flex-shrink: 0; padding: 8px 14px calc(12px + env(safe-area-inset-bottom)); background: var(--bg); }
+    .foot { position: relative; flex-shrink: 0; padding: 8px 14px calc(12px + env(safe-area-inset-bottom)); background: var(--bg); }
+    .suggest-pop {
+      display: none;
+      position: absolute;
+      left: 14px;
+      right: 14px;
+      bottom: calc(100% + 4px);
+      max-height: 240px;
+      overflow-y: auto;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.14);
+      padding: 6px;
+      z-index: 40;
+    }
+    .suggest-pop.show { display: block; }
+    .suggest-sec {
+      padding: 4px 8px 2px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .suggest-item {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      border: none;
+      background: transparent;
+      text-align: left;
+      padding: 7px 9px;
+      border-radius: 10px;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .suggest-item:active, .suggest-item:hover { background: rgba(128, 128, 128, 0.08); }
+    .suggest-top { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .suggest-tag { font-size: 10px; font-weight: 600; padding: 1px 5px; border-radius: 5px; background: rgba(128, 128, 128, 0.1); color: var(--muted); font-family: inherit; }
+    .suggest-tag.skill { color: #7c3aed; background: rgba(124, 58, 237, 0.12); }
+    .suggest-tag.mcp { color: #059669; background: rgba(5, 150, 105, 0.12); }
+    .suggest-desc { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .composer {
       display: flex; align-items: flex-end; gap: 8px;
       background: var(--card); border: 1px solid var(--border); border-radius: 22px;
@@ -347,6 +388,7 @@ export function renderMobileH5Html(): string {
       <span style="color:var(--muted);">›</span>
     </div>
     <div class="foot">
+      <div id="suggestPop" class="suggest-pop"></div>
       <div id="ctrlBar" class="ctrl-bar">
         <button id="modelPill" class="ctrl-pill" title="切换模型">🤖 <span id="modelPillTxt">模型</span></button>
         <button id="effortPill" class="ctrl-pill" title="切换推理强度">⚡ <span id="effortPillTxt">medium</span></button>
@@ -1151,6 +1193,161 @@ export function renderMobileH5Html(): string {
     bindEnterSend(promptEl, () => sendBtn.click());
     bindEnterSend(homePromptEl, () => document.getElementById("homeSendBtn").click());
     bindEnterSend(newPromptEl, () => document.getElementById("newSendBtn").click());
+
+    // Mobile H5 slash (commands + skills + MCP) and @ (skills + MCP + files) autocomplete
+    const suggestPopEl = document.getElementById("suggestPop");
+    const MOBILE_BUILTIN_CMDS = [
+      { cmd: "/compact", desc: "压缩历史对话并释放上下文" },
+      { cmd: "/plan", desc: "进入只读规划模式" },
+      { cmd: "/execute", desc: "批准计划并执行" },
+      { cmd: "/rewind", desc: "回滚到历史检查点" },
+      { cmd: "/diff", desc: "查看工作区 Git Diff" },
+      { cmd: "/commit", desc: "生成提交信息并提交" },
+      { cmd: "/clear", desc: "清空并开启新会话" },
+      { cmd: "/help", desc: "查看全部命令" },
+    ];
+    let mobileFileTimer = null;
+    let mobileAtFiles = [];
+
+    function hideMobileSuggest() {
+      if (suggestPopEl) {
+        suggestPopEl.classList.remove("show");
+        suggestPopEl.innerHTML = "";
+      }
+    }
+
+    function renderMobileSuggest() {
+      if (!suggestPopEl) return;
+      const val = promptEl.value || "";
+      const skills = (appState && Array.isArray(appState.skills)) ? appState.skills : [];
+      const mcps = (appState && Array.isArray(appState.mcpServers)) ? appState.mcpServers : [];
+
+      const atMatch = /(?:^|\\s)@([^\\s]*)$/.exec(val);
+      if (atMatch) {
+        const q = atMatch[1].toLowerCase();
+        const sections = [];
+        const sHits = skills.filter((s) => !q || s.name.toLowerCase().includes(q) || (s.description || "").toLowerCase().includes(q)).slice(0, 8);
+        if (sHits.length) {
+          sections.push({
+            title: "技能",
+            items: sHits.map((s) => ({
+              label: s.name,
+              tag: "Skill",
+              tagCls: "skill",
+              desc: s.description || "技能",
+              apply: () => {
+                const before = val.replace(/@[^\\s]*$/, "").trim();
+                promptEl.value = before ? val.replace(/@[^\\s]*$/, "@skill:" + s.name + " ") : "/" + s.name + " ";
+              },
+            })),
+          });
+        }
+        const mHits = mcps.filter((m) => !q || m.name.toLowerCase().includes(q)).slice(0, 6);
+        if (mHits.length) {
+          sections.push({
+            title: "MCP 服务",
+            items: mHits.map((m) => ({
+              label: m.name,
+              tag: "MCP",
+              tagCls: "mcp",
+              desc: m.toolCount > 0 ? "MCP 服务 · " + m.toolCount + " 个工具" : "MCP 服务",
+              apply: () => {
+                const before = val.replace(/@[^\\s]*$/, "").trim();
+                promptEl.value = before ? val.replace(/@[^\\s]*$/, "@mcp:" + m.name + " ") : "/mcp:" + m.name + " ";
+              },
+            })),
+          });
+        }
+        if (mobileAtFiles.length) {
+          sections.push({
+            title: "项目文件",
+            items: mobileAtFiles.slice(0, 10).map((f) => ({
+              label: f.path,
+              tag: f.isDir ? "folder" : "file",
+              tagCls: "",
+              desc: "",
+              apply: () => {
+                promptEl.value = val.replace(/@[^\\s]*$/, "@" + f.path + " ");
+              },
+            })),
+          });
+        }
+        if (!sections.length) { hideMobileSuggest(); return; }
+        suggestPopEl.innerHTML = "";
+        for (const sec of sections) {
+          const h = document.createElement("div");
+          h.className = "suggest-sec";
+          h.textContent = sec.title;
+          suggestPopEl.appendChild(h);
+          for (const it of sec.items) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "suggest-item";
+            btn.innerHTML = '<div class="suggest-top"><span>' + esc(it.label) + '</span>' + (it.tag ? '<span class="suggest-tag ' + it.tagCls + '">' + esc(it.tag) + '</span>' : '') + '</div>' + (it.desc ? '<div class="suggest-desc">' + esc(it.desc) + '</div>' : '');
+            btn.onclick = () => { it.apply(); hideMobileSuggest(); promptEl.focus(); };
+            suggestPopEl.appendChild(btn);
+          }
+        }
+        suggestPopEl.classList.add("show");
+        return;
+      }
+
+      if (val.startsWith("/") && !val.includes(" ")) {
+        const q = val.slice(1).toLowerCase();
+        const list = [];
+        for (const c of MOBILE_BUILTIN_CMDS) {
+          if (!q || c.cmd.slice(1).toLowerCase().includes(q) || c.desc.toLowerCase().includes(q)) {
+            list.push({ label: c.cmd, tag: "", tagCls: "", desc: c.desc });
+          }
+        }
+        for (const s of skills) {
+          if (!q || s.name.toLowerCase().includes(q) || (s.description || "").toLowerCase().includes(q)) {
+            list.push({ label: "/" + s.name, tag: "Skill", tagCls: "skill", desc: s.description || "技能" });
+          }
+        }
+        for (const m of mcps) {
+          if (!q || m.name.toLowerCase().includes(q) || ("mcp:" + m.name).toLowerCase().includes(q)) {
+            list.push({ label: "/mcp:" + m.name, tag: "MCP", tagCls: "mcp", desc: m.toolCount > 0 ? "MCP 服务 · " + m.toolCount + " 个工具" : "MCP 服务" });
+          }
+        }
+        if (!list.length) { hideMobileSuggest(); return; }
+        suggestPopEl.innerHTML = "";
+        for (const it of list.slice(0, 20)) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "suggest-item";
+          btn.innerHTML = '<div class="suggest-top"><span>' + esc(it.label) + '</span>' + (it.tag ? '<span class="suggest-tag ' + it.tagCls + '">' + esc(it.tag) + '</span>' : '') + '</div>' + (it.desc ? '<div class="suggest-desc">' + esc(it.desc) + '</div>' : '');
+          btn.onclick = () => { promptEl.value = it.label + " "; hideMobileSuggest(); promptEl.focus(); };
+          suggestPopEl.appendChild(btn);
+        }
+        suggestPopEl.classList.add("show");
+        return;
+      }
+
+      hideMobileSuggest();
+    }
+
+    promptEl.addEventListener("input", () => {
+      const val = promptEl.value || "";
+      const atMatch = /(?:^|\\s)@([^\\s]*)$/.exec(val);
+      if (atMatch) {
+        const q = atMatch[1];
+        clearTimeout(mobileFileTimer);
+        mobileFileTimer = setTimeout(() => {
+          fetch(withToken("/api/search-files?q=" + encodeURIComponent(q)))
+            .then((r) => (r.ok ? r.json() : { items: [] }))
+            .then((d) => {
+              mobileAtFiles = Array.isArray(d.items) ? d.items : [];
+              renderMobileSuggest();
+            })
+            .catch(() => {});
+        }, 120);
+      } else {
+        mobileAtFiles = [];
+      }
+      renderMobileSuggest();
+    });
+    promptEl.addEventListener("blur", () => setTimeout(hideMobileSuggest, 180));
 
     hydrate().then(connectSse);
   </script>

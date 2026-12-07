@@ -109,6 +109,7 @@ export function getSlashSuggestions(
   workspaceRoot: string,
   extraSkills: Array<{ name: string; description: string }> = [],
   pluginCommands: Array<{ name: string; description: string; pluginName?: string }> = [],
+  mcpServers: Array<{ name: string; toolCount: number }> = [],
 ): SuggestionItem[] {
   if (!input.startsWith("/") || input.includes(" ")) return [];
   const query = input.toLowerCase();
@@ -120,6 +121,14 @@ export function getSlashSuggestions(
       value: `/${s.name}`,
       label: `/${s.name}`,
       description: `[skill] ${s.description.slice(0, 48)}`,
+    });
+  }
+
+  for (const m of mcpServers) {
+    all.push({
+      value: `/mcp:${m.name}`,
+      label: `/mcp:${m.name}`,
+      description: `[mcp] ${m.toolCount > 0 ? `${m.toolCount} tools` : "MCP server"}`,
     });
   }
 
@@ -207,6 +216,8 @@ export function getSlashArgSuggestions(
 export function getFileMentionContext(
   input: string,
   workspaceRoot: string,
+  extraSkills: Array<{ name: string; description: string }> = [],
+  mcpServers: Array<{ name: string; toolCount: number }> = [],
 ): { tokenStart: number; suggestions: SuggestionItem[] } | null {
   const match = /(?:^|\s)(@[^\s]*)$/.exec(input);
   if (!match) return null;
@@ -215,15 +226,44 @@ export function getFileMentionContext(
   const tokenStart = input.length - atToken.length;
   const query = atToken.slice(1).toLowerCase();
 
+  const skillItems: SuggestionItem[] = extraSkills
+    .filter(
+      (s) =>
+        !query ||
+        s.name.toLowerCase().includes(query) ||
+        `skill:${s.name}`.toLowerCase().includes(query) ||
+        s.description.toLowerCase().includes(query),
+    )
+    .slice(0, 12)
+    .map((s) => ({
+      value: `@skill:${s.name}`,
+      label: `@skill:${s.name}`,
+      description: `[skill] ${s.description.slice(0, 44)}`,
+    }));
+
+  const mcpItems: SuggestionItem[] = mcpServers
+    .filter(
+      (m) =>
+        !query ||
+        m.name.toLowerCase().includes(query) ||
+        `mcp:${m.name}`.toLowerCase().includes(query),
+    )
+    .slice(0, 10)
+    .map((m) => ({
+      value: `@mcp:${m.name}`,
+      label: `@mcp:${m.name}`,
+      description: `[mcp] ${m.toolCount > 0 ? `${m.toolCount} tools` : "MCP server"}`,
+    }));
+
   const entries = listWorkspaceEntriesCached(workspaceRoot);
-  const matched = entries
+  const fileItems: SuggestionItem[] = entries
     .filter((e) => !query || e.relPath.toLowerCase().includes(query))
-    .slice(0, 40)
+    .slice(0, 30)
     .map((e) => ({
       value: `@${e.relPath}`,
       label: `@${e.relPath}`,
       description: e.isDir ? "folder" : "file",
     }));
 
-  return { tokenStart, suggestions: matched };
+  return { tokenStart, suggestions: [...skillItems, ...mcpItems, ...fileItems] };
 }

@@ -16,6 +16,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Sparkles,
   Square,
   Trash2,
   Users,
@@ -417,12 +418,76 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     };
   }, [atQuery]);
 
+  type SlashEntry = {
+    cmd: string;
+    desc: string;
+    kind: "command" | "skill" | "mcp" | "plugin";
+  };
+
+  const allSlashEntries = useMemo<SlashEntry[]>(() => {
+    const entries: SlashEntry[] = SLASH_HINTS.map((h) => ({
+      cmd: h.cmd,
+      desc: h.desc,
+      kind: "command",
+    }));
+    const seen = new Set(entries.map((e) => e.cmd.toLowerCase()));
+
+    for (const s of state.skills ?? []) {
+      const cmd = `/${s.name}`;
+      if (seen.has(cmd.toLowerCase())) continue;
+      seen.add(cmd.toLowerCase());
+      entries.push({
+        cmd,
+        desc: s.description || `技能 (${s.scope})`,
+        kind: "skill",
+      });
+    }
+
+    for (const m of state.mcpServers ?? []) {
+      const cmd = `/mcp:${m.name}`;
+      if (seen.has(cmd.toLowerCase())) continue;
+      seen.add(cmd.toLowerCase());
+      entries.push({
+        cmd,
+        desc: m.toolCount > 0 ? `MCP 服务 · ${m.toolCount} 个工具` : "MCP 服务",
+        kind: "mcp",
+      });
+    }
+
+    for (const p of state.plugins ?? []) {
+      for (const c of p.commandNames ?? []) {
+        const cmd = `/${c}`;
+        if (seen.has(cmd.toLowerCase())) continue;
+        seen.add(cmd.toLowerCase());
+        entries.push({
+          cmd,
+          desc: `插件: ${p.name}`,
+          kind: "plugin",
+        });
+      }
+    }
+    return entries;
+  }, [state.skills, state.mcpServers, state.plugins]);
+
   const slashMatch = input.startsWith("/") ? /^\/([^\s]*)/.exec(input) : null;
   const slashMenuOpen =
     slashMatch !== null && (!input.includes(" ") || slashMenuPinned);
-  const slashMatches = slashMenuOpen
-    ? SLASH_HINTS.filter((h) => h.cmd.startsWith(`/${slashMatch[1]}`.toLowerCase()))
-    : [];
+  const slashMatches = useMemo(() => {
+    if (!slashMenuOpen || !slashMatch) return [];
+    const q = slashMatch[1].toLowerCase();
+    if (!q) return allSlashEntries;
+    const prefixHits: SlashEntry[] = [];
+    const fuzzyHits: SlashEntry[] = [];
+    for (const item of allSlashEntries) {
+      const cmdLower = item.cmd.slice(1).toLowerCase();
+      if (cmdLower.startsWith(q) || cmdLower.startsWith(`mcp:${q}`)) {
+        prefixHits.push(item);
+      } else if (cmdLower.includes(q) || item.desc.toLowerCase().includes(q)) {
+        fuzzyHits.push(item);
+      }
+    }
+    return [...prefixHits, ...fuzzyHits];
+  }, [slashMenuOpen, slashMatch, allSlashEntries]);
 
   useEffect(() => {
     setPopoverIdx(0);
@@ -431,8 +496,64 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     }
   }, [input]);
 
+  type AtEntry =
+    | { kind: "skill"; key: string; name: string; desc: string }
+    | { kind: "mcp"; key: string; name: string; desc: string }
+    | { kind: "file"; key: string; path: string; isDir: boolean };
+
+  const atEntries = useMemo<AtEntry[]>(() => {
+    if (atQuery === null) return [];
+    const q = atQuery.trim().toLowerCase();
+    const out: AtEntry[] = [];
+
+    for (const s of state.skills ?? []) {
+      if (
+        !q ||
+        s.name.toLowerCase().includes(q) ||
+        `skill:${s.name}`.toLowerCase().includes(q) ||
+        (s.description || "").toLowerCase().includes(q)
+      ) {
+        out.push({
+          kind: "skill",
+          key: `skill:${s.name}`,
+          name: s.name,
+          desc: s.description || `技能 (${s.scope})`,
+        });
+      }
+      if (out.length >= 12) break;
+    }
+
+    let mcpCount = 0;
+    for (const m of state.mcpServers ?? []) {
+      if (
+        !q ||
+        m.name.toLowerCase().includes(q) ||
+        `mcp:${m.name}`.toLowerCase().includes(q)
+      ) {
+        out.push({
+          kind: "mcp",
+          key: `mcp:${m.name}`,
+          name: m.name,
+          desc: m.toolCount > 0 ? `MCP 服务 · ${m.toolCount} 个工具` : "MCP 服务",
+        });
+        mcpCount += 1;
+        if (mcpCount >= 8) break;
+      }
+    }
+
+    for (const f of atFiles) {
+      out.push({
+        kind: "file",
+        key: `file:${f.path}`,
+        path: f.path,
+        isDir: f.isDir,
+      });
+    }
+    return out;
+  }, [atQuery, state.skills, state.mcpServers, atFiles]);
+
   const activePopoverMode: "at" | "slash" | null =
-    atQuery !== null && atFiles.length > 0
+    atQuery !== null && atEntries.length > 0
       ? "at"
       : slashMatches.length > 0
         ? "slash"
@@ -452,9 +573,21 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   };
 
   const acceptPopoverItem = (idx: number) => {
-    if (activePopoverMode === "at" && atFiles[idx]) {
-      const chosen = atFiles[idx].path;
-      setInput((prev) => prev.replace(/@[^\s]*$/, `@${chosen} `));
+    if (activePopoverMode === "at" && atEntries[idx]) {
+      const entry = atEntries[idx];
+      if (entry.kind === "skill") {
+        setInput((prev) => {
+          const before = prev.replace(/@[^\s]*$/, "").trim();
+          return before ? prev.replace(/@[^\s]*$/, `@skill:${entry.name} `) : `/${entry.name} `;
+        });
+      } else if (entry.kind === "mcp") {
+        setInput((prev) => {
+          const before = prev.replace(/@[^\s]*$/, "").trim();
+          return before ? prev.replace(/@[^\s]*$/, `@mcp:${entry.name} `) : `/mcp:${entry.name} `;
+        });
+      } else {
+        setInput((prev) => prev.replace(/@[^\s]*$/, `@${entry.path} `));
+      }
       setAtFiles([]);
       requestAnimationFrame(() => textareaRef.current?.focus());
     } else if (activePopoverMode === "slash" && slashMatches[idx]) {
@@ -729,32 +862,72 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               onMouseDown={(e) => e.preventDefault()}
               className="absolute bottom-full left-0 right-0 z-40 mb-2 overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-xl"
             >
-              <div ref={popoverListRef} className="max-h-60 overflow-y-auto p-1">
+              <div ref={popoverListRef} className="max-h-72 overflow-y-auto p-1.5">
                 {activePopoverMode === "at"
-                  ? atFiles.map((f, idx) => (
-                      <button
-                        key={f.path}
-                        type="button"
-                        data-popover-idx={idx}
-                        onMouseEnter={() => setPopoverIdx(idx)}
-                        onClick={() => acceptPopoverItem(idx)}
-                        className={`flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-left text-[12.5px] cursor-pointer transition-colors ${
-                          idx === popoverIdx
-                            ? "bg-blue-50/90 text-blue-950 font-medium ring-1 ring-inset ring-blue-200/80"
-                            : "text-zinc-600 hover:bg-zinc-50"
-                        }`}
-                      >
-                        <span className="inline-flex items-center gap-2 truncate font-mono">
-                          {f.isDir ? (
-                            <Folder className="h-3.5 w-3.5 text-blue-500" />
-                          ) : (
-                            <FileCode2 className="h-3.5 w-3.5 text-zinc-400" />
+                  ? atEntries.map((entry, idx) => {
+                      const prevKind = idx > 0 ? atEntries[idx - 1]?.kind : null;
+                      const showHeader = entry.kind !== prevKind;
+                      const headerLabel =
+                        entry.kind === "skill" ? "技能" : entry.kind === "mcp" ? "MCP 服务" : "项目文件";
+                      return (
+                        <React.Fragment key={entry.key}>
+                          {showHeader && (
+                            <div className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-zinc-400">
+                              {headerLabel}
+                            </div>
                           )}
-                          {f.path}
-                        </span>
-                        <span className="text-[11px] text-zinc-400">{f.isDir ? "folder" : "file"}</span>
-                      </button>
-                    ))
+                          <button
+                            type="button"
+                            data-popover-idx={idx}
+                            onMouseEnter={() => setPopoverIdx(idx)}
+                            onClick={() => acceptPopoverItem(idx)}
+                            className={`flex w-full items-center justify-between gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] cursor-pointer transition-colors ${
+                              idx === popoverIdx
+                                ? "bg-blue-50/90 text-blue-950 font-medium ring-1 ring-inset ring-blue-200/80"
+                                : "text-zinc-700 hover:bg-zinc-50"
+                            }`}
+                          >
+                            {entry.kind === "skill" ? (
+                              <>
+                                <span className="inline-flex min-w-0 items-center gap-2">
+                                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-violet-500" />
+                                  <span className="shrink-0 font-mono font-semibold text-zinc-900">{entry.name}</span>
+                                  <span className="truncate text-[11.5px] font-normal text-zinc-500">{entry.desc}</span>
+                                </span>
+                                <span className="shrink-0 rounded bg-violet-50 px-1.5 py-0.2 text-[10px] font-medium text-violet-600">
+                                  Skill
+                                </span>
+                              </>
+                            ) : entry.kind === "mcp" ? (
+                              <>
+                                <span className="inline-flex min-w-0 items-center gap-2">
+                                  <Globe className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                                  <span className="shrink-0 font-mono font-semibold text-zinc-900">{entry.name}</span>
+                                  <span className="truncate text-[11.5px] font-normal text-zinc-500">{entry.desc}</span>
+                                </span>
+                                <span className="shrink-0 rounded bg-emerald-50 px-1.5 py-0.2 text-[10px] font-medium text-emerald-700">
+                                  MCP
+                                </span>
+                              </>
+                            ) : (
+                              <>
+                                <span className="inline-flex min-w-0 items-center gap-2 truncate font-mono">
+                                  {entry.isDir ? (
+                                    <Folder className="h-3.5 w-3.5 shrink-0 text-blue-500" />
+                                  ) : (
+                                    <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                                  )}
+                                  <span className="truncate">{entry.path}</span>
+                                </span>
+                                <span className="shrink-0 text-[11px] text-zinc-400">
+                                  {entry.isDir ? "folder" : "file"}
+                                </span>
+                              </>
+                            )}
+                          </button>
+                        </React.Fragment>
+                      );
+                    })
                   : slashMatches.map((h, idx) => (
                       <button
                         key={h.cmd}
@@ -762,19 +935,46 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                         data-popover-idx={idx}
                         onMouseEnter={() => setPopoverIdx(idx)}
                         onClick={() => acceptPopoverItem(idx)}
-                        className={`flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-left text-[12.5px] cursor-pointer transition-colors ${
+                        className={`flex w-full flex-col gap-0.5 rounded-lg px-2.5 py-1.5 text-left cursor-pointer transition-colors ${
                           idx === popoverIdx
-                            ? "bg-blue-50/90 text-blue-950 font-medium ring-1 ring-inset ring-blue-200/80"
-                            : "text-zinc-600 hover:bg-zinc-50"
+                            ? "bg-blue-50/90 text-blue-950 ring-1 ring-inset ring-blue-200/80"
+                            : "text-zinc-700 hover:bg-zinc-50"
                         }`}
                       >
-                        <span className="font-mono font-semibold text-blue-600">{h.cmd}</span>
-                        <span className="text-zinc-500">{h.desc}</span>
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`font-mono text-[12.5px] font-semibold ${
+                              h.kind === "skill"
+                                ? "text-violet-700"
+                                : h.kind === "mcp"
+                                  ? "text-emerald-700"
+                                  : h.kind === "plugin"
+                                    ? "text-amber-700"
+                                    : "text-zinc-900"
+                            }`}
+                          >
+                            {h.cmd}
+                          </span>
+                          {h.kind !== "command" && (
+                            <span
+                              className={`rounded px-1.5 py-0.2 text-[10px] font-medium ${
+                                h.kind === "skill"
+                                  ? "bg-violet-50 text-violet-600 ring-1 ring-inset ring-violet-200/70"
+                                  : h.kind === "mcp"
+                                    ? "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200/70"
+                                    : "bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-200/70"
+                              }`}
+                            >
+                              {h.kind === "skill" ? "Skill" : h.kind === "mcp" ? "MCP" : "插件"}
+                            </span>
+                          )}
+                        </div>
+                        <div className="truncate text-[11.5px] text-zinc-500">{h.desc}</div>
                       </button>
                     ))}
               </div>
               <div className="border-t border-zinc-200 bg-[#FAFAFA] px-3 py-1 text-[11px] text-zinc-400">
-                ↑/↓ 选择 · Tab / Enter 确认 · Esc 关闭
+                ↑/↓ 导航 · Tab / Enter 选择 · Esc 关闭
               </div>
             </div>
           )}
@@ -860,7 +1060,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 // Never intercept IME composition Enter/arrows (Chinese/Japanese/Korean input)
                 if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (activePopoverMode) {
-                  const len = activePopoverMode === "at" ? atFiles.length : slashMatches.length;
+                  const len = activePopoverMode === "at" ? atEntries.length : slashMatches.length;
                   if (e.key === "ArrowDown") {
                     e.preventDefault();
                     setPopoverIdx((i) => (i + 1) % len);
@@ -1004,17 +1204,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
                 {showPlusMenu && (() => {
                   const q = plusSearch.trim().toLowerCase();
-                  const filteredCmds = q
-                    ? SLASH_HINTS.filter(
+                  const allCmds = q
+                    ? allSlashEntries.filter(
                         (h) => h.cmd.toLowerCase().includes(q) || h.desc.toLowerCase().includes(q),
                       )
                     : [];
-                  const pluginCmds = q
-                    ? (state.plugins || [])
-                        .flatMap((p) => (p.commandNames || []).map((c) => ({ cmd: `/${c}`, desc: `插件: ${p.name}` })))
-                        .filter((h) => h.cmd.toLowerCase().includes(q) || h.desc.toLowerCase().includes(q))
-                    : [];
-                  const allCmds = [...filteredCmds, ...pluginCmds];
                   return (
                     <div
                       className={`absolute left-0 z-50 w-[290px] overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-[0_12px_36px_rgba(0,0,0,0.12)] ${
