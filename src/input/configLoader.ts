@@ -179,6 +179,22 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
   const envSandbox = process.env.DANCODER_SANDBOX_MODE as SandboxMode | undefined;
   const envEffort = process.env.DANCODER_REASONING_EFFORT as ReasoningEffort | undefined;
 
+  const resolvedBaseUrl =
+    overrides.baseUrl ??
+    projectSettings.baseUrl ??
+    userSettings.baseUrl ??
+    process.env.DANCODER_BASE_URL ??
+    process.env.OPENAI_BASE_URL ??
+    "https://api.openai.com/v1";
+
+  const matchedUserProviderModel = (() => {
+    const norm = resolvedBaseUrl.replace(/\/+$/, "").toLowerCase();
+    const hit = (userSettings.providers ?? []).find(
+      (p) => p.baseUrl.replace(/\/+$/, "").toLowerCase() === norm && p.defaultModel?.trim(),
+    );
+    return hit?.defaultModel?.trim() || undefined;
+  })();
+
   return {
     workspaceRoot,
     apiKey:
@@ -188,17 +204,12 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
       process.env.DANCODER_API_KEY ??
       process.env.OPENAI_API_KEY ??
       "",
-    baseUrl:
-      overrides.baseUrl ??
-      projectSettings.baseUrl ??
-      userSettings.baseUrl ??
-      process.env.DANCODER_BASE_URL ??
-      process.env.OPENAI_BASE_URL ??
-      "https://api.openai.com/v1",
+    baseUrl: resolvedBaseUrl,
     model:
       overrides.model ??
       projectSettings.model ??
       userSettings.model ??
+      matchedUserProviderModel ??
       process.env.DANCODER_MODEL ??
       "gpt-4o",
     protocol:

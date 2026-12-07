@@ -128,6 +128,12 @@ export const App: React.FC = () => {
     const res = await fetch("/api/state");
     const data = (await res.json()) as AppState;
     chatStore.applyAuthoritativeState(data, { forceHydrate });
+    void fetch("/api/models")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { models?: string[] } | null) => {
+        if (Array.isArray(d?.models)) setModels(d.models);
+      })
+      .catch(() => {});
     return data;
   };
 

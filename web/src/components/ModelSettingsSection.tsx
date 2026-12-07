@@ -564,12 +564,24 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
                     )}
                   </div>
                   <div className="mt-0.5 truncate font-mono text-[12px] text-zinc-400">
-                    {row.baseUrl} · {row.defaultModel || state.model}
+                    {row.baseUrl} · {isActive ? state.model : (row.defaultModel || state.model)}
+                    {isActive && row.defaultModel && row.defaultModel !== state.model ? (
+                      <span className="ml-1.5 text-amber-600">(默认: {row.defaultModel})</span>
+                    ) : null}
                   </div>
                 </div>
               </div>
 
               <div className="flex shrink-0 items-center gap-1 text-[12.5px]">
+                {isActive && row.defaultModel && row.defaultModel !== state.model && (
+                  <button
+                    type="button"
+                    onClick={() => void handleActivateProvider(row)}
+                    className="rounded-lg bg-zinc-900 px-2.5 py-1 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer whitespace-nowrap"
+                  >
+                    应用 {row.defaultModel}
+                  </button>
+                )}
                 {!isActive && (
                   <button
                     type="button"
