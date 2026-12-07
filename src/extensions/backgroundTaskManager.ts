@@ -3,7 +3,7 @@ import path from "node:path";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { z } from "zod";
 import type { ToolDefinition } from "../contracts/types.js";
-import { isCatastrophicCommand } from "../tools/sandbox.js";
+import { isCatastrophicCommand, resolveSafePath } from "../tools/sandbox.js";
 
 export interface BackgroundTaskRecord {
   id: string;
@@ -209,9 +209,18 @@ export class BackgroundTaskManager {
     return candidate;
   }
 
-  startTask(command: string, label?: string): BackgroundTaskRecord {
+  startTask(command: string, label?: string, cwd?: string): BackgroundTaskRecord {
     if (isCatastrophicCommand(command)) {
       throw new Error("Blocked catastrophic shell command by security guard.");
+    }
+
+    let execCwd = this.workspaceRoot;
+    if (cwd) {
+      const resolved = resolveSafePath(this.workspaceRoot, cwd);
+      if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+        throw new Error(`Working directory does not exist: "${cwd}"`);
+      }
+      execCwd = resolved;
     }
 
     const id = this.allocateTaskId(label);
@@ -227,7 +236,7 @@ export class BackgroundTaskManager {
       : ["-c", command];
 
     const child = spawn(file, args, {
-      cwd: this.workspaceRoot,
+      cwd: execCwd,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
       detached: !isWin,
@@ -408,7 +417,7 @@ export class BackgroundTaskManager {
   }
 
   createTools(): ToolDefinition<any>[] {
-    const startTool: ToolDefinition<{ command: string; label?: string }> = {
+    const startTool: ToolDefinition<{ command: string; cwd?: string; label?: string }> = {
       name: "start_background_task",
       description:
         "Start a long-running background shell process (e.g. dev server, watcher) and immediately return its task_id and PID.",
@@ -416,18 +425,20 @@ export class BackgroundTaskManager {
       riskLevel: "high",
       schema: z.object({
         command: z.string().min(1),
+        cwd: z.string().min(1).optional(),
         label: z.string().optional(),
       }),
       jsonSchema: {
         type: "object",
         properties: {
           command: { type: "string", description: "Shell command to run in background" },
+          cwd: { type: "string", description: "Optional working directory relative to workspace root" },
           label: { type: "string", description: "Optional short label (e.g. 'Vite dev server')" },
         },
         required: ["command"],
       },
       execute: async (args) => {
-        const rec = this.startTask(args.command, args.label);
+        const rec = this.startTask(args.command, args.label, args.cwd);
         return {
           output: `Started background task ${rec.id} (pid=${rec.pid ?? "?"}): ${rec.label}. Use read_task_output("${rec.id}") to inspect logs or stop_background_task("${rec.id}") to stop it.`,
         };

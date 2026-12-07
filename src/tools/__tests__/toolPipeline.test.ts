@@ -409,4 +409,50 @@ describe("tool_pipeline subsystem", () => {
       else process.env.TEST_SUPER_SECRET_TOKEN = prevCustom;
     }
   });
+
+  it("supports safe relative cwd in run_shell and rejects escaping or missing cwd", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-shell-cwd-"));
+    const sub = path.join(tmp, "backend");
+    fs.mkdirSync(sub, { recursive: true });
+    const cfg = makeConfig(tmp);
+    const bus = new AgentEventBus();
+    const gate = new PermissionGate("bypass", bus);
+    const hooks = new HookEngine(tmp, []);
+    const sandbox = new LocalGuardedSandbox();
+    const pipeline = new ToolPipeline(
+      cfg,
+      createBuiltinTools(),
+      hooks,
+      gate,
+      sandbox,
+      bus,
+      () => tmp,
+      () => "s1",
+    );
+
+    const pwdCmd = process.platform === "win32" ? "(Get-Location).Path" : "pwd";
+    const okRes = await pipeline.executeBatch({
+      turnId: "t_cwd_ok",
+      step: 1,
+      calls: [{ id: "c1", name: "run_shell", arguments: { command: pwdCmd, cwd: "backend" } }],
+    });
+    expect(okRes.results[0].isError).toBe(false);
+    expect(okRes.results[0].content.toLowerCase()).toContain("backend");
+
+    const missingRes = await pipeline.executeBatch({
+      turnId: "t_cwd_missing",
+      step: 2,
+      calls: [{ id: "c2", name: "run_shell", arguments: { command: pwdCmd, cwd: "does-not-exist" } }],
+    });
+    expect(missingRes.results[0].isError).toBe(true);
+    expect(missingRes.results[0].content).toContain("Working directory does not exist");
+
+    const escapeRes = await pipeline.executeBatch({
+      turnId: "t_cwd_escape",
+      step: 3,
+      calls: [{ id: "c3", name: "run_shell", arguments: { command: pwdCmd, cwd: ".." } }],
+    });
+    expect(escapeRes.results[0].isError).toBe(true);
+    expect(escapeRes.results[0].content).toContain("Path escape blocked");
+  });
 });

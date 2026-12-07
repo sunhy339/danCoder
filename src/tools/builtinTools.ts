@@ -904,7 +904,7 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
     },
   };
 
-  const runShellTool: ToolDefinition<{ command: string; timeout_ms?: number }> = {
+  const runShellTool: ToolDefinition<{ command: string; cwd?: string; timeout_ms?: number }> = {
     name: "run_shell",
     description:
       "Execute a short-lived shell command inside the configured SandboxBackend (PowerShell on Windows local mode, sh in Docker mode). NEVER run long-running blocking dev servers (e.g. mvn spring-boot:run, npm run dev, vite, uvicorn) directly here—use start_background_task for background daemons.",
@@ -912,19 +912,32 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
     riskLevel: "high",
     schema: z.object({
       command: z.string().min(1),
+      cwd: z.string().min(1).optional(),
       timeout_ms: z.number().int().positive().max(120000).optional(),
     }),
     jsonSchema: {
       type: "object",
       properties: {
         command: { type: "string", description: "Shell command to run" },
+        cwd: { type: "string", description: "Optional working directory relative to workspace root" },
         timeout_ms: { type: "integer", description: "Optional timeout in ms (max 120000)" },
       },
       required: ["command"],
     },
     async execute(args, ctx) {
+      let execCwd = ctx.workspaceRoot;
+      if (args.cwd) {
+        const resolved = resolveSafePath(ctx.workspaceRoot, args.cwd);
+        if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+          return {
+            output: `Working directory does not exist: "${args.cwd}"`,
+            isError: true,
+          };
+        }
+        execCwd = resolved;
+      }
       const res = await ctx.sandbox.exec(args.command, {
-        cwd: ctx.workspaceRoot,
+        cwd: execCwd,
         timeoutMs: args.timeout_ms ?? 30000,
         abortSignal: ctx.abortSignal,
         onOutput: ctx.onOutput,
