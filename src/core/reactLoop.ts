@@ -107,7 +107,28 @@ export const MAX_OUTPUT_TOKENS_RECOVERY_LIMIT = 3;
 
 const TASK_MANAGEMENT_TOOLS = new Set(["update_plan", "task_create", "task_update"]);
 const TASK_REMINDER_MARKER = "Task List Reminder:";
-export const TASK_REMINDER_TURN_INTERVAL = 6;
+export const TASK_REMINDER_TURN_INTERVAL = 10;
+
+/**
+ * Returns true when the assistant's draft final reply is intentionally handing control back
+ * to the user (asking a question, requesting confirmation/approval, reporting a blocker, or
+ * checking in at a milestone) so the Plan Completion Gate should not force it to keep running.
+ */
+export function isHandingBackToUser(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  // Check the trailing lines (most questions / check-ins live at the end of the reply)
+  const tail = trimmed.slice(-320);
+  if (/[?？]\s*$/.test(tail)) return true;
+  if (
+    /(?:请确认|是否继续|要不要继续|是否需要我|请你选择|等你确认|待你确认|需要你的|请提供|已阻塞|无法继续|下一步.*(?:确认|决定|选择)|would you like|please confirm|let me know|before i proceed|shall i continue|ready for your review|blocked by|waiting for your)/i.test(
+      tail,
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
 
 /**
  * Counts assistant turns since the last task-management tool call and since the last task reminder.
@@ -761,12 +782,14 @@ export class ReActLoop {
                   level: "info",
                   message: `后台子代理仍在运行，暂停催促剩余 ${planStatus.incompleteCount} 项计划任务，待后台回报后继续推进。`,
                 });
+              } else if (isHandingBackToUser(stepResult.text)) {
+                // Assistant is intentionally asking the user a question, checking in, or reporting a blocker — let it hand back cleanly
               } else {
                 planCompletionNudged = true;
                 transitions.push("plan_completion_gate");
                 session.appendMessage({
                   role: "user",
-                  content: `<system-reminder>Plan Completion Gate: You are about to finish while ${planStatus.incompleteCount} task(s) in your plan are still incomplete:\n${planStatus.incompleteSummary}\nEither continue implementing and mark each finished task via task_update(status="done"), add any newly discovered work via task_create, or explicitly remove obsolete items with task_update(status="deleted") before giving your final reply.</system-reminder>`,
+                  content: `<system-reminder>Plan Completion Gate: You are about to finish while ${planStatus.incompleteCount} task(s) in your plan are still incomplete:\n${planStatus.incompleteSummary}\nIf you meant to pause for user confirmation or report a blocker, state the question/blocker clearly. Otherwise, continue implementing and mark finished tasks via task_update(status="done") or remove obsolete items with task_update(status="deleted").</system-reminder>`,
                 });
                 this.eventBus.emit({
                   type: "system_notice",

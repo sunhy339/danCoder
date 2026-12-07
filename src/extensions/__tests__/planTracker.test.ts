@@ -134,7 +134,7 @@ describe("Block 1: Living Task System & Plan Guards", () => {
     const counts2 = computeTaskReminderTurnCounts(withReminder);
     expect(counts2.turnsSinceLastTaskOp).toBe(4);
     expect(counts2.turnsSinceLastReminder).toBe(1);
-    expect(TASK_REMINDER_TURN_INTERVAL).toBe(6);
+    expect(TASK_REMINDER_TURN_INTERVAL).toBe(10);
   });
 
   it("enforces Plan Completion Gate in ReActLoop when finishing with incomplete tasks", async () => {

@@ -5,7 +5,12 @@ import { describe, expect, it } from "vitest";
 import { AgentEventBus } from "../eventBus.js";
 import { SessionStore } from "../sessionStore.js";
 import { ContextManager } from "../contextManager.js";
-import { ReActLoop, MAX_OUTPUT_TOKENS_RECOVERY_LIMIT } from "../reactLoop.js";
+import {
+  ReActLoop,
+  MAX_OUTPUT_TOKENS_RECOVERY_LIMIT,
+  TASK_REMINDER_TURN_INTERVAL,
+  isHandingBackToUser,
+} from "../reactLoop.js";
 import {
   ContextLengthExceededError,
   ProviderHTTPError,
@@ -463,5 +468,13 @@ describe("File #01 Deep Audit Fixes (query.ts vs reactLoop.ts)", () => {
     // Should trip on step 4 (after 3 rapid-refill compactions) and stop BEFORE making a 4th LLM call
     expect(normalModelCalls).toBe(3);
     expect(events.some((e) => e.type === "error" && e.message.includes("熔断"))).toBe(true);
+  });
+
+  it("allows Plan Completion Gate handback when assistant asks user to confirm or reports a blocker", () => {
+    expect(TASK_REMINDER_TURN_INTERVAL).toBe(10);
+    expect(isHandingBackToUser("已完成第 1 阶段，要不要继续实现支付模块？")).toBe(true);
+    expect(isHandingBackToUser("架构方案已整理好，请确认后我再开始写代码。")).toBe(true);
+    expect(isHandingBackToUser("Currently blocked by missing API key. Please confirm how to proceed.")).toBe(true);
+    expect(isHandingBackToUser("已修改 src/app.ts 并完成了登录接口。")).toBe(false);
   });
 });
