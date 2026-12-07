@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import type { AppState, ImageChip, TimelineItem, WorkspaceEntry } from "../types";
 import { Dropdown, type DropdownOption } from "./Dropdown";
+import { ZoomableImage } from "./ui/ZoomableImage";
 import { ContextRing, EFFORT_OPTIONS, PermissionModePopover, SLASH_HINTS, fmtK } from "./chat/ComposerControls";
 import { ApprovalCard, QuestionCard } from "./chat/ChatCards";
 import { ComposerInput, type ComposerChipKind, type ComposerInputHandle } from "./chat/ComposerInput";
@@ -992,14 +993,19 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     title={img.path}
                     className="group relative h-16 w-16 shrink-0"
                   >
-                    <img
+                    <ZoomableImage
                       src={img.dataUrl}
                       alt={img.path}
+                      hideHoverBadge
+                      wrapperClassName="h-full w-full block"
                       className="h-full w-full rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] object-cover shadow-2xs"
                     />
                     <button
                       type="button"
-                      onClick={() => setImages((prev) => prev.filter((_, idx) => idx !== i))}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setImages((prev) => prev.filter((_, idx) => idx !== i));
+                      }}
                       title="移除图片"
                       className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-zinc-900/75 text-white shadow-sm transition-colors hover:bg-rose-500 cursor-pointer"
                     >
