@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useState } from "react";
+import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { CalendarClock, PanelLeft, PanelRight, Settings, Smartphone, Store, Terminal, X } from "lucide-react";
 import { InlineFeedbackBanner } from "./components/ui/ConfirmModal";
@@ -89,6 +89,28 @@ export const App: React.FC = () => {
   const nextId = () => chatStore.nextId();
   const [input, setInput] = useState("");
   const [images, setImages] = useState<ImageChip[]>([]);
+  // Per-session composer draft isolation so switching tabs never leaks unsent text into another conversation
+  const draftsBySessionRef = useRef<Record<string, { text: string; images: ImageChip[] }>>({});
+  const lastDraftSessionIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const sid = state?.sessionId ?? null;
+    if (!sid) return;
+    if (lastDraftSessionIdRef.current === sid) {
+      draftsBySessionRef.current[sid] = { text: input, images };
+      return;
+    }
+    const nextDraft = draftsBySessionRef.current[sid];
+    lastDraftSessionIdRef.current = sid;
+    setInput(nextDraft?.text ?? "");
+    setImages(nextDraft?.images ?? []);
+  }, [state?.sessionId]);
+
+  useEffect(() => {
+    const sid = state?.sessionId;
+    if (!sid || lastDraftSessionIdRef.current !== sid) return;
+    draftsBySessionRef.current[sid] = { text: input, images };
+  }, [input, images, state?.sessionId]);
   const activeView = useUIStore((s) => s.activeView);
   const setActiveView = useUIStore((s) => s.setActiveView);
   const openView = useUIStore((s) => s.openView);
@@ -267,8 +289,10 @@ export const App: React.FC = () => {
       !workspacePath ||
       (state?.workspaceRoot &&
         workspacePath.replace(/\\/g, "/").toLowerCase() === state.workspaceRoot.replace(/\\/g, "/").toLowerCase());
-    const cachedLen = (chatStore.getSnapshot().timelinesBySession[id] ?? []).length;
-    if (state && state.sessionId === id && sameWorkspace && activeView === "chat" && cachedLen > 0) return;
+    if (state && state.sessionId === id && sameWorkspace) {
+      if (activeView !== "chat") setActiveView("chat");
+      return;
+    }
     try {
       const res = await fetch("/api/sessions/resume", {
         method: "POST",
@@ -355,7 +379,12 @@ export const App: React.FC = () => {
   ) => {
     const text = (overrideText ?? input).trim();
     if (!text && images.length === 0) return;
-    if (!overrideText) setInput("");
+    if (!overrideText) {
+      setInput("");
+      if (state?.sessionId) {
+        delete draftsBySessionRef.current[state.sessionId];
+      }
+    }
     const imgs = overrideText ? [] : [...images];
     if (!overrideText) setImages([]);
 

@@ -105,6 +105,8 @@ export class AgentController {
   private interactiveSuggestionsEnabled = false;
   private suggestionAbort: AbortController | null = null;
   private readonly promptSuggestionsBySession = new Map<string, string | null>();
+  /** In-memory registry of unpersisted empty draft sessions so switching tabs before sending never 404s. */
+  private readonly draftSessions = new Map<string, SessionStore>();
   contextManager: ContextManager;
   private sandbox: SandboxBackend;
   private toolPipeline: ToolPipeline;
@@ -740,8 +742,21 @@ export class AgentController {
     }
   }
 
+  private rememberDraftSession(sess: SessionStore): void {
+    if (sess.getRecordCount() > 0) {
+      this.draftSessions.delete(sess.sessionId);
+      return;
+    }
+    this.draftSessions.set(sess.sessionId, sess);
+    if (this.draftSessions.size > 16) {
+      const oldestKey = this.draftSessions.keys().next().value;
+      if (oldestKey) this.draftSessions.delete(oldestKey);
+    }
+  }
+
   /**
    * Silently resume a persisted session by ID (or keep the current active session if ID matches).
+   * Also restores unpersisted empty draft sessions kept in memory so switching tabs before sending never drops them.
    * Does not emit chat-stream system_notice banners.
    */
   resumeSessionById(id: string): boolean {
@@ -753,15 +768,21 @@ export class AgentController {
         ? SessionStore.getLatestSessionId(this.config.sessionsDir)
         : trimmed;
     if (!targetId) return false;
-    const all = SessionStore.listSessions(this.config.sessionsDir, true);
-    if (!all.some((s) => s.sessionId === targetId)) return false;
+
+    const draftHit = this.draftSessions.get(targetId);
+    const all = draftHit ? [] : SessionStore.listSessions(this.config.sessionsDir, true);
+    if (!draftHit && !all.some((s) => s.sessionId === targetId)) return false;
+
+    this.rememberDraftSession(this.session);
     this.approvedContainerSubprojects.clear();
-    this.session = new SessionStore(
-      this.config.sessionsDir,
-      this.config.workspaceRoot,
-      this.config.model,
-      targetId,
-    );
+    this.session =
+      draftHit ??
+      new SessionStore(
+        this.config.sessionsDir,
+        this.config.workspaceRoot,
+        this.config.model,
+        targetId,
+      );
     this.planTracker.switchSessionDir(this.session.sessionDir);
     this.checkpointManager.switchSessionDir(this.session.sessionDir);
     this.reactLoop.setCumulativeUsage(this.session.getCumulativeUsage());
@@ -1327,6 +1348,7 @@ export class AgentController {
           this.reactLoop = this.createLoop();
         },
         clearSession: () => {
+          this.rememberDraftSession(this.session);
           this.surfacedMemoryTopics.delete(this.session.sessionId);
           this.approvedContainerSubprojects.clear();
           this.session = new SessionStore(
@@ -1334,6 +1356,7 @@ export class AgentController {
             this.config.workspaceRoot,
             this.config.model,
           );
+          this.rememberDraftSession(this.session);
           this.planTracker.switchSessionDir(this.session.sessionDir);
           this.checkpointManager.switchSessionDir(this.session.sessionDir);
           // Refresh ContextManager on explicit /clear so newly added skills, memories & repoMap take effect
@@ -1783,6 +1806,7 @@ export class AgentController {
   }
 
   private async executeEnvelope(envelope: InputEnvelope): Promise<void> {
+    this.draftSessions.delete(envelope.sessionId);
     this.clearPromptSuggestion(envelope.sessionId);
     this.running = true;
     this.activeTurnSessionId = envelope.sessionId;

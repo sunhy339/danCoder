@@ -806,7 +806,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
 
       {/* Top-Right Long-Conversation Navigation (Turn Outline + Ctrl+F In-Session Search) */}
       {(userTurns.length >= 2 || searchOpen) && (
-        <div className="pointer-events-auto absolute right-4 top-3 z-30 flex items-center gap-1.5">
+        <div className="pointer-events-auto absolute right-4 top-16 z-30 flex items-center gap-1.5">
           {searchOpen ? (
             <div className="flex items-center gap-1.5 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2.5 py-1 shadow-[var(--dc-shadow-overlay)]">
               <Search className="h-3.5 w-3.5 shrink-0 text-[var(--dc-muted)]" />
