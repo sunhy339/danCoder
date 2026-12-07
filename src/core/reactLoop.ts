@@ -242,7 +242,7 @@ export class ReActLoop {
     let aborted = false;
     let emergencyCompacted = false;
     let stripImagesForTurn = false;
-    let emptyRetryUsed = false;
+    let emptyRetryCount = 0;
     let maxOutputTokensRecoveryCount = 0;
     let baselineModel = this.config.model;
     let activeModelOverride: string | undefined;
@@ -648,15 +648,35 @@ export class ReActLoop {
             continue;
           }
 
-          // 3b. Empty 0-token response silent retry (1 attempt)
+          // 3b. Empty 0-token response silent retry (up to 2 attempts with backoff, then optional fallbackModel)
           if (!stepResult.text.trim() && !stepResult.thinking.trim()) {
-            if (!emptyRetryUsed && !abortSignal.aborted) {
-              emptyRetryUsed = true;
+            if (emptyRetryCount < 2 && !abortSignal.aborted) {
+              emptyRetryCount += 1;
               transitions.push("empty_response_retry");
               if (streamedAnyToUI) {
                 this.eventBus.emit({ type: "stream_reset", reason: "empty_retry" });
               }
-              await new Promise((r) => setTimeout(r, 800));
+              await new Promise((r) => setTimeout(r, emptyRetryCount === 1 ? 800 : 2000));
+              step -= 1;
+              continue;
+            }
+            const candidateFallback =
+              (this.config.fallbackModel ?? "").trim() || (this.config.fastModel ?? "").trim();
+            const currentEffectiveModel = activeModelOverride ?? this.config.model;
+            if (
+              candidateFallback &&
+              candidateFallback !== currentEffectiveModel &&
+              !usedFallbackModel &&
+              !abortSignal.aborted
+            ) {
+              activeModelOverride = candidateFallback;
+              usedFallbackModel = candidateFallback;
+              emptyRetryCount = 0;
+              transitions.push("model_fallback_retry");
+              if (streamedAnyToUI) {
+                this.eventBus.emit({ type: "stream_reset", reason: "model_fallback" });
+              }
+              await new Promise((r) => setTimeout(r, 600));
               step -= 1;
               continue;
             }
@@ -1137,7 +1157,7 @@ export class ReActLoop {
         // Forward tool turn completed: reset per-step recovery budgets for the next LLM iteration
         emergencyCompacted = false;
         maxOutputTokensRecoveryCount = 0;
-        emptyRetryUsed = false;
+        emptyRetryCount = 0;
         transitions.push("tool_results");
       } finally {
         activeStreamExec?.discard();

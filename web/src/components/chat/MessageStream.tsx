@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertCircle,
   ArrowDown,
   Check,
   ChevronDown,
@@ -559,23 +560,70 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
       );
     }
     const isDiff = item.text.includes("diff --git ") || item.text.includes("\n@@ ");
+    const isMultiLine = item.text.includes("\n");
+    if (isDiff) {
+      return (
+        <TimelineItemBoundary key={item.id} itemId={item.id}>
+          <div
+            ref={(el) => {
+              itemNodeRefs.current[item.id] = el;
+            }}
+          >
+            <DiffView diff={item.text} />
+          </div>
+        </TimelineItemBoundary>
+      );
+    }
+    if (!isMultiLine) {
+      const lastUserText = (() => {
+        for (let k = timeline.length - 1; k >= 0; k--) {
+          const it = timeline[k];
+          if (it.kind === "user" && it.text.trim()) return it.text;
+        }
+        return "";
+      })();
+      const isLastEntry = entryIdx === groupedTimeline.length - 1;
+      return (
+        <TimelineItemBoundary key={item.id} itemId={item.id}>
+          <div
+            ref={(el) => {
+              itemNodeRefs.current[item.id] = el;
+            }}
+            className={`flex items-start justify-between gap-3 py-1 text-[13px] leading-relaxed ${
+              item.isError ? "text-rose-600/90" : "text-zinc-400"
+            }`}
+          >
+            <div className="flex min-w-0 items-start gap-2">
+              {item.isError && <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-500" />}
+              <span className="break-words">{item.text}</span>
+            </div>
+            {item.isError && isLastEntry && !busy && (
+              <button
+                type="button"
+                onClick={() => onSend(lastUserText || "继续")}
+                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-200/90 bg-white px-2 py-0.5 text-[11.5px] font-medium text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 transition-colors cursor-pointer"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>重试</span>
+              </button>
+            )}
+          </div>
+        </TimelineItemBoundary>
+      );
+    }
     return (
       <TimelineItemBoundary key={item.id} itemId={item.id}>
         <div
           ref={(el) => {
             itemNodeRefs.current[item.id] = el;
           }}
-          className={`rounded-xl border px-3.5 py-2.5 text-[12.5px] ${
+          className={`rounded-lg px-3.5 py-2.5 text-[12px] ${
             item.isError
-              ? "border-[var(--dc-er-border)] bg-[var(--dc-er-soft)] text-[var(--dc-er-ink)]"
-              : "border-[var(--dc-border)] bg-[var(--dc-surface-2)] text-[var(--dc-text-2)]"
+              ? "bg-rose-50/60 text-rose-700"
+              : "bg-zinc-50/90 text-zinc-600"
           }`}
         >
-          {isDiff ? (
-            <DiffView diff={item.text} />
-          ) : (
-            <pre className="whitespace-pre-wrap break-words font-mono leading-relaxed">{item.text}</pre>
-          )}
+          <pre className="whitespace-pre-wrap break-words font-mono leading-relaxed">{item.text}</pre>
         </div>
       </TimelineItemBoundary>
     );

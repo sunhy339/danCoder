@@ -608,14 +608,39 @@ export class ContextManager {
   }
 
   /**
-   * Normalizes adjacent user messages so strict APIs never see consecutive role=user blocks.
+   * Normalizes message role transitions so strict upstream gateways never reject payloads:
+   * 1. Merges consecutive role=user messages.
+   * 2. Bridges tool -> user transitions (e.g. after an empty/aborted assistant turn) with a synthetic assistant turn.
+   * 3. Deduplicates duplicate toolCallId results within the same tool-result block.
    */
   normalizeMessages(raw: ChatMessage[]): ChatMessage[] {
     const result: ChatMessage[] = [];
+    const seenToolIdsInBlock = new Set<string>();
     for (const msg of raw) {
       const prev = result[result.length - 1];
-      if (prev && prev.role === "user" && msg.role === "user") {
-        prev.content = `${prev.content}\n\n${msg.content}`;
+      if (msg.role === "tool") {
+        if (msg.toolCallId && seenToolIdsInBlock.has(msg.toolCallId)) {
+          continue;
+        }
+        if (msg.toolCallId) seenToolIdsInBlock.add(msg.toolCallId);
+        result.push({ ...msg });
+        continue;
+      }
+      seenToolIdsInBlock.clear();
+
+      const isInternalToolFollowup =
+        msg.content.includes("<tool-image-attachment>") ||
+        msg.content.trimStart().startsWith("<system-reminder>");
+      if (prev && prev.role === "tool" && msg.role === "user" && !isInternalToolFollowup) {
+        result.push({
+          role: "assistant",
+          content: "(previous turn interrupted before assistant response)",
+        });
+      }
+
+      const latest = result[result.length - 1];
+      if (latest && latest.role === "user" && msg.role === "user") {
+        latest.content = `${latest.content}\n\n${msg.content}`;
       } else {
         result.push({ ...msg });
       }
