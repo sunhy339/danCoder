@@ -104,6 +104,7 @@ export interface AppState {
   cacheHitRate: number;
   estimatedCostUsd: number;
   plan: PlanState | null;
+  promptSuggestion?: string | null;
   checkpoints: CheckpointEntry[];
   sessions: SessionSummary[];
   recentMessages: Array<{ role: "user" | "assistant"; content: string; images?: string[] }>;

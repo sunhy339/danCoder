@@ -1042,6 +1042,18 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               onKeyDown={(e) => {
                 // Never intercept IME composition Enter/arrows (Chinese/Japanese/Korean input)
                 if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (
+                  e.key === "Tab" &&
+                  !activePopoverMode &&
+                  !busy &&
+                  !input.trim() &&
+                  state.promptSuggestion
+                ) {
+                  e.preventDefault();
+                  setInput(state.promptSuggestion);
+                  requestAnimationFrame(() => composerRef.current?.focus(true));
+                  return;
+                }
                 if (activePopoverMode) {
                   const len = activePopoverMode === "at" ? atEntries.length : slashMatches.length;
                   if (e.key === "ArrowDown") {
@@ -1114,8 +1126,33 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   onSend(undefined, { agentTeam: agentTeamEnabled });
                 }
               }}
-              placeholder="让 DanCoder 编辑、调试或解释代码..."
+              placeholder={
+                !busy && state.promptSuggestion
+                  ? state.promptSuggestion
+                  : "让 DanCoder 编辑、调试或解释代码..."
+              }
             />
+
+            {/* Subtle cc-haha-style ghost suggestion bar (Tab to fill, click to send) */}
+            {!busy && !input.trim() && state.promptSuggestion && (
+              <div className="mt-1 flex items-center justify-between gap-2 text-[11.5px] text-zinc-400">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const sug = state.promptSuggestion?.trim();
+                    if (!sug) return;
+                    recordInputHistory(sug);
+                    onSend(sug, { agentTeam: agentTeamEnabled });
+                  }}
+                  title="点击直接发送此建议，或按 Tab 填入编辑"
+                  className="inline-flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 transition-colors cursor-pointer"
+                >
+                  <CornerDownRight className="h-3 w-3 shrink-0 text-zinc-400" />
+                  <span className="truncate">{state.promptSuggestion}</span>
+                </button>
+                <span className="shrink-0 select-none text-[10.5px] text-zinc-400">Tab 填入</span>
+              </div>
+            )}
 
             {/* Bottom Controls */}
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">

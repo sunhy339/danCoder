@@ -160,6 +160,7 @@ export async function startDesktopBridgeServer(
   }, 20_000);
   sseHeartbeatTimer.unref?.();
 
+  controller.setInteractiveSuggestionsEnabled(true);
   const sessionContextTokens = new Map<string, number>();
 
   const broadcast = (payload: Record<string, unknown>) => {
@@ -339,6 +340,7 @@ export async function startDesktopBridgeServer(
       cacheHitRate,
       estimatedCostUsd,
       plan: controller.planTracker.getPlan(),
+      promptSuggestion: controller.getPromptSuggestion(),
       checkpoints: controller.checkpointManager.listCheckpoints(),
       sessions: controller.listSavedSessions(),
       recentMessages,

@@ -40,6 +40,7 @@ import { SkillLoader } from "../extensions/skillLoader.js";
 import { MemoryStore } from "../extensions/memoryStore.js";
 import { AutoMemoryExtractor } from "../extensions/autoMemoryExtractor.js";
 import { AutoDreamConsolidator } from "../extensions/autoDream.js";
+import { generatePromptSuggestion } from "../extensions/promptSuggestion.js";
 import { VerifierGate } from "../extensions/verifierGate.js";
 import { McpClientManager } from "../extensions/mcpClient.js";
 import { PlanTracker } from "../extensions/planTracker.js";
@@ -101,6 +102,9 @@ export class AgentController {
   private readonly surfacedMemoryTopics = new Map<string, Set<string>>();
   private readonly approvedContainerSubprojects = new Set<string>();
   private readonly verifierGate = new VerifierGate();
+  private interactiveSuggestionsEnabled = false;
+  private suggestionAbort: AbortController | null = null;
+  private readonly promptSuggestionsBySession = new Map<string, string | null>();
   contextManager: ContextManager;
   private sandbox: SandboxBackend;
   private toolPipeline: ToolPipeline;
@@ -679,6 +683,7 @@ export class AgentController {
   }
 
   dispose(): void {
+    this.clearPromptSuggestion();
     this.interrupt();
     this.subagentRunner.abortAll();
     this.backgroundTasks.stopAll();
@@ -700,6 +705,24 @@ export class AgentController {
 
   getSessionId(): string {
     return this.session.sessionId;
+  }
+
+  setInteractiveSuggestionsEnabled(enabled: boolean): void {
+    this.interactiveSuggestionsEnabled = enabled;
+    if (!enabled) this.clearPromptSuggestion();
+  }
+
+  getPromptSuggestion(sessionId = this.session.sessionId): string | null {
+    return this.promptSuggestionsBySession.get(sessionId) ?? null;
+  }
+
+  clearPromptSuggestion(sessionId = this.session.sessionId): void {
+    this.suggestionAbort?.abort();
+    this.suggestionAbort = null;
+    if (this.promptSuggestionsBySession.get(sessionId)) {
+      this.promptSuggestionsBySession.set(sessionId, null);
+      this.eventBus.emit({ type: "prompt_suggestion", suggestion: null, sessionId });
+    }
   }
 
   getCumulativeUsage(): TokenUsage {
@@ -1760,6 +1783,7 @@ export class AgentController {
   }
 
   private async executeEnvelope(envelope: InputEnvelope): Promise<void> {
+    this.clearPromptSuggestion(envelope.sessionId);
     this.running = true;
     this.activeTurnSessionId = envelope.sessionId;
     this.activeAbort = new AbortController();
@@ -1837,6 +1861,35 @@ export class AgentController {
             }
           },
         });
+
+        // Fire-and-forget cache-friendly next-input suggestion for interactive UIs
+        if (this.interactiveSuggestionsEnabled && turnResult.finalText.trim().length > 0) {
+          this.suggestionAbort?.abort();
+          const sugAbort = new AbortController();
+          this.suggestionAbort = sugAbort;
+          try {
+            const tools = this.toolPipeline.getToolSchemas();
+            const built = this.contextManager.buildPayload(this.session, tools);
+            const uncachedTokens = Math.max(
+              0,
+              (turnResult.usage.promptTokens ?? 0) - (turnResult.usage.cachedTokens ?? 0),
+            );
+            void generatePromptSuggestion({
+              provider: prov,
+              basePayload: built.payload,
+              abortSignal: sugAbort.signal,
+              lastTurnUncachedTokens: uncachedTokens,
+            }).then((suggestion) => {
+              if (sugAbort.signal.aborted || this.running) return;
+              this.promptSuggestionsBySession.set(sid, suggestion);
+              if (suggestion) {
+                this.eventBus.emit({ type: "prompt_suggestion", suggestion, sessionId: sid });
+              }
+            });
+          } catch {
+            // non-fatal side suggestion
+          }
+        }
       }
     } catch (err) {
       this.eventBus.emit({

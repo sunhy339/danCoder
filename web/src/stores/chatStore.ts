@@ -621,12 +621,26 @@ export class ChatStore {
             curState && matchesActiveSession
               ? {
                   ...curState,
-                  contextTokens: ev.contextTokens,
+                  contextTokens: ev.contextTokens > 0 ? ev.contextTokens : curState.contextTokens,
                   maxContextTokens: ev.maxContextTokens,
                   usage: ev.usage,
+                  promptSuggestion: nextBusy ? null : curState.promptSuggestion,
                 }
               : curState,
         });
+        break;
+      }
+      case "prompt_suggestion": {
+        const curState = this.snapshot.appState;
+        const matchesActiveSession = !evSid || !activeSid || evSid === activeSid;
+        if (curState && matchesActiveSession) {
+          this.setSnapshot({
+            appState: {
+              ...curState,
+              promptSuggestion: typeof ev.suggestion === "string" ? ev.suggestion : null,
+            },
+          });
+        }
         break;
       }
       case "notification": {
