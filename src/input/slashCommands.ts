@@ -63,7 +63,7 @@ const BUILTIN_HELP = [
   "  /permissions [remove|clear] View or revoke persisted/session tool allow rules",
   "  /model [name]               Pick or switch active LLM model",
   "  /provider [use|set|save]    View, pick, or hot-swap LLM provider (baseUrl / apiKey)",
-  "  /effort [none|low|medium|high]  Pick or switch reasoning effort",
+  "  /effort [none|low|medium|high|xhigh|max] Pick or switch reasoning effort",
   "  /mode [default|auto-edit|plan|dontAsk|bypass]  Pick or switch permission mode",
   "  /team [on|off]              Toggle Agent Team parallel subagent & verification mode",
   "  /doctor                     Run local environment & runtime health diagnostics",
@@ -148,10 +148,10 @@ export async function handleSlashCommand(
 
     case "effort": {
       if (!arg) return { handled: true, output: `Current reasoning effort: ${ctx.getReasoningEffort()}` };
-      if (!["none", "low", "medium", "high"].includes(arg)) {
+      if (!["none", "low", "medium", "high", "xhigh", "max"].includes(arg)) {
         return {
           handled: true,
-          output: `Invalid effort "${arg}". Use: none | low | medium | high`,
+          output: `Invalid effort "${arg}". Use: none | low | medium | high | xhigh | max`,
         };
       }
       ctx.setReasoningEffort(arg as ReasoningEffort);

@@ -164,7 +164,13 @@ export class GeminiNativeProvider implements LLMProvider {
 
     const generationConfig: Record<string, unknown> = {};
     if (payload.reasoningEffort && payload.reasoningEffort !== "none") {
-      const budgetMap: Record<string, number> = { low: 2048, medium: 8192, high: 24576 };
+      const budgetMap: Record<string, number> = {
+        low: 2048,
+        medium: 8192,
+        high: 16384,
+        xhigh: 24576,
+        max: 32768,
+      };
       generationConfig.thinkingConfig = {
         includeThoughts: true,
         thinkingBudget: budgetMap[payload.reasoningEffort] ?? 8192,

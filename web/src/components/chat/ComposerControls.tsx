@@ -157,6 +157,8 @@ export const EFFORT_OPTIONS: DropdownOption[] = [
   { value: "low", label: "低", description: "快速响应" },
   { value: "medium", label: "中", description: "速度与深度均衡（推荐）" },
   { value: "high", label: "高", description: "深度思考复杂架构/排错" },
+  { value: "xhigh", label: "超高 (xhigh)", description: "深度攻坚（GPT-5/6 / Codex / o3）" },
+  { value: "max", label: "极限 (max)", description: "最大思考预算（Claude / Gemini / 自动回退 xhigh）" },
 ];
 
 export function fmtK(n: number): string {

@@ -388,8 +388,8 @@ export function handleConfigCommand(ctx: ControllerCommandContext, arg: string):
       patch.sessionRetentionDays = n;
       displayVal = n === 0 ? "0 (keep forever)" : `${n} days`;
     } else if (canonical === "reasoningEffort") {
-      if (!["none", "low", "medium", "high"].includes(rawVal)) {
-        return `Invalid reasoningEffort "${rawVal}". Use: none | low | medium | high.`;
+      if (!["none", "low", "medium", "high", "xhigh", "max"].includes(rawVal)) {
+        return `Invalid reasoningEffort "${rawVal}". Use: none | low | medium | high | xhigh | max.`;
       }
       ctx.config.reasoningEffort = rawVal as ReasoningEffort;
       patch.reasoningEffort = rawVal;

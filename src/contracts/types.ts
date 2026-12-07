@@ -6,7 +6,7 @@ import type { z } from "zod";
 
 export type PermissionMode = "default" | "auto-edit" | "plan" | "dontAsk" | "bypass";
 export type SandboxMode = "local" | "os-sandbox" | "docker";
-export type ReasoningEffort = "none" | "low" | "medium" | "high";
+export type ReasoningEffort = "none" | "low" | "medium" | "high" | "xhigh" | "max";
 export type RiskLevel = "safe" | "moderate" | "high";
 
 export type HookEventName =

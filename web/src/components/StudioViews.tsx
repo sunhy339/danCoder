@@ -358,6 +358,8 @@ export const SettingsView: React.FC<{
                         { value: "low", label: "低 (Low)", description: "轻度推理，兼顾速度" },
                         { value: "medium", label: "中 (Medium)", description: "默认平衡档位" },
                         { value: "high", label: "高 (High)", description: "复杂架构与疑难排错深度思考" },
+                        { value: "xhigh", label: "超高 (xhigh)", description: "复杂攻坚档位（GPT-5/6 / Codex）" },
+                        { value: "max", label: "极限 (max)", description: "最大思考预算（Claude / Gemini / 回退 xhigh）" },
                       ]}
                       onChange={(v) => onQuickCommand(`/effort ${v}`)}
                       maxWidthClass="max-w-none"

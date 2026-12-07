@@ -107,6 +107,8 @@ export class AnthropicNativeProvider implements LLMProvider {
       low: 2048,
       medium: 6144,
       high: 16384,
+      xhigh: 24576,
+      max: 32768,
     };
     const thinkingBudget =
       payload.reasoningEffort && payload.reasoningEffort !== "none"

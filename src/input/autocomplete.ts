@@ -25,12 +25,14 @@ export const EFFORT_OPTIONS: SuggestionItem[] = [
   { value: "low", label: "low", description: "Fast responses with light reasoning" },
   { value: "medium", label: "medium", description: "Balanced speed and reasoning depth (recommended)" },
   { value: "high", label: "high", description: "Deep reasoning for complex debugging/architecture" },
+  { value: "xhigh", label: "xhigh", description: "Extra-high reasoning (GPT-5/6 / Codex / o3)" },
+  { value: "max", label: "max", description: "Maximum thinking budget (Claude / Gemini / xhigh fallback)" },
 ];
 
 const BUILTIN_COMMANDS: SuggestionItem[] = [
   { value: "/model", label: "/model [name]", description: "Pick or switch active LLM model" },
   { value: "/provider", label: "/provider [use|set|save]", description: "Pick or hot-swap LLM provider & API key" },
-  { value: "/effort", label: "/effort [none|low|medium|high]", description: "Pick or switch reasoning effort" },
+  { value: "/effort", label: "/effort [none|low|medium|high|xhigh|max]", description: "Pick or switch reasoning effort" },
   { value: "/mode", label: "/mode [default|auto-edit|plan|bypass]", description: "Pick or switch permission mode" },
   { value: "/team", label: "/team [on|off]", description: "Toggle Agent Team multi-agent orchestration mode" },
   { value: "/doctor", label: "/doctor", description: "Run local environment & runtime health diagnostics" },

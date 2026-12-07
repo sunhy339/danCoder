@@ -1192,6 +1192,8 @@ export function renderMobileH5Html(): string {
         { value: "low", label: "low", desc: "快速响应" },
         { value: "medium", label: "medium", desc: "均衡模式（推荐）" },
         { value: "high", label: "high", desc: "深度推理" },
+        { value: "xhigh", label: "xhigh", desc: "超高推理（复杂攻坚）" },
+        { value: "max", label: "max", desc: "极限思考预算" },
       ];
       openPicker("切换推理强度", opts, (appState && appState.reasoningEffort) || "medium", (v) => runSlashAction("/effort " + v));
     };

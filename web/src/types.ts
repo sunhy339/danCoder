@@ -80,7 +80,7 @@ export interface AppState {
     proxyMode?: "system" | "direct" | "custom";
     proxyUrl?: string;
   }>;
-  reasoningEffort: "none" | "low" | "medium" | "high";
+  reasoningEffort: "none" | "low" | "medium" | "high" | "xhigh" | "max";
   permissionMode: "default" | "auto-edit" | "plan" | "dontAsk" | "bypass";
   sandboxMode: "local" | "os-sandbox" | "docker";
   fastModel?: string;

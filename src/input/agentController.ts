@@ -933,7 +933,7 @@ export class AgentController {
     options?: {
       systemPrompt?: string;
       model?: string;
-      reasoningEffort?: "none" | "low" | "medium" | "high";
+      reasoningEffort?: "none" | "low" | "medium" | "high" | "xhigh" | "max";
     },
   ): Promise<string> {
     const stablePrefix =

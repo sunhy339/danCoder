@@ -704,6 +704,8 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
                   { value: "low", label: "低 (快速响应)" },
                   { value: "medium", label: "中 (均衡推荐)" },
                   { value: "high", label: "高 (深度推理)" },
+                  { value: "xhigh", label: "超高 (xhigh)" },
+                  { value: "max", label: "极限 (max)" },
                 ]}
                 onChange={(v) => onQuickCommand(`/config set effort ${v}`)}
                 maxWidthClass="max-w-none"

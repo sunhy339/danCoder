@@ -1474,7 +1474,12 @@ export async function startDesktopBridgeServer(
         const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : undefined;
         const effortRaw = typeof body.reasoningEffort === "string" ? body.reasoningEffort : undefined;
         const reasoningEffort =
-          effortRaw === "none" || effortRaw === "low" || effortRaw === "medium" || effortRaw === "high"
+          effortRaw === "none" ||
+          effortRaw === "low" ||
+          effortRaw === "medium" ||
+          effortRaw === "high" ||
+          effortRaw === "xhigh" ||
+          effortRaw === "max"
             ? effortRaw
             : undefined;
         const systemPrompt =

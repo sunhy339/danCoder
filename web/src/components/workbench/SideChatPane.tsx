@@ -22,6 +22,8 @@ const SIDE_EFFORT_OPTIONS: DropdownOption[] = [
   { value: "low", label: "低" },
   { value: "medium", label: "中" },
   { value: "high", label: "高" },
+  { value: "xhigh", label: "超高" },
+  { value: "max", label: "极限" },
 ];
 
 function fmtK(n: number): string {

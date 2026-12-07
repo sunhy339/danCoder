@@ -13,7 +13,7 @@ import {
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 
 export type AgentColorId = "default" | "blue" | "emerald" | "purple" | "amber" | "rose";
-export type AgentEffortPref = "inherit" | "none" | "low" | "medium" | "high";
+export type AgentEffortPref = "inherit" | "none" | "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface AgentRoleDef {
   id: string;
@@ -167,7 +167,7 @@ export function listAllAgentRoles(workspaceRoot: string): AgentRoleDef[] {
     { dir: getUserAgentsDir(), source: "user" },
     { dir: getProjectAgentsDir(workspaceRoot), source: "project" },
   ];
-  const validEfforts = new Set<AgentEffortPref>(["inherit", "none", "low", "medium", "high"]);
+  const validEfforts = new Set<AgentEffortPref>(["inherit", "none", "low", "medium", "high", "xhigh", "max"]);
   const validColors = new Set<AgentColorId>(["default", "blue", "emerald", "purple", "amber", "rose"]);
   for (const { dir, source } of dirs) {
     if (!fs.existsSync(dir)) continue;
@@ -477,7 +477,7 @@ export async function handleStudioExtrasRoutes(ctx: RouteContext): Promise<boole
         const readOnly = Boolean(body.readOnly);
         const scope = body.scope === "project" ? "project" : "user";
         const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : "inherit";
-        const validEfforts = new Set<AgentEffortPref>(["inherit", "none", "low", "medium", "high"]);
+        const validEfforts = new Set<AgentEffortPref>(["inherit", "none", "low", "medium", "high", "xhigh", "max"]);
         const reasoningEffort: AgentEffortPref = validEfforts.has(body.reasoningEffort as AgentEffortPref)
           ? (body.reasoningEffort as AgentEffortPref)
           : "inherit";
@@ -522,7 +522,7 @@ export async function handleStudioExtrasRoutes(ctx: RouteContext): Promise<boole
           return true;
         }
         const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : "inherit";
-        const validEfforts = new Set<AgentEffortPref>(["inherit", "none", "low", "medium", "high"]);
+        const validEfforts = new Set<AgentEffortPref>(["inherit", "none", "low", "medium", "high", "xhigh", "max"]);
         const reasoningEffort: AgentEffortPref = validEfforts.has(body.reasoningEffort as AgentEffortPref)
           ? (body.reasoningEffort as AgentEffortPref)
           : "inherit";

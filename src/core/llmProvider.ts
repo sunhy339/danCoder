@@ -285,7 +285,8 @@ export class OpenAICompatProvider implements LLMProvider {
       messages: toOpenAIMessages(payload.stablePrefix, payload.messages),
     };
     if (payload.reasoningEffort && payload.reasoningEffort !== "none") {
-      body.reasoning_effort = payload.reasoningEffort;
+      // OpenAI-compatible gateways accept low/medium/high/xhigh; map "max" to "xhigh"
+      body.reasoning_effort = payload.reasoningEffort === "max" ? "xhigh" : payload.reasoningEffort;
     }
     if (payload.promptCacheKey) {
       body.prompt_cache_key = payload.promptCacheKey;

@@ -18,7 +18,7 @@ import { SettingsPageHeader } from "./settings/SettingsPrimitives";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 
 type AgentColorId = "default" | "blue" | "emerald" | "purple" | "amber" | "rose";
-type AgentEffortPref = "inherit" | "none" | "low" | "medium" | "high";
+type AgentEffortPref = "inherit" | "none" | "low" | "medium" | "high" | "xhigh" | "max";
 
 interface AgentRoleItem {
   id: string;
@@ -51,6 +51,8 @@ const EFFORT_LABELS: Record<AgentEffortPref, string> = {
   low: "低 (Low)",
   medium: "中 (Medium)",
   high: "高 (High)",
+  xhigh: "超高 (xhigh)",
+  max: "极限 (max)",
 };
 
 const READONLY_TOOLS = ["read_file", "glob", "grep", "list_dir"];
@@ -125,6 +127,8 @@ export const AgentsSettingsSection: React.FC<{ models?: string[] }> = ({ models 
     { value: "low", label: "低 (Low)" },
     { value: "medium", label: "中 (Medium)" },
     { value: "high", label: "高 (High)" },
+    { value: "xhigh", label: "超高 (xhigh)" },
+    { value: "max", label: "极限 (max)" },
   ];
 
   const colorOptions = (Object.keys(COLOR_STYLES) as AgentColorId[]).map((c) => ({

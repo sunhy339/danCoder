@@ -136,8 +136,10 @@ export class OpenAIResponsesProvider implements LLMProvider {
     }
 
     if (payload.reasoningEffort && payload.reasoningEffort !== "none") {
+      // OpenAI Responses API supports low/medium/high/xhigh; map "max" to "xhigh" gracefully
+      const effort = payload.reasoningEffort === "max" ? "xhigh" : payload.reasoningEffort;
       body.reasoning = {
-        effort: payload.reasoningEffort,
+        effort,
         summary: "auto",
       };
     }
