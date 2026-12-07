@@ -734,7 +734,7 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
               <input
                 value={provName}
                 onChange={(e) => setProvName(e.target.value)}
-                placeholder="例如：DeepSeek / 自定义中转"
+                placeholder="输入服务商名称"
                 className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-[13px] text-zinc-900 outline-none focus:border-blue-500"
               />
             </div>
@@ -823,7 +823,7 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
               <input
                 value={provModel}
                 onChange={(e) => setProvModel(e.target.value)}
-                placeholder="例如：deepseek-chat / gpt-4.1"
+                placeholder="输入模型 ID"
                 className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 font-mono text-[12.5px] text-zinc-900 outline-none focus:border-blue-500"
               />
               {fetchedModels.length > 0 && (

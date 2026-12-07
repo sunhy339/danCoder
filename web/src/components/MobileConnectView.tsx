@@ -366,7 +366,7 @@ export const MobileConnectView: React.FC = () => {
                   <input
                     value={sshHost}
                     onChange={(e) => setSshHost(e.target.value)}
-                    placeholder="例如 1.2.3.4 或 relay.example.com"
+                    placeholder="输入服务器 IP 或域名"
                     className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
                   />
                 </label>
@@ -402,7 +402,7 @@ export const MobileConnectView: React.FC = () => {
                   <input
                     value={sshKeyPath}
                     onChange={(e) => setSshKeyPath(e.target.value)}
-                    placeholder="例如 C:\Users\you\.ssh\server.pem"
+                    placeholder="输入私钥文件路径"
                     className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
                   />
                 </label>

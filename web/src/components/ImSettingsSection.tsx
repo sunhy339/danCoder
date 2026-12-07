@@ -314,7 +314,7 @@ export const ImSettingsSection: React.FC = () => {
               onChange={(e) =>
                 setCfg((p) => ({ ...p, telegram: { ...p.telegram, allowedChatIds: e.target.value } }))
               }
-              placeholder="例如：512345678"
+              placeholder="输入允许的用户 ID"
               className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 font-mono text-[12px] text-zinc-900 outline-none focus:border-zinc-400"
             />
           </div>

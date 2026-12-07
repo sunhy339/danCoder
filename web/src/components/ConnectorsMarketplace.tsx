@@ -632,7 +632,7 @@ export const ConnectorsMarketplace: React.FC<{
                 <input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder={connSource === "registry" ? "实时搜索官方 MCP Registry（如 github、postgres、slack）..." : "搜索精选连接器..."}
+                  placeholder={connSource === "registry" ? "实时搜索官方 MCP Registry..." : "搜索精选连接器..."}
                   className="w-full bg-transparent text-[13px] text-zinc-800 placeholder-zinc-400 outline-none"
                 />
               </div>
@@ -828,9 +828,9 @@ export const ConnectorsMarketplace: React.FC<{
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder={
                     skillSource === "clawhub"
-                      ? "搜索 ClawHub 技能市场（如 planning、browser、github、python）..."
+                      ? "搜索 ClawHub 技能市场..."
                       : skillSource === "skillsh"
-                        ? "实时搜索 Skills.sh 社区技能（如 react、python、docker、ui）..."
+                        ? "实时搜索 Skills.sh 社区技能..."
                         : "按名称、关键词搜索技能..."
                   }
                   className="w-full bg-transparent text-[13px] text-zinc-800 placeholder-zinc-400 outline-none"
@@ -1281,7 +1281,7 @@ export const ConnectorsMarketplace: React.FC<{
                       <input
                         value={mineSkillQuery}
                         onChange={(e) => setMineSkillQuery(e.target.value)}
-                        placeholder="搜索已发现的全局或项目技能（~/.agents/skills、~/.claude/skills、.dancoder/skills）..."
+                        placeholder="搜索已发现的全局或项目技能..."
                         className="w-full bg-transparent text-[13px] text-zinc-800 outline-none placeholder-zinc-400"
                       />
                     </div>
@@ -1564,7 +1564,7 @@ export const ConnectorsMarketplace: React.FC<{
                   <input
                     value={mcpModal.name}
                     onChange={(e) => setMcpModal({ ...mcpModal, name: e.target.value })}
-                    placeholder="如 github"
+                    placeholder="输入服务名称"
                     className="w-full rounded-xl border border-zinc-200 px-3 py-1.5 text-[12.5px] font-mono outline-none focus:border-zinc-900"
                   />
                 </div>
@@ -1691,7 +1691,7 @@ export const ConnectorsMarketplace: React.FC<{
                   <input
                     value={skillName}
                     onChange={(e) => setSkillName(e.target.value)}
-                    placeholder="如 my-review"
+                    placeholder="输入技能名称"
                     className="w-full rounded-xl border border-zinc-200 px-3 py-2 font-mono text-[12.5px] outline-none focus:border-blue-500"
                   />
                 </div>
@@ -1763,7 +1763,7 @@ export const ConnectorsMarketplace: React.FC<{
                 <input
                   value={newPluginName}
                   onChange={(e) => setNewPluginName(e.target.value)}
-                  placeholder="如 sql-guard"
+                  placeholder="输入插件名称"
                   className="w-full rounded-xl border border-zinc-200 px-3 py-2 font-mono text-[12.5px] outline-none focus:border-blue-500"
                 />
               </div>

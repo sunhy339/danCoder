@@ -471,7 +471,7 @@ export const SettingsView: React.FC<{
                 <div>
                   <div className="text-[14px] font-semibold text-zinc-900">Agent 引擎与运行高级参数</div>
                   <p className="mt-0.5 text-[12px] text-zinc-500">
-                    快慢模型分层加速、SSE 假死看门狗、子代理并发闸门、自定义 Shell（如 Git Bash）与回复风格
+                    快慢模型分层加速、SSE 假死看门狗、子代理并发闸门、自定义 Shell 与回复风格
                   </p>
                 </div>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

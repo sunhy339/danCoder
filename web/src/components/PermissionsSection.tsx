@@ -288,7 +288,7 @@ export const PermissionsSection: React.FC<PermissionsSectionProps> = ({ state, o
           <input
             value={newRule}
             onChange={(e) => setNewRule(e.target.value)}
-            placeholder="例如 run_shell:npm test 或 write_file:src/*"
+            placeholder="输入工具权限规则"
             className="min-w-[240px] flex-1 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12.5px] text-zinc-800 outline-none focus:border-zinc-400"
           />
           <button

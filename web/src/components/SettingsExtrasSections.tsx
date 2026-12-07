@@ -223,7 +223,7 @@ export const MemorySettingsSection: React.FC = () => {
             onKeyDown={(e) => {
               if (e.key === "Enter") void handleCreate();
             }}
-            placeholder="例如 architecture-notes.md"
+            placeholder="输入文件名"
             className="min-w-[200px] flex-1 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12.5px] text-zinc-800 outline-none focus:border-zinc-400"
           />
           <button
@@ -452,7 +452,7 @@ export const AgentsSettingsSection: React.FC = () => {
               <input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="例如 Security-Reviewer"
+                placeholder="输入子代理名称"
                 className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[12.5px] outline-none focus:border-zinc-400"
               />
             </div>
@@ -1185,7 +1185,7 @@ export const GeneralPreferencesCard: React.FC = () => {
                 onKeyDown={(e) => {
                   if (e.key === "Enter") void savePatch({ globalProxyUrl: proxyDraft.trim() }, "已保存全局代理地址");
                 }}
-                placeholder="例如：http://127.0.0.1:7890"
+                placeholder="输入代理地址"
                 className="min-w-0 flex-1 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1.5 font-mono text-[12px] text-[var(--dc-text)] outline-none focus:border-[var(--dc-border-strong)]"
               />
               <button

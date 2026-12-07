@@ -1108,7 +1108,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   onSend(undefined, { agentTeam: agentTeamEnabled });
                 }
               }}
-              placeholder="让 DanCoder 编辑、调试或解释代码...（支持 @技能/文件、/命令、Ctrl+V 贴图）"
+              placeholder="让 DanCoder 编辑、调试或解释代码..."
             />
 
             {/* Bottom Controls */}
