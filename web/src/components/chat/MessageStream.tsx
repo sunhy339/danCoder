@@ -574,39 +574,93 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
         </TimelineItemBoundary>
       );
     }
-    if (!isMultiLine) {
-      const lastUserText = (() => {
-        for (let k = timeline.length - 1; k >= 0; k--) {
-          const it = timeline[k];
-          if (it.kind === "user" && it.text.trim()) return it.text;
+    const lastUserText = (() => {
+      for (let k = timeline.length - 1; k >= 0; k--) {
+        const it = timeline[k];
+        if (it.kind === "user" && it.text.trim()) return it.text;
+      }
+      return "";
+    })();
+    const isLastEntry = entryIdx === groupedTimeline.length - 1;
+
+    if (item.isError) {
+      const raw = item.text.trim();
+      let summary = raw;
+      let detail = "";
+      const httpJson = /^HTTP\s+(\d+)\s*:\s*(\{[\s\S]*\})$/i.exec(raw);
+      if (httpJson) {
+        const code = httpJson[1];
+        try {
+          const parsed = JSON.parse(httpJson[2]) as { error?: { message?: string }; message?: string };
+          const innerMsg = parsed.error?.message || parsed.message || "";
+          summary = innerMsg ? `请求失败 (HTTP ${code})：${innerMsg}` : `请求失败 (HTTP ${code})`;
+          detail = raw;
+        } catch {
+          summary = raw.split(/\r?\n/)[0] || raw;
+          if (raw.includes("\n")) detail = raw;
         }
-        return "";
-      })();
-      const isLastEntry = entryIdx === groupedTimeline.length - 1;
+      } else if (raw.includes("\n")) {
+        summary = raw.split(/\r?\n/)[0] || raw;
+        detail = raw;
+      }
+      const isExpanded = Boolean(expandedCompactIds[item.id]);
       return (
         <TimelineItemBoundary key={item.id} itemId={item.id}>
           <div
             ref={(el) => {
               itemNodeRefs.current[item.id] = el;
             }}
-            className={`flex items-start justify-between gap-3 py-1 text-[13px] leading-relaxed ${
-              item.isError ? "text-rose-600/90" : "text-zinc-400"
-            }`}
+            className="space-y-1.5 py-1"
           >
-            <div className="flex min-w-0 items-start gap-2">
-              {item.isError && <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-500" />}
-              <span className="break-words">{item.text}</span>
+            <div className="flex items-start justify-between gap-3 text-[13px] leading-relaxed text-rose-600/90">
+              <div className="flex min-w-0 items-start gap-2">
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-500" />
+                <span className="break-words">{summary}</span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {detail && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedCompactIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
+                    }
+                    className="rounded-md px-1.5 py-0.5 text-[11.5px] text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
+                  >
+                    {isExpanded ? "收起详情" : "详情"}
+                  </button>
+                )}
+                {isLastEntry && !busy && (
+                  <button
+                    type="button"
+                    onClick={() => onSend(lastUserText || "继续")}
+                    className="inline-flex items-center gap-1 rounded-md border border-zinc-200/90 bg-white px-2 py-0.5 text-[11.5px] font-medium text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 transition-colors cursor-pointer"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>重试</span>
+                  </button>
+                )}
+              </div>
             </div>
-            {item.isError && isLastEntry && !busy && (
-              <button
-                type="button"
-                onClick={() => onSend(lastUserText || "继续")}
-                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-200/90 bg-white px-2 py-0.5 text-[11.5px] font-medium text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 transition-colors cursor-pointer"
-              >
-                <RotateCcw className="h-3 w-3" />
-                <span>重试</span>
-              </button>
+            {detail && isExpanded && (
+              <pre className="ml-5.5 overflow-x-auto rounded-lg bg-zinc-50 px-3 py-2 font-mono text-[11.5px] leading-relaxed text-zinc-500 whitespace-pre-wrap break-words">
+                {detail}
+              </pre>
             )}
+          </div>
+        </TimelineItemBoundary>
+      );
+    }
+
+    if (!isMultiLine) {
+      return (
+        <TimelineItemBoundary key={item.id} itemId={item.id}>
+          <div
+            ref={(el) => {
+              itemNodeRefs.current[item.id] = el;
+            }}
+            className="py-1 text-[12.5px] leading-relaxed text-zinc-400"
+          >
+            <span className="break-words">{item.text}</span>
           </div>
         </TimelineItemBoundary>
       );
@@ -617,11 +671,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
           ref={(el) => {
             itemNodeRefs.current[item.id] = el;
           }}
-          className={`rounded-lg px-3.5 py-2.5 text-[12px] ${
-            item.isError
-              ? "bg-rose-50/60 text-rose-700"
-              : "bg-zinc-50/90 text-zinc-600"
-          }`}
+          className="rounded-lg bg-zinc-50/90 px-3.5 py-2.5 text-[12px] text-zinc-600"
         >
           <pre className="whitespace-pre-wrap break-words font-mono leading-relaxed">{item.text}</pre>
         </div>
