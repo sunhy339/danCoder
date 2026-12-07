@@ -335,7 +335,7 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
           if (process.platform === "win32") {
             const initialDir = path.dirname(controller.config.workspaceRoot).replace(/'/g, "''");
             const psScript = [
-              "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+              "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false",
               "Add-Type -AssemblyName System.Windows.Forms",
               "$f = New-Object System.Windows.Forms.Form",
               "$f.TopMost = $true",

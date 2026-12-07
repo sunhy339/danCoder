@@ -22,6 +22,52 @@ export function resolveSafePath(workspaceRoot: string, targetPath: string): stri
   return resolved;
 }
 
+function isInsideRoot(rootDir: string, candidatePath: string): boolean {
+  const rel = path.relative(rootDir, candidatePath);
+  return !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+/**
+ * Trusted read-only roots outside workspaceRoot that `read_file` may inspect
+ * (installed global skill references and persisted DanCoder session transcripts).
+ */
+export function getTrustedReadOnlyRoots(): string[] {
+  const home = os.homedir();
+  return [
+    path.resolve(home, ".agents", "skills"),
+    path.resolve(home, ".dancoder", "skills"),
+    path.resolve(home, ".claude", "skills"),
+    path.resolve(home, ".dancoder", "projects"),
+  ];
+}
+
+/**
+ * Resolves a read-only file path inside `workspaceRoot` OR inside trusted read-only roots
+ * (such as installed global skill `references/` directories). Write/edit/delete tools must
+ * still use strict `resolveSafePath`.
+ */
+export function resolveSafeReadPath(
+  workspaceRoot: string,
+  targetPath: string,
+  extraReadOnlyRoots: string[] = getTrustedReadOnlyRoots(),
+): string {
+  const root = path.resolve(workspaceRoot);
+  const resolved = path.resolve(root, targetPath);
+  if (isInsideRoot(root, resolved)) {
+    return resolved;
+  }
+  const canonicalCandidate = fs.existsSync(resolved) ? fs.realpathSync(resolved) : resolved;
+  for (const allowed of extraReadOnlyRoots) {
+    const allowedRoot = path.resolve(allowed);
+    if (!fs.existsSync(allowedRoot)) continue;
+    const canonicalAllowed = fs.realpathSync(allowedRoot);
+    if (isInsideRoot(allowedRoot, resolved) && isInsideRoot(canonicalAllowed, canonicalCandidate)) {
+      return resolved;
+    }
+  }
+  throw new Error(`Path escape blocked: "${targetPath}" resolves outside workspace root.`);
+}
+
 const CATASTROPHIC_PATTERNS: RegExp[] = [
   /\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+\/(\s|$)/i,
   /\brm\s+-[a-z]*f[a-z]*r[a-z]*\s+\/(\s|$)/i,
@@ -148,9 +194,10 @@ export function interpretShellExitCode(
 }
 
 function wrapPowerShellCommand(command: string, withChcp: boolean): string {
-  const prefix = withChcp
-    ? "chcp 65001 >$null; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; $global:LASTEXITCODE = $null; "
-    : "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; $global:LASTEXITCODE = $null; ";
+  // Use BOM-less UTF-8 (`UTF8Encoding($false)`) so Windows PowerShell 5.1 never injects `\ufeff` into Python/Node pipes
+  const utf8Setup =
+    "$__dcUtf8 = New-Object System.Text.UTF8Encoding $false; [Console]::OutputEncoding = $__dcUtf8; $OutputEncoding = $__dcUtf8; $global:LASTEXITCODE = $null; ";
+  const prefix = withChcp ? `chcp 65001 >$null; ${utf8Setup}` : utf8Setup;
   return `${prefix}& { ${command} }; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }`;
 }
 

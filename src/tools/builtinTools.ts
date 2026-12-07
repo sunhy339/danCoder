@@ -3,7 +3,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { z } from "zod";
 import type { ToolDefinition } from "../contracts/types.js";
-import { interpretShellExitCode, resolveSafePath } from "./sandbox.js";
+import { interpretShellExitCode, resolveSafePath, resolveSafeReadPath } from "./sandbox.js";
 import type { FileStateTracker } from "./fileStateTracker.js";
 
 export interface BuiltinToolsOptions {
@@ -312,7 +312,7 @@ export function createBuiltinTools(options?: BuiltinToolsOptions): ToolDefinitio
           isError: true,
         };
       }
-      const abs = resolveSafePath(ctx.workspaceRoot, args.path);
+      const abs = resolveSafeReadPath(ctx.workspaceRoot, args.path);
       if (isBlockedDevicePath(abs)) {
         return {
           output: `Cannot read "${args.path}": device file would block or produce infinite output.`,

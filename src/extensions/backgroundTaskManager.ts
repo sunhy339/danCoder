@@ -1,4 +1,5 @@
-import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { z } from "zod";
 import type { ToolDefinition } from "../contracts/types.js";
@@ -14,10 +15,32 @@ export interface BackgroundTaskRecord {
   startedAt: number;
   exitedAt?: number;
   logs: string[];
-  child: ChildProcess;
+  child?: ChildProcess;
+}
+
+interface PersistedBackgroundTask {
+  id: string;
+  label: string;
+  command: string;
+  pid?: number;
+  status: "running" | "exited";
+  exitCode: number | null;
+  startedAt: number;
+  exitedAt?: number;
 }
 
 const MAX_LOG_LINES = 500;
+const MAX_PERSISTED_TASKS = 30;
+
+function isPidAlive(pid?: number): boolean {
+  if (!pid || !Number.isFinite(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function killProcessTree(child: ChildProcess, force = false): void {
   const pid = child.pid;
@@ -67,10 +90,71 @@ export class BackgroundTaskManager {
 
   constructor(workspaceRoot: string) {
     this.workspaceRoot = workspaceRoot;
+    this.loadPersistedTasks();
   }
 
   setWorkspaceRoot(workspaceRoot: string): void {
     this.workspaceRoot = workspaceRoot;
+    this.loadPersistedTasks();
+  }
+
+  private getRegistryPath(): string {
+    return path.join(this.workspaceRoot, ".dancoder", "bg-tasks.json");
+  }
+
+  private loadPersistedTasks(): void {
+    try {
+      const file = this.getRegistryPath();
+      if (!fs.existsSync(file)) return;
+      const raw = JSON.parse(fs.readFileSync(file, "utf8")) as PersistedBackgroundTask[];
+      if (!Array.isArray(raw)) return;
+      let dirty = false;
+      for (const item of raw) {
+        if (!item?.id || this.tasks.has(item.id)) continue;
+        const alive = item.status === "running" && isPidAlive(item.pid);
+        const status: "running" | "exited" = alive ? "running" : "exited";
+        if (item.status === "running" && !alive) dirty = true;
+        this.tasks.set(item.id, {
+          id: item.id,
+          label: item.label || item.id,
+          command: item.command || "",
+          pid: item.pid,
+          status,
+          exitCode: item.exitCode ?? (status === "exited" ? 0 : null),
+          startedAt: item.startedAt || Date.now(),
+          exitedAt: status === "exited" ? (item.exitedAt ?? Date.now()) : undefined,
+          logs:
+            status === "exited"
+              ? ["[Process is no longer running (stopped before or during app restart)]"]
+              : ["[Process still running from previous session; stdout stream not attached]"],
+        });
+      }
+      if (dirty) this.savePersistedTasks();
+    } catch {
+      // ignore corrupted registry
+    }
+  }
+
+  private savePersistedTasks(): void {
+    try {
+      const file = this.getRegistryPath();
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const entries: PersistedBackgroundTask[] = [...this.tasks.values()]
+        .slice(-MAX_PERSISTED_TASKS)
+        .map((r) => ({
+          id: r.id,
+          label: r.label,
+          command: r.command,
+          pid: r.pid,
+          status: r.status,
+          exitCode: r.exitCode,
+          startedAt: r.startedAt,
+          exitedAt: r.exitedAt,
+        }));
+      fs.writeFileSync(file, JSON.stringify(entries, null, 2), "utf8");
+    } catch {
+      // ignore persistence errors on read-only workspaces
+    }
   }
 
   private pushLogLine(rec: BackgroundTaskRecord, line: string): void {
@@ -138,7 +222,7 @@ export class BackgroundTaskManager {
           "-NoProfile",
           "-NonInteractive",
           "-Command",
-          `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; $global:LASTEXITCODE = $null; & { ${command} }; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }`,
+          `$__dcUtf8 = New-Object System.Text.UTF8Encoding $false; [Console]::OutputEncoding = $__dcUtf8; $OutputEncoding = $__dcUtf8; $global:LASTEXITCODE = $null; & { ${command} }; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }`,
         ]
       : ["-c", command];
 
@@ -176,6 +260,7 @@ export class BackgroundTaskManager {
       rec.status = "exited";
       rec.exitCode = code ?? 0;
       rec.exitedAt = Date.now();
+      this.savePersistedTasks();
     });
     child.on("error", (err) => {
       this.flushLineBuffer(rec, stdoutCarry);
@@ -184,9 +269,11 @@ export class BackgroundTaskManager {
       rec.status = "exited";
       rec.exitCode = 1;
       rec.exitedAt = Date.now();
+      this.savePersistedTasks();
     });
 
     this.tasks.set(id, rec);
+    this.savePersistedTasks();
     return rec;
   }
 
@@ -194,12 +281,31 @@ export class BackgroundTaskManager {
     const rec = this.tasks.get(id);
     if (!rec) return false;
     if (rec.status === "running") {
-      killProcessTree(rec.child, false);
-      setTimeout(() => {
-        if (rec.status === "running") {
-          killProcessTree(rec.child, true);
+      if (rec.child) {
+        killProcessTree(rec.child, false);
+        setTimeout(() => {
+          if (rec.status === "running" && rec.child) {
+            killProcessTree(rec.child, true);
+          }
+        }, 1000).unref();
+      } else if (rec.pid && isPidAlive(rec.pid)) {
+        try {
+          if (process.platform === "win32") {
+            execFile("taskkill", ["/PID", String(rec.pid), "/T", "/F"], { windowsHide: true }, () => {});
+          } else {
+            process.kill(rec.pid, "SIGTERM");
+          }
+        } catch {
+          // ignore
         }
-      }, 1000).unref();
+        rec.status = "exited";
+        rec.exitedAt = Date.now();
+        this.savePersistedTasks();
+      } else {
+        rec.status = "exited";
+        rec.exitedAt = Date.now();
+        this.savePersistedTasks();
+      }
     }
     return true;
   }
@@ -238,6 +344,7 @@ export class BackgroundTaskManager {
         removed++;
       }
     }
+    if (removed > 0) this.savePersistedTasks();
     return removed;
   }
 
@@ -371,10 +478,20 @@ export class BackgroundTaskManager {
         required: ["task_id"],
       },
       execute: async (args) => {
-        const ok = this.stopTask(args.task_id);
-        return ok
-          ? { output: `Stopped background task ${args.task_id}.` }
-          : { output: `Background task "${args.task_id}" not found.`, isError: true };
+        const rec = this.tasks.get(args.task_id);
+        if (!rec) {
+          return {
+            output: `Background task "${args.task_id}" is not running (no active process with this ID; it may have exited in an earlier session).`,
+            isError: false,
+          };
+        }
+        const wasRunning = rec.status === "running";
+        this.stopTask(args.task_id);
+        return {
+          output: wasRunning
+            ? `Stopped background task ${args.task_id}.`
+            : `Background task ${args.task_id} is already stopped (exited).`,
+        };
       },
     };
 

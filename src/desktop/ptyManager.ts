@@ -304,7 +304,7 @@ class PipeChildAdapter implements TerminalAdapter {
 
     if (isPowerShell) {
       this.proc.stdin.write(
-        "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8\r\n",
+        "$__dcUtf8 = New-Object System.Text.UTF8Encoding $false; [Console]::InputEncoding = $__dcUtf8; [Console]::OutputEncoding = $__dcUtf8; $OutputEncoding = $__dcUtf8\r\n",
       );
       const banner = `\x1b[32mDanCoder Shell Ready (Pipe)\x1b[0m (${cwd})\r\n\x1b[34mPS ${cwd}>\x1b[0m `;
       onInitialBanner?.(banner);

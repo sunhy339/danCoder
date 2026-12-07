@@ -7,7 +7,7 @@ import { AgentEventBus } from "../../core/eventBus.js";
 import { createBuiltinTools } from "../builtinTools.js";
 import { HookEngine } from "../hookEngine.js";
 import { PermissionGate, deriveScopeRule } from "../permissionGate.js";
-import { LocalGuardedSandbox, NativeOsSandbox, resolveSafePath, sanitizeEnvForSandbox } from "../sandbox.js";
+import { LocalGuardedSandbox, NativeOsSandbox, resolveSafePath, resolveSafeReadPath, sanitizeEnvForSandbox } from "../sandbox.js";
 import { ToolPipeline } from "../toolPipeline.js";
 import { guardToolOutput } from "../outputGuard.js";
 
@@ -36,10 +36,19 @@ function makeConfig(dir: string): DanCoderConfig {
 }
 
 describe("tool_pipeline subsystem", () => {
-  it("blocks workspace path traversal escapes", () => {
+  it("blocks workspace path traversal escapes while allowing read-only access to trusted skill roots", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-safe-"));
+    const skillRoot = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-skill-"));
+    const refFile = path.join(skillRoot, "references", "guide.md");
+    fs.mkdirSync(path.dirname(refFile), { recursive: true });
+    fs.writeFileSync(refFile, "# guide\n", "utf8");
+
     expect(() => resolveSafePath(tmp, "../outside.txt")).toThrow(/Path escape blocked/);
+    expect(() => resolveSafePath(tmp, refFile)).toThrow(/Path escape blocked/);
     expect(resolveSafePath(tmp, "sub/a.txt")).toBe(path.join(tmp, "sub", "a.txt"));
+
+    expect(resolveSafeReadPath(tmp, refFile, [skillRoot])).toBe(refFile);
+    expect(() => resolveSafeReadPath(tmp, "../outside.txt", [skillRoot])).toThrow(/Path escape blocked/);
   });
 
   it("validates schemas, runs Pre/Post hooks, enforces permissions, and executes tools", async () => {
