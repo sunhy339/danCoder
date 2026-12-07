@@ -263,9 +263,12 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
       return { category: cat, label: t ? `新增任务 · ${t.slice(0, 44)}` : "新增任务" };
     }
     if (lowerName === "task_update") {
-      const tid = typeof args.task_id === "string" ? args.task_id : "";
       const st = typeof args.status === "string" ? args.status : "";
-      const t = typeof args.title === "string" ? args.title.trim() : "";
+      let title = typeof args.title === "string" ? args.title.trim() : "";
+      if (!title && typeof item.output === "string") {
+        const m = item.output.match(/Updated task\s+\S+\s+\[[^\]]+\]:\s*"([^"]+)"/);
+        if (m && m[1]) title = m[1].trim();
+      }
       const stMap: Record<string, string> = {
         pending: "待处理",
         in_progress: "进行中",
@@ -275,7 +278,7 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
       };
       return {
         category: cat,
-        label: tid ? `更新任务 ${tid}${t ? ` · ${t.slice(0, 32)}` : ""}` : "更新任务",
+        label: title ? `更新任务 · ${title.slice(0, 44)}` : "更新任务",
         metaRight: st ? (stMap[st] || st) : undefined,
       };
     }

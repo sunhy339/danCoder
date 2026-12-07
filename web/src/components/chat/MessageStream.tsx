@@ -779,13 +779,13 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
           )}
 
           {busy && (
-            <div className="inline-flex max-w-full items-center gap-2.5 rounded-full border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3.5 py-1.5 text-[12.5px] text-[var(--dc-text-2)] shadow-[var(--dc-shadow-sm)]">
+            <div className="inline-flex max-w-full items-center gap-2 py-1 text-[12.5px] text-[var(--dc-muted)]">
               {agentStatus.state === "waiting_approval" ? (
                 <StatusDot tone="warning" pulse size="md" />
               ) : (
                 <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--dc-brand)]" />
               )}
-              <span className="truncate font-medium text-[var(--dc-text)]">
+              <span className="truncate font-medium text-[var(--dc-text-2)]">
                 {agentStatus.state === "waiting_approval"
                   ? "等待你的权限确认..."
                   : agentStatus.state === "compacting"
@@ -1021,7 +1021,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
             if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
             setIsNearBottom(true);
           }}
-          className="absolute bottom-36 left-1/2 z-30 -translate-x-1/2 inline-flex items-center gap-1.5 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--dc-text)] shadow-[0_4px_16px_rgba(0,0,0,0.08)] hover:bg-[var(--dc-surface-2)] transition-all cursor-pointer"
+          className="absolute bottom-36 right-6 z-30 inline-flex items-center gap-1.5 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--dc-text)] shadow-[0_4px_16px_rgba(0,0,0,0.08)] hover:bg-[var(--dc-surface-2)] transition-all cursor-pointer"
         >
           <ArrowDown className="h-3.5 w-3.5" />
           <span>回到最新</span>
