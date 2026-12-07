@@ -281,6 +281,43 @@ describe("File #06 Deep Audit Fixes (microCompact.ts + apiMicrocompact.ts)", () 
     );
     expect(withHugeThinking).toBe(withoutThinking);
   });
+
+  it("keeps frozen microCompact prefix byte-identical when the same file is re-read after cutoff", () => {
+    const { config } = makeTempConfig();
+    const cm = new ContextManager(config);
+    const body = "export const value = 42;\n".repeat(12); // > 200 chars, < 600 chars
+    const baseMessages = [
+      { role: "user" as const, content: "inspect a.ts" },
+      {
+        role: "assistant" as const,
+        content: "",
+        toolCalls: [{ id: "r1", name: "read_file", arguments: { path: "src/a.ts" } }],
+      },
+      { role: "tool" as const, toolCallId: "r1", toolName: "read_file", content: body },
+      { role: "assistant" as const, content: "inspected" },
+    ];
+    const cutoff = 3;
+    const scanLimitAtFreeze = baseMessages.length;
+    const before = cm.microCompactMessages(baseMessages, 6, 600, cutoff, scanLimitAtFreeze);
+    const withLaterReread = cm.microCompactMessages(
+      [
+        ...baseMessages,
+        { role: "user" as const, content: "re-read a.ts" },
+        {
+          role: "assistant" as const,
+          content: "",
+          toolCalls: [{ id: "r2", name: "read_file", arguments: { path: "src/a.ts" } }],
+        },
+        { role: "tool" as const, toolCallId: "r2", toolName: "read_file", content: body },
+      ],
+      6,
+      600,
+      cutoff,
+      scanLimitAtFreeze,
+    );
+    expect(withLaterReread.messages[2].content).toBe(before.messages[2].content);
+    expect(withLaterReread.messages[2].content).toBe(body);
+  });
 });
 
 describe("File #07 Deep Audit Fixes (autoCompact.ts + promptTooLongRecovery.ts)", () => {

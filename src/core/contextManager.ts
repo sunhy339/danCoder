@@ -342,8 +342,8 @@ export class ContextManager {
   private readonly stableEnvSuffix: string;
   private readonly stablePrefixByModel = new Map<string, string>();
   private calibrationFactor = 1.0;
-  /** Per-session frozen observation-masking cutoff index (preserves KV-cache prefix stability). */
-  private frozenMaskCutoffs = new Map<string, number>();
+  /** Per-session frozen observation-masking state (cutoff + scanLimit at freeze time) to keep KV-cache prefix byte-identical. */
+  private frozenMaskStates = new Map<string, { cutoff: number; scanLimit: number }>();
   /** Per-session failure ledger ("Tried & Failed") preserved across compactions. */
   private failureLedgers = new Map<string, string[]>();
   /** Runtime provider-reported context token ceilings learned from confirmed 400/413 recoveries. */
@@ -399,7 +399,7 @@ export class ContextManager {
   }
 
   getFrozenMaskCutoff(sessionId: string): number {
-    return this.frozenMaskCutoffs.get(sessionId) ?? 0;
+    return this.frozenMaskStates.get(sessionId)?.cutoff ?? 0;
   }
 
   /**
@@ -506,17 +506,24 @@ export class ContextManager {
     keepRecent = 6,
     minToolChars = 600,
     explicitCutoff?: number,
+    scanLimit?: number,
   ): { messages: ChatMessage[]; compactedCount: number; cutoffUsed: number } {
     const cutoff =
       typeof explicitCutoff === "number"
         ? Math.max(0, Math.min(explicitCutoff, messages.length))
         : computeSafeMicroCompactCutoff(messages, keepRecent);
+    const effectiveScanLimit =
+      typeof scanLimit === "number"
+        ? Math.max(cutoff, Math.min(scanLimit, messages.length))
+        : messages.length;
     let compactedCount = 0;
 
-    // Map toolCallId -> file path for read_file calls so we can detect superseded reads
+    // Map toolCallId -> file path for read_file calls within `[0, effectiveScanLimit)` so that
+    // reusing a frozen cutoff on later turns never retroactively mutates an already-cached prefix
+    // when a file is re-read later in the session.
     const readCallPathById = new Map<string, string>();
     const latestReadIdxByPath = new Map<string, number>();
-    for (let i = 0; i < messages.length; i++) {
+    for (let i = 0; i < effectiveScanLimit; i++) {
       const m = messages[i];
       if (m.role === "assistant" && m.toolCalls) {
         for (const tc of m.toolCalls) {
@@ -667,14 +674,21 @@ export class ContextManager {
     // Reuse frozen cutoff across turns so the masked prefix stays byte-identical for KV-cache hits;
     // advance the frozen cutoff either when the prompt cache is already cold (idle gap >= 10m)
     // or when token budget crosses the 65% watermark.
-    let frozenCutoff = this.frozenMaskCutoffs.get(session.sessionId) ?? 0;
-    if (frozenCutoff > normalized.length) {
-      frozenCutoff = 0;
-      this.frozenMaskCutoffs.delete(session.sessionId);
+    let frozenState = this.frozenMaskStates.get(session.sessionId);
+    if (frozenState && frozenState.cutoff > normalized.length) {
+      frozenState = undefined;
+      this.frozenMaskStates.delete(session.sessionId);
     }
+    const frozenCutoff = frozenState?.cutoff ?? 0;
 
-    if (frozenCutoff > 0) {
-      const reused = this.microCompactMessages(normalized, 6, 600, frozenCutoff);
+    if (frozenState && frozenState.cutoff > 0) {
+      const reused = this.microCompactMessages(
+        normalized,
+        6,
+        600,
+        frozenState.cutoff,
+        frozenState.scanLimit,
+      );
       if (reused.compactedCount > 0) {
         normalized = reused.messages;
         microCompactedCount = reused.compactedCount;
@@ -691,9 +705,13 @@ export class ContextManager {
           coldCache ? 4 : 6,
           coldCache ? 300 : 600,
           candidateCutoff,
+          normalized.length,
         );
         if (micro.compactedCount > 0) {
-          this.frozenMaskCutoffs.set(session.sessionId, candidateCutoff);
+          this.frozenMaskStates.set(session.sessionId, {
+            cutoff: candidateCutoff,
+            scanLimit: normalized.length,
+          });
           normalized = micro.messages;
           microCompactedCount = micro.compactedCount;
           estimatedTokens = this.estimatePayloadTokens(normalized, tools, modelOverride);
@@ -877,7 +895,7 @@ export class ContextManager {
       finalSummary = `${finalSummary}\n\nAuto-compaction completed mid-turn: resume directly from where you left off without greeting, recapping the summary, or asking the user whether to continue.`;
     }
     session.appendSummaryAnchor(finalSummary);
-    this.frozenMaskCutoffs.delete(session.sessionId);
+    this.frozenMaskStates.delete(session.sessionId);
     return finalSummary;
   }
 }

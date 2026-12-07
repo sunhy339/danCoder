@@ -241,65 +241,136 @@ html.dark .bg-rose-50 { background-color: rgba(248, 81, 73, 0.14) !important; co
 html.dark .bg-blue-50 { background-color: rgba(56, 139, 253, 0.14) !important; color: #79c0ff !important; }
 html.dark .bg-amber-50, html.dark .bg-amber-50\/60 { background-color: rgba(210, 153, 34, 0.14) !important; color: #e3b341 !important; }
 
-/* Markdown GFM polish */
+/* Markdown GFM polish (clean prose hierarchy inspired by modern desktop chat typography) */
 .dc-md {
-  line-height: 1.72;
-  letter-spacing: -0.003em;
+  line-height: 1.68;
+  letter-spacing: -0.004em;
+  color: var(--dc-text);
+}
+.dc-md > :first-child {
+  margin-top: 0;
+}
+.dc-md > :last-child {
+  margin-bottom: 0;
 }
 .dc-md hr {
   border: none;
   border-top: 1px solid var(--dc-border);
-  margin: 1.4rem 0;
+  margin: 1.25rem 0;
 }
 .dc-md p {
-  margin: 0.58rem 0;
+  margin: 0.5rem 0;
+  line-height: 1.68;
+}
+.dc-md strong {
+  font-weight: 600;
+  color: var(--dc-text);
+}
+.dc-md ul {
+  list-style: disc;
+  list-style-position: outside;
+  padding-left: 1.35rem;
+  margin: 0.45rem 0;
+}
+.dc-md ul ul {
+  list-style: circle;
+  padding-left: 1.35rem;
+  margin: 0.2rem 0 0.25rem;
+}
+.dc-md ul ul ul {
+  list-style: square;
+  padding-left: 1.35rem;
+}
+.dc-md ol {
+  list-style: decimal;
+  list-style-position: outside;
+  padding-left: 1.35rem;
+  margin: 0.45rem 0;
 }
 .dc-md li {
-  margin: 0.28rem 0;
+  margin: 0.24rem 0;
+  padding-left: 0.12rem;
+}
+.dc-md li::marker {
+  color: var(--dc-muted);
 }
 .dc-md li > p {
   margin: 0.16rem 0;
 }
-.dc-md table {
+.dc-md h1,
+.dc-md h2,
+.dc-md h3,
+.dc-md h4 {
+  font-weight: 600;
+  color: var(--dc-text);
+  letter-spacing: -0.015em;
+  line-height: 1.38;
+}
+.dc-md h1 {
+  font-size: 1.22rem;
+  margin-top: 1.35rem;
+  margin-bottom: 0.5rem;
+}
+.dc-md h2 {
+  font-size: 1.08rem;
+  margin-top: 1.2rem;
+  margin-bottom: 0.45rem;
+  padding-bottom: 0.3rem;
+  border-bottom: 1px solid var(--dc-border);
+}
+.dc-md h3 {
+  font-size: 0.98rem;
+  margin-top: 1rem;
+  margin-bottom: 0.35rem;
+}
+.dc-md h4 {
+  font-size: 0.92rem;
+  margin-top: 0.85rem;
+  margin-bottom: 0.25rem;
+}
+.dc-md .dc-md-table-wrap table {
   width: 100%;
   border-collapse: collapse;
-  margin: 0.85rem 0;
+  margin: 0;
   font-size: 13px;
 }
 .dc-md th,
 .dc-md td {
-  border: 1px solid var(--dc-border);
-  padding: 7px 11px;
+  border-bottom: 1px solid var(--dc-border);
+  padding: 8px 12px;
   text-align: left;
+  vertical-align: top;
+  white-space: normal;
+  word-break: break-word;
+}
+.dc-md tbody tr:last-child td {
+  border-bottom: none;
 }
 .dc-md th {
   background: var(--dc-surface-2);
+  font-size: 12px;
   font-weight: 600;
+  color: var(--dc-text-2);
 }
 .dc-md blockquote {
   border-left: 2.5px solid var(--dc-border-strong);
-  background: var(--dc-surface-2);
-  border-radius: 0 8px 8px 0;
-  padding: 8px 14px;
+  padding: 2px 0 2px 14px;
   color: var(--dc-text-2);
   margin: 0.65rem 0;
 }
-.dc-md ul { list-style: disc; padding-left: 1.35rem; margin: 0.3rem 0; }
-.dc-md ul ul { list-style: circle; padding-left: 1.45rem; margin: 0.18rem 0 0.28rem; }
-.dc-md ul ul ul { list-style: square; padding-left: 1.45rem; }
-.dc-md ol { list-style: decimal; padding-left: 1.35rem; margin: 0.3rem 0; }
-.dc-md h1, .dc-md h2, .dc-md h3 {
-  font-weight: 600;
-  color: var(--dc-text);
-  letter-spacing: -0.015em;
-  margin-top: 0.95rem;
-  margin-bottom: 0.35rem;
+.dc-md a {
+  color: var(--dc-accent);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
 }
-.dc-md h1 { font-size: 1.18rem; }
-.dc-md h2 { font-size: 1.07rem; }
-.dc-md h3 { font-size: 0.98rem; }
-.dc-md a { color: #2563eb; text-decoration: underline; text-underline-offset: 2px; }
-.dc-md pre code.hljs { background: transparent; padding: 0; }
+.dc-md a:hover {
+  text-decoration-thickness: 2px;
+}
+.dc-md pre code.hljs {
+  background: transparent;
+  padding: 0;
+}
 
 /* Resizable split handle hover feedback */
 [data-panel-resize-handle-id] {

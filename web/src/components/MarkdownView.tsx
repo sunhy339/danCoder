@@ -328,6 +328,13 @@ export const MarkdownView: React.FC<{ content: string; streaming?: boolean }> = 
           />
         );
       },
+      table: ({ children, ...props }: React.TableHTMLAttributes<HTMLTableElement>) => (
+        <div className="dc-md-table-wrap my-3 overflow-x-auto rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)]">
+          <table className="w-full border-collapse text-[13px]" {...props}>
+            {children}
+          </table>
+        </div>
+      ),
       pre: ({ children }: { children?: React.ReactNode }) => <PreBlock streaming={streaming}>{children}</PreBlock>,
       code: ({ className, children, ...props }: React.HTMLAttributes<HTMLElement>) => {
         const isBlock = Boolean(className && (className.includes("hljs") || className.includes("language-")));
@@ -340,7 +347,7 @@ export const MarkdownView: React.FC<{ content: string; streaming?: boolean }> = 
         }
         return (
           <code
-            className="rounded-md border border-zinc-200/80 bg-zinc-100 px-1.5 py-0.5 font-mono text-[12.5px] text-zinc-800"
+            className="rounded-[5px] bg-[var(--dc-surface-2)] px-[5px] py-[1px] font-mono text-[12.5px] font-normal text-[var(--dc-text)]"
             {...props}
           >
             {children}
@@ -352,7 +359,7 @@ export const MarkdownView: React.FC<{ content: string; streaming?: boolean }> = 
   );
 
   return (
-    <div className="dc-md dc-markdown space-y-2 leading-[1.72] text-zinc-800">
+    <div className="dc-md dc-markdown min-w-0 max-w-none break-words [overflow-wrap:anywhere] text-[var(--dc-text)]">
       <ReactMarkdown
         remarkPlugins={REMARK_PLUGINS}
         rehypePlugins={streaming ? REHYPE_PLUGINS_STREAMING : REHYPE_PLUGINS_FINAL}
