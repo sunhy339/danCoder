@@ -797,7 +797,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                         : "DanCoder 正在思考与生成..."}
               </span>
               <span className="shrink-0 font-mono text-[11px] text-[var(--dc-muted)] tabular-nums">
-                {elapsedSec.toFixed(1)}s{agentStatus.step > 0 ? ` · #${agentStatus.step}` : ""}
+                {elapsedSec.toFixed(1)}s
               </span>
             </div>
           )}

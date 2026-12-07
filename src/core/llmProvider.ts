@@ -158,7 +158,9 @@ export async function fetchWithProviderRetry(params: {
       if (err instanceof ContextLengthExceededError || err instanceof ProviderHTTPError) {
         throw err;
       }
-      if (attempt === maxRetries) throw err;
+      if (attempt === maxRetries) {
+        throw formatNetworkFetchError(err, params.endpoint);
+      }
     }
 
     const jitter = Math.floor(Math.random() * 250);
@@ -491,6 +493,33 @@ export class OpenAICompatProvider implements LLMProvider {
       baseRetryDelayMs: this.options.baseRetryDelayMs ?? 1000,
     });
   }
+}
+
+function formatNetworkFetchError(err: unknown, endpoint: string): Error {
+  if (!(err instanceof Error)) return new Error(String(err));
+  const msg = err.message || "";
+  if (!/^fetch failed$/i.test(msg.trim())) return err;
+  let host = endpoint;
+  try {
+    host = new URL(endpoint).host || endpoint;
+  } catch {
+    // keep raw endpoint
+  }
+  const cause = (err as { cause?: unknown }).cause;
+  const parts: string[] = [];
+  if (cause && typeof cause === "object") {
+    const c = cause as { code?: unknown; errno?: unknown; message?: unknown };
+    if (typeof c.code === "string" && c.code.trim()) parts.push(c.code.trim());
+    if (typeof c.message === "string" && c.message.trim() && c.message.trim() !== c.code) {
+      parts.push(c.message.trim());
+    }
+  } else if (typeof cause === "string" && cause.trim()) {
+    parts.push(cause.trim());
+  }
+  const detail = parts.length > 0 ? `: ${parts.join(" - ")}` : "";
+  const wrapped = new Error(`网络请求失败 (${host})${detail}`);
+  (wrapped as { cause?: unknown }).cause = cause;
+  return wrapped;
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {

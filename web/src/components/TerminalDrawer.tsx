@@ -637,8 +637,11 @@ const TerminalInstance: React.FC<TerminalInstanceProps> = ({
   return (
     <div
       ref={hostRef}
-      onMouseDown={() => termRef.current?.focus()}
-      onClick={() => termRef.current?.focus()}
+      onClick={() => {
+        if (!termRef.current?.hasSelection()) {
+          termRef.current?.focus();
+        }
+      }}
       onContextMenu={handleContextMenu}
       className={`h-full w-full flex-1 overflow-hidden px-3 py-2 bg-[var(--dc-surface)] cursor-text ${
         active ? "block" : "hidden"

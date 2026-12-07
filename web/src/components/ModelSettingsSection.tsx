@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import {
   Check,
   CheckCircle2,
+  Copy,
   Cpu,
   ExternalLink,
   Eye,
@@ -184,6 +185,8 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
   const [provUrl, setProvUrl] = useState("https://api.deepseek.com/v1");
   const [provKey, setProvKey] = useState("");
   const [showKey, setShowKey] = useState(false);
+  const [copiedKey, setCopiedKey] = useState(false);
+  const [loadingKey, setLoadingKey] = useState(false);
   const [provModel, setProvModel] = useState("deepseek-chat");
   const [provImageGen, setProvImageGen] = useState(false);
   const [provImageProto, setProvImageProto] = useState<"openai-images" | "gemini" | "openai-chat">("openai-images");
@@ -283,8 +286,53 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
     setProvProxyUrl(row.proxyUrl || "");
     setProvKey("");
     setShowKey(false);
+    setCopiedKey(false);
     setFetchedModels([]);
     setModalOpen(true);
+  };
+
+  const fetchSavedProviderKey = async (): Promise<string> => {
+    setLoadingKey(true);
+    try {
+      const res = await fetch("/api/provider/key", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: editingOriginalName || provName, baseUrl: provUrl }),
+      });
+      if (!res.ok) return "";
+      const data = (await res.json()) as { apiKey?: string };
+      return typeof data.apiKey === "string" ? data.apiKey : "";
+    } catch {
+      return "";
+    } finally {
+      setLoadingKey(false);
+    }
+  };
+
+  const handleToggleShowKey = async () => {
+    if (!showKey && !provKey.trim() && editingOriginalName) {
+      const saved = await fetchSavedProviderKey();
+      if (saved) setProvKey(saved);
+    }
+    setShowKey((v) => !v);
+  };
+
+  const handleCopyKey = async () => {
+    let keyToCopy = provKey.trim();
+    if (!keyToCopy && editingOriginalName) {
+      keyToCopy = await fetchSavedProviderKey();
+    }
+    if (!keyToCopy) {
+      setModalFeedback({ tone: "error", text: "当前未配置可复制的 API 密钥" });
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(keyToCopy);
+      setCopiedKey(true);
+      setTimeout(() => setCopiedKey(false), 1800);
+    } catch {
+      setModalFeedback({ tone: "error", text: "复制失败，请点击眼睛图标显示后手动复制" });
+    }
   };
 
   const [modalFeedback, setModalFeedback] = useState<{ tone: "error" | "success"; text: string } | null>(null);
@@ -786,17 +834,35 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
                   type={showKey ? "text" : "password"}
                   value={provKey}
                   onChange={(e) => setProvKey(e.target.value)}
-                  placeholder="sk-..."
-                  className="w-full rounded-xl border border-zinc-200 bg-white py-2 pl-3.5 pr-10 font-mono text-[12.5px] text-zinc-900 outline-none focus:border-blue-500"
+                  placeholder={editingOriginalName ? "留空保持当前，或点击右侧复制/查看" : "sk-..."}
+                  className="w-full rounded-xl border border-zinc-200 bg-white py-2 pl-3.5 pr-18 font-mono text-[12.5px] text-zinc-900 outline-none focus:border-blue-500"
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowKey((v) => !v)}
-                  title={showKey ? "隐藏密钥" : "显示密钥"}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-zinc-400 hover:text-zinc-700 cursor-pointer"
-                >
-                  {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
+                <div className="absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-0.5">
+                  <button
+                    type="button"
+                    disabled={loadingKey}
+                    onClick={() => void handleCopyKey()}
+                    title={copiedKey ? "已复制 API 密钥" : "复制当前 API 密钥"}
+                    className="rounded-md p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 disabled:opacity-40 cursor-pointer"
+                  >
+                    {copiedKey ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loadingKey}
+                    onClick={() => void handleToggleShowKey()}
+                    title={showKey ? "隐藏密钥" : "显示密钥"}
+                    className="rounded-md p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 disabled:opacity-40 cursor-pointer"
+                  >
+                    {loadingKey ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : showKey ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
               </div>
             </div>
 

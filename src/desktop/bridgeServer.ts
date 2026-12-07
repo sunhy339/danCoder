@@ -1146,6 +1146,28 @@ export async function startDesktopBridgeServer(
         }
       }
 
+      if (method === "POST" && pathname === "/api/provider/key") {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const targetName = String((body as Record<string, unknown>).name ?? "").trim().toLowerCase();
+        const targetUrl = String((body as Record<string, unknown>).baseUrl ?? "")
+          .trim()
+          .replace(/\/+$/, "")
+          .toLowerCase();
+        const matched = (controller.config.providers ?? []).find(
+          (p) =>
+            (targetName && p.name.toLowerCase() === targetName) ||
+            (targetUrl && p.baseUrl.replace(/\/+$/, "").toLowerCase() === targetUrl),
+        );
+        const activeUrl = (controller.config.baseUrl ?? "").replace(/\/+$/, "").toLowerCase();
+        const resolvedKey =
+          matched?.apiKey?.trim() ||
+          (targetUrl && targetUrl === activeUrl ? controller.config.apiKey?.trim() : "") ||
+          (!targetName && !targetUrl ? controller.config.apiKey?.trim() : "") ||
+          "";
+        sendJson(res, 200, { apiKey: resolvedKey });
+        return;
+      }
+
       if (method === "GET" && pathname === "/api/models") {
         const includeRemote = parsedUrl.searchParams.get("remote") === "1";
         if (includeRemote) {

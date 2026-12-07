@@ -92,10 +92,10 @@ export function detectAvailableShells(): Array<{ id: TerminalShellPref; label: s
     return [{ id: "auto", label: process.env.SHELL || "/bin/bash", available: true }];
   }
   return [
-    { id: "auto", label: "自动选择 (PowerShell)", available: true },
+    { id: "auto", label: "自动选择 (系统默认 CMD)", available: true },
+    { id: "cmd", label: "命令提示符 (CMD)", available: true },
     { id: "powershell", label: "Windows PowerShell", available: true },
     { id: "pwsh", label: "PowerShell 7 (pwsh)", available: hasCommand("pwsh.exe") },
-    { id: "cmd", label: "命令提示符 (CMD)", available: true },
     { id: "git-bash", label: "Git Bash", available: Boolean(findGitBash()) },
   ];
 }
@@ -105,8 +105,12 @@ function resolveShellSpec(mode: "pty" | "pipe"): { shell: string; args: string[]
     return { shell: process.env.SHELL || "/bin/bash", args: ["-i"], isPowerShell: false };
   }
   const cfg = loadTerminalConfig();
-  if (cfg.shell === "cmd") {
-    return { shell: "cmd.exe", args: mode === "pty" ? [] : ["/Q"], isPowerShell: false };
+  if (cfg.shell === "powershell") {
+    return {
+      shell: "powershell.exe",
+      args: mode === "pty" ? ["-NoLogo"] : ["-NoLogo", "-NoExit", "-Command", "-"],
+      isPowerShell: true,
+    };
   }
   if (cfg.shell === "git-bash") {
     const gb = findGitBash();
@@ -119,10 +123,11 @@ function resolveShellSpec(mode: "pty" | "pipe"): { shell: string; args: string[]
       isPowerShell: true,
     };
   }
+  // Default ("auto" or "cmd"): match native Windows system console (%COMSPEC% / cmd.exe)
   return {
-    shell: "powershell.exe",
-    args: mode === "pty" ? ["-NoLogo"] : ["-NoLogo", "-NoExit", "-Command", "-"],
-    isPowerShell: true,
+    shell: process.env.COMSPEC || "cmd.exe",
+    args: mode === "pty" ? [] : ["/Q"],
+    isPowerShell: false,
   };
 }
 
