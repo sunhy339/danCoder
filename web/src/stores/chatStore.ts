@@ -610,7 +610,8 @@ export class ChatStore {
         if (
           /^(Switched (permission mode|model|reasoning effort|sandbox)|Resumed session:|Session not found:|Started (?:a )?new session|Cleared (?:current )?session|Updated \w+ = )/i.test(
             msg,
-          )
+          ) ||
+          /达到自动压缩阈值，正在压缩历史对话/.test(msg)
         ) {
           break;
         }
