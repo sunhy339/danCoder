@@ -62,7 +62,7 @@ export const PreviewBrowserPane: React.FC<PreviewBrowserPaneProps> = ({
             onKeyDown={(e) => {
               if (e.key === "Enter") onNavigate(browserInput);
             }}
-            placeholder="搜索或输入网址 / 工作区路径 (如 gomoku/index.html)"
+            placeholder="输入网址或工作区 HTML 路径"
             className="w-full bg-transparent text-[12.5px] text-[var(--dc-text)] outline-none placeholder:text-[var(--dc-muted)]"
           />
         </div>
@@ -101,7 +101,7 @@ export const PreviewBrowserPane: React.FC<PreviewBrowserPaneProps> = ({
           </div>
           <div className="text-[15px] font-medium text-[var(--dc-text)]">开始浏览</div>
           <div className="mt-1 text-[12.5px] text-[var(--dc-muted)]">
-            输入 URL（如 localhost:5173）或工作区 HTML 路径（如 gomoku/index.html）实时预览
+            输入 URL 或工作区 HTML 路径即可实时预览
           </div>
         </div>
       )}
