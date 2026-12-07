@@ -225,6 +225,7 @@ export async function startDesktopBridgeServer(
       .replace(/<agent_team_directive>[\s\S]*?<\/agent_team_directive>/gi, "")
       .replace(/<skill-activated\b[\s\S]*?<\/skill-activated>/gi, "")
       .replace(/<mcp_directive\b[\s\S]*?<\/mcp_directive>/gi, "")
+      .replace(/<task-notification>[\s\S]*?<\/task-notification>/gi, "")
       .trim();
   };
 

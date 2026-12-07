@@ -362,7 +362,7 @@ export class SubagentRunner {
     }> = {
       name: "delegate_subagent",
       description:
-        `Proactively delegate a self-contained research, planning, review, verification, or coding subtask to an isolated subagent to parallelize work and keep the main context clean. Prefer fanning out multiple subagents in parallel with background=true (then collecting via check_subagent wait=true) for multi-module codebase exploration, independent parallel edits, or fresh-eyes verification. Avoid for trivial 1-2 file tasks. Set use_worktree=true (with read_only=false) to isolate edits in a dedicated git worktree.\n\nAvailable agent roles (prefer exact role names so their specialized prompts, tool guardrails, and model overrides apply):\n${roleCatalogLines}`,
+        `Proactively delegate a self-contained research, planning, review, verification, or coding subtask to an isolated subagent to parallelize work and keep the main context clean. For long-running or parallel subtasks, use background=true: do NOT immediately block with check_subagent(wait=true) unless you strictly need the result before the next step — you may continue independent work or hand control back to the user, and the system will automatically wake you when background subagents finish. Avoid for trivial 1-2 file tasks. Set use_worktree=true (with read_only=false) to isolate edits in a dedicated git worktree.\n\nAvailable agent roles (prefer exact role names so their specialized prompts, tool guardrails, and model overrides apply):\n${roleCatalogLines}`,
       readOnly: true,
       riskLevel: "safe",
       schema: z.object({

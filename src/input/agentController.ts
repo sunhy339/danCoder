@@ -114,6 +114,7 @@ export class AgentController {
   private activeAbort: AbortController | null = null;
   private steerQueue: string[] = [];
   private followUpQueue: InputEnvelope[] = [];
+  private bgWakeupTimer: ReturnType<typeof setTimeout> | null = null;
   private cachedModels: string[] | null = null;
   private exitHandler?: () => void;
   private readonly defaultPermissionMode: PermissionMode;
@@ -305,6 +306,7 @@ export class AgentController {
       fileStateTracker: this.fileStateTracker,
       onBackgroundComplete: (notificationXml) => {
         this.steerQueue.push(notificationXml);
+        this.scheduleBackgroundWakeup();
       },
     });
 
@@ -812,6 +814,7 @@ export class AgentController {
         .replace(/<agent_team_directive>[\s\S]*?<\/agent_team_directive>/gi, "")
         .replace(/<skill-activated\b[\s\S]*?<\/skill-activated>/gi, "")
         .replace(/<mcp_directive\b[\s\S]*?<\/mcp_directive>/gi, "")
+        .replace(/<task-notification>[\s\S]*?<\/task-notification>/gi, "")
         .trim();
     };
 
@@ -1723,6 +1726,38 @@ export class AgentController {
     await this.executeEnvelope(envelope);
   }
 
+  private scheduleBackgroundWakeup(): void {
+    if (this.running) return;
+    if (this.subagentRunner.hasRunningSubagents()) return;
+    if (this.bgWakeupTimer) {
+      clearTimeout(this.bgWakeupTimer);
+    }
+    this.bgWakeupTimer = setTimeout(() => {
+      this.bgWakeupTimer = null;
+      if (this.running || this.subagentRunner.hasRunningSubagents()) return;
+      const notifications: string[] = [];
+      const remaining: string[] = [];
+      for (const item of this.steerQueue) {
+        if (item.includes("<task-notification>")) {
+          notifications.push(item);
+        } else {
+          remaining.push(item);
+        }
+      }
+      if (notifications.length === 0) return;
+      this.steerQueue = remaining;
+      const envelope: InputEnvelope = {
+        id: `bg_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+        kind: "steer",
+        content: notifications.join("\n\n"),
+        attachments: [],
+        sessionId: this.session.sessionId,
+        timestamp: Date.now(),
+      };
+      void this.executeEnvelope(envelope).catch(() => {});
+    }, 250);
+  }
+
   private async executeEnvelope(envelope: InputEnvelope): Promise<void> {
     this.running = true;
     this.activeTurnSessionId = envelope.sessionId;
@@ -1812,6 +1847,9 @@ export class AgentController {
       this.running = false;
       this.activeTurnSessionId = null;
       this.activeAbort = null;
+      if (this.steerQueue.some((item) => item.includes("<task-notification>"))) {
+        this.scheduleBackgroundWakeup();
+      }
 
       // Consume any remaining steer/follow-up messages that arrived near turn end
       if (this.steerQueue.length > 0) {
