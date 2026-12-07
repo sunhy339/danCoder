@@ -80,19 +80,11 @@ export const SettingsView: React.FC<{
   useEffect(() => {
     setRatio(String(Math.round(state.compactThresholdRatio * 100)));
   }, [state.compactThresholdRatio]);
-  const [fastModelInput, setFastModelInput] = useState(state.fastModel ?? "");
-  const [fallbackModelInput, setFallbackModelInput] = useState(state.fallbackModel ?? "");
   const [confirmBypassOpen, setConfirmBypassOpen] = useState(false);
   const [browserError, setBrowserError] = useState<string | null>(null);
   const [streamTimeoutSec, setStreamTimeoutSec] = useState(
     String(Math.round((state.streamIdleTimeoutMs ?? 90_000) / 1000)),
   );
-  useEffect(() => {
-    setFastModelInput(state.fastModel ?? "");
-  }, [state.fastModel]);
-  useEffect(() => {
-    setFallbackModelInput(state.fallbackModel ?? "");
-  }, [state.fallbackModel]);
   const [maxSubagents, setMaxSubagents] = useState(String(state.maxConcurrentSubagents ?? 4));
   const [customShellInput, setCustomShellInput] = useState(state.customShellPath ?? "");
   const [retentionDays, setRetentionDays] = useState(String(state.sessionRetentionDays ?? 0));
@@ -483,50 +475,60 @@ export const SettingsView: React.FC<{
                   </p>
                 </div>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-[12px] font-medium text-zinc-600">
-                      快模型路由（压缩摘要、记忆提炼 & 只读子代理）
-                    </label>
-                    <input
-                      value={fastModelInput}
-                      onChange={(e) => setFastModelInput(e.target.value)}
-                      onBlur={() => {
-                        const next = fastModelInput.trim();
-                        if (next !== (state.fastModel ?? "")) {
-                          onQuickCommand(`/config set fastModel ${next || "off"}`);
-                        }
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          onQuickCommand(`/config set fastModel ${fastModelInput.trim() || "off"}`);
-                        }
-                      }}
-                      placeholder="留空则继承主模型（如 gpt-4o-mini / deepseek-chat）"
-                      className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[12px] font-medium text-zinc-600">
-                      容灾兜底模型（主模型 503/529 过载自动切换）
-                    </label>
-                    <input
-                      value={fallbackModelInput}
-                      onChange={(e) => setFallbackModelInput(e.target.value)}
-                      onBlur={() => {
-                        const next = fallbackModelInput.trim();
-                        if (next !== (state.fallbackModel ?? "")) {
-                          onQuickCommand(`/config set fallbackModel ${next || "off"}`);
-                        }
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          onQuickCommand(`/config set fallbackModel ${fallbackModelInput.trim() || "off"}`);
-                        }
-                      }}
-                      placeholder="留空则回退至快模型或主模型"
-                      className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
-                    />
-                  </div>
+                  {(() => {
+                    const uniqueModels = Array.from(
+                      new Set([
+                        ...(state.fastModel ? [state.fastModel] : []),
+                        ...(state.fallbackModel ? [state.fallbackModel] : []),
+                        ...(state.model ? [state.model] : []),
+                        ...models,
+                      ]),
+                    );
+                    const fastOptions = [
+                      {
+                        value: "off",
+                        label: `继承主模型 (${state.model})`,
+                        description: "默认与当前主模型保持一致",
+                      },
+                      ...uniqueModels.map((m) => ({ value: m, label: m })),
+                    ];
+                    const fallbackOptions = [
+                      {
+                        value: "off",
+                        label: "自动回退（快模型 / 主模型）",
+                        description: "不单独指定兜底模型",
+                      },
+                      ...uniqueModels.map((m) => ({ value: m, label: m })),
+                    ];
+                    return (
+                      <>
+                        <div>
+                          <label className="mb-1 block text-[12px] font-medium text-zinc-600">
+                            快模型路由（压缩摘要、记忆提炼 & 只读子代理）
+                          </label>
+                          <Dropdown
+                            searchable
+                            value={state.fastModel || "off"}
+                            options={fastOptions}
+                            onChange={(v) => onQuickCommand(`/config set fastModel ${v}`)}
+                            maxWidthClass="max-w-none"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[12px] font-medium text-zinc-600">
+                            容灾兜底模型（主模型 503/529 过载自动切换）
+                          </label>
+                          <Dropdown
+                            searchable
+                            value={state.fallbackModel || "off"}
+                            options={fallbackOptions}
+                            onChange={(v) => onQuickCommand(`/config set fallbackModel ${v}`)}
+                            maxWidthClass="max-w-none"
+                          />
+                        </div>
+                      </>
+                    );
+                  })()}
                   <div>
                     <label className="mb-1 block text-[12px] font-medium text-zinc-600">输出风格（Output Style）</label>
                     <Dropdown
