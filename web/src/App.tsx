@@ -461,6 +461,34 @@ export const App: React.FC = () => {
     return () => window.removeEventListener("dancoder:open-file", onOpenFileEvent);
   }, [state?.workspaceRoot]);
 
+  const [pendingBrowserUrl, setPendingBrowserUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onOpenUrlEvent = (ev: Event) => {
+      const url = (ev as CustomEvent<{ url?: string }>).detail?.url?.trim();
+      if (!url) return;
+      let tabTitle = "浏览器";
+      try {
+        const parsed = new URL(url);
+        tabTitle = parsed.host || parsed.hostname || "浏览器";
+      } catch {
+        // fallback title
+      }
+      setActiveView("chat");
+      setShowRight(true);
+      setOpenTabs((prev) => {
+        const exists = prev.some((t) => t.id === "browser");
+        return exists
+          ? prev.map((t) => (t.id === "browser" ? { ...t, title: tabTitle } : t))
+          : [...prev, { id: "browser", title: tabTitle, kind: "browser", path: "", content: "" }];
+      });
+      setRightTab("browser");
+      setPendingBrowserUrl(url);
+    };
+    window.addEventListener("dancoder:open-url", onOpenUrlEvent);
+    return () => window.removeEventListener("dancoder:open-url", onOpenUrlEvent);
+  }, []);
+
   const handleOpenDiffTab = async (relPath: string) => {
     const tabId = `diff:${relPath || "all"}`;
     const res = await fetch(`/api/git-diff?path=${encodeURIComponent(relPath)}`);
@@ -1130,6 +1158,8 @@ export const App: React.FC = () => {
                   onRefresh={() => void refreshState()}
                   onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
                   onToggleTerminal={() => setShowTerminal((v) => !v)}
+                  pendingBrowserUrl={pendingBrowserUrl}
+                  onConsumePendingBrowserUrl={() => setPendingBrowserUrl(null)}
                 />
               </ErrorBoundary>
             </Panel>

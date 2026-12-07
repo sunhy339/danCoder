@@ -205,7 +205,7 @@ const PreBlock: React.FC<{ children?: React.ReactNode; streaming?: boolean }> = 
       </div>
       <div className={isLong && !expanded ? "max-h-[410px] overflow-hidden" : ""}>
         <pre
-          className={`overflow-x-auto p-3.5 font-mono text-[12.5px] leading-relaxed text-zinc-800 ${
+          className={`m-0 overflow-x-auto px-3.5 py-2.5 font-mono text-[12.5px] leading-[1.6] text-zinc-800 ${
             wrapped ? "whitespace-pre-wrap break-all" : ""
           }`}
         >
@@ -310,7 +310,14 @@ export const MarkdownView: React.FC<{ content: string; streaming?: boolean }> = 
             href={classified.href}
             target={classified.kind === "external" ? "_blank" : undefined}
             rel={classified.kind === "external" ? "noopener noreferrer" : undefined}
-            className="text-blue-600 underline decoration-blue-300 underline-offset-2 hover:text-blue-700"
+            onClick={(e) => {
+              if (classified.kind === "external" && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.button === 0) {
+                e.preventDefault();
+                window.dispatchEvent(new CustomEvent("dancoder:open-url", { detail: { url: classified.href } }));
+              }
+            }}
+            title={classified.kind === "external" ? "在右侧边栏打开（按住 Ctrl 在系统浏览器打开）" : undefined}
+            className="text-[var(--dc-brand)] underline decoration-[var(--dc-brand)]/35 underline-offset-2 hover:text-[var(--dc-brand-ink)] hover:decoration-[var(--dc-brand)] cursor-pointer"
             {...props}
           >
             {children}

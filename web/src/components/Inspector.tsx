@@ -60,6 +60,8 @@ interface InspectorProps {
   onRefresh: () => void;
   onQuickCommand: (cmd: string) => void;
   onToggleTerminal?: () => void;
+  pendingBrowserUrl?: string | null;
+  onConsumePendingBrowserUrl?: () => void;
 }
 
 function renderFileTypeIcon(fileName: string): React.ReactNode {
@@ -127,6 +129,8 @@ export const Inspector: React.FC<InspectorProps> = ({
   onAttachFile,
   onRefresh,
   onQuickCommand,
+  pendingBrowserUrl,
+  onConsumePendingBrowserUrl,
 }) => {
   const isElectron = Boolean(window.dancoderDesktop?.isElectron);
   const [treeMap, setTreeMap] = useState<Record<string, FileEntry[]>>({});
@@ -259,6 +263,12 @@ export const Inspector: React.FC<InspectorProps> = ({
       return next;
     });
   };
+
+  useEffect(() => {
+    if (!pendingBrowserUrl) return;
+    navigateBrowser(pendingBrowserUrl);
+    onConsumePendingBrowserUrl?.();
+  }, [pendingBrowserUrl]);
 
   const openPreviewInBrowser = (relPath: string) => {
     const target = `/api/preview/${relPath.replace(/^\/+/, "")}`;
@@ -508,8 +518,8 @@ export const Inspector: React.FC<InspectorProps> = ({
   return (
     <aside className="relative flex h-full w-full flex-col bg-white">
       {/* Fully Dynamic Closeable Multi-Tab Bar — exact h-11 alignment */}
-      <div className={`flex h-11 shrink-0 items-center justify-between border-b border-[#EAEAEA] bg-[#FAFAFA] px-2 ${isElectron ? "electron-drag pr-36" : ""}`}>
-        <div className={`no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-1 ${isElectron ? "electron-no-drag" : ""}`}>
+      <div className={`flex h-11 shrink-0 items-center border-b border-[#EAEAEA] bg-[#FAFAFA] px-2 ${isElectron ? "electron-drag pr-[152px]" : ""}`}>
+        <div className={`no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto ${isElectron ? "electron-no-drag" : ""}`}>
           {openTabs.map((ot) => {
             const isAct = currentOpenTab?.id === ot.id;
             return (
@@ -542,8 +552,8 @@ export const Inspector: React.FC<InspectorProps> = ({
           })}
         </div>
 
-        {/* + Action Menu Button */}
-        <div className={`relative shrink-0 ${isElectron ? "electron-no-drag" : ""}`} ref={plusMenuRef}>
+        {/* + Action Menu Button right next to tabs, well away from Electron window controls */}
+        <div className={`relative ml-1 shrink-0 ${isElectron ? "electron-no-drag" : ""}`} ref={plusMenuRef}>
           <DropdownMenu open={showPlusMenu} onOpenChange={setShowPlusMenu}>
             <DropdownMenuTrigger asChild>
               <button
@@ -947,6 +957,20 @@ export const Inspector: React.FC<InspectorProps> = ({
                 <input
                   value={fileFilter}
                   onChange={(e) => setFileFilter(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && /^https?:\/\//i.test(fileFilter.trim())) {
+                      const target = fileFilter.trim();
+                      setFileFilter("");
+                      let title = "浏览器";
+                      try {
+                        title = new URL(target).host || "浏览器";
+                      } catch {
+                        // ignore
+                      }
+                      openSingletonTab("browser", title);
+                      navigateBrowser(target);
+                    }
+                  }}
                   placeholder="筛选文件..."
                   className="w-full bg-transparent text-[12.5px] text-zinc-800 outline-none placeholder:text-zinc-400"
                 />
