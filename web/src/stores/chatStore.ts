@@ -36,8 +36,39 @@ export interface ChatStoreCallbacks {
   onNotify?: (title: string, body: string, onlyWhenHidden?: boolean) => void;
 }
 
+const NOISY_INTERNAL_NOTICE_PATTERNS: RegExp[] = [
+  /^(Switched (permission mode|model|reasoning effort|sandbox)|Resumed session:|Session not found:|Started (?:a )?new session|Cleared (?:current )?session|Updated \w+ = )/i,
+  /^Auto-saved durable memory\b/i,
+  /^AutoDream\b/i,
+  /^Persisted allow rule\b/i,
+  /^Loaded \d+ plugin\(s\)/i,
+  /^Connected \d+ MCP server\(s\)/i,
+  /^\[subagent:/i,
+  /^Auto-verification sensor\b/i,
+  /^Verification gate:/i,
+  /^(Repeat-failure|Doom[- ]loop|Loop recovery)/i,
+  /^Context window overflowed\b/i,
+  /^Queued steering message\b/i,
+  /^Injected & persisted\b/i,
+  /达到自动压缩阈值，正在压缩历史对话/,
+  /^单次输出达到上限，正在自动续写/,
+  /^已记录上游模型/,
+  /^请求因体积\/图片超限被拒绝/,
+  /^自动压缩连续失败达到上限/,
+  /not a git repository|当前工作区不是 Git 仓库/i,
+];
+
+function isNoisyInternalNotice(msg: string, isError = false): boolean {
+  if (isError) return false;
+  const trimmed = msg.trim();
+  if (!trimmed) return true;
+  return NOISY_INTERNAL_NOTICE_PATTERNS.some((re) => re.test(trimmed));
+}
+
 function hydrateBaseTimeline(s: AppState, nextId: () => string): TimelineItem[] {
-  if (s.timeline && s.timeline.length > 0) return s.timeline;
+  if (s.timeline && s.timeline.length > 0) {
+    return s.timeline.filter((it) => it.kind !== "notice" || !isNoisyInternalNotice(it.text, it.isError));
+  }
   return (s.recentMessages ?? []).map((m) =>
     m.role === "user"
       ? { id: nextId(), kind: "user" as const, text: m.content, images: m.images, imagesCount: m.images?.length }
@@ -607,19 +638,8 @@ export class ChatStore {
       }
       case "system_notice": {
         const rawMsg = String(ev.message ?? "");
-        const msg = /^(Interrupt signal sent|Turn interrupted)/i.test(rawMsg.trim()) ? "已停止" : rawMsg;
-        if (
-          /^(Switched (permission mode|model|reasoning effort|sandbox)|Resumed session:|Session not found:|Started (?:a )?new session|Cleared (?:current )?session|Updated \w+ = )/i.test(
-            msg,
-          ) ||
-          /达到自动压缩阈值，正在压缩历史对话/.test(msg)
-        ) {
-          break;
-        }
-        if (msg.startsWith("Queued steering message")) {
-          break;
-        }
-        if (msg.startsWith("Injected & persisted") && msg.includes("steer message")) {
+        const isErr = ev.level === "error";
+        if (rawMsg.startsWith("Injected & persisted") && rawMsg.includes("steer message")) {
           const steers = this.snapshot.queuedSteers;
           if (steers.length > 0) {
             updateTarget((tl) => [
@@ -630,13 +650,16 @@ export class ChatStore {
           }
           break;
         }
-        if (msg.includes("not a git repository") || msg.includes("当前工作区不是 Git 仓库")) {
+        const msg = /^(Interrupt signal sent|Turn interrupted|Stopped after \d+ steps)/i.test(rawMsg.trim())
+          ? "已停止"
+          : rawMsg;
+        if (isNoisyInternalNotice(msg, isErr)) {
           break;
         }
         updateTarget((prev) => {
           const last = prev[prev.length - 1];
           if (last && last.kind === "notice" && last.text === msg) return prev;
-          return [...prev, { id: this.nextId(), kind: "notice", text: msg, isError: ev.level === "error" }];
+          return [...prev, { id: this.nextId(), kind: "notice", text: msg, isError: isErr }];
         });
         break;
       }

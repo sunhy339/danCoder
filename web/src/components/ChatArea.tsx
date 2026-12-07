@@ -3,6 +3,8 @@ import {
   Activity,
   AlertCircle,
   ArrowUp,
+  Box,
+  Command,
   CornerDownRight,
   Download,
   FileCode2,
@@ -872,7 +874,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       return (
                         <React.Fragment key={entry.key}>
                           {showHeader && (
-                            <div className="px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-zinc-400">
+                            <div
+                              className={`px-2.5 pb-1 text-[11px] font-medium text-zinc-400 ${
+                                idx > 0 ? "mt-1.5 border-t border-zinc-100 pt-2" : "pt-1"
+                              }`}
+                            >
                               {headerLabel}
                             </div>
                           )}
@@ -883,41 +889,31 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                             onClick={() => acceptPopoverItem(idx)}
                             className={`flex w-full items-center justify-between gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] cursor-pointer transition-colors ${
                               idx === popoverIdx
-                                ? "bg-blue-50/90 text-blue-950 font-medium ring-1 ring-inset ring-blue-200/80"
+                                ? "bg-zinc-100 text-zinc-900"
                                 : "text-zinc-700 hover:bg-zinc-50"
                             }`}
                           >
                             {entry.kind === "skill" ? (
-                              <>
-                                <span className="inline-flex min-w-0 items-center gap-2">
-                                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-violet-500" />
-                                  <span className="shrink-0 font-mono font-semibold text-zinc-900">{entry.name}</span>
-                                  <span className="truncate text-[11.5px] font-normal text-zinc-500">{entry.desc}</span>
-                                </span>
-                                <span className="shrink-0 rounded bg-violet-50 px-1.5 py-0.2 text-[10px] font-medium text-violet-600">
-                                  Skill
-                                </span>
-                              </>
+                              <span className="inline-flex min-w-0 items-center gap-2">
+                                <Box className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                                <span className="shrink-0 font-medium text-zinc-900">{entry.name}</span>
+                                <span className="truncate text-[12px] text-zinc-400">{entry.desc}</span>
+                              </span>
                             ) : entry.kind === "mcp" ? (
-                              <>
-                                <span className="inline-flex min-w-0 items-center gap-2">
-                                  <Globe className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                                  <span className="shrink-0 font-mono font-semibold text-zinc-900">{entry.name}</span>
-                                  <span className="truncate text-[11.5px] font-normal text-zinc-500">{entry.desc}</span>
-                                </span>
-                                <span className="shrink-0 rounded bg-emerald-50 px-1.5 py-0.2 text-[10px] font-medium text-emerald-700">
-                                  MCP
-                                </span>
-                              </>
+                              <span className="inline-flex min-w-0 items-center gap-2">
+                                <Globe className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                                <span className="shrink-0 font-medium text-zinc-900">{entry.name}</span>
+                                <span className="truncate text-[12px] text-zinc-400">{entry.desc}</span>
+                              </span>
                             ) : (
                               <>
                                 <span className="inline-flex min-w-0 items-center gap-2 truncate font-mono">
                                   {entry.isDir ? (
-                                    <Folder className="h-3.5 w-3.5 shrink-0 text-blue-500" />
+                                    <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
                                   ) : (
                                     <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
                                   )}
-                                  <span className="truncate">{entry.path}</span>
+                                  <span className="truncate text-zinc-800">{entry.path}</span>
                                 </span>
                                 <span className="shrink-0 text-[11px] text-zinc-400">
                                   {entry.isDir ? "folder" : "file"}
@@ -935,46 +931,32 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                         data-popover-idx={idx}
                         onMouseEnter={() => setPopoverIdx(idx)}
                         onClick={() => acceptPopoverItem(idx)}
-                        className={`flex w-full flex-col gap-0.5 rounded-lg px-2.5 py-1.5 text-left cursor-pointer transition-colors ${
+                        className={`flex w-full items-start gap-2.5 rounded-lg px-2.5 py-1.5 text-left cursor-pointer transition-colors ${
                           idx === popoverIdx
-                            ? "bg-blue-50/90 text-blue-950 ring-1 ring-inset ring-blue-200/80"
+                            ? "bg-zinc-100 text-zinc-900"
                             : "text-zinc-700 hover:bg-zinc-50"
                         }`}
                       >
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`font-mono text-[12.5px] font-semibold ${
-                              h.kind === "skill"
-                                ? "text-violet-700"
-                                : h.kind === "mcp"
-                                  ? "text-emerald-700"
-                                  : h.kind === "plugin"
-                                    ? "text-amber-700"
-                                    : "text-zinc-900"
-                            }`}
-                          >
-                            {h.cmd}
-                          </span>
-                          {h.kind !== "command" && (
-                            <span
-                              className={`rounded px-1.5 py-0.2 text-[10px] font-medium ${
-                                h.kind === "skill"
-                                  ? "bg-violet-50 text-violet-600 ring-1 ring-inset ring-violet-200/70"
-                                  : h.kind === "mcp"
-                                    ? "bg-emerald-50 text-emerald-700 ring-1 ring-inset ring-emerald-200/70"
-                                    : "bg-amber-50 text-amber-700 ring-1 ring-inset ring-amber-200/70"
-                              }`}
-                            >
-                              {h.kind === "skill" ? "Skill" : h.kind === "mcp" ? "MCP" : "插件"}
-                            </span>
+                        <span className="mt-0.5 shrink-0 text-zinc-400">
+                          {h.kind === "skill" ? (
+                            <Command className="h-3.5 w-3.5" />
+                          ) : h.kind === "mcp" ? (
+                            <Globe className="h-3.5 w-3.5" />
+                          ) : (
+                            <Sparkles className="h-3.5 w-3.5" />
                           )}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-[12.5px] font-medium text-zinc-900">{h.cmd}</div>
+                          <div className="truncate text-[11.5px] text-zinc-400">{h.desc}</div>
                         </div>
-                        <div className="truncate text-[11.5px] text-zinc-500">{h.desc}</div>
                       </button>
                     ))}
               </div>
-              <div className="border-t border-zinc-200 bg-[#FAFAFA] px-3 py-1 text-[11px] text-zinc-400">
-                ↑/↓ 导航 · Tab / Enter 选择 · Esc 关闭
+              <div className="flex items-center gap-3 border-t border-zinc-100 bg-[#FAFAFA] px-3 py-1.5 text-[11px] text-zinc-400">
+                <span>↑/↓ 导航</span>
+                <span>Enter / Tab 选择</span>
+                <span>Esc 关闭</span>
               </div>
             </div>
           )}

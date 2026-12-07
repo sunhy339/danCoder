@@ -775,7 +775,16 @@ export class AgentController {
 
     for (const rec of this.session.getRecords()) {
       if (rec.type === "notice") {
-        const normalizedText = /^(Interrupt signal sent|Turn interrupted)/i.test(rec.text.trim())
+        const rawNotice = rec.text.trim();
+        if (
+          !rec.isError &&
+          /^(Auto-saved durable memory|AutoDream|Persisted allow rule|Loaded \d+ plugin|Connected \d+ MCP|\[subagent:|Auto-verification sensor|Verification gate:|Repeat-failure|Doom[- ]loop|Context window overflowed|Queued steering|Injected & persisted|Switched |Resumed session:|Session not found:|Started (?:a )?new session|Cleared (?:current )?session)/i.test(
+            rawNotice,
+          )
+        ) {
+          continue;
+        }
+        const normalizedText = /^(Interrupt signal sent|Turn interrupted|Stopped after \d+ steps)/i.test(rawNotice)
           ? "已停止"
           : rec.text;
         items.push({

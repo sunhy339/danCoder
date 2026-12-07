@@ -27,31 +27,53 @@ export const UserMessageContent: React.FC<{
   onOpenFileTab?: (relPath: string) => void;
 }> = ({ text, onOpenFileTab }) => {
   const withoutXml = text.replace(/<attached_(?:directory|file)\b[\s\S]*$/i, "").trim();
-  const mentions = extractMentions(withoutXml);
-  if (mentions.length === 0) {
+
+  // Extract leading /skill or /mcp:server command token into a clean monochrome pill
+  let leadingCmd: { label: string; isMcp: boolean } | null = null;
+  let bodyText = withoutXml;
+  const leadingMatch = /^\/(mcp:[a-zA-Z0-9._-]+|[a-zA-Z0-9._-]+)(?:\s+([\s\S]*))?$/.exec(withoutXml);
+  if (leadingMatch) {
+    leadingCmd = {
+      label: leadingMatch[1],
+      isMcp: leadingMatch[1].startsWith("mcp:"),
+    };
+    bodyText = (leadingMatch[2] ?? "").trim();
+  }
+
+  const mentions = extractMentions(bodyText);
+  if (!leadingCmd && mentions.length === 0) {
     return <>{withoutXml || text}</>;
   }
-  const cleanedText = withoutXml
+  const cleanedText = bodyText
     .replace(new RegExp(MENTION_RE.source, "g"), "")
     .replace(/[ \t]{2,}/g, " ")
     .trim();
 
   return (
     <div className="space-y-1.5">
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {leadingCmd && (
+          <span className="inline-flex items-center gap-1 rounded-md border border-zinc-200/90 bg-white px-2 py-0.5 font-mono text-[12px] font-medium text-zinc-800 shadow-2xs">
+            <span className="text-zinc-400">{leadingCmd.isMcp ? "⌘" : "/"}</span>
+            <span>{leadingCmd.label}</span>
+          </span>
+        )}
         {mentions.map((m) => {
-          const isDir = m.endsWith("/") || m.endsWith("\\");
-          const label = m.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || m;
+          const isSkillOrMcp = m.startsWith("skill:") || m.startsWith("mcp:");
+          const isDir = !isSkillOrMcp && (m.endsWith("/") || m.endsWith("\\"));
+          const label = isSkillOrMcp
+            ? m.replace(/^(?:skill|mcp):/, "")
+            : m.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || m;
           return (
             <button
               key={m}
               type="button"
               onClick={() => {
-                if (!isDir) onOpenFileTab?.(m);
+                if (!isDir && !isSkillOrMcp) onOpenFileTab?.(m);
               }}
-              title={isDir ? `目录：${m}` : `点击在右侧打开：${m}`}
-              className={`inline-flex max-w-full items-center gap-1.5 rounded-lg border border-zinc-200/90 bg-white px-2 py-0.5 font-mono text-[12px] text-zinc-700 shadow-2xs transition-colors ${
-                isDir ? "cursor-default" : "hover:border-blue-300 hover:text-blue-600 cursor-pointer"
+              title={isSkillOrMcp ? m : isDir ? `目录：${m}` : `点击在右侧打开：${m}`}
+              className={`inline-flex max-w-full items-center gap-1.5 rounded-md border border-zinc-200/90 bg-white px-2 py-0.5 font-mono text-[12px] text-zinc-700 shadow-2xs transition-colors ${
+                isDir || isSkillOrMcp ? "cursor-default" : "hover:border-zinc-300 hover:text-zinc-950 cursor-pointer"
               }`}
             >
               {isDir ? (
