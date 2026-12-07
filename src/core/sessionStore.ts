@@ -285,7 +285,18 @@ export class SessionStore {
           if (rec.type === "message") {
             messageCount += 1;
             if (!preview && rec.message.role === "user") {
-              const cleaned = rec.message.content
+              const skillMatch = rec.message.content.match(
+                /^Follow the instructions of skill "\/?([^"]+)" below:\s*<skill\s+name="[^"]+">[\s\S]*?<\/skill>\s*([\s\S]*)$/i,
+              );
+              const baseContent = skillMatch
+                ? (() => {
+                    const skillName = skillMatch[1].trim();
+                    const reqMatch = skillMatch[2].trim().match(/^User request:\s*([\s\S]*)$/i);
+                    const userReq = reqMatch ? reqMatch[1].trim() : "";
+                    return userReq ? `/${skillName} ${userReq}` : `/${skillName}`;
+                  })()
+                : rec.message.content;
+              const cleaned = baseContent
                 .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "")
                 .replace(/<relevant-memories>[\s\S]*?<\/relevant-memories>/gi, "")
                 .replace(/<hook-context>[\s\S]*?<\/hook-context>/gi, "")

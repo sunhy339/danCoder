@@ -729,6 +729,16 @@ export class AgentController {
 
   getSessionTimeline(limit = 400): Array<Record<string, unknown>> {
     const sanitizeUser = (raw: string): string => {
+      const skillMatch = raw.match(
+        /^Follow the instructions of skill "\/?([^"]+)" below:\s*<skill\s+name="[^"]+">[\s\S]*?<\/skill>\s*([\s\S]*)$/i,
+      );
+      if (skillMatch) {
+        const skillName = skillMatch[1].trim();
+        const tail = skillMatch[2].trim();
+        const reqMatch = tail.match(/^User request:\s*([\s\S]*)$/i);
+        const userReq = reqMatch ? reqMatch[1].trim() : "";
+        return userReq ? `/${skillName} ${userReq}` : `/${skillName}`;
+      }
       const steerMatch = raw.match(
         /<system-reminder>\s*User sent mid-turn steering update\(s\):\s*([\s\S]*?)\s*<\/system-reminder>/i,
       );
@@ -753,10 +763,13 @@ export class AgentController {
 
     for (const rec of this.session.getRecords()) {
       if (rec.type === "notice") {
+        const normalizedText = /^(Interrupt signal sent|Turn interrupted)/i.test(rec.text.trim())
+          ? "已停止"
+          : rec.text;
         items.push({
           id: `hist_${++seq}`,
           kind: "notice",
-          text: rec.text,
+          text: normalizedText,
           isError: Boolean(rec.isError),
         });
         continue;

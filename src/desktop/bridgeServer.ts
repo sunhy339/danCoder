@@ -187,6 +187,16 @@ export async function startDesktopBridgeServer(
   };
 
   const sanitizeDisplayMessage = (raw: string): string => {
+    const skillMatch = raw.match(
+      /^Follow the instructions of skill "\/?([^"]+)" below:\s*<skill\s+name="[^"]+">[\s\S]*?<\/skill>\s*([\s\S]*)$/i,
+    );
+    if (skillMatch) {
+      const skillName = skillMatch[1].trim();
+      const tail = skillMatch[2].trim();
+      const reqMatch = tail.match(/^User request:\s*([\s\S]*)$/i);
+      const userReq = reqMatch ? reqMatch[1].trim() : "";
+      return userReq ? `/${skillName} ${userReq}` : `/${skillName}`;
+    }
     const steerMatch = raw.match(
       /<system-reminder>\s*User sent mid-turn steering update\(s\):\s*([\s\S]*?)\s*<\/system-reminder>/i,
     );

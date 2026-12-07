@@ -544,6 +544,20 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
         </TimelineItemBoundary>
       );
     }
+    if (!item.isError && item.text.trim() === "已停止") {
+      return (
+        <TimelineItemBoundary key={item.id} itemId={item.id}>
+          <div
+            ref={(el) => {
+              itemNodeRefs.current[item.id] = el;
+            }}
+            className="py-1.5 text-center text-[12px] text-zinc-400 select-none"
+          >
+            已停止
+          </div>
+        </TimelineItemBoundary>
+      );
+    }
     const isDiff = item.text.includes("diff --git ") || item.text.includes("\n@@ ");
     return (
       <TimelineItemBoundary key={item.id} itemId={item.id}>

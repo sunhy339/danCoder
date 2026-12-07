@@ -1054,7 +1054,14 @@ export const App: React.FC = () => {
                         ) : activeView === "mobile" ? (
                           <MobileConnectView />
                         ) : activeView === "connectors" ? (
-                          <ConnectorsView state={state} onQuickCommand={(cmd) => void handleQuickCommand(cmd)} />
+                          <ConnectorsView
+                            state={state}
+                            onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
+                            onPrefillInput={(text) => {
+                              setActiveView("chat");
+                              setInput(text);
+                            }}
+                          />
                         ) : (
                           <SettingsView
                             state={state}

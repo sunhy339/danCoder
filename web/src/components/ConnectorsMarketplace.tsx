@@ -43,7 +43,8 @@ import {
 export const ConnectorsMarketplace: React.FC<{
   state: AppState;
   onQuickCommand: (cmd: string) => void;
-}> = ({ state, onQuickCommand }) => {
+  onPrefillInput?: (text: string) => void;
+}> = ({ state, onQuickCommand, onPrefillInput }) => {
   const [tab, setTab] = useState<"connectors" | "skills" | "mine">("connectors");
   const [mineSubTab, setMineSubTab] = useState<"skills" | "mcp" | "plugins">("skills");
   const [connSource, setConnSource] = useState<"featured" | "registry">("featured");
@@ -516,7 +517,11 @@ export const ConnectorsMarketplace: React.FC<{
           }
         }}
         onUseSkill={(slug) => {
-          onQuickCommand(`/${slug}`);
+          if (onPrefillInput) {
+            onPrefillInput(`/${slug} `);
+          } else {
+            onQuickCommand(`/${slug}`);
+          }
         }}
       />
     );
@@ -1610,7 +1615,11 @@ export const ConnectorsMarketplace: React.FC<{
                       onClick={() => {
                         const prompt = mcpModal.examplePrompt!;
                         setMcpModal(null);
-                        onQuickCommand(prompt);
+                        if (onPrefillInput) {
+                          onPrefillInput(prompt);
+                        } else {
+                          onQuickCommand(prompt);
+                        }
                       }}
                       className="shrink-0 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
                     >

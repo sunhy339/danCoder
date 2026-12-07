@@ -606,7 +606,8 @@ export class ChatStore {
         break;
       }
       case "system_notice": {
-        const msg = String(ev.message ?? "");
+        const rawMsg = String(ev.message ?? "");
+        const msg = /^(Interrupt signal sent|Turn interrupted)/i.test(rawMsg.trim()) ? "已停止" : rawMsg;
         if (
           /^(Switched (permission mode|model|reasoning effort|sandbox)|Resumed session:|Session not found:|Started (?:a )?new session|Cleared (?:current )?session|Updated \w+ = )/i.test(
             msg,
