@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { Suspense, lazy, useEffect, useState } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { CalendarClock, PanelLeft, PanelRight, Settings, Smartphone, Store, Terminal, X } from "lucide-react";
 import { InlineFeedbackBanner } from "./components/ui/ConfirmModal";
@@ -10,14 +10,17 @@ import { EventStreamClient } from "./api/eventStream";
 import { Sidebar, type MainView } from "./components/Sidebar";
 import { ChatArea } from "./components/ChatArea";
 import { Inspector, type OpenWorkbenchTab } from "./components/Inspector";
-import { CommandPalette, ConnectorsView, SettingsView } from "./components/StudioViews";
 import { applyGeneralPrefsToDom, playSoftNotificationTone, type GeneralPrefsConfig } from "./components/SettingsExtrasSections";
-import { SchedulesView } from "./components/SchedulesView";
-import { MobileConnectView } from "./components/MobileConnectView";
-import { TerminalDrawer } from "./components/TerminalDrawer";
 import { ActivityPopoverButton, OpenInEditorButton, SubagentDetailView } from "./components/TopBarExtras";
 import { StatusDot } from "./components/ui/Badge";
 import { TooltipProvider, Hint } from "./components/ui/tooltip";
+
+const CommandPalette = lazy(() => import("./components/StudioViews").then((m) => ({ default: m.CommandPalette })));
+const ConnectorsView = lazy(() => import("./components/StudioViews").then((m) => ({ default: m.ConnectorsView })));
+const SettingsView = lazy(() => import("./components/StudioViews").then((m) => ({ default: m.SettingsView })));
+const SchedulesView = lazy(() => import("./components/SchedulesView").then((m) => ({ default: m.SchedulesView })));
+const MobileConnectView = lazy(() => import("./components/MobileConnectView").then((m) => ({ default: m.MobileConnectView })));
+const TerminalDrawer = lazy(() => import("./components/TerminalDrawer").then((m) => ({ default: m.TerminalDrawer })));
 
 export const App: React.FC = () => {
   const isElectron = Boolean(window.dancoderDesktop?.isElectron);
@@ -1039,24 +1042,28 @@ export const App: React.FC = () => {
                         onResolveQuestion={(id, s, c, x) => void handleResolveQuestion(id, s, c, x)}
                         onResolvePlan={(id, d) => void handleResolvePlan(id, d)}
                       />
-                    ) : activeView === "schedules" ? (
-                      <SchedulesView
-                        workspaceRoot={state.workspaceRoot}
-                        defaultModel={state.model}
-                        models={models}
-                        onNotificationsSync={setNotifications}
-                      />
-                    ) : activeView === "mobile" ? (
-                      <MobileConnectView />
-                    ) : activeView === "connectors" ? (
-                      <ConnectorsView state={state} onQuickCommand={(cmd) => void handleQuickCommand(cmd)} />
                     ) : (
-                      <SettingsView
-                        state={state}
-                        models={models}
-                        onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
-                        onRefreshState={() => void refreshState()}
-                      />
+                      <Suspense fallback={<div className="flex h-full items-center justify-center text-[13px] text-zinc-400">加载视图中...</div>}>
+                        {activeView === "schedules" ? (
+                          <SchedulesView
+                            workspaceRoot={state.workspaceRoot}
+                            defaultModel={state.model}
+                            models={models}
+                            onNotificationsSync={setNotifications}
+                          />
+                        ) : activeView === "mobile" ? (
+                          <MobileConnectView />
+                        ) : activeView === "connectors" ? (
+                          <ConnectorsView state={state} onQuickCommand={(cmd) => void handleQuickCommand(cmd)} />
+                        ) : (
+                          <SettingsView
+                            state={state}
+                            models={models}
+                            onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
+                            onRefreshState={() => void refreshState()}
+                          />
+                        )}
+                      </Suspense>
                     )}
                   </div>
                 </Panel>
@@ -1064,10 +1071,12 @@ export const App: React.FC = () => {
                   <>
                     <PanelResizeHandle className="h-[1px] bg-[#EAEAEA]" />
                     <Panel defaultSize={30} minSize={15} maxSize={65}>
-                      <TerminalDrawer
-                        workspaceRoot={state.workspaceRoot}
-                        onClose={() => setShowTerminal(false)}
-                      />
+                      <Suspense fallback={<div className="flex h-full items-center justify-center text-[12px] text-zinc-400">加载终端中...</div>}>
+                        <TerminalDrawer
+                          workspaceRoot={state.workspaceRoot}
+                          onClose={() => setShowTerminal(false)}
+                        />
+                      </Suspense>
                     </Panel>
                   </>
                 )}
@@ -1105,14 +1114,16 @@ export const App: React.FC = () => {
 
       {/* Ctrl+K Command Palette */}
       {showPalette && (
-        <CommandPalette
-          sessions={state.sessions}
-          onClose={() => setShowPalette(false)}
-          onResumeSession={(id) => void handleResumeSession(id)}
-          onOpenFile={(relPath) => void handleOpenFileTab(relPath)}
-          onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
-          onNavigate={(v) => openView(v)}
-        />
+        <Suspense fallback={null}>
+          <CommandPalette
+            sessions={state.sessions}
+            onClose={() => setShowPalette(false)}
+            onResumeSession={(id) => void handleResumeSession(id)}
+            onOpenFile={(relPath) => void handleOpenFileTab(relPath)}
+            onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
+            onNavigate={(v) => openView(v)}
+          />
+        </Suspense>
       )}
 
       {/* Fallback in-app Folder Picker Modal (when native OS dialog is unavailable) */}

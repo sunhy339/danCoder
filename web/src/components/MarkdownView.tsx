@@ -1,10 +1,10 @@
-import React, { memo, useEffect, useId, useMemo, useState } from "react";
+import React, { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeHighlight from "rehype-highlight";
 import rehypeKatex from "rehype-katex";
-import hljs from "highlight.js";
+import { hljs, HLJS_LANGUAGES } from "../lib/hljsCore";
 import { Check, Code2, Copy, Eye, FileCode2, GitBranch, Loader2, WrapText } from "lucide-react";
 import {
   looksLikeMermaidDiagram,
@@ -228,14 +228,60 @@ const REMARK_PLUGINS = [remarkGfm, remarkMath];
 const KATEX_OPTS = { strict: false, throwOnError: false };
 const REHYPE_PLUGINS_FINAL = [
   [rehypeKatex, KATEX_OPTS] as any,
-  [rehypeHighlight, { detect: true, ignoreMissing: true }] as any,
+  [rehypeHighlight, { languages: HLJS_LANGUAGES, detect: true, ignoreMissing: true }] as any,
 ];
-const REHYPE_PLUGINS_STREAMING = [
-  [rehypeKatex, KATEX_OPTS] as any,
-  [rehypeHighlight, { detect: false, ignoreMissing: true }] as any,
-];
+// Skip syntax highlighting while streaming to avoid re-tokenizing partial code fences on every chunk;
+// full syntax highlighting applies immediately once streaming ends.
+const REHYPE_PLUGINS_STREAMING = [[rehypeKatex, KATEX_OPTS] as any];
+
+function useThrottledStreamingContent(content: string, streaming: boolean, intervalMs = 60): string {
+  const [rendered, setRendered] = useState(content);
+  const lastUpdateRef = useRef<number>(0);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!streaming) {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      lastUpdateRef.current = Date.now();
+      setRendered(content);
+      return;
+    }
+
+    const now = Date.now();
+    const elapsed = now - lastUpdateRef.current;
+    if (elapsed >= intervalMs) {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      lastUpdateRef.current = now;
+      setRendered(content);
+    } else if (timerRef.current === null) {
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        lastUpdateRef.current = Date.now();
+        setRendered(content);
+      }, intervalMs - elapsed);
+    }
+  }, [content, streaming, intervalMs]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, []);
+
+  return streaming ? rendered : content;
+}
 
 export const MarkdownView: React.FC<{ content: string; streaming?: boolean }> = memo(({ content, streaming = false }) => {
+  const displayContent = useThrottledStreamingContent(content, streaming);
   const components = useMemo(
     () => ({
       a: ({ href, children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => {
@@ -312,7 +358,7 @@ export const MarkdownView: React.FC<{ content: string; streaming?: boolean }> = 
         rehypePlugins={streaming ? REHYPE_PLUGINS_STREAMING : REHYPE_PLUGINS_FINAL}
         components={components}
       >
-        {content}
+        {displayContent}
       </ReactMarkdown>
     </div>
   );

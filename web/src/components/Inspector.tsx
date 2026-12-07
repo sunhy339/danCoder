@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -25,11 +25,12 @@ import {
 } from "lucide-react";
 import type { AppState, FileEntry, GitChange } from "../types";
 import { DiffView, MarkdownView } from "./MarkdownView";
-import { CodeEditor } from "./CodeEditor";
-import { TerminalDrawer } from "./TerminalDrawer";
 import { GitReviewPane } from "./workbench/GitReviewPane";
 import { SideChatPane } from "./workbench/SideChatPane";
 import { PreviewBrowserPane } from "./workbench/PreviewBrowserPane";
+
+const CodeEditor = lazy(() => import("./CodeEditor").then((m) => ({ default: m.CodeEditor })));
+const TerminalDrawer = lazy(() => import("./TerminalDrawer").then((m) => ({ default: m.TerminalDrawer })));
 import { InlineFeedbackBanner } from "./ui/ConfirmModal";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { ZoomableImage } from "./ui/ZoomableImage";
@@ -621,12 +622,14 @@ export const Inspector: React.FC<InspectorProps> = ({
             </button>
           </div>
         ) : currentOpenTab.kind === "terminal" ? (
-          <TerminalDrawer
-            embedded
-            workspaceRoot={state.workspaceRoot}
-            termId={currentOpenTab.id}
-            onClose={() => onCloseTab(currentOpenTab.id)}
-          />
+          <Suspense fallback={<div className="flex h-full items-center justify-center text-[12px] text-zinc-400">加载终端中...</div>}>
+            <TerminalDrawer
+              embedded
+              workspaceRoot={state.workspaceRoot}
+              termId={currentOpenTab.id}
+              onClose={() => onCloseTab(currentOpenTab.id)}
+            />
+          </Suspense>
         ) : currentOpenTab.kind === "side_chat" ? (
           <SideChatPane
             state={state}
@@ -817,9 +820,23 @@ export const Inspector: React.FC<InspectorProps> = ({
                       <DiffView diff={currentOpenTab.content} filePath={currentOpenTab.path} maxLines={500} />
                     </div>
                   ) : mode === "edit" ? (
-                    isMd ? (
-                      /* Markdown Split-Screen Live Editor (CodeMirror 6 + Live Preview) */
-                      <div className="grid h-full grid-cols-2 divide-x divide-[#EFEFEF]">
+                    <Suspense fallback={<div className="flex h-full items-center justify-center text-[12px] text-zinc-400">加载编辑器中...</div>}>
+                      {isMd ? (
+                        /* Markdown Split-Screen Live Editor (CodeMirror 6 + Live Preview) */
+                        <div className="grid h-full grid-cols-2 divide-x divide-[#EFEFEF]">
+                          <CodeEditor
+                            value={draft ?? currentOpenTab.content}
+                            filePath={currentOpenTab.path}
+                            onChange={(val) =>
+                              setEditDrafts((prev) => ({ ...prev, [currentOpenTab.id]: val }))
+                            }
+                            onSave={() => void saveEditedFile(currentOpenTab)}
+                          />
+                          <div className="h-full overflow-y-auto bg-white px-6 py-5">
+                            <MarkdownView content={draft ?? currentOpenTab.content} />
+                          </div>
+                        </div>
+                      ) : (
                         <CodeEditor
                           value={draft ?? currentOpenTab.content}
                           filePath={currentOpenTab.path}
@@ -828,20 +845,8 @@ export const Inspector: React.FC<InspectorProps> = ({
                           }
                           onSave={() => void saveEditedFile(currentOpenTab)}
                         />
-                        <div className="h-full overflow-y-auto bg-white px-6 py-5">
-                          <MarkdownView content={draft ?? currentOpenTab.content} />
-                        </div>
-                      </div>
-                    ) : (
-                      <CodeEditor
-                        value={draft ?? currentOpenTab.content}
-                        filePath={currentOpenTab.path}
-                        onChange={(val) =>
-                          setEditDrafts((prev) => ({ ...prev, [currentOpenTab.id]: val }))
-                        }
-                        onSave={() => void saveEditedFile(currentOpenTab)}
-                      />
-                    )
+                      )}
+                    </Suspense>
                   ) : isPdf ? (
                     <div className="flex h-full flex-col bg-[var(--dc-surface-2)]">
                       <iframe

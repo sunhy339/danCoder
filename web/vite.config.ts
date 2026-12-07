@@ -9,6 +9,44 @@ export default defineConfig({
   build: {
     outDir: path.resolve(__dirname, "../dist/desktop-ui"),
     emptyOutDir: true,
+    chunkSizeWarningLimit: 900,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return undefined;
+          if (id.includes("@codemirror") || id.includes("@lezer") || id.includes("@uiw/react-codemirror")) {
+            return "vendor-codemirror";
+          }
+          if (id.includes("@xterm")) {
+            return "vendor-xterm";
+          }
+          if (id.includes("mermaid") || id.includes("cytoscape") || id.includes("d3-") || id.includes("dagre") || id.includes("elkjs")) {
+            return "vendor-mermaid";
+          }
+          if (
+            id.includes("react-markdown") ||
+            id.includes("remark-") ||
+            id.includes("rehype-") ||
+            id.includes("katex") ||
+            id.includes("highlight.js") ||
+            id.includes("lowlight") ||
+            id.includes("micromark") ||
+            id.includes("mdast") ||
+            id.includes("hast") ||
+            id.includes("unist")
+          ) {
+            return "vendor-markdown";
+          }
+          if (id.includes("@radix-ui") || id.includes("lucide-react") || id.includes("sonner")) {
+            return "vendor-ui";
+          }
+          if (id.includes("react-dom") || id.includes("/react/") || id.includes("\\react\\") || id.includes("zustand")) {
+            return "vendor-react";
+          }
+          return undefined;
+        },
+      },
+    },
   },
   server: {
     port: 5173,

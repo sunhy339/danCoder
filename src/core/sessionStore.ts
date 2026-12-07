@@ -11,6 +11,25 @@ export interface SessionSummaryInfo {
   preview: string;
 }
 
+interface SessionSummaryCacheEntry {
+  jsonlMtimeMs: number;
+  jsonlSize: number;
+  titleMtimeMs: number;
+  titleSize: number;
+  info: SessionSummaryInfo;
+}
+
+const SESSION_SUMMARY_CACHE_MAX = 500;
+const sessionSummaryCache = new Map<string, SessionSummaryCacheEntry>();
+
+function setSessionSummaryCache(key: string, entry: SessionSummaryCacheEntry): void {
+  if (sessionSummaryCache.size >= SESSION_SUMMARY_CACHE_MAX) {
+    const oldestKey = sessionSummaryCache.keys().next().value;
+    if (oldestKey !== undefined) sessionSummaryCache.delete(oldestKey);
+  }
+  sessionSummaryCache.set(key, entry);
+}
+
 /**
  * Append-only JSONL session persistence supporting /resume and immutable history.
  */
@@ -215,8 +234,40 @@ export class SessionStore {
 
     for (const ent of entries) {
       if (!ent.isDirectory()) continue;
-      const jsonlPath = path.join(sessionsRoot, ent.name, "session.jsonl");
-      if (!fs.existsSync(jsonlPath)) continue;
+      const sessionDir = path.join(sessionsRoot, ent.name);
+      const jsonlPath = path.join(sessionDir, "session.jsonl");
+      let jsonlStat: fs.Stats;
+      try {
+        jsonlStat = fs.statSync(jsonlPath);
+      } catch {
+        continue;
+      }
+
+      const titlePath = path.join(sessionDir, "title.txt");
+      let titleMtimeMs = -1;
+      let titleSize = -1;
+      try {
+        const titleStat = fs.statSync(titlePath);
+        titleMtimeMs = titleStat.mtimeMs;
+        titleSize = titleStat.size;
+      } catch {
+        // title.txt does not exist
+      }
+
+      const cached = sessionSummaryCache.get(jsonlPath);
+      if (
+        cached &&
+        cached.jsonlMtimeMs === jsonlStat.mtimeMs &&
+        cached.jsonlSize === jsonlStat.size &&
+        cached.titleMtimeMs === titleMtimeMs &&
+        cached.titleSize === titleSize
+      ) {
+        if (includeEmpty || cached.info.messageCount > 0) {
+          list.push(cached.info);
+        }
+        continue;
+      }
+
       try {
         const lines = fs.readFileSync(jsonlPath, "utf8").split(/\r?\n/).filter(Boolean);
         let createdAt = 0;
@@ -246,23 +297,30 @@ export class SessionStore {
             }
           }
         }
-        if (!includeEmpty && messageCount === 0) continue;
         let customTitle = "";
-        const titlePath = path.join(sessionsRoot, ent.name, "title.txt");
-        if (fs.existsSync(titlePath)) {
+        if (titleMtimeMs >= 0) {
           try {
             customTitle = fs.readFileSync(titlePath, "utf8").trim();
           } catch {
             // ignore
           }
         }
-        list.push({
+        const info: SessionSummaryInfo = {
           sessionId: ent.name,
           filePath: jsonlPath,
           createdAt,
           messageCount,
           preview: customTitle || preview || "(empty session)",
+        };
+        setSessionSummaryCache(jsonlPath, {
+          jsonlMtimeMs: jsonlStat.mtimeMs,
+          jsonlSize: jsonlStat.size,
+          titleMtimeMs,
+          titleSize,
+          info,
         });
+        if (!includeEmpty && messageCount === 0) continue;
+        list.push(info);
       } catch {
         // Ignore unreadable session dir
       }
@@ -278,6 +336,7 @@ export class SessionStore {
     const root = path.resolve(sessionsRoot);
     if (!dir.startsWith(root + path.sep) || !fs.existsSync(dir)) return false;
     fs.writeFileSync(path.join(dir, "title.txt"), cleanTitle, "utf8");
+    sessionSummaryCache.delete(path.join(dir, "session.jsonl"));
     return true;
   }
 
@@ -288,6 +347,7 @@ export class SessionStore {
     const root = path.resolve(sessionsRoot);
     if (!dir.startsWith(root + path.sep) || !fs.existsSync(dir)) return false;
     fs.rmSync(dir, { recursive: true, force: true });
+    sessionSummaryCache.delete(path.join(dir, "session.jsonl"));
     return true;
   }
 
