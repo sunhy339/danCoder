@@ -304,6 +304,7 @@ export class AgentController {
       parentEventBus: this.eventBus,
       getParentSessionDir: () => this.session.sessionDir,
       fileStateTracker: this.fileStateTracker,
+      isTeamModeEnabled: () => this.agentTeamEnabled,
       onBackgroundComplete: (notificationXml) => {
         this.steerQueue.push(notificationXml);
         this.scheduleBackgroundWakeup();

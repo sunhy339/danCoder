@@ -30,6 +30,8 @@ export interface SubagentDependencies {
   parentEventBus: AgentEventBus;
   getParentSessionDir: () => string;
   fileStateTracker?: FileStateTracker;
+  /** Returns true when Agent Team collaboration mode is explicitly enabled. */
+  isTeamModeEnabled?: () => boolean;
   /** Optional callback invoked once when a background subagent reaches a terminal state (done/error/aborted). */
   onBackgroundComplete?: (
     notificationXml: string,
@@ -362,7 +364,7 @@ export class SubagentRunner {
     }> = {
       name: "delegate_subagent",
       description:
-        `Proactively delegate a self-contained research, planning, review, verification, or coding subtask to an isolated subagent to parallelize work and keep the main context clean. For long-running or parallel subtasks, use background=true: do NOT immediately block with check_subagent(wait=true) unless you strictly need the result before the next step — you may continue independent work or hand control back to the user, and the system will automatically wake you when background subagents finish. Avoid for trivial 1-2 file tasks. Set use_worktree=true (with read_only=false) to isolate edits in a dedicated git worktree.\n\nAvailable agent roles (prefer exact role names so their specialized prompts, tool guardrails, and model overrides apply):\n${roleCatalogLines}`,
+        `Delegate a self-contained subtask to an isolated subagent ONLY when it genuinely adds value. Direct-First rule: for single-stream coding slices, bug fixes, or targeted 1-5 file edits, do the work directly yourself to reuse the main prompt cache and avoid handoff overhead. Use delegate_subagent ONLY when: (1) 2+ independent workstreams can genuinely run in parallel, (2) broad noisy read-only exploration would bloat the main context (use Explore), or (3) independent adversarial Verification or an explicit user/team request calls for it. NEVER spawn a single subagent for a sequential coding task and immediately block waiting on check_subagent. Set use_worktree=true (with read_only=false) to isolate parallel edits in a dedicated git worktree.\n\nAvailable agent roles (prefer exact role names so their specialized prompts, tool guardrails, and model overrides apply):\n${roleCatalogLines}`,
       readOnly: true,
       riskLevel: "safe",
       schema: z.object({
@@ -512,6 +514,8 @@ export class SubagentRunner {
           matchedRole?.disallowedTools && matchedRole.disallowedTools.length > 0
             ? new Set(matchedRole.disallowedTools.map((t) => t.toLowerCase()))
             : null;
+        const enableTeamTools =
+          Boolean(this.deps.isTeamModeEnabled?.()) || runningCount >= 1;
         const childTools = [
           ...allBuiltin.filter((t) => {
             const lower = t.name.toLowerCase();
@@ -520,7 +524,7 @@ export class SubagentRunner {
             if (allowedSet && !allowedSet.has(lower)) return false;
             return true;
           }),
-          ...this.teamHub.createTools(agentId),
+          ...(enableTeamTools ? this.teamHub.createTools(agentId) : []),
         ];
         const parentMode = this.deps.parentPermissionGate.getMode();
         const effectiveChildMode = readOnly
