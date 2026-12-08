@@ -230,6 +230,22 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
     const sid = typeof args.sessionId === "string" ? args.sessionId : "";
     return { category: "read", label: sid ? `读取历史会话 ${sid.slice(0, 20)}` : "读取历史会话" };
   }
+  if (lowerName === "list_windows") {
+    const filter = typeof args.filter === "string" ? args.filter.trim() : "";
+    return { category: "read", label: filter ? `查看桌面窗口 · ${filter.slice(0, 32)}` : "查看桌面窗口列表" };
+  }
+  if (lowerName === "capture_window") {
+    const target =
+      (typeof args.title === "string" && args.title.trim()) ||
+      (typeof args.process_name === "string" && args.process_name.trim()) ||
+      (typeof args.pid === "number" ? `PID ${args.pid}` : "");
+    const dimMatch = item.output?.match(/(\d+x\d+(?:\s*->\s*\d+x\d+)?)/);
+    return {
+      category: "read",
+      label: target ? `截取窗口画面 · ${target.slice(0, 36)}` : "截取窗口画面",
+      metaRight: dimMatch ? dimMatch[1] : undefined,
+    };
+  }
 
   if (cat === "edit") {
     const verb = lowerName.includes("write") ? "写入" : "编辑";

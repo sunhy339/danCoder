@@ -31,6 +31,7 @@ import { FileStateTracker } from "../tools/fileStateTracker.js";
 import { createWebTools } from "../tools/webTools.js";
 import { createImageGenTool } from "../tools/imageGenTool.js";
 import { createComputerUseTools, loadComputerUseConfig } from "../tools/computerUseTool.js";
+import { createWindowCaptureTools } from "../tools/windowCaptureTool.js";
 import { HookEngine } from "../tools/hookEngine.js";
 import { PermissionGate } from "../tools/permissionGate.js";
 import { createSandboxBackend } from "../tools/sandbox.js";
@@ -499,6 +500,7 @@ export class AgentController {
       ...createBuiltinTools({ fileStateTracker: this.fileStateTracker }),
       ...webTools,
       imageGenTool,
+      ...createWindowCaptureTools(),
       ...(loadComputerUseConfig().enabled ? createComputerUseTools() : []),
       ...repoMapTools,
       ...lspTools,
