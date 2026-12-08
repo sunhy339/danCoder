@@ -105,6 +105,12 @@ function mergeAuthoritativePendingItems(
       activePlanIds.add(pp.id);
     }
   }
+  const activeContinueIds = new Set<string>();
+  for (const pc of s.pendingContinues ?? []) {
+    if (!pc.sessionId || pc.sessionId === targetSid) {
+      activeContinueIds.add(pc.id);
+    }
+  }
 
   let changed = false;
   const filtered = items.filter((it) => {
@@ -117,6 +123,10 @@ function mergeAuthoritativePendingItems(
       return false;
     }
     if (it.kind === "plan_approval" && s.pendingPlanApprovals !== undefined && !activePlanIds.has(it.planId)) {
+      changed = true;
+      return false;
+    }
+    if (it.kind === "continue" && s.pendingContinues !== undefined && !activeContinueIds.has(it.continueId)) {
       changed = true;
       return false;
     }
@@ -152,6 +162,13 @@ function mergeAuthoritativePendingItems(
     const exists = out.some((it) => it.kind === "plan_approval" && it.planId === pp.id);
     if (!exists) {
       push({ id: nextId(), kind: "plan_approval", planId: pp.id, plan: pp.plan });
+    }
+  }
+  for (const pc of s.pendingContinues ?? []) {
+    if (pc.sessionId && pc.sessionId !== targetSid) continue;
+    const exists = out.some((it) => it.kind === "continue" && it.continueId === pc.id);
+    if (!exists) {
+      push({ id: nextId(), kind: "continue", continueId: pc.id, reason: pc.reason, step: pc.step });
     }
   }
 
@@ -590,6 +607,23 @@ export class ChatStore {
           if (prev.some((it) => it.kind === "plan_approval" && it.planId === ev.id)) return prev;
           return [...prev, { id: this.nextId(), kind: "plan_approval", planId: ev.id, plan: ev.plan }];
         });
+        break;
+      }
+      case "ask_continue": {
+        updateTarget((prev) => {
+          if (prev.some((it) => it.kind === "continue" && it.continueId === ev.id)) return prev;
+          return [
+            ...prev,
+            {
+              id: this.nextId(),
+              kind: "continue",
+              continueId: ev.id,
+              reason: String(ev.reason ?? "已达到本轮步数上限，是否继续执行？"),
+              step: Number(ev.step ?? 0),
+            },
+          ];
+        });
+        callbacks?.onNotify?.("DanCoder 需要你确认是否继续", String(ev.reason ?? "已达到单轮步数上限"), true);
         break;
       }
       case "agent_status": {

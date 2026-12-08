@@ -164,6 +164,12 @@ export interface AppState {
     sessionId: string;
     plan: PlanState;
   }>;
+  pendingContinues?: Array<{
+    id: string;
+    sessionId: string;
+    reason: string;
+    step: number;
+  }>;
   runtimeCapabilities?: RuntimeCapabilities;
 }
 
@@ -272,6 +278,14 @@ export type TimelineItem =
       planId: string;
       resolved?: string;
       plan: PlanState;
+    }
+  | {
+      id: string;
+      kind: "continue";
+      continueId: string;
+      reason: string;
+      step: number;
+      resolved?: string;
     };
 
 export interface TaskRunRecord {

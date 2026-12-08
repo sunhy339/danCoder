@@ -623,6 +623,21 @@ export const App: React.FC = () => {
     void refreshState();
   };
 
+  const handleResolveContinue = async (id: string, continueRunning: boolean, extraSteps = 20) => {
+    setTimeline((prev) =>
+      prev.map((it) =>
+        it.kind === "continue" && it.continueId === id
+          ? { ...it, resolved: continueRunning ? `继续 +${extraSteps} 步` : "已停止" }
+          : it,
+      ),
+    );
+    await fetch("/api/continue", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, continueRunning, extraSteps }),
+    });
+  };
+
   const handleMarkAllRead = async () => {
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
     try {
@@ -818,6 +833,7 @@ export const App: React.FC = () => {
                     ...(state.pendingApprovals ?? []).map((p) => p.sessionId),
                     ...(state.pendingQuestions ?? []).map((q) => q.sessionId),
                     ...(state.pendingPlanApprovals ?? []).map((p) => p.sessionId),
+                    ...(state.pendingContinues ?? []).map((c) => c.sessionId),
                   ])
                 }
                 sessions={state.sessions}
@@ -869,7 +885,8 @@ export const App: React.FC = () => {
                   const tabNeedsAttention =
                     (state.pendingApprovals ?? []).some((p) => p.sessionId === tab.sessionId) ||
                     (state.pendingQuestions ?? []).some((q) => q.sessionId === tab.sessionId) ||
-                    (state.pendingPlanApprovals ?? []).some((p) => p.sessionId === tab.sessionId);
+                    (state.pendingPlanApprovals ?? []).some((p) => p.sessionId === tab.sessionId) ||
+                    (state.pendingContinues ?? []).some((c) => c.sessionId === tab.sessionId);
                   const tabRunning = state.runningSessionId === tab.sessionId || (isActiveTab && busy);
                   return (
                     <div
@@ -1119,6 +1136,7 @@ export const App: React.FC = () => {
                         onResolveApproval={(c, d, r) => void handleResolveApproval(c, d, r)}
                         onResolveQuestion={(id, s, c, x) => void handleResolveQuestion(id, s, c, x)}
                         onResolvePlan={(id, d) => void handleResolvePlan(id, d)}
+                        onResolveContinue={(id, cont, extra) => void handleResolveContinue(id, cont, extra)}
                       />
                     ) : (
                       <Suspense fallback={<div className="flex h-full items-center justify-center text-[13px] text-zinc-400">加载视图中...</div>}>

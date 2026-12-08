@@ -68,6 +68,7 @@ interface ChatAreaProps {
   onResolveApproval: (callId: string, decision: string, reason?: string) => void;
   onResolveQuestion: (id: string, selected: string[], customText?: string, cancelled?: boolean) => void;
   onResolvePlan: (id: string, decision: string) => void;
+  onResolveContinue?: (id: string, continueRunning: boolean, extraSteps?: number) => void;
 }
 
 export const ChatArea: React.FC<ChatAreaProps> = ({
@@ -100,6 +101,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   onResolveApproval,
   onResolveQuestion,
   onResolvePlan,
+  onResolveContinue,
 }) => {
   const [viewMode, setViewMode] = useState<"chat" | "trace">("chat");
   const [popoverIdx, setPopoverIdx] = useState(0);
@@ -239,6 +241,13 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     () =>
       timeline.filter(
         (it): it is Extract<TimelineItem, { kind: "question" }> => it.kind === "question" && !it.resolved,
+      ),
+    [timeline],
+  );
+  const pendingContinues = useMemo(
+    () =>
+      timeline.filter(
+        (it): it is Extract<TimelineItem, { kind: "continue" }> => it.kind === "continue" && !it.resolved,
       ),
     [timeline],
   );
@@ -827,14 +836,52 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             onRefreshState={() => void refreshAuthoritativeState()}
           />
 
-          {/* Docked Pending Approval & Question Cards */}
-          {(pendingApprovals.length > 0 || pendingQuestions.length > 0) && (
+          {/* Docked Pending Approval, Question & Continue Cards */}
+          {(pendingApprovals.length > 0 || pendingQuestions.length > 0 || pendingContinues.length > 0) && (
             <div className="mb-3 space-y-2.5">
               {pendingApprovals.map((item) => (
                 <ApprovalCard key={item.id} item={item} onResolve={onResolveApproval} />
               ))}
               {pendingQuestions.map((item) => (
                 <QuestionCard key={item.id} item={item} onResolve={onResolveQuestion} />
+              ))}
+              {pendingContinues.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200/90 bg-amber-50/70 px-3.5 py-2.5 text-[12.5px] shadow-2xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium text-amber-950">
+                      已连续执行 {item.step} 步，是否继续？
+                    </div>
+                    <div className="mt-0.5 truncate text-[11.5px] text-amber-800/80" title={item.reason}>
+                      {item.reason}
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => onResolveContinue?.(item.continueId, true, 20)}
+                      className="rounded-lg bg-zinc-900 px-2.5 py-1 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+                    >
+                      继续 +20 步
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onResolveContinue?.(item.continueId, true, 50)}
+                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                    >
+                      +50 步
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onResolveContinue?.(item.continueId, false, 0)}
+                      className="rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[12px] text-rose-700 hover:bg-rose-50 cursor-pointer"
+                    >
+                      停止
+                    </button>
+                  </div>
+                </div>
               ))}
             </div>
           )}

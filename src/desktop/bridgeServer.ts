@@ -104,7 +104,10 @@ export async function startDesktopBridgeServer(
     string,
     { resolve: (d: PlanApprovalDecision) => void; plan: Record<string, unknown>; sessionId: string }
   >();
-  const pendingContinues = new Map<string, (d: ContinueDecision) => void>();
+  const pendingContinues = new Map<
+    string,
+    { resolve: (d: ContinueDecision) => void; reason: string; step: number; sessionId: string }
+  >();
 
   let imBotManagerRef: ImBotManager | null = null;
 
@@ -137,14 +140,13 @@ export async function startDesktopBridgeServer(
         // ignore
       }
     }
-    if (!sessionId) {
-      for (const [id, resolve] of [...pendingContinues.entries()]) {
-        pendingContinues.delete(id);
-        try {
-          resolve({ continueRunning: false, extraSteps: 0 });
-        } catch {
-          // ignore
-        }
+    for (const [id, entry] of [...pendingContinues.entries()]) {
+      if (sessionId && entry.sessionId !== sessionId) continue;
+      pendingContinues.delete(id);
+      try {
+        entry.resolve({ continueRunning: false, extraSteps: 0 });
+      } catch {
+        // ignore
       }
     }
   };
@@ -401,6 +403,12 @@ export async function startDesktopBridgeServer(
         sessionId: p.sessionId,
         plan: p.plan,
       })),
+      pendingContinues: [...pendingContinues.entries()].map(([id, c]) => ({
+        id,
+        sessionId: c.sessionId,
+        reason: c.reason,
+        step: c.step,
+      })),
       runtimeCapabilities: (() => {
         const allSkills = controller.skillLoader.listSkills();
         const skillByName = new Map(allSkills.map((s) => [s.name.toLowerCase(), s]));
@@ -485,8 +493,14 @@ export async function startDesktopBridgeServer(
     }
     if (ev.type === "ask_continue") {
       const id = `c_${crypto.randomBytes(4).toString("hex")}`;
-      pendingContinues.set(id, ev.resolve);
-      broadcast({ type: "ask_continue", id, reason: ev.reason, step: ev.step });
+      const sid = controller.getRunningSessionId() ?? controller.getSessionId();
+      pendingContinues.set(id, {
+        resolve: ev.resolve,
+        reason: ev.reason,
+        step: ev.step,
+        sessionId: sid,
+      });
+      broadcast({ type: "ask_continue", id, reason: ev.reason, step: ev.step, sessionId: sid });
       return;
     }
     broadcast(ev as unknown as Record<string, unknown>);
@@ -1660,15 +1674,15 @@ export async function startDesktopBridgeServer(
       if (method === "POST" && pathname === "/api/continue") {
         const body = await readJsonBody(req);
         const id = String(body.id ?? "");
-        const resolver = pendingContinues.get(id);
-        if (!resolver) {
+        const entry = pendingContinues.get(id);
+        if (!entry) {
           sendJson(res, 404, { error: "Continue request not found" });
           return;
         }
         pendingContinues.delete(id);
-        resolver({
+        entry.resolve({
           continueRunning: Boolean(body.continueRunning),
-          extraSteps: typeof body.extraSteps === "number" ? body.extraSteps : 10,
+          extraSteps: typeof body.extraSteps === "number" ? body.extraSteps : 20,
         });
         sendJson(res, 200, { ok: true });
         return;
