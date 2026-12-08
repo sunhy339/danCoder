@@ -209,9 +209,16 @@ export const Inspector: React.FC<InspectorProps> = ({
     void loadGitChanges();
   }, [state.workspaceRoot]);
 
-  useEffect(() => {
+  const refreshExpandedDirs = () => {
     void loadDir("");
+    for (const dir of Object.keys(expanded)) {
+      if (expanded[dir]) void loadDir(dir);
+    }
     void loadGitChanges();
+  };
+
+  useEffect(() => {
+    refreshExpandedDirs();
   }, [state.checkpoints.length, state.usage.totalTokens]);
 
   useEffect(() => {
@@ -255,7 +262,7 @@ export const Inspector: React.FC<InspectorProps> = ({
   const toggleDir = (relPath: string) => {
     const next = !expanded[relPath];
     setExpanded((prev) => ({ ...prev, [relPath]: next }));
-    if (next && !treeMap[relPath]) void loadDir(relPath);
+    if (next) void loadDir(relPath);
   };
 
   const filteredRootEntries = useMemo(() => {
@@ -904,17 +911,27 @@ export const Inspector: React.FC<InspectorProps> = ({
           <div className="flex h-full flex-col bg-white">
             <div className="flex h-9 shrink-0 items-center justify-between border-b border-[#EFEFEF] px-3.5 font-mono text-[12px] text-zinc-500">
               <span>/</span>
-              {lastPreviewTabId && openTabs.some((t) => t.id === lastPreviewTabId) && (
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setActiveTab(lastPreviewTabId)}
-                  title="返回上次代码预览"
-                  className="inline-flex items-center gap-1 rounded-lg bg-zinc-100 px-2 py-1 font-sans text-[11.5px] text-zinc-700 ring-1 ring-zinc-200/80 hover:bg-zinc-200/70 hover:text-zinc-900 transition-colors cursor-pointer"
+                  onClick={() => refreshExpandedDirs()}
+                  title="刷新文件树"
+                  className="rounded-md p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 transition-colors cursor-pointer"
                 >
-                  <PanelLeftOpen className="h-3.5 w-3.5" />
-                  <span>返回预览</span>
+                  <RefreshCw className="h-3.5 w-3.5" />
                 </button>
-              )}
+                {lastPreviewTabId && openTabs.some((t) => t.id === lastPreviewTabId) && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab(lastPreviewTabId)}
+                    title="返回上次代码预览"
+                    className="inline-flex items-center gap-1 rounded-lg bg-zinc-100 px-2 py-1 font-sans text-[11.5px] text-zinc-700 ring-1 ring-zinc-200/80 hover:bg-zinc-200/70 hover:text-zinc-900 transition-colors cursor-pointer"
+                  >
+                    <PanelLeftOpen className="h-3.5 w-3.5" />
+                    <span>返回预览</span>
+                  </button>
+                )}
+              </div>
             </div>
             <div className="px-3 pt-2.5 pb-1.5">
               <div className="flex items-center gap-2 rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1.5 focus-within:border-zinc-300 transition-colors">
