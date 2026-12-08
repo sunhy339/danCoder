@@ -1,0 +1,116 @@
+import crypto from "node:crypto";
+import http from "node:http";
+import { describe, expect, it } from "vitest";
+import {
+  buildConnectorHeaders,
+  buildConnectorMcpConfig,
+  generatePkcePair,
+  HOSTED_CONNECTOR_CATALOG,
+  parseMcpRpcResponse,
+  probeHttpMcpEndpoint,
+} from "../connectorService.js";
+
+describe("ConnectorService (Hosted Connectors, API-Key Header Injection & OAuth PKCE)", () => {
+  it("contains valid curated domestic and global connectors with unique IDs", () => {
+    const ids = new Set(HOSTED_CONNECTOR_CATALOG.map((c) => c.id));
+    expect(ids.size).toBe(HOSTED_CONNECTOR_CATALOG.length);
+    expect(HOSTED_CONNECTOR_CATALOG.some((c) => c.region === "china")).toBe(true);
+    expect(HOSTED_CONNECTOR_CATALOG.some((c) => c.region === "global")).toBe(true);
+    expect(HOSTED_CONNECTOR_CATALOG.some((c) => c.auth.type === "oauth")).toBe(true);
+    expect(HOSTED_CONNECTOR_CATALOG.some((c) => c.auth.type === "api-key")).toBe(true);
+    expect(HOSTED_CONNECTOR_CATALOG.some((c) => c.auth.type === "none")).toBe(true);
+    for (const c of HOSTED_CONNECTOR_CATALOG) {
+      expect(c.endpoint).toMatch(/^https:\/\//);
+      expect(c.docsUrl).toMatch(/^https:\/\//);
+      expect(c.example.length).toBeGreaterThan(5);
+    }
+  });
+
+  it("builds accurate auth headers and MCP configs for api-key, oauth, and none", () => {
+    const qcc = HOSTED_CONNECTOR_CATALOG.find((c) => c.id === "qcc")!;
+    const bazhuayu = HOSTED_CONNECTOR_CATALOG.find((c) => c.id === "bazhuayu")!;
+    const notion = HOSTED_CONNECTOR_CATALOG.find((c) => c.id === "notion")!;
+    const context7 = HOSTED_CONNECTOR_CATALOG.find((c) => c.id === "context7")!;
+
+    expect(
+      buildConnectorHeaders(qcc, { id: "qcc", enabled: true, status: "ready", apiKey: "k123", updatedAt: 1 }),
+    ).toEqual({ Authorization: "Bearer k123" });
+
+    expect(
+      buildConnectorHeaders(bazhuayu, { id: "bazhuayu", enabled: true, status: "ready", apiKey: "bz9", updatedAt: 1 }),
+    ).toEqual({ "x-api-key": "bz9" });
+
+    expect(
+      buildConnectorMcpConfig(notion, {
+        id: "notion",
+        enabled: true,
+        status: "ready",
+        oauth: { accessToken: "tok_abc" },
+        updatedAt: 1,
+      }),
+    ).toEqual({
+      name: "conn_notion",
+      url: "https://mcp.notion.com/mcp",
+      headers: { Authorization: "Bearer tok_abc" },
+    });
+
+    expect(buildConnectorHeaders(context7, null)).toBeUndefined();
+  });
+
+  it("generates valid RFC 7636 S256 PKCE pairs and parses JSON + SSE MCP responses", () => {
+    const { verifier, challenge } = generatePkcePair();
+    const expected = crypto.createHash("sha256").update(verifier).digest("base64url");
+    expect(challenge).toBe(expected);
+
+    const jsonParsed = parseMcpRpcResponse('{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"search"}]}}', "application/json");
+    expect((jsonParsed?.result as { tools: Array<{ name: string }> }).tools[0]!.name).toBe("search");
+
+    const sseParsed = parseMcpRpcResponse(
+      'event: message\ndata: {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"query_db"}]}}\n\n',
+      "text/event-stream",
+    );
+    expect((sseParsed?.result as { tools: Array<{ name: string }> }).tools[0]!.name).toBe("query_db");
+  });
+
+  it("probes a real loopback Streamable HTTP MCP server for initialize + tools/list and detects 401", async () => {
+    const server = http.createServer((req, res) => {
+      if (req.headers.authorization !== "Bearer secret-key") {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "unauthorized" }));
+        return;
+      }
+      let body = "";
+      req.on("data", (chunk) => {
+        body += chunk;
+      });
+      req.on("end", () => {
+        const rpc = JSON.parse(body) as { id: number; method: string };
+        res.setHeader("mcp-session-id", "sess_test_1");
+        if (rpc.method === "initialize") {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { protocolVersion: "2024-11-05" } }));
+        } else if (rpc.method === "tools/list") {
+          res.writeHead(200, { "Content-Type": "text/event-stream" });
+          res.end(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: { tools: [{ name: "find_company" }, { name: "get_detail" }] } })}\n\n`);
+        }
+      });
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    const endpoint = `http://127.0.0.1:${addr.port}/mcp`;
+
+    try {
+      const bad = await probeHttpMcpEndpoint(endpoint, { Authorization: "Bearer wrong" });
+      expect(bad.ok).toBe(false);
+      expect(bad.statusCode).toBe(401);
+
+      const good = await probeHttpMcpEndpoint(endpoint, { Authorization: "Bearer secret-key" });
+      expect(good.ok).toBe(true);
+      expect(good.toolCount).toBe(2);
+      expect(good.toolNames).toEqual(["find_company", "get_detail"]);
+    } finally {
+      server.close();
+    }
+  });
+});

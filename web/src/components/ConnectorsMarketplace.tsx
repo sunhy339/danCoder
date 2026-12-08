@@ -24,6 +24,7 @@ import type { AppState } from "../types";
 import { SkillDetailView, type SkillDetailPayload } from "./SkillDetailView";
 import { SelfEvolutionPanel } from "./SelfEvolutionPanel";
 import { PluginBundleSection } from "./PluginBundleSection";
+import { HostedConnectorsView } from "./HostedConnectorsView";
 
 import {
   CONNECTOR_CATEGORIES,
@@ -49,7 +50,7 @@ export const ConnectorsMarketplace: React.FC<{
 }> = ({ state, onQuickCommand, onPrefillInput }) => {
   const [tab, setTab] = useState<"connectors" | "skills" | "mine" | "evolve">("connectors");
   const [mineSubTab, setMineSubTab] = useState<"skills" | "mcp" | "plugins">("skills");
-  const [connSource, setConnSource] = useState<"featured" | "registry">("featured");
+  const [connSource, setConnSource] = useState<"hosted" | "featured" | "registry">("hosted");
   const [skillSource, setSkillSource] = useState<"clawhub" | "skillsh" | "featured">("clawhub");
   const [search, setSearch] = useState("");
   const [connCat, setConnCat] = useState<string>("全部");
@@ -686,12 +687,20 @@ export const ConnectorsMarketplace: React.FC<{
             <div className="flex flex-wrap items-center gap-2.5">
               <div className="inline-flex rounded-xl border border-zinc-200/90 bg-[#F4F4F5] p-0.5 text-[12px]">
                 <button
+                  onClick={() => setConnSource("hosted")}
+                  className={`rounded-lg px-3 py-1.5 transition-all cursor-pointer ${
+                    connSource === "hosted" ? "bg-white font-medium text-zinc-900 shadow-2xs" : "text-zinc-500 hover:text-zinc-800"
+                  }`}
+                >
+                  云端连接器
+                </button>
+                <button
                   onClick={() => setConnSource("featured")}
                   className={`rounded-lg px-3 py-1.5 transition-all cursor-pointer ${
                     connSource === "featured" ? "bg-white font-medium text-zinc-900 shadow-2xs" : "text-zinc-500 hover:text-zinc-800"
                   }`}
                 >
-                  精选推荐
+                  本地预设
                 </button>
                 <button
                   onClick={() => setConnSource("registry")}
@@ -721,7 +730,9 @@ export const ConnectorsMarketplace: React.FC<{
               </button>
             </div>
 
-            {connSource === "featured" ? (
+            {connSource === "hosted" ? (
+              <HostedConnectorsView search={search} onPrefillInput={onPrefillInput} />
+            ) : connSource === "featured" ? (
               <>
                 <div className="flex flex-wrap items-center gap-1.5">
                   {CONNECTOR_CATEGORIES.map((cat) => (

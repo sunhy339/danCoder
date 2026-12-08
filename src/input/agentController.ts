@@ -40,6 +40,7 @@ import { BrowserController } from "../tools/browserController.js";
 import { SkillLoader } from "../extensions/skillLoader.js";
 import { MemoryStore } from "../extensions/memoryStore.js";
 import { KnowledgeTelemetryStore } from "../extensions/knowledgeTelemetry.js";
+import { ConnectorService } from "../extensions/connectorService.js";
 import { AutoMemoryExtractor } from "../extensions/autoMemoryExtractor.js";
 import { AutoDreamConsolidator } from "../extensions/autoDream.js";
 import {
@@ -94,7 +95,8 @@ export class AgentController {
   skillLoader: SkillLoader;
   memoryStore: MemoryStore;
   knowledgeTelemetry: KnowledgeTelemetryStore;
-  readonly mcpClient: McpClientManager;
+  connectorService: ConnectorService;
+  mcpClient: McpClientManager;
   readonly planTracker: PlanTracker;
   checkpointManager: CheckpointManager;
   readonly subagentRunner: SubagentRunner;
@@ -164,7 +166,10 @@ export class AgentController {
     this.knowledgeTelemetry = new KnowledgeTelemetryStore(config.workspaceRoot);
     this.skillLoader.setTelemetry(this.knowledgeTelemetry);
     this.memoryStore.setTelemetry(this.knowledgeTelemetry);
-    this.mcpClient = new McpClientManager(config.mcpServers);
+    this.connectorService = new ConnectorService(async (mcpConfig, serverName) => {
+      await this.syncHostedConnectorMcp(mcpConfig, serverName);
+    });
+    this.mcpClient = new McpClientManager(this.mergeMcpServerConfigs());
     this.repoMapEngine = new RepoMapEngine(config.workspaceRoot);
     this.contextManager = new ContextManager(config, [
       this.skillLoader.buildPromptSection(),
@@ -651,6 +656,30 @@ export class AgentController {
     );
     loop.setSessionCostProvider(() => this.getCostAttribution().totalUsd);
     return loop;
+  }
+
+  private mergeMcpServerConfigs() {
+    const map = new Map<string, typeof this.config.mcpServers[number]>();
+    for (const srv of this.config.mcpServers) {
+      map.set(srv.name, srv);
+    }
+    for (const connSrv of this.connectorService.getActiveMcpConfigs()) {
+      map.set(connSrv.name, connSrv);
+    }
+    return [...map.values()];
+  }
+
+  private async syncHostedConnectorMcp(
+    _mcpConfig: typeof this.config.mcpServers[number] | null,
+    _serverName: string,
+  ): Promise<void> {
+    const prevUsage = this.reactLoop.getCumulativeUsage();
+    this.mcpClient.closeAll();
+    this.mcpClient = new McpClientManager(this.mergeMcpServerConfigs());
+    await this.mcpClient.connectAll();
+    this.toolPipeline = this.createPipeline();
+    this.reactLoop = this.createLoop();
+    this.reactLoop.setCumulativeUsage(prevUsage);
   }
 
   getCostAttribution(): {

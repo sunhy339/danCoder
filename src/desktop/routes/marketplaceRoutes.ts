@@ -642,5 +642,58 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
         return true;
       }
 
+      if (method === "GET" && pathname === "/api/connectors") {
+        sendJson(res, 200, { connectors: controller.connectorService.listConnectors() });
+        return true;
+      }
+
+      if (method === "POST" && pathname === "/api/connectors/configure") {
+        const body = await readJsonBody(req);
+        const id = String(body.id ?? "").trim();
+        const apiKey = typeof body.apiKey === "string" ? body.apiKey : undefined;
+        const result = await controller.connectorService.configureConnector(id, apiKey);
+        sendJson(res, result.ok ? 200 : 400, {
+          ...result,
+          connectors: controller.connectorService.listConnectors(),
+          state: buildStateSnapshot(),
+        });
+        return true;
+      }
+
+      if (method === "POST" && pathname === "/api/connectors/oauth/start") {
+        const body = await readJsonBody(req);
+        const id = String(body.id ?? "").trim();
+        const result = await controller.connectorService.startOAuthFlow(id);
+        sendJson(res, result.ok ? 200 : 400, {
+          ...result,
+          connectors: controller.connectorService.listConnectors(),
+        });
+        return true;
+      }
+
+      if (method === "POST" && pathname === "/api/connectors/check") {
+        const body = await readJsonBody(req);
+        const id = String(body.id ?? "").trim();
+        const result = await controller.connectorService.checkConnector(id);
+        sendJson(res, result.ok ? 200 : 400, {
+          ...result,
+          connectors: controller.connectorService.listConnectors(),
+          state: buildStateSnapshot(),
+        });
+        return true;
+      }
+
+      if (method === "POST" && pathname === "/api/connectors/disconnect") {
+        const body = await readJsonBody(req);
+        const id = String(body.id ?? "").trim();
+        const result = await controller.connectorService.disconnectConnector(id);
+        sendJson(res, result.ok ? 200 : 400, {
+          ...result,
+          connectors: controller.connectorService.listConnectors(),
+          state: buildStateSnapshot(),
+        });
+        return true;
+      }
+
   return false;
 }
