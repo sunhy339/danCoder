@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { pathToFileURL } = require("node:url");
-const { app, BrowserWindow, dialog, ipcMain, powerSaveBlocker, shell } = require("electron");
+const { app, BrowserWindow, clipboard, dialog, ipcMain, powerSaveBlocker, shell } = require("electron");
 
 // Ensure local bridge HTTP/SSE/WebSocket traffic always bypasses system proxies (e.g. Clash/V2Ray)
 app.commandLine.appendSwitch("proxy-bypass-list", "<-loopback>;127.0.0.1;localhost;[::1]");
@@ -164,6 +164,23 @@ function registerIpcHandlers() {
     try {
       app.setLoginItemSettings({ openAtLogin: Boolean(enabled) });
       return Boolean(app.getLoginItemSettings().openAtLogin);
+    } catch {
+      return false;
+    }
+  });
+
+  ipcMain.handle("dancoder:clipboard-read", () => {
+    try {
+      return clipboard.readText() || "";
+    } catch {
+      return "";
+    }
+  });
+
+  ipcMain.handle("dancoder:clipboard-write", (_event, text) => {
+    try {
+      clipboard.writeText(typeof text === "string" ? text : String(text ?? ""));
+      return true;
     } catch {
       return false;
     }

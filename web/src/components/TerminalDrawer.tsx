@@ -38,6 +38,43 @@ interface TerminalInstanceHandle {
 
 const URL_REGEX = /https?:\/\/[^\s"'<>()[\]{}]+/g;
 
+async function readSystemClipboardText(): Promise<string> {
+  const desktop = (window as unknown as {
+    dancoderDesktop?: { readClipboardText?: () => Promise<string> };
+  }).dancoderDesktop;
+  if (desktop?.readClipboardText) {
+    try {
+      return (await desktop.readClipboardText()) || "";
+    } catch {
+      // fall through to navigator.clipboard
+    }
+  }
+  try {
+    return (await navigator.clipboard?.readText()) || "";
+  } catch {
+    return "";
+  }
+}
+
+async function writeSystemClipboardText(text: string): Promise<void> {
+  const desktop = (window as unknown as {
+    dancoderDesktop?: { writeClipboardText?: (val: string) => Promise<boolean> };
+  }).dancoderDesktop;
+  if (desktop?.writeClipboardText) {
+    try {
+      await desktop.writeClipboardText(text);
+      return;
+    } catch {
+      // fall through to navigator.clipboard
+    }
+  }
+  try {
+    await navigator.clipboard?.writeText(text);
+  } catch {
+    // ignore clipboard permission failure
+  }
+}
+
 function buildXtermTheme(isDark: boolean) {
   return isDark
     ? {
@@ -260,7 +297,37 @@ const TerminalInstance: React.FC<TerminalInstanceProps> = ({
       if (clean) onTitleChange?.(clean);
     });
 
-    // Standard copy/paste & shortcut handling (Ctrl+C copy when selected, Ctrl+V paste)
+    const pasteTextIntoTerminal = (text: string) => {
+      if (!text) return;
+      if (modeRef.current === "pipe") {
+        const clean = text.replace(/\r?\n/g, " ");
+        lineBufRef.current += clean;
+        cursorIdxRef.current = lineBufRef.current.length;
+        term.write(clean);
+      } else {
+        // Use xterm's built-in paste so bracketed paste mode works properly for TUI apps
+        term.paste(text);
+      }
+      term.focus();
+    };
+
+    // Windows Terminal / PowerShell right-click behavior: copy selection if any, else paste
+    const onContextMenu = (ev: MouseEvent) => {
+      ev.preventDefault();
+      if (term.hasSelection()) {
+        const sel = term.getSelection();
+        if (sel) {
+          void writeSystemClipboardText(sel);
+          term.clearSelection();
+        }
+      } else {
+        void readSystemClipboardText().then(pasteTextIntoTerminal);
+      }
+      term.focus();
+    };
+    el.addEventListener("contextmenu", onContextMenu);
+
+    // Standard copy/paste & shortcut handling (Ctrl+C copy when selected, Ctrl+V / Shift+Insert paste)
     term.attachCustomKeyEventHandler((ev: KeyboardEvent) => {
       if (ev.type !== "keydown") return true;
       const mod = ev.ctrlKey || ev.metaKey;
@@ -270,7 +337,7 @@ const TerminalInstance: React.FC<TerminalInstanceProps> = ({
         if (term.hasSelection() || ev.shiftKey) {
           const sel = term.getSelection();
           if (sel) {
-            void navigator.clipboard?.writeText(sel).catch(() => {});
+            void writeSystemClipboardText(sel);
             term.clearSelection();
           }
           return false;
@@ -278,22 +345,9 @@ const TerminalInstance: React.FC<TerminalInstanceProps> = ({
         return true; // let xterm send \x03 (SIGINT)
       }
 
-      if (mod && key === "v") {
+      if ((mod && key === "v") || (ev.shiftKey && ev.key === "Insert")) {
         ev.preventDefault();
-        void navigator.clipboard
-          ?.readText()
-          .then((text) => {
-            if (!text) return;
-            if (modeRef.current === "pipe") {
-              const clean = text.replace(/\r?\n/g, " ");
-              lineBufRef.current += clean;
-              cursorIdxRef.current = lineBufRef.current.length;
-              term.write(clean);
-            } else {
-              sendWs({ type: "input", data: text });
-            }
-          })
-          .catch(() => {});
+        void readSystemClipboardText().then(pasteTextIntoTerminal);
         return false;
       }
 
@@ -580,6 +634,7 @@ const TerminalInstance: React.FC<TerminalInstanceProps> = ({
     return () => {
       disposed = true;
       if (retryTimer) clearTimeout(retryTimer);
+      el.removeEventListener("contextmenu", onContextMenu);
       window.removeEventListener("dc-terminal-config-changed", onTermConfigEvent);
       clearTimeout(fitTimer);
       ro.disconnect();
