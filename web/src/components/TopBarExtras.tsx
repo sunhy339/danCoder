@@ -10,14 +10,18 @@ import {
   Code2,
   Cpu,
   FolderOpen,
+  GitBranch,
+  GitMerge,
   History,
   ListChecks,
   Loader2,
   RefreshCw,
   RotateCcw,
+  Send,
   Sparkles,
   Square,
   Terminal,
+  Trash2,
   X,
   XCircle,
 } from "lucide-react";
@@ -40,12 +44,25 @@ interface SubagentDetailData {
   readOnly: boolean;
   worktreePath?: string;
   branchName?: string;
+  worktreeMerged?: boolean;
+  canFollowUp?: boolean;
   startedAt: number;
   finishedAt?: number;
   tokens: number;
   trace: string[];
   lastOutput: string;
   messages: Array<{ role: string; content: string; toolName?: string }>;
+}
+
+interface SubagentWorktreeDiffData {
+  available: boolean;
+  merged?: boolean;
+  branchName?: string;
+  worktreePath?: string;
+  changedFiles: Array<{ path: string; status: string }>;
+  diff: string;
+  hasChanges: boolean;
+  error?: string;
 }
 
 export const SubagentDetailView: React.FC<{
@@ -57,6 +74,27 @@ export const SubagentDetailView: React.FC<{
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [tab, setTab] = useState<"conversation" | "trace">("conversation");
+  const [wtDiff, setWtDiff] = useState<SubagentWorktreeDiffData | null>(null);
+  const [wtBusy, setWtBusy] = useState<"merge" | "discard" | null>(null);
+  const [wtNotice, setWtNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [showDiffBody, setShowDiffBody] = useState(false);
+  const [followUpText, setFollowUpText] = useState("");
+  const [followUpSending, setFollowUpSending] = useState(false);
+  const [followUpError, setFollowUpError] = useState<string | null>(null);
+  const [isComposing, setIsComposing] = useState(false);
+  const [pollTrigger, setPollTrigger] = useState(0);
+
+  const fetchWorktreeDiff = async () => {
+    try {
+      const res = await fetch(`/api/subagents/${encodeURIComponent(subagentId)}/worktree-diff`);
+      if (!res.ok) return;
+      const data = (await res.json()) as { worktree?: SubagentWorktreeDiffData };
+      if (data.worktree) setWtDiff(data.worktree);
+    } catch {
+      // ignore
+    }
+  };
 
   const fetchDetail = async (manual = false) => {
     if (manual) setRefreshing(true);
@@ -65,6 +103,9 @@ export const SubagentDetailView: React.FC<{
       const data = (await res.json()) as { detail?: SubagentDetailData };
       if (data.detail) {
         setDetail(data.detail);
+        if (data.detail.worktreePath || data.detail.branchName) {
+          void fetchWorktreeDiff();
+        }
       }
     } finally {
       setLoading(false);
@@ -82,6 +123,9 @@ export const SubagentDetailView: React.FC<{
         if (!cancelled && data.detail) {
           setDetail(data.detail);
           setLoading(false);
+          if (data.detail.worktreePath || data.detail.branchName) {
+            void fetchWorktreeDiff();
+          }
           if (data.detail.status !== "running" && timer) {
             clearInterval(timer);
             timer = null;
@@ -98,7 +142,83 @@ export const SubagentDetailView: React.FC<{
       cancelled = true;
       if (timer) clearInterval(timer);
     };
-  }, [subagentId]);
+  }, [subagentId, pollTrigger]);
+
+  const handleMergeWorktree = async () => {
+    setWtBusy("merge");
+    setWtNotice(null);
+    setConfirmDiscard(false);
+    try {
+      const res = await fetch(`/api/subagents/${encodeURIComponent(subagentId)}/worktree-merge`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cleanup: true }),
+      });
+      const data = (await res.json()) as { ok?: boolean; message?: string; error?: string };
+      if (data.ok) {
+        setWtNotice({ ok: true, text: data.message || "已成功合入当前主分支。" });
+      } else {
+        setWtNotice({ ok: false, text: data.error || "合流失败。" });
+      }
+      await fetchDetail(false);
+      await fetchWorktreeDiff();
+    } catch (err) {
+      setWtNotice({ ok: false, text: (err as Error).message });
+    } finally {
+      setWtBusy(null);
+    }
+  };
+
+  const handleDiscardWorktree = async () => {
+    if (!confirmDiscard) {
+      setConfirmDiscard(true);
+      return;
+    }
+    setWtBusy("discard");
+    setWtNotice(null);
+    setConfirmDiscard(false);
+    try {
+      const res = await fetch(`/api/subagents/${encodeURIComponent(subagentId)}/worktree-discard`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = (await res.json()) as { ok?: boolean; message?: string; error?: string };
+      setWtNotice({ ok: Boolean(data.ok), text: data.ok ? data.message || "已丢弃 Worktree。" : data.error || "丢弃失败。" });
+      await fetchDetail(false);
+      await fetchWorktreeDiff();
+    } catch (err) {
+      setWtNotice({ ok: false, text: (err as Error).message });
+    } finally {
+      setWtBusy(null);
+    }
+  };
+
+  const handleSendFollowUp = async () => {
+    const trimmed = followUpText.trim();
+    if (!trimmed || followUpSending || detail?.status === "running") return;
+    setFollowUpSending(true);
+    setFollowUpError(null);
+    try {
+      const res = await fetch(`/api/subagents/${encodeURIComponent(subagentId)}/followup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: trimmed }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !data.ok) {
+        setFollowUpError(data.error || "发送追问失败");
+        return;
+      }
+      setFollowUpText("");
+      setDetail((prev) => (prev ? { ...prev, status: "running" } : prev));
+      setPollTrigger((n) => n + 1);
+    } catch (err) {
+      setFollowUpError((err as Error).message);
+    } finally {
+      setFollowUpSending(false);
+    }
+  };
 
   const durSec = detail
     ? (((detail.finishedAt ?? Date.now()) - detail.startedAt) / 1000).toFixed(1)
@@ -211,12 +331,132 @@ export const SubagentDetailView: React.FC<{
                 </div>
               </div>
 
+              {/* Worktree Review & Merge Card */}
+              {(detail.worktreePath || detail.branchName || detail.worktreeMerged || wtNotice) && (
+                <div className="rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-4 py-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <GitBranch className="h-4 w-4 text-zinc-500 shrink-0" />
+                      <span className="text-[12.5px] font-medium text-zinc-800">独立 Git Worktree</span>
+                      {detail.branchName && (
+                        <span className="rounded-md bg-[var(--dc-surface-2)] px-2 py-0.5 font-mono text-[11px] text-zinc-600 truncate">
+                          {detail.branchName}
+                        </span>
+                      )}
+                      {(detail.worktreeMerged || wtDiff?.merged) && (
+                        <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">
+                          <CheckCircle2 className="h-3 w-3" />
+                          已合入主分支
+                        </span>
+                      )}
+                    </div>
+
+                    {wtDiff?.available && detail.status !== "running" && (
+                      <div className="flex items-center gap-2">
+                        {wtDiff.hasChanges && (
+                          <button
+                            type="button"
+                            onClick={() => setShowDiffBody((v) => !v)}
+                            className="rounded-lg border border-[var(--dc-border)] px-2.5 py-1 text-[11.5px] font-medium text-zinc-600 hover:bg-[var(--dc-hover)] cursor-pointer"
+                          >
+                            {showDiffBody ? "收起 Diff" : `查看 Diff (${wtDiff.changedFiles.length})`}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={wtBusy !== null}
+                          onClick={() => void handleMergeWorktree()}
+                          className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
+                        >
+                          {wtBusy === "merge" ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <GitMerge className="h-3 w-3" />
+                          )}
+                          <span>一键合入主分支</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={wtBusy !== null}
+                          onClick={() => void handleDiscardWorktree()}
+                          onMouseLeave={() => setConfirmDiscard(false)}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium cursor-pointer disabled:opacity-50 ${
+                            confirmDiscard
+                              ? "border-rose-300 bg-rose-50 text-rose-700"
+                              : "border-[var(--dc-border)] text-zinc-500 hover:bg-[var(--dc-hover)] hover:text-rose-600"
+                          }`}
+                        >
+                          {wtBusy === "discard" ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Trash2 className="h-3 w-3" />
+                          )}
+                          <span>{confirmDiscard ? "确认丢弃？" : "丢弃"}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {wtDiff?.available && wtDiff.changedFiles.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {wtDiff.changedFiles.slice(0, 16).map((f) => (
+                        <span
+                          key={f.path}
+                          className="inline-flex items-center gap-1 rounded-md border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-2 py-0.5 font-mono text-[11px] text-zinc-600"
+                        >
+                          <span
+                            className={
+                              f.status === "A"
+                                ? "text-emerald-600 font-semibold"
+                                : f.status === "D"
+                                  ? "text-rose-600 font-semibold"
+                                  : "text-amber-600 font-semibold"
+                            }
+                          >
+                            {f.status}
+                          </span>
+                          <span>{f.path}</span>
+                        </span>
+                      ))}
+                      {wtDiff.changedFiles.length > 16 && (
+                        <span className="text-[11px] text-zinc-400">
+                          +{wtDiff.changedFiles.length - 16} 个文件
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {showDiffBody && wtDiff?.diff && (
+                    <pre className="max-h-72 overflow-auto rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] p-3 font-mono text-[11.5px] leading-relaxed text-zinc-700 whitespace-pre-wrap break-words">
+                      {wtDiff.diff}
+                    </pre>
+                  )}
+
+                  {wtNotice && (
+                    <div
+                      className={`rounded-xl px-3 py-2 text-[12px] ${
+                        wtNotice.ok
+                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                          : "bg-rose-50 text-rose-700 border border-rose-200"
+                      }`}
+                    >
+                      {wtNotice.text}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {detail.messages.length > 0 ? (
                 <div className="space-y-3">
                   {detail.messages
-                    .filter((m) => m.role === "assistant" || m.role === "tool")
+                    .filter((m, idx) => m.role === "assistant" || m.role === "tool" || (m.role === "user" && idx > 0))
                     .map((m, i) =>
-                      m.role === "tool" ? (
+                      m.role === "user" ? (
+                        <div key={i} className="rounded-2xl bg-[var(--dc-bubble)] px-4 py-3">
+                          <div className="mb-1 text-[11px] font-medium text-zinc-400">定向追问</div>
+                          <div className="text-[13px] text-zinc-800 whitespace-pre-wrap leading-relaxed">{m.content}</div>
+                        </div>
+                      ) : m.role === "tool" ? (
                         <details
                           key={i}
                           className="rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3.5 py-2 text-[12px]"
@@ -265,9 +505,52 @@ export const SubagentDetailView: React.FC<{
         </div>
       </div>
 
-      {/* Footer note */}
-      <div className="border-t border-[var(--dc-border)] py-2.5 text-center text-[12px] text-zinc-400">
-        这是一次性子代理的运行记录，不支持继续对话。
+      {/* Follow-up composer footer */}
+      <div className="border-t border-[var(--dc-border)] bg-[var(--dc-surface)] px-6 py-3">
+        <div className="mx-auto max-w-[820px]">
+          {followUpError && (
+            <div className="mb-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-[12px] text-rose-700">
+              {followUpError}
+            </div>
+          )}
+          {detail?.canFollowUp ? (
+            <div className="flex items-center gap-2 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-bg)] px-3 py-1.5 focus-within:border-zinc-400">
+              <input
+                type="text"
+                value={followUpText}
+                onChange={(e) => setFollowUpText(e.target.value)}
+                onCompositionStart={() => setIsComposing(true)}
+                onCompositionEnd={() => setIsComposing(false)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !isComposing && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    void handleSendFollowUp();
+                  }
+                }}
+                disabled={detail.status === "running" || followUpSending}
+                placeholder={
+                  detail.status === "running"
+                    ? "子代理正在执行中，完成后可直接定向追问..."
+                    : "继续向该子代理定向追问（完整保留当前上下文，按 Enter 发送）"
+                }
+                className="flex-1 bg-transparent text-[13px] text-zinc-800 placeholder:text-zinc-400 outline-none disabled:opacity-60"
+              />
+              <button
+                type="button"
+                disabled={!followUpText.trim() || detail.status === "running" || followUpSending}
+                onClick={() => void handleSendFollowUp()}
+                className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
+              >
+                {followUpSending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                <span>追问</span>
+              </button>
+            </div>
+          ) : (
+            <div className="text-center text-[12px] text-zinc-400">
+              该子代理来自历史进程快照，仅支持只读查看。
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

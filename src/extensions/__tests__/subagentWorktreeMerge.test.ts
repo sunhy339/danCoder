@@ -1,0 +1,195 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import type { DanCoderConfig, LLMProvider, LLMRequestPayload, StreamChunk } from "../../contracts/types.js";
+import { AgentEventBus } from "../../core/eventBus.js";
+import { HookEngine } from "../../tools/hookEngine.js";
+import { PermissionGate } from "../../tools/permissionGate.js";
+import { createSandboxBackend } from "../../tools/sandbox.js";
+import { SubagentRunner } from "../subagentRunner.js";
+
+function initTempGitRepo(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-wt-merge-"));
+  execFileSync("git", ["init"], { cwd: dir, stdio: "ignore" });
+  execFileSync("git", ["config", "user.name", "Test User"], { cwd: dir, stdio: "ignore" });
+  execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: dir, stdio: "ignore" });
+  fs.writeFileSync(path.join(dir, "hello.txt"), "initial line\n", "utf8");
+  execFileSync("git", ["add", "."], { cwd: dir, stdio: "ignore" });
+  execFileSync("git", ["commit", "-m", "init"], { cwd: dir, stdio: "ignore" });
+  return dir;
+}
+
+function makeRunner(repoDir: string, provider: LLMProvider): SubagentRunner {
+  const config: DanCoderConfig = {
+    workspaceRoot: repoDir,
+    sessionsDir: path.join(repoDir, ".dancoder", "sessions"),
+    apiKey: "test-key",
+    baseUrl: "http://127.0.0.1:1/v1",
+    model: "test-model",
+    reasoningEffort: "none",
+    maxContextTokens: 32_000,
+    compactThresholdRatio: 0.85,
+    permissionMode: "bypass",
+    sandboxMode: "local",
+    dockerImage: "node:20",
+    maxStepsPerTurn: 10,
+    maxConcurrentSubagents: 4,
+    toolOutputMaxLines: 200,
+    toolOutputMaxBytes: 16384,
+    toolTimeoutMs: 5000,
+    hooks: [],
+    mcpServers: [],
+    permissions: { allow: [], deny: [] },
+    providers: [],
+  };
+  const sessionDir = path.join(repoDir, ".dancoder", "test-session");
+  fs.mkdirSync(sessionDir, { recursive: true });
+  const bus = new AgentEventBus();
+  const sandbox = createSandboxBackend(config);
+  return new SubagentRunner({
+    config,
+    getProvider: () => provider,
+    getSandbox: () => sandbox,
+    hookEngine: new HookEngine(repoDir),
+    parentPermissionGate: new PermissionGate("bypass", bus),
+    parentEventBus: bus,
+    getParentSessionDir: () => sessionDir,
+  });
+}
+
+describe("SubagentRunner worktree diff, merge, conflict rollback, and follow-up", () => {
+  it("computes worktree diff, auto-commits dirty files, merges cleanly into main branch, and cleans up", async () => {
+    const repoDir = initTempGitRepo();
+    let callIdx = 0;
+    const mockProvider: LLMProvider = {
+      name: "mock",
+      async *stream(_req: LLMRequestPayload): AsyncIterable<StreamChunk> {
+        callIdx++;
+        if (callIdx === 1) {
+          yield {
+            type: "tool_call_delta",
+            index: 0,
+            id: "call_w1",
+            name: "write_file",
+            argumentsDelta: JSON.stringify({ path: "feature.txt", content: "from subagent worktree\n" }),
+          };
+          yield { type: "done", finishReason: "stop" };
+        } else {
+          yield { type: "text_delta", delta: "Done creating feature.txt in worktree." };
+          yield { type: "done", finishReason: "stop" };
+        }
+      },
+    };
+
+    const runner = makeRunner(repoDir, mockProvider);
+    const delegateTool = runner.createTools().find((t) => t.name === "delegate_subagent")!;
+    const res = await delegateTool.execute(
+      { role: "general-purpose", task: "Create feature.txt", read_only: false, use_worktree: true },
+      { workspaceRoot: repoDir, sessionId: "p1", sandbox: createSandboxBackend({ workspaceRoot: repoDir, sandboxMode: "local" } as DanCoderConfig) },
+    );
+    expect(res.isError).toBeFalsy();
+    const subId = runner.listSummaries()[0]!.id;
+
+    // Main workspace does NOT have feature.txt yet
+    expect(fs.existsSync(path.join(repoDir, "feature.txt"))).toBe(false);
+
+    // Inspect worktree diff
+    const wtDiff = runner.getWorktreeDiff(subId);
+    expect(wtDiff.available).toBe(true);
+    expect(wtDiff.hasChanges).toBe(true);
+    expect(wtDiff.changedFiles.some((f) => f.path === "feature.txt")).toBe(true);
+    expect(wtDiff.diff).toContain("from subagent worktree");
+
+    // Merge into main branch and cleanup
+    const mergeRes = runner.mergeWorktree(subId, { cleanup: true });
+    expect(mergeRes.ok).toBe(true);
+    expect(mergeRes.mergedFiles).toContain("feature.txt");
+    expect(mergeRes.cleaned).toBe(true);
+    expect(fs.readFileSync(path.join(repoDir, "feature.txt"), "utf8").trim()).toBe("from subagent worktree");
+
+    // Subsequent diff reflects merged state
+    const afterDiff = runner.getWorktreeDiff(subId);
+    expect(afterDiff.available).toBe(false);
+    expect(afterDiff.merged).toBe(true);
+  });
+
+  it("aborts merge cleanly on conflict without leaving main workspace half-merged, and supports discardWorktree", async () => {
+    const repoDir = initTempGitRepo();
+    let callIdx = 0;
+    const mockProvider: LLMProvider = {
+      name: "mock",
+      async *stream(_req: LLMRequestPayload): AsyncIterable<StreamChunk> {
+        callIdx++;
+        if (callIdx === 1) {
+          yield {
+            type: "tool_call_delta",
+            index: 0,
+            id: "call_w2",
+            name: "write_file",
+            argumentsDelta: JSON.stringify({ path: "hello.txt", content: "subagent conflicting line\n" }),
+          };
+          yield { type: "done", finishReason: "stop" };
+        } else {
+          yield { type: "text_delta", delta: "Updated hello.txt" };
+          yield { type: "done", finishReason: "stop" };
+        }
+      },
+    };
+
+    const runner = makeRunner(repoDir, mockProvider);
+    const delegateTool = runner.createTools().find((t) => t.name === "delegate_subagent")!;
+    await delegateTool.execute(
+      { role: "general-purpose", task: "Modify hello.txt", read_only: false, use_worktree: true },
+      { workspaceRoot: repoDir, sessionId: "p2", sandbox: createSandboxBackend({ workspaceRoot: repoDir, sandboxMode: "local" } as DanCoderConfig) },
+    );
+    const subId = runner.listSummaries()[0]!.id;
+
+    // Create a conflicting commit on main branch
+    fs.writeFileSync(path.join(repoDir, "hello.txt"), "main branch conflicting line\n", "utf8");
+    execFileSync("git", ["add", "hello.txt"], { cwd: repoDir, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "main edit"], { cwd: repoDir, stdio: "ignore" });
+
+    const mergeRes = runner.mergeWorktree(subId, { cleanup: true });
+    expect(mergeRes.ok).toBe(false);
+    expect(mergeRes.conflicts).toContain("hello.txt");
+    // Main workspace must remain clean and intact
+    expect(fs.readFileSync(path.join(repoDir, "hello.txt"), "utf8").trim()).toBe("main branch conflicting line");
+    const status = execFileSync("git", ["status", "--porcelain", "-uno"], { cwd: repoDir, encoding: "utf8" }).trim();
+    expect(status).toBe("");
+
+    // Discard worktree cleanly
+    const discRes = runner.discardWorktree(subId);
+    expect(discRes.ok).toBe(true);
+    expect(runner.getWorktreeDiff(subId).available).toBe(false);
+  });
+
+  it("supports direct sendFollowUp reusing prior subagent context", async () => {
+    const repoDir = initTempGitRepo();
+    let turns = 0;
+    const mockProvider: LLMProvider = {
+      name: "mock",
+      async *stream(_req: LLMRequestPayload): AsyncIterable<StreamChunk> {
+        turns++;
+        yield { type: "text_delta", delta: turns === 1 ? "Initial answer" : "Follow-up answer" };
+        yield { type: "done", finishReason: "stop" };
+      },
+    };
+
+    const runner = makeRunner(repoDir, mockProvider);
+    const delegateTool = runner.createTools().find((t) => t.name === "delegate_subagent")!;
+    await delegateTool.execute(
+      { role: "explorer", task: "Inspect repo", read_only: true },
+      { workspaceRoot: repoDir, sessionId: "p3", sandbox: createSandboxBackend({ workspaceRoot: repoDir, sandboxMode: "local" } as DanCoderConfig) },
+    );
+    const subId = runner.listSummaries()[0]!.id;
+
+    const follow = await runner.sendFollowUp(subId, "Now summarize in one line", { background: false });
+    expect(follow.ok).toBe(true);
+    expect(follow.output).toContain("Follow-up answer");
+    const detail = runner.getDetail(subId)!;
+    expect(detail.canFollowUp).toBe(true);
+    expect(detail.messages.some((m) => m.role === "user" && m.content.includes("Now summarize in one line"))).toBe(true);
+  });
+});

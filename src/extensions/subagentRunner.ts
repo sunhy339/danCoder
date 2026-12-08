@@ -47,6 +47,7 @@ export interface SubagentRecord {
   status: "running" | "done" | "error" | "aborted";
   worktreePath?: string;
   branchName?: string;
+  worktreeMerged?: boolean;
   startedAt: number;
   finishedAt?: number;
   tokens: number;
@@ -57,6 +58,27 @@ export interface SubagentRecord {
   abortController: AbortController;
   activePromise: Promise<string> | null;
   notified?: boolean;
+}
+
+export interface SubagentWorktreeDiff {
+  available: boolean;
+  merged?: boolean;
+  branchName?: string;
+  worktreePath?: string;
+  changedFiles: Array<{ path: string; status: string }>;
+  diff: string;
+  hasChanges: boolean;
+  error?: string;
+}
+
+export interface SubagentWorktreeMergeResult {
+  ok: boolean;
+  commitHash?: string;
+  mergedFiles?: string[];
+  conflicts?: string[];
+  cleaned?: boolean;
+  message?: string;
+  error?: string;
 }
 
 function extractFallbackAssistantText(session: SessionStore): string {
@@ -142,9 +164,361 @@ export class SubagentRunner {
         rec.worktreePath = undefined;
       }
     }
+    if (removed.length > 0) this.persistIndex();
     return removed.length > 0
       ? `Cleaned up ${removed.length} subagent worktree(s): ${removed.join(", ")}`
       : "No active subagent git worktrees to clean up.";
+  }
+
+  private resolveWorktreeTarget(id: string): {
+    rec?: SubagentRecord;
+    worktreePath?: string;
+    branchName?: string;
+    merged?: boolean;
+  } {
+    const rec = this.agents.get(id);
+    if (rec) {
+      return {
+        rec,
+        worktreePath: rec.worktreePath,
+        branchName: rec.branchName,
+        merged: rec.worktreeMerged,
+      };
+    }
+    const persisted = this.loadPersistedSummaries().find((s) => s.id === id);
+    if (persisted?.branchName) {
+      const candidate = path.join(this.deps.config.workspaceRoot, ".dancoder", "worktrees", id);
+      return {
+        worktreePath: fs.existsSync(candidate) ? candidate : undefined,
+        branchName: persisted.branchName,
+      };
+    }
+    return {};
+  }
+
+  getWorktreeDiff(id: string): SubagentWorktreeDiff {
+    const target = this.resolveWorktreeTarget(id);
+    const { worktreePath, branchName, merged } = target;
+    if (!worktreePath || !fs.existsSync(worktreePath)) {
+      return {
+        available: false,
+        merged,
+        branchName,
+        changedFiles: [],
+        diff: "",
+        hasChanges: false,
+        error: merged
+          ? "该子代理 Worktree 已合入主分支并清理。"
+          : "该子代理没有活跃的 Git Worktree。",
+      };
+    }
+
+    const root = this.deps.config.workspaceRoot;
+    const fileMap = new Map<string, string>();
+    const diffChunks: string[] = [];
+
+    if (branchName) {
+      const committedNames = runGitSync(["diff", "--name-status", `HEAD...${branchName}`], root);
+      if (committedNames.ok && committedNames.out) {
+        for (const line of committedNames.out.split(/\r?\n/)) {
+          const m = line.match(/^([A-Z?]+)\t(.+)$/);
+          if (m) fileMap.set(m[2]!.trim(), m[1]!.trim());
+        }
+      }
+      const committedDiff = runGitSync(["diff", `HEAD...${branchName}`], root);
+      if (committedDiff.ok && committedDiff.out) {
+        diffChunks.push(committedDiff.out);
+      }
+    }
+
+    const wtStatus = runGitSync(["status", "--porcelain"], worktreePath);
+    const untrackedFiles: string[] = [];
+    if (wtStatus.ok && wtStatus.out) {
+      for (const line of wtStatus.out.split(/\r?\n/)) {
+        if (line.length < 4) continue;
+        const code = line.slice(0, 2).trim() || "M";
+        const filePath = line.slice(3).trim().replace(/^"(.*)"$/, "$1");
+        if (!filePath) continue;
+        fileMap.set(filePath, code === "??" ? "A" : code);
+        if (code === "??") untrackedFiles.push(filePath);
+      }
+    }
+
+    const unstagedDiff = runGitSync(["diff", "HEAD"], worktreePath);
+    if (unstagedDiff.ok && unstagedDiff.out) {
+      diffChunks.push(unstagedDiff.out);
+    }
+
+    for (const relFile of untrackedFiles.slice(0, 20)) {
+      const absFile = path.join(worktreePath, relFile);
+      try {
+        const stat = fs.statSync(absFile);
+        if (!stat.isFile() || stat.size > 64 * 1024) continue;
+        const raw = fs.readFileSync(absFile);
+        if (raw.includes(0)) continue; // skip binary
+        const text = raw.toString("utf8").slice(0, 4000);
+        const addedLines = text
+          .split(/\r?\n/)
+          .map((l) => `+${l}`)
+          .join("\n");
+        diffChunks.push(`diff --git a/${relFile} b/${relFile}\nnew file\n--- /dev/null\n+++ b/${relFile}\n@@ -0,0 +1 @@\n${addedLines}`);
+      } catch {
+        // ignore unreadable untracked files
+      }
+    }
+
+    const changedFiles = [...fileMap.entries()].map(([p, status]) => ({ path: p, status }));
+    const combinedDiff = diffChunks.join("\n\n");
+    const cappedDiff =
+      combinedDiff.length > 64_000
+        ? `${combinedDiff.slice(0, 64_000)}\n\n... (diff truncated at 64KB)`
+        : combinedDiff;
+
+    return {
+      available: true,
+      merged,
+      branchName,
+      worktreePath,
+      changedFiles,
+      diff: cappedDiff,
+      hasChanges: changedFiles.length > 0 || cappedDiff.trim().length > 0,
+    };
+  }
+
+  mergeWorktree(id: string, options?: { cleanup?: boolean }): SubagentWorktreeMergeResult {
+    const target = this.resolveWorktreeTarget(id);
+    const { rec, worktreePath, branchName } = target;
+    if (rec?.status === "running") {
+      return { ok: false, error: "子代理仍在运行中，请等待其完成后再合流。" };
+    }
+    if (!worktreePath || !branchName || !fs.existsSync(worktreePath)) {
+      return { ok: false, error: "未找到可合流的活跃 Git Worktree。" };
+    }
+
+    const root = this.deps.config.workspaceRoot;
+    const shouldCleanup = options?.cleanup !== false;
+
+    // 1. Auto-commit any uncommitted/untracked changes inside the isolated worktree branch
+    const wtStatus = runGitSync(["status", "--porcelain"], worktreePath);
+    if (wtStatus.ok && wtStatus.out.trim().length > 0) {
+      const addRes = runGitSync(["add", "-A"], worktreePath);
+      if (!addRes.ok) {
+        return { ok: false, error: `Worktree git add 失败: ${addRes.out}` };
+      }
+      const commitRes = runGitSync(
+        [
+          "-c",
+          "user.name=DanCoder",
+          "-c",
+          "user.email=dancoder@local",
+          "commit",
+          "-m",
+          `subagent(${id}): apply isolated worktree changes`,
+        ],
+        worktreePath,
+      );
+      if (!commitRes.ok && !/nothing to commit/i.test(commitRes.out)) {
+        return { ok: false, error: `Worktree 自动提交失败: ${commitRes.out}` };
+      }
+    }
+
+    // 2. Check if the subagent branch has any commits ahead of main HEAD
+    const aheadRes = runGitSync(["rev-list", "--count", `HEAD..${branchName}`], root);
+    const aheadCount = aheadRes.ok ? Number.parseInt(aheadRes.out.trim(), 10) || 0 : 0;
+    if (aheadCount === 0) {
+      let cleaned = false;
+      if (shouldCleanup) {
+        runGitSync(["worktree", "remove", "--force", worktreePath], root);
+        runGitSync(["branch", "-D", branchName], root);
+        if (rec) {
+          rec.worktreePath = undefined;
+          rec.worktreeMerged = true;
+          this.persistIndex();
+        }
+        cleaned = true;
+      }
+      return {
+        ok: true,
+        mergedFiles: [],
+        cleaned,
+        message: "子代理分支无新增文件改动，无需合并。",
+      };
+    }
+
+    // 3. Collect file list & perform safe --no-ff merge into current workspace branch
+    const filesRes = runGitSync(["diff", "--name-only", `HEAD...${branchName}`], root);
+    const mergedFiles = filesRes.ok
+      ? filesRes.out
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+
+    const mergeRes = runGitSync(
+      [
+        "-c",
+        "user.name=DanCoder",
+        "-c",
+        "user.email=dancoder@local",
+        "merge",
+        "--no-ff",
+        "--no-edit",
+        branchName,
+      ],
+      root,
+    );
+
+    if (!mergeRes.ok) {
+      const conflictSet = new Set<string>();
+      const unmerged = runGitSync(["diff", "--name-only", "--diff-filter=U"], root);
+      if (unmerged.ok && unmerged.out) {
+        for (const f of unmerged.out.split(/\r?\n/)) {
+          if (f.trim()) conflictSet.add(f.trim());
+        }
+      }
+      for (const line of mergeRes.out.split(/\r?\n/)) {
+        const m = line.match(/CONFLICT\s*\([^)]+\):\s*Merge conflict in\s+(.+)$/i);
+        if (m?.[1]) conflictSet.add(m[1].trim());
+      }
+      const conflicts = [...conflictSet];
+      // Abort merge so main workspace is never left in a half-merged state
+      runGitSync(["merge", "--abort"], root);
+      return {
+        ok: false,
+        conflicts,
+        error:
+          conflicts.length > 0
+            ? `合流存在冲突（已安全回滚，主工作区未受损），冲突文件：${conflicts.join(", ")}`
+            : `合流失败（主工作区未受损）：${mergeRes.out}`,
+      };
+    }
+
+    const headRes = runGitSync(["rev-parse", "--short", "HEAD"], root);
+    const commitHash = headRes.ok ? headRes.out.trim() : undefined;
+
+    let cleaned = false;
+    if (shouldCleanup) {
+      runGitSync(["worktree", "remove", "--force", worktreePath], root);
+      runGitSync(["branch", "-d", branchName], root);
+      if (rec) {
+        rec.worktreePath = undefined;
+        rec.worktreeMerged = true;
+        this.persistIndex();
+      }
+      cleaned = true;
+    } else if (rec) {
+      rec.worktreeMerged = true;
+      this.persistIndex();
+    }
+
+    return {
+      ok: true,
+      commitHash,
+      mergedFiles,
+      cleaned,
+      message: `已将 ${branchName}（${mergedFiles.length} 个文件）合入当前分支${commitHash ? ` (${commitHash})` : ""}。`,
+    };
+  }
+
+  discardWorktree(id: string): { ok: boolean; message?: string; error?: string } {
+    const target = this.resolveWorktreeTarget(id);
+    const { rec, worktreePath, branchName } = target;
+    if (rec?.status === "running") {
+      return { ok: false, error: "子代理仍在运行中，无法丢弃 Worktree。" };
+    }
+    if (!worktreePath || !fs.existsSync(worktreePath)) {
+      return { ok: false, error: "未找到活跃的 Git Worktree。" };
+    }
+    const root = this.deps.config.workspaceRoot;
+    runGitSync(["worktree", "remove", "--force", worktreePath], root);
+    if (branchName) {
+      runGitSync(["branch", "-D", branchName], root);
+    }
+    if (rec) {
+      rec.worktreePath = undefined;
+      this.persistIndex();
+    }
+    return {
+      ok: true,
+      message: `已丢弃并清理子代理 Worktree (${branchName ?? id})。`,
+    };
+  }
+
+  async sendFollowUp(
+    agentId: string,
+    message: string,
+    options?: { background?: boolean; abortSignal?: AbortSignal },
+  ): Promise<{ ok: boolean; output: string; isError?: boolean }> {
+    const rec = this.agents.get(agentId);
+    if (!rec) {
+      const persisted = this.loadPersistedSummaries().find((s) => s.id === agentId);
+      if (persisted) {
+        return {
+          ok: false,
+          isError: true,
+          output: `Subagent "${agentId}" (${persisted.role}) belongs to a previous process run and is no longer active. Start a new subagent to continue.`,
+        };
+      }
+      return { ok: false, isError: true, output: `Subagent "${agentId}" not found.` };
+    }
+    if (rec.activePromise) {
+      if (options?.background) {
+        return { ok: false, isError: true, output: "该子代理仍在运行中，请等待当前回合完成后再追问。" };
+      }
+      const waited = await waitWithAbort(rec.activePromise, options?.abortSignal);
+      if (waited === "aborted") {
+        return {
+          ok: false,
+          isError: true,
+          output: `Aborted while waiting for subagent "${agentId}" to finish its previous turn.`,
+        };
+      }
+    }
+    const maxConcurrent = Math.max(1, Math.min(16, this.deps.config.maxConcurrentSubagents ?? 4));
+    const runningCount = [...this.agents.values()].filter((a) => a.status === "running").length;
+    if (runningCount >= maxConcurrent) {
+      return {
+        ok: false,
+        isError: true,
+        output: `Subagent concurrency limit reached (${runningCount}/${maxConcurrent} running). Wait for an active subagent to finish before sending a follow-up.`,
+      };
+    }
+
+    rec.status = "running";
+    const ac = new AbortController();
+    rec.abortController = ac;
+    const onAbort = () => ac.abort();
+    options?.abortSignal?.addEventListener("abort", onAbort, { once: true });
+
+    let followUpIsError = false;
+    const followUpPromise = (async (): Promise<string> => {
+      try {
+        const res = await rec.loop.runTurn(rec.session, message, ac.signal);
+        rec.tokens += res.usage.totalTokens;
+        rec.finishedAt = Date.now();
+        rec.status = res.aborted ? "aborted" : "done";
+        const text = res.finalText.trim() || extractFallbackAssistantText(rec.session);
+        rec.lastOutput = `[Subagent Follow-up · ${rec.role} (#${rec.id}) | tokens: ${rec.tokens}]\n\n${text || "(empty output)"}`;
+        return rec.lastOutput;
+      } catch (err) {
+        followUpIsError = true;
+        rec.status = "error";
+        rec.finishedAt = Date.now();
+        rec.lastOutput = `Subagent follow-up failed: ${(err as Error).message}`;
+        return rec.lastOutput;
+      } finally {
+        rec.activePromise = null;
+        options?.abortSignal?.removeEventListener("abort", onAbort);
+        this.persistIndex();
+      }
+    })();
+    rec.activePromise = followUpPromise;
+
+    if (options?.background) {
+      return { ok: true, output: `已向子代理 #${agentId} 发送追问，正在后台继续执行。` };
+    }
+    const output = await followUpPromise;
+    return { ok: !followUpIsError, output, isError: followUpIsError };
   }
 
   abortAll(): void {
@@ -189,6 +563,8 @@ export class SubagentRunner {
     readOnly: boolean;
     traceCount: number;
     lastStep?: string;
+    branchName?: string;
+    worktreeMerged?: boolean;
   }> {
     try {
       const idxPath = this.getIndexPath();
@@ -212,6 +588,8 @@ export class SubagentRunner {
     readOnly: boolean;
     traceCount: number;
     lastStep?: string;
+    branchName?: string;
+    worktreeMerged?: boolean;
   }> {
     const map = new Map<
       string,
@@ -227,6 +605,8 @@ export class SubagentRunner {
         readOnly: boolean;
         traceCount: number;
         lastStep?: string;
+        branchName?: string;
+        worktreeMerged?: boolean;
       }
     >();
     for (const item of this.loadPersistedSummaries()) {
@@ -251,6 +631,8 @@ export class SubagentRunner {
         readOnly: r.readOnly,
         traceCount: r.trace.length,
         lastStep: r.trace[r.trace.length - 1],
+        branchName: r.branchName,
+        worktreeMerged: r.worktreeMerged,
       });
     }
     return [...map.values()].sort((a, b) => a.startedAt - b.startedAt);
@@ -264,6 +646,8 @@ export class SubagentRunner {
     readOnly: boolean;
     worktreePath?: string;
     branchName?: string;
+    worktreeMerged?: boolean;
+    canFollowUp: boolean;
     startedAt: number;
     finishedAt?: number;
     tokens: number;
@@ -290,6 +674,8 @@ export class SubagentRunner {
       readOnly: rec.readOnly,
       worktreePath: rec.worktreePath,
       branchName: rec.branchName,
+      worktreeMerged: rec.worktreeMerged,
+      canFollowUp: true,
       startedAt: rec.startedAt,
       finishedAt: rec.finishedAt,
       tokens: rec.tokens,
@@ -806,63 +1192,11 @@ export class SubagentRunner {
         required: ["agent_id", "message"],
       },
       execute: async (args, ctx) => {
-        const rec = this.agents.get(args.agent_id);
-        if (!rec) {
-          const persisted = this.loadPersistedSummaries().find((s) => s.id === args.agent_id);
-          if (persisted) {
-            return {
-              output: `Subagent "${args.agent_id}" (${persisted.role}) belongs to a previous process run and is no longer active. Use check_subagent("${args.agent_id}") to read its saved output, or delegate_subagent to start a fresh one.`,
-              isError: true,
-            };
-          }
-          return { output: `Subagent "${args.agent_id}" not found.`, isError: true };
-        }
-        if (rec.activePromise) {
-          const waited = await waitWithAbort(rec.activePromise, ctx.abortSignal);
-          if (waited === "aborted") {
-            return { output: `Aborted while waiting for subagent "${args.agent_id}" to finish its previous turn.`, isError: true };
-          }
-        }
-        const maxConcurrent = Math.max(1, Math.min(16, this.deps.config.maxConcurrentSubagents ?? 4));
-        const runningCount = [...this.agents.values()].filter((a) => a.status === "running").length;
-        if (runningCount >= maxConcurrent) {
-          return {
-            output: `Subagent concurrency limit reached (${runningCount}/${maxConcurrent} running). Wait for an active subagent to finish before sending a follow-up.`,
-            isError: true,
-          };
-        }
-
-        rec.status = "running";
-        const ac = new AbortController();
-        rec.abortController = ac;
-        const onAbort = () => ac.abort();
-        ctx.abortSignal?.addEventListener("abort", onAbort, { once: true });
-
-        let followUpIsError = false;
-        const followUpPromise = (async (): Promise<string> => {
-          try {
-            const res = await rec.loop.runTurn(rec.session, args.message, ac.signal);
-            rec.tokens += res.usage.totalTokens;
-            rec.finishedAt = Date.now();
-            rec.status = res.aborted ? "aborted" : "done";
-            const text = res.finalText.trim() || extractFallbackAssistantText(rec.session);
-            rec.lastOutput = `[Subagent Follow-up · ${rec.role} (#${rec.id}) | tokens: ${rec.tokens}]\n\n${text || "(empty output)"}`;
-            return rec.lastOutput;
-          } catch (err) {
-            followUpIsError = true;
-            rec.status = "error";
-            rec.finishedAt = Date.now();
-            rec.lastOutput = `Subagent follow-up failed: ${(err as Error).message}`;
-            return rec.lastOutput;
-          } finally {
-            rec.activePromise = null;
-            ctx.abortSignal?.removeEventListener("abort", onAbort);
-            this.persistIndex();
-          }
-        })();
-        rec.activePromise = followUpPromise;
-        const output = await followUpPromise;
-        return { output, isError: followUpIsError };
+        const res = await this.sendFollowUp(args.agent_id, args.message, {
+          background: false,
+          abortSignal: ctx.abortSignal,
+        });
+        return { output: res.output, isError: res.isError };
       },
     };
 

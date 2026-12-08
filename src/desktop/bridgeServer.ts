@@ -1375,15 +1375,58 @@ export async function startDesktopBridgeServer(
         return;
       }
 
-      if (method === "GET" && pathname.startsWith("/api/subagents/")) {
-        const subId = decodeURIComponent(pathname.slice("/api/subagents/".length)).trim();
-        const detail = controller.subagentRunner.getDetail(subId);
-        if (!detail) {
-          sendJson(res, 404, { error: `Subagent "${subId}" not found` });
+      if (pathname.startsWith("/api/subagents/")) {
+        const rest = pathname.slice("/api/subagents/".length);
+        const slashIdx = rest.indexOf("/");
+        const subId = decodeURIComponent(slashIdx === -1 ? rest : rest.slice(0, slashIdx)).trim();
+        const subAction = slashIdx === -1 ? "" : rest.slice(slashIdx + 1);
+
+        if (method === "GET" && !subAction) {
+          const detail = controller.subagentRunner.getDetail(subId);
+          if (!detail) {
+            sendJson(res, 404, { error: `Subagent "${subId}" not found` });
+            return;
+          }
+          sendJson(res, 200, { detail });
           return;
         }
-        sendJson(res, 200, { detail });
-        return;
+
+        if (method === "GET" && subAction === "worktree-diff") {
+          const wtDiff = controller.subagentRunner.getWorktreeDiff(subId);
+          sendJson(res, 200, { worktree: wtDiff });
+          return;
+        }
+
+        if (method === "POST" && subAction === "worktree-merge") {
+          const body = await readJsonBody(req);
+          const cleanup = body.cleanup !== false;
+          const result = controller.subagentRunner.mergeWorktree(subId, { cleanup });
+          sendJson(res, result.ok ? 200 : 400, { ...result, state: buildStateSnapshot() });
+          return;
+        }
+
+        if (method === "POST" && subAction === "worktree-discard") {
+          const result = controller.subagentRunner.discardWorktree(subId);
+          sendJson(res, result.ok ? 200 : 400, { ...result, state: buildStateSnapshot() });
+          return;
+        }
+
+        if (method === "POST" && subAction === "followup") {
+          const body = await readJsonBody(req);
+          const message = String(body.message ?? "").trim();
+          if (!message) {
+            sendJson(res, 400, { ok: false, error: "追问内容不能为空" });
+            return;
+          }
+          const result = await controller.subagentRunner.sendFollowUp(subId, message, { background: true });
+          sendJson(res, result.ok ? 200 : 400, {
+            ok: result.ok,
+            message: result.output,
+            error: result.ok ? undefined : result.output,
+            state: buildStateSnapshot(),
+          });
+          return;
+        }
       }
 
       if (method === "POST" && pathname === "/api/tasks/clear-done") {
