@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import type { AppState } from "../types";
 import { computePlanProgress, getBlockingStepIds } from "../lib/workbenchUtils";
+import { formatSubagentDisplayName, formatSubagentRoleLabel, formatSubagentStep } from "../lib/activityModel";
 import { MarkdownView } from "./MarkdownView";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -126,7 +127,7 @@ export const SubagentDetailView: React.FC<{
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-[15px] font-semibold text-zinc-900 truncate">
-                {detail?.role || subagentId}
+                {formatSubagentDisplayName(detail?.role, detail?.task, subagentId)}
               </h2>
               {detail && (
                 <span
@@ -599,9 +600,11 @@ export const ActivityPopoverButton: React.FC<{
                           </span>
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
-                              <span className="truncate text-[13px] font-medium text-[var(--dc-text)]">{a.role}</span>
+                              <span className="truncate text-[13px] font-medium text-[var(--dc-text)]">
+                                {formatSubagentDisplayName(a.role, a.task, a.id)}
+                              </span>
                               <Badge tone={a.readOnly ? "neutral" : "warning"}>
-                                {a.readOnly ? "只读" : "读写"}
+                                {formatSubagentRoleLabel(a.role)} · {a.readOnly ? "只读" : "读写"}
                               </Badge>
                             </div>
                             {(a.lastStep || a.tokens > 0) && (
@@ -611,7 +614,7 @@ export const ActivityPopoverButton: React.FC<{
                                     {(a.tokens / 1000).toFixed(1)}k tok
                                   </span>
                                 )}
-                                {a.lastStep && <span className="truncate">{a.lastStep}</span>}
+                                {a.lastStep && <span className="truncate">{formatSubagentStep(a.lastStep)}</span>}
                               </div>
                             )}
                           </div>

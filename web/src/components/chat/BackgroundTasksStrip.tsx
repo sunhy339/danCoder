@@ -1,7 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { Bot, ChevronDown, ChevronUp, Globe, Loader2, RefreshCw, Square, Terminal, X } from "lucide-react";
 import type { AppState } from "../../types";
-import { fmtDuration } from "../../lib/activityModel";
+import {
+  fmtDuration,
+  formatSubagentDisplayName,
+  formatSubagentRoleLabel,
+  formatSubagentStep,
+} from "../../lib/activityModel";
 import { Badge, StatusDot } from "../ui/Badge";
 
 interface BackgroundTasksStripProps {
@@ -206,11 +211,17 @@ export const BackgroundTasksStrip: React.FC<BackgroundTasksStripProps> = ({
                 <div className="flex min-w-0 items-center gap-2">
                   <StatusDot tone="brand" pulse />
                   <Bot className="h-3.5 w-3.5 shrink-0 text-[var(--dc-brand)]" />
-                  <span className="truncate font-medium text-[var(--dc-text)]">{s.role}</span>
+                  <span className="truncate font-medium text-[var(--dc-text)]">
+                    {formatSubagentDisplayName(s.role, s.task, s.id)}
+                  </span>
                   <Badge tone={s.readOnly ? "neutral" : "warning"}>
-                    {s.readOnly ? "只读" : "读写"}
+                    {formatSubagentRoleLabel(s.role)} · {s.readOnly ? "只读" : "读写"}
                   </Badge>
-                  {s.lastStep && <span className="truncate text-[11.5px] text-[var(--dc-muted)]">{s.lastStep}</span>}
+                  {s.lastStep && (
+                    <span className="truncate text-[11.5px] text-[var(--dc-muted)]">
+                      {formatSubagentStep(s.lastStep)}
+                    </span>
+                  )}
                 </div>
                 <div className="flex shrink-0 items-center gap-2 font-mono text-[11px] text-[var(--dc-muted)] tabular-nums">
                   {typeof s.traceCount === "number" && s.traceCount > 0 && <span>{s.traceCount} 步</span>}

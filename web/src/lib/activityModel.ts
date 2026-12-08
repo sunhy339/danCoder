@@ -55,6 +55,50 @@ export function countOutputLines(output?: string): number {
   return trimmed.split("\n").length;
 }
 
+export function formatSubagentRoleLabel(role?: string): string {
+  const r = (role ?? "").trim();
+  const lower = r.toLowerCase();
+  if (!r || lower === "general-purpose" || lower === "general") return "通用实现";
+  if (lower === "explore") return "代码探索";
+  if (lower === "plan") return "架构规划";
+  if (lower === "verification" || lower === "verify") return "独立验收";
+  return r;
+}
+
+export function formatSubagentDisplayName(role?: string, task?: string, fallbackId?: string): string {
+  const roleLabel = formatSubagentRoleLabel(role);
+  const cleanedTask = (task ?? "")
+    .replace(/\s+/g, " ")
+    .replace(/^(?:please\s+)?(?:implement\s+only|implement|create|build|write|verify|inspect|check|add|update|fix)\s+/i, "")
+    .trim();
+  if (cleanedTask) {
+    const maxLen = 32;
+    const preview =
+      cleanedTask.length <= maxLen
+        ? cleanedTask
+        : `${cleanedTask.slice(0, maxLen).replace(/\s+\S*$/, "").trim() || cleanedTask.slice(0, maxLen)}…`;
+    return preview;
+  }
+  return roleLabel || fallbackId || "子代理";
+}
+
+export function formatSubagentStep(step?: string): string {
+  if (!step) return "";
+  return step
+    .replace(/^\[(?:ok|err)\s+\d+(?:\.\d+)?m?s\]\s*/i, "")
+    .replace(/^write_file:\s*(?:Wrote\s+)?/i, "写入 ")
+    .replace(/^edit_file:\s*(?:Edited\s+)?/i, "编辑 ")
+    .replace(/^read_file:\s*/i, "读取 ")
+    .replace(/^run_shell:\s*(?:STDOUT:\s*)?/i, "执行命令 ")
+    .trim();
+}
+
+function shortSubagentTag(id: string): string | undefined {
+  const clean = id.trim();
+  if (!clean) return undefined;
+  return `#${clean.replace(/^sub_/i, "").slice(0, 8)}`;
+}
+
 export function parseShellOutput(
   raw: string,
   isError: boolean,
@@ -147,14 +191,11 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
       (typeof args.task === "string" && args.task) ||
       (typeof args.description === "string" && args.description) ||
       "";
-    const taskOneLine = rawTask.replace(/\s+/g, " ").trim();
-    const taskPreview =
-      taskOneLine.length <= 48
-        ? taskOneLine
-        : `${taskOneLine.slice(0, 48).replace(/\s+\S*$/, "").trim() || taskOneLine.slice(0, 48)}…`;
+    const title = formatSubagentDisplayName(role, rawTask);
+    const roleLabel = formatSubagentRoleLabel(role);
     return {
       category: "subagent",
-      label: taskPreview ? `派发子代理 [${role}] · ${taskPreview}` : `派发子代理 [${role}]`,
+      label: rawTask.trim() ? `派发子代理 · ${title}` : `派发子代理 · ${roleLabel}`,
       metaRight: args.background ? "后台并行" : undefined,
     };
   }
@@ -162,20 +203,24 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
     const id = (typeof args.agent_id === "string" && args.agent_id) || "";
     return {
       category: "subagent",
-      label: args.wait
-        ? id
-          ? `等待子代理 ${id.slice(0, 18)}`
-          : "等待子代理完成"
-        : id
-          ? `查看子代理 ${id.slice(0, 18)}`
-          : "查看子代理状态",
+      label: args.wait ? "等待子代理完成" : "查看子代理进度",
+      metaRight: shortSubagentTag(id),
     };
   }
   if (lowerName === "send_subagent_message") {
     const id = (typeof args.agent_id === "string" && args.agent_id) || "";
     return {
       category: "subagent",
-      label: id ? `向子代理 ${id.slice(0, 18)} 发送追问` : "向子代理发送消息",
+      label: "向子代理发送追问",
+      metaRight: shortSubagentTag(id),
+    };
+  }
+  if (lowerName === "stop_subagent") {
+    const id = (typeof args.agent_id === "string" && args.agent_id) || "";
+    return {
+      category: "subagent",
+      label: "终止子代理",
+      metaRight: shortSubagentTag(id),
     };
   }
   if (lowerName === "list_sessions") {
