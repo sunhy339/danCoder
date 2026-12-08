@@ -5,11 +5,12 @@ import { saveProjectSettings, saveUserProviderProfile, saveUserSettings } from "
 import { proxyFetch } from "../../core/proxyFetch.js";
 import {
   buildLocalSkillDetail,
+  browseClawHubSkills,
   fetchClawHubSkillDetail,
   fetchClawHubSkillFile,
   fetchSkillsShDetail,
   installClawHubSkillBundle,
-  searchClawHubSkills,
+  type ClawHubSortMode,
 } from "../skillMarketplace.js";
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 
@@ -292,9 +293,13 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
 
       if (method === "GET" && pathname === "/api/marketplace/clawhub") {
         const q = (parsedUrl.searchParams.get("q") ?? "").trim();
+        const cursor = (parsedUrl.searchParams.get("cursor") ?? "").trim() || undefined;
+        const sortRaw = (parsedUrl.searchParams.get("sort") ?? "").trim();
+        const sort: ClawHubSortMode =
+          sortRaw === "updated" || sortRaw === "stars" ? sortRaw : "downloads";
         try {
-          const skills = await searchClawHubSkills(q, 24);
-          sendJson(res, 200, { skills, source: "clawhub.ai" });
+          const { skills, nextCursor } = await browseClawHubSkills(q, 24, { cursor, sort });
+          sendJson(res, 200, { skills, nextCursor, source: "clawhub.ai" });
         } catch (err) {
           sendJson(res, 502, { skills: [], error: `ClawHub 市场请求失败: ${(err as Error).message}` });
         }
@@ -303,12 +308,13 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
 
       if (method === "GET" && pathname === "/api/marketplace/clawhub/detail") {
         const slug = (parsedUrl.searchParams.get("slug") ?? "").trim();
+        const owner = (parsedUrl.searchParams.get("owner") ?? "").trim() || undefined;
         if (!slug) {
           sendJson(res, 400, { error: "slug is required" });
           return true;
         }
         try {
-          const detail = await fetchClawHubSkillDetail(slug);
+          const detail = await fetchClawHubSkillDetail(slug, owner);
           sendJson(res, 200, { detail });
         } catch (err) {
           sendJson(res, 502, { error: `获取 ClawHub 详情失败: ${(err as Error).message}` });
@@ -319,12 +325,13 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
       if (method === "GET" && pathname === "/api/marketplace/clawhub/file") {
         const slug = (parsedUrl.searchParams.get("slug") ?? "").trim();
         const rel = (parsedUrl.searchParams.get("path") ?? "").trim();
+        const owner = (parsedUrl.searchParams.get("owner") ?? "").trim() || undefined;
         if (!slug || !rel) {
           sendJson(res, 400, { error: "slug and path are required" });
           return true;
         }
         try {
-          const content = await fetchClawHubSkillFile(slug, rel);
+          const content = await fetchClawHubSkillFile(slug, rel, owner);
           sendJson(res, 200, { path: rel, content });
         } catch (err) {
           sendJson(res, 502, { error: `读取技能文件失败: ${(err as Error).message}` });
@@ -335,13 +342,14 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
       if (method === "POST" && pathname === "/api/marketplace/clawhub/install") {
         const body = await readJsonBody(req);
         const slug = String(body.slug ?? "").trim();
+        const owner = typeof body.owner === "string" && body.owner.trim() ? body.owner.trim() : undefined;
         const scope = body.scope === "project" ? "project" : "user";
         if (!slug) {
           sendJson(res, 400, { error: "slug is required" });
           return true;
         }
         try {
-          const result = await installClawHubSkillBundle(slug, controller.config.workspaceRoot, scope);
+          const result = await installClawHubSkillBundle(slug, controller.config.workspaceRoot, scope, owner);
           controller.skillLoader.reload();
           sendJson(res, 200, { ok: true, ...result });
         } catch (err) {
@@ -434,13 +442,16 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
 
       if (method === "GET" && pathname === "/api/marketplace/mcp") {
         const q = (parsedUrl.searchParams.get("q") ?? "").trim();
+        const cursor = (parsedUrl.searchParams.get("cursor") ?? "").trim();
         try {
-          const url = q
-            ? `https://registry.modelcontextprotocol.io/v0/servers?limit=24&search=${encodeURIComponent(q)}`
-            : `https://registry.modelcontextprotocol.io/v0/servers?limit=24`;
+          const params = new URLSearchParams({ limit: "24" });
+          if (q) params.set("search", q);
+          if (cursor) params.set("cursor", cursor);
+          const url = `https://registry.modelcontextprotocol.io/v0/servers?${params.toString()}`;
           const r = await proxyFetch(url, { signal: AbortSignal.timeout(8000) });
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
           const data = (await r.json()) as {
+            metadata?: { nextCursor?: string | null };
             servers?: Array<{
               server?: {
                 name?: string;
@@ -480,7 +491,11 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
               websiteUrl: s.websiteUrl,
             });
           }
-          sendJson(res, 200, { servers: items, source: "registry.modelcontextprotocol.io" });
+          const nextCursor =
+            typeof data.metadata?.nextCursor === "string" && data.metadata.nextCursor
+              ? data.metadata.nextCursor
+              : undefined;
+          sendJson(res, 200, { servers: items, nextCursor, source: "registry.modelcontextprotocol.io" });
         } catch (err) {
           sendJson(res, 502, { servers: [], error: `官方 MCP Registry 请求失败: ${(err as Error).message}` });
         }

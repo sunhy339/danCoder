@@ -58,9 +58,13 @@ export const ConnectorsMarketplace: React.FC<{
   const [skills, setSkills] = useState<SkillEntry[]>([]);
   const [mcpServers, setMcpServers] = useState<McpServerEntry[]>([]);
   const [remoteMcps, setRemoteMcps] = useState<RemoteMcpItem[]>([]);
+  const [mcpNextCursor, setMcpNextCursor] = useState<string | null>(null);
   const [remoteSkills, setRemoteSkills] = useState<RemoteSkillItem[]>([]);
   const [clawhubSkills, setClawhubSkills] = useState<ClawHubSkillCard[]>([]);
+  const [clawhubNextCursor, setClawhubNextCursor] = useState<string | null>(null);
+  const [clawhubSort, setClawhubSort] = useState<"downloads" | "updated" | "stars">("downloads");
   const [remoteLoading, setRemoteLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [remoteError, setRemoteError] = useState<string | null>(null);
   const [mineSkillQuery, setMineSkillQuery] = useState("");
   const [mineSkillScope, setMineSkillScope] = useState<"all" | "user" | "project">("all");
@@ -127,12 +131,14 @@ export const ConnectorsMarketplace: React.FC<{
     let cancelled = false;
     setRemoteLoading(true);
     setRemoteError(null);
+    setMcpNextCursor(null);
     const t = setTimeout(() => {
       fetch(`/api/marketplace/mcp?q=${encodeURIComponent(search.trim())}`)
         .then((r) => r.json())
-        .then((d: { servers?: RemoteMcpItem[]; error?: string }) => {
+        .then((d: { servers?: RemoteMcpItem[]; nextCursor?: string; error?: string }) => {
           if (cancelled) return;
           setRemoteMcps(d.servers ?? []);
+          setMcpNextCursor(d.nextCursor || null);
           setRemoteError(d.error || null);
         })
         .catch((err) => {
@@ -148,19 +154,46 @@ export const ConnectorsMarketplace: React.FC<{
     };
   }, [tab, connSource, search]);
 
+  const loadMoreMcps = async () => {
+    if (!mcpNextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const r = await fetch(
+        `/api/marketplace/mcp?q=${encodeURIComponent(search.trim())}&cursor=${encodeURIComponent(mcpNextCursor)}`,
+      );
+      const d = (await r.json()) as { servers?: RemoteMcpItem[]; nextCursor?: string; error?: string };
+      if (d.error) {
+        toast.error(d.error);
+      } else {
+        setRemoteMcps((prev) => {
+          const seen = new Set(prev.map((x) => `${x.id}:${x.target}`));
+          const appended = (d.servers ?? []).filter((x) => !seen.has(`${x.id}:${x.target}`));
+          return [...prev, ...appended];
+        });
+        setMcpNextCursor(d.nextCursor || null);
+      }
+    } catch {
+      toast.error("加载更多 MCP 服务失败");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
   // Live online ClawHub search & popular list
   useEffect(() => {
     if (tab !== "skills" || skillSource !== "clawhub") return;
     let cancelled = false;
     setRemoteLoading(true);
     setRemoteError(null);
+    setClawhubNextCursor(null);
     const q = search.trim();
     const t = setTimeout(() => {
-      fetch(`/api/marketplace/clawhub?q=${encodeURIComponent(q)}`)
+      fetch(`/api/marketplace/clawhub?q=${encodeURIComponent(q)}&sort=${encodeURIComponent(clawhubSort)}`)
         .then((r) => r.json())
-        .then((d: { skills?: ClawHubSkillCard[]; error?: string }) => {
+        .then((d: { skills?: ClawHubSkillCard[]; nextCursor?: string; error?: string }) => {
           if (cancelled) return;
           setClawhubSkills(d.skills ?? []);
+          setClawhubNextCursor(d.nextCursor || null);
           setRemoteError(d.error || null);
         })
         .catch((err) => {
@@ -174,7 +207,32 @@ export const ConnectorsMarketplace: React.FC<{
       cancelled = true;
       clearTimeout(t);
     };
-  }, [tab, skillSource, search]);
+  }, [tab, skillSource, search, clawhubSort]);
+
+  const loadMoreClawHub = async () => {
+    if (!clawhubNextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const r = await fetch(
+        `/api/marketplace/clawhub?q=${encodeURIComponent(search.trim())}&sort=${encodeURIComponent(clawhubSort)}&cursor=${encodeURIComponent(clawhubNextCursor)}`,
+      );
+      const d = (await r.json()) as { skills?: ClawHubSkillCard[]; nextCursor?: string; error?: string };
+      if (d.error) {
+        toast.error(d.error);
+      } else {
+        setClawhubSkills((prev) => {
+          const seen = new Set(prev.map((x) => `${x.ownerHandle}:${x.slug}`));
+          const appended = (d.skills ?? []).filter((x) => !seen.has(`${x.ownerHandle}:${x.slug}`));
+          return [...prev, ...appended];
+        });
+        setClawhubNextCursor(d.nextCursor || null);
+      }
+    } catch {
+      toast.error("加载更多技能失败");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   // Live online Skills.sh search
   useEffect(() => {
@@ -204,10 +262,11 @@ export const ConnectorsMarketplace: React.FC<{
     };
   }, [tab, skillSource, search]);
 
-  const openClawHubDetail = async (slug: string) => {
+  const openClawHubDetail = async (slug: string, owner?: string) => {
     setDetailLoading(true);
     try {
-      const r = await fetch(`/api/marketplace/clawhub/detail?slug=${encodeURIComponent(slug)}`);
+      const ownerQuery = owner ? `&owner=${encodeURIComponent(owner)}` : "";
+      const r = await fetch(`/api/marketplace/clawhub/detail?slug=${encodeURIComponent(slug)}${ownerQuery}`);
       const d = (await r.json()) as { detail?: SkillDetailPayload; error?: string };
       if (r.ok && d.detail) {
         setActiveSkillDetail(d.detail);
@@ -279,14 +338,14 @@ export const ConnectorsMarketplace: React.FC<{
     });
   };
 
-  const installClawHubSkill = async (slug: string, scope: "user" | "project" = "user") => {
+  const installClawHubSkill = async (slug: string, scope: "user" | "project" = "user", owner?: string) => {
     if (installingSkill) return;
     setInstallingSkill(slug);
     try {
       const res = await fetch("/api/marketplace/clawhub/install", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ slug, scope }),
+        body: JSON.stringify({ slug, scope, owner }),
       });
       const data = (await res.json()) as { ok?: boolean; name?: string; filesInstalled?: number; error?: string };
       if (res.ok && data.ok) {
@@ -486,7 +545,7 @@ export const ConnectorsMarketplace: React.FC<{
         onBack={() => setActiveSkillDetail(null)}
         onInstall={async (scope) => {
           if (activeSkillDetail.sourceKind === "clawhub") {
-            await installClawHubSkill(activeSkillDetail.slug, scope);
+            await installClawHubSkill(activeSkillDetail.slug, scope, activeSkillDetail.authorHandle);
           } else if (activeSkillDetail.sourceKind === "skillsh" && activeSkillDetail.repoSource) {
             await installRemoteSkill(
               {
@@ -785,6 +844,19 @@ export const ConnectorsMarketplace: React.FC<{
                     ))}
                   </div>
                 )}
+                {!remoteLoading && mcpNextCursor && (
+                  <div className="flex justify-center pt-2">
+                    <button
+                      type="button"
+                      onClick={() => void loadMoreMcps()}
+                      disabled={loadingMore}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200/90 bg-white px-4 py-2 text-[12.5px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
+                    >
+                      {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      <span>{loadingMore ? "正在加载更多..." : `加载更多 MCP 服务（已加载 ${remoteMcps.length} 项）`}</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </>
@@ -863,20 +935,46 @@ export const ConnectorsMarketplace: React.FC<{
 
             {skillSource === "clawhub" ? (
               <div className="space-y-3">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {["", "planning", "browser", "github", "coding", "design", "research", "security"].map((topic) => (
-                    <button
-                      key={topic || "hot"}
-                      onClick={() => setSearch(topic)}
-                      className={`rounded-lg px-2.5 py-1 text-[12px] transition-colors cursor-pointer ${
-                        search.trim().toLowerCase() === topic
-                          ? "bg-zinc-900 font-medium text-white"
-                          : "bg-[#F4F4F5] text-zinc-600 hover:bg-zinc-200/70"
-                      }`}
-                    >
-                      {topic || "热门推荐"}
-                    </button>
-                  ))}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {["", "planning", "browser", "github", "coding", "design", "research", "security"].map((topic) => (
+                      <button
+                        key={topic || "hot"}
+                        onClick={() => setSearch(topic)}
+                        className={`rounded-lg px-2.5 py-1 text-[12px] transition-colors cursor-pointer ${
+                          search.trim().toLowerCase() === topic
+                            ? "bg-zinc-900 font-medium text-white"
+                            : "bg-[#F4F4F5] text-zinc-600 hover:bg-zinc-200/70"
+                        }`}
+                      >
+                        {topic || "热门推荐"}
+                      </button>
+                    ))}
+                  </div>
+                  {!search.trim() && (
+                    <div className="inline-flex items-center rounded-lg border border-zinc-200/80 bg-[#F4F4F5] p-0.5 text-[11.5px]">
+                      {(
+                        [
+                          ["downloads", "最热下载"],
+                          ["updated", "最新更新"],
+                          ["stars", "最多星标"],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setClawhubSort(key)}
+                          className={`rounded-md px-2 py-0.5 transition-colors cursor-pointer ${
+                            clawhubSort === key
+                              ? "bg-white font-medium text-zinc-900 shadow-[0_1px_2px_rgba(0,0,0,0.06)]"
+                              : "text-zinc-500 hover:text-zinc-800"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 {remoteError && (
                   <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-[12.5px] text-rose-700">
@@ -896,8 +994,8 @@ export const ConnectorsMarketplace: React.FC<{
                       const isBusy = installingSkill === item.slug;
                       return (
                         <div
-                          key={item.slug}
-                          onClick={() => void openClawHubDetail(item.slug)}
+                          key={`${item.ownerHandle}:${item.slug}`}
+                          onClick={() => void openClawHubDetail(item.slug, item.ownerHandle)}
                           className="flex flex-col justify-between rounded-2xl border border-zinc-200/90 bg-white p-4 transition-all hover:border-zinc-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.05)] cursor-pointer"
                         >
                           <div>
@@ -957,7 +1055,7 @@ export const ConnectorsMarketplace: React.FC<{
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  void installClawHubSkill(item.slug, "user");
+                                  void installClawHubSkill(item.slug, "user", item.ownerHandle);
                                 }}
                                 disabled={isBusy}
                                 className="inline-flex items-center gap-1 rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1 text-[12px] font-medium text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
@@ -970,6 +1068,19 @@ export const ConnectorsMarketplace: React.FC<{
                         </div>
                       );
                     })}
+                  </div>
+                )}
+                {!remoteLoading && clawhubNextCursor && (
+                  <div className="flex justify-center pt-2">
+                    <button
+                      type="button"
+                      onClick={() => void loadMoreClawHub()}
+                      disabled={loadingMore}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200/90 bg-white px-4 py-2 text-[12.5px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
+                    >
+                      {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      <span>{loadingMore ? "正在加载更多..." : `加载更多技能（已加载 ${clawhubSkills.length} 项）`}</span>
+                    </button>
                   </div>
                 )}
               </div>
@@ -1369,6 +1480,19 @@ export const ConnectorsMarketplace: React.FC<{
                           </div>
                         </div>
                       ))}
+                  </div>
+                )}
+                {!remoteLoading && mcpNextCursor && (
+                  <div className="flex justify-center pt-2">
+                    <button
+                      type="button"
+                      onClick={() => void loadMoreMcps()}
+                      disabled={loadingMore}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200/90 bg-white px-4 py-2 text-[12.5px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
+                    >
+                      {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      <span>{loadingMore ? "正在加载更多..." : `加载更多 MCP 服务（已加载 ${remoteMcps.length} 项）`}</span>
+                    </button>
                   </div>
                 )}
               </div>

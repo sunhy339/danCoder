@@ -222,7 +222,13 @@ export function analyzeSkillStaticRisks(skillMd: string, filePaths: string[]): S
   return risks;
 }
 
-export async function searchClawHubSkills(query: string, limit = 24): Promise<ClawHubSkillCard[]> {
+export type ClawHubSortMode = "downloads" | "updated" | "stars";
+
+export async function browseClawHubSkills(
+  query: string,
+  limit = 24,
+  options?: { cursor?: string; sort?: ClawHubSortMode },
+): Promise<{ skills: ClawHubSkillCard[]; nextCursor?: string }> {
   const q = query.trim();
   if (q) {
     const r = await fetch(`${CLAWHUB_BASE}/search?q=${encodeURIComponent(q)}&limit=${limit}`, {
@@ -276,14 +282,18 @@ export async function searchClawHubSkills(query: string, limit = 24): Promise<Cl
         featured: Boolean(item.featured),
       });
     }
-    return cards;
+    return { skills: cards };
   }
 
-  const r = await fetch(`${CLAWHUB_BASE}/skills?limit=${limit}&sort=downloads`, {
+  const sort: ClawHubSortMode =
+    options?.sort === "updated" || options?.sort === "stars" ? options.sort : "downloads";
+  const cursorParam = options?.cursor?.trim() ? `&cursor=${encodeURIComponent(options.cursor.trim())}` : "";
+  const r = await fetch(`${CLAWHUB_BASE}/skills?limit=${limit}&sort=${sort}${cursorParam}`, {
     signal: AbortSignal.timeout(9000),
   });
   if (!r.ok) throw new Error(`ClawHub list HTTP ${r.status}`);
   const data = (await r.json()) as {
+    nextCursor?: string | null;
     items?: Array<{
       ownerHandle?: string;
       slug: string;
@@ -296,7 +306,7 @@ export async function searchClawHubSkills(query: string, limit = 24): Promise<Cl
       latestVersion?: { version?: string; license?: string };
     }>;
   };
-  return (data.items ?? []).map((it) => ({
+  const skills = (data.items ?? []).map((it) => ({
     slug: it.slug,
     displayName: it.displayName || it.slug,
     summary: it.summary || "",
@@ -311,6 +321,15 @@ export async function searchClawHubSkills(query: string, limit = 24): Promise<Cl
     categories: it.categories ?? [],
     featured: false,
   }));
+  return {
+    skills,
+    nextCursor: typeof data.nextCursor === "string" && data.nextCursor ? data.nextCursor : undefined,
+  };
+}
+
+export async function searchClawHubSkills(query: string, limit = 24): Promise<ClawHubSkillCard[]> {
+  const res = await browseClawHubSkills(query, limit);
+  return res.skills;
 }
 
 const DETAIL_CACHE_TTL_MS = 10 * 60 * 1000;
@@ -331,26 +350,62 @@ function setCachedDetail(key: string, payload: SkillDetailPayload): SkillDetailP
   return payload;
 }
 
-export async function fetchClawHubSkillDetail(slug: string): Promise<SkillDetailPayload> {
+function appendOwnerParam(url: string, owner?: string): string {
+  const clean = (owner ?? "").trim().replace(/^@+/, "");
+  if (!clean) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}owner=${encodeURIComponent(clean)}`;
+}
+
+async function resolveAmbiguousOwnerFrom409(res: Response): Promise<string | null> {
+  if (res.status !== 409) return null;
+  try {
+    const body = (await res.json()) as { matches?: Array<{ ownerHandle?: string }> };
+    const first = body.matches?.find((m) => m.ownerHandle)?.ownerHandle;
+    return first ? first.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchClawHubSkillDetail(slug: string, owner?: string): Promise<SkillDetailPayload> {
   const safeSlug = slug.trim();
   if (!safeSlug || !/^[a-zA-Z0-9._-]+$/.test(safeSlug)) {
     throw new Error("Invalid ClawHub skill slug");
   }
-  const cacheKey = `clawhub:${safeSlug}`;
-  const cached = getCachedDetail(cacheKey);
+  let resolvedOwner = (owner ?? "").trim().replace(/^@+/, "");
+  const initialCacheKey = `clawhub:${resolvedOwner}:${safeSlug}`;
+  const cached = getCachedDetail(initialCacheKey);
   if (cached) return cached;
 
-  const [metaRes, versionsRes, skillMdRes] = await Promise.all([
-    fetch(`${CLAWHUB_BASE}/skills/${encodeURIComponent(safeSlug)}`, { signal: AbortSignal.timeout(9000) }),
-    fetch(`${CLAWHUB_BASE}/skills/${encodeURIComponent(safeSlug)}/versions?limit=20`, {
-      signal: AbortSignal.timeout(9000),
-    }).catch(() => null),
-    fetch(`${CLAWHUB_BASE}/skills/${encodeURIComponent(safeSlug)}/file?path=SKILL.md`, {
-      signal: AbortSignal.timeout(9000),
-    }).catch(() => null),
-  ]);
-
+  let metaRes = await fetch(appendOwnerParam(`${CLAWHUB_BASE}/skills/${encodeURIComponent(safeSlug)}`, resolvedOwner), {
+    signal: AbortSignal.timeout(9000),
+  });
+  if (metaRes.status === 409 && !resolvedOwner) {
+    const fallbackOwner = await resolveAmbiguousOwnerFrom409(metaRes);
+    if (fallbackOwner) {
+      resolvedOwner = fallbackOwner;
+      metaRes = await fetch(
+        appendOwnerParam(`${CLAWHUB_BASE}/skills/${encodeURIComponent(safeSlug)}`, resolvedOwner),
+        { signal: AbortSignal.timeout(9000) },
+      );
+    }
+  }
   if (!metaRes.ok) throw new Error(`ClawHub skill not found (${metaRes.status})`);
+
+  const cacheKey = `clawhub:${resolvedOwner}:${safeSlug}`;
+  const cachedResolved = getCachedDetail(cacheKey);
+  if (cachedResolved) return cachedResolved;
+
+  const [versionsRes, skillMdRes] = await Promise.all([
+    fetch(
+      appendOwnerParam(`${CLAWHUB_BASE}/skills/${encodeURIComponent(safeSlug)}/versions?limit=20`, resolvedOwner),
+      { signal: AbortSignal.timeout(9000) },
+    ).catch(() => null),
+    fetch(
+      appendOwnerParam(`${CLAWHUB_BASE}/skills/${encodeURIComponent(safeSlug)}/file?path=SKILL.md`, resolvedOwner),
+      { signal: AbortSignal.timeout(9000) },
+    ).catch(() => null),
+  ]);
   const meta = (await metaRes.json()) as {
     skill?: {
       slug?: string;
@@ -396,7 +451,10 @@ export async function fetchClawHubSkillDetail(slug: string): Promise<SkillDetail
   if (version && version !== "latest") {
     try {
       const vr = await fetch(
-        `${CLAWHUB_BASE}/skills/${encodeURIComponent(safeSlug)}/versions/${encodeURIComponent(version)}`,
+        appendOwnerParam(
+          `${CLAWHUB_BASE}/skills/${encodeURIComponent(safeSlug)}/versions/${encodeURIComponent(version)}`,
+          resolvedOwner || meta.owner?.handle,
+        ),
         { signal: AbortSignal.timeout(9000) },
       );
       if (vr.ok) versionDetail = (await vr.json()) as ClawHubVersionDetailResponse;
@@ -489,16 +547,20 @@ export async function fetchClawHubSkillDetail(slug: string): Promise<SkillDetail
   return setCachedDetail(cacheKey, payload);
 }
 
-export async function fetchClawHubSkillFile(slug: string, relPath: string): Promise<string> {
+export async function fetchClawHubSkillFile(slug: string, relPath: string, owner?: string): Promise<string> {
   const safeSlug = slug.trim();
   const cleanPath = relPath.replace(/^\/+/, "");
   if (!safeSlug || !cleanPath || cleanPath.includes("..")) {
     throw new Error("Invalid slug or file path");
   }
-  const r = await fetch(
-    `${CLAWHUB_BASE}/skills/${encodeURIComponent(safeSlug)}/file?path=${encodeURIComponent(cleanPath)}`,
-    { signal: AbortSignal.timeout(9000) },
-  );
+  const baseFileUrl = `${CLAWHUB_BASE}/skills/${encodeURIComponent(safeSlug)}/file?path=${encodeURIComponent(cleanPath)}`;
+  let r = await fetch(appendOwnerParam(baseFileUrl, owner), { signal: AbortSignal.timeout(9000) });
+  if (r.status === 409 && !owner) {
+    const fallbackOwner = await resolveAmbiguousOwnerFrom409(r);
+    if (fallbackOwner) {
+      r = await fetch(appendOwnerParam(baseFileUrl, fallbackOwner), { signal: AbortSignal.timeout(9000) });
+    }
+  }
   if (!r.ok) throw new Error(`File fetch failed (${r.status})`);
   return (await r.text()).slice(0, 120_000);
 }
@@ -510,8 +572,10 @@ export async function installClawHubSkillBundle(
   slug: string,
   workspaceRoot: string,
   scope: "project" | "user",
+  owner?: string,
 ): Promise<{ name: string; dir: string; filesInstalled: number }> {
-  const detail = await fetchClawHubSkillDetail(slug);
+  const detail = await fetchClawHubSkillDetail(slug, owner);
+  const resolvedOwner = detail.authorHandle || owner;
   const safeName = slug.replace(/[^a-zA-Z0-9_-]/g, "-").toLowerCase();
   const targetDir =
     scope === "project"
@@ -536,7 +600,7 @@ export async function installClawHubSkillBundle(
     await Promise.all(
       batch.map(async (f) => {
         try {
-          const content = await fetchClawHubSkillFile(slug, f.path);
+          const content = await fetchClawHubSkillFile(slug, f.path, resolvedOwner);
           const abs = path.resolve(targetDir, f.path);
           if (abs !== targetDir && !abs.startsWith(targetDir + path.sep)) return;
           fs.mkdirSync(path.dirname(abs), { recursive: true });

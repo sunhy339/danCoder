@@ -166,8 +166,9 @@ export const SkillDetailView: React.FC<SkillDetailViewProps> = ({
     const load = async () => {
       try {
         if (detail.sourceKind === "clawhub") {
+          const ownerQuery = detail.authorHandle ? `&owner=${encodeURIComponent(detail.authorHandle)}` : "";
           const r = await fetch(
-            `/api/marketplace/clawhub/file?slug=${encodeURIComponent(detail.slug)}&path=${encodeURIComponent(selectedFile)}`,
+            `/api/marketplace/clawhub/file?slug=${encodeURIComponent(detail.slug)}&path=${encodeURIComponent(selectedFile)}${ownerQuery}`,
           );
           const d = (await r.json()) as { content?: string; error?: string };
           if (!cancelled) setFileContent(d.content ?? d.error ?? "(无法读取)");
