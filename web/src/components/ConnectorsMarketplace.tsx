@@ -23,6 +23,7 @@ import { toast } from "sonner";
 import type { AppState } from "../types";
 import { SkillDetailView, type SkillDetailPayload } from "./SkillDetailView";
 import { SelfEvolutionPanel } from "./SelfEvolutionPanel";
+import { PluginBundleSection } from "./PluginBundleSection";
 
 import {
   CONNECTOR_CATEGORIES,
@@ -1565,9 +1566,17 @@ export const ConnectorsMarketplace: React.FC<{
               )
             )}
 
-            {/* Sub-tab 3: Runtime Plugins (Mini-Cordis) */}
+            {/* Sub-tab 3: Composite Plugin Bundles + Runtime Plugins (Mini-Cordis) */}
             {mineSubTab === "plugins" && (
-              state.plugins.length === 0 ? (
+              <>
+                <PluginBundleSection
+                  workspaceRoot={state.workspaceRoot}
+                  onRefreshAll={() => {
+                    void loadSkills();
+                    void loadMcpList();
+                  }}
+                />
+                {state.plugins.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-zinc-200 bg-[#FAFAFA] py-14 text-center space-y-2.5">
                   <div className="text-[13.5px] font-medium text-zinc-600">暂无自定义运行时插件</div>
                   <div className="text-[12px] text-zinc-400">
@@ -1617,7 +1626,8 @@ export const ConnectorsMarketplace: React.FC<{
                     </div>
                   ))}
                 </div>
-              )
+                )}
+              </>
             )}
           </div>
         )}

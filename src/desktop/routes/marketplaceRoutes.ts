@@ -12,6 +12,12 @@ import {
   installClawHubSkillBundle,
   type ClawHubSortMode,
 } from "../skillMarketplace.js";
+import {
+  inspectBundleSource,
+  installPluginBundle,
+  listInstalledBundles,
+  uninstallPluginBundle,
+} from "../../extensions/pluginBundleManager.js";
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 
 export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolean> {
@@ -569,6 +575,70 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
         controller.config.mcpServers = nextList;
         saveProjectSettings(controller.config.workspaceRoot, { mcpServers: nextList });
         sendJson(res, 200, { ok: true, message: `Saved MCP server "${name}" to .dancoder/settings.json (restart session to connect).`, state: buildStateSnapshot() });
+        return true;
+      }
+
+      if (method === "GET" && pathname === "/api/bundles") {
+        const bundles = listInstalledBundles(controller.config.workspaceRoot);
+        sendJson(res, 200, { bundles });
+        return true;
+      }
+
+      if (method === "POST" && pathname === "/api/bundles/inspect") {
+        const body = await readJsonBody(req);
+        const source = String(body.source ?? "").trim();
+        const inspected = await inspectBundleSource(source);
+        if (!inspected.ok) {
+          sendJson(res, 400, { ok: false, error: inspected.error });
+          return true;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          manifest: inspected.manifest,
+          sourceKind: inspected.parsed.kind,
+          resolvedBranch: inspected.resolvedBranch,
+        });
+        return true;
+      }
+
+      if (method === "POST" && pathname === "/api/bundles/install") {
+        const body = await readJsonBody(req);
+        const source = String(body.source ?? "").trim();
+        const configValues =
+          body.configValues && typeof body.configValues === "object" && !Array.isArray(body.configValues)
+            ? Object.fromEntries(
+                Object.entries(body.configValues as Record<string, unknown>).map(([k, v]) => [k, String(v ?? "")]),
+              )
+            : {};
+        const result = await installPluginBundle(controller.config.workspaceRoot, source, configValues);
+        if (!result.ok) {
+          sendJson(res, 400, { ok: false, error: result.error });
+          return true;
+        }
+        controller.skillLoader.reload();
+        sendJson(res, 200, {
+          ok: true,
+          record: result.record,
+          bundles: listInstalledBundles(controller.config.workspaceRoot),
+          state: buildStateSnapshot(),
+        });
+        return true;
+      }
+
+      if (method === "DELETE" && pathname === "/api/bundles") {
+        const slug = (parsedUrl.searchParams.get("slug") || "").trim();
+        const result = uninstallPluginBundle(controller.config.workspaceRoot, slug);
+        if (!result.ok) {
+          sendJson(res, 400, { ok: false, error: result.error });
+          return true;
+        }
+        controller.skillLoader.reload();
+        sendJson(res, 200, {
+          ok: true,
+          message: result.message,
+          bundles: listInstalledBundles(controller.config.workspaceRoot),
+          state: buildStateSnapshot(),
+        });
         return true;
       }
 
