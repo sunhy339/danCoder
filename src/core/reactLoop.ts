@@ -300,7 +300,7 @@ export class ReActLoop {
       }
 
       step += 1;
-      if (step > stepLimit) {
+      if (stepLimit > 0 && step > stepLimit) {
         const decision = await this.eventBus.requestContinue(
           `Reached ${stepLimit} steps in this turn. Continue running?`,
           step - 1,

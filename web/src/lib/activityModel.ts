@@ -210,12 +210,34 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
       (typeof args.command === "string" && args.command) ||
       (typeof args.cmd === "string" && args.cmd) ||
       item.toolName;
+    const cwd = typeof args.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : "";
     const shortCmd = cmd.trim().replace(/\s+/g, " ");
     const { cleanOutput } = parseShellOutput(item.output || "", item.status === "error");
     const lines = countOutputLines(cleanOutput);
+
+    let shellLabel: string;
+    const isHereString = /^@['"]/.test(cmd.trim()) || /<<-?\s*['"]?[A-Z_]+['"]?/.test(cmd);
+    const isInlineScript =
+      isHereString ||
+      (/\b(?:node|python3?|py)\s+-[ec]\s+/i.test(shortCmd) && shortCmd.length > 72);
+
+    if (isInlineScript) {
+      if (/playwright|chromium|puppeteer|CDP|newCDPSession/i.test(cmd)) {
+        shellLabel = cwd ? `运行浏览器检查脚本 · ${cwd}` : "运行浏览器检查脚本";
+      } else if (/\|\s*node\b|\bnode\s+-e\b/i.test(cmd)) {
+        shellLabel = cwd ? `运行 Node 脚本 · ${cwd}` : "运行 Node 脚本";
+      } else if (/\|\s*python|\bpython3?\s+-c\b/i.test(cmd)) {
+        shellLabel = cwd ? `运行 Python 脚本 · ${cwd}` : "运行 Python 脚本";
+      } else {
+        shellLabel = cwd ? `运行内联脚本 · ${cwd}` : "运行内联脚本";
+      }
+    } else {
+      shellLabel = shortCmd.length > 68 ? `${shortCmd.slice(0, 68)}…` : shortCmd;
+    }
+
     return {
       category: cat,
-      label: shortCmd.length > 68 ? `${shortCmd.slice(0, 68)}…` : shortCmd,
+      label: shellLabel,
       metaRight: lines > 0 ? `${lines} 行输出` : undefined,
     };
   }

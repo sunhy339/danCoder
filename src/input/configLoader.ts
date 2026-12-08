@@ -292,7 +292,7 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
       userSettings.compactThresholdRatio ??
       0.8,
     maxStepsPerTurn:
-      overrides.maxStepsPerTurn ?? projectSettings.maxStepsPerTurn ?? userSettings.maxStepsPerTurn ?? 80,
+      overrides.maxStepsPerTurn ?? projectSettings.maxStepsPerTurn ?? userSettings.maxStepsPerTurn ?? 0,
     toolOutputMaxLines:
       overrides.toolOutputMaxLines ?? projectSettings.toolOutputMaxLines ?? userSettings.toolOutputMaxLines ?? 200,
     toolOutputMaxBytes:
