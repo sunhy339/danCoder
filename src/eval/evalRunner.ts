@@ -6,7 +6,13 @@ import type { LLMProvider, LLMRequestPayload, PermissionMode, StreamChunk } from
 import { loadConfig } from "../input/configLoader.js";
 import { AgentController } from "../input/agentController.js";
 import { SWE_EVAL_CASES } from "./sweCases.js";
-import { formatHarnessBenchmarkMarkdown, runHarnessRegressionBenchmark } from "./harnessRegressionSuite.js";
+import {
+  compareHarnessReports,
+  formatHarnessBenchmarkMarkdown,
+  loadHarnessBaseline,
+  runHarnessRegressionBenchmark,
+  saveHarnessBaseline,
+} from "./harnessRegressionSuite.js";
 
 export type EvalDimension =
   | "localization"
@@ -1165,19 +1171,32 @@ if (isDirectRun) {
   const suiteArg = process.argv.find((a) => a.startsWith("--suite="))?.split("=")[1] ?? "builtin";
   const trialsArg = Number(process.argv.find((a) => a.startsWith("--trials="))?.split("=")[1] ?? "1");
   const reportPath = process.argv.find((a) => a.startsWith("--report="))?.split("=")[1];
+  const saveBaseline = process.argv.includes("--save-baseline");
   if (suiteArg === "harness") {
     runHarnessRegressionBenchmark()
       .then((report) => {
+        const baseline = loadHarnessBaseline(process.cwd());
+        const diff = baseline ? compareHarnessReports(report, baseline) : null;
         console.log(`\n=== DanCoder Harness Regression Benchmark (${report.passed}/${report.total}, ${report.totalDurationMs}ms) ===`);
         for (const r of report.results) {
           console.log(`[${r.passed ? "PASS" : "FAIL"}] ${r.id.padEnd(36)} | ${String(r.durationMs).padStart(4)}ms | ${r.detail}`);
         }
+        if (diff) {
+          const ratePct = `${diff.passRateDelta >= 0 ? "+" : ""}${Math.round(diff.passRateDelta * 100)}%`;
+          const durStr = `${diff.durationDeltaMs >= 0 ? "+" : ""}${diff.durationDeltaMs}ms`;
+          console.log(`\nBaseline Diff (vs ${diff.baselineGeneratedAt}): passRate ${ratePct} | duration ${durStr} | regressions: ${diff.regressions.length}`);
+        }
+        if (saveBaseline) {
+          const savedPath = saveHarnessBaseline(process.cwd(), report);
+          console.log(`Saved Harness baseline to: ${savedPath}`);
+        }
         if (reportPath) {
           fs.mkdirSync(path.dirname(path.resolve(reportPath)), { recursive: true });
-          fs.writeFileSync(reportPath, formatHarnessBenchmarkMarkdown(report), "utf8");
+          fs.writeFileSync(reportPath, formatHarnessBenchmarkMarkdown(report, diff), "utf8");
           console.log(`\nSaved Markdown harness report to: ${path.resolve(reportPath)}`);
         }
-        process.exit(report.passed === report.total ? 0 : 1);
+        const hasRegression = Boolean(diff && diff.regressions.length > 0);
+        process.exit(report.passed === report.total && !hasRegression ? 0 : 1);
       })
       .catch((err) => {
         console.error("Harness benchmark failed:", err);

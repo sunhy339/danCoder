@@ -53,6 +53,29 @@ export const SelfEvolutionPanel: React.FC<{ onSkillsMutated?: () => void }> = ({
   const [running, setRunning] = useState(false);
   const [busySlug, setBusySlug] = useState<string | null>(null);
   const [expandedSlug, setExpandedSlug] = useState<string | null>(null);
+  const [knowledgeTelemetry, setKnowledgeTelemetry] = useState<{
+    skills: Array<{ name: string; hits: number; lastHitAt: number | null; stale: boolean }>;
+    memories: Array<{ name: string; hits: number; lastHitAt: number | null; stale: boolean }>;
+    totals: {
+      totalSkills: number;
+      activeSkills: number;
+      staleSkills: number;
+      totalMemories: number;
+      activeMemories: number;
+      staleMemories: number;
+    };
+  } | null>(null);
+
+  const loadKnowledgeTelemetry = async () => {
+    try {
+      const res = await fetch("/api/telemetry/knowledge");
+      if (!res.ok) return;
+      const data = (await res.json()) as { telemetry?: typeof knowledgeTelemetry };
+      if (data.telemetry) setKnowledgeTelemetry(data.telemetry);
+    } catch {
+      // ignore
+    }
+  };
 
   const loadHistory = async () => {
     try {
@@ -70,6 +93,7 @@ export const SelfEvolutionPanel: React.FC<{ onSkillsMutated?: () => void }> = ({
 
   useEffect(() => {
     void loadHistory();
+    void loadKnowledgeTelemetry();
   }, []);
 
   const handleRun = async () => {
@@ -157,6 +181,54 @@ export const SelfEvolutionPanel: React.FC<{ onSkillsMutated?: () => void }> = ({
           <span>{running ? "分析中..." : "分析近期会话"}</span>
         </button>
       </div>
+
+      {/* Knowledge Hit-Rate Telemetry */}
+      {knowledgeTelemetry && (knowledgeTelemetry.totals.totalSkills > 0 || knowledgeTelemetry.totals.totalMemories > 0) && (
+        <div className="rounded-2xl border border-zinc-200/80 bg-white px-4 py-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+            <span className="font-semibold text-zinc-800">技能与记忆命中率观测</span>
+            <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-zinc-500">
+              <span>
+                Skills 活跃 <strong className="text-emerald-700">{knowledgeTelemetry.totals.activeSkills}</strong>/{knowledgeTelemetry.totals.totalSkills}
+                {knowledgeTelemetry.totals.staleSkills > 0 && (
+                  <span className="ml-1 text-amber-600">（{knowledgeTelemetry.totals.staleSkills} 项长期未命中）</span>
+                )}
+              </span>
+              <span>
+                Memory 活跃 <strong className="text-emerald-700">{knowledgeTelemetry.totals.activeMemories}</strong>/{knowledgeTelemetry.totals.totalMemories}
+              </span>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {knowledgeTelemetry.skills.slice(0, 8).map((s) => (
+              <span
+                key={`sk:${s.name}`}
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] ${
+                  s.stale
+                    ? "border-zinc-200 bg-zinc-50 text-zinc-400"
+                    : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                }`}
+              >
+                <span>@{s.name}</span>
+                <span className="opacity-75">×{s.hits}</span>
+              </span>
+            ))}
+            {knowledgeTelemetry.memories.slice(0, 6).map((m) => (
+              <span
+                key={`mem:${m.name}`}
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] ${
+                  m.stale
+                    ? "border-zinc-200 bg-zinc-50 text-zinc-400"
+                    : "border-blue-200 bg-blue-50 text-blue-700"
+                }`}
+              >
+                <span>mem:{m.name}</span>
+                <span className="opacity-75">×{m.hits}</span>
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
 
       {loading ? (
         <div className="flex items-center justify-center py-14 text-[13px] text-zinc-400">

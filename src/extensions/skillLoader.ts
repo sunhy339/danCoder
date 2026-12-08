@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import type { HookCommandRule, HookEventName, ToolDefinition } from "../contracts/types.js";
+import type { KnowledgeTelemetryStore } from "./knowledgeTelemetry.js";
 
 const VALID_HOOK_EVENTS = new Set<HookEventName>([
   "SessionStart",
@@ -208,6 +209,11 @@ function parseFrontmatter(raw: string): {
 export class SkillLoader {
   private skills = new Map<string, SkillMeta>();
   private activatedConditionalSkills = new Set<string>();
+  private telemetry?: KnowledgeTelemetryStore;
+
+  setTelemetry(telemetry: KnowledgeTelemetryStore): void {
+    this.telemetry = telemetry;
+  }
   /** Ordered list of all skill names activated in the current session (via load_skill or path match), preserved across compactions. */
   private invokedSkillOrder: string[] = [];
 
@@ -365,6 +371,7 @@ export class SkillLoader {
       if (hit) {
         this.activatedConditionalSkills.add(skill.name);
         this.recordSkillInvoked(skill.name);
+        this.telemetry?.recordHit("skill", skill.name, "conditional_path");
         matched.push(skill);
       }
     }
@@ -436,6 +443,7 @@ export class SkillLoader {
           return { output: `Skill "${args.name}" has empty or unreadable SKILL.md.`, isError: true };
         }
         this.recordSkillInvoked(meta.name);
+        this.telemetry?.recordHit("skill", meta.name, "load_skill");
         onSkillActivated?.(meta);
         return {
           output: `<skill name="${meta.name}" source="${meta.filePath}">\n${body}\n</skill>`,

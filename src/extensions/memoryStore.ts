@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { ToolDefinition } from "../contracts/types.js";
+import type { KnowledgeTelemetryStore } from "./knowledgeTelemetry.js";
 
 export const MAX_MEMORY_INDEX_LINES = 200;
 export const MAX_MEMORY_INDEX_BYTES = 25_000;
@@ -124,10 +125,15 @@ function sanitizeTopic(topic: string): string {
 export class MemoryStore {
   readonly memoryDir: string;
   readonly indexPath: string;
+  private telemetry?: KnowledgeTelemetryStore;
 
   constructor(workspaceRoot: string) {
     this.memoryDir = path.join(workspaceRoot, ".dancoder", "memory");
     this.indexPath = path.join(this.memoryDir, "MEMORY.md");
+  }
+
+  setTelemetry(telemetry: KnowledgeTelemetryStore): void {
+    this.telemetry = telemetry;
   }
 
   private ensureDir(): void {
@@ -357,6 +363,7 @@ export class MemoryStore {
     const parts: string[] = [];
     for (const m of matches) {
       alreadySurfaced.add(m.topic);
+      this.telemetry?.recordHit("memory", m.topic, "relevant_recall", nowMs);
       const snippet = m.content.length > 1500 ? `${m.content.slice(0, 1500)}\n...(truncated; use memory_read for full topic)` : m.content;
       const header = m.freshnessNote ? `${m.freshnessNote}\n` : "";
       parts.push(`### Memory: ${m.topic}\n${header}${snippet}`);
@@ -415,6 +422,7 @@ export class MemoryStore {
             isError: true,
           };
         }
+        this.telemetry?.recordHit("memory", args.topic, "memory_read");
         return {
           output: loaded.freshnessNote ? `${loaded.freshnessNote}\n\n${loaded.content}` : loaded.content,
         };

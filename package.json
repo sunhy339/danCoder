@@ -20,7 +20,8 @@
     "typecheck": "tsc --noEmit && tsc -p web/tsconfig.json --noEmit",
     "test": "vitest run",
     "eval": "tsx src/eval/evalRunner.ts",
-    "eval:harness": "tsx src/eval/evalRunner.ts --suite=harness"
+    "eval:harness": "tsx src/eval/evalRunner.ts --suite=harness",
+    "eval:harness:baseline": "tsx src/eval/evalRunner.ts --suite=harness --save-baseline"
   },
   "dependencies": {
     "@larksuiteoapi/node-sdk": "^1.77.0",

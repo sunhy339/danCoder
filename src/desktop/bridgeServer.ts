@@ -1443,6 +1443,14 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      if (method === "GET" && pathname === "/api/telemetry/knowledge") {
+        const knownSkills = controller.skillLoader.listSkills().map((s) => s.name);
+        const knownMemories = controller.memoryStore.listTopics();
+        const telemetry = controller.knowledgeTelemetry.summarize(knownSkills, knownMemories);
+        sendJson(res, 200, { telemetry });
+        return;
+      }
+
       if (method === "POST" && pathname === "/api/evolve/run") {
         try {
           const report = await controller.runEvolutionCycle(10);

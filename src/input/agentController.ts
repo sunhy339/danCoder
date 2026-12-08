@@ -39,6 +39,7 @@ import { ToolPipeline } from "../tools/toolPipeline.js";
 import { BrowserController } from "../tools/browserController.js";
 import { SkillLoader } from "../extensions/skillLoader.js";
 import { MemoryStore } from "../extensions/memoryStore.js";
+import { KnowledgeTelemetryStore } from "../extensions/knowledgeTelemetry.js";
 import { AutoMemoryExtractor } from "../extensions/autoMemoryExtractor.js";
 import { AutoDreamConsolidator } from "../extensions/autoDream.js";
 import {
@@ -92,6 +93,7 @@ export class AgentController {
   readonly permissionGate: PermissionGate;
   skillLoader: SkillLoader;
   memoryStore: MemoryStore;
+  knowledgeTelemetry: KnowledgeTelemetryStore;
   readonly mcpClient: McpClientManager;
   readonly planTracker: PlanTracker;
   checkpointManager: CheckpointManager;
@@ -159,6 +161,9 @@ export class AgentController {
     );
     this.skillLoader = new SkillLoader(config.workspaceRoot);
     this.memoryStore = new MemoryStore(config.workspaceRoot);
+    this.knowledgeTelemetry = new KnowledgeTelemetryStore(config.workspaceRoot);
+    this.skillLoader.setTelemetry(this.knowledgeTelemetry);
+    this.memoryStore.setTelemetry(this.knowledgeTelemetry);
     this.mcpClient = new McpClientManager(config.mcpServers);
     this.repoMapEngine = new RepoMapEngine(config.workspaceRoot);
     this.contextManager = new ContextManager(config, [
@@ -1267,6 +1272,9 @@ export class AgentController {
 
     this.skillLoader = new SkillLoader(resolved);
     this.memoryStore = new MemoryStore(resolved);
+    this.knowledgeTelemetry = new KnowledgeTelemetryStore(resolved);
+    this.skillLoader.setTelemetry(this.knowledgeTelemetry);
+    this.memoryStore.setTelemetry(this.knowledgeTelemetry);
     this.surfacedMemoryTopics.clear();
     this.diagnosticsEngine = new DiagnosticsEngine(resolved);
     this.repoMapEngine = new RepoMapEngine(resolved);
