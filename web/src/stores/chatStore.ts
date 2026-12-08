@@ -12,6 +12,7 @@ export interface AgentRuntimeStatus {
 export interface QueuedSteerItem {
   id: string;
   text: string;
+  images?: Array<{ path: string; mimeType: string; dataUrl: string }>;
 }
 
 export interface SessionTabItem {

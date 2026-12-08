@@ -123,7 +123,7 @@ export class AgentController {
   private activeTurnSessionId: string | null = null;
   private agentTeamEnabled = false;
   private activeAbort: AbortController | null = null;
-  private steerQueue: string[] = [];
+  private steerQueue: Array<{ text: string; images?: ImageAttachment[] }> = [];
   private followUpQueue: InputEnvelope[] = [];
   private bgWakeupTimer: ReturnType<typeof setTimeout> | null = null;
   private cachedModels: string[] | null = null;
@@ -317,7 +317,7 @@ export class AgentController {
       fileStateTracker: this.fileStateTracker,
       isTeamModeEnabled: () => this.agentTeamEnabled,
       onBackgroundComplete: (notificationXml) => {
-        this.steerQueue.push(notificationXml);
+        this.steerQueue.push({ text: notificationXml });
         this.scheduleBackgroundWakeup();
       },
     });
@@ -1818,9 +1818,12 @@ export class AgentController {
       timestamp: Date.now(),
     };
 
-    // Full-duplex: if already running, enqueue as mid-turn steer note
+    // Full-duplex: if already running, enqueue as mid-turn steer note (preserving any attached images)
     if (this.running) {
-      this.steerQueue.push(envelope.content);
+      this.steerQueue.push({
+        text: envelope.content,
+        images: envelope.images && envelope.images.length > 0 ? envelope.images : undefined,
+      });
       this.eventBus.emit({
         type: "system_notice",
         level: "info",
@@ -1842,10 +1845,10 @@ export class AgentController {
       this.bgWakeupTimer = null;
       if (this.running || this.subagentRunner.hasRunningSubagents()) return;
       const notifications: string[] = [];
-      const remaining: string[] = [];
+      const remaining: Array<{ text: string; images?: ImageAttachment[] }> = [];
       for (const item of this.steerQueue) {
-        if (item.includes("<task-notification>")) {
-          notifications.push(item);
+        if (item.text.includes("<task-notification>")) {
+          notifications.push(item.text);
         } else {
           remaining.push(item);
         }
@@ -1984,18 +1987,21 @@ export class AgentController {
       this.running = false;
       this.activeTurnSessionId = null;
       this.activeAbort = null;
-      if (this.steerQueue.some((item) => item.includes("<task-notification>"))) {
+      if (this.steerQueue.some((item) => item.text.includes("<task-notification>"))) {
         this.scheduleBackgroundWakeup();
       }
 
       // Consume any remaining steer/follow-up messages that arrived near turn end
       if (this.steerQueue.length > 0) {
-        const nextText = this.steerQueue.splice(0).join("\n\n");
+        const drained = this.steerQueue.splice(0);
+        const nextText = drained.map((i) => i.text).filter(Boolean).join("\n\n");
+        const nextImages = drained.flatMap((i) => i.images ?? []);
         const nextEnv: InputEnvelope = {
           id: `in_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
           kind: "prompt",
-          content: nextText,
+          content: nextText || "Describe the attached image(s).",
           attachments: [],
+          images: nextImages.length > 0 ? nextImages : undefined,
           sessionId: this.session.sessionId,
           timestamp: Date.now(),
         };
@@ -2105,16 +2111,19 @@ export class AgentController {
       this.running = false;
       this.activeTurnSessionId = null;
       this.activeAbort = null;
-      if (this.steerQueue.some((item) => item.includes("<task-notification>"))) {
+      if (this.steerQueue.some((item) => item.text.includes("<task-notification>"))) {
         this.scheduleBackgroundWakeup();
       }
       if (this.steerQueue.length > 0) {
-        const nextText = this.steerQueue.splice(0).join("\n\n");
+        const drained = this.steerQueue.splice(0);
+        const nextText = drained.map((i) => i.text).filter(Boolean).join("\n\n");
+        const nextImages = drained.flatMap((i) => i.images ?? []);
         const nextEnv: InputEnvelope = {
           id: `in_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
           kind: "prompt",
-          content: nextText,
+          content: nextText || "Describe the attached image(s).",
           attachments: [],
+          images: nextImages.length > 0 ? nextImages : undefined,
           sessionId: this.session.sessionId,
           timestamp: Date.now(),
         };

@@ -375,18 +375,22 @@ export const App: React.FC = () => {
 
   const handleSend = async (
     overrideText?: string,
-    options?: { agentTeam?: boolean; forceImmediate?: boolean },
+    options?: {
+      agentTeam?: boolean;
+      forceImmediate?: boolean;
+      images?: Array<{ path: string; mimeType: string; dataUrl: string }>;
+    },
   ) => {
     const text = (overrideText ?? input).trim();
-    if (!text && images.length === 0) return;
-    if (!overrideText) {
+    const imgs = options?.images ?? (overrideText !== undefined ? [] : [...images]);
+    if (!text && imgs.length === 0) return;
+    if (overrideText === undefined) {
       setInput("");
+      setImages([]);
       if (state?.sessionId) {
         delete draftsBySessionRef.current[state.sessionId];
       }
     }
-    const imgs = overrideText ? [] : [...images];
-    if (!overrideText) setImages([]);
 
     setActiveView("chat");
     const liveSnap = chatStore.getSnapshot();
@@ -398,7 +402,10 @@ export const App: React.FC = () => {
     if (isCurrentlyBusy && !isLocalInstantCmd) {
       // Queue strictly on the frontend until the turn finishes (or the user clicks "引导" to inject mid-turn),
       // so editing/deleting queued items never leaks into the backend steer queue.
-      setQueuedSteers((prev) => [...prev, { id: nextId(), text }]);
+      setQueuedSteers((prev) => [
+        ...prev,
+        { id: nextId(), text, images: imgs.length > 0 ? imgs : undefined },
+      ]);
       return;
     }
     if (!isLocalInstantCmd) {
@@ -496,7 +503,7 @@ export const App: React.FC = () => {
     const [nextItem, ...rest] = queuedSteers;
     if (!nextItem) return;
     setQueuedSteers(rest);
-    void handleSend(nextItem.text, { forceImmediate: true });
+    void handleSend(nextItem.text, { forceImmediate: true, images: nextItem.images });
   }, [agentStatus.state, queuedSteers]);
 
   const handleOpenFileTab = async (relPath: string) => {
@@ -1154,30 +1161,42 @@ export const App: React.FC = () => {
                         onAddWorkspace={() => void handleAddWorkspace()}
                         onCreateWorkspace={(name) => void handleCreateWorkspace(name)}
                         queuedSteers={queuedSteers}
-                        onEditQueuedSteer={(id, text) => {
+                        onEditQueuedSteer={(id, text, imgs) => {
                           setQueuedSteers((prev) => prev.filter((q) => q.id !== id));
                           setInput(text);
+                          if (imgs && imgs.length > 0) setImages(imgs);
                         }}
                         onRemoveQueuedSteer={(id) => {
                           setQueuedSteers((prev) => prev.filter((q) => q.id !== id));
                         }}
-                        onSteerNow={(id, text) => {
+                        onSteerNow={(id, text, imgs) => {
                           setQueuedSteers((prev) => prev.filter((q) => q.id !== id));
                           const liveSnap = chatStore.getSnapshot();
+                          const steerImgs = imgs ?? [];
                           if (liveSnap.agentStatus.state === "idle") {
-                            void handleSend(text, { forceImmediate: true });
+                            void handleSend(text, { forceImmediate: true, images: steerImgs });
                             return;
                           }
                           // Inject mid-turn without calling /api/interrupt: backend appends to steerQueue
                           // and reactLoop seamlessly drains it at the next step boundary with no "已停止" notice.
                           setTimeline((prev) => [
                             ...prev,
-                            { id: nextId(), kind: "user", text, timestamp: Date.now() },
+                            {
+                              id: nextId(),
+                              kind: "user",
+                              text,
+                              timestamp: Date.now(),
+                              imagesCount: steerImgs.length,
+                              images: steerImgs.map((i) => i.dataUrl),
+                            },
                           ]);
                           void fetch("/api/chat", {
                             method: "POST",
                             headers: { "Content-Type": "application/json" },
-                            body: JSON.stringify({ text }),
+                            body: JSON.stringify({
+                              text: text || "Describe the attached image(s).",
+                              images: steerImgs,
+                            }),
                           }).catch((err) => {
                             chatStore.applyServerEvent({
                               type: "error",

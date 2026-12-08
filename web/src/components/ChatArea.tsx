@@ -10,6 +10,7 @@ import {
   FileCode2,
   Folder,
   Globe,
+  Image as ImageIcon,
   Loader2,
   MessageCircleQuestion,
   MessageSquare,
@@ -50,10 +51,10 @@ interface ChatAreaProps {
   onSwitchWorkspace?: (path: string) => void;
   onAddWorkspace?: () => void;
   onCreateWorkspace?: (name: string) => void;
-  queuedSteers?: Array<{ id: string; text: string }>;
-  onEditQueuedSteer?: (id: string, text: string) => void;
+  queuedSteers?: Array<{ id: string; text: string; images?: ImageChip[] }>;
+  onEditQueuedSteer?: (id: string, text: string, images?: ImageChip[]) => void;
   onRemoveQueuedSteer?: (id: string) => void;
-  onSteerNow?: (id: string, text: string) => void;
+  onSteerNow?: (id: string, text: string, images?: ImageChip[]) => void;
   input: string;
   setInput: React.Dispatch<React.SetStateAction<string>>;
   images: ImageChip[];
@@ -900,19 +901,26 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
                     <span className="shrink-0 text-[12px] text-zinc-400">已排队</span>
-                    <span className="truncate text-zinc-700">{q.text}</span>
+                    {q.images && q.images.length > 0 && (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-zinc-200/70 px-1.5 py-0.5 text-[11px] text-zinc-600">
+                        <ImageIcon className="h-3 w-3" /> {q.images.length}
+                      </span>
+                    )}
+                    <span className="truncate text-zinc-700">
+                      {q.text || (q.images && q.images.length > 0 ? `[${q.images.length} 张图片]` : "")}
+                    </span>
                   </div>
                   <div className="flex shrink-0 items-center gap-2 text-zinc-400">
                     <button
                       type="button"
-                      onClick={() => onSteerNow?.(q.id, q.text)}
+                      onClick={() => onSteerNow?.(q.id, q.text, q.images)}
                       title="不中断当前步骤，在下一步无缝注入此引导"
                       className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[12px] text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-900 cursor-pointer"
                     >
                       <CornerDownRight className="h-3.5 w-3.5" /> 引导
                     </button>
                     <button
-                      onClick={() => onEditQueuedSteer?.(q.id, q.text)}
+                      onClick={() => onEditQueuedSteer?.(q.id, q.text, q.images)}
                       title="重新编辑"
                       className="rounded p-1 hover:bg-zinc-200/70 hover:text-zinc-700 cursor-pointer"
                     >

@@ -186,7 +186,7 @@ export class ReActLoop {
     private readonly provider: LLMProvider,
     private readonly toolPipeline: ToolPipelineExecutor,
     private readonly eventBus: AgentEventBus,
-    private readonly drainSteerQueue: () => string[],
+    private readonly drainSteerQueue: () => Array<string | { text: string; images?: ImageAttachment[] }>,
     private readonly getQueueLength: () => number,
     private readonly getDynamicReminders?: () => string[],
     private readonly runAutoVerificationSensor?: (
@@ -321,16 +321,27 @@ export class ReActLoop {
       }
 
       // 1. PERCEIVE: Drain mid-turn steering & background task notifications, persist to JSONL so Prompt Cache stays stable
-      const steerNotes = this.drainSteerQueue();
-      if (steerNotes.length > 0) {
+      const rawSteers = this.drainSteerQueue();
+      if (rawSteers.length > 0) {
+        const steerNotes: string[] = [];
+        const steerImages: ImageAttachment[] = [];
+        for (const item of rawSteers) {
+          if (typeof item === "string") {
+            steerNotes.push(item);
+          } else {
+            if (item.text) steerNotes.push(item.text);
+            if (item.images && item.images.length > 0) steerImages.push(...item.images);
+          }
+        }
         session.appendMessage({
           role: "user",
-          content: formatDrainedSteerNotes(steerNotes),
+          content: formatDrainedSteerNotes(steerNotes.length > 0 ? steerNotes : ["See attached image(s)."]),
+          images: steerImages.length > 0 ? steerImages : undefined,
         });
         this.eventBus.emit({
           type: "system_notice",
           level: "info",
-          message: `Injected & persisted ${steerNotes.length} queued update(s) (steer / task notifications).`,
+          message: `Injected & persisted ${rawSteers.length} queued update(s) (steer / task notifications).`,
         });
       }
 
