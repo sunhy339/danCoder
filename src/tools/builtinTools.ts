@@ -502,6 +502,8 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
         encoding: "utf8",
         timeout: 3000,
         stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+        windowsHide: true,
       });
       return null;
     } catch (err: unknown) {
