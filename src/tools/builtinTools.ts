@@ -450,10 +450,13 @@ export function createBuiltinTools(options?: BuiltinToolsOptions): ToolDefinitio
     },
     async execute(args, ctx) {
       let regex: RegExp;
+      let fellBackToLiteral = false;
       try {
         regex = new RegExp(args.pattern, "i");
-      } catch (e) {
-        return { output: `Invalid regex "${args.pattern}": ${(e as Error).message}`, isError: true };
+      } catch {
+        const escaped = args.pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        regex = new RegExp(escaped, "i");
+        fellBackToLiteral = true;
       }
       const searchRoot = args.dir
         ? resolveSafePath(ctx.workspaceRoot, args.dir)
@@ -481,8 +484,11 @@ export function createBuiltinTools(options?: BuiltinToolsOptions): ToolDefinitio
         if (hits.length >= 100) break;
       }
 
-      if (hits.length === 0) return { output: `No matches for /${args.pattern}/.` };
-      return { output: hits.join("\n") };
+      const header = fellBackToLiteral
+        ? `(Note: "${args.pattern}" was not a valid regex; fell back to literal substring search.)\n`
+        : "";
+      if (hits.length === 0) return { output: `${header}No matches for /${args.pattern}/.` };
+      return { output: `${header}${hits.join("\n")}` };
     },
   };
 
@@ -664,18 +670,26 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
         }
         const original = fs.readFileSync(abs, "utf8");
         const fileUsesCrlf = original.includes("\r\n");
-        const batch: Array<{ old_str: string; new_str: string; replace_all?: boolean }> =
+        const rawBatch: Array<{ old_str: string; new_str: string; replace_all?: boolean }> =
           args.edits && args.edits.length > 0
             ? args.edits
             : [{ old_str: args.old_str!, new_str: args.new_str!, replace_all: args.replace_all }];
 
-        for (let i = 0; i < batch.length; i++) {
-          if (batch[i]!.old_str === batch[i]!.new_str) {
-            return {
-              output: `Atomic edit aborted (file unchanged): Edit #${i + 1} has identical old_str and new_str (no changes to make).`,
-              isError: true,
-            };
+        const skippedNoOps: number[] = [];
+        const batch: Array<{ old_str: string; new_str: string; replace_all?: boolean; origIdx: number }> = [];
+        for (let i = 0; i < rawBatch.length; i++) {
+          const item = rawBatch[i]!;
+          if (item.old_str === item.new_str) {
+            skippedNoOps.push(i + 1);
+          } else {
+            batch.push({ ...item, origIdx: i + 1 });
           }
+        }
+        if (batch.length === 0) {
+          return {
+            output: `Atomic edit aborted (file unchanged): Edit #${skippedNoOps[0] ?? 1} has identical old_str and new_str (no changes to make).`,
+            isError: true,
+          };
         }
 
         const normalizeLineEndingsForFile = (text: string): string => {
@@ -778,13 +792,13 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
 
           // Tier-3 Fallback: indentation-insensitive unique block match (trims both leading & trailing whitespace)
           // Never used for replace_all to avoid unintended wide mutations across different indent levels.
-          const needleBothTrimmed = needleLines.map((l) => l.trim());
+          const needleBothTrimmed = needleLines.map((l) => normalizeCurlyQuotes(l.trim()));
           if (!replaceAll && needleBothTrimmed.some((l) => l.length > 0)) {
             const fuzzyHits: Array<{ start: number; end: number; actualOld: string; fuzzyIndent: boolean }> = [];
             for (let i = 0; i <= hayLines.length - needleBothTrimmed.length; i++) {
               let ok = true;
               for (let j = 0; j < needleBothTrimmed.length; j++) {
-                if (hayLines[i + j]!.trimmed.trim() !== needleBothTrimmed[j]) {
+                if (normalizeCurlyQuotes(hayLines[i + j]!.trimmed.trim()) !== needleBothTrimmed[j]) {
                   ok = false;
                   break;
                 }
@@ -826,19 +840,19 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
       const located: Array<{ start: number; end: number; old_str: string; new_str: string }> = [];
       const errors: string[] = [];
 
-      batch.forEach((ed, idx) => {
+      batch.forEach((ed) => {
         const replaceAll = Boolean(ed.replace_all);
         const res = locateAll(original, ed.old_str, replaceAll);
         if (res.status === "not_found") {
           const hint = findNearestSnippet(original, ed.old_str);
           errors.push(
-            `Edit #${idx + 1}: old_str not found in ${args.path}. Re-read the target lines and match whitespace exactly.${hint}`,
+            `Edit #${ed.origIdx}: old_str not found in ${args.path}. Re-read the target lines and match whitespace exactly.${hint}`,
           );
           return;
         }
         if (res.status === "multiple") {
           errors.push(
-            `Edit #${idx + 1}: old_str matched ${res.count} locations; set replace_all: true to replace all occurrences, or add surrounding context to make it unique.`,
+            `Edit #${ed.origIdx}: old_str matched ${res.count} locations; set replace_all: true to replace all occurrences, or add surrounding context to make it unique.`,
           );
           return;
         }
@@ -897,8 +911,12 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
       const diff = located
         .map((h) => buildSimpleDiff(args.path, h.old_str, h.new_str))
         .join("\n");
+      const skippedNote =
+        skippedNoOps.length > 0
+          ? ` (skipped ${skippedNoOps.length} no-op edit${skippedNoOps.length > 1 ? "s" : ""}: #${skippedNoOps.join(", #")})`
+          : "";
       return {
-        output: `Edited ${args.path} successfully (${located.length} edit${located.length > 1 ? "s" : ""}).\n${diff}`,
+        output: `Edited ${args.path} successfully (${located.length} edit${located.length > 1 ? "s" : ""})${skippedNote}.\n${diff}`,
         diff,
       };
       };

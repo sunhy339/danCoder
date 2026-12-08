@@ -27,11 +27,14 @@ import {
   describeTool,
   detectShellLabel,
   fmtDuration,
+  formatSubagentDisplayName,
+  formatSubagentStep,
   parseShellOutput,
   type ActivityTimelineItem,
   type ToolCategory,
   type ToolErrorSeverity,
 } from "../lib/activityModel";
+import type { AppState } from "../types";
 import { disclosureMemory } from "../lib/virtualHeightCache";
 
 export type { ActivityTimelineItem };
@@ -333,6 +336,7 @@ interface ActivityGroupProps {
   items: ActivityTimelineItem[];
   defaultExpanded?: boolean;
   pendingApprovalCallIds?: Set<string>;
+  subagents?: AppState["subagents"];
   onOpenDiffTab?: (relPath: string) => void;
   onOpenFileTab?: (relPath: string) => void;
 }
@@ -365,6 +369,7 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
   items,
   defaultExpanded = false,
   pendingApprovalCallIds,
+  subagents,
   onOpenDiffTab,
   onOpenFileTab,
 }) => {
@@ -661,9 +666,26 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
                     ) : item.status === "running" && !item.output ? (
                       <div className="flex items-center gap-2 rounded-xl border border-blue-100 bg-blue-50/40 px-3.5 py-2.5 text-[12px] text-blue-700">
                         <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-                        <span>
+                        <span className="truncate">
                           {info.category === "subagent"
-                            ? "子 Agent 正在独立思考并执行任务中，可在右上角「活动」面板查看实时轨迹..."
+                            ? (() => {
+                                const targetId = typeof item.args?.agent_id === "string" ? item.args.agent_id : "";
+                                const matched =
+                                  (targetId && subagents?.find((s) => s.id === targetId)) ||
+                                  subagents?.find((s) => s.status === "running");
+                                if (!matched) {
+                                  return "子 Agent 正在独立思考并执行任务中，可在右上角「活动」面板查看实时轨迹...";
+                                }
+                                const title = formatSubagentDisplayName(matched.role, matched.task, matched.id);
+                                const stepInfo =
+                                  typeof matched.traceCount === "number" && matched.traceCount > 0
+                                    ? `第 ${matched.traceCount} 步`
+                                    : "运行中";
+                                const stepText = formatSubagentStep(matched.lastStep);
+                                return stepText
+                                  ? `子代理「${title}」${stepInfo} · ${stepText}`
+                                  : `子代理「${title}」${stepInfo}，可在右上角「活动」面板查看完整轨迹...`;
+                              })()
                             : "正在执行中，请稍候..."}
                         </span>
                       </div>

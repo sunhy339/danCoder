@@ -13,7 +13,7 @@ import {
   Search,
   X,
 } from "lucide-react";
-import type { CheckpointEntry, TimelineItem } from "../../types";
+import type { AppState, CheckpointEntry, TimelineItem } from "../../types";
 import { StatusDot } from "../ui/Badge";
 import { ZoomableImage } from "../ui/ZoomableImage";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
@@ -24,6 +24,8 @@ import { TimelineItemBoundary } from "./TimelineItemBoundary";
 import { WelcomeHero } from "./WelcomeEmptyState";
 import {
   extractTurnChangedFiles,
+  formatSubagentDisplayName,
+  formatSubagentStep,
   groupTimelineEntries,
   type GroupedTimelineEntry,
 } from "../../lib/activityModel";
@@ -80,6 +82,7 @@ interface MessageStreamProps {
   agentStatus: { state: string; step: number };
   latestCheckpoint?: CheckpointEntry;
   pendingApprovalCallIds: Set<string>;
+  subagents?: AppState["subagents"];
   onSend: (text?: string) => void;
   onRetry: (mode?: "continue" | "regenerate") => void;
   onEditUserMessage: (text: string) => void;
@@ -100,6 +103,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
   agentStatus,
   latestCheckpoint,
   pendingApprovalCallIds,
+  subagents,
   onSend,
   onRetry,
   onEditUserMessage,
@@ -316,6 +320,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
             items={entry.items}
             defaultExpanded={false}
             pendingApprovalCallIds={pendingApprovalCallIds}
+            subagents={subagents}
             onOpenDiffTab={onOpenDiffTab}
             onOpenFileTab={onOpenFileTab}
           />
@@ -689,6 +694,28 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
     for (let i = timeline.length - 1; i >= 0; i -= 1) {
       const it = timeline[i];
       if (it.kind === "tool" && it.status === "running") {
+        const lower = it.toolName.toLowerCase();
+        if (
+          lower === "send_subagent_message" ||
+          lower === "check_subagent" ||
+          lower === "delegate_subagent" ||
+          lower === "spawn_subagent"
+        ) {
+          const targetId = typeof it.args?.agent_id === "string" ? it.args.agent_id : "";
+          const matched =
+            (targetId && subagents?.find((s) => s.id === targetId)) ||
+            subagents?.find((s) => s.status === "running");
+          if (matched) {
+            const title = formatSubagentDisplayName(matched.role, matched.task, matched.id);
+            const parts = [title];
+            if (typeof matched.traceCount === "number" && matched.traceCount > 0) {
+              parts.push(`第 ${matched.traceCount} 步`);
+            }
+            const stepText = formatSubagentStep(matched.lastStep);
+            if (stepText) parts.push(stepText.slice(0, 40));
+            return { toolName: "子代理执行中", argHint: parts.join(" · ") };
+          }
+        }
         const argHint =
           (typeof it.args?.path === "string" && it.args.path) ||
           (typeof it.args?.file_path === "string" && it.args.file_path) ||
@@ -700,7 +727,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
       if (it.kind === "user") break;
     }
     return null;
-  }, [timeline]);
+  }, [timeline, subagents]);
 
   return (
     <>
@@ -797,7 +824,9 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                   : agentStatus.state === "compacting"
                     ? "正在压缩上下文..."
                     : latestRunningTool
-                      ? `正在执行 ${latestRunningTool.toolName}${latestRunningTool.argHint ? ` · ${latestRunningTool.argHint}` : ""}`
+                      ? latestRunningTool.toolName === "子代理执行中"
+                        ? `子代理运行中 · ${latestRunningTool.argHint}`
+                        : `正在执行 ${latestRunningTool.toolName}${latestRunningTool.argHint ? ` · ${latestRunningTool.argHint}` : ""}`
                       : agentStatus.state === "tool_running"
                         ? "正在执行工具..."
                         : "DanCoder 正在思考与生成..."}

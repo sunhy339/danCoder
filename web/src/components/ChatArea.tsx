@@ -797,6 +797,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           agentStatus={agentStatus}
           latestCheckpoint={latestCp}
           pendingApprovalCallIds={pendingApprovalCallIds}
+          subagents={state.subagents}
           onSend={(text) => onSend(text)}
           onRetry={onRetry}
           onEditUserMessage={(text) => {

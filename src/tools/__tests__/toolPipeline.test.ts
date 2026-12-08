@@ -455,4 +455,66 @@ describe("tool_pipeline subsystem", () => {
     expect(escapeRes.results[0].isError).toBe(true);
     expect(escapeRes.results[0].content).toContain("Path escape blocked");
   });
+
+  it("skips no-op entries inside multi-edit batches and falls back invalid grep regex to literal search", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-edit-grep-"));
+    fs.writeFileSync(
+      path.join(dir, "sample.gd"),
+      'func play():\n\tvar x = card.get("art")\n\treturn x\n',
+      "utf8",
+    );
+    const cfg = makeConfig(dir);
+    const bus = new AgentEventBus();
+    const gate = new PermissionGate("bypass", bus);
+    const hooks = new HookEngine(dir, []);
+    const sandbox = new LocalGuardedSandbox();
+    const pipeline = new ToolPipeline(
+      cfg,
+      createBuiltinTools(),
+      hooks,
+      gate,
+      sandbox,
+      bus,
+      () => dir,
+      () => "s1",
+    );
+
+    // 1. grep with unclosed parenthesis falls back to literal substring search instead of failing
+    const grepRes = await pipeline.executeBatch({
+      turnId: "t_grep_literal",
+      step: 1,
+      calls: [{ id: "g1", name: "grep", arguments: { pattern: 'card.get("art"' } }],
+    });
+    expect(grepRes.results[0].isError).toBe(false);
+    expect(grepRes.results[0].content).toContain("fell back to literal substring search");
+    expect(grepRes.results[0].content).toContain('sample.gd:2: var x = card.get("art")');
+
+    // 2. edit_file batch with one no-op item + one real edit succeeds and skips the no-op
+    await pipeline.executeBatch({
+      turnId: "t_read_first",
+      step: 2,
+      calls: [{ id: "r1", name: "read_file", arguments: { path: "sample.gd" } }],
+    });
+    const editRes = await pipeline.executeBatch({
+      turnId: "t_batch_noop",
+      step: 3,
+      calls: [
+        {
+          id: "e1",
+          name: "edit_file",
+          arguments: {
+            path: "sample.gd",
+            edits: [
+              { old_str: "func play():", new_str: "func play():" },
+              { old_str: "    return x", new_str: "    return x + 1" },
+            ],
+          },
+        },
+      ],
+    });
+    expect(editRes.results[0].isError).toBe(false);
+    expect(editRes.results[0].content).toContain("skipped 1 no-op edit");
+    const updated = fs.readFileSync(path.join(dir, "sample.gd"), "utf8");
+    expect(updated).toContain("\treturn x + 1");
+  });
 });
