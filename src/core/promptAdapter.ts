@@ -78,8 +78,12 @@ ${shellRule}
 
 function buildFamilyAdaptation(family: ModelFamily): string {
   switch (family) {
-    case "frontier-anthropic":
     case "frontier-openai":
+      return `Execution Style (${family}):
+- Keep pre-tool narration to at most one short line; maximize parallel tool batching and verify outcomes with concrete build/test evidence.
+- For final summaries, merge related points into 2–4 crisp sentences or at most 4 grouped bullets (keep file paths and verification items inline rather than long 10+ line one-item bullet lists).`;
+
+    case "frontier-anthropic":
     case "frontier-gemini":
       return `Execution Style (${family}):
 - Keep pre-tool narration to at most one short line; maximize parallel tool batching and verify outcomes with concrete build/test evidence.`;
