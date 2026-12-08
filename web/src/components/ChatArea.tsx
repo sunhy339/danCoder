@@ -905,7 +905,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     <button
                       type="button"
                       onClick={() => onSteerNow?.(q.id, q.text)}
-                      title="中断当前步骤并立即发送此引导"
+                      title="不中断当前步骤，在下一步无缝注入此引导"
                       className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[12px] text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-900 cursor-pointer"
                     >
                       <CornerDownRight className="h-3.5 w-3.5" /> 引导

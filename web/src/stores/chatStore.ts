@@ -688,14 +688,8 @@ export class ChatStore {
         const rawMsg = String(ev.message ?? "");
         const isErr = ev.level === "error";
         if (rawMsg.startsWith("Injected & persisted") && rawMsg.includes("steer message")) {
-          const steers = this.snapshot.queuedSteers;
-          if (steers.length > 0) {
-            updateTarget((tl) => [
-              ...tl,
-              ...steers.map((q) => ({ id: this.nextId(), kind: "user" as const, text: q.text })),
-            ]);
-            this.setSnapshot({ queuedSteers: [] });
-          }
+          // Steer messages sent via "引导" are already appended optimistically to the timeline;
+          // do not wipe unrelated queued follow-up messages waiting for turn_end.
           break;
         }
         const msg = /^(Interrupt signal sent|Turn interrupted|Stopped after \d+ steps|已中断当前步骤)/i.test(rawMsg.trim())
@@ -724,7 +718,7 @@ export class ChatStore {
         this.resetStreamCursors(evSid);
         const now = Date.now();
         updateTarget((prev) => sealRunningTimelineItems(prev, now));
-        this.setSnapshot({ queuedSteers: [], turnStartedAt: 0 });
+        this.setSnapshot({ turnStartedAt: 0 });
         callbacks?.onRefreshState?.();
         break;
       }

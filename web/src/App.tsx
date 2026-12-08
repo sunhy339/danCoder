@@ -395,24 +395,26 @@ export const App: React.FC = () => {
     const isLocalInstantCmd = /^\/(lsp|cost|diff|status|help|permissions|mode|model|effort|sandbox|plugins|clear|rewind|repomap|agents)\b/i.test(
       text,
     );
-    if (isCurrentlyBusy) {
+    if (isCurrentlyBusy && !isLocalInstantCmd) {
+      // Queue strictly on the frontend until the turn finishes (or the user clicks "引导" to inject mid-turn),
+      // so editing/deleting queued items never leaks into the backend steer queue.
       setQueuedSteers((prev) => [...prev, { id: nextId(), text }]);
-    } else {
-      if (!isLocalInstantCmd) {
-        chatStore.applyServerEvent({ type: "agent_status", state: "thinking", step: 1, sessionId: liveSessionId });
-      }
-      setTimeline((prev) => [
-        ...prev,
-        {
-          id: nextId(),
-          kind: "user",
-          text,
-          timestamp: Date.now(),
-          imagesCount: imgs.length,
-          images: imgs.map((i) => i.dataUrl),
-        },
-      ]);
+      return;
     }
+    if (!isLocalInstantCmd) {
+      chatStore.applyServerEvent({ type: "agent_status", state: "thinking", step: 1, sessionId: liveSessionId });
+    }
+    setTimeline((prev) => [
+      ...prev,
+      {
+        id: nextId(),
+        kind: "user",
+        text,
+        timestamp: Date.now(),
+        imagesCount: imgs.length,
+        images: imgs.map((i) => i.dataUrl),
+      },
+    ]);
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
@@ -486,6 +488,16 @@ export const App: React.FC = () => {
       });
     }
   };
+
+  // Auto-dispatch the next queued follow-up message once the active turn finishes cleanly.
+  useEffect(() => {
+    if (agentStatus.state !== "idle") return;
+    if (queuedSteers.length === 0) return;
+    const [nextItem, ...rest] = queuedSteers;
+    if (!nextItem) return;
+    setQueuedSteers(rest);
+    void handleSend(nextItem.text, { forceImmediate: true });
+  }, [agentStatus.state, queuedSteers]);
 
   const handleOpenFileTab = async (relPath: string) => {
     const tabId = `file:${relPath}`;
@@ -1151,16 +1163,28 @@ export const App: React.FC = () => {
                         }}
                         onSteerNow={(id, text) => {
                           setQueuedSteers((prev) => prev.filter((q) => q.id !== id));
-                          void (async () => {
-                            await fetch("/api/interrupt", { method: "POST" });
-                            // Wait briefly for the aborted turn to settle to idle before sending immediately
-                            const deadline = Date.now() + 1500;
-                            while (Date.now() < deadline) {
-                              if (chatStore.getSnapshot().agentStatus.state === "idle") break;
-                              await new Promise((r) => setTimeout(r, 40));
-                            }
-                            await handleSend(text, { forceImmediate: true });
-                          })();
+                          const liveSnap = chatStore.getSnapshot();
+                          if (liveSnap.agentStatus.state === "idle") {
+                            void handleSend(text, { forceImmediate: true });
+                            return;
+                          }
+                          // Inject mid-turn without calling /api/interrupt: backend appends to steerQueue
+                          // and reactLoop seamlessly drains it at the next step boundary with no "已停止" notice.
+                          setTimeline((prev) => [
+                            ...prev,
+                            { id: nextId(), kind: "user", text, timestamp: Date.now() },
+                          ]);
+                          void fetch("/api/chat", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ text }),
+                          }).catch((err) => {
+                            chatStore.applyServerEvent({
+                              type: "error",
+                              sessionId: liveSnap.appState?.sessionId ?? state?.sessionId,
+                              message: `发送引导失败: ${(err as Error).message}`,
+                            });
+                          });
                         }}
                         input={input}
                         setInput={setInput}
