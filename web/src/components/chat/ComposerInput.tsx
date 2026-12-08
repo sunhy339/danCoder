@@ -1,4 +1,4 @@
-import React, { useEffect, useImperativeHandle, useRef } from "react";
+import React, { useEffect, useImperativeHandle, useRef, useState } from "react";
 
 export type ComposerChipKind = "skill" | "mcp" | "file" | "folder" | "command";
 
@@ -244,6 +244,7 @@ export const ComposerInput = React.forwardRef<ComposerInputHandle, ComposerInput
     const editorRef = useRef<HTMLDivElement>(null);
     const lastSerializedRef = useRef<string>(value);
     const isComposingRef = useRef<boolean>(false);
+    const [isComposing, setIsComposing] = useState<boolean>(false);
 
     // Sync external value changes (send clear, edit message, history nav, prefill, polish)
     useEffect(() => {
@@ -397,7 +398,7 @@ export const ComposerInput = React.forwardRef<ComposerInputHandle, ComposerInput
       },
     }));
 
-    const isEmpty = value.length === 0;
+    const isEmpty = value.length === 0 && !isComposing;
 
     return (
       <div className="relative w-full">
@@ -415,9 +416,11 @@ export const ComposerInput = React.forwardRef<ComposerInputHandle, ComposerInput
           spellCheck={false}
           onCompositionStart={() => {
             isComposingRef.current = true;
+            setIsComposing(true);
           }}
           onCompositionEnd={() => {
             isComposingRef.current = false;
+            setIsComposing(false);
             emitChange();
           }}
           onInput={() => {
