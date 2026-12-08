@@ -1378,6 +1378,46 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      if (method === "GET" && pathname === "/api/evolve/history") {
+        sendJson(res, 200, { reports: controller.listEvolutionReports(15) });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/evolve/run") {
+        try {
+          const report = await controller.runEvolutionCycle(10);
+          sendJson(res, 200, { ok: true, report, reports: controller.listEvolutionReports(15) });
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: (err as Error).message });
+        }
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/evolve/apply") {
+        const body = await readJsonBody(req);
+        const reportId = String(body.reportId ?? "").trim();
+        const slug = String(body.slug ?? "").trim();
+        const result = controller.applyEvolutionSkill(reportId, slug);
+        sendJson(res, result.ok ? 200 : 400, {
+          ...result,
+          reports: controller.listEvolutionReports(15),
+          state: buildStateSnapshot(),
+        });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/evolve/rollback") {
+        const body = await readJsonBody(req);
+        const slug = String(body.slug ?? "").trim();
+        const result = controller.rollbackEvolutionSkill(slug);
+        sendJson(res, result.ok ? 200 : 400, {
+          ...result,
+          reports: controller.listEvolutionReports(15),
+          state: buildStateSnapshot(),
+        });
+        return;
+      }
+
       if (method === "GET" && pathname.startsWith("/api/background-tasks/") && pathname.endsWith("/output")) {
         const taskId = decodeURIComponent(
           pathname.slice("/api/background-tasks/".length, -"/output".length),

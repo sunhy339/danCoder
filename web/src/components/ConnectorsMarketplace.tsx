@@ -22,6 +22,7 @@ import {
 import { toast } from "sonner";
 import type { AppState } from "../types";
 import { SkillDetailView, type SkillDetailPayload } from "./SkillDetailView";
+import { SelfEvolutionPanel } from "./SelfEvolutionPanel";
 
 import {
   CONNECTOR_CATEGORIES,
@@ -45,7 +46,7 @@ export const ConnectorsMarketplace: React.FC<{
   onQuickCommand: (cmd: string) => void;
   onPrefillInput?: (text: string) => void;
 }> = ({ state, onQuickCommand, onPrefillInput }) => {
-  const [tab, setTab] = useState<"connectors" | "skills" | "mine">("connectors");
+  const [tab, setTab] = useState<"connectors" | "skills" | "mine" | "evolve">("connectors");
   const [mineSubTab, setMineSubTab] = useState<"skills" | "mcp" | "plugins">("skills");
   const [connSource, setConnSource] = useState<"featured" | "registry">("featured");
   const [skillSource, setSkillSource] = useState<"clawhub" | "skillsh" | "featured">("clawhub");
@@ -601,8 +602,23 @@ export const ConnectorsMarketplace: React.FC<{
                 </span>
               )}
             </button>
+
+            <button
+              onClick={() => setTab("evolve")}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-1.5 text-[12.5px] font-medium transition-all cursor-pointer ${
+                tab === "evolve"
+                  ? "border-zinc-900 bg-zinc-900 text-white"
+                  : "border-zinc-200/90 bg-white text-zinc-700 hover:bg-zinc-50"
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>自我进化</span>
+            </button>
           </div>
         </div>
+
+        {/* TAB 4: Controlled Self-Evolution (RSI) */}
+        {tab === "evolve" && <SelfEvolutionPanel onSkillsMutated={() => void loadSkills()} />}
 
         {/* TAB 1: Connectors Marketplace */}
         {tab === "connectors" && (

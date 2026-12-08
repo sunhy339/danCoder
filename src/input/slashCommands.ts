@@ -28,6 +28,7 @@ export interface SlashCommandContext {
   resolveMcpPrompt?(serverName: string, arg: string): string | null;
   handleMemoryCommand(arg: string): string;
   handleDreamCommand?(): Promise<string>;
+  handleEvolveCommand?(arg: string): Promise<string>;
   listMcpSummary(): string;
   handlePluginsCommand(arg: string): Promise<string> | string;
   handleSubagentsCommand(arg: string): string;
@@ -75,6 +76,7 @@ const BUILTIN_HELP = [
   "  /skills                     List discovered SKILL.md skills (invoke via /<skill-name>)",
   "  /memory [add <topic> <note>|dream] View, add, or consolidate persistent cross-session memories",
   "  /dream                      Run AutoDream 4-phase memory consolidation across recent sessions",
+  "  /evolve [list|apply|rollback] Analyze recent trajectories and distill controlled SKILL.md proposals (RSI)",
   "  /mcp                        Show connected MCP servers and external tools",
   "  /plugins [reload|enable|disable|scaffold]  Manage Mini-Cordis plugins with hot-reload",
   "  /agents                     List built-in & custom subagent roles, models, and tool boundaries",
@@ -238,6 +240,14 @@ export async function handleSlashCommand(
         output: ctx.handleDreamCommand
           ? await ctx.handleDreamCommand()
           : "AutoDream memory consolidation is not available in this runtime.",
+      };
+
+    case "evolve":
+      return {
+        handled: true,
+        output: ctx.handleEvolveCommand
+          ? await ctx.handleEvolveCommand(arg)
+          : "Self-evolution (/evolve) is not available in this runtime.",
       };
 
     case "mcp":

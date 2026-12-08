@@ -40,6 +40,11 @@ import { SkillLoader } from "../extensions/skillLoader.js";
 import { MemoryStore } from "../extensions/memoryStore.js";
 import { AutoMemoryExtractor } from "../extensions/autoMemoryExtractor.js";
 import { AutoDreamConsolidator } from "../extensions/autoDream.js";
+import {
+  SelfEvolver,
+  formatEvolutionReportMarkdown,
+  type EvolutionReport,
+} from "../extensions/selfEvolver.js";
 import { generatePromptSuggestion } from "../extensions/promptSuggestion.js";
 import { VerifierGate } from "../extensions/verifierGate.js";
 import { McpClientManager } from "../extensions/mcpClient.js";
@@ -716,6 +721,33 @@ export class AgentController {
 
   getPromptSuggestion(sessionId = this.session.sessionId): string | null {
     return this.promptSuggestionsBySession.get(sessionId) ?? null;
+  }
+
+  getSelfEvolver(): SelfEvolver {
+    return new SelfEvolver(this.config.workspaceRoot);
+  }
+
+  async runEvolutionCycle(maxSessions = 10): Promise<EvolutionReport> {
+    return this.getSelfEvolver().runEvolutionCycle({
+      workspaceRoot: this.config.workspaceRoot,
+      sessionsDir: this.config.sessionsDir,
+      skillLoader: this.skillLoader,
+      provider: this.provider,
+      model: this.config.fastModel || this.config.model,
+      maxSessions,
+    });
+  }
+
+  listEvolutionReports(limit = 15): EvolutionReport[] {
+    return this.getSelfEvolver().listReports(limit);
+  }
+
+  applyEvolutionSkill(reportId: string, slug: string): { ok: boolean; path?: string; error?: string } {
+    return this.getSelfEvolver().applySkillProposal(reportId, slug, this.skillLoader);
+  }
+
+  rollbackEvolutionSkill(slug: string): { ok: boolean; error?: string } {
+    return this.getSelfEvolver().rollbackSkill(slug, this.skillLoader);
   }
 
   clearPromptSuggestion(sessionId = this.session.sessionId): void {
@@ -1501,6 +1533,33 @@ export class AgentController {
             res.notes ? `  Notes         : ${res.notes}` : "",
           ].filter(Boolean);
           return parts.join("\n");
+        },
+        handleEvolveCommand: async (arg: string) => {
+          const parts = arg.trim().split(/\s+/).filter(Boolean);
+          const sub = (parts[0] ?? "").toLowerCase();
+          if (sub === "list") {
+            const list = this.listEvolutionReports(10);
+            if (list.length === 0) return "暂无进化分析记录。运行 `/evolve` 开始分析近期会话轨迹。";
+            return [
+              "### 历史自我进化报告",
+              ...list.map(
+                (r) =>
+                  `- \`${r.id}\` · ${r.audit.scannedSessions} 会话 / ${r.audit.failureClusters.length} 失败模式 / ${r.skillProposals.length} Skill 提案 — ${r.summary}`,
+              ),
+            ].join("\n");
+          }
+          if (sub === "apply" && parts[1] && parts[2]) {
+            const res = this.applyEvolutionSkill(parts[1], parts[2]);
+            return res.ok
+              ? `已采纳并热加载 Skill \`${parts[2]}\`：\`${res.path}\`。如需撤销可运行 \`/evolve rollback ${parts[2]}\`。`
+              : `采纳失败：${res.error}`;
+          }
+          if (sub === "rollback" && parts[1]) {
+            const res = this.rollbackEvolutionSkill(parts[1]);
+            return res.ok ? `已回滚 Skill \`${parts[1]}\` 并重新加载。` : `回滚失败：${res.error}`;
+          }
+          const report = await this.runEvolutionCycle(10);
+          return formatEvolutionReportMarkdown(report);
         },
         listMcpSummary: () => this.mcpClient.getStatusSummary(),
         handlePluginsCommand: async (arg: string) => {
