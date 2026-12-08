@@ -143,13 +143,18 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
   }
   if (lowerName === "delegate_subagent" || lowerName === "spawn_subagent") {
     const role = typeof args.role === "string" ? args.role : "general-purpose";
-    const task =
+    const rawTask =
       (typeof args.task === "string" && args.task) ||
       (typeof args.description === "string" && args.description) ||
       "";
+    const taskOneLine = rawTask.replace(/\s+/g, " ").trim();
+    const taskPreview =
+      taskOneLine.length <= 48
+        ? taskOneLine
+        : `${taskOneLine.slice(0, 48).replace(/\s+\S*$/, "").trim() || taskOneLine.slice(0, 48)}…`;
     return {
       category: "subagent",
-      label: task ? `派发子代理 [${role}] · ${task.slice(0, 42)}` : `派发子代理 [${role}]`,
+      label: taskPreview ? `派发子代理 [${role}] · ${taskPreview}` : `派发子代理 [${role}]`,
       metaRight: args.background ? "后台并行" : undefined,
     };
   }

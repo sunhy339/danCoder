@@ -17,6 +17,8 @@ import {
   isFallbackEligibleError,
   isMaxOutputTokensFinish,
   parseProviderContextLimit,
+  serializeToolCallArgumentsForHistory,
+  toOpenAIMessages,
 } from "../llmProvider.js";
 import { enforceBatchToolResultBudget } from "../../tools/outputGuard.js";
 import type {
@@ -504,5 +506,58 @@ describe("File #01 Deep Audit Fixes (query.ts vs reactLoop.ts)", () => {
       loop.runTurn(session, "Implement feature", new AbortController().signal),
     ).rejects.toThrow("primary overloaded");
     expect(seenModels).toEqual(["primary-sol"]);
+  });
+
+  it("sanitizes malformed tool_call arguments in OpenAI history while preserving valid rawArguments", () => {
+    const malformedCall = {
+      id: "call_bad_1",
+      name: "write_file",
+      arguments: {
+        __raw: '{"path":"a.js","content":"unterminated...',
+        __parseError: "Unterminated string in JSON",
+      },
+      rawArguments: '{"path":"a.js","content":"unterminated...',
+    };
+    const validCall = {
+      id: "call_ok_1",
+      name: "read_file",
+      arguments: { path: "a.js" },
+      rawArguments: '{"path": "a.js"}',
+    };
+    expect(serializeToolCallArgumentsForHistory(malformedCall)).toBe('{"_malformed":true}');
+    expect(serializeToolCallArgumentsForHistory(validCall)).toBe('{"path": "a.js"}');
+
+    const serialized = toOpenAIMessages("sys", [
+      { role: "user", content: "go" },
+      { role: "assistant", content: "", toolCalls: [malformedCall, validCall] },
+    ]);
+    const assistantMsg = serialized[2];
+    expect(assistantMsg.tool_calls?.[0]?.function.arguments).toBe('{"_malformed":true}');
+    expect(assistantMsg.tool_calls?.[1]?.function.arguments).toBe('{"path": "a.js"}');
+  });
+
+  it("resumes in place without duplicating user message when skipAppendUserMessage is true", async () => {
+    const { root, sessionsDir, config } = makeTempConfig();
+    const bus = new AgentEventBus();
+    const session = new SessionStore(sessionsDir, root, config.model);
+    session.appendMessage({ role: "user", content: "Original task prompt" });
+    const cm = new ContextManager(config);
+
+    const provider: LLMProvider = {
+      name: "mock-in-place-retry",
+      async *stream(): AsyncIterable<StreamChunk> {
+        yield { type: "text_delta", delta: "Resumed cleanly" };
+        yield { type: "done", finishReason: "stop" };
+      },
+    };
+
+    const loop = new ReActLoop(config, cm, provider, noopPipeline, bus, () => [], () => 0);
+    const res = await loop.runTurn(session, "", new AbortController().signal, undefined, {
+      skipAppendUserMessage: true,
+    });
+    expect(res.finalText).toBe("Resumed cleanly");
+    const msgs = session.getAllMessages();
+    expect(msgs.filter((m) => m.role === "user")).toHaveLength(1);
+    expect(msgs.filter((m) => m.role === "assistant")).toHaveLength(1);
   });
 });

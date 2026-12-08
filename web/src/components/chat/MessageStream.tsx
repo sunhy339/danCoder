@@ -81,6 +81,7 @@ interface MessageStreamProps {
   latestCheckpoint?: CheckpointEntry;
   pendingApprovalCallIds: Set<string>;
   onSend: (text?: string) => void;
+  onRetry: (mode?: "continue" | "regenerate") => void;
   onEditUserMessage: (text: string) => void;
   onQuickCommand: (cmd: string) => void;
   onOpenDiffTab?: (relPath: string) => void;
@@ -100,6 +101,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
   latestCheckpoint,
   pendingApprovalCallIds,
   onSend,
+  onRetry,
   onEditUserMessage,
   onQuickCommand,
   onOpenDiffTab,
@@ -430,7 +432,11 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                   </button>
                   {prevUserMsg && !busy && (
                     <button
-                      onClick={() => onSend(prevUserMsg)}
+                      onClick={() =>
+                        entryIdx === groupedTimeline.length - 1
+                          ? onRetry("regenerate")
+                          : onSend(prevUserMsg)
+                      }
                       className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
                     >
                       <RotateCcw className="h-3 w-3" /> 重新生成
@@ -632,7 +638,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                 {isLastEntry && !busy && (
                   <button
                     type="button"
-                    onClick={() => onSend(lastUserText || "继续")}
+                    onClick={() => onRetry("continue")}
                     className="inline-flex items-center gap-1 rounded-md border border-zinc-200/90 bg-white px-2 py-0.5 text-[11.5px] font-medium text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 transition-colors cursor-pointer"
                   >
                     <RotateCcw className="h-3 w-3" />

@@ -211,7 +211,29 @@ interface OpenAIMessage {
   tool_call_id?: string;
 }
 
-function toOpenAIMessages(stablePrefix: string, messages: ChatMessage[]): OpenAIMessage[] {
+export function serializeToolCallArgumentsForHistory(tc: ToolCall): string {
+  const argsObj = tc.arguments as Record<string, unknown> | undefined;
+  if (argsObj && typeof argsObj === "object" && "__parseError" in argsObj) {
+    return '{"_malformed":true}';
+  }
+  if (typeof tc.rawArguments === "string" && tc.rawArguments.trim().length > 0) {
+    try {
+      const parsed = JSON.parse(tc.rawArguments);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return tc.rawArguments;
+      }
+    } catch {
+      // Fall back to sanitized structured arguments so strict upstream gateways never receive broken JSON.
+    }
+  }
+  try {
+    return JSON.stringify(tc.arguments ?? {});
+  } catch {
+    return "{}";
+  }
+}
+
+export function toOpenAIMessages(stablePrefix: string, messages: ChatMessage[]): OpenAIMessage[] {
   const out: OpenAIMessage[] = [{ role: "system", content: stablePrefix }];
   for (const m of messages) {
     if (m.role === "assistant") {
@@ -225,7 +247,7 @@ function toOpenAIMessages(stablePrefix: string, messages: ChatMessage[]): OpenAI
           type: "function",
           function: {
             name: tc.name,
-            arguments: tc.rawArguments ?? JSON.stringify(tc.arguments),
+            arguments: serializeToolCallArgumentsForHistory(tc),
           },
         }));
       }

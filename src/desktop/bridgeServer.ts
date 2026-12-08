@@ -1600,7 +1600,40 @@ export async function startDesktopBridgeServer(
                 state: "idle",
                 step: 0,
                 sessionId: controller.getSessionId(),
-      runningSessionId: controller.getRunningSessionId(),
+                runningSessionId: controller.getRunningSessionId(),
+              });
+            }
+          });
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/retry") {
+        const body = await readJsonBody(req);
+        const mode = body.mode === "regenerate" ? "regenerate" : "continue";
+        if (controller.isRunning()) {
+          sendJson(res, 409, { error: "当前仍有任务在运行中，请等待完成或先停止后再重试。" });
+          return;
+        }
+        workspaceRegistry.touch(controller.config.workspaceRoot);
+        void controller
+          .retryLastTurn(mode)
+          .then((result) => {
+            if (!result.ok && result.error) {
+              broadcast({ type: "error", message: result.error, sessionId: controller.getSessionId() });
+            }
+          })
+          .catch((err) => {
+            broadcast({ type: "error", message: (err as Error).message || String(err), sessionId: controller.getSessionId() });
+          })
+          .finally(() => {
+            if (!controller.isRunning()) {
+              broadcast({
+                type: "agent_status",
+                state: "idle",
+                step: 0,
+                sessionId: controller.getSessionId(),
+                runningSessionId: controller.getRunningSessionId(),
               });
             }
           });

@@ -59,6 +59,7 @@ interface ChatAreaProps {
   images: ImageChip[];
   setImages: React.Dispatch<React.SetStateAction<ImageChip[]>>;
   onSend: (text?: string, options?: { agentTeam?: boolean }) => void;
+  onRetry: (mode?: "continue" | "regenerate") => void;
   onStop: () => void;
   onQuickCommand: (cmd: string) => void;
   onOpenSideChat?: () => void;
@@ -92,6 +93,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   images,
   setImages,
   onSend,
+  onRetry,
   onStop,
   onQuickCommand,
   onOpenSideChat,
@@ -796,6 +798,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           latestCheckpoint={latestCp}
           pendingApprovalCallIds={pendingApprovalCallIds}
           onSend={(text) => onSend(text)}
+          onRetry={onRetry}
           onEditUserMessage={(text) => {
             setInput(text);
             setTextBeforeCaret(null);

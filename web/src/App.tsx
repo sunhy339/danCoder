@@ -444,6 +444,49 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleRetry = async (mode: "continue" | "regenerate" = "continue") => {
+    const liveSnap = chatStore.getSnapshot();
+    const liveSessionId = liveSnap.appState?.sessionId ?? state?.sessionId;
+    if (liveSnap.agentStatus.state !== "idle") return;
+    setActiveView("chat");
+    setTimeline((prev) => {
+      const next = [...prev];
+      while (next.length > 0 && next[next.length - 1]?.kind === "notice") {
+        next.pop();
+      }
+      if (mode === "regenerate" && next.length > 0 && next[next.length - 1]?.kind === "assistant") {
+        next.pop();
+      }
+      return next;
+    });
+    chatStore.applyServerEvent({ type: "agent_status", state: "thinking", step: 1, sessionId: liveSessionId });
+    try {
+      const res = await fetch("/api/retry", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode }),
+      });
+      if (res.ok) {
+        void refreshWorkspaces();
+      } else {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        chatStore.applyServerEvent({ type: "agent_status", state: "idle", step: 0, sessionId: liveSessionId });
+        chatStore.applyServerEvent({
+          type: "error",
+          sessionId: liveSessionId,
+          message: errData.error || `重试失败 (HTTP ${res.status})`,
+        });
+      }
+    } catch (err) {
+      chatStore.applyServerEvent({ type: "agent_status", state: "idle", step: 0, sessionId: liveSessionId });
+      chatStore.applyServerEvent({
+        type: "error",
+        sessionId: liveSessionId,
+        message: `无法连接到本地 DanCoder 服务: ${(err as Error).message}`,
+      });
+    }
+  };
+
   const handleOpenFileTab = async (relPath: string) => {
     const tabId = `file:${relPath}`;
     const res = await fetch(`/api/file?path=${encodeURIComponent(relPath)}`);
@@ -1124,6 +1167,7 @@ export const App: React.FC = () => {
                         images={images}
                         setImages={setImages}
                         onSend={(t, opts) => void handleSend(t, opts)}
+                        onRetry={(mode) => void handleRetry(mode)}
                         onStop={() => {
                           chatStore.markImmediateStop();
                           void fetch("/api/interrupt", { method: "POST" });

@@ -2006,4 +2006,123 @@ export class AgentController {
       }
     }
   }
+
+  /**
+   * In-place retry / regenerate without appending a duplicate user message.
+   * - mode="continue": strips trailing error/stop notices and resumes directly from the
+   *   last persisted user/tool message (preserving KV-cache prefix).
+   * - mode="regenerate": also pops a trailing final assistant text reply before re-running.
+   */
+  async retryLastTurn(mode: "continue" | "regenerate" = "continue"): Promise<{ ok: boolean; error?: string }> {
+    if (this.running) {
+      return { ok: false, error: "当前仍有任务在运行中，请等待完成或先停止后再重试。" };
+    }
+    const records = this.session.getRecords();
+    let newCount = records.length;
+
+    // Strip trailing notice records (e.g. previous 0-token error / stopped notices)
+    while (newCount > 1 && records[newCount - 1]?.type === "notice") {
+      newCount -= 1;
+    }
+
+    // For regenerate mode, also strip the last final assistant text message (no toolCalls)
+    if (mode === "regenerate" && newCount > 1) {
+      const tail = records[newCount - 1];
+      if (
+        tail?.type === "message" &&
+        tail.message.role === "assistant" &&
+        (!tail.message.toolCalls || tail.message.toolCalls.length === 0)
+      ) {
+        newCount -= 1;
+      }
+    }
+
+    if (newCount < records.length) {
+      this.session.truncateToRecordCount(newCount);
+    }
+
+    const activeMessages = this.session.getActiveViewMessages();
+    if (activeMessages.length === 0) {
+      return { ok: false, error: "当前会话没有可重试的消息。" };
+    }
+
+    this.suggestionAbort?.abort();
+    this.promptSuggestionsBySession.delete(this.session.sessionId);
+
+    this.running = true;
+    this.activeTurnSessionId = this.session.sessionId;
+    this.activeAbort = new AbortController();
+
+    try {
+      const turnResult = await this.reactLoop.runTurn(
+        this.session,
+        "",
+        this.activeAbort.signal,
+        undefined,
+        { skipAppendUserMessage: true },
+      );
+
+      if (!turnResult.aborted && this.permissionGate.getMode() !== "plan") {
+        if (this.interactiveSuggestionsEnabled && turnResult.finalText.trim().length > 0) {
+          this.suggestionAbort?.abort();
+          const sugAbort = new AbortController();
+          this.suggestionAbort = sugAbort;
+          const sid = this.session.sessionId;
+          try {
+            const tools = this.toolPipeline.getToolSchemas();
+            const built = this.contextManager.buildPayload(this.session, tools);
+            const uncachedTokens = Math.max(
+              0,
+              (turnResult.usage.promptTokens ?? 0) - (turnResult.usage.cachedTokens ?? 0),
+            );
+            void generatePromptSuggestion({
+              provider: this.provider,
+              basePayload: built.payload,
+              abortSignal: sugAbort.signal,
+              lastTurnUncachedTokens: uncachedTokens,
+            }).then((suggestion) => {
+              if (sugAbort.signal.aborted || this.running) return;
+              this.promptSuggestionsBySession.set(sid, suggestion);
+              if (suggestion) {
+                this.eventBus.emit({ type: "prompt_suggestion", suggestion, sessionId: sid });
+              }
+            });
+          } catch {
+            // non-fatal side suggestion
+          }
+        }
+      }
+      return { ok: true };
+    } catch (err) {
+      const message = (err as Error).message || String(err);
+      this.eventBus.emit({
+        type: "error",
+        message,
+        recoverable: true,
+      });
+      return { ok: false, error: message };
+    } finally {
+      this.running = false;
+      this.activeTurnSessionId = null;
+      this.activeAbort = null;
+      if (this.steerQueue.some((item) => item.includes("<task-notification>"))) {
+        this.scheduleBackgroundWakeup();
+      }
+      if (this.steerQueue.length > 0) {
+        const nextText = this.steerQueue.splice(0).join("\n\n");
+        const nextEnv: InputEnvelope = {
+          id: `in_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+          kind: "prompt",
+          content: nextText,
+          attachments: [],
+          sessionId: this.session.sessionId,
+          timestamp: Date.now(),
+        };
+        await this.executeEnvelope(nextEnv);
+      } else if (this.followUpQueue.length > 0) {
+        const next = this.followUpQueue.shift()!;
+        await this.executeEnvelope(next);
+      }
+    }
+  }
 }

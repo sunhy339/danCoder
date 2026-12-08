@@ -72,10 +72,14 @@ function toGeminiContents(messages: ChatMessage[]): Array<Record<string, unknown
       if (m.toolCalls && m.toolCalls.length > 0) {
         for (const tc of m.toolCalls) {
           callIdToName.set(tc.id, tc.name);
+          const safeArgs =
+            tc.arguments && typeof tc.arguments === "object" && "__parseError" in tc.arguments
+              ? { _malformed: true }
+              : tc.arguments ?? {};
           parts.push({
             functionCall: {
               name: tc.name,
-              args: tc.arguments ?? {},
+              args: safeArgs,
             },
           });
         }

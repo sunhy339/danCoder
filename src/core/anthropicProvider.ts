@@ -28,11 +28,15 @@ function toAnthropicMessages(messages: ChatMessage[]): AnthropicMessage[] {
       const blocks: Array<Record<string, unknown>> = [];
       if (m.content) blocks.push({ type: "text", text: m.content });
       for (const tc of m.toolCalls ?? []) {
+        const safeInput =
+          tc.arguments && typeof tc.arguments === "object" && "__parseError" in tc.arguments
+            ? { _malformed: true }
+            : tc.arguments;
         blocks.push({
           type: "tool_use",
           id: tc.id,
           name: tc.name,
-          input: tc.arguments,
+          input: safeInput,
         });
       }
       if (blocks.length > 0) out.push({ role: "assistant", content: blocks });

@@ -241,6 +241,7 @@ export class ReActLoop {
     userText: string,
     abortSignal: AbortSignal,
     images?: ImageAttachment[],
+    options?: { skipAppendUserMessage?: boolean },
   ): Promise<{
     finalText: string;
     aborted: boolean;
@@ -251,11 +252,13 @@ export class ReActLoop {
     const turnId = `turn_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`;
     this.eventBus.emit({ type: "turn_start", turnId, userText });
 
-    session.appendMessage({
-      role: "user",
-      content: userText,
-      images: images && images.length > 0 ? images : undefined,
-    });
+    if (!options?.skipAppendUserMessage) {
+      session.appendMessage({
+        role: "user",
+        content: userText,
+        images: images && images.length > 0 ? images : undefined,
+      });
+    }
 
     let step = 0;
     let stepLimit = this.config.maxStepsPerTurn;
