@@ -86,6 +86,10 @@ export const SettingsView: React.FC<{
     String(Math.round((state.streamIdleTimeoutMs ?? 90_000) / 1000)),
   );
   const [maxSubagents, setMaxSubagents] = useState(String(state.maxConcurrentSubagents ?? 4));
+  const [maxCostUsdInput, setMaxCostUsdInput] = useState(String(state.maxSessionCostUsd ?? 0));
+  useEffect(() => {
+    setMaxCostUsdInput(String(state.maxSessionCostUsd ?? 0));
+  }, [state.maxSessionCostUsd]);
   const [customShellInput, setCustomShellInput] = useState(state.customShellPath ?? "");
   const [retentionDays, setRetentionDays] = useState(String(state.sessionRetentionDays ?? 0));
   const [showDiagnostics, setShowDiagnostics] = useState(false);
@@ -603,6 +607,26 @@ export const SettingsView: React.FC<{
                         className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
                       />
                     </div>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[12px] font-medium text-zinc-600">
+                      单会话费用上限（USD，0=不限，超限自动弹出确认）
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={10000}
+                      step={0.5}
+                      value={maxCostUsdInput}
+                      onChange={(e) => setMaxCostUsdInput(e.target.value)}
+                      onBlur={() => {
+                        const n = Number(maxCostUsdInput);
+                        if (Number.isFinite(n) && n >= 0 && n <= 10000 && n !== (state.maxSessionCostUsd ?? 0)) {
+                          onQuickCommand(`/config set maxSessionCostUsd ${n}`);
+                        }
+                      }}
+                      className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
+                    />
                   </div>
                   <div className="sm:col-span-2 flex items-center justify-between gap-4 rounded-xl border border-zinc-200/80 bg-white px-3.5 py-2.5">
                     <div className="min-w-0">

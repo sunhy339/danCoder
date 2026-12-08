@@ -35,6 +35,7 @@ interface PartialSettingsFile {
   autoVerify?: boolean;
   streamIdleTimeoutMs?: number;
   maxConcurrentSubagents?: number;
+  maxSessionCostUsd?: number;
   customShellPath?: string;
   outputStyle?: "default" | "concise" | "detailed";
   sessionRetentionDays?: number;
@@ -91,6 +92,7 @@ export interface CliConfigOverrides {
   autoVerify?: boolean;
   streamIdleTimeoutMs?: number;
   maxConcurrentSubagents?: number;
+  maxSessionCostUsd?: number;
   customShellPath?: string;
   outputStyle?: "default" | "concise" | "detailed";
   sessionRetentionDays?: number;
@@ -247,6 +249,10 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
       projectSettings.maxConcurrentSubagents ??
       userSettings.maxConcurrentSubagents ??
       4,
+    maxSessionCostUsd:
+      projectSettings.maxSessionCostUsd ??
+      userSettings.maxSessionCostUsd ??
+      0,
     customShellPath:
       process.env.DANCODER_CUSTOM_SHELL ??
       projectSettings.customShellPath ??

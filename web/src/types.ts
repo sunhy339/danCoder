@@ -88,6 +88,7 @@ export interface AppState {
   autoVerify?: boolean;
   streamIdleTimeoutMs?: number;
   maxConcurrentSubagents?: number;
+  maxSessionCostUsd?: number;
   customShellPath?: string;
   outputStyle?: "default" | "concise" | "detailed";
   sessionRetentionDays?: number;
@@ -103,6 +104,13 @@ export interface AppState {
   usage: TokenUsage;
   cacheHitRate: number;
   estimatedCostUsd: number;
+  costAttribution?: {
+    mainUsd: number;
+    subagentsUsd: number;
+    totalUsd: number;
+    budgetUsd: number;
+    subagents: Array<{ id: string; role: string; tokens: number; costUsd: number }>;
+  };
   plan: PlanState | null;
   promptSuggestion?: string | null;
   checkpoints: CheckpointEntry[];

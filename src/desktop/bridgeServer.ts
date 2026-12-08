@@ -237,7 +237,8 @@ export async function startDesktopBridgeServer(
     const cached = usage.cachedTokens ?? 0;
     const cacheHitRate =
       usage.promptTokens > 0 ? Math.round((cached / usage.promptTokens) * 100) : 0;
-    const estimatedCostUsd = estimateUsageCostUsd(controller.config.model, usage);
+    const costAttribution = controller.getCostAttribution();
+    const estimatedCostUsd = costAttribution.totalUsd;
     const recentMessages = controller
       .getRecentSessionMessages(20)
       .map((m) => ({ ...m, content: sanitizeDisplayMessage(m.content) }))
@@ -329,6 +330,7 @@ export async function startDesktopBridgeServer(
       autoVerify: Boolean(controller.config.autoVerify),
       streamIdleTimeoutMs: controller.config.streamIdleTimeoutMs ?? 90_000,
       maxConcurrentSubagents: controller.config.maxConcurrentSubagents ?? 4,
+      maxSessionCostUsd: controller.config.maxSessionCostUsd ?? 0,
       customShellPath: controller.config.customShellPath ?? "",
       outputStyle: controller.config.outputStyle ?? "default",
       sessionRetentionDays: controller.config.sessionRetentionDays ?? 0,
@@ -341,6 +343,7 @@ export async function startDesktopBridgeServer(
       usage,
       cacheHitRate,
       estimatedCostUsd,
+      costAttribution,
       plan: controller.planTracker.getPlan(),
       promptSuggestion: controller.getPromptSuggestion(),
       checkpoints: controller.checkpointManager.listCheckpoints(),

@@ -123,6 +123,8 @@ export interface DanCoderConfig {
   modelContextLimits?: Record<string, number>;
   /** Optional target output-token budget per turn with diminishing-returns stop guard (0/unset = disabled). */
   turnTokenBudget?: number;
+  /** Optional per-session USD spend guardrail (0/unset = unlimited). Triggers ask_continue when reached. */
+  maxSessionCostUsd?: number;
   compactThresholdRatio: number;
   maxStepsPerTurn: number;
   toolOutputMaxLines: number;

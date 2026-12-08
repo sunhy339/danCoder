@@ -291,6 +291,35 @@ export const ContextRing: React.FC<{
             </div>
           </div>
 
+          {/* Cost Attribution & Budget Guardrail */}
+          {state.costAttribution && (state.costAttribution.budgetUsd > 0 || state.costAttribution.subagentsUsd > 0) && (
+            <div className="mt-3 border-t border-zinc-100 pt-2.5 space-y-1.5">
+              <div className="flex items-center justify-between text-[11.5px] text-zinc-500">
+                <span>主代理 / 子代理费用</span>
+                <span className="font-mono tabular-nums text-zinc-700">
+                  ${state.costAttribution.mainUsd.toFixed(3)} / ${state.costAttribution.subagentsUsd.toFixed(3)}
+                </span>
+              </div>
+              {state.costAttribution.budgetUsd > 0 && (() => {
+                const pct = Math.min(100, Math.round((state.costAttribution!.totalUsd / state.costAttribution!.budgetUsd) * 100));
+                const barColor = pct >= 100 ? "bg-rose-500" : pct >= 80 ? "bg-amber-500" : "bg-emerald-500";
+                return (
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11.5px]">
+                      <span className="text-zinc-500">预算上限</span>
+                      <span className={`font-mono tabular-nums ${pct >= 100 ? "text-rose-600 font-semibold" : "text-zinc-700"}`}>
+                        ${state.costAttribution!.totalUsd.toFixed(3)} / ${state.costAttribution!.budgetUsd.toFixed(2)} ({pct}%)
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-100">
+                      <div className={`h-full rounded-full transition-all ${barColor}`} style={{ width: `${Math.max(2, pct)}%` }} />
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
           {/* Collapsible Breakdown */}
           <div className="mt-3 border-t border-zinc-100 pt-2.5">
             <button

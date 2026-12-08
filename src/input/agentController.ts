@@ -23,7 +23,7 @@ import { OpenAICompatProvider } from "../core/llmProvider.js";
 import { AnthropicNativeProvider } from "../core/anthropicProvider.js";
 import { OpenAIResponsesProvider } from "../core/responsesProvider.js";
 import { GeminiNativeProvider } from "../core/geminiProvider.js";
-import { estimateUsageCostUsd } from "../core/costEstimator.js";
+import { estimateTokensCostUsd, estimateUsageCostUsd } from "../core/costEstimator.js";
 import { ReActLoop } from "../core/reactLoop.js";
 import { SessionStore } from "../core/sessionStore.js";
 import { createBuiltinTools } from "../tools/builtinTools.js";
@@ -578,7 +578,7 @@ export class AgentController {
   }
 
   private createLoop(): ReActLoop {
-    return new ReActLoop(
+    const loop = new ReActLoop(
       this.config,
       this.contextManager,
       this.provider,
@@ -644,6 +644,37 @@ export class AgentController {
         return notes.length > 0 ? notes.join("\n") : undefined;
       },
     );
+    loop.setSessionCostProvider(() => this.getCostAttribution().totalUsd);
+    return loop;
+  }
+
+  getCostAttribution(): {
+    mainUsd: number;
+    subagentsUsd: number;
+    totalUsd: number;
+    budgetUsd: number;
+    subagents: Array<{ id: string; role: string; tokens: number; costUsd: number }>;
+  } {
+    const mainUsage = this.reactLoop.getCumulativeUsage();
+    const mainUsd = estimateUsageCostUsd(this.config.model, mainUsage);
+    const subModel = this.config.fastModel || this.config.model;
+    const subagents = this.subagentRunner.listSummaries().map((s) => {
+      const modelForSub = s.readOnly ? subModel : this.config.model;
+      return {
+        id: s.id,
+        role: s.role,
+        tokens: s.tokens,
+        costUsd: estimateTokensCostUsd(modelForSub, s.tokens),
+      };
+    });
+    const subagentsUsd = subagents.reduce((sum, s) => sum + s.costUsd, 0);
+    return {
+      mainUsd,
+      subagentsUsd,
+      totalUsd: mainUsd + subagentsUsd,
+      budgetUsd: this.config.maxSessionCostUsd ?? 0,
+      subagents,
+    };
   }
 
   async start(): Promise<void> {

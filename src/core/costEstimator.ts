@@ -14,10 +14,14 @@ const PRICING_TABLE: Array<{ match: RegExp; pricing: ModelPricing }> = [
   { match: /claude.*sonnet/i, pricing: { inputPerMillion: 3, cachedInputPerMillion: 0.3, outputPerMillion: 15 } },
   { match: /claude.*haiku/i, pricing: { inputPerMillion: 0.8, cachedInputPerMillion: 0.08, outputPerMillion: 4 } },
   { match: /deepseek/i, pricing: { inputPerMillion: 0.27, cachedInputPerMillion: 0.07, outputPerMillion: 1.1 } },
-  { match: /gpt-4o-mini/i, pricing: { inputPerMillion: 0.15, cachedInputPerMillion: 0.075, outputPerMillion: 0.6 } },
-  { match: /gpt-4o|gpt-5|gpt-6/i, pricing: { inputPerMillion: 2.5, cachedInputPerMillion: 0.625, outputPerMillion: 10 } },
+  { match: /gpt-4o-mini|o4-mini/i, pricing: { inputPerMillion: 0.15, cachedInputPerMillion: 0.075, outputPerMillion: 0.6 } },
+  { match: /gpt-4o|gpt-5|gpt-6|\bo3\b/i, pricing: { inputPerMillion: 2.5, cachedInputPerMillion: 0.625, outputPerMillion: 10 } },
   { match: /gemini.*flash/i, pricing: { inputPerMillion: 0.15, cachedInputPerMillion: 0.0375, outputPerMillion: 0.6 } },
   { match: /gemini.*pro/i, pricing: { inputPerMillion: 1.25, cachedInputPerMillion: 0.31, outputPerMillion: 5 } },
+  { match: /minimax/i, pricing: { inputPerMillion: 0.3, cachedInputPerMillion: 0.08, outputPerMillion: 1.2 } },
+  { match: /qwen/i, pricing: { inputPerMillion: 0.4, cachedInputPerMillion: 0.1, outputPerMillion: 1.2 } },
+  { match: /glm/i, pricing: { inputPerMillion: 0.5, cachedInputPerMillion: 0.12, outputPerMillion: 2.0 } },
+  { match: /kimi|moonshot/i, pricing: { inputPerMillion: 0.6, cachedInputPerMillion: 0.15, outputPerMillion: 2.5 } },
 ];
 
 const DEFAULT_PRICING: ModelPricing = {
@@ -43,4 +47,19 @@ export function estimateUsageCostUsd(model: string, usage: TokenUsage): number {
     (usage.completionTokens / 1_000_000) * rate.outputPerMillion;
 
   return cost;
+}
+
+/**
+ * Blended cost estimate when only totalTokens is tracked (e.g. subagent summaries).
+ * Assumes a conservative 75% input / 25% output mix.
+ */
+export function estimateTokensCostUsd(model: string, totalTokens: number): number {
+  if (!Number.isFinite(totalTokens) || totalTokens <= 0) return 0;
+  const promptTokens = Math.round(totalTokens * 0.75);
+  const completionTokens = Math.max(0, totalTokens - promptTokens);
+  return estimateUsageCostUsd(model, {
+    promptTokens,
+    completionTokens,
+    totalTokens,
+  });
 }

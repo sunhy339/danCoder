@@ -161,6 +161,7 @@ export function handleConfigCommand(ctx: ControllerCommandContext, arg: string):
       `  autoVerify            : ${ctx.config.autoVerify ? "on" : "off"}`,
       `  streamIdleTimeoutMs   : ${ctx.config.streamIdleTimeoutMs ?? 90000}ms`,
       `  maxConcurrentSubagents: ${ctx.config.maxConcurrentSubagents ?? 4}`,
+      `  maxSessionCostUsd: ${ctx.config.maxSessionCostUsd ?? 0} (0 = unlimited)`,
       `  customShellPath       : ${ctx.config.customShellPath ?? "(OS default)"}`,
       `  outputStyle           : ${ctx.config.outputStyle ?? "default"}`,
       `  sessionRetentionDays  : ${ctx.config.sessionRetentionDays ?? 0} (0 = keep forever)`,
@@ -220,6 +221,9 @@ export function handleConfigCommand(ctx: ControllerCommandContext, arg: string):
       stream_timeout: "streamIdleTimeoutMs",
       maxconcurrentsubagents: "maxConcurrentSubagents",
       subagent_concurrency: "maxConcurrentSubagents",
+      maxsessioncostusd: "maxSessionCostUsd",
+      budget: "maxSessionCostUsd",
+      cost_limit: "maxSessionCostUsd",
       customshellpath: "customShellPath",
       shell_path: "customShellPath",
       bash_path: "customShellPath",
@@ -362,6 +366,15 @@ export function handleConfigCommand(ctx: ControllerCommandContext, arg: string):
       ctx.config.maxConcurrentSubagents = n;
       patch.maxConcurrentSubagents = n;
       displayVal = String(n);
+    } else if (canonical === "maxSessionCostUsd") {
+      const n = Number(rawVal);
+      if (!Number.isFinite(n) || n < 0 || n > 10_000) {
+        return `Invalid maxSessionCostUsd "${rawVal}". Must be between 0 (unlimited) and 10000 USD.`;
+      }
+      const rounded = Math.round(n * 100) / 100;
+      ctx.config.maxSessionCostUsd = rounded;
+      patch.maxSessionCostUsd = rounded;
+      displayVal = rounded === 0 ? "0 (unlimited)" : `$${rounded.toFixed(2)}`;
     } else if (canonical === "customShellPath") {
       const lower = rawVal.toLowerCase();
       if (lower === "off" || lower === "none" || lower === "default" || lower === "clear") {

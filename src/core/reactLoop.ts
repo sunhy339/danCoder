@@ -27,6 +27,7 @@ import type { StreamingToolRunner } from "../tools/streamingToolExecutor.js";
 import { enforceBatchToolResultBudget } from "../tools/outputGuard.js";
 import { normalizeToolArguments, resolveCanonicalToolName } from "../tools/toolCallAdapter.js";
 import { createTurnBudgetTracker, evaluateTurnTokenBudget } from "./tokenBudget.js";
+import { estimateUsageCostUsd } from "./costEstimator.js";
 
 export interface ToolPipelineExecutor {
   getToolSchemas(): LLMToolSchema[];
@@ -179,6 +180,12 @@ export class ReActLoop {
     totalTokens: 0,
     cachedTokens: 0,
   };
+  private getSessionCostUsd?: () => number;
+  private approvedBudgetUsd = 0;
+
+  setSessionCostProvider(provider: () => number): void {
+    this.getSessionCostUsd = provider;
+  }
 
   constructor(
     private readonly config: DanCoderConfig,
@@ -234,6 +241,7 @@ export class ReActLoop {
 
   resetUsage(): void {
     this.totalUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0 };
+    this.approvedBudgetUsd = 0;
   }
 
   async runTurn(
@@ -318,6 +326,36 @@ export class ReActLoop {
           break;
         }
         stepLimit += decision.extraSteps ?? 10;
+      }
+
+      const configuredBudgetUsd = this.config.maxSessionCostUsd ?? 0;
+      if (configuredBudgetUsd > 0 && step > 1) {
+        const thresholdUsd = Math.max(configuredBudgetUsd, this.approvedBudgetUsd);
+        const currentCostUsd = this.getSessionCostUsd
+          ? this.getSessionCostUsd()
+          : estimateUsageCostUsd(activeModelOverride || this.config.model, this.totalUsage);
+        if (currentCostUsd >= thresholdUsd) {
+          const decision = await this.eventBus.requestContinue(
+            `当前会话预估费用已达 $${currentCostUsd.toFixed(4)}（预算上限 $${thresholdUsd.toFixed(2)}）。是否追加 $${configuredBudgetUsd.toFixed(2)} 预算继续执行？`,
+            step - 1,
+            abortSignal,
+          );
+          if (!decision.continueRunning) {
+            this.eventBus.emit({
+              type: "system_notice",
+              level: "warn",
+              message: `已触发费用预算熔断（$${currentCostUsd.toFixed(4)} / $${thresholdUsd.toFixed(2)}），任务已安全暂停。`,
+            });
+            aborted = true;
+            break;
+          }
+          this.approvedBudgetUsd = Math.max(thresholdUsd + configuredBudgetUsd, currentCostUsd + configuredBudgetUsd);
+          this.eventBus.emit({
+            type: "system_notice",
+            level: "info",
+            message: `已追加预算，当前会话费用上限提升至 $${this.approvedBudgetUsd.toFixed(2)}。`,
+          });
+        }
       }
 
       // 1. PERCEIVE: Drain mid-turn steering & background task notifications, persist to JSONL so Prompt Cache stays stable
