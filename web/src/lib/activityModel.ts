@@ -178,6 +178,23 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
       metaRight: hitsMatch ? `${hitsMatch[1]} 处命中` : undefined,
     };
   }
+  if (lowerName === "symbol_graph") {
+    const target =
+      (typeof args.file === "string" && args.file.trim()) ||
+      (typeof args.symbol === "string" && args.symbol.trim()) ||
+      "";
+    return {
+      category: "search",
+      label: target ? `分析符号依赖图 · ${target.slice(0, 40)}` : "分析符号依赖图",
+    };
+  }
+  if (lowerName === "find_symbol") {
+    const name = typeof args.name === "string" ? args.name.trim() : "";
+    return {
+      category: "search",
+      label: name ? `定位符号定义与调用 · ${name.slice(0, 36)}` : "定位符号定义与调用",
+    };
+  }
   if (lowerName === "tool_search" || lowerName === "search_tools") {
     const q = typeof args.query === "string" ? args.query.trim() : "";
     return {

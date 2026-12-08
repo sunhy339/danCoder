@@ -29,10 +29,27 @@ const CODE_EXTS = new Set([
   ".mjs",
   ".cjs",
   ".py",
+  ".gd",
   ".go",
   ".rs",
   ".java",
   ".cs",
+  ".kt",
+  ".c",
+  ".cc",
+  ".cpp",
+  ".h",
+  ".hpp",
+  ".rb",
+  ".php",
+  ".swift",
+  ".vue",
+  ".svelte",
+]);
+
+const JS_TS_EXTS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte"]);
+const METHOD_CONTROL_KEYWORDS = new Set([
+  "if", "else", "for", "while", "switch", "catch", "return", "throw", "new", "typeof", "await", "super", "constructor",
 ]);
 
 const CODE_STOP_WORDS = new Set([
@@ -42,9 +59,18 @@ const CODE_STOP_WORDS = new Set([
   "null", "undefined", "void", "async", "await", "function", "class", "def", "self",
 ]);
 
+export interface SymbolInfo {
+  line: number;
+  kind: string;
+  name: string;
+  signature: string;
+  parent?: string;
+}
+
 export interface FileSymbolEntry {
   relPath: string;
-  symbols: Array<{ line: number; kind: string; name: string; signature: string }>;
+  symbols: SymbolInfo[];
+  imports: string[];
   refScore: number;
 }
 
@@ -66,7 +92,8 @@ interface CachedIndexedFile {
   size: number;
   relPath: string;
   text: string;
-  symbols: FileSymbolEntry["symbols"];
+  symbols: SymbolInfo[];
+  imports: string[];
   chunks: CodeChunk[];
 }
 
@@ -150,47 +177,299 @@ function buildChunksForFile(
   return chunks;
 }
 
-function extractSymbols(content: string, ext: string): FileSymbolEntry["symbols"] {
+export function extractSymbols(content: string, ext: string): SymbolInfo[] {
   const lines = content.split(/\r?\n/);
-  const out: FileSymbolEntry["symbols"] = [];
+  const out: SymbolInfo[] = [];
+  let currentClass: string | undefined;
+  let currentClassIndent = -1;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (ext === ".ts" || ext === ".tsx" || ext === ".js" || ext === ".mjs") {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("#") || trimmed.startsWith("*")) continue;
+    const indent = line.length - line.trimStart().length;
+
+    if (JS_TS_EXTS.has(ext)) {
+      if (indent === 0 && trimmed === "}") {
+        currentClass = undefined;
+        currentClassIndent = -1;
+      }
       const m =
-        /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(class|interface|type|function|const)\s+([A-Za-z_$][A-Za-z0-9_$]*)/.exec(
+        /^\s*(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(class|interface|type|enum|function|const)\s+([A-Za-z_$][A-Za-z0-9_$]*)/.exec(
           line,
         );
       if (m) {
-        // Only capture exported consts or functions/classes/interfaces/types
-        if (m[1] === "const" && !line.trim().startsWith("export ")) continue;
-        out.push({ line: i + 1, kind: m[1], name: m[2], signature: line.trim().slice(0, 100) });
+        if (m[1] === "const" && !trimmed.startsWith("export ")) continue;
+        if (m[1] === "class") {
+          currentClass = m[2];
+          currentClassIndent = indent;
+        }
+        out.push({ line: i + 1, kind: m[1], name: m[2], signature: trimmed.slice(0, 100) });
+        continue;
+      }
+      if (currentClass && indent > currentClassIndent) {
+        const meth =
+          /^\s*(?:public\s+|private\s+|protected\s+|static\s+|readonly\s+|override\s+|async\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>]+>)?\s*\([^)]*\)\s*(?::\s*[^{=]+)?\s*\{/.exec(
+            line,
+          );
+        if (meth && !METHOD_CONTROL_KEYWORDS.has(meth[1])) {
+          out.push({
+            line: i + 1,
+            kind: "method",
+            name: meth[1],
+            parent: currentClass,
+            signature: trimmed.slice(0, 100),
+          });
+        }
       }
     } else if (ext === ".py") {
-      const m = /^\s*(?:async\s+)?(class|def)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(line);
-      if (m && !m[2].startsWith("__")) {
-        out.push({ line: i + 1, kind: m[1], name: m[2], signature: line.trim().slice(0, 100) });
+      if (indent <= currentClassIndent) {
+        currentClass = undefined;
+        currentClassIndent = -1;
       }
-    } else if (ext === ".go") {
-      const m = /^(?:func|type)\s+(?:\([^)]+\)\s+)?([A-Za-z_][A-Za-z0-9_]*)/.exec(line);
+      const m = /^\s*(?:async\s+)?(class|def)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(line);
+      if (m && (!m[2].startsWith("__") || m[2] === "__init__")) {
+        if (m[1] === "class") {
+          currentClass = m[2];
+          currentClassIndent = indent;
+          out.push({ line: i + 1, kind: "class", name: m[2], signature: trimmed.slice(0, 100) });
+        } else {
+          out.push({
+            line: i + 1,
+            kind: currentClass && indent > currentClassIndent ? "method" : "def",
+            name: m[2],
+            parent: currentClass && indent > currentClassIndent ? currentClass : undefined,
+            signature: trimmed.slice(0, 100),
+          });
+        }
+      }
+    } else if (ext === ".gd") {
+      if (indent <= currentClassIndent) {
+        currentClass = undefined;
+        currentClassIndent = -1;
+      }
+      const clsName = /^\s*class_name\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(line);
+      if (clsName) {
+        currentClass = clsName[1];
+        currentClassIndent = -1;
+        out.push({ line: i + 1, kind: "class", name: clsName[1], signature: trimmed.slice(0, 100) });
+        continue;
+      }
+      const m = /^\s*(?:static\s+)?(class|func|signal|enum|const)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(line);
       if (m) {
+        if (m[1] === "class") {
+          currentClass = m[2];
+          currentClassIndent = indent;
+        }
         out.push({
           line: i + 1,
-          kind: line.startsWith("func") ? "func" : "type",
-          name: m[1],
-          signature: line.trim().slice(0, 100),
+          kind: m[1],
+          name: m[2],
+          parent: m[1] === "func" && currentClass ? currentClass : undefined,
+          signature: trimmed.slice(0, 100),
         });
       }
+    } else if (ext === ".go") {
+      const fnM = /^func\s+(?:\(\s*[A-Za-z_][A-Za-z0-9_]*\s+\*?([A-Za-z_][A-Za-z0-9_]*)\s*\)\s+)?([A-Za-z_][A-Za-z0-9_]*)/.exec(line);
+      if (fnM) {
+        out.push({
+          line: i + 1,
+          kind: fnM[1] ? "method" : "func",
+          name: fnM[2],
+          parent: fnM[1] || undefined,
+          signature: trimmed.slice(0, 100),
+        });
+        continue;
+      }
+      const typeM = /^type\s+([A-Za-z_][A-Za-z0-9_]*)\s+(struct|interface|\S+)/.exec(line);
+      if (typeM) {
+        out.push({ line: i + 1, kind: typeM[2] === "struct" || typeM[2] === "interface" ? typeM[2] : "type", name: typeM[1], signature: trimmed.slice(0, 100) });
+      }
     } else if (ext === ".rs") {
-      const m = /^\s*(?:pub\s+)?(?:async\s+)?(fn|struct|enum|trait)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(
+      const implM = /^\s*impl(?:<[^>]+>)?\s+(?:[A-Za-z0-9_:<>]+\s+for\s+)?([A-Za-z_][A-Za-z0-9_]*)/.exec(line);
+      if (implM) {
+        currentClass = implM[1];
+        currentClassIndent = indent;
+        out.push({ line: i + 1, kind: "impl", name: implM[1], signature: trimmed.slice(0, 100) });
+        continue;
+      }
+      const m = /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(fn|struct|enum|trait|mod|type)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(
         line,
       );
       if (m) {
-        out.push({ line: i + 1, kind: m[1], name: m[2], signature: line.trim().slice(0, 100) });
+        out.push({
+          line: i + 1,
+          kind: m[1],
+          name: m[2],
+          parent: m[1] === "fn" && currentClass && indent > currentClassIndent ? currentClass : undefined,
+          signature: trimmed.slice(0, 100),
+        });
+      }
+    } else if (ext === ".java" || ext === ".cs" || ext === ".kt") {
+      const typeM =
+        /^\s*(?:public|private|protected|internal|open|data|sealed|abstract|final|static|partial|\s)*(class|interface|enum|record|struct|object)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(
+          line,
+        );
+      if (typeM) {
+        currentClass = typeM[2];
+        currentClassIndent = indent;
+        out.push({ line: i + 1, kind: typeM[1], name: typeM[2], signature: trimmed.slice(0, 100) });
+        continue;
+      }
+      if (ext === ".kt") {
+        const ktFn = /^\s*(?:public|private|protected|internal|override|suspend|inline|\s)*fun\s+(?:<[^>]+>\s*)?(?:[A-Za-z0-9_.]+\.)?([A-Za-z_][A-Za-z0-9_]*)\s*\(/.exec(line);
+        if (ktFn) {
+          out.push({
+            line: i + 1,
+            kind: currentClass ? "method" : "fun",
+            name: ktFn[1],
+            parent: currentClass,
+            signature: trimmed.slice(0, 100),
+          });
+        }
+      } else if (currentClass && indent > currentClassIndent) {
+        const jMeth =
+          /^\s*(?:public|private|protected|internal|static|final|virtual|override|async|synchronized|\s)+(?:<[^>]+>\s+)?[A-Za-z_][A-Za-z0-9_<>,[\]?.\s]*\s+([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*$/.exec(
+            line,
+          );
+        if (jMeth && !METHOD_CONTROL_KEYWORDS.has(jMeth[1])) {
+          out.push({
+            line: i + 1,
+            kind: "method",
+            name: jMeth[1],
+            parent: currentClass,
+            signature: trimmed.slice(0, 100),
+          });
+        }
+      }
+    } else if (ext === ".c" || ext === ".cc" || ext === ".cpp" || ext === ".h" || ext === ".hpp") {
+      const typeM = /^\s*(?:template\s*<[^>]+>\s*)?(class|struct|enum|namespace)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(line);
+      if (typeM) {
+        currentClass = typeM[2];
+        currentClassIndent = indent;
+        out.push({ line: i + 1, kind: typeM[1], name: typeM[2], signature: trimmed.slice(0, 100) });
+        continue;
+      }
+      const fnM = /^\s*(?:static\s+|inline\s+|virtual\s+|extern\s+|const\s+)*[A-Za-z_][A-Za-z0-9_:<>~*& ]+\s+(?:([A-Za-z_][A-Za-z0-9_]*)::)?([A-Za-z_~][A-Za-z0-9_]*)\s*\([^;]*\{\s*$/.exec(line);
+      if (fnM && !METHOD_CONTROL_KEYWORDS.has(fnM[2])) {
+        out.push({
+          line: i + 1,
+          kind: fnM[1] ? "method" : "function",
+          name: fnM[2],
+          parent: fnM[1] || (currentClass && indent > currentClassIndent ? currentClass : undefined),
+          signature: trimmed.slice(0, 100),
+        });
+      }
+    } else if (ext === ".rb" || ext === ".php" || ext === ".swift") {
+      const m =
+        /^\s*(?:public\s+|private\s+|protected\s+|internal\s+|final\s+|static\s+|abstract\s+)*(class|module|struct|protocol|enum|interface|def|func|function)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(
+          line,
+        );
+      if (m) {
+        if (m[1] === "class" || m[1] === "module" || m[1] === "struct" || m[1] === "protocol") {
+          currentClass = m[2];
+          currentClassIndent = indent;
+        }
+        out.push({
+          line: i + 1,
+          kind: m[1],
+          name: m[2],
+          parent: (m[1] === "def" || m[1] === "func" || m[1] === "function") && currentClass ? currentClass : undefined,
+          signature: trimmed.slice(0, 100),
+        });
       }
     }
   }
   return out;
+}
+
+export function extractImports(content: string, ext: string): string[] {
+  const imports = new Set<string>();
+  const lines = content.split(/\r?\n/);
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+
+    if (JS_TS_EXTS.has(ext)) {
+      const fromM = /(?:import|export)\s+(?:[^'"]+\s+from\s+)?["']([^"']+)["']/.exec(trimmed);
+      if (fromM?.[1]) imports.add(fromM[1]);
+      const reqM = /require\(\s*["']([^"']+)["']\s*\)/.exec(trimmed);
+      if (reqM?.[1]) imports.add(reqM[1]);
+    } else if (ext === ".py") {
+      const fromM = /^from\s+([A-Za-z0-9_.]+)\s+import\b/.exec(trimmed);
+      if (fromM?.[1]) imports.add(fromM[1]);
+      const impM = /^import\s+([A-Za-z0-9_.,\s]+)/.exec(trimmed);
+      if (impM?.[1]) {
+        for (const part of impM[1].split(",")) {
+          const mod = part.trim().split(/\s+as\s+/)[0]?.trim();
+          if (mod) imports.add(mod);
+        }
+      }
+    } else if (ext === ".gd") {
+      const resRe = /(?:preload|load)\(\s*["'](res:\/\/[^"']+)["']\s*\)|^extends\s+["'](res:\/\/[^"']+)["']/g;
+      let m: RegExpExecArray | null;
+      while ((m = resRe.exec(trimmed)) !== null) {
+        const spec = m[1] || m[2];
+        if (spec) imports.add(spec);
+      }
+    } else if (ext === ".go") {
+      const m = /^(?:import\s+)?(?:[A-Za-z_][A-Za-z0-9_]*\s+)?"([^"]+)"/.exec(trimmed);
+      if (m?.[1] && !trimmed.startsWith("package ")) imports.add(m[1]);
+    } else if (ext === ".rs") {
+      const useM = /^use\s+([A-Za-z0-9_:]+)/.exec(trimmed);
+      if (useM?.[1]) imports.add(useM[1]);
+      const modM = /^(?:pub\s+)?mod\s+([A-Za-z0-9_]+)\s*;/.exec(trimmed);
+      if (modM?.[1]) imports.add(modM[1]);
+    } else if (ext === ".java" || ext === ".kt" || ext === ".cs") {
+      const m = /^(?:import|using)\s+(?:static\s+)?([A-Za-z0-9_.]+)/.exec(trimmed);
+      if (m?.[1]) imports.add(m[1]);
+    } else if (ext === ".c" || ext === ".cc" || ext === ".cpp" || ext === ".h" || ext === ".hpp") {
+      const m = /^#include\s+"([^"]+)"/.exec(trimmed);
+      if (m?.[1]) imports.add(m[1]);
+    }
+  }
+  return [...imports];
+}
+
+function findEnclosingSymbol(symbols: SymbolInfo[], lineNum: number): string | undefined {
+  let enclosing: SymbolInfo | undefined;
+  for (const s of symbols) {
+    if (s.line <= lineNum) {
+      enclosing = s;
+    } else {
+      break;
+    }
+  }
+  if (!enclosing) return undefined;
+  return enclosing.parent ? `${enclosing.parent}.${enclosing.name}` : enclosing.name;
+}
+
+function resolveImportToRelPath(fromRelPath: string, spec: string, allRelPaths: Set<string>): string | null {
+  const clean = spec.replace(/^res:\/\//, "").replace(/\\/g, "/");
+  if (allRelPaths.has(clean)) return clean;
+
+  if (clean.startsWith(".")) {
+    const dir = path.posix.dirname(fromRelPath);
+    const joined = path.posix.normalize(path.posix.join(dir, clean));
+    if (allRelPaths.has(joined)) return joined;
+    const withoutJs = joined.replace(/\.(mjs|cjs|jsx?|ts|tsx)$/, "");
+    for (const ext of [".ts", ".tsx", ".js", ".jsx", ".mts", ".mjs", ".py", ".gd"]) {
+      if (allRelPaths.has(withoutJs + ext)) return withoutJs + ext;
+      if (allRelPaths.has(`${withoutJs}/index${ext}`)) return `${withoutJs}/index${ext}`;
+    }
+    return null;
+  }
+
+  // Dotted module path (Python/Java/Rust) or bare basename
+  const slashPath = clean.replace(/::|\./g, "/");
+  for (const candidate of allRelPaths) {
+    const noExt = candidate.replace(/\.[^/.]+$/, "");
+    if (noExt === slashPath || noExt.endsWith(`/${slashPath}`)) {
+      return candidate;
+    }
+  }
+  return null;
 }
 
 /**
@@ -221,6 +500,7 @@ export class RepoMapEngine {
           mtimeMs: number;
           size: number;
           symbols: FileSymbolEntry["symbols"];
+          imports?: string[];
           chunks: Array<{
             relPath: string;
             startLine: number;
@@ -235,7 +515,7 @@ export class RepoMapEngine {
           }>;
         }>;
       };
-      if (raw?.version !== 1 || !Array.isArray(raw.files)) return;
+      if (raw?.version !== 2 || !Array.isArray(raw.files)) return;
       const rootAbs = path.resolve(this.workspaceRoot);
       for (const f of raw.files) {
         const abs = path.resolve(rootAbs, f.relPath);
@@ -262,6 +542,7 @@ export class RepoMapEngine {
           relPath: f.relPath,
           text: "",
           symbols: f.symbols ?? [],
+          imports: f.imports ?? [],
           chunks,
         });
       }
@@ -281,6 +562,7 @@ export class RepoMapEngine {
         mtimeMs: f.mtimeMs,
         size: f.size,
         symbols: f.symbols,
+        imports: f.imports,
         chunks: f.chunks.map((c) => ({
           relPath: c.relPath,
           startLine: c.startLine,
@@ -296,7 +578,7 @@ export class RepoMapEngine {
       }));
       const cachePath = this.getDiskCachePath();
       const tmpPath = `${cachePath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-      fs.writeFileSync(tmpPath, JSON.stringify({ version: 1, files }), "utf8");
+      fs.writeFileSync(tmpPath, JSON.stringify({ version: 2, files }), "utf8");
       fs.renameSync(tmpPath, cachePath);
     } catch {
       // Best-effort cache write
@@ -355,7 +637,9 @@ export class RepoMapEngine {
         }
         const text = fs.readFileSync(abs, "utf8");
         const relPath = path.relative(this.workspaceRoot, abs).replace(/\\/g, "/");
-        const symbols = extractSymbols(text, path.extname(abs).toLowerCase());
+        const ext = path.extname(abs).toLowerCase();
+        const symbols = extractSymbols(text, ext);
+        const imports = extractImports(text, ext);
         const chunks = buildChunksForFile(relPath, text, symbols);
         const rec: CachedIndexedFile = {
           mtimeMs: stat.mtimeMs,
@@ -363,6 +647,7 @@ export class RepoMapEngine {
           relPath,
           text,
           symbols,
+          imports,
           chunks,
         };
         this.fileCache.set(abs, rec);
@@ -482,28 +767,42 @@ export class RepoMapEngine {
 
     const contents = new Map<string, string>();
     const entries: FileSymbolEntry[] = [];
+    const relPathSet = new Set<string>();
 
     for (const abs of files) {
       try {
         if (fs.statSync(abs).size > 256 * 1024) continue;
         const text = fs.readFileSync(abs, "utf8");
         const relPath = path.relative(this.workspaceRoot, abs).replace(/\\/g, "/");
+        const ext = path.extname(abs).toLowerCase();
         contents.set(relPath, text);
-        const symbols = extractSymbols(text, path.extname(abs).toLowerCase());
-        entries.push({ relPath, symbols, refScore: 0 });
+        relPathSet.add(relPath);
+        const symbols = extractSymbols(text, ext);
+        const imports = extractImports(text, ext);
+        entries.push({ relPath, symbols, imports, refScore: 0 });
       } catch {
         // skip
       }
     }
 
-    // Score files by how often their basename / exported symbols are referenced across other files
+    // Score files by real import in-degree + symbol count + basename reference frequency
+    const inDegree = new Map<string, number>();
+    for (const e of entries) {
+      for (const spec of e.imports) {
+        const resolved = resolveImportToRelPath(e.relPath, spec, relPathSet);
+        if (resolved && resolved !== e.relPath) {
+          inDegree.set(resolved, (inDegree.get(resolved) ?? 0) + 1);
+        }
+      }
+    }
+
     const allText = [...contents.values()].join("\n");
     for (const e of entries) {
       const base = path.basename(e.relPath, path.extname(e.relPath));
-      let score = e.symbols.length;
+      let score = e.symbols.length + (inDegree.get(e.relPath) ?? 0) * 4;
       if (base.length > 2) {
         const matches = allText.match(new RegExp(`\\b${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "g"));
-        score += Math.min(30, matches?.length ?? 0);
+        score += Math.min(20, matches?.length ?? 0);
       }
       e.refScore = score;
     }
@@ -511,14 +810,16 @@ export class RepoMapEngine {
     entries.sort((a, b) => b.refScore - a.refScore);
     const top = entries.slice(0, maxFiles);
 
-    const lines: string[] = [`RepoMap (${top.length} of ${entries.length} code files, ranked by centrality):`];
+    const lines: string[] = [`RepoMap (${top.length} of ${entries.length} code files, ranked by import & symbol centrality):`];
     for (const e of top) {
-      lines.push(`\n${e.relPath}`);
+      const depCount = inDegree.get(e.relPath) ?? 0;
+      lines.push(`\n${e.relPath}${depCount > 0 ? `  [imported by ${depCount}]` : ""}`);
       if (e.symbols.length === 0) {
         lines.push("  (no top-level symbols)");
       } else {
         for (const s of e.symbols.slice(0, 12)) {
-          lines.push(`  L${s.line}: ${s.signature}`);
+          const prefix = s.parent ? `${s.parent}.` : "";
+          lines.push(`  L${s.line}: ${prefix}${s.name} — ${s.signature}`);
         }
         if (e.symbols.length > 12) {
           lines.push(`  ... (+${e.symbols.length - 12} more symbols)`);
@@ -544,16 +845,21 @@ export class RepoMapEngine {
         const defLines = new Set<number>();
 
         for (const s of symbols) {
-          if (s.name === symbolName) {
-            defs.push(`  ${rel}:${s.line}  [${s.kind}] ${s.signature}`);
+          if (s.name === symbolName || (s.parent && `${s.parent}.${s.name}` === symbolName)) {
+            const qual = s.parent ? `${s.parent}.${s.name}` : s.name;
+            defs.push(`  ${rel}:${s.line}  [${s.kind} ${qual}] ${s.signature}`);
             defLines.add(s.line);
           }
         }
         const lines = text.split(/\r?\n/);
         for (let i = 0; i < lines.length; i++) {
           if (defLines.has(i + 1)) continue;
+          const trimmed = lines[i].trim();
+          if (trimmed.startsWith("//") || trimmed.startsWith("#") || trimmed.startsWith("*")) continue;
           if (wordRe.test(lines[i])) {
-            refs.push(`  ${rel}:${i + 1}  ${lines[i].trim().slice(0, 100)}`);
+            const enclosing = findEnclosingSymbol(symbols, i + 1);
+            const scopeNote = enclosing ? ` (in ${enclosing})` : "";
+            refs.push(`  ${rel}:${i + 1}${scopeNote}  ${trimmed.slice(0, 100)}`);
             if (refs.length >= 40) break;
           }
         }
@@ -568,9 +874,67 @@ export class RepoMapEngine {
     return [
       `Definitions (${defs.length}):`,
       ...(defs.length > 0 ? defs : ["  (none)"]),
-      `\nReferences (${refs.length}${refs.length >= 40 ? "+" : ""}):`,
+      `\nReferences & Callers (${refs.length}${refs.length >= 40 ? "+" : ""}):`,
       ...(refs.length > 0 ? refs : ["  (none)"]),
     ].join("\n");
+  }
+
+  /**
+   * Build a focused polyglot dependency & call graph for a workspace file or symbol
+   * (zero external LSP required; works across TS/JS, Python, GDScript, Go, Rust, Java, C#, Kotlin, C/C++, etc.).
+   */
+  getSymbolGraph(target: { file?: string; symbol?: string }): string {
+    const indexedFiles = this.refreshIndex(path.resolve(this.workspaceRoot));
+    const relPathSet = new Set(indexedFiles.map((f) => f.relPath));
+
+    if (target.file) {
+      const normalized = target.file.replace(/\\/g, "/").replace(/^\.\//, "");
+      const fileRec =
+        indexedFiles.find((f) => f.relPath === normalized) ||
+        indexedFiles.find((f) => f.relPath.endsWith(`/${normalized}`));
+      if (!fileRec) {
+        return `File "${target.file}" not found in indexed code files (${indexedFiles.length} indexed).`;
+      }
+
+      const outgoing: string[] = [];
+      for (const spec of fileRec.imports) {
+        const resolved = resolveImportToRelPath(fileRec.relPath, spec, relPathSet);
+        outgoing.push(resolved ? `  -> ${resolved}  (from "${spec}")` : `  -> [external] ${spec}`);
+      }
+
+      const incoming: string[] = [];
+      for (const other of indexedFiles) {
+        if (other.relPath === fileRec.relPath) continue;
+        for (const spec of other.imports) {
+          const resolved = resolveImportToRelPath(other.relPath, spec, relPathSet);
+          if (resolved === fileRec.relPath) {
+            incoming.push(`  <- ${other.relPath}`);
+            break;
+          }
+        }
+      }
+
+      const symLines = fileRec.symbols.slice(0, 30).map((s) => {
+        const qual = s.parent ? `${s.parent}.${s.name}` : s.name;
+        return `  L${s.line} [${s.kind}] ${qual}`;
+      });
+
+      return [
+        `Symbol & Dependency Graph for ${fileRec.relPath}`,
+        `\nDefined Symbols (${fileRec.symbols.length}):`,
+        ...(symLines.length > 0 ? symLines : ["  (none)"]),
+        `\nImports / Outgoing Dependencies (${outgoing.length}):`,
+        ...(outgoing.length > 0 ? outgoing : ["  (none)"]),
+        `\nImported By / Blast Radius (${incoming.length}):`,
+        ...(incoming.length > 0 ? incoming : ["  (none)"]),
+      ].join("\n");
+    }
+
+    if (target.symbol) {
+      return this.findSymbol(target.symbol);
+    }
+
+    return "Provide either 'file' or 'symbol' to inspect its dependency and caller graph.";
   }
 
   createTools(): ToolDefinition<any>[] {
@@ -655,6 +1019,32 @@ export class RepoMapEngine {
       },
     };
 
-    return [codebaseSearchTool, repoMapTool, findSymbolTool];
+    const symbolGraphTool: ToolDefinition<{ file?: string; symbol?: string }> = {
+      name: "symbol_graph",
+      description:
+        "Zero-LSP polyglot symbol & dependency graph (TS/JS, Python, GDScript, Go, Rust, Java, C#, Kotlin, C/C++, Ruby, PHP, Swift). Pass 'file' to inspect its symbols, imports, and incoming dependents (blast radius before refactoring), or 'symbol' to inspect definitions and enclosing-function callers.",
+      readOnly: true,
+      riskLevel: "safe",
+      schema: z
+        .object({
+          file: z.string().min(1).optional(),
+          symbol: z.string().min(1).optional(),
+        })
+        .refine((v) => Boolean(v.file) || Boolean(v.symbol), {
+          message: "Provide either 'file' or 'symbol'.",
+        }),
+      jsonSchema: {
+        type: "object",
+        properties: {
+          file: { type: "string", description: "Relative file path to inspect exports, imports, and incoming dependents" },
+          symbol: { type: "string", description: "Symbol name (or Class.method) to inspect definitions and callers" },
+        },
+      },
+      execute: async (args) => ({
+        output: this.getSymbolGraph(args),
+      }),
+    };
+
+    return [codebaseSearchTool, repoMapTool, findSymbolTool, symbolGraphTool];
   }
 }

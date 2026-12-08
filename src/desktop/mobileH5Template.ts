@@ -595,6 +595,8 @@ export function renderMobileH5Html(): string {
       const rawPath = a.path || a.file_path || a.filePath || a.target_file || "";
       const file = rawPath ? String(rawPath).replace(/\\\\/g, "/").split("/").filter(Boolean).pop() : "";
       if (n === "codebase_search") return a.query ? "语义检索 · " + String(a.query).slice(0, 30) : "语义检索代码库";
+      if (n === "symbol_graph") return (a.file || a.symbol) ? "符号依赖图 · " + String(a.file || a.symbol).slice(0, 26) : "分析符号依赖图";
+      if (n === "find_symbol") return a.name ? "定位符号 · " + String(a.name).slice(0, 28) : "定位符号定义";
       if (n === "search_tools" || n === "tool_search") return a.query ? "发现工具 · " + String(a.query).slice(0, 28) : "列出可用扩展工具";
       if (n === "list_sessions") return "列出历史会话";
       if (n === "read_session") return "读取历史会话";
