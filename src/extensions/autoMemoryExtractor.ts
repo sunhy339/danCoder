@@ -259,10 +259,21 @@ export class AutoMemoryExtractor {
         return { ran: true, reason: "empty", savedTopics: [] };
       }
 
+      const scrubSecrets = (s: string) =>
+        s
+          .replace(/\b(?:sk|pk|rk|ghp|gho|glpat|xox[baprs])-[A-Za-z0-9_-]{12,}\b/g, "[REDACTED_KEY]")
+          .replace(/\bBearer\s+[A-Za-z0-9._-]{16,}\b/gi, "Bearer [REDACTED_TOKEN]")
+          .replace(/((?:api[_-]?key|secret|token|password)\s*[:=]\s*["']?)([^\s"']{10,})(["']?)/gi, "$1[REDACTED]$3");
+
       const savedTopics: string[] = [];
       for (const item of items) {
-        const exists = memoryStore.readTopic(item.topic) !== null;
-        memoryStore.writeTopic(item.topic, item.summary, item.content, exists, item.type);
+        const cleanSummary = scrubSecrets(item.summary);
+        const cleanContent = scrubSecrets(item.content);
+        const existing = memoryStore.readTopic(item.topic);
+        if (existing && existing.includes(cleanContent.slice(0, 80))) {
+          continue;
+        }
+        memoryStore.writeTopic(item.topic, cleanSummary, cleanContent, existing !== null, item.type);
         savedTopics.push(item.topic);
       }
       if (savedTopics.length > 0 && onSaved) {

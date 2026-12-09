@@ -359,7 +359,7 @@ export class AutoDreamConsolidator {
         };
       }
 
-      // Phase 3 & 4: Apply consolidated upserts & prune obsolete topics strictly inside MemoryStore
+      // Phase 3 & 4: Apply consolidated upserts (preserving existing type frontmatter) & safe trash-backed pruning
       const upsertedTopics: string[] = [];
       const removedTopics: string[] = [];
 
@@ -371,14 +371,34 @@ export class AutoDreamConsolidator {
           typeof item.summary === "string" && item.summary.trim()
             ? item.summary.trim().slice(0, 140)
             : content.split(/\r?\n/)[0].slice(0, 120);
-        params.memoryStore.writeTopic(topic, summary, content, false);
+        // Preserve existing frontmatter `type:` (e.g. `procedural` / `feedback`) so /evolve promotion never breaks
+        const existingRaw = params.memoryStore.readTopic(topic);
+        const typeMatch = existingRaw ? /^type:\s*(user|feedback|project|reference|procedural)\b/m.exec(existingRaw) : null;
+        const preservedType = typeMatch ? (typeMatch[1] as "user" | "feedback" | "project" | "reference" | "procedural") : undefined;
+        params.memoryStore.writeTopic(topic, summary, content, false, preservedType);
         upsertedTopics.push(topic);
       }
 
       const upsertedLower = new Set(upsertedTopics.map((t) => t.toLowerCase()));
+      const existingCount = Math.max(1, params.memoryStore.listTopics().length);
+      // Guardrail: in auto mode, cap deletions at 30% of existing topics and always back up deleted files to .trash/
+      const maxRemovals = force ? Number.MAX_SAFE_INTEGER : Math.max(1, Math.floor(existingCount * 0.3));
+      const trashDir = path.join(params.memoryStore.memoryDir, ".trash", String(nowMs));
+
       for (const rawTopic of plan.remove ?? []) {
+        if (removedTopics.length >= maxRemovals) break;
         const topic = typeof rawTopic === "string" ? rawTopic.trim() : "";
         if (!topic || upsertedLower.has(topic.toLowerCase())) continue;
+        const backupContent = params.memoryStore.readTopic(topic);
+        if (backupContent !== null) {
+          try {
+            fs.mkdirSync(trashDir, { recursive: true });
+            const safeName = topic.toLowerCase().replace(/[^a-z0-9_-]/g, "_").slice(0, 48) || "topic";
+            fs.writeFileSync(path.join(trashDir, `${safeName}.md`), backupContent, "utf8");
+          } catch {
+            // best-effort trash backup
+          }
+        }
         if (params.memoryStore.deleteTopic(topic)) {
           removedTopics.push(topic);
         }

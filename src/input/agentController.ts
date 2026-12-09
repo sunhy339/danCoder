@@ -1030,11 +1030,26 @@ export class AgentController {
   }
 
   applyEvolutionSkill(reportId: string, slug: string): { ok: boolean; path?: string; error?: string } {
-    return this.getSelfEvolver().applySkillProposal(reportId, slug, this.skillLoader);
+    const res = this.getSelfEvolver().applySkillProposal(reportId, slug, this.skillLoader);
+    if (res.ok) {
+      // True hot-reload: refresh toolPipeline (un-deferring load_skill if needed) & context manager
+      const prevUsage = this.reactLoop.getCumulativeUsage();
+      this.toolPipeline = this.createPipeline();
+      this.reactLoop = this.createLoop();
+      this.reactLoop.setCumulativeUsage(prevUsage);
+    }
+    return res;
   }
 
   rollbackEvolutionSkill(slug: string): { ok: boolean; error?: string } {
-    return this.getSelfEvolver().rollbackSkill(slug, this.skillLoader);
+    const res = this.getSelfEvolver().rollbackSkill(slug, this.skillLoader);
+    if (res.ok) {
+      const prevUsage = this.reactLoop.getCumulativeUsage();
+      this.toolPipeline = this.createPipeline();
+      this.reactLoop = this.createLoop();
+      this.reactLoop.setCumulativeUsage(prevUsage);
+    }
+    return res;
   }
 
   async runAdversarialReview(opts?: {
@@ -2890,39 +2905,46 @@ export class AgentController {
         const memStore = this.memoryStore;
         const prov = this.provider;
         const cfgSnap = { model: this.config.model, fastModel: this.config.fastModel };
-        void this.autoMemoryExtractor.extractIfEligible({
-          sessionId: sid,
-          messages: snapshotMessages,
-          memoryStore: memStore,
-          provider: prov,
-          config: cfgSnap,
-          onSaved: (savedTopics) => {
-            this.eventBus.emit({
-              type: "system_notice",
-              level: "info",
-              message: `Auto-saved durable memory (${savedTopics.join(", ")})`,
-            });
-          },
-        });
-
-        // Fire-and-forget AutoDream background memory consolidation (5-gate throttled)
-        void this.autoDream.maybeDream({
-          memoryStore: memStore,
-          sessionsDir: this.config.sessionsDir,
-          currentSessionId: sid,
-          provider: prov,
-          model: this.config.model,
-          fastModel: this.config.fastModel,
-          onCompleted: (dreamRes) => {
-            if (dreamRes.upsertedTopics.length > 0 || dreamRes.removedTopics.length > 0) {
+        // Serialize AutoMemoryExtractor -> AutoDream to prevent concurrent writes clobbering MEMORY.md
+        void this.autoMemoryExtractor
+          .extractIfEligible({
+            sessionId: sid,
+            messages: snapshotMessages,
+            memoryStore: memStore,
+            provider: prov,
+            config: cfgSnap,
+            onSaved: (savedTopics) => {
+              const surfacedSet = this.surfacedMemoryTopics.get(sid);
+              if (surfacedSet) {
+                for (const t of savedTopics) surfacedSet.delete(t.toLowerCase());
+              }
               this.eventBus.emit({
                 type: "system_notice",
                 level: "info",
-                message: `AutoDream improved durable memory (updated: ${dreamRes.upsertedTopics.join(", ") || "none"}; pruned: ${dreamRes.removedTopics.join(", ") || "none"})`,
+                message: `Auto-saved durable memory (${savedTopics.join(", ")})`,
               });
-            }
-          },
-        });
+            },
+          })
+          .catch(() => {})
+          .finally(() => {
+            void this.autoDream.maybeDream({
+              memoryStore: memStore,
+              sessionsDir: this.config.sessionsDir,
+              currentSessionId: sid,
+              provider: prov,
+              model: this.config.model,
+              fastModel: this.config.fastModel,
+              onCompleted: (dreamRes) => {
+                if (dreamRes.upsertedTopics.length > 0 || dreamRes.removedTopics.length > 0) {
+                  this.eventBus.emit({
+                    type: "system_notice",
+                    level: "info",
+                    message: `AutoDream improved durable memory (updated: ${dreamRes.upsertedTopics.join(", ") || "none"}; pruned: ${dreamRes.removedTopics.join(", ") || "none"})`,
+                  });
+                }
+              },
+            });
+          });
 
         // Fire-and-forget dynamic session title generation / topic refresh in interactive UIs (respects manual rename)
         if (this.interactiveSuggestionsEnabled && turnResult.finalText.trim().length > 0) {

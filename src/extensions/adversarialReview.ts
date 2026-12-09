@@ -215,7 +215,13 @@ export function collectGitDiff(
     throw new Error(`Failed to collect git diff (${targetLabel}): ${(err as Error).message}`);
   }
 
-  const trimmed = rawDiff.trim();
+  const rawBlocks = rawDiff.trim() ? rawDiff.trim().split(/(?=^diff --git )/m).filter(Boolean) : [];
+  const NOISY_FILE_RE = /(?:^|\/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb|dist\/|build\/)|\.min\.(?:js|css)\b|\.map\b/i;
+  const prioritizedBlocks = rawBlocks.filter((blk) => {
+    const firstLine = blk.split(/\r?\n/, 1)[0] ?? "";
+    return !NOISY_FILE_RE.test(firstLine);
+  });
+  const trimmed = (prioritizedBlocks.length > 0 ? prioritizedBlocks.join("") : rawDiff).trim();
   const filesChanged = (trimmed.match(/^diff --git /gm) ?? []).length;
   const truncated = trimmed.length > maxChars;
   const diff = truncated
@@ -631,9 +637,11 @@ export async function runAdversarialReview(
   const consensusHits = findings.filter((f) => f.consensusCount >= 2).length;
   const okReviewers = reviewersRun.filter((r) => r.ok).length;
   const summary =
-    findings.length === 0
-      ? `审查通过：${okReviewers}/${reviewersRun.length} 个审查视角均未发现高风险缺陷（范围：${collected.targetLabel}，涉及 ${collected.filesChanged} 个文件）。`
-      : `共发现 ${findings.length} 项问题（高危/严重 ${critHigh} 项${consensusHits > 0 ? `，多视角共识 ${consensusHits} 项` : ""}），由 ${modelSpecs.map((m) => m.label).join(" × ")} 完成审查。`;
+    okReviewers === 0
+      ? `❌ 审查未能完成：0/${reviewersRun.length} 个审查视角可用（请检查模型配置或网络状态；范围：${collected.targetLabel}）。`
+      : findings.length === 0
+        ? `审查通过：${okReviewers}/${reviewersRun.length} 个审查视角均未发现高风险缺陷（范围：${collected.targetLabel}，涉及 ${collected.filesChanged} 个文件）。`
+        : `共发现 ${findings.length} 项问题（高危/严重 ${critHigh} 项${consensusHits > 0 ? `，多视角共识 ${consensusHits} 项` : ""}），由 ${modelSpecs.map((m) => m.label).join(" × ")} 完成审查。`;
 
   const report: AdversarialReviewReport = {
     id,
@@ -666,8 +674,17 @@ export function formatAdversarialReviewMarkdown(report: AdversarialReviewReport)
   ];
 
   const failed = report.reviewersRun.filter((r) => !r.ok);
+  const okCount = report.reviewersRun.length - failed.length;
+  if (report.diffSummary.truncated) {
+    lines.push(`- **⚠️ 截断提示**：本次 Diff 超过单次审查预算已截断，建议按模块或提交分批审查以避免遗漏。`);
+  }
   if (failed.length > 0) {
     lines.push(`- **降级提示**：${failed.length} 个审查通道异常跳过（${failed.map((f) => `${f.perspective}@${f.modelLabel}`).join("、")}）`);
+  }
+
+  if (okCount === 0) {
+    lines.push("", "❌ 所有审查视角均未成功执行，**不可视为通过**，请排查上游模型或网络错误后重试。");
+    return lines.join("\n");
   }
 
   if (report.findings.length === 0) {

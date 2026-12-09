@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { z } from "zod";
@@ -140,7 +141,9 @@ export class SubagentRunner {
     if (!check.ok) {
       return { error: "Current workspace is not a Git repository; cannot create git worktree." };
     }
-    const worktreesDir = path.join(root, ".dancoder", "worktrees");
+    // Store worktrees outside the repository under ~/.dancoder/worktrees/<repoHash>/ to never pollute main git status
+    const repoHash = crypto.createHash("sha1").update(path.resolve(root).toLowerCase()).digest("hex").slice(0, 10);
+    const worktreesDir = path.join(os.homedir(), ".dancoder", "worktrees", repoHash);
     fs.mkdirSync(worktreesDir, { recursive: true });
     const worktreePath = path.join(worktreesDir, agentId);
     const branchName = `dancoder-sub-${agentId}`;
@@ -152,16 +155,31 @@ export class SubagentRunner {
     return { worktreePath, branchName };
   }
 
+  private safeRemoveWorktree(worktreePath: string, root: string): boolean {
+    const rmRes = runGitSync(["worktree", "remove", "--force", worktreePath], root);
+    if (!rmRes.ok && fs.existsSync(worktreePath)) {
+      try {
+        fs.rmSync(worktreePath, { recursive: true, force: true });
+      } catch {
+        // best-effort fallback on Windows file locks
+      }
+    }
+    runGitSync(["worktree", "prune"], root);
+    return !fs.existsSync(worktreePath);
+  }
+
   cleanupWorktrees(): string {
     const removed: string[] = [];
     for (const rec of this.agents.values()) {
       if (rec.worktreePath && fs.existsSync(rec.worktreePath)) {
-        runGitSync(["worktree", "remove", "--force", rec.worktreePath], this.deps.config.workspaceRoot);
+        const cleaned = this.safeRemoveWorktree(rec.worktreePath, this.deps.config.workspaceRoot);
         if (rec.branchName) {
           runGitSync(["branch", "-D", rec.branchName], this.deps.config.workspaceRoot);
         }
-        removed.push(`${rec.id} (${rec.branchName ?? rec.worktreePath})`);
-        rec.worktreePath = undefined;
+        if (cleaned) {
+          removed.push(`${rec.id} (${rec.branchName ?? rec.worktreePath})`);
+          rec.worktreePath = undefined;
+        }
       }
     }
     if (removed.length > 0) this.persistIndex();
@@ -398,14 +416,13 @@ export class SubagentRunner {
 
     let cleaned = false;
     if (shouldCleanup) {
-      runGitSync(["worktree", "remove", "--force", worktreePath], root);
+      cleaned = this.safeRemoveWorktree(worktreePath, root);
       runGitSync(["branch", "-d", branchName], root);
       if (rec) {
-        rec.worktreePath = undefined;
+        if (cleaned) rec.worktreePath = undefined;
         rec.worktreeMerged = true;
         this.persistIndex();
       }
-      cleaned = true;
     } else if (rec) {
       rec.worktreeMerged = true;
       this.persistIndex();
@@ -430,11 +447,11 @@ export class SubagentRunner {
       return { ok: false, error: "未找到活跃的 Git Worktree。" };
     }
     const root = this.deps.config.workspaceRoot;
-    runGitSync(["worktree", "remove", "--force", worktreePath], root);
+    const cleaned = this.safeRemoveWorktree(worktreePath, root);
     if (branchName) {
       runGitSync(["branch", "-D", branchName], root);
     }
-    if (rec) {
+    if (rec && cleaned) {
       rec.worktreePath = undefined;
       this.persistIndex();
     }

@@ -30,6 +30,16 @@ export const CODE_MODE_DISALLOWED_TOOLS = new Set([
   "delegate_subagent",
   "send_subagent_message",
   "stop_subagent",
+  // Prevent nested LLM amplification, session mutation, or data exfiltration from inside VM scripts
+  "adversarial_review",
+  "verify_work",
+  "team_post_message",
+  "team_task_board",
+  "load_skill",
+  "web_fetch",
+  "web_search",
+  "run_acp_agent",
+  "run_acp_pipeline",
 ]);
 
 export interface CodeModeToolInfo {
@@ -409,7 +419,11 @@ ${code}
   try {
     let script: vm.Script;
     try {
-      script = new vm.Script(wrappedSource, { filename: "dancoder-code-mode.js" });
+      const wrapperHeaderLines = wrappedSource.split("\n").findIndex((l) => l.includes("return (async () => {"));
+      script = new vm.Script(wrappedSource, {
+        filename: "dancoder-code-mode.js",
+        lineOffset: wrapperHeaderLines > 0 ? -(wrapperHeaderLines + 1) : 0,
+      });
     } catch (err) {
       return {
         ok: false,
@@ -460,13 +474,18 @@ ${code}
     };
   } catch (err) {
     const rawMsg = (err as Error)?.message || String(err);
+    const stackLines = ((err as Error)?.stack || "")
+      .split(/\r?\n/)
+      .filter((l) => l.includes("dancoder-code-mode.js"))
+      .slice(0, 4);
+    const detail = stackLines.length > 0 ? `${rawMsg}\n${stackLines.join("\n")}` : rawMsg;
     return {
       ok: false,
       valueText: "",
       logs,
       subcalls,
       durationMs: Date.now() - startMs,
-      error: rawMsg,
+      error: detail,
     };
   } finally {
     clearTimeout(timer);
