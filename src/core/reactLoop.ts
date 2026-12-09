@@ -313,7 +313,7 @@ export class ReActLoop {
       step += 1;
       if (stepLimit > 0 && step > stepLimit) {
         const decision = await this.eventBus.requestContinue(
-          `Reached ${stepLimit} steps in this turn. Continue running?`,
+          `当前回合已执行 ${stepLimit} 步，是否继续运行？`,
           step - 1,
           abortSignal,
         );
@@ -321,7 +321,7 @@ export class ReActLoop {
           this.eventBus.emit({
             type: "system_notice",
             level: "warn",
-            message: `Stopped after ${step - 1} steps.`,
+            message: `已在第 ${step - 1} 步安全暂停。`,
           });
           break;
         }
@@ -593,7 +593,7 @@ export class ReActLoop {
               this.eventBus.emit({
                 type: "system_notice",
                 level: "warn",
-                message: "Context window overflowed (400/413). Triggering emergency compaction and retrying...",
+                message: "上下文窗口超限（HTTP 400/413），正在触发紧急压缩并重试...",
               });
               const preCompactHint = await this.onBeforeCompact?.("emergency").catch(() => undefined);
               await this.contextManager.compact(
@@ -781,7 +781,7 @@ export class ReActLoop {
                   this.eventBus.emit({
                     type: "system_notice",
                     level: "info",
-                    message: `Auto-verification sensor PASSED (${sensor.command}) — 0 extra LLM turns.`,
+                    message: `自动验证通过（${sensor.command}），未消耗额外模型轮次。`,
                   });
                 } else if (sensor.ran && !sensor.passed) {
                   verificationNudged = true;
@@ -793,7 +793,7 @@ export class ReActLoop {
                   this.eventBus.emit({
                     type: "system_notice",
                     level: "warn",
-                    message: `Auto-verification sensor FAILED (${sensor.command}): feeding error back to agent.`,
+                    message: `自动验证未通过（${sensor.command}），已将报错反馈给模型修复。`,
                   });
                   continue;
                 }
@@ -847,7 +847,7 @@ export class ReActLoop {
                 this.eventBus.emit({
                   type: "system_notice",
                   level: "info",
-                  message: `Plan gate: ${planStatus.incompleteCount} task(s) remain incomplete; prompting agent to finish or update the plan.`,
+                  message: `计划检查：仍有 ${planStatus.incompleteCount} 项任务未完成，已提醒模型继续推进或更新计划。`,
                 });
                 continue;
               }
@@ -926,7 +926,7 @@ export class ReActLoop {
                   this.eventBus.emit({
                     type: "system_notice",
                     level: "info",
-                    message: `Stop hook ended turn: ${stopRes.stopReason}`,
+                    message: `Stop Hook 结束了当前回合：${stopRes.stopReason}`,
                   });
                 }
                 finalText = stepResult.text;
@@ -947,7 +947,7 @@ export class ReActLoop {
                 this.eventBus.emit({
                   type: "system_notice",
                   level: "warn",
-                  message: `Stop hook requested continuation: ${blockReason}`,
+                  message: `Stop Hook 要求继续执行：${blockReason}`,
                 });
                 continue;
               }
@@ -956,7 +956,7 @@ export class ReActLoop {
               this.eventBus.emit({
                 type: "system_notice",
                 level: "warn",
-                message: `Stop hook failed: ${msg}`,
+                message: `Stop Hook 执行失败：${msg}`,
               });
             }
           }
@@ -1211,13 +1211,13 @@ export class ReActLoop {
               type: "system_notice",
               level: "warn",
               message: oscillatingFail
-                ? "Oscillating failure loop detected: injected reflection hint to break retry spiral."
-                : "Doom-loop detected: injected reflection hint to break repetition.",
+                ? "检测到工具连续震荡报错，已注入反思提示强制切换策略。"
+                : "检测到重复失败调用（死循环风险），已注入反思提示。",
             });
             recentErrorTools.length = 0;
           } else {
             const decision = await this.eventBus.requestContinue(
-              "Repeated failing tool calls detected again (doom-loop). Continue anyway?",
+              "再次检测到重复失败的工具调用（可能陷入死循环），是否仍要继续？",
               step,
               abortSignal,
             );

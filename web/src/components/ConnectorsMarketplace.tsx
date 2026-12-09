@@ -25,6 +25,7 @@ import { SkillDetailView, type SkillDetailPayload } from "./SkillDetailView";
 import { SelfEvolutionPanel } from "./SelfEvolutionPanel";
 import { PluginBundleSection } from "./PluginBundleSection";
 import { HostedConnectorsView } from "./HostedConnectorsView";
+import { useEscapeKey } from "../lib/keyboard";
 
 import {
   CONNECTOR_CATEGORIES,
@@ -99,6 +100,9 @@ export const ConnectorsMarketplace: React.FC<{
 
   // Mini-Cordis plugin scaffold modal
   const [showPluginModal, setShowPluginModal] = useState(false);
+
+  useEscapeKey(Boolean(mcpModal), () => setMcpModal(null));
+  useEscapeKey(showPluginModal, () => setShowPluginModal(false));
   const [newPluginName, setNewPluginName] = useState("");
   const [newPluginDesc, setNewPluginDesc] = useState("");
 

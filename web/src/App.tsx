@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { CalendarClock, PanelLeft, PanelRight, Settings, Smartphone, Store, Terminal, X } from "lucide-react";
+import { Toaster } from "sonner";
 import { InlineFeedbackBanner } from "./components/ui/ConfirmModal";
 import type { AppNotification, AppState, ImageChip, TimelineItem, WorkspaceEntry } from "./types";
 import { chatStore, useChatStore } from "./stores/chatStore";
@@ -1402,6 +1403,15 @@ export const App: React.FC = () => {
           </div>
         </div>
       )}
+      <Toaster
+        position="top-center"
+        duration={2200}
+        visibleToasts={2}
+        toastOptions={{
+          className:
+            "!rounded-xl !border !border-zinc-200/90 !bg-white/95 !backdrop-blur-md !text-[12.5px] !text-zinc-800 !shadow-md !py-2.5 !px-3.5",
+        }}
+      />
     </div>
     </TooltipProvider>
   );

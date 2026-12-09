@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { useEscapeKey } from "../lib/keyboard";
 import {
   AlertCircle,
   CheckCircle2,
@@ -87,7 +88,10 @@ export const HostedConnectorsView: React.FC<{
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [busyAction, setBusyAction] = useState<"connect" | "oauth" | "check" | "disconnect" | null>(null);
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [actionMsg, setActionMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEscapeKey(Boolean(selectedId), () => setSelectedId(null));
 
   const fetchConnectors = async () => {
     try {
@@ -134,6 +138,7 @@ export const HostedConnectorsView: React.FC<{
   const openDetail = (item: HostedConnectorItem) => {
     setSelectedId(item.id);
     setApiKeyInput("");
+    setConfirmDisconnect(false);
     setActionMsg(null);
   };
 
@@ -231,6 +236,11 @@ export const HostedConnectorsView: React.FC<{
   };
 
   const handleDisconnect = async (item: HostedConnectorItem) => {
+    if (!confirmDisconnect) {
+      setConfirmDisconnect(true);
+      return;
+    }
+    setConfirmDisconnect(false);
     setBusyAction("disconnect");
     setActionMsg(null);
     try {
@@ -556,10 +566,15 @@ export const HostedConnectorsView: React.FC<{
                       type="button"
                       disabled={busyAction !== null}
                       onClick={() => void handleDisconnect(selected)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[12px] text-zinc-500 hover:border-rose-200 hover:text-rose-600 disabled:opacity-50 cursor-pointer"
+                      onMouseLeave={() => setConfirmDisconnect(false)}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[12px] disabled:opacity-50 cursor-pointer ${
+                        confirmDisconnect
+                          ? "border-rose-300 bg-rose-50 font-medium text-rose-700"
+                          : "border-zinc-200 bg-white text-zinc-500 hover:border-rose-200 hover:text-rose-600"
+                      }`}
                     >
                       {busyAction === "disconnect" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Unplug className="h-3.5 w-3.5" />}
-                      <span>断开</span>
+                      <span>{confirmDisconnect ? "确认断开？" : "断开"}</span>
                     </button>
                   </>
                 )}

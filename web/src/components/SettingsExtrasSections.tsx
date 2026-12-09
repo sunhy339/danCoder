@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { isPlainEnter } from "../lib/keyboard";
 import {
   Activity,
   AlertTriangle,
@@ -221,7 +222,7 @@ export const MemorySettingsSection: React.FC = () => {
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") void handleCreate();
+              if (isPlainEnter(e)) void handleCreate();
             }}
             placeholder="输入文件名"
             className="min-w-[200px] flex-1 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12.5px] text-zinc-800 outline-none focus:border-zinc-400"
@@ -1183,7 +1184,7 @@ export const GeneralPreferencesCard: React.FC = () => {
                 value={proxyDraft}
                 onChange={(e) => setProxyDraft(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") void savePatch({ globalProxyUrl: proxyDraft.trim() }, "已保存全局代理地址");
+                  if (isPlainEnter(e)) void savePatch({ globalProxyUrl: proxyDraft.trim() }, "已保存全局代理地址");
                 }}
                 placeholder="输入代理地址"
                 className="min-w-0 flex-1 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1.5 font-mono text-[12px] text-[var(--dc-text)] outline-none focus:border-[var(--dc-border-strong)]"

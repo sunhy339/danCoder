@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { CheckCircle2, Download, Loader2, Package, Trash2, X } from "lucide-react";
+import { isPlainEnter } from "../lib/keyboard";
 
 interface BundleConfigField {
   key: string;
@@ -45,6 +46,7 @@ export const PluginBundleSection: React.FC<{
   const [inspecting, setInspecting] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [removingSlug, setRemovingSlug] = useState<string | null>(null);
+  const [confirmRemoveSlug, setConfirmRemoveSlug] = useState<string | null>(null);
   const [inspected, setInspected] = useState<InspectedManifest | null>(null);
   const [configValues, setConfigValues] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
@@ -125,6 +127,11 @@ export const PluginBundleSection: React.FC<{
   };
 
   const handleUninstall = async (slug: string) => {
+    if (confirmRemoveSlug !== slug) {
+      setConfirmRemoveSlug(slug);
+      return;
+    }
+    setConfirmRemoveSlug(null);
     setRemovingSlug(slug);
     setNotice(null);
     try {
@@ -160,7 +167,7 @@ export const PluginBundleSection: React.FC<{
           value={sourceInput}
           onChange={(e) => setSourceInput(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") {
+            if (isPlainEnter(e)) {
               e.preventDefault();
               void handleInspect();
             }
@@ -277,10 +284,17 @@ export const PluginBundleSection: React.FC<{
                   type="button"
                   disabled={removingSlug === b.slug}
                   onClick={() => void handleUninstall(b.slug)}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] text-zinc-500 hover:border-rose-200 hover:text-rose-600 cursor-pointer disabled:opacity-50"
+                  onMouseLeave={() => {
+                    if (confirmRemoveSlug === b.slug) setConfirmRemoveSlug(null);
+                  }}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1 text-[11px] cursor-pointer disabled:opacity-50 ${
+                    confirmRemoveSlug === b.slug
+                      ? "border-rose-300 bg-rose-50 font-medium text-rose-700"
+                      : "border-zinc-200 bg-white text-zinc-500 hover:border-rose-200 hover:text-rose-600"
+                  }`}
                 >
                   {removingSlug === b.slug ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}
-                  <span>卸载</span>
+                  <span>{confirmRemoveSlug === b.slug ? "确认卸载？" : "卸载"}</span>
                 </button>
               </div>
               <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10.5px] text-zinc-500">

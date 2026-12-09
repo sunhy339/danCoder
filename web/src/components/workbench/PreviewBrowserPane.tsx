@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { isPlainEnter } from "../../lib/keyboard";
 import { ArrowLeft, ArrowRight, Code2, ExternalLink, Globe, RefreshCw } from "lucide-react";
 import { resolveBrowserTarget } from "../../lib/workbenchUtils";
 
@@ -165,7 +166,7 @@ export const PreviewBrowserPane: React.FC<PreviewBrowserPaneProps> = ({
             value={browserInput}
             onChange={(e) => setBrowserInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") navigate(browserInput);
+              if (isPlainEnter(e)) navigate(browserInput);
             }}
             placeholder="输入网址或工作区 HTML 路径"
             className="w-full bg-transparent text-[12.5px] text-[var(--dc-text)] outline-none placeholder:text-[var(--dc-muted)]"

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { isPlainEnter } from "../../lib/keyboard";
 import { Check, ChevronDown, Folder, FolderPlus, GitBranch, Trash2 } from "lucide-react";
 import type { WorkspaceEntry } from "../../types";
 
@@ -219,7 +220,7 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
                     value={newFolderName}
                     onChange={(e) => setNewFolderName(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" && newFolderName.trim()) {
+                      if (isPlainEnter(e) && newFolderName.trim()) {
                         e.preventDefault();
                         onCreateWorkspace?.(newFolderName.trim());
                         setNewFolderName("");
@@ -336,7 +337,7 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
                         value={newWorktreeName}
                         onChange={(e) => setNewWorktreeName(e.target.value)}
                         onKeyDown={(e) => {
-                          if (e.key === "Enter") {
+                          if (isPlainEnter(e)) {
                             e.preventDefault();
                             void createWorktree();
                           }
