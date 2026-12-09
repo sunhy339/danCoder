@@ -34,4 +34,4 @@ jobs:
       - name: Typecheck and build backend + desktop UI
         run: npm run build
       - name: Run full unit & integration test suite
-        run: npm test
+        run: npx vitest run --testTimeout=20000

@@ -900,17 +900,23 @@ export class AcpHarnessManager {
       };
     }
 
+    const effectiveCwd = opts?.cwd ?? this.workspaceRoot;
     const client = await this.getOrCreateClient(cleanId);
     let sid = opts?.sessionId;
     if (!sid && opts?.reuseSession) {
       sid = this.sessions.get(cleanId);
     }
     if (!sid) {
-      sid = await client.createSession(opts?.cwd ?? this.workspaceRoot);
+      sid = await client.createSession(effectiveCwd);
       this.sessions.set(cleanId, sid);
     }
 
-    return client.prompt(sid, prompt, {
+    const hasCustomCwd =
+      Boolean(opts?.cwd) && path.resolve(effectiveCwd).toLowerCase() !== path.resolve(this.workspaceRoot).toLowerCase();
+    const finalPrompt = hasCustomCwd
+      ? `[当前任务工作目录: ${effectiveCwd} — 请严格在该目录下读取或修改文件]\n\n${prompt}`
+      : prompt;
+    return client.prompt(sid, finalPrompt, {
       timeoutMs: opts?.timeoutMs ?? cfg.timeoutMs,
       abortSignal: opts?.abortSignal,
       onUpdate: opts?.onUpdate,
@@ -2081,6 +2087,7 @@ export class AcpHarnessManager {
             const depNode = opts.nodes.find((x) => x.id === d);
             return depRes?.status === "error" && !depNode?.continueOnError;
           });
+          const hasSkippedDep = deps.some((d) => resultsById.get(d)?.status === "skipped");
 
           const shouldSkip =
             deps.length > 0 &&
@@ -2096,7 +2103,9 @@ export class AcpHarnessManager {
               output: "",
               error: hasHardFailedDep
                 ? "上游节点执行失败，已跳过"
-                : "未命中条件分支（IF/ELSE），已跳过",
+                : hasSkippedDep
+                  ? "上游节点已跳过，本节点自动跳过"
+                  : "未命中条件分支（IF/ELSE），已跳过",
               durationMs: 0,
             };
             emit({ type: "node_skipped", result: skipped });

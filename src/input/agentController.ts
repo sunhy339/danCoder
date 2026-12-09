@@ -524,15 +524,28 @@ export class AgentController {
       },
       {
         runTool: async (toolName, args, abortSignal) => {
-          const batch = await this.toolPipeline.executeBatch({
-            turnId: `wf_turn_${Date.now()}`,
-            step: 0,
-            calls: [{ id: `wf_tool_${Date.now()}`, name: toolName, arguments: args }],
-            abortSignal,
-          });
-          const res = batch.results[0];
-          if (!res) return { ok: false, output: `Tool ${toolName} returned no result` };
-          return { ok: !res.isError, output: res.content };
+          const toolDef = this.toolPipeline.listTools().find((t) => t.name === toolName);
+          if (!toolDef) {
+            return { ok: false, output: `Tool "${toolName}" is not registered.` };
+          }
+          const parsed = toolDef.schema.safeParse(args);
+          if (!parsed.success) {
+            return {
+              ok: false,
+              output: `Invalid arguments for "${toolName}": ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`,
+            };
+          }
+          try {
+            const res = await toolDef.execute(parsed.data, {
+              workspaceRoot: this.config.workspaceRoot,
+              sessionId: this.session.sessionId,
+              sandbox: this.sandbox,
+              abortSignal,
+            });
+            return { ok: !res.isError, output: res.output };
+          } catch (err) {
+            return { ok: false, output: (err as Error).message || String(err) };
+          }
         },
         runReview: async (opts) => {
           const report = await this.runAdversarialReview({
