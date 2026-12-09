@@ -455,11 +455,13 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
           const items: Array<{
             id: string;
             name: string;
+            fullName?: string;
             desc: string;
             version: string;
             target: string;
             transport: "remote" | "package";
             websiteUrl?: string;
+            envFields?: Array<{ key: string; label: string; placeholder: string; required?: boolean; secret?: boolean }>;
           }> = [];
 
           // v0.1 requires >= 3 chars for `search`; for 1-2 char queries fetch unfiltered and filter locally
@@ -492,7 +494,11 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
                   version?: string;
                   websiteUrl?: string;
                   remotes?: Array<{ type?: string; url?: string }>;
-                  packages?: Array<{ registryType?: string; identifier?: string }>;
+                  packages?: Array<{
+                    registryType?: string;
+                    identifier?: string;
+                    environmentVariables?: Array<{ name?: string; description?: string; isRequired?: boolean; isSecret?: boolean }>;
+                  }>;
                 };
               }>;
             };
@@ -505,9 +511,17 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
               if (seen.has(s.name)) continue;
               seen.add(s.name);
               const remoteUrl = s.remotes?.find((rm) => rm.url)?.url;
-              const npmPkg = s.packages?.find((p) => p.registryType === "npm" && p.identifier)?.identifier;
-              const pypiPkg = s.packages?.find((p) => p.registryType === "pypi" && p.identifier)?.identifier;
-              const pkgTarget = npmPkg ? `npx -y ${npmPkg}` : pypiPkg ? `uvx ${pypiPkg}` : "";
+              const npmPkgObj = s.packages?.find((p) => p.registryType === "npm" && p.identifier);
+              const pypiPkgObj = s.packages?.find((p) => p.registryType === "pypi" && p.identifier);
+              const ociPkgObj = s.packages?.find((p) => (p.registryType === "oci" || p.registryType === "docker") && p.identifier);
+              const chosenPkg = npmPkgObj ?? pypiPkgObj ?? ociPkgObj;
+              const pkgTarget = npmPkgObj?.identifier
+                ? `npx -y ${npmPkgObj.identifier}`
+                : pypiPkgObj?.identifier
+                  ? `uvx ${pypiPkgObj.identifier}`
+                  : ociPkgObj?.identifier
+                    ? `docker run -i --rm ${ociPkgObj.identifier}`
+                    : "";
               const transport: "remote" | "package" | null = remoteUrl
                 ? "remote"
                 : pkgTarget
@@ -529,14 +543,26 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
                 }
               }
 
+              const envFields = (chosenPkg?.environmentVariables ?? [])
+                .filter((e) => e.name)
+                .map((e) => ({
+                  key: e.name!,
+                  label: e.name!,
+                  placeholder: e.description || `请输入 ${e.name}`,
+                  required: Boolean(e.isRequired),
+                  secret: e.isSecret !== false,
+                }));
+
               items.push({
-                id: shortName.replace(/[^a-zA-Z0-9_-]/g, "-"),
+                id: s.name.replace(/[^a-zA-Z0-9_-]/g, "-"),
                 name: shortName,
+                fullName: s.name,
                 desc,
                 version: s.version || "",
                 target,
                 transport,
                 websiteUrl: s.websiteUrl,
+                envFields: envFields.length > 0 ? envFields : undefined,
               });
             }
 
@@ -568,12 +594,19 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
           return true;
         }
         const disabled = typeof body.disabled === "boolean" ? body.disabled : undefined;
-        const nextList = (controller.config.mcpServers ?? []).map((m) =>
-          m.name === name ? { ...m, disabled: disabled ?? !m.disabled } : m,
-        );
+        let updatedEntry: typeof controller.config.mcpServers[number] | undefined;
+        const nextList = (controller.config.mcpServers ?? []).map((m) => {
+          if (m.name !== name) return m;
+          updatedEntry = { ...m, disabled: disabled ?? !m.disabled };
+          return updatedEntry;
+        });
         controller.config.mcpServers = nextList;
         saveProjectSettings(controller.config.workspaceRoot, { mcpServers: nextList });
-        sendJson(res, 200, { ok: true, servers: nextList, state: buildStateSnapshot() });
+        let runtimeRes: { connected: boolean; toolCount: number; error?: string } | undefined;
+        if (updatedEntry) {
+          runtimeRes = await controller.upsertMcpServerRuntime(updatedEntry);
+        }
+        sendJson(res, 200, { ok: true, servers: nextList, runtime: runtimeRes, state: buildStateSnapshot() });
         return true;
       }
 
@@ -587,6 +620,7 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
         const nextList = (controller.config.mcpServers ?? []).filter((m) => m.name !== name);
         controller.config.mcpServers = nextList;
         saveProjectSettings(controller.config.workspaceRoot, { mcpServers: nextList });
+        controller.removeMcpServerRuntime(name);
         sendJson(res, 200, { ok: true, servers: nextList, state: buildStateSnapshot() });
         return true;
       }
@@ -613,15 +647,29 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
                   .filter(([k, v]) => k && v),
               )
             : undefined;
+        const headers =
+          body.headers && typeof body.headers === "object" && !Array.isArray(body.headers)
+            ? Object.fromEntries(
+                Object.entries(body.headers as Record<string, unknown>)
+                  .map(([k, v]) => [k.trim(), String(v ?? "").trim()])
+                  .filter(([k, v]) => k && v),
+              )
+            : undefined;
         const entry = url
-          ? { name, url }
+          ? headers && Object.keys(headers).length > 0
+            ? { name, url, headers }
+            : { name, url }
           : env && Object.keys(env).length > 0
             ? { name, command, args, env }
             : { name, command, args };
         const nextList = [...controller.config.mcpServers.filter((m) => m.name !== name), entry];
         controller.config.mcpServers = nextList;
         saveProjectSettings(controller.config.workspaceRoot, { mcpServers: nextList });
-        sendJson(res, 200, { ok: true, message: `Saved MCP server "${name}" to .dancoder/settings.json (restart session to connect).`, state: buildStateSnapshot() });
+        const runtime = await controller.upsertMcpServerRuntime(entry);
+        const msg = runtime.connected
+          ? `已添加并实时连接 MCP "${name}"（发现 ${runtime.toolCount} 个工具）`
+          : `已保存 MCP "${name}"，但即时连接未成功：${runtime.error || "请检查配置或环境变量"}`;
+        sendJson(res, 200, { ok: true, runtime, message: msg, state: buildStateSnapshot() });
         return true;
       }
 

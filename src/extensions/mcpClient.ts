@@ -75,6 +75,12 @@ interface McpToolDescriptor {
   name: string;
   description?: string;
   inputSchema?: Record<string, unknown>;
+  annotations?: {
+    readOnlyHint?: boolean;
+    destructiveHint?: boolean;
+    idempotentHint?: boolean;
+    openWorldHint?: boolean;
+  };
 }
 
 interface McpConnection {
@@ -114,11 +120,25 @@ class StdioMcpConnection implements McpConnection {
     for (const [k, v] of Object.entries(this.config.env ?? {})) {
       expandedEnv[k] = expandMcpEnvString(v).expanded;
     }
-    this.child = spawn(expandedCmd, expandedArgs, {
-      stdio: ["pipe", "pipe", "pipe"],
-      env: { ...process.env, ...expandedEnv },
-      windowsHide: true,
-    });
+    const isWin = process.platform === "win32";
+    const needsWinCmdWrap =
+      isWin &&
+      (!expandedCmd.toLowerCase().endsWith(".exe") || /\.(cmd|bat)$/i.test(expandedCmd));
+    if (needsWinCmdWrap) {
+      const quoteWin = (s: string) => (/[\s"&|<>^()]/.test(s) ? `"${s.replace(/"/g, '\\"')}"` : s);
+      const cmdLine = [expandedCmd, ...expandedArgs].map(quoteWin).join(" ");
+      this.child = spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", cmdLine], {
+        stdio: ["pipe", "pipe", "pipe"],
+        env: { ...process.env, ...expandedEnv },
+        windowsHide: true,
+      });
+    } else {
+      this.child = spawn(expandedCmd, expandedArgs, {
+        stdio: ["pipe", "pipe", "pipe"],
+        env: { ...process.env, ...expandedEnv },
+        windowsHide: true,
+      });
+    }
 
     this.child.stdout?.on("data", (chunk: Buffer) => {
       this.buffer += chunk.toString("utf8");
@@ -252,28 +272,81 @@ class StdioMcpConnection implements McpConnection {
 class HttpMcpConnection implements McpConnection {
   private nextId = 1;
   private sessionId?: string;
+  private legacyPostEndpoint?: string;
+  private dynamicHeaders: Record<string, string> = {};
   public connected = false;
   public tools: McpToolDescriptor[] = [];
   public lastError?: string;
 
-  constructor(public readonly config: McpServerConfig) {}
+  constructor(
+    public readonly config: McpServerConfig,
+    private readonly onUnauthorized?: (serverName: string) => Promise<Record<string, string> | null>,
+  ) {}
 
   async connect(): Promise<void> {
     if (!this.config.url) {
       throw new Error(`HTTP MCP server "${this.config.name}" is missing "url".`);
     }
     this.sessionId = undefined;
+    this.legacyPostEndpoint = undefined;
+    if (/\/sse(?:$|\?)/i.test(this.getExpandedUrl())) {
+      await this.discoverLegacySseEndpoint().catch(() => {});
+    }
     await this.request("initialize", {
       protocolVersion: "2024-11-05",
       capabilities: {},
       clientInfo: { name: "dancoder", version: "0.1.0" },
     });
-    // MCP Streamable HTTP spec: best-effort notifications/initialized handshake
     await this.notify("notifications/initialized", {}).catch(() => {});
     const listRes = await this.request("tools/list", {});
     const rawTools = listRes.tools as McpToolDescriptor[] | undefined;
     this.tools = Array.isArray(rawTools) ? rawTools : [];
     this.connected = true;
+  }
+
+  private async discoverLegacySseEndpoint(): Promise<string | null> {
+    const baseUrl = this.getExpandedUrl();
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), Math.min(this.config.timeoutMs ?? 15000, 6000));
+    try {
+      const res = await proxyFetch(baseUrl, {
+        method: "GET",
+        headers: {
+          ...this.buildHeaders(),
+          Accept: "text/event-stream",
+        },
+        signal: ac.signal,
+      });
+      if (!res.ok || !res.body) return null;
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      let isEndpointEvent = false;
+      for (let i = 0; i < 16; i += 1) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        for (const line of buf.split(/\r?\n/)) {
+          const t = line.trim();
+          if (t.startsWith("event:")) {
+            isEndpointEvent = t.slice(6).trim() === "endpoint";
+          } else if (t.startsWith("data:") && isEndpointEvent) {
+            const rawEp = t.slice(5).trim();
+            if (rawEp) {
+              const resolved = new URL(rawEp, baseUrl).toString();
+              this.legacyPostEndpoint = resolved;
+              ac.abort();
+              return resolved;
+            }
+          }
+        }
+      }
+      return null;
+    } catch {
+      return this.legacyPostEndpoint ?? null;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async callTool(name: string, args: Record<string, unknown>): Promise<{ output: string; isError: boolean }> {
@@ -306,11 +379,16 @@ class HttpMcpConnection implements McpConnection {
       Accept: "application/json, text/event-stream",
       ...(this.sessionId ? { "Mcp-Session-Id": this.sessionId } : {}),
       ...expandedHeaders,
+      ...this.dynamicHeaders,
     };
   }
 
+  private getTargetPostUrl(): string {
+    return this.legacyPostEndpoint || this.getExpandedUrl();
+  }
+
   private async notify(method: string, params: Record<string, unknown>): Promise<void> {
-    await proxyFetch(this.getExpandedUrl(), {
+    await proxyFetch(this.getTargetPostUrl(), {
       method: "POST",
       headers: this.buildHeaders(),
       body: JSON.stringify({ jsonrpc: "2.0", method, params }),
@@ -343,9 +421,14 @@ class HttpMcpConnection implements McpConnection {
     return JSON.parse(trimmed) as JsonRpcResponse;
   }
 
-  private async request(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+  private async request(
+    method: string,
+    params: Record<string, unknown>,
+    retriedAuth = false,
+    retriedSse = false,
+  ): Promise<Record<string, unknown>> {
     const id = this.nextId++;
-    const res = await proxyFetch(this.getExpandedUrl(), {
+    const res = await proxyFetch(this.getTargetPostUrl(), {
       method: "POST",
       headers: this.buildHeaders(),
       body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
@@ -354,6 +437,21 @@ class HttpMcpConnection implements McpConnection {
     const returnedSid = res.headers.get("mcp-session-id");
     if (returnedSid) {
       this.sessionId = returnedSid;
+    }
+    // Auto-refresh OAuth token once on 401
+    if (res.status === 401 && !retriedAuth && this.onUnauthorized) {
+      const refreshed = await this.onUnauthorized(this.config.name).catch(() => null);
+      if (refreshed && Object.keys(refreshed).length > 0) {
+        this.dynamicHeaders = { ...this.dynamicHeaders, ...refreshed };
+        return this.request(method, params, true, retriedSse);
+      }
+    }
+    // Auto-fallback to Legacy HTTP+SSE handshake on 405/404 when not yet discovered
+    if ((res.status === 405 || res.status === 404) && !retriedSse && !this.legacyPostEndpoint) {
+      const ep = await this.discoverLegacySseEndpoint().catch(() => null);
+      if (ep) {
+        return this.request(method, params, retriedAuth, true);
+      }
     }
     if (!res.ok) {
       throw new Error(`HTTP MCP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 200)}`);
@@ -369,12 +467,21 @@ class HttpMcpConnection implements McpConnection {
 
 /**
  * Node: mcp_client + multi_protocol_remote_mcp
- * Manages configured Stdio and Streamable HTTP MCP servers and adapts tools into DanCoder.
+ * Manages configured Stdio and Streamable HTTP / Legacy SSE MCP servers and adapts tools into DanCoder.
  */
 export class McpClientManager {
   private connections: McpConnection[] = [];
+  private onUnauthorized?: (serverName: string) => Promise<Record<string, string> | null>;
 
   constructor(private readonly serverConfigs: McpServerConfig[] = []) {}
+
+  setUnauthorizedHandler(handler: (serverName: string) => Promise<Record<string, string> | null>): void {
+    this.onUnauthorized = handler;
+  }
+
+  private buildConnection(cfg: McpServerConfig): McpConnection {
+    return cfg.url ? new HttpMcpConnection(cfg, this.onUnauthorized) : new StdioMcpConnection(cfg);
+  }
 
   async connectAll(): Promise<{ connectedCount: number; toolCount: number; errors: string[] }> {
     this.closeAll();
@@ -383,9 +490,7 @@ export class McpClientManager {
     let toolCount = 0;
 
     const activeConfigs = this.serverConfigs.filter((cfg) => !cfg.disabled);
-    const conns: McpConnection[] = activeConfigs.map((cfg) =>
-      cfg.url ? new HttpMcpConnection(cfg) : new StdioMcpConnection(cfg),
-    );
+    const conns: McpConnection[] = activeConfigs.map((cfg) => this.buildConnection(cfg));
     this.connections.push(...conns);
 
     const results = await Promise.allSettled(conns.map((conn) => conn.connect()));
@@ -404,6 +509,47 @@ export class McpClientManager {
     return { connectedCount, toolCount, errors };
   }
 
+  /**
+   * Hot-swap a single MCP server connection without terminating other running MCP servers.
+   */
+  async upsertServer(cfg: McpServerConfig): Promise<{ connected: boolean; toolCount: number; error?: string }> {
+    this.removeServer(cfg.name);
+    const idx = this.serverConfigs.findIndex((c) => c.name === cfg.name);
+    if (idx >= 0) this.serverConfigs[idx] = cfg;
+    else this.serverConfigs.push(cfg);
+
+    if (cfg.disabled) {
+      return { connected: false, toolCount: 0 };
+    }
+    const conn = this.buildConnection(cfg);
+    this.connections.push(conn);
+    try {
+      await conn.connect();
+      return { connected: true, toolCount: conn.tools.length };
+    } catch (err) {
+      conn.lastError = err instanceof Error ? err.message : String(err);
+      return { connected: false, toolCount: 0, error: conn.lastError };
+    }
+  }
+
+  removeServer(name: string): void {
+    const keep: McpConnection[] = [];
+    for (const c of this.connections) {
+      if (c.config.name === name) {
+        try {
+          c.close();
+        } catch {
+          // ignore
+        }
+      } else {
+        keep.push(c);
+      }
+    }
+    this.connections = keep;
+    const cfgIdx = this.serverConfigs.findIndex((c) => c.name === name);
+    if (cfgIdx >= 0) this.serverConfigs.splice(cfgIdx, 1);
+  }
+
   createToolDefinitions(): ToolDefinition<any>[] {
     const defs: ToolDefinition<any>[] = [];
 
@@ -411,11 +557,12 @@ export class McpClientManager {
       if (!conn.connected) continue;
       for (const tool of conn.tools) {
         const namespaced = normalizeMcpToolName(conn.config.name, tool.name);
+        const isReadOnly = Boolean(tool.annotations?.readOnlyHint === true);
         defs.push({
           name: namespaced,
           description: `[MCP:${conn.config.name}] ${tool.description ?? tool.name}`,
-          readOnly: false,
-          riskLevel: "moderate",
+          readOnly: isReadOnly,
+          riskLevel: isReadOnly ? "safe" : "moderate",
           deferred: true,
           schema: z.record(z.unknown()),
           jsonSchema: tool.inputSchema ?? { type: "object", properties: {} },

@@ -168,12 +168,16 @@ export const ConnectorsMarketplace: React.FC<{
 
   const loadMoreMcps = async (replacePage = false) => {
     if (!mcpNextCursor || loadingMore) return;
+    const reqQuery = search.trim();
+    const reqType = registryType;
     setLoadingMore(true);
     try {
       const r = await fetch(
-        `/api/marketplace/mcp?q=${encodeURIComponent(search.trim())}&type=${encodeURIComponent(registryType)}&cursor=${encodeURIComponent(mcpNextCursor)}`,
+        `/api/marketplace/mcp?q=${encodeURIComponent(reqQuery)}&type=${encodeURIComponent(reqType)}&cursor=${encodeURIComponent(mcpNextCursor)}`,
       );
       const d = (await r.json()) as { servers?: RemoteMcpItem[]; nextCursor?: string; error?: string };
+      // Discard stale pagination response if user changed search/type mid-flight
+      if (reqQuery !== search.trim() || reqType !== registryType) return;
       if (d.error) {
         toast.error(d.error);
       } else {
@@ -932,6 +936,7 @@ export const ConnectorsMarketplace: React.FC<{
                                   target: m.target,
                                   desc: m.desc,
                                   homepage: m.websiteUrl,
+                                  envFields: m.envFields,
                                 })
                               }
                               title={`一键安装 ${m.name}`}
@@ -1592,19 +1597,6 @@ export const ConnectorsMarketplace: React.FC<{
                           </div>
                         </div>
                       ))}
-                  </div>
-                )}
-                {!remoteLoading && mcpNextCursor && (
-                  <div className="flex justify-center pt-2">
-                    <button
-                      type="button"
-                      onClick={() => void loadMoreMcps()}
-                      disabled={loadingMore}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200/90 bg-white px-4 py-2 text-[12.5px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
-                    >
-                      {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                      <span>{loadingMore ? "正在加载更多..." : `加载更多 MCP 服务（已加载 ${remoteMcps.length} 项）`}</span>
-                    </button>
                   </div>
                 )}
               </div>

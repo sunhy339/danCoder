@@ -526,11 +526,13 @@ export interface McpServerEntry {
 export interface RemoteMcpItem {
   id: string;
   name: string;
+  fullName?: string;
   desc: string;
   version: string;
   target: string;
   transport?: "remote" | "package";
   websiteUrl?: string;
+  envFields?: Array<{ key: string; label: string; placeholder: string; required?: boolean; secret?: boolean }>;
 }
 
 export interface RemoteSkillItem {

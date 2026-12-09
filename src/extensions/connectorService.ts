@@ -633,6 +633,42 @@ export class ConnectorService {
     });
   }
 
+  /**
+   * Runtime auto-refresh hook invoked by HttpMcpConnection on HTTP 401 for hosted OAuth connectors (`conn_<id>`).
+   */
+  async refreshHeadersForServer(serverName: string): Promise<Record<string, string> | null> {
+    if (!serverName.startsWith("conn_")) return null;
+    const id = serverName.slice("conn_".length);
+    const def = this.getDef(id);
+    if (!def || def.auth.type !== "oauth") return null;
+    const st = loadConnectorState(id);
+    if (!st?.oauth?.refreshToken || !st.oauth.tokenEndpoint) return null;
+    try {
+      const body = new URLSearchParams({
+        grant_type: "refresh_token",
+        refresh_token: st.oauth.refreshToken,
+        client_id: st.oauth.clientId || "dancoder-desktop",
+      });
+      const r = await proxyFetch(st.oauth.tokenEndpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+        body: body.toString(),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!r.ok) return null;
+      const tok = (await r.json()) as { access_token?: string; refresh_token?: string; expires_in?: number };
+      if (!tok.access_token) return null;
+      st.oauth.accessToken = tok.access_token;
+      if (tok.refresh_token) st.oauth.refreshToken = tok.refresh_token;
+      if (tok.expires_in) st.oauth.expiresAt = Date.now() + tok.expires_in * 1000;
+      st.updatedAt = Date.now();
+      saveConnectorState(st);
+      return buildConnectorHeaders(def, st) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   /** Returns McpServerConfig entries for all enabled & ready hosted connectors. */
   getActiveMcpConfigs(): McpServerConfig[] {
     const out: McpServerConfig[] = [];
@@ -821,10 +857,18 @@ export class ConnectorService {
     }
     const redirectUri = `http://127.0.0.1:${addr.port}/oauth/callback`;
 
-    // Dynamic Client Registration (RFC 7591) if supported and not cached
+    const escapeHtml = (s: string) =>
+      s
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+
+    // Dynamic Client Registration (RFC 7591): always register for the current ephemeral redirectUri
     const existing = loadConnectorState(id);
     let clientId = existing?.oauth?.clientId || "dancoder-desktop";
-    if (meta.registrationEndpoint && !existing?.oauth?.clientId) {
+    if (meta.registrationEndpoint) {
       try {
         const regRes = await proxyFetch(meta.registrationEndpoint, {
           method: "POST",
@@ -842,7 +886,7 @@ export class ConnectorService {
           if (reg.client_id) clientId = reg.client_id;
         }
       } catch {
-        // fallback to default clientId
+        // fallback to cached/default clientId
       }
     }
 
@@ -866,15 +910,16 @@ export class ConnectorService {
 
         if (errParam || !code || returnedState !== stateToken) {
           const msg = errParam || "授权被取消或 state 校验失败";
+          const prev = loadConnectorState(id);
           saveConnectorState({
+            ...(prev ?? { id, enabled: false }),
             id,
-            enabled: false,
             status: "error",
             lastError: msg,
             updatedAt: Date.now(),
           });
           res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
-          res.end(`<html><body style="font-family:sans-serif;padding:40px;text-align:center;"><h2>授权未完成</h2><p>${msg}</p><p>可关闭此页面返回 DanCoder。</p></body></html>`);
+          res.end(`<html><body style="font-family:sans-serif;padding:40px;text-align:center;"><h2>授权未完成</h2><p>${escapeHtml(msg)}</p><p>可关闭此页面返回 DanCoder。</p></body></html>`);
           this.cancelOAuthFlow(id);
           return;
         }
@@ -949,15 +994,17 @@ export class ConnectorService {
         );
         this.cancelOAuthFlow(id);
       } catch (err) {
+        const errMsg = (err as Error).message || "未知异常";
+        const prev = loadConnectorState(id);
         saveConnectorState({
+          ...(prev ?? { id, enabled: false }),
           id,
-          enabled: false,
           status: "error",
-          lastError: (err as Error).message,
+          lastError: errMsg,
           updatedAt: Date.now(),
         });
         res.writeHead(500, { "Content-Type": "text/html; charset=utf-8" });
-        res.end(`<html><body style="font-family:sans-serif;padding:40px;text-align:center;"><h2>授权回调异常</h2><p>${(err as Error).message}</p></body></html>`);
+        res.end(`<html><body style="font-family:sans-serif;padding:40px;text-align:center;"><h2>授权回调异常</h2><p>${escapeHtml(errMsg)}</p></body></html>`);
         this.cancelOAuthFlow(id);
       }
     });

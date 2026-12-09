@@ -800,13 +800,39 @@ export class AgentController {
   }
 
   private async syncHostedConnectorMcp(
-    _mcpConfig: typeof this.config.mcpServers[number] | null,
-    _serverName: string,
+    mcpConfig: typeof this.config.mcpServers[number] | null,
+    serverName: string,
   ): Promise<void> {
+    this.mcpClient.setUnauthorizedHandler((srv) => this.connectorService.refreshHeadersForServer(srv));
+    if (mcpConfig) {
+      await this.mcpClient.upsertServer(mcpConfig);
+    } else {
+      this.mcpClient.removeServer(serverName);
+    }
     const prevUsage = this.reactLoop.getCumulativeUsage();
-    this.mcpClient.closeAll();
-    this.mcpClient = new McpClientManager(this.mergeMcpServerConfigs());
-    await this.mcpClient.connectAll();
+    this.toolPipeline = this.createPipeline();
+    this.reactLoop = this.createLoop();
+    this.reactLoop.setCumulativeUsage(prevUsage);
+  }
+
+  /**
+   * Hot-reload a single MCP server from Marketplace / Settings without restarting other MCP servers.
+   */
+  async upsertMcpServerRuntime(
+    cfg: typeof this.config.mcpServers[number],
+  ): Promise<{ connected: boolean; toolCount: number; error?: string }> {
+    this.mcpClient.setUnauthorizedHandler((srv) => this.connectorService.refreshHeadersForServer(srv));
+    const res = await this.mcpClient.upsertServer(cfg);
+    const prevUsage = this.reactLoop.getCumulativeUsage();
+    this.toolPipeline = this.createPipeline();
+    this.reactLoop = this.createLoop();
+    this.reactLoop.setCumulativeUsage(prevUsage);
+    return res;
+  }
+
+  removeMcpServerRuntime(name: string): void {
+    this.mcpClient.removeServer(name);
+    const prevUsage = this.reactLoop.getCumulativeUsage();
     this.toolPipeline = this.createPipeline();
     this.reactLoop = this.createLoop();
     this.reactLoop.setCumulativeUsage(prevUsage);
