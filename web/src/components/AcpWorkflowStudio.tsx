@@ -2357,7 +2357,12 @@ const AcpWorkflowStudioInner: React.FC = () => {
                   {selectedKind === "start" && (
                     <div className="space-y-2.5">
                       <div className="flex items-center justify-between">
-                        <label className="text-[11px] font-medium text-zinc-500">自定义入参字段（下游通过 {`{{input.键名}}`} 引用）</label>
+                        <div>
+                          <label className="text-[11.5px] font-medium text-zinc-700">自定义入参字段</label>
+                          <p className="mt-0.5 text-[10.5px] text-zinc-400">
+                            运行前弹出给用户填写，下游节点点「+ 变量」即可直接引用
+                          </p>
+                        </div>
                         <button
                           type="button"
                           onClick={() => {
@@ -2370,59 +2375,69 @@ const AcpWorkflowStudioInner: React.FC = () => {
                               ],
                             });
                           }}
-                          className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100 cursor-pointer"
                         >
                           <Plus className="h-3 w-3" />
                           <span>加字段</span>
                         </button>
                       </div>
                       {(selectedNode.inputSchema ?? []).map((f, idx) => (
-                        <div key={idx} className="space-y-1.5 rounded-xl border border-zinc-200 bg-zinc-50/70 p-2.5">
-                          <div className="flex items-center gap-1.5">
-                            <input
-                              type="text"
-                              value={f.key}
-                              onChange={(e) => {
-                                const list = [...(selectedNode.inputSchema ?? [])];
-                                list[idx] = { ...f, key: e.target.value.replace(/[^a-zA-Z0-9_-]/g, "") };
-                                handleUpdateNode(selectedNode.id, { inputSchema: list });
-                              }}
-                              placeholder="字段键名 (如 scope)"
-                              className="w-28 rounded-lg border border-zinc-200 bg-white px-2 py-1 font-mono text-[11px]"
-                            />
-                            <input
-                              type="text"
-                              value={f.label}
-                              onChange={(e) => {
-                                const list = [...(selectedNode.inputSchema ?? [])];
-                                list[idx] = { ...f, label: e.target.value };
-                                handleUpdateNode(selectedNode.id, { inputSchema: list });
-                              }}
-                              placeholder="展示名称"
-                              className="flex-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11.5px]"
-                            />
+                        <div key={idx} className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50/70 p-2.5">
+                          <div className="flex items-end gap-1.5">
+                            <div className="w-28 space-y-1">
+                              <span className="block text-[10px] font-medium text-zinc-500">变量键名（英文）</span>
+                              <input
+                                type="text"
+                                value={f.key}
+                                onChange={(e) => {
+                                  const list = [...(selectedNode.inputSchema ?? [])];
+                                  list[idx] = { ...f, key: e.target.value.replace(/[^a-zA-Z0-9_-]/g, "") };
+                                  handleUpdateNode(selectedNode.id, { inputSchema: list });
+                                }}
+                                placeholder="如 scope"
+                                className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1 font-mono text-[11px]"
+                              />
+                            </div>
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <span className="block text-[10px] font-medium text-zinc-500">表单显示名称</span>
+                              <input
+                                type="text"
+                                value={f.label}
+                                onChange={(e) => {
+                                  const list = [...(selectedNode.inputSchema ?? [])];
+                                  list[idx] = { ...f, label: e.target.value };
+                                  handleUpdateNode(selectedNode.id, { inputSchema: list });
+                                }}
+                                placeholder="如 改动范围/模块"
+                                className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11.5px]"
+                              />
+                            </div>
                             <button
                               type="button"
+                              title="删除此入参字段"
                               onClick={() => {
                                 const list = (selectedNode.inputSchema ?? []).filter((_, i) => i !== idx);
                                 handleUpdateNode(selectedNode.id, { inputSchema: list });
                               }}
-                              className="rounded p-1 text-zinc-400 hover:text-rose-600 cursor-pointer"
+                              className="mb-0.5 rounded p-1 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                             </button>
                           </div>
-                          <input
-                            type="text"
-                            value={f.defaultValue ?? ""}
-                            onChange={(e) => {
-                              const list = [...(selectedNode.inputSchema ?? [])];
-                              list[idx] = { ...f, defaultValue: e.target.value };
-                              handleUpdateNode(selectedNode.id, { inputSchema: list });
-                            }}
-                            placeholder="默认值（可选）"
-                            className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px]"
-                          />
+                          <div className="space-y-1">
+                            <span className="block text-[10px] font-medium text-zinc-500">默认值（可选，运行时未填则自动使用）</span>
+                            <input
+                              type="text"
+                              value={f.defaultValue ?? ""}
+                              onChange={(e) => {
+                                const list = [...(selectedNode.inputSchema ?? [])];
+                                list[idx] = { ...f, defaultValue: e.target.value };
+                                handleUpdateNode(selectedNode.id, { inputSchema: list });
+                              }}
+                              placeholder="留空表示无默认值"
+                              className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px]"
+                            />
+                          </div>
                         </div>
                       ))}
                       {(selectedNode.inputSchema ?? []).length === 0 && (
