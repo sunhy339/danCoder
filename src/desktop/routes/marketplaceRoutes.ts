@@ -448,27 +448,9 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
 
       if (method === "GET" && pathname === "/api/marketplace/mcp") {
         const q = (parsedUrl.searchParams.get("q") ?? "").trim();
-        const cursor = (parsedUrl.searchParams.get("cursor") ?? "").trim();
+        const initialCursor = (parsedUrl.searchParams.get("cursor") ?? "").trim();
+        const typeFilter = (parsedUrl.searchParams.get("type") ?? "all").trim().toLowerCase(); // all | remote | package
         try {
-          const params = new URLSearchParams({ limit: "24" });
-          if (q) params.set("search", q);
-          if (cursor) params.set("cursor", cursor);
-          const url = `https://registry.modelcontextprotocol.io/v0/servers?${params.toString()}`;
-          const r = await proxyFetch(url, { signal: AbortSignal.timeout(8000) });
-          if (!r.ok) throw new Error(`HTTP ${r.status}`);
-          const data = (await r.json()) as {
-            metadata?: { nextCursor?: string | null };
-            servers?: Array<{
-              server?: {
-                name?: string;
-                description?: string;
-                version?: string;
-                websiteUrl?: string;
-                remotes?: Array<{ type?: string; url?: string }>;
-                packages?: Array<{ registryType?: string; identifier?: string }>;
-              };
-            }>;
-          };
           const seen = new Set<string>();
           const items: Array<{
             id: string;
@@ -476,31 +458,96 @@ export async function handleMarketplaceRoutes(ctx: RouteContext): Promise<boolea
             desc: string;
             version: string;
             target: string;
+            transport: "remote" | "package";
             websiteUrl?: string;
           }> = [];
-          for (const wrap of data.servers ?? []) {
-            const s = wrap.server;
-            if (!s?.name) continue;
-            const shortName = s.name.split("/").pop() || s.name;
-            if (seen.has(s.name)) continue;
-            seen.add(s.name);
-            const remoteUrl = s.remotes?.find((rm) => rm.url)?.url;
-            const npmPkg = s.packages?.find((p) => p.registryType === "npm" && p.identifier)?.identifier;
-            const target = remoteUrl || (npmPkg ? `npx -y ${npmPkg}` : "");
-            if (!target) continue;
-            items.push({
-              id: shortName.replace(/[^a-zA-Z0-9_-]/g, "-"),
-              name: shortName,
-              desc: s.description || s.name,
-              version: s.version || "",
-              target,
-              websiteUrl: s.websiteUrl,
+
+          // v0.1 requires >= 3 chars for `search`; for 1-2 char queries fetch unfiltered and filter locally
+          const useServerSearch = q.length >= 3;
+          let cursor = initialCursor;
+          let nextCursor: string | undefined;
+          const maxFetches = typeFilter === "all" && (!q || useServerSearch) ? 1 : 3;
+
+          for (let attempt = 0; attempt < maxFetches; attempt++) {
+            const params = new URLSearchParams({ limit: "30" });
+            if (useServerSearch) params.set("search", q);
+            if (cursor) params.set("cursor", cursor);
+
+            let r = await proxyFetch(`https://registry.modelcontextprotocol.io/v0.1/servers?${params.toString()}`, {
+              signal: AbortSignal.timeout(8000),
             });
+            if (!r.ok && (r.status === 404 || r.status === 422 || r.status >= 500)) {
+              r = await proxyFetch(`https://registry.modelcontextprotocol.io/v0/servers?${params.toString()}`, {
+                signal: AbortSignal.timeout(8000),
+              });
+            }
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+
+            const data = (await r.json()) as {
+              metadata?: { nextCursor?: string | null };
+              servers?: Array<{
+                server?: {
+                  name?: string;
+                  description?: string;
+                  version?: string;
+                  websiteUrl?: string;
+                  remotes?: Array<{ type?: string; url?: string }>;
+                  packages?: Array<{ registryType?: string; identifier?: string }>;
+                };
+              }>;
+            };
+
+            const qLower = q.toLowerCase();
+            for (const wrap of data.servers ?? []) {
+              const s = wrap.server;
+              if (!s?.name) continue;
+              const shortName = s.name.split("/").pop() || s.name;
+              if (seen.has(s.name)) continue;
+              seen.add(s.name);
+              const remoteUrl = s.remotes?.find((rm) => rm.url)?.url;
+              const npmPkg = s.packages?.find((p) => p.registryType === "npm" && p.identifier)?.identifier;
+              const pypiPkg = s.packages?.find((p) => p.registryType === "pypi" && p.identifier)?.identifier;
+              const pkgTarget = npmPkg ? `npx -y ${npmPkg}` : pypiPkg ? `uvx ${pypiPkg}` : "";
+              const transport: "remote" | "package" | null = remoteUrl
+                ? "remote"
+                : pkgTarget
+                  ? "package"
+                  : null;
+              if (!transport) continue;
+              if (typeFilter === "remote" && transport !== "remote") continue;
+              if (typeFilter === "package" && transport !== "package") continue;
+
+              const target = transport === "remote" ? remoteUrl! : pkgTarget;
+              const desc = s.description || s.name;
+              if (q && !useServerSearch) {
+                if (
+                  !shortName.toLowerCase().includes(qLower) &&
+                  !s.name.toLowerCase().includes(qLower) &&
+                  !desc.toLowerCase().includes(qLower)
+                ) {
+                  continue;
+                }
+              }
+
+              items.push({
+                id: shortName.replace(/[^a-zA-Z0-9_-]/g, "-"),
+                name: shortName,
+                desc,
+                version: s.version || "",
+                target,
+                transport,
+                websiteUrl: s.websiteUrl,
+              });
+            }
+
+            nextCursor =
+              typeof data.metadata?.nextCursor === "string" && data.metadata.nextCursor
+                ? data.metadata.nextCursor
+                : undefined;
+            if (!nextCursor || items.length >= 18) break;
+            cursor = nextCursor;
           }
-          const nextCursor =
-            typeof data.metadata?.nextCursor === "string" && data.metadata.nextCursor
-              ? data.metadata.nextCursor
-              : undefined;
+
           sendJson(res, 200, { servers: items, nextCursor, source: "registry.modelcontextprotocol.io" });
         } catch (err) {
           sendJson(res, 502, { servers: [], error: `官方 MCP Registry 请求失败: ${(err as Error).message}` });

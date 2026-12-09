@@ -78,7 +78,8 @@ function toneForId(id: string): string {
 export const HostedConnectorsView: React.FC<{
   search: string;
   onPrefillInput?: (text: string) => void;
-}> = ({ search, onPrefillInput }) => {
+  onOpenRegistry?: () => void;
+}> = ({ search, onPrefillInput, onOpenRegistry }) => {
   const [items, setItems] = useState<HostedConnectorItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [region, setRegion] = useState<"all" | "china" | "global">("all");
@@ -318,10 +319,21 @@ export const HostedConnectorsView: React.FC<{
           <Loader2 className="h-4 w-4 animate-spin" /> 加载托管连接器目录...
         </div>
       ) : filtered.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-zinc-200 bg-[#FAFAFA] py-14 text-center text-[13px] text-zinc-400">
-          没有匹配筛选条件的连接器
+        <div className="rounded-2xl border border-dashed border-zinc-200 bg-[#FAFAFA] py-14 text-center space-y-3">
+          <div className="text-[13px] text-zinc-400">精选托管目录中暂未匹配到该连接器</div>
+          {onOpenRegistry && (
+            <button
+              type="button"
+              onClick={onOpenRegistry}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-1.5 text-[12.5px] font-medium text-blue-700 hover:bg-blue-100 cursor-pointer"
+            >
+              <Globe className="h-3.5 w-3.5" />
+              <span>去官方 MCP Registry 分页搜索全网服务 →</span>
+            </button>
+          )}
         </div>
       ) : (
+        <div className="space-y-4">
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
           {filtered.map((item) => {
             const stBadge = STATUS_BADGE[item.status];
@@ -378,6 +390,30 @@ export const HostedConnectorsView: React.FC<{
               </div>
             );
           })}
+        </div>
+        {onOpenRegistry && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed border-zinc-200/90 bg-[#FAFAFA] px-5 py-4">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-blue-200/80 bg-blue-50 text-blue-600">
+                <Globe className="h-4.5 w-4.5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[13.5px] font-semibold text-zinc-900">想探索更多公开 MCP 服务？</div>
+                <div className="text-[12px] text-zinc-500">
+                  支持分页浏览与随时刷新官方 MCP Registry（涵盖数千个云端远程与本地 MCP，免输入关键词即可一直往下逛）。
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenRegistry}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 py-2 text-[12.5px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+            >
+              <Globe className="h-3.5 w-3.5" />
+              <span>前往全网 MCP 市场 →</span>
+            </button>
+          </div>
+        )}
         </div>
       )}
 

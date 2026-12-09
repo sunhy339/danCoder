@@ -62,6 +62,9 @@ export const ConnectorsMarketplace: React.FC<{
   const [mcpServers, setMcpServers] = useState<McpServerEntry[]>([]);
   const [remoteMcps, setRemoteMcps] = useState<RemoteMcpItem[]>([]);
   const [mcpNextCursor, setMcpNextCursor] = useState<string | null>(null);
+  const [registryType, setRegistryType] = useState<"all" | "remote" | "package">("all");
+  const [registryRefreshTick, setRegistryRefreshTick] = useState(0);
+  const [registryPage, setRegistryPage] = useState(1);
   const [remoteSkills, setRemoteSkills] = useState<RemoteSkillItem[]>([]);
   const [clawhubSkills, setClawhubSkills] = useState<ClawHubSkillCard[]>([]);
   const [clawhubNextCursor, setClawhubNextCursor] = useState<string | null>(null);
@@ -131,15 +134,18 @@ export const ConnectorsMarketplace: React.FC<{
     void loadMcpList();
   }, [state.workspaceRoot, tab]);
 
-  // Live online MCP Registry search
+  // Live online MCP Registry search & paginated browse
   useEffect(() => {
     if (tab !== "connectors" || connSource !== "registry") return;
     let cancelled = false;
     setRemoteLoading(true);
     setRemoteError(null);
     setMcpNextCursor(null);
+    setRegistryPage(1);
     const t = setTimeout(() => {
-      fetch(`/api/marketplace/mcp?q=${encodeURIComponent(search.trim())}`)
+      fetch(
+        `/api/marketplace/mcp?q=${encodeURIComponent(search.trim())}&type=${encodeURIComponent(registryType)}`,
+      )
         .then((r) => r.json())
         .then((d: { servers?: RemoteMcpItem[]; nextCursor?: string; error?: string }) => {
           if (cancelled) return;
@@ -158,24 +164,30 @@ export const ConnectorsMarketplace: React.FC<{
       cancelled = true;
       clearTimeout(t);
     };
-  }, [tab, connSource, search]);
+  }, [tab, connSource, search, registryType, registryRefreshTick]);
 
-  const loadMoreMcps = async () => {
+  const loadMoreMcps = async (replacePage = false) => {
     if (!mcpNextCursor || loadingMore) return;
     setLoadingMore(true);
     try {
       const r = await fetch(
-        `/api/marketplace/mcp?q=${encodeURIComponent(search.trim())}&cursor=${encodeURIComponent(mcpNextCursor)}`,
+        `/api/marketplace/mcp?q=${encodeURIComponent(search.trim())}&type=${encodeURIComponent(registryType)}&cursor=${encodeURIComponent(mcpNextCursor)}`,
       );
       const d = (await r.json()) as { servers?: RemoteMcpItem[]; nextCursor?: string; error?: string };
       if (d.error) {
         toast.error(d.error);
       } else {
-        setRemoteMcps((prev) => {
-          const seen = new Set(prev.map((x) => `${x.id}:${x.target}`));
-          const appended = (d.servers ?? []).filter((x) => !seen.has(`${x.id}:${x.target}`));
-          return [...prev, ...appended];
-        });
+        const incoming = d.servers ?? [];
+        if (replacePage) {
+          setRemoteMcps(incoming);
+        } else {
+          setRemoteMcps((prev) => {
+            const seen = new Set(prev.map((x) => `${x.id}:${x.target}`));
+            const appended = incoming.filter((x) => !seen.has(`${x.id}:${x.target}`));
+            return [...prev, ...appended];
+          });
+        }
+        setRegistryPage((p) => p + 1);
         setMcpNextCursor(d.nextCursor || null);
       }
     } catch {
@@ -735,7 +747,11 @@ export const ConnectorsMarketplace: React.FC<{
             </div>
 
             {connSource === "hosted" ? (
-              <HostedConnectorsView search={search} onPrefillInput={onPrefillInput} />
+              <HostedConnectorsView
+                search={search}
+                onPrefillInput={onPrefillInput}
+                onOpenRegistry={() => setConnSource("registry")}
+              />
             ) : connSource === "featured" ? (
               <>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -815,6 +831,52 @@ export const ConnectorsMarketplace: React.FC<{
               </>
             ) : (
               <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: "all", label: "全部服务" },
+                        { id: "remote", label: "仅云端远程" },
+                        { id: "package", label: "仅本地包 (npx/uvx)" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setRegistryType(opt.id)}
+                        className={`rounded-lg px-3 py-1 text-[12px] transition-colors cursor-pointer ${
+                          registryType === opt.id
+                            ? "bg-zinc-900 font-medium text-white"
+                            : "bg-[#F4F4F5] text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-900"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center gap-2 text-[12px] text-zinc-500">
+                    <span>第 {registryPage} 页 · 当前 {remoteMcps.length} 项</span>
+                    <button
+                      type="button"
+                      onClick={() => setRegistryRefreshTick((n) => n + 1)}
+                      disabled={remoteLoading}
+                      className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[12px] text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${remoteLoading ? "animate-spin" : ""}`} />
+                      <span>刷新</span>
+                    </button>
+                    {mcpNextCursor && (
+                      <button
+                        type="button"
+                        onClick={() => void loadMoreMcps(true)}
+                        disabled={loadingMore || remoteLoading}
+                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[12px] text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
+                      >
+                        <span>换一批 →</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
                 {remoteError && (
                   <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-[12.5px] text-rose-700">
                     {remoteError}
@@ -828,48 +890,82 @@ export const ConnectorsMarketplace: React.FC<{
                   <div className="py-16 text-center text-[13px] text-zinc-400">未找到匹配的在线 MCP 服务</div>
                 ) : (
                   <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-3">
-                    {remoteMcps.map((m) => (
-                      <div
-                        key={m.id + m.target}
-                        className="flex flex-col justify-between rounded-2xl border border-zinc-200/90 bg-white p-4 transition-all hover:border-zinc-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.04)]"
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <span className="truncate text-[14px] font-semibold text-zinc-900">{m.name}</span>
-                              {m.version && (
-                                <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
-                                  v{m.version}
+                    {remoteMcps.map((m) => {
+                      const added = installedMcpNames.has(m.id.toLowerCase());
+                      const isRemote = m.transport === "remote" || /^https?:\/\//i.test(m.target);
+                      return (
+                        <div
+                          key={m.id + m.target}
+                          className="flex flex-col justify-between rounded-2xl border border-zinc-200/90 bg-white p-4 transition-all hover:border-zinc-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.04)]"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="truncate text-[14px] font-semibold text-zinc-900">{m.name}</span>
+                                <span
+                                  className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                    isRemote
+                                      ? "bg-blue-50 text-blue-700"
+                                      : "bg-zinc-100 text-zinc-600"
+                                  }`}
+                                >
+                                  {isRemote ? "云端远程" : "本地包"}
                                 </span>
-                              )}
+                                {m.version && (
+                                  <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
+                                    v{m.version}
+                                  </span>
+                                )}
+                                {added && (
+                                  <span className="shrink-0 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+                                    已添加
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-1 line-clamp-2 text-[12.5px] leading-relaxed text-zinc-500">{m.desc}</p>
                             </div>
-                            <p className="mt-1 line-clamp-2 text-[12.5px] leading-relaxed text-zinc-500">{m.desc}</p>
+                            <button
+                              onClick={() =>
+                                setMcpModal({
+                                  name: m.id,
+                                  displayName: m.name,
+                                  target: m.target,
+                                  desc: m.desc,
+                                  homepage: m.websiteUrl,
+                                })
+                              }
+                              title={`一键安装 ${m.name}`}
+                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-zinc-200/90 bg-white text-zinc-500 hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+                            >
+                              {added ? <Check className="h-4 w-4 text-emerald-600" /> : <Plus className="h-4 w-4" />}
+                            </button>
                           </div>
-                          <button
-                            onClick={() => setMcpModal({ name: m.id, target: m.target, desc: m.desc })}
-                            title={`一键安装 ${m.name}`}
-                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-zinc-200/90 bg-white text-zinc-500 hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
-                          >
-                            <Plus className="h-4 w-4" />
-                          </button>
+                          <div className="mt-3 truncate rounded-lg bg-[#FAFAFA] px-2.5 py-1 font-mono text-[11px] text-zinc-400">
+                            {m.target}
+                          </div>
                         </div>
-                        <div className="mt-3 truncate rounded-lg bg-[#FAFAFA] px-2.5 py-1 font-mono text-[11px] text-zinc-400">
-                          {m.target}
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
                 {!remoteLoading && mcpNextCursor && (
-                  <div className="flex justify-center pt-2">
+                  <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
                     <button
                       type="button"
-                      onClick={() => void loadMoreMcps()}
+                      onClick={() => void loadMoreMcps(false)}
                       disabled={loadingMore}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200/90 bg-white px-4 py-2 text-[12.5px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 cursor-pointer"
                     >
                       {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                      <span>{loadingMore ? "正在加载更多..." : `加载更多 MCP 服务（已加载 ${remoteMcps.length} 项）`}</span>
+                      <span>{loadingMore ? "正在加载下一页..." : `加载更多 MCP 服务（已加载 ${remoteMcps.length} 项）`}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void loadMoreMcps(true)}
+                      disabled={loadingMore}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-200/90 bg-zinc-50 px-3.5 py-2 text-[12.5px] font-medium text-zinc-600 hover:bg-zinc-100 disabled:opacity-50 cursor-pointer"
+                    >
+                      <span>换一批（下一页）→</span>
                     </button>
                   </div>
                 )}

@@ -529,6 +529,7 @@ export interface RemoteMcpItem {
   desc: string;
   version: string;
   target: string;
+  transport?: "remote" | "package";
   websiteUrl?: string;
 }
 
