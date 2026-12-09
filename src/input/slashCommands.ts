@@ -29,6 +29,7 @@ export interface SlashCommandContext {
   handleMemoryCommand(arg: string): string;
   handleDreamCommand?(): Promise<string>;
   handleEvolveCommand?(arg: string): Promise<string>;
+  handleReviewCommand?(mode: "review" | "ultrareview", arg: string): Promise<string>;
   listMcpSummary(): string;
   handlePluginsCommand(arg: string): Promise<string> | string;
   handleSubagentsCommand(arg: string): string;
@@ -85,6 +86,8 @@ const BUILTIN_HELP = [
   "  /repomap [dir]              Display reference-ranked structural RepoMap of workspace",
   "  /lsp                        Show Persistent LSP servers & in-process TS engine status",
   "  /diff [staged|path]         Show colorized git diff of workspace changes",
+  "  /review [ref] [--staged]    Run 3-perspective parallel adversarial code review on git diff",
+  "  /ultrareview [ref] [--models p:m] Run cross-model adversarial review with consensus deduplication",
   "  /commit [hint]              Generate a commit message from git diff and commit with approval",
   "  /resume [sessionId]         List recent sessions or resume one by ID",
   "  /rewind [checkpointId]      Rewind workspace files & conversation history to an earlier turn",
@@ -248,6 +251,15 @@ export async function handleSlashCommand(
         output: ctx.handleEvolveCommand
           ? await ctx.handleEvolveCommand(arg)
           : "Self-evolution (/evolve) is not available in this runtime.",
+      };
+
+    case "review":
+    case "ultrareview":
+      return {
+        handled: true,
+        output: ctx.handleReviewCommand
+          ? await ctx.handleReviewCommand(cmd, arg)
+          : "Adversarial code review (/review) is not available in this runtime.",
       };
 
     case "mcp":

@@ -44,6 +44,14 @@ import { ConnectorService } from "../extensions/connectorService.js";
 import { AutoMemoryExtractor } from "../extensions/autoMemoryExtractor.js";
 import { AutoDreamConsolidator } from "../extensions/autoDream.js";
 import {
+  createAdversarialReviewTool,
+  formatAdversarialReviewMarkdown,
+  parseReviewCommandArgs,
+  runAdversarialReview,
+  type AdversarialReviewReport,
+  type ReviewMode,
+} from "../extensions/adversarialReview.js";
+import {
   SelfEvolver,
   formatEvolutionReportMarkdown,
   type EvolutionReport,
@@ -344,53 +352,71 @@ export class AgentController {
     this.reactLoop.setCumulativeUsage(this.session.getCumulativeUsage());
   }
 
-  private buildProvider(): LLMProvider {
+  private buildProviderFromParams(params: {
+    apiKey: string;
+    baseUrl: string;
+    protocol?: DanCoderConfig["protocol"];
+    apiVersion?: string;
+    proxyMode?: DanCoderConfig["proxyMode"];
+    proxyUrl?: string;
+  }): LLMProvider {
     const isAnthropic =
-      this.config.protocol === "anthropic" ||
-      this.config.baseUrl.toLowerCase().includes("anthropic.com");
+      params.protocol === "anthropic" ||
+      params.baseUrl.toLowerCase().includes("anthropic.com");
     const proxy = {
-      proxyMode: this.config.proxyMode,
-      proxyUrl: this.config.proxyUrl,
+      proxyMode: params.proxyMode,
+      proxyUrl: params.proxyUrl,
     };
-    if (this.config.protocol === "openai-responses") {
+    if (params.protocol === "openai-responses") {
       return new OpenAIResponsesProvider({
-        apiKey: this.config.apiKey,
-        baseUrl: this.config.baseUrl,
+        apiKey: params.apiKey,
+        baseUrl: params.baseUrl,
         streamIdleTimeoutMs: this.config.streamIdleTimeoutMs,
         ...proxy,
       });
     }
-    if (this.config.protocol === "gemini") {
+    if (params.protocol === "gemini") {
       return new GeminiNativeProvider({
-        apiKey: this.config.apiKey,
-        baseUrl: this.config.baseUrl,
+        apiKey: params.apiKey,
+        baseUrl: params.baseUrl,
         streamIdleTimeoutMs: this.config.streamIdleTimeoutMs,
         ...proxy,
       });
     }
-    if (this.config.protocol === "azure-openai") {
+    if (params.protocol === "azure-openai") {
       return new OpenAICompatProvider({
-        apiKey: this.config.apiKey,
-        baseUrl: this.config.baseUrl,
+        apiKey: params.apiKey,
+        baseUrl: params.baseUrl,
         azureMode: true,
-        apiVersion: this.config.apiVersion,
+        apiVersion: params.apiVersion,
         streamIdleTimeoutMs: this.config.streamIdleTimeoutMs,
         ...proxy,
       });
     }
     if (isAnthropic) {
       return new AnthropicNativeProvider({
-        apiKey: this.config.apiKey,
-        baseUrl: this.config.baseUrl,
+        apiKey: params.apiKey,
+        baseUrl: params.baseUrl,
         streamIdleTimeoutMs: this.config.streamIdleTimeoutMs,
         ...proxy,
       });
     }
     return new OpenAICompatProvider({
-      apiKey: this.config.apiKey,
-      baseUrl: this.config.baseUrl,
+      apiKey: params.apiKey,
+      baseUrl: params.baseUrl,
       streamIdleTimeoutMs: this.config.streamIdleTimeoutMs,
       ...proxy,
+    });
+  }
+
+  private buildProvider(): LLMProvider {
+    return this.buildProviderFromParams({
+      apiKey: this.config.apiKey,
+      baseUrl: this.config.baseUrl,
+      protocol: this.config.protocol,
+      apiVersion: this.config.apiVersion,
+      proxyMode: this.config.proxyMode,
+      proxyUrl: this.config.proxyUrl,
     });
   }
 
@@ -534,6 +560,7 @@ export class AgentController {
           return plan && plan.steps.length > 0 ? this.planTracker.formatSnapshot() : null;
         },
       }),
+      createAdversarialReviewTool((args) => this.runAdversarialReview(args)),
       ...bgTaskTools,
       this.createAskUserQuestionTool(),
       ...this.createSessionReferenceTools(),
@@ -822,6 +849,34 @@ export class AgentController {
 
   rollbackEvolutionSkill(slug: string): { ok: boolean; error?: string } {
     return this.getSelfEvolver().rollbackSkill(slug, this.skillLoader);
+  }
+
+  async runAdversarialReview(opts?: {
+    mode?: ReviewMode;
+    target?: string;
+    staged?: boolean;
+    models?: string[];
+    abortSignal?: AbortSignal;
+  }): Promise<AdversarialReviewReport> {
+    return runAdversarialReview({
+      workspaceRoot: this.config.workspaceRoot,
+      config: this.config,
+      primaryProvider: this.provider,
+      providerFactory: (profile) =>
+        this.buildProviderFromParams({
+          apiKey: profile.apiKey ?? this.config.apiKey,
+          baseUrl: profile.baseUrl,
+          protocol: profile.protocol,
+          apiVersion: profile.apiVersion,
+          proxyMode: profile.proxyMode ?? this.config.proxyMode,
+          proxyUrl: profile.proxyUrl ?? this.config.proxyUrl,
+        }),
+      mode: opts?.mode ?? "review",
+      target: opts?.target,
+      staged: opts?.staged,
+      explicitModels: opts?.models,
+      abortSignal: opts?.abortSignal,
+    });
   }
 
   clearPromptSuggestion(sessionId = this.session.sessionId): void {
@@ -1637,6 +1692,16 @@ export class AgentController {
           }
           const report = await this.runEvolutionCycle(10);
           return formatEvolutionReportMarkdown(report);
+        },
+        handleReviewCommand: async (mode: "review" | "ultrareview", arg: string) => {
+          const parsed = parseReviewCommandArgs(arg, mode);
+          const report = await this.runAdversarialReview({
+            mode: parsed.mode,
+            target: parsed.target,
+            staged: parsed.staged,
+            models: parsed.models,
+          });
+          return formatAdversarialReviewMarkdown(report);
         },
         listMcpSummary: () => this.mcpClient.getStatusSummary(),
         handlePluginsCommand: async (arg: string) => {

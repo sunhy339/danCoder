@@ -1460,6 +1460,23 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      if (method === "POST" && pathname === "/api/review") {
+        try {
+          const body = await readJsonBody(req);
+          const mode = body.mode === "ultrareview" ? "ultrareview" : "review";
+          const target = typeof body.target === "string" && body.target.trim() ? body.target.trim() : undefined;
+          const staged = Boolean(body.staged);
+          const models = Array.isArray(body.models)
+            ? body.models.map((m: unknown) => String(m ?? "").trim()).filter(Boolean)
+            : undefined;
+          const report = await controller.runAdversarialReview({ mode, target, staged, models });
+          sendJson(res, 200, { ok: true, report });
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: (err as Error).message });
+        }
+        return;
+      }
+
       if (method === "POST" && pathname === "/api/evolve/run") {
         try {
           const report = await controller.runEvolutionCycle(10);

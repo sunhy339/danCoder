@@ -226,6 +226,14 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
       label: q ? `发现扩展工具 · ${q.slice(0, 40)}` : "发现扩展工具",
     };
   }
+  if (lowerName === "adversarial_review") {
+    const modeLabel = args.mode === "ultrareview" ? "多模型对抗审查" : "多视角代码审查";
+    const target = typeof args.target === "string" && args.target.trim() ? args.target.trim() : args.staged ? "暂存区" : "";
+    return {
+      category: "search",
+      label: target ? `${modeLabel} · ${target.slice(0, 28)}` : modeLabel,
+    };
+  }
   if (lowerName === "run_code_tools") {
     const callsMatch = item.output?.match(/\[code_mode\]\s+(\d+)\s+sub-call/);
     return {
