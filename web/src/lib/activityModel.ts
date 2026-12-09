@@ -210,6 +210,47 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
       metaRight: callsMatch ? `${callsMatch[1]} 次子调用` : undefined,
     };
   }
+  if (lowerName === "lsp_definition") {
+    return {
+      category: "search",
+      label: file ? `LSP 跳转定义 · ${file}` : "LSP 跳转定义",
+    };
+  }
+  if (lowerName === "lsp_references") {
+    return {
+      category: "search",
+      label: file ? `LSP 查找引用 · ${file}` : "LSP 查找语义引用",
+    };
+  }
+  if (lowerName === "lsp_hover") {
+    return {
+      category: "search",
+      label: file ? `LSP 类型签名 · ${file}` : "LSP 查看类型签名",
+    };
+  }
+  if (lowerName === "lsp_diagnostics") {
+    const paths = Array.isArray(args.paths) ? args.paths : [];
+    const target = paths.length === 1 ? baseName(String(paths[0])) : paths.length > 1 ? `${paths.length} 个文件` : "";
+    return {
+      category: "search",
+      label: target ? `LSP 实时诊断 · ${target}` : "LSP 编译器实时诊断",
+    };
+  }
+  if (lowerName === "lsp_symbols") {
+    const q = typeof args.query === "string" ? args.query.trim() : "";
+    return {
+      category: "search",
+      label: file ? `LSP 提取符号树 · ${file}` : q ? `LSP 检索符号 · ${q.slice(0, 32)}` : "LSP 符号导航",
+    };
+  }
+  if (lowerName === "lsp_rename") {
+    const newName = typeof args.new_name === "string" ? args.new_name.trim() : "";
+    return {
+      category: "edit",
+      label: newName ? `LSP 语义重命名 → ${newName.slice(0, 32)}` : "LSP 跨文件语义重命名",
+      metaRight: args.dry_run ? "预览模式" : undefined,
+    };
+  }
   if (lowerName === "delegate_subagent" || lowerName === "spawn_subagent") {
     const role = typeof args.role === "string" ? args.role : "general-purpose";
     const rawTask =

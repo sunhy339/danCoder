@@ -40,7 +40,70 @@ export interface LspDiagnosticItem {
   column: number;
   severity: "error" | "warning" | "info";
   message: string;
+  code?: string;
+  preview?: string;
 }
+
+export interface LspTextEdit {
+  startLine: number; // 1-based
+  startCol: number; // 1-based
+  endLine: number; // 1-based
+  endCol: number; // 1-based
+  newText: string;
+}
+
+export interface LspFileEdits {
+  file: string; // workspace-relative
+  absPath: string;
+  edits: LspTextEdit[];
+}
+
+export interface LspRenameResult {
+  engine: string;
+  applied: boolean;
+  dryRun: boolean;
+  totalEdits: number;
+  files: Array<{ file: string; editCount: number; previewLines: string[] }>;
+  error?: string;
+}
+
+export interface LspSymbolItem {
+  name: string;
+  kind: string;
+  file: string;
+  line: number; // 1-based
+  endLine?: number; // 1-based
+  containerName?: string;
+}
+
+const LSP_SYMBOL_KIND_MAP: Record<number, string> = {
+  1: "file",
+  2: "module",
+  3: "namespace",
+  4: "package",
+  5: "class",
+  6: "method",
+  7: "property",
+  8: "field",
+  9: "constructor",
+  10: "enum",
+  11: "interface",
+  12: "function",
+  13: "variable",
+  14: "constant",
+  15: "string",
+  16: "number",
+  17: "boolean",
+  18: "array",
+  19: "object",
+  20: "key",
+  21: "null",
+  22: "enumMember",
+  23: "struct",
+  24: "event",
+  25: "operator",
+  26: "typeParameter",
+};
 
 const DEFAULT_LSP_SERVERS: LspServerConfig[] = [
   {
@@ -67,6 +130,30 @@ const DEFAULT_LSP_SERVERS: LspServerConfig[] = [
     command: "rust-analyzer",
     args: [],
   },
+  {
+    languageId: "cpp",
+    extensions: [".c", ".h", ".cpp", ".hpp", ".cc", ".cxx"],
+    command: "clangd",
+    args: [],
+  },
+  {
+    languageId: "java",
+    extensions: [".java"],
+    command: "jdtls",
+    args: [],
+  },
+  {
+    languageId: "csharp",
+    extensions: [".cs"],
+    command: "csharp-ls",
+    args: [],
+  },
+  {
+    languageId: "lua",
+    extensions: [".lua"],
+    command: "lua-language-server",
+    args: [],
+  },
 ];
 
 function readLinePreview(absPath: string, line1Based: number): string {
@@ -91,6 +178,7 @@ export class StdioLspClient {
   private readBuf = Buffer.alloc(0);
   private openedDocs = new Map<string, number>(); // uri -> version
   private diagnosticsByUri = new Map<string, LspDiagnosticItem[]>();
+  private diagWaiters = new Map<string, Array<(items: LspDiagnosticItem[]) => void>>();
   private initialized = false;
   private failed = false;
   private startingPromise: Promise<boolean> | null = null;
@@ -152,7 +240,12 @@ export class StdioLspClient {
                 hover: { contentFormat: ["markdown", "plaintext"] },
                 definition: {},
                 references: {},
+                rename: { prepareSupport: false },
+                documentSymbol: { hierarchicalDocumentSymbolSupport: true },
                 publishDiagnostics: {},
+              },
+              workspace: {
+                symbol: {},
               },
             },
           },
@@ -221,20 +314,35 @@ export class StdioLspClient {
     const uri = typeof params.uri === "string" ? params.uri : "";
     if (!uri) return;
     const rawDiags = Array.isArray(params.diagnostics) ? params.diagnostics : [];
+    let absFile = "";
     let relFile = uri;
     try {
-      relFile = path.relative(this.workspaceRoot, fileURLToPath(uri)).replace(/\\/g, "/");
+      absFile = fileURLToPath(uri);
+      relFile = path.relative(this.workspaceRoot, absFile).replace(/\\/g, "/");
     } catch {
       // keep uri
     }
-    const items: LspDiagnosticItem[] = rawDiags.map((d: any) => ({
-      file: relFile,
-      line: (d?.range?.start?.line ?? 0) + 1,
-      column: (d?.range?.start?.character ?? 0) + 1,
-      severity: d?.severity === 1 ? "error" : d?.severity === 2 ? "warning" : "info",
-      message: String(d?.message ?? ""),
-    }));
+    const items: LspDiagnosticItem[] = rawDiags.map((d: any) => {
+      const line = (d?.range?.start?.line ?? 0) + 1;
+      const code = d?.code !== undefined && d?.code !== null ? String(d.code) : undefined;
+      return {
+        file: relFile,
+        line,
+        column: (d?.range?.start?.character ?? 0) + 1,
+        severity: d?.severity === 1 ? "error" : d?.severity === 2 ? "warning" : "info",
+        message: String(d?.message ?? ""),
+        code,
+        preview: absFile ? readLinePreview(absFile, line) : undefined,
+      };
+    });
     this.diagnosticsByUri.set(uri, items);
+    const waiters = this.diagWaiters.get(uri);
+    if (waiters && waiters.length > 0) {
+      this.diagWaiters.delete(uri);
+      for (const resolve of waiters) {
+        resolve(items);
+      }
+    }
   }
 
   private sendRaw(payload: Record<string, unknown>): void {
@@ -335,6 +443,166 @@ export class StdioLspClient {
   getDiagnostics(absPath: string): LspDiagnosticItem[] {
     const uri = pathToFileURL(absPath).href;
     return this.diagnosticsByUri.get(uri) ?? [];
+  }
+
+  /**
+   * Syncs the document and awaits the next `textDocument/publishDiagnostics` push for that URI
+   * (event-driven, resolving immediately on arrival instead of a fixed sleep).
+   */
+  async waitForDiagnostics(absPath: string, timeoutMs = 600): Promise<LspDiagnosticItem[]> {
+    const uri = pathToFileURL(absPath).href;
+    return new Promise<LspDiagnosticItem[]>((resolve) => {
+      let settled = false;
+      const done = (items: LspDiagnosticItem[]) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(items);
+      };
+      const timer = setTimeout(() => {
+        const list = this.diagWaiters.get(uri);
+        if (list) {
+          const next = list.filter((fn) => fn !== done);
+          if (next.length > 0) this.diagWaiters.set(uri, next);
+          else this.diagWaiters.delete(uri);
+        }
+        done(this.diagnosticsByUri.get(uri) ?? []);
+      }, timeoutMs);
+
+      const list = this.diagWaiters.get(uri) ?? [];
+      list.push(done);
+      this.diagWaiters.set(uri, list);
+      this.syncDocument(absPath);
+    });
+  }
+
+  async rename(
+    absPath: string,
+    line1Based: number,
+    col1Based: number,
+    newName: string,
+  ): Promise<LspFileEdits[]> {
+    const uri = this.syncDocument(absPath);
+    const res = (await this.request("textDocument/rename", {
+      textDocument: { uri },
+      position: { line: Math.max(0, line1Based - 1), character: Math.max(0, col1Based - 1) },
+      newName,
+    })) as {
+      changes?: Record<string, Array<{ range: { start: { line: number; character: number }; end: { line: number; character: number } }; newText: string }>>;
+      documentChanges?: Array<{
+        textDocument?: { uri: string };
+        edits?: Array<{ range: { start: { line: number; character: number }; end: { line: number; character: number } }; newText: string }>;
+      }>;
+    } | null;
+
+    if (!res) return [];
+    const byUri = new Map<string, LspTextEdit[]>();
+    const addRawEdits = (
+      targetUri: string,
+      edits: Array<{ range: { start: { line: number; character: number }; end: { line: number; character: number } }; newText: string }>,
+    ) => {
+      const list = byUri.get(targetUri) ?? [];
+      for (const e of edits) {
+        if (!e?.range?.start || !e?.range?.end) continue;
+        list.push({
+          startLine: Number(e.range.start.line ?? 0) + 1,
+          startCol: Number(e.range.start.character ?? 0) + 1,
+          endLine: Number(e.range.end.line ?? 0) + 1,
+          endCol: Number(e.range.end.character ?? 0) + 1,
+          newText: String(e.newText ?? ""),
+        });
+      }
+      byUri.set(targetUri, list);
+    };
+
+    if (res.changes && typeof res.changes === "object") {
+      for (const [u, edits] of Object.entries(res.changes)) {
+        if (Array.isArray(edits)) addRawEdits(u, edits);
+      }
+    }
+    if (Array.isArray(res.documentChanges)) {
+      for (const dc of res.documentChanges) {
+        if (dc?.textDocument?.uri && Array.isArray(dc.edits)) {
+          addRawEdits(dc.textDocument.uri, dc.edits);
+        }
+      }
+    }
+
+    const out: LspFileEdits[] = [];
+    for (const [u, edits] of byUri.entries()) {
+      if (edits.length === 0) continue;
+      let targetAbs = u;
+      let rel = u;
+      try {
+        targetAbs = fileURLToPath(u);
+        rel = path.relative(this.workspaceRoot, targetAbs).replace(/\\/g, "/");
+      } catch {
+        continue;
+      }
+      out.push({ file: rel, absPath: targetAbs, edits });
+    }
+    return out;
+  }
+
+  async documentSymbols(absPath: string): Promise<LspSymbolItem[]> {
+    const uri = this.syncDocument(absPath);
+    const res = await this.request("textDocument/documentSymbol", {
+      textDocument: { uri },
+    });
+    if (!Array.isArray(res)) return [];
+    const rel = path.relative(this.workspaceRoot, absPath).replace(/\\/g, "/");
+    const out: LspSymbolItem[] = [];
+
+    const walk = (items: any[], container?: string) => {
+      for (const item of items) {
+        if (!item || typeof item !== "object") continue;
+        const name = String(item.name ?? "").trim();
+        if (!name) continue;
+        const kind = LSP_SYMBOL_KIND_MAP[Number(item.kind)] ?? String(item.kind ?? "symbol");
+        const range = item.selectionRange ?? item.range ?? item.location?.range;
+        const line = range?.start ? Number(range.start.line ?? 0) + 1 : 1;
+        const endLine = item.range?.end ? Number(item.range.end.line ?? 0) + 1 : undefined;
+        out.push({
+          name,
+          kind,
+          file: rel,
+          line,
+          endLine,
+          containerName: container ?? (typeof item.containerName === "string" ? item.containerName : undefined),
+        });
+        if (Array.isArray(item.children) && item.children.length > 0) {
+          walk(item.children, name);
+        }
+      }
+    };
+    walk(res);
+    return out;
+  }
+
+  async workspaceSymbols(query: string): Promise<LspSymbolItem[]> {
+    const res = await this.request("workspace/symbol", { query });
+    if (!Array.isArray(res)) return [];
+    const out: LspSymbolItem[] = [];
+    for (const item of res.slice(0, 60)) {
+      if (!item || typeof item !== "object") continue;
+      const name = String((item as any).name ?? "").trim();
+      const loc = (item as any).location;
+      if (!name || !loc?.uri) continue;
+      let rel = String(loc.uri);
+      try {
+        rel = path.relative(this.workspaceRoot, fileURLToPath(loc.uri)).replace(/\\/g, "/");
+      } catch {
+        // keep uri
+      }
+      out.push({
+        name,
+        kind: LSP_SYMBOL_KIND_MAP[Number((item as any).kind)] ?? String((item as any).kind ?? "symbol"),
+        file: rel,
+        line: Number(loc.range?.start?.line ?? 0) + 1,
+        containerName: typeof (item as any).containerName === "string" ? (item as any).containerName : undefined,
+      });
+    }
+    return out;
   }
 
   private parseLocations(res: unknown): LspLocation[] {
@@ -573,19 +841,119 @@ export class InProcessTsLspEngine {
       ...this.service.getSemanticDiagnostics(norm),
     ];
     const rel = path.relative(this.workspaceRoot, absPath).replace(/\\/g, "/");
-    return all.slice(0, 15).map((d) => {
+    return all.slice(0, 30).map((d) => {
       const lc =
         d.file && typeof d.start === "number"
           ? d.file.getLineAndCharacterOfPosition(d.start)
           : { line: 0, character: 0 };
+      const line = lc.line + 1;
       return {
         file: rel,
-        line: lc.line + 1,
+        line,
         column: lc.character + 1,
         severity: d.category === this.tsMod!.DiagnosticCategory.Error ? "error" : "warning",
         message: this.tsMod!.flattenDiagnosticMessageText(d.messageText, " "),
+        code: typeof d.code === "number" ? `TS${d.code}` : undefined,
+        preview: readLinePreview(absPath, line),
       };
     });
+  }
+
+  async rename(
+    absPath: string,
+    line1Based: number,
+    col1Based: number,
+    newName: string,
+  ): Promise<{ edits: LspFileEdits[]; error?: string }> {
+    if (!(await this.ensureInitialized()) || !this.service) {
+      return { edits: [], error: "TypeScript LanguageService is unavailable." };
+    }
+    const norm = this.normalize(absPath);
+    this.notifyFileChanged(norm);
+    const offset = this.getOffset(absPath, line1Based, col1Based);
+    if (offset === null) {
+      return { edits: [], error: `File or position not found: ${absPath}:${line1Based}:${col1Based}` };
+    }
+    const info = this.service.getRenameInfo(norm, offset);
+    if (!info.canRename) {
+      return { edits: [], error: info.localizedErrorMessage || "Symbol at position cannot be renamed." };
+    }
+    const locations = this.service.findRenameLocations(norm, offset, false, false) ?? [];
+    const byFile = new Map<string, LspTextEdit[]>();
+    for (const loc of locations) {
+      const startLc = this.offsetToLineCol(loc.fileName, loc.textSpan.start);
+      const endLc = this.offsetToLineCol(loc.fileName, loc.textSpan.start + loc.textSpan.length);
+      const absTarget = path.resolve(loc.fileName);
+      const list = byFile.get(absTarget) ?? [];
+      list.push({
+        startLine: startLc.line,
+        startCol: startLc.column,
+        endLine: endLc.line,
+        endCol: endLc.column,
+        newText: newName,
+      });
+      byFile.set(absTarget, list);
+    }
+    const out: LspFileEdits[] = [];
+    for (const [targetAbs, edits] of byFile.entries()) {
+      const rel = path.relative(this.workspaceRoot, targetAbs).replace(/\\/g, "/");
+      out.push({ file: rel, absPath: targetAbs, edits });
+    }
+    return { edits: out };
+  }
+
+  async documentSymbols(absPath: string): Promise<LspSymbolItem[]> {
+    if (!(await this.ensureInitialized()) || !this.service) return [];
+    const norm = this.normalize(absPath);
+    this.notifyFileChanged(norm);
+    const tree = this.service.getNavigationTree(norm);
+    if (!tree) return [];
+    const rel = path.relative(this.workspaceRoot, absPath).replace(/\\/g, "/");
+    const out: LspSymbolItem[] = [];
+
+    const walk = (node: import("typescript").NavigationTree, container?: string, isRoot = false) => {
+      const name = node.text;
+      if (!isRoot && name && name !== "<global>" && name !== "<function>") {
+        const span = node.nameSpan ?? node.spans[0];
+        const fullSpan = node.spans[0] ?? span;
+        const startLc = span ? this.offsetToLineCol(norm, span.start) : { line: 1, column: 1 };
+        const endLc = fullSpan ? this.offsetToLineCol(norm, fullSpan.start + fullSpan.length) : undefined;
+        out.push({
+          name,
+          kind: node.kind,
+          file: rel,
+          line: startLc.line,
+          endLine: endLc?.line,
+          containerName: container,
+        });
+      }
+      const nextContainer = !isRoot && name && name !== "<global>" ? name : container;
+      for (const child of node.childItems ?? []) {
+        walk(child, nextContainer, false);
+      }
+    };
+    walk(tree, undefined, true);
+    return out;
+  }
+
+  async workspaceSymbols(query: string): Promise<LspSymbolItem[]> {
+    if (!(await this.ensureInitialized()) || !this.service) return [];
+    const items = this.service.getNavigateToItems(query, 50) ?? [];
+    const out: LspSymbolItem[] = [];
+    for (const item of items) {
+      const absTarget = path.resolve(item.fileName);
+      const rel = path.relative(this.workspaceRoot, absTarget).replace(/\\/g, "/");
+      if (rel.startsWith("..") || rel.includes("node_modules/")) continue;
+      const lc = this.offsetToLineCol(item.fileName, item.textSpan.start);
+      out.push({
+        name: item.name,
+        kind: item.kind,
+        file: rel,
+        line: lc.line,
+        containerName: item.containerName || undefined,
+      });
+    }
+    return out;
   }
 
   dispose(): void {
@@ -676,30 +1044,294 @@ export class PersistentLspManager {
   }
 
   async diagnoseFile(relPath: string): Promise<string[]> {
-    try {
-      const abs = resolveSafePath(this.workspaceRoot, relPath);
-      if (!fs.existsSync(abs)) return [];
-      const client = await this.getClientForFile(abs);
-      if (client) {
-        client.syncDocument(abs);
-        await new Promise((r) => setTimeout(r, 150));
-        const diags = client.getDiagnostics(abs);
-        return diags
-          .filter((d) => d.severity === "error")
-          .slice(0, 8)
-          .map((d) => `[LSP:${client.config.languageId}] ${d.file}:${d.line}:${d.column} ${d.message}`);
+    const res = await this.diagnoseFiles([relPath], false);
+    const tag =
+      res.engine === "ts-language-service"
+        ? "LSP:TS"
+        : res.engine.startsWith("lsp:")
+          ? `LSP:${res.engine.slice(4)}`
+          : res.engine;
+    return res.diagnostics
+      .slice(0, 8)
+      .map((d) => `[${tag}] ${d.file}:${d.line}:${d.column}${d.code ? ` [${d.code}]` : ""} ${d.message}`);
+  }
+
+  async diagnoseFiles(
+    relPaths: string[],
+    includeWarnings = false,
+  ): Promise<{ engine: string; diagnostics: LspDiagnosticItem[] }> {
+    const all: LspDiagnosticItem[] = [];
+    const engines = new Set<string>();
+
+    for (const relPath of relPaths.slice(0, 20)) {
+      try {
+        const abs = resolveSafePath(this.workspaceRoot, relPath);
+        if (!fs.existsSync(abs)) continue;
+        const client = await this.getClientForFile(abs);
+        if (client) {
+          engines.add(`lsp:${client.config.languageId}`);
+          const diags = await client.waitForDiagnostics(abs, 600);
+          for (const d of diags) {
+            if (d.severity === "error" || (includeWarnings && d.severity === "warning")) {
+              all.push(d);
+            }
+          }
+          continue;
+        }
+        if (this.isTsJsFile(abs)) {
+          engines.add("ts-language-service");
+          const diags = await this.tsEngine.diagnostics(abs);
+          for (const d of diags) {
+            if (d.severity === "error" || (includeWarnings && d.severity === "warning")) {
+              all.push(d);
+            }
+          }
+        }
+      } catch {
+        // Never propagate LSP diagnostic errors
       }
-      if (this.isTsJsFile(abs)) {
-        const diags = await this.tsEngine.diagnostics(abs);
-        return diags
-          .filter((d) => d.severity === "error")
-          .slice(0, 8)
-          .map((d) => `[LSP:TS] ${d.file}:${d.line}:${d.column} ${d.message}`);
-      }
-    } catch {
-      // Never propagate LSP diagnostic errors to the main agent loop
     }
-    return [];
+
+    return {
+      engine: engines.size > 0 ? [...engines].join(",") : "none",
+      diagnostics: all.slice(0, 50),
+    };
+  }
+
+  private computeLineStartOffsets(content: string): number[] {
+    const starts = [0];
+    for (let i = 0; i < content.length; i++) {
+      if (content.charCodeAt(i) === 10) {
+        starts.push(i + 1);
+      }
+    }
+    return starts;
+  }
+
+  private lineColToOffset(starts: number[], contentLen: number, line1Based: number, col1Based: number): number {
+    const lineIdx = Math.max(0, Math.min(starts.length - 1, line1Based - 1));
+    const lineStart = starts[lineIdx];
+    const nextLineStart = lineIdx + 1 < starts.length ? starts[lineIdx + 1] : contentLen;
+    return Math.max(lineStart, Math.min(nextLineStart, lineStart + Math.max(0, col1Based - 1)));
+  }
+
+  /**
+   * Validates all workspace edits in-memory first (workspace boundary + no node_modules/.git +
+   * non-overlapping spans), then writes atomically unless `dryRun` is true.
+   */
+  private applyWorkspaceEdits(
+    fileEdits: LspFileEdits[],
+    engine: string,
+    dryRun: boolean,
+  ): LspRenameResult {
+    if (fileEdits.length === 0) {
+      return { engine, applied: false, dryRun, totalEdits: 0, files: [], error: "No rename edits returned." };
+    }
+
+    const prepared: Array<{
+      absPath: string;
+      relFile: string;
+      nextContent: string;
+      editCount: number;
+      previewLines: string[];
+    }> = [];
+    let totalEdits = 0;
+
+    for (const fe of fileEdits) {
+      let safeAbs: string;
+      try {
+        safeAbs = resolveSafePath(this.workspaceRoot, fe.absPath);
+      } catch {
+        return {
+          engine,
+          applied: false,
+          dryRun,
+          totalEdits: 0,
+          files: [],
+          error: `Refused rename: target path "${fe.file}" is outside workspace boundary.`,
+        };
+      }
+      const relNorm = path.relative(this.workspaceRoot, safeAbs).replace(/\\/g, "/");
+      if (relNorm.startsWith("node_modules/") || relNorm.includes("/node_modules/") || relNorm.startsWith(".git/")) {
+        return {
+          engine,
+          applied: false,
+          dryRun,
+          totalEdits: 0,
+          files: [],
+          error: `Refused rename: target path "${relNorm}" is inside protected directory (node_modules/.git).`,
+        };
+      }
+      if (!fs.existsSync(safeAbs)) {
+        return {
+          engine,
+          applied: false,
+          dryRun,
+          totalEdits: 0,
+          files: [],
+          error: `Refused rename: target file does not exist (${relNorm}).`,
+        };
+      }
+
+      const content = fs.readFileSync(safeAbs, "utf8");
+      const starts = this.computeLineStartOffsets(content);
+      const ranges = fe.edits.map((e) => ({
+        start: this.lineColToOffset(starts, content.length, e.startLine, e.startCol),
+        end: this.lineColToOffset(starts, content.length, e.endLine, e.endCol),
+        line: e.startLine,
+        newText: e.newText,
+      }));
+      // Sort descending so applying edits never invalidates earlier offsets
+      ranges.sort((a, b) => b.start - a.start || b.end - a.end);
+
+      for (let i = 1; i < ranges.length; i++) {
+        if (ranges[i].end > ranges[i - 1].start) {
+          return {
+            engine,
+            applied: false,
+            dryRun,
+            totalEdits: 0,
+            files: [],
+            error: `Refused rename: overlapping edits detected in ${relNorm}.`,
+          };
+        }
+      }
+
+      let nextContent = content;
+      for (const r of ranges) {
+        nextContent = nextContent.slice(0, r.start) + r.newText + nextContent.slice(r.end);
+      }
+      const uniqueLines = [...new Set(ranges.map((r) => r.line))].sort((a, b) => a - b);
+      const nextLines = nextContent.split(/\r?\n/);
+      const previewLines = uniqueLines
+        .slice(0, 8)
+        .map((ln) => `L${ln}: ${(nextLines[ln - 1] ?? "").trim().slice(0, 120)}`);
+
+      totalEdits += ranges.length;
+      prepared.push({
+        absPath: safeAbs,
+        relFile: relNorm,
+        nextContent,
+        editCount: ranges.length,
+        previewLines,
+      });
+    }
+
+    if (!dryRun) {
+      for (const p of prepared) {
+        fs.writeFileSync(p.absPath, p.nextContent, "utf8");
+        if (this.isTsJsFile(p.absPath)) {
+          this.tsEngine.notifyFileChanged(p.absPath);
+        }
+        const cfg = this.findConfigForFile(p.absPath);
+        const client = cfg ? this.clients.get(cfg.languageId) : undefined;
+        if (client?.isAlive()) {
+          client.syncDocument(p.absPath);
+        }
+      }
+    }
+
+    return {
+      engine,
+      applied: !dryRun,
+      dryRun,
+      totalEdits,
+      files: prepared.map((p) => ({
+        file: p.relFile,
+        editCount: p.editCount,
+        previewLines: p.previewLines,
+      })),
+    };
+  }
+
+  async rename(
+    relPath: string,
+    line: number,
+    column: number,
+    newName: string,
+    dryRun = false,
+  ): Promise<LspRenameResult> {
+    const cleanName = newName.trim();
+    if (!cleanName || /\s/.test(cleanName)) {
+      return {
+        engine: "none",
+        applied: false,
+        dryRun,
+        totalEdits: 0,
+        files: [],
+        error: `Invalid identifier for new_name: "${newName}".`,
+      };
+    }
+    const abs = resolveSafePath(this.workspaceRoot, relPath);
+    const client = await this.getClientForFile(abs);
+    if (client) {
+      try {
+        const edits = await client.rename(abs, line, column, cleanName);
+        return this.applyWorkspaceEdits(edits, `lsp:${client.config.languageId}`, dryRun);
+      } catch (err) {
+        return {
+          engine: `lsp:${client.config.languageId}`,
+          applied: false,
+          dryRun,
+          totalEdits: 0,
+          files: [],
+          error: (err as Error).message,
+        };
+      }
+    }
+    if (this.isTsJsFile(abs)) {
+      const res = await this.tsEngine.rename(abs, line, column, cleanName);
+      if (res.error) {
+        return {
+          engine: "ts-language-service",
+          applied: false,
+          dryRun,
+          totalEdits: 0,
+          files: [],
+          error: res.error,
+        };
+      }
+      return this.applyWorkspaceEdits(res.edits, "ts-language-service", dryRun);
+    }
+    return {
+      engine: "none",
+      applied: false,
+      dryRun,
+      totalEdits: 0,
+      files: [],
+      error: `No active LSP server available for ${relPath}.`,
+    };
+  }
+
+  async documentSymbols(relPath: string): Promise<{ engine: string; symbols: LspSymbolItem[] }> {
+    const abs = resolveSafePath(this.workspaceRoot, relPath);
+    const client = await this.getClientForFile(abs);
+    if (client) {
+      return { engine: `lsp:${client.config.languageId}`, symbols: await client.documentSymbols(abs) };
+    }
+    if (this.isTsJsFile(abs)) {
+      return { engine: "ts-language-service", symbols: await this.tsEngine.documentSymbols(abs) };
+    }
+    return { engine: "none", symbols: [] };
+  }
+
+  async workspaceSymbols(query: string): Promise<{ engine: string; symbols: LspSymbolItem[] }> {
+    for (const client of this.clients.values()) {
+      if (!client.isAlive()) continue;
+      try {
+        const syms = await client.workspaceSymbols(query);
+        if (syms.length > 0) {
+          return { engine: `lsp:${client.config.languageId}`, symbols: syms };
+        }
+      } catch {
+        // try next engine
+      }
+    }
+    const tsSyms = await this.tsEngine.workspaceSymbols(query);
+    if (tsSyms.length > 0) {
+      return { engine: "ts-language-service", symbols: tsSyms };
+    }
+    return { engine: this.tsEngine.isReady() ? "ts-language-service" : "none", symbols: [] };
   }
 
   getStatusSummary(): string {
@@ -784,7 +1416,136 @@ export class PersistentLspManager {
       },
     };
 
-    return [defTool, refTool, hoverTool];
+    const diagnosticsTool: ToolDefinition<{ paths: string[]; include_warnings?: boolean }> = {
+      name: "lsp_diagnostics",
+      description:
+        "Fetch real-time compiler syntax & type diagnostics for one or more files via Persistent LSP or TS LanguageService (much faster than running a full build).",
+      readOnly: true,
+      riskLevel: "safe",
+      schema: z.object({
+        paths: z.array(z.string().min(1)).min(1).max(20),
+        include_warnings: z.boolean().optional(),
+      }),
+      jsonSchema: {
+        type: "object",
+        properties: {
+          paths: {
+            type: "array",
+            items: { type: "string" },
+            description: "Workspace-relative file paths to diagnose (1-20 files)",
+          },
+          include_warnings: {
+            type: "boolean",
+            description: "Include warnings in addition to errors (default false)",
+          },
+        },
+        required: ["paths"],
+      },
+      execute: async (args) => {
+        const res = await this.diagnoseFiles(args.paths, Boolean(args.include_warnings));
+        if (res.diagnostics.length === 0) {
+          return {
+            output: `[${res.engine}] No ${args.include_warnings ? "errors or warnings" : "errors"} found in ${args.paths.length} file(s).`,
+          };
+        }
+        const lines = res.diagnostics.map(
+          (d) =>
+            `  [${d.severity.toUpperCase()}${d.code ? ` ${d.code}` : ""}] ${d.file}:${d.line}:${d.column} ${d.message}${d.preview ? `\n    > ${d.preview}` : ""}`,
+        );
+        return {
+          output: `[${res.engine}] Diagnostics (${res.diagnostics.length}):\n${lines.join("\n")}`,
+        };
+      },
+    };
+
+    const renameTool: ToolDefinition<{
+      path: string;
+      line: number;
+      column: number;
+      new_name: string;
+      dry_run?: boolean;
+    }> = {
+      name: "lsp_rename",
+      description:
+        "Compiler-accurate cross-file semantic rename of a symbol at file:line:column via Persistent LSP or TS LanguageService. Supports dry_run preview and atomic workspace-safe writes.",
+      readOnly: false,
+      riskLevel: "moderate",
+      schema: z.object({
+        path: z.string().min(1),
+        line: z.number().int().positive(),
+        column: z.number().int().positive(),
+        new_name: z.string().min(1),
+        dry_run: z.boolean().optional(),
+      }),
+      jsonSchema: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Workspace-relative file path containing the symbol" },
+          line: { type: "integer", description: "1-based line number" },
+          column: { type: "integer", description: "1-based column number" },
+          new_name: { type: "string", description: "New identifier name" },
+          dry_run: { type: "boolean", description: "Preview affected files/lines without writing (default false)" },
+        },
+        required: ["path", "line", "column", "new_name"],
+      },
+      execute: async (args) => {
+        const res = await this.rename(args.path, args.line, args.column, args.new_name, Boolean(args.dry_run));
+        if (res.error) {
+          return { output: `[${res.engine}] Rename failed: ${res.error}`, isError: true };
+        }
+        const header = res.dryRun
+          ? `[${res.engine}] Dry-run rename preview: ${res.totalEdits} edit(s) across ${res.files.length} file(s):`
+          : `[${res.engine}] Renamed symbol (${res.totalEdits} edit(s) applied across ${res.files.length} file(s)):`;
+        const body = res.files.map((f) => {
+          const previews = f.previewLines.map((ln) => `    ${ln}`).join("\n");
+          return `  - ${f.file} (${f.editCount} edit(s))\n${previews}`;
+        });
+        return { output: `${header}\n${body.join("\n")}` };
+      },
+    };
+
+    const symbolsTool: ToolDefinition<{ path?: string; query?: string }> = {
+      name: "lsp_symbols",
+      description:
+        "Extract compiler-accurate document symbol hierarchy (pass `path`) or search symbols across the workspace (pass `query`) via Persistent LSP or TS LanguageService.",
+      readOnly: true,
+      riskLevel: "safe",
+      schema: z
+        .object({
+          path: z.string().min(1).optional(),
+          query: z.string().min(1).optional(),
+        })
+        .refine((v) => Boolean(v.path || v.query), {
+          message: "Either `path` or `query` must be provided.",
+        }),
+      jsonSchema: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Workspace-relative file path to list document symbols" },
+          query: { type: "string", description: "Symbol name query to search across the workspace" },
+        },
+      },
+      execute: async (args) => {
+        const res = args.path
+          ? await this.documentSymbols(args.path)
+          : await this.workspaceSymbols(args.query ?? "");
+        if (res.symbols.length === 0) {
+          return {
+            output: `[${res.engine}] No symbols found for ${args.path ? `file "${args.path}"` : `query "${args.query}"`}.`,
+          };
+        }
+        const lines = res.symbols.slice(0, 60).map((s) => {
+          const range = s.endLine && s.endLine > s.line ? `L${s.line}-${s.endLine}` : `L${s.line}`;
+          const parent = s.containerName ? ` (in ${s.containerName})` : "";
+          return `  [${s.kind}] ${s.name}${parent} — ${s.file}:${range}`;
+        });
+        return {
+          output: `[${res.engine}] Symbols (${res.symbols.length}):\n${lines.join("\n")}`,
+        };
+      },
+    };
+
+    return [defTool, refTool, hoverTool, diagnosticsTool, renameTool, symbolsTool];
   }
 
   dispose(): void {

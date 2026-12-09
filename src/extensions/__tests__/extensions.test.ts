@@ -541,9 +541,12 @@ describe("extensions: skill_loader, memory_store, mcp_client", () => {
     expect(match).not.toBeNull();
     const taskId = match![1];
 
-    // Wait briefly for stdout to flush
-    await new Promise((r) => setTimeout(r, 600));
-    const readRes = await readTool.execute({ task_id: taskId }, ctx);
+    // Poll briefly for stdout to flush (avoids fixed-sleep flakiness under parallel test load)
+    let readRes = await readTool.execute({ task_id: taskId }, ctx);
+    for (let i = 0; i < 25 && !readRes.output.includes("BG_READY"); i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      readRes = await readTool.execute({ task_id: taskId }, ctx);
+    }
     expect(readRes.output).toContain("BG_READY");
 
     const stopRes = await stopTool.execute({ task_id: taskId }, ctx);

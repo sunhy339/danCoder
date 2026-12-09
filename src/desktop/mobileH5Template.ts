@@ -599,6 +599,12 @@ export function renderMobileH5Html(): string {
       if (n === "find_symbol") return a.name ? "定位符号 · " + String(a.name).slice(0, 28) : "定位符号定义";
       if (n === "search_tools" || n === "tool_search") return a.query ? "发现工具 · " + String(a.query).slice(0, 28) : "列出可用扩展工具";
       if (n === "run_code_tools") return "批量执行只读工具脚本";
+      if (n === "lsp_definition") return file ? "LSP 跳转定义 · " + file : "LSP 跳转定义";
+      if (n === "lsp_references") return file ? "LSP 查找引用 · " + file : "LSP 查找语义引用";
+      if (n === "lsp_hover") return file ? "LSP 类型签名 · " + file : "LSP 查看类型签名";
+      if (n === "lsp_diagnostics") return "LSP 实时编译器诊断";
+      if (n === "lsp_symbols") return file ? "LSP 符号树 · " + file : "LSP 符号导航";
+      if (n === "lsp_rename") return a.new_name ? "LSP 重命名 → " + String(a.new_name).slice(0, 24) : "LSP 语义重命名";
       if (n === "list_sessions") return "列出历史会话";
       if (n === "read_session") return "读取历史会话";
       if (n === "list_windows") return a.filter ? "查看桌面窗口 · " + String(a.filter).slice(0, 24) : "查看桌面窗口列表";
