@@ -41,6 +41,10 @@ export interface AcpWorkflowNode {
   conditionPattern?: string;
   /** Condition match mode when kind === "condition" (default: "contains"). */
   conditionMode?: "contains" | "not_contains" | "regex";
+  /** Optional provider id override when agent === "dancoder". */
+  provider?: string;
+  /** Optional model name override when agent === "dancoder". */
+  model?: string;
   /** Optional persisted canvas coordinates for the visual DAG editor. */
   position?: { x: number; y: number };
 }
@@ -86,6 +90,7 @@ export type AcpPipelineProgressEvent =
 export type LocalDanCoderRunner = (
   prompt: string,
   abortSignal?: AbortSignal,
+  opts?: { provider?: string; model?: string; cwd?: string },
 ) => Promise<{ text: string; sessionId?: string }>;
 
 export const DEFAULT_ACP_AGENTS: AcpAgentConfig[] = [
@@ -548,6 +553,8 @@ export class AcpHarnessManager {
       reuseSession?: boolean;
       cwd?: string;
       timeoutMs?: number;
+      provider?: string;
+      model?: string;
       abortSignal?: AbortSignal;
       onUpdate?: (ev: AcpSessionUpdateEvent) => void;
     },
@@ -566,7 +573,11 @@ export class AcpHarnessManager {
         throw new Error("Local DanCoder runner is not attached to AcpHarnessManager.");
       }
       const startMs = Date.now();
-      const res = await this.localRunner(prompt, opts?.abortSignal);
+      const res = await this.localRunner(prompt, opts?.abortSignal, {
+        provider: opts?.provider,
+        model: opts?.model,
+        cwd: opts?.cwd,
+      });
       return {
         sessionId: res.sessionId ?? "dancoder-local",
         stopReason: opts?.abortSignal?.aborted ? "cancelled" : "end_turn",
@@ -947,6 +958,8 @@ export class AcpHarnessManager {
         const res = await this.runAgent(node.agent, prompt, {
           cwd,
           timeoutMs: node.timeoutMs,
+          provider: node.provider,
+          model: node.model,
           abortSignal: opts.abortSignal,
         });
         const doneRes: AcpNodeRunResult = {

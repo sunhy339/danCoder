@@ -62,11 +62,19 @@ interface AcpAgentStatus {
   active: boolean;
 }
 
+interface AcpModelOption {
+  providerId: string;
+  providerName: string;
+  model: string;
+}
+
 interface AcpWorkflowNode {
   id: string;
   name: string;
   kind?: NodeKind;
   agent: string;
+  provider?: string;
+  model?: string;
   promptTemplate: string;
   dependsOn?: string[];
   continueOnError?: boolean;
@@ -123,6 +131,7 @@ interface AcpFlowNodeData extends Record<string, unknown> {
   name: string;
   kind: NodeKind;
   agent: string;
+  modelLabel?: string;
   available: boolean;
   liveState: LiveNodeState;
   durationMs?: number;
@@ -384,6 +393,14 @@ const AcpRichNode = memo<NodeProps<Node<AcpFlowNodeData>>>(({ data, selected }) 
                 <span className={`h-1.5 w-1.5 rounded-full ${data.available ? badge.dot : "bg-zinc-400"}`} />
                 <span className="max-w-[100px] truncate">{data.agent}</span>
               </span>
+              {data.modelLabel && (
+                <span
+                  title={`指定模型：${data.modelLabel}`}
+                  className="max-w-[96px] truncate rounded-md border border-indigo-200/80 bg-indigo-50 px-1.5 py-0.5 font-mono text-[9.5px] text-indigo-700"
+                >
+                  {data.modelLabel}
+                </span>
+              )}
               {data.permissionMode && (
                 <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-[10px] text-zinc-600">
                   {PERMISSION_LABEL[data.permissionMode]}
@@ -474,6 +491,8 @@ function getNodePreviewText(node: AcpWorkflowNode): string {
 const AcpWorkflowStudioInner: React.FC = () => {
   const { fitView } = useReactFlow();
   const [agents, setAgents] = useState<AcpAgentStatus[]>([]);
+  const [availableModels, setAvailableModels] = useState<AcpModelOption[]>([]);
+  const [defaultModel, setDefaultModel] = useState<string>("");
   const [workflows, setWorkflows] = useState<AcpWorkflowDefinition[]>([]);
   const [draft, setDraft] = useState<AcpWorkflowDefinition>({
     id: "custom-workflow",
@@ -525,8 +544,11 @@ const AcpWorkflowStudioInner: React.FC = () => {
         fetch("/api/acp/workflows").then((r) => r.json()),
       ]);
       const agList = Array.isArray(agRes.agents) ? (agRes.agents as AcpAgentStatus[]) : [];
+      const modelList = Array.isArray(agRes.models) ? (agRes.models as AcpModelOption[]) : [];
       const wfList = Array.isArray(wfRes.workflows) ? (wfRes.workflows as AcpWorkflowDefinition[]) : [];
       setAgents(agList);
+      setAvailableModels(modelList);
+      setDefaultModel(typeof agRes.defaultModel === "string" ? agRes.defaultModel : "");
       setWorkflows(wfList);
       if (wfList.length > 0) {
         setDraft((prev) => {
@@ -719,6 +741,7 @@ const AcpWorkflowStudioInner: React.FC = () => {
             name: node.name,
             kind,
             agent: node.agent,
+            modelLabel: node.agent === "dancoder" && node.model ? node.model : undefined,
             available: ag ? ag.available : true,
             liveState,
             durationMs: res?.durationMs,
@@ -1562,7 +1585,12 @@ const AcpWorkflowStudioInner: React.FC = () => {
                         <label className="text-[11px] font-medium text-zinc-500">支配给哪一个 Harness 执行</label>
                         <select
                           value={selectedNode.agent}
-                          onChange={(e) => handleUpdateNode(selectedNode.id, { agent: e.target.value })}
+                          onChange={(e) =>
+                            handleUpdateNode(selectedNode.id, {
+                              agent: e.target.value,
+                              ...(e.target.value !== "dancoder" ? { provider: undefined, model: undefined } : {}),
+                            })
+                          }
                           className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-[12.5px] text-zinc-800 outline-none focus:border-zinc-400"
                         >
                           {agents.map((a) => (
@@ -1572,6 +1600,48 @@ const AcpWorkflowStudioInner: React.FC = () => {
                           ))}
                         </select>
                       </div>
+
+                      {selectedNode.agent === "dancoder" && (
+                        <div className="space-y-1.5">
+                          <label className="text-[11px] font-medium text-zinc-500">
+                            独立模型指定（DanCoder Harness）
+                          </label>
+                          <select
+                            value={
+                              selectedNode.provider && selectedNode.model
+                                ? `${selectedNode.provider}::${selectedNode.model}`
+                                : ""
+                            }
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              if (!raw) {
+                                handleUpdateNode(selectedNode.id, { provider: undefined, model: undefined });
+                                return;
+                              }
+                              const sep = raw.indexOf("::");
+                              if (sep > 0) {
+                                handleUpdateNode(selectedNode.id, {
+                                  provider: raw.slice(0, sep),
+                                  model: raw.slice(sep + 2),
+                                });
+                              }
+                            }}
+                            className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
+                          >
+                            <option value="">
+                              跟随主对话默认模型{defaultModel ? ` (${defaultModel})` : ""}
+                            </option>
+                            {availableModels.map((m) => (
+                              <option key={`${m.providerId}::${m.model}`} value={`${m.providerId}::${m.model}`}>
+                                [{m.providerName}] {m.model}
+                              </option>
+                            ))}
+                          </select>
+                          <p className="text-[10.5px] text-zinc-400">
+                            可为不同节点分配不同厂商模型（如调研用轻模型、编码用强模型、审查用异构模型），无需外部 CLI。
+                          </p>
+                        </div>
+                      )}
 
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between">

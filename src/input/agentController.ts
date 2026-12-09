@@ -360,10 +360,31 @@ export class AgentController {
   }
 
   private createAcpHarnessManager(workspaceRoot: string): AcpHarnessManager {
-    return new AcpHarnessManager(workspaceRoot, this.config.acpAgents ?? [], async (prompt, abortSignal) => {
+    return new AcpHarnessManager(workspaceRoot, this.config.acpAgents ?? [], async (prompt, abortSignal, opts) => {
+      let targetProvider: LLMProvider = this.provider;
+      let targetModel = opts?.model?.trim() || this.config.model;
+
+      const wantedProviderName = opts?.provider?.trim();
+      if (wantedProviderName) {
+        const matched = (this.config.providers ?? []).find((p) => p.name === wantedProviderName);
+        if (matched && matched.apiKey && matched.baseUrl) {
+          targetProvider = this.buildProviderFromParams({
+            apiKey: matched.apiKey,
+            baseUrl: matched.baseUrl,
+            protocol: matched.protocol,
+            apiVersion: matched.apiVersion,
+            proxyMode: matched.proxyMode ?? this.config.proxyMode,
+            proxyUrl: matched.proxyUrl ?? this.config.proxyUrl,
+          });
+          if (!opts?.model?.trim()) {
+            targetModel = matched.defaultModel || this.config.model;
+          }
+        }
+      }
+
       const step = await collectAssistantStep(
-        this.provider.stream({
-          model: this.config.model,
+        targetProvider.stream({
+          model: targetModel,
           reasoningEffort: this.config.reasoningEffort,
           stablePrefix: "You are DanCoder executing a node inside a multi-harness ACP workflow. Be concise, concrete, and actionable.",
           messages: [{ role: "user", content: prompt }],

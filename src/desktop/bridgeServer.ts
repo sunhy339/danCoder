@@ -1461,7 +1461,18 @@ export async function startDesktopBridgeServer(
       }
 
       if (method === "GET" && pathname === "/api/acp/agents") {
-        sendJson(res, 200, { agents: controller.acpHarness.listAgents() });
+        const models: Array<{ providerId: string; providerName: string; model: string }> = [];
+        for (const p of controller.config.providers ?? []) {
+          const m = (p.defaultModel || "").trim();
+          if (p.name && m) {
+            models.push({ providerId: p.name, providerName: p.name, model: m });
+          }
+        }
+        sendJson(res, 200, {
+          agents: controller.acpHarness.listAgents(),
+          models,
+          defaultModel: controller.config.model,
+        });
         return;
       }
 
