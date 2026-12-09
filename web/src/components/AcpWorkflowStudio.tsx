@@ -30,6 +30,7 @@ import {
   Download,
   FastForward,
   Flag,
+  FolderOpen,
   GitBranch,
   GitFork,
   GitMerge,
@@ -68,6 +69,7 @@ import {
   type NodePermissionMode,
   type WorkflowNodeKind,
 } from "../lib/workflowPresets";
+import { VariablePromptEditor } from "./ui/VariablePromptEditor";
 
 interface AcpAgentStatus {
   id: string;
@@ -176,6 +178,7 @@ interface PendingApprovalState {
 }
 
 interface WorkspaceHints {
+  workspaceRoot: string;
   scripts: Array<{ label: string; command: string }>;
   dirs: string[];
 }
@@ -463,54 +466,60 @@ const AcpRichNode = memo<NodeProps<Node<AcpFlowNodeData>>>(({ data, selected }) 
       className={`group relative flex w-[268px] flex-col rounded-2xl border bg-white transition-shadow ${frameCls}`}
       onMouseLeave={() => setAddMenuOpen(false)}
     >
-      {/* Floating Quick Action Pill on Hover */}
-      <div className="nodrag nopan pointer-events-none absolute -top-8 right-1 flex items-center gap-0.5 rounded-lg border border-zinc-200 bg-white/95 p-0.5 opacity-0 shadow-sm backdrop-blur-xs transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
+      {/* Floating Quick Action Pill on Hover (with clear Chinese labels) */}
+      <div className="nodrag nopan pointer-events-none absolute -top-9 right-0 flex items-center gap-0.5 rounded-xl border border-zinc-200 bg-white/95 px-1 py-0.5 text-[10.5px] font-medium shadow-md backdrop-blur-xs transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
         {data.kind !== "start" && (
-          <button
-            type="button"
-            title="在下方添加并行分支节点"
-            onClick={(e) => {
-              e.stopPropagation();
-              data.onQuickAddParallel(data.nodeId);
-            }}
-            className="rounded-md p-1 text-zinc-500 hover:bg-teal-50 hover:text-teal-700 cursor-pointer"
-          >
-            <GitFork className="h-3 w-3" />
-          </button>
+          <>
+            <button
+              type="button"
+              title="在下方添加同级并行分支节点"
+              onClick={(e) => {
+                e.stopPropagation();
+                data.onQuickAddParallel(data.nodeId);
+              }}
+              className="inline-flex items-center gap-0.5 rounded-lg px-1.5 py-1 text-zinc-600 hover:bg-teal-50 hover:text-teal-700 cursor-pointer"
+            >
+              <GitFork className="h-3 w-3" />
+              <span>并行</span>
+            </button>
+            <button
+              type="button"
+              title="从此节点断点续跑（复用上游已完成缓存）"
+              onClick={(e) => {
+                e.stopPropagation();
+                data.onQuickResumeFrom(data.nodeId);
+              }}
+              className="inline-flex items-center gap-0.5 rounded-lg px-1.5 py-1 text-zinc-600 hover:bg-emerald-50 hover:text-emerald-700 cursor-pointer"
+            >
+              <FastForward className="h-3 w-3" />
+              <span>续跑</span>
+            </button>
+            <button
+              type="button"
+              title="单独试跑此节点"
+              onClick={(e) => {
+                e.stopPropagation();
+                data.onQuickTest(data.nodeId);
+              }}
+              className="inline-flex items-center gap-0.5 rounded-lg px-1.5 py-1 text-zinc-600 hover:bg-indigo-50 hover:text-indigo-600 cursor-pointer"
+            >
+              <Play className="h-3 w-3" />
+              <span>试跑</span>
+            </button>
+            <button
+              type="button"
+              title="复制节点"
+              onClick={(e) => {
+                e.stopPropagation();
+                data.onQuickDuplicate(data.nodeId);
+              }}
+              className="inline-flex items-center gap-0.5 rounded-lg px-1.5 py-1 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
+            >
+              <Copy className="h-3 w-3" />
+              <span>复制</span>
+            </button>
+          </>
         )}
-        <button
-          type="button"
-          title="从此节点断点续跑（复用上游已完成缓存）"
-          onClick={(e) => {
-            e.stopPropagation();
-            data.onQuickResumeFrom(data.nodeId);
-          }}
-          className="rounded-md p-1 text-zinc-500 hover:bg-emerald-50 hover:text-emerald-700 cursor-pointer"
-        >
-          <FastForward className="h-3 w-3" />
-        </button>
-        <button
-          type="button"
-          title="单步试跑此节点"
-          onClick={(e) => {
-            e.stopPropagation();
-            data.onQuickTest(data.nodeId);
-          }}
-          className="rounded-md p-1 text-zinc-500 hover:bg-indigo-50 hover:text-indigo-600 cursor-pointer"
-        >
-          <Play className="h-3 w-3" />
-        </button>
-        <button
-          type="button"
-          title="复制节点"
-          onClick={(e) => {
-            e.stopPropagation();
-            data.onQuickDuplicate(data.nodeId);
-          }}
-          className="rounded-md p-1 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 cursor-pointer"
-        >
-          <Copy className="h-3 w-3" />
-        </button>
         <button
           type="button"
           title="移除节点"
@@ -518,9 +527,10 @@ const AcpRichNode = memo<NodeProps<Node<AcpFlowNodeData>>>(({ data, selected }) 
             e.stopPropagation();
             data.onQuickDelete(data.nodeId);
           }}
-          className="rounded-md p-1 text-zinc-500 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+          className="inline-flex items-center gap-0.5 rounded-lg px-1.5 py-1 text-zinc-500 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
         >
           <Trash2 className="h-3 w-3" />
+          <span>删除</span>
         </button>
       </div>
 
@@ -541,7 +551,9 @@ const AcpRichNode = memo<NodeProps<Node<AcpFlowNodeData>>>(({ data, selected }) 
           </span>
           <div className="min-w-0">
             <div className="truncate text-[12.5px] font-semibold leading-tight text-zinc-900">{data.name}</div>
-            <div className="text-[10px] leading-tight text-zinc-500">{kindMeta.label}</div>
+            {data.name.trim() !== kindMeta.label && (
+              <div className="text-[10px] leading-tight text-zinc-500">{kindMeta.label}</div>
+            )}
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
@@ -664,7 +676,7 @@ const AcpRichNode = memo<NodeProps<Node<AcpFlowNodeData>>>(({ data, selected }) 
             position={Position.Right}
             className="!-right-[7px] !h-3.5 !w-3.5 !border-2 !border-white !bg-zinc-400 hover:!scale-125 hover:!bg-indigo-600"
           />
-          <div className="nodrag nopan absolute -right-7 top-1/2 -translate-y-1/2 opacity-0 transition-opacity group-hover:opacity-100">
+          <div className="nodrag nopan absolute -right-8 top-1/2 -translate-y-1/2 opacity-0 transition-opacity group-hover:opacity-100">
             <button
               type="button"
               title="在下游快捷插入新节点"
@@ -767,7 +779,7 @@ const AcpWorkflowStudioInner: React.FC = () => {
   const [availableModels, setAvailableModels] = useState<AcpModelOption[]>([]);
   const [availableTools, setAvailableTools] = useState<AcpToolOption[]>([]);
   const [defaultModel, setDefaultModel] = useState<string>("");
-  const [hints, setHints] = useState<WorkspaceHints>({ scripts: [], dirs: [""] });
+  const [hints, setHints] = useState<WorkspaceHints>({ workspaceRoot: "", scripts: [], dirs: [""] });
   const [workflows, setWorkflows] = useState<AcpWorkflowDefinition[]>([]);
   const [runHistory, setRunHistory] = useState<AcpPipelineRunReport[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -803,7 +815,6 @@ const AcpWorkflowStudioInner: React.FC = () => {
   const [aiPrompt, setAiPrompt] = useState("");
   const [generating, setGenerating] = useState(false);
   const [addDockMenuOpen, setAddDockMenuOpen] = useState(false);
-  const [varPickerOpen, setVarPickerOpen] = useState(false);
   const [formInputsOpen, setFormInputsOpen] = useState(false);
   const [formInputs, setFormInputs] = useState<Record<string, string>>({});
 
@@ -826,7 +837,6 @@ const AcpWorkflowStudioInner: React.FC = () => {
 
   useEscapeKey(aiModalOpen, () => setAiModalOpen(false));
   useEscapeKey(addDockMenuOpen, () => setAddDockMenuOpen(false));
-  useEscapeKey(varPickerOpen, () => setVarPickerOpen(false));
   useEscapeKey(historyOpen, () => setHistoryOpen(false));
 
   const loadRunHistory = useCallback(async () => {
@@ -855,6 +865,7 @@ const AcpWorkflowStudioInner: React.FC = () => {
       setAvailableTools(toolList);
       setDefaultModel(typeof agRes.defaultModel === "string" ? agRes.defaultModel : "");
       setHints({
+        workspaceRoot: typeof hintRes.workspaceRoot === "string" ? hintRes.workspaceRoot : "",
         scripts: Array.isArray(hintRes.scripts) ? hintRes.scripts : [],
         dirs: Array.isArray(hintRes.dirs) ? hintRes.dirs : [""],
       });
@@ -1713,17 +1724,6 @@ const AcpWorkflowStudioInner: React.FC = () => {
     });
   }, [selectedNode, selectedKind, draft.nodes]);
 
-  const insertVariable = (token: string, field: "promptTemplate" | "shellCommand") => {
-    if (!selectedNode) return;
-    const cur = (selectedNode[field] ?? "") as string;
-    // Strip trailing "/" if user triggered the picker by typing "/"
-    const cleaned = cur.endsWith("/") ? cur.slice(0, -1) : cur;
-    handleUpdateNode(selectedNode.id, {
-      [field]: cleaned ? `${cleaned}${cleaned.endsWith(" ") || cleaned.endsWith("\n") ? "" : " "}${token}` : token,
-    });
-    setVarPickerOpen(false);
-  };
-
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[#f8fafc]">
       {/* Minimal Single Header Bar (48px) */}
@@ -2057,12 +2057,10 @@ const AcpWorkflowStudioInner: React.FC = () => {
             onNodesChange={onNodesChange}
             onNodeClick={(_ev, node) => {
               setSelectedNodeId(node.id);
-              setVarPickerOpen(false);
             }}
             onPaneClick={() => {
               setSelectedNodeId(null);
               setAddDockMenuOpen(false);
-              setVarPickerOpen(false);
             }}
             onNodeDragStop={handleNodeDragStop}
             onConnect={handleConnect}
@@ -2481,53 +2479,13 @@ const AcpWorkflowStudioInner: React.FC = () => {
                         </div>
                       )}
 
-                      {/* Prompt Editor with "/" Variable Picker */}
-                      <div className="relative space-y-1.5">
-                        <div className="flex items-center justify-between">
-                          <label className="text-[11px] font-medium text-zinc-500">任务指令（输入 `/` 唤起变量选择器）</label>
-                          <button
-                            type="button"
-                            onClick={() => setVarPickerOpen((v) => !v)}
-                            className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-mono text-[10.5px] font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
-                          >
-                            / 插入变量
-                          </button>
-                        </div>
-
-                        {varPickerOpen && (
-                          <div className="z-20 max-h-48 overflow-y-auto rounded-xl border border-indigo-200 bg-white p-1.5 shadow-xl">
-                            {availableVars.map((v) => (
-                              <button
-                                key={v.token}
-                                type="button"
-                                onClick={() => insertVariable(v.token, "promptTemplate")}
-                                className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-indigo-50 cursor-pointer"
-                              >
-                                <div className="min-w-0">
-                                  <div className="truncate font-mono text-[11px] font-semibold text-indigo-700">
-                                    {v.token}
-                                  </div>
-                                  <div className="truncate text-[10px] text-zinc-400">{v.desc}</div>
-                                </div>
-                                <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 text-[9.5px] text-zinc-500">
-                                  {v.group}
-                                </span>
-                              </button>
-                            ))}
-                          </div>
-                        )}
-
-                        <textarea
-                          rows={6}
-                          value={selectedNode.promptTemplate}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            handleUpdateNode(selectedNode.id, { promptTemplate: val });
-                            if (val.endsWith("/")) setVarPickerOpen(true);
-                          }}
-                          className="w-full rounded-xl border border-zinc-200 p-2.5 font-mono text-[11.5px] leading-relaxed text-zinc-800 outline-none focus:border-zinc-400"
-                        />
-                      </div>
+                      {/* Rich Chinese Pill Variable Prompt Editor */}
+                      <VariablePromptEditor
+                        value={selectedNode.promptTemplate}
+                        onChange={(next) => handleUpdateNode(selectedNode.id, { promptTemplate: next })}
+                        variables={availableVars}
+                        minRows={6}
+                      />
                     </>
                   )}
 
@@ -2553,6 +2511,7 @@ const AcpWorkflowStudioInner: React.FC = () => {
                       </div>
                       <textarea
                         rows={3}
+                        spellCheck={false}
                         value={selectedNode.shellCommand ?? ""}
                         onChange={(e) => handleUpdateNode(selectedNode.id, { shellCommand: e.target.value })}
                         placeholder="或手动输入任意终端命令..."
@@ -2637,22 +2596,20 @@ const AcpWorkflowStudioInner: React.FC = () => {
                   {/* END Node */}
                   {selectedKind === "end" && (
                     <div className="space-y-3">
-                      <div className="space-y-1">
-                        <label className="text-[11px] font-medium text-zinc-500">最终输出模板（支持 {`{{prev_output}}`}）</label>
-                        <textarea
-                          rows={4}
-                          value={selectedNode.promptTemplate}
-                          onChange={(e) => handleUpdateNode(selectedNode.id, { promptTemplate: e.target.value })}
-                          placeholder="{{prev_output}}"
-                          className="w-full rounded-xl border border-zinc-200 p-2.5 font-mono text-[11.5px] outline-none"
-                        />
-                      </div>
+                      <VariablePromptEditor
+                        value={selectedNode.promptTemplate}
+                        onChange={(next) => handleUpdateNode(selectedNode.id, { promptTemplate: next })}
+                        variables={availableVars}
+                        placeholder="留空则默认直接输出上游汇总内容..."
+                        minRows={4}
+                      />
                       <div className="space-y-1">
                         <label className="text-[11px] font-medium text-zinc-500">
                           自动写入工作区文件（可选，留空则仅展示）
                         </label>
                         <input
                           type="text"
+                          spellCheck={false}
                           value={selectedNode.outputFilePath ?? ""}
                           onChange={(e) => handleUpdateNode(selectedNode.id, { outputFilePath: e.target.value })}
                           placeholder="例如：reports/workflow-summary.md"
@@ -2685,6 +2642,7 @@ const AcpWorkflowStudioInner: React.FC = () => {
                         <label className="text-[11px] font-medium text-zinc-500">工具 JSON 参数（支持 {`{{goal}}`} / {`{{prev_output}}`}）</label>
                         <textarea
                           rows={5}
+                          spellCheck={false}
                           value={selectedNode.toolArgsJson ?? "{}"}
                           onChange={(e) => handleUpdateNode(selectedNode.id, { toolArgsJson: e.target.value })}
                           className="w-full rounded-xl border border-zinc-200 bg-zinc-50 p-2.5 font-mono text-[11.5px] outline-none"
@@ -2771,15 +2729,13 @@ const AcpWorkflowStudioInner: React.FC = () => {
                           />
                         </div>
                       </div>
-                      <div className="space-y-1">
-                        <label className="text-[11px] font-medium text-zinc-500">每项处理指令（用 {`{{iter.item}}`} 引用当前条目）</label>
-                        <textarea
-                          rows={5}
-                          value={selectedNode.promptTemplate}
-                          onChange={(e) => handleUpdateNode(selectedNode.id, { promptTemplate: e.target.value })}
-                          className="w-full rounded-xl border border-zinc-200 p-2.5 font-mono text-[11.5px] outline-none"
-                        />
-                      </div>
+                      <VariablePromptEditor
+                        value={selectedNode.promptTemplate}
+                        onChange={(next) => handleUpdateNode(selectedNode.id, { promptTemplate: next })}
+                        variables={availableVars}
+                        placeholder="输入对每一项条目的处理指令，按 / 插入「当前条目」..."
+                        minRows={5}
+                      />
                     </div>
                   )}
                 </>
@@ -2815,24 +2771,67 @@ const AcpWorkflowStudioInner: React.FC = () => {
                     </div>
                   )}
 
-                  {/* Auto-detected Workspace Directory Picker */}
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-medium text-zinc-500">工作目录（自动扫描当前项目目录）</label>
-                    <select
-                      value={hints.dirs.includes(selectedNode.cwd ?? "") ? selectedNode.cwd ?? "" : "__custom__"}
-                      onChange={(e) => {
-                        if (e.target.value !== "__custom__") {
-                          handleUpdateNode(selectedNode.id, { cwd: e.target.value });
-                        }
-                      }}
-                      className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12px] text-zinc-800 outline-none"
-                    >
-                      {hints.dirs.map((d) => (
-                        <option key={d || "__root__"} value={d}>
-                          {d ? `./${d}` : "工作区根目录 (默认)"}
-                        </option>
-                      ))}
-                    </select>
+                  {/* Workspace Directory Picker with Real Path Display & Native Folder Dialog */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-[11px] font-medium text-zinc-500">执行目录（留空则跟随当前工作区）</label>
+                      {window.dancoderDesktop?.pickFolder && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const picked = await window.dancoderDesktop?.pickFolder();
+                            if (picked) {
+                              handleUpdateNode(selectedNode.id, { cwd: picked });
+                              toast.success(`已设置节点执行目录：${picked}`);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[10.5px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                        >
+                          <FolderOpen className="h-3 w-3 text-zinc-500" />
+                          <span>选择文件夹...</span>
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="text"
+                      spellCheck={false}
+                      value={selectedNode.cwd ?? ""}
+                      onChange={(e) => handleUpdateNode(selectedNode.id, { cwd: e.target.value })}
+                      placeholder={hints.workspaceRoot ? `默认跟随：${hints.workspaceRoot}` : "留空默认跟随当前工作区"}
+                      className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[11.5px] text-zinc-800 outline-none focus:border-zinc-400"
+                    />
+                    {hints.dirs.length > 1 && (
+                      <div className="flex flex-wrap gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateNode(selectedNode.id, { cwd: "" })}
+                          className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] cursor-pointer ${
+                            !(selectedNode.cwd ?? "")
+                              ? "border-zinc-900 bg-zinc-900 text-white"
+                              : "border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100"
+                          }`}
+                        >
+                          根目录
+                        </button>
+                        {hints.dirs
+                          .filter(Boolean)
+                          .slice(0, 8)
+                          .map((d) => (
+                            <button
+                              key={d}
+                              type="button"
+                              onClick={() => handleUpdateNode(selectedNode.id, { cwd: d })}
+                              className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] cursor-pointer ${
+                                selectedNode.cwd === d
+                                  ? "border-zinc-900 bg-zinc-900 text-white"
+                                  : "border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100"
+                              }`}
+                            >
+                              ./{d}
+                            </button>
+                          ))}
+                      </div>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-2 gap-3">

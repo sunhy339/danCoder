@@ -1504,7 +1504,7 @@ export async function startDesktopBridgeServer(
           // ignore
         }
 
-        sendJson(res, 200, { scripts: scripts.slice(0, 20), dirs });
+        sendJson(res, 200, { workspaceRoot: root, scripts: scripts.slice(0, 20), dirs });
         return;
       }
 
