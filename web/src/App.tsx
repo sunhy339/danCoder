@@ -999,11 +999,11 @@ export const App: React.FC = () => {
           <div className="flex h-full flex-col overflow-hidden">
             {/* CC-Haha Top Multi-Tab Strip */}
             <header
-              className={`flex h-11 shrink-0 items-center justify-between border-b border-[#EAEAEA] bg-[#FAFAFA] px-3 ${
-                isElectron ? (showRight ? "electron-drag" : "electron-drag pr-36") : ""
+              className={`flex h-11 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-[#EAEAEA] bg-[#FAFAFA] px-3 ${
+                isElectron ? (showRight ? "electron-drag" : "electron-drag pr-[152px]") : ""
               }`}
             >
-              <div className={`no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto ${isElectron ? "electron-no-drag" : ""}`}>
+              <div className={`no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto ${isElectron ? "electron-no-drag" : ""}`}>
                 {!showLeft && (
                   <button
                     onClick={() => setShowLeft(true)}
