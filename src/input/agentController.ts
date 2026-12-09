@@ -1814,7 +1814,7 @@ export class AgentController {
                   `- **${w.id}**（${w.name}） · ${w.nodes.map((n) => `${n.name}[${n.agent}]`).join(" → ")}${w.description ? `\n  - ${w.description}` : ""}`,
               ),
               "",
-              "运行模板：`/acp workflow <id> <任务目标>`",
+              "运行模板：`/wf <id> <任务目标>`（或 `/acp workflow <id> <任务目标>`）",
             ].join("\n");
           }
           if (trimmed.startsWith("workflow ")) {

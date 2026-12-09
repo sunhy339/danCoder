@@ -141,7 +141,7 @@ export const App: React.FC = () => {
   const [folderModalLoading, setFolderModalLoading] = useState(false);
 
   const openWorkbenchSingleton = (
-    kind: "files" | "review" | "browser" | "side_chat" | "terminal",
+    kind: "files" | "review" | "browser" | "side_chat" | "terminal" | "workflow",
     title: string,
   ) => {
     openSingletonTabStore(kind, title);
@@ -1270,6 +1270,8 @@ export const App: React.FC = () => {
                         }}
                         onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
                         onOpenSideChat={() => openWorkbenchSingleton("side_chat", "侧边聊天")}
+                        onOpenWorkflowPane={() => openWorkbenchSingleton("workflow", "节点编排")}
+                        onOpenWorkflowStudio={() => openView("workflows")}
                         onOpenDiffTab={(p) => void handleOpenDiffTab(p)}
                         onOpenFileTab={(p) => void handleOpenFileTab(p)}
                         onResumeSession={(id) => void handleResumeSession(id)}

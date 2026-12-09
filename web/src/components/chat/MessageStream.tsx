@@ -20,6 +20,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { DiffView, MarkdownView } from "../MarkdownView";
 import { ActivityGroup } from "../ActivityGroup";
 import { ApprovalCard, QuestionCard, TurnChangedFilesCard, UserMessageContent } from "./ChatCards";
+import { SlashCommandCard } from "./SlashCommandCard";
 import { TimelineItemBoundary } from "./TimelineItemBoundary";
 import { WelcomeHero } from "./WelcomeEmptyState";
 import {
@@ -89,6 +90,8 @@ interface MessageStreamProps {
   onQuickCommand: (cmd: string) => void;
   onOpenDiffTab?: (relPath: string) => void;
   onOpenFileTab?: (relPath: string) => void;
+  onOpenWorkflowPane?: () => void;
+  onOpenWorkflowStudio?: () => void;
   onResolveApproval: (callId: string, decision: string, reason?: string) => void;
   onResolveQuestion: (id: string, selected: string[], customText?: string, cancelled?: boolean) => void;
   onResolvePlan: (id: string, decision: string) => void;
@@ -110,6 +113,8 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
   onQuickCommand,
   onOpenDiffTab,
   onOpenFileTab,
+  onOpenWorkflowPane,
+  onOpenWorkflowStudio,
   onResolveApproval,
   onResolveQuestion,
   onResolvePlan,
@@ -682,9 +687,14 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
           ref={(el) => {
             itemNodeRefs.current[item.id] = el;
           }}
-          className="rounded-lg bg-zinc-50/90 px-3.5 py-2.5 text-[12px] text-zinc-600"
         >
-          <pre className="whitespace-pre-wrap break-words font-mono leading-relaxed">{item.text}</pre>
+          <SlashCommandCard
+            text={item.text}
+            onPrefillComposer={onEditUserMessage}
+            onQuickCommand={onQuickCommand}
+            onOpenWorkflowPane={onOpenWorkflowPane}
+            onOpenWorkflowStudio={onOpenWorkflowStudio}
+          />
         </div>
       </TimelineItemBoundary>
     );
