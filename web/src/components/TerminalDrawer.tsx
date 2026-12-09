@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  ClipboardPaste,
   MoreHorizontal,
   Plus,
   RotateCcw,
@@ -30,6 +31,7 @@ interface TerminalTabItem {
 
 interface TerminalInstanceHandle {
   focus: () => void;
+  pasteFromClipboard: () => void;
   clear: () => void;
   interrupt: () => void;
   reset: () => void;
@@ -205,6 +207,24 @@ const TerminalInstance: React.FC<TerminalInstanceProps> = ({
   useEffect(() => {
     registerHandle?.(termId, {
       focus: () => termRef.current?.focus(),
+      pasteFromClipboard: () => {
+        void readSystemClipboardText().then((text) => {
+          if (!text) return;
+          const term = termRef.current;
+          if (!term) return;
+          if (modeRef.current === "pipe") {
+            const clean = text.replace(/\r?\n/g, " ");
+            lineBufRef.current += clean;
+            cursorIdxRef.current = lineBufRef.current.length;
+            term.write(clean);
+          } else {
+            // Normalize CRLF -> CR for Windows ConPTY interactive TUI inputs
+            const normalized = text.replace(/\r\n/g, "\r").replace(/\n/g, "\r");
+            term.paste(normalized);
+          }
+          term.focus();
+        });
+      },
       clear: () => {
         termRef.current?.clear();
         termRef.current?.focus();
@@ -305,8 +325,9 @@ const TerminalInstance: React.FC<TerminalInstanceProps> = ({
         cursorIdxRef.current = lineBufRef.current.length;
         term.write(clean);
       } else {
-        // Use xterm's built-in paste so bracketed paste mode works properly for TUI apps
-        term.paste(text);
+        // Normalize CRLF -> CR so Windows ConPTY interactive TUI inputs receive clean paste
+        const normalized = text.replace(/\r\n/g, "\r").replace(/\n/g, "\r");
+        term.paste(normalized);
       }
       term.focus();
     };
@@ -349,6 +370,16 @@ const TerminalInstance: React.FC<TerminalInstanceProps> = ({
         ev.preventDefault();
         void readSystemClipboardText().then(pasteTextIntoTerminal);
         return false;
+      }
+
+      // Forward Shift+ArrowUp / Shift+ArrowDown CSI sequences to interactive TUIs (e.g. agy/Ink pagers)
+      // instead of letting xterm swallow them for viewport scrollback
+      if (ev.shiftKey && !mod && !ev.altKey && (ev.key === "ArrowUp" || ev.key === "ArrowDown")) {
+        if (modeRef.current !== "pipe") {
+          ev.preventDefault();
+          sendWs({ type: "input", data: ev.key === "ArrowUp" ? "\x1b[1;2A" : "\x1b[1;2B" });
+          return false;
+        }
       }
 
       // Let global app shortcuts (Ctrl+` toggle terminal) bubble up
@@ -668,36 +699,22 @@ const TerminalInstance: React.FC<TerminalInstanceProps> = ({
     }
   }, [workspaceRoot, sendWs]);
 
-  const handleContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const term = termRef.current;
-    if (!term) return;
-    if (term.hasSelection()) {
-      const sel = term.getSelection();
-      if (sel) {
-        void navigator.clipboard?.writeText(sel).catch(() => {});
-        term.clearSelection();
-      }
-    } else {
-      void navigator.clipboard
-        ?.readText()
-        .then((text) => {
-          if (text) sendWs({ type: "input", data: text });
-        })
-        .catch(() => {});
-    }
-    term.focus();
-  };
-
   return (
     <div
       ref={hostRef}
+      onMouseDown={() => {
+        // Ensure xterm hidden textarea receives focus immediately on click/press (fixes lost focus after switching windows)
+        setTimeout(() => {
+          if (!termRef.current?.hasSelection()) {
+            termRef.current?.focus();
+          }
+        }, 0);
+      }}
       onClick={() => {
         if (!termRef.current?.hasSelection()) {
           termRef.current?.focus();
         }
       }}
-      onContextMenu={handleContextMenu}
       className={`h-full w-full flex-1 overflow-hidden px-3 py-2 bg-[var(--dc-surface)] cursor-text ${
         active ? "block" : "hidden"
       }`}
@@ -838,6 +855,15 @@ export const TerminalDrawer: React.FC<TerminalDrawerProps> = ({
         </div>
 
         <div className="relative ml-2 flex shrink-0 items-center gap-0.5" ref={menuRef}>
+          <button
+            type="button"
+            onClick={() => activeHandle()?.pasteFromClipboard()}
+            title="从剪贴板粘贴到当前终端 (Ctrl+V / 右键)"
+            className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11.5px] font-medium text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] transition-colors cursor-pointer"
+          >
+            <ClipboardPaste className="h-3.5 w-3.5" />
+            <span>粘贴</span>
+          </button>
           <button
             type="button"
             onClick={() => setMenuOpen((v) => !v)}
