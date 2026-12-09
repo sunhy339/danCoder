@@ -202,6 +202,14 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
       label: q ? `发现扩展工具 · ${q.slice(0, 40)}` : "发现扩展工具",
     };
   }
+  if (lowerName === "run_code_tools") {
+    const callsMatch = item.output?.match(/\[code_mode\]\s+(\d+)\s+sub-call/);
+    return {
+      category: "search",
+      label: "批量执行只读工具脚本",
+      metaRight: callsMatch ? `${callsMatch[1]} 次子调用` : undefined,
+    };
+  }
   if (lowerName === "delegate_subagent" || lowerName === "spawn_subagent") {
     const role = typeof args.role === "string" ? args.role : "general-purpose";
     const rawTask =

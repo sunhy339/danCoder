@@ -16,6 +16,13 @@ import type { AgentEventBus } from "../core/eventBus.js";
 import type { ToolPipelineExecutor } from "../core/reactLoop.js";
 import type { HookEngine } from "./hookEngine.js";
 import type { PermissionGate } from "./permissionGate.js";
+import {
+  CODE_MODE_DISALLOWED_TOOLS,
+  CODE_MODE_TOOL_NAME,
+  createCodeModeTool,
+  type CodeModeSubcallResult,
+  type CodeModeToolInfo,
+} from "./codeModeTool.js";
 import { guardToolOutput } from "./outputGuard.js";
 import { StreamingToolExecutor, type StreamingToolRunner } from "./streamingToolExecutor.js";
 import {
@@ -99,6 +106,7 @@ export const COORDINATOR_MODE_ALLOWED_TOOLS = new Set([
   "grep",
   "codebase_search",
   "tool_search",
+  CODE_MODE_TOOL_NAME,
   "verify_changes",
   "list_sessions",
   "read_session",
@@ -203,6 +211,14 @@ export class ToolPipeline implements ToolPipelineExecutor {
       this.registry.set(t.name, t);
     }
     this.registry.set("tool_search", this.createToolSearchTool());
+    this.registry.set(
+      CODE_MODE_TOOL_NAME,
+      createCodeModeTool({
+        listReadOnlyTools: (query) => this.listReadOnlyTools(query),
+        executeReadOnlySubcall: (toolName, args, abortSignal) =>
+          this.executeReadOnlySubcall(toolName, args, abortSignal),
+      }),
+    );
   }
 
   private createToolSearchTool(): ToolDefinition<{ query: string; limit?: number }> {
@@ -294,6 +310,186 @@ export class ToolPipeline implements ToolPipelineExecutor {
 
   listTools(): ToolDefinition<any>[] {
     return [...this.registry.values()];
+  }
+
+  /**
+   * Lists read-only tools callable from inside `run_code_tools` (including deferred read-only tools).
+   */
+  listReadOnlyTools(query?: string): CodeModeToolInfo[] {
+    const tokens = (query ?? "")
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean);
+    const items: Array<{ info: CodeModeToolInfo; score: number }> = [];
+
+    for (const tool of this.registry.values()) {
+      if (!tool.readOnly || CODE_MODE_DISALLOWED_TOOLS.has(tool.name)) continue;
+      const requiredRaw = tool.jsonSchema?.required;
+      const requiredArgs = Array.isArray(requiredRaw)
+        ? requiredRaw.filter((x): x is string => typeof x === "string")
+        : [];
+      const info: CodeModeToolInfo = {
+        name: tool.name,
+        description: tool.description,
+        deferred: Boolean(tool.deferred),
+        requiredArgs,
+      };
+      if (tokens.length === 0 || query?.trim() === "*") {
+        items.push({ info, score: 1 });
+        continue;
+      }
+      const hay = `${tool.name} ${tool.description}`.toLowerCase();
+      let score = 0;
+      for (const tok of tokens) {
+        if (tool.name.toLowerCase().includes(tok)) score += 3;
+        else if (hay.includes(tok)) score += 1;
+      }
+      if (score > 0) {
+        items.push({ info, score });
+      }
+    }
+
+    items.sort((a, b) => b.score - a.score || a.info.name.localeCompare(b.info.name));
+    return items.map((x) => x.info);
+  }
+
+  /**
+   * Executes a single read-only sub-call originating from `run_code_tools`.
+   * Enforces read-only whitelist, Zod validation, PreToolUse hooks, PermissionGate, and PostToolUse hooks.
+   */
+  async executeReadOnlySubcall(
+    toolName: string,
+    args: Record<string, unknown>,
+    abortSignal?: AbortSignal,
+  ): Promise<CodeModeSubcallResult> {
+    const tool = this.lookupTool(toolName);
+    if (!tool) {
+      return {
+        content: `Unknown tool "${toolName}". Use listTools() to inspect callable read-only tools.`,
+        isError: true,
+      };
+    }
+    if (!tool.readOnly || CODE_MODE_DISALLOWED_TOOLS.has(tool.name)) {
+      return {
+        content: `CodeMode policy: "${tool.name}" is not a read-only callable tool inside ${CODE_MODE_TOOL_NAME}.`,
+        isError: true,
+      };
+    }
+    if (abortSignal?.aborted) {
+      return { content: "Cancelled: tool execution aborted before starting.", isError: true };
+    }
+
+    const normalized = normalizeToolArguments(tool.name, args ?? {});
+    const parsed = tool.schema.safeParse(normalized);
+    if (!parsed.success) {
+      return {
+        content: formatZodValidationErrorForLLM(tool.name, parsed.error, tool.jsonSchema),
+        isError: true,
+      };
+    }
+
+    let finalArgs = parsed.data;
+    let hookPermission: { decision: "allow" | "ask"; reason?: string } | undefined;
+    try {
+      const preHook = await this.hookEngine.runPreToolUse(tool.name, parsed.data, abortSignal);
+      if (preHook.action === "block" || preHook.permissionDecision === "deny") {
+        return {
+          content: `Blocked by PreToolUse hook: ${preHook.reason ?? preHook.permissionDecisionReason ?? "denied"}`,
+          isError: true,
+        };
+      }
+      if (preHook.permissionDecision === "allow" || preHook.permissionDecision === "ask") {
+        hookPermission = {
+          decision: preHook.permissionDecision,
+          reason: preHook.permissionDecisionReason,
+        };
+      }
+      if (preHook.modifiedArgs) {
+        const reparsed = tool.schema.safeParse(preHook.modifiedArgs);
+        if (!reparsed.success) {
+          const issues = reparsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+          return {
+            content: `PreToolUse hook produced invalid arguments for ${tool.name}: ${issues}`,
+            isError: true,
+          };
+        }
+        finalArgs = reparsed.data;
+      }
+    } catch {
+      // PreToolUse hook errors must not crash sub-call
+    }
+
+    const syntheticCall: ToolCall = {
+      id: `codemode_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      name: tool.name,
+      arguments: finalArgs as Record<string, unknown>,
+    };
+    const decision = await this.permissionGate.authorize(
+      syntheticCall,
+      tool,
+      finalArgs,
+      abortSignal,
+      hookPermission,
+    );
+    if (decision.decision === "deny") {
+      return {
+        content: `Permission denied by policy for ${tool.name}: ${decision.reason ?? "rejected"}`,
+        isError: true,
+      };
+    }
+
+    let rawOutput = "";
+    let isError = false;
+    try {
+      const outcome = await tool.execute(finalArgs, {
+        workspaceRoot: this.config.workspaceRoot,
+        sessionId: this.getSessionId(),
+        abortSignal,
+        sandbox: this.sandbox,
+      });
+      rawOutput = outcome.output;
+      isError = Boolean(outcome.isError);
+    } catch (err) {
+      rawOutput = `Tool execution threw an error: ${(err as Error).message}`;
+      isError = true;
+    }
+
+    try {
+      const postHook = await this.hookEngine.runPostToolUse(
+        tool.name,
+        finalArgs,
+        rawOutput,
+        isError,
+        abortSignal,
+      );
+      if (
+        typeof postHook.updatedMcpOutput === "string" &&
+        (tool.name.startsWith("mcp_") || tool.name.startsWith("mcp__"))
+      ) {
+        rawOutput = postHook.updatedMcpOutput;
+      }
+    } catch {
+      // ignore post-hook failures
+    }
+    if (isError) {
+      try {
+        await this.hookEngine.runPostToolUseFailure(
+          tool.name,
+          finalArgs,
+          rawOutput,
+          Boolean(abortSignal?.aborted),
+          abortSignal,
+        );
+      } catch {
+        // ignore failure hook errors
+      }
+    }
+
+    const MAX_SUBCALL_BYTES = 131_072;
+    if (Buffer.byteLength(rawOutput, "utf8") > MAX_SUBCALL_BYTES) {
+      rawOutput = `${rawOutput.slice(0, MAX_SUBCALL_BYTES)}\n...(sub-call output truncated at 128KB)`;
+    }
+    return { content: rawOutput, isError };
   }
 
   /**
