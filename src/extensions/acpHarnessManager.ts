@@ -21,6 +21,8 @@ export interface AcpWorkflowNode {
   dependsOn?: string[];
   continueOnError?: boolean;
   timeoutMs?: number;
+  /** Optional persisted canvas coordinates for the visual DAG editor. */
+  position?: { x: number; y: number };
 }
 
 export interface AcpWorkflowDefinition {
@@ -51,6 +53,14 @@ export interface AcpPipelineRunReport {
   ok: boolean;
   nodes: AcpNodeRunResult[];
 }
+
+export type AcpPipelineProgressEvent =
+  | { type: "pipeline_start"; runId: string; workflowName: string; totalNodes: number }
+  | { type: "node_start"; nodeId: string; name: string; agent: string }
+  | { type: "node_done"; result: AcpNodeRunResult }
+  | { type: "node_error"; result: AcpNodeRunResult }
+  | { type: "node_skipped"; result: AcpNodeRunResult }
+  | { type: "pipeline_done"; report: AcpPipelineRunReport };
 
 export type LocalDanCoderRunner = (
   prompt: string,
@@ -595,6 +605,7 @@ export class AcpHarnessManager {
     goal: string;
     nodes: AcpWorkflowNode[];
     abortSignal?: AbortSignal;
+    onProgress?: (ev: AcpPipelineProgressEvent) => void;
   }): Promise<AcpPipelineRunReport> {
     const startMs = Date.now();
     const runId = `acp_run_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -602,6 +613,17 @@ export class AcpHarnessManager {
     if (!check.ok) {
       throw new Error(`Invalid ACP workflow DAG: ${check.error}`);
     }
+
+    const emit = (ev: AcpPipelineProgressEvent) => {
+      try {
+        opts.onProgress?.(ev);
+      } catch {
+        // never let progress listener crash pipeline execution
+      }
+    };
+
+    const wfName = opts.workflowName?.trim() || "custom-pipeline";
+    emit({ type: "pipeline_start", runId, workflowName: wfName, totalNodes: opts.nodes.length });
 
     const remaining = new Map<string, AcpWorkflowNode>();
     for (const n of opts.nodes) remaining.set(n.id, n);
@@ -624,6 +646,7 @@ export class AcpHarnessManager {
           };
           resultsById.set(n.id, skipped);
           orderedResults.push(skipped);
+          emit({ type: "node_skipped", result: skipped });
         }
         break;
       }
@@ -647,7 +670,7 @@ export class AcpHarnessManager {
             return depRes && depRes.status !== "done" && !depNode?.continueOnError;
           });
           if (blockingFailedDep) {
-            return {
+            const skipped: AcpNodeRunResult = {
               nodeId: node.id,
               name: node.name,
               agent: node.agent,
@@ -656,16 +679,19 @@ export class AcpHarnessManager {
               error: `Skipped because upstream node "${blockingFailedDep}" did not succeed.`,
               durationMs: 0,
             };
+            emit({ type: "node_skipped", result: skipped });
+            return skipped;
           }
 
           const nodeStart = Date.now();
+          emit({ type: "node_start", nodeId: node.id, name: node.name, agent: node.agent });
           const prompt = renderNodePrompt(node.promptTemplate, opts.goal, outputsById, deps);
           try {
             const res = await this.runAgent(node.agent, prompt, {
               timeoutMs: node.timeoutMs,
               abortSignal: opts.abortSignal,
             });
-            return {
+            const doneRes: AcpNodeRunResult = {
               nodeId: node.id,
               name: node.name,
               agent: node.agent,
@@ -674,8 +700,10 @@ export class AcpHarnessManager {
               durationMs: Date.now() - nodeStart,
               sessionId: res.sessionId,
             };
+            emit({ type: "node_done", result: doneRes });
+            return doneRes;
           } catch (err) {
-            return {
+            const errRes: AcpNodeRunResult = {
               nodeId: node.id,
               name: node.name,
               agent: node.agent,
@@ -684,6 +712,8 @@ export class AcpHarnessManager {
               error: (err as Error).message,
               durationMs: Date.now() - nodeStart,
             };
+            emit({ type: "node_error", result: errRes });
+            return errRes;
           }
         }),
       );
@@ -699,7 +729,7 @@ export class AcpHarnessManager {
 
     const report: AcpPipelineRunReport = {
       runId,
-      workflowName: opts.workflowName?.trim() || "custom-pipeline",
+      workflowName: wfName,
       goal: opts.goal,
       createdAt: Date.now(),
       durationMs: Date.now() - startMs,
@@ -708,6 +738,7 @@ export class AcpHarnessManager {
     };
 
     this.persistRunReport(report);
+    emit({ type: "pipeline_done", report });
     return report;
   }
 

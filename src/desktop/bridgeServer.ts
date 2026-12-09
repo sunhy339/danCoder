@@ -1525,6 +1525,51 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      if (method === "POST" && pathname === "/api/acp/pipeline/stream") {
+        const body = await readJsonBody(req);
+        const goal = String(body.goal ?? "").trim();
+        const workflowId = typeof body.workflowId === "string" ? body.workflowId.trim() : "";
+        let nodes = Array.isArray(body.nodes) ? body.nodes : null;
+        let workflowName = typeof body.workflowName === "string" ? body.workflowName : workflowId || "custom-pipeline";
+        if (!nodes && workflowId) {
+          const wf = controller.acpHarness.listWorkflows().find((w) => w.id === workflowId);
+          if (wf) {
+            nodes = wf.nodes;
+            workflowName = wf.name;
+          }
+        }
+        if (!goal || !nodes || nodes.length === 0) {
+          sendJson(res, 400, { ok: false, error: "goal and nodes (or valid workflowId) are required" });
+          return;
+        }
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache",
+          Connection: "keep-alive",
+        });
+        const ac = new AbortController();
+        req.on("close", () => ac.abort());
+        const writeEvent = (payload: unknown) => {
+          if (!res.writableEnded) {
+            res.write(`data: ${JSON.stringify(payload)}\n\n`);
+          }
+        };
+        try {
+          await controller.acpHarness.runPipeline({
+            workflowName,
+            goal,
+            nodes,
+            abortSignal: ac.signal,
+            onProgress: (ev) => writeEvent(ev),
+          });
+        } catch (err) {
+          writeEvent({ type: "pipeline_error", error: (err as Error).message });
+        } finally {
+          if (!res.writableEnded) res.end();
+        }
+        return;
+      }
+
       if (method === "POST" && pathname === "/api/acp/pipeline") {
         try {
           const body = await readJsonBody(req);

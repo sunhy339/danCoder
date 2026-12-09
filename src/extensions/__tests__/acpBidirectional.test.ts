@@ -244,15 +244,21 @@ describe("Stage 5: Bidirectional ACP Protocol & Multi-Harness DAG Pipeline", () 
       expect(saved.ok).toBe(true);
       expect(mgr.listWorkflows().some((w) => w.id === "diamond-dev")).toBe(true);
 
-      // Run the diamond DAG workflow
+      // Run the diamond DAG workflow and verify real-time onProgress event stream
       const wf = mgr.listWorkflows().find((w) => w.id === "diamond-dev")!;
+      const progressTypes: string[] = [];
       const report = await mgr.runPipeline({
         workflowName: wf.name,
         goal: "RateLimiter",
         nodes: wf.nodes,
+        onProgress: (ev) => progressTypes.push(ev.type),
       });
 
       expect(report.ok).toBe(true);
+      expect(progressTypes[0]).toBe("pipeline_start");
+      expect(progressTypes[progressTypes.length - 1]).toBe("pipeline_done");
+      expect(progressTypes.filter((t) => t === "node_start")).toHaveLength(4);
+      expect(progressTypes.filter((t) => t === "node_done")).toHaveLength(4);
       expect(report.nodes).toHaveLength(4);
       expect(report.nodes.every((n) => n.status === "done")).toBe(true);
 
