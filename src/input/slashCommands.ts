@@ -30,6 +30,7 @@ export interface SlashCommandContext {
   handleDreamCommand?(): Promise<string>;
   handleEvolveCommand?(arg: string): Promise<string>;
   handleReviewCommand?(mode: "review" | "ultrareview", arg: string): Promise<string>;
+  handleAcpCommand?(arg: string): Promise<string>;
   listMcpSummary(): string;
   handlePluginsCommand(arg: string): Promise<string> | string;
   handleSubagentsCommand(arg: string): string;
@@ -79,6 +80,7 @@ const BUILTIN_HELP = [
   "  /dream                      Run AutoDream 4-phase memory consolidation across recent sessions",
   "  /evolve [list|apply|rollback] Analyze recent trajectories and distill controlled SKILL.md proposals (RSI)",
   "  /mcp                        Show connected MCP servers and external tools",
+  "  /acp [list|run|pipe|workflows] Drive external ACP harnesses (Claude Code/Codex/Gemini/Antigravity) & DAG pipelines",
   "  /plugins [reload|enable|disable|scaffold]  Manage Mini-Cordis plugins with hot-reload",
   "  /agents                     List built-in & custom subagent roles, models, and tool boundaries",
   "  /subagents [id|cleanup]     List subagents, inspect readable trace, or cleanup git worktrees",
@@ -260,6 +262,14 @@ export async function handleSlashCommand(
         output: ctx.handleReviewCommand
           ? await ctx.handleReviewCommand(cmd, arg)
           : "Adversarial code review (/review) is not available in this runtime.",
+      };
+
+    case "acp":
+      return {
+        handled: true,
+        output: ctx.handleAcpCommand
+          ? await ctx.handleAcpCommand(arg)
+          : "ACP multi-harness hub (/acp) is not available in this runtime.",
       };
 
     case "mcp":

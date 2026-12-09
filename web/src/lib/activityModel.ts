@@ -226,6 +226,22 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
       label: q ? `发现扩展工具 · ${q.slice(0, 40)}` : "发现扩展工具",
     };
   }
+  if (lowerName === "delegate_acp_agent") {
+    const ag = typeof args.agent === "string" ? args.agent.trim() : "";
+    return {
+      category: "subagent",
+      label: ag ? `ACP 委派外部 Harness · ${ag}` : "ACP 委派外部 Harness",
+    };
+  }
+  if (lowerName === "run_acp_pipeline") {
+    const wf = typeof args.workflow_name === "string" && args.workflow_name.trim() ? args.workflow_name.trim() : "";
+    const count = Array.isArray(args.nodes) ? args.nodes.length : 0;
+    return {
+      category: "subagent",
+      label: wf ? `ACP 多节点流水线 · ${wf}` : "ACP 跨 Harness 节点流水线",
+      metaRight: count > 0 ? `${count} 个节点` : undefined,
+    };
+  }
   if (lowerName === "adversarial_review") {
     const modeLabel = args.mode === "ultrareview" ? "多模型对抗审查" : "多视角代码审查";
     const target = typeof args.target === "string" && args.target.trim() ? args.target.trim() : args.staged ? "暂存区" : "";

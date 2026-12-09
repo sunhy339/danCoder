@@ -9,6 +9,7 @@ import { InkApp } from "./ui/InkApp.js";
 import { runHeadless } from "./ui/headlessRunner.js";
 import { runWatchLoop } from "./ui/watchRunner.js";
 import { launchDesktopWindow, startDesktopBridgeServer } from "./desktop/bridgeServer.js";
+import { AcpServer } from "./extensions/acpProtocol.js";
 
 const CLI_HELP = `DanCoder — Terminal Coding Agent Harness
 
@@ -17,6 +18,7 @@ Usage: dancoder [options]
 Options:
   --app                       Launch DanCoder Codex-style Desktop App window (Edge/Chrome --app)
   --web                       Start local Web UI server and open in default browser
+  acp | --acp                 Run as a standard Agent Client Protocol (ACP) JSON-RPC 2.0 server over stdio
   --port <n>                  Port for --app / --web server (default: 3847)
   -p, --prompt <text>         Run a single headless prompt and exit
   --json                      Output headless result as JSON
@@ -44,6 +46,7 @@ function parseArgs(argv: string[]) {
     help?: boolean;
     appMode?: boolean;
     webMode?: boolean;
+    acpMode?: boolean;
     port?: number;
     prompt?: string;
     json?: boolean;
@@ -73,6 +76,8 @@ function parseArgs(argv: string[]) {
       args.appMode = true;
     } else if (a === "--web") {
       args.webMode = true;
+    } else if (a === "acp" || a === "--acp") {
+      args.acpMode = true;
     } else if (a === "--port" && argv[i + 1]) {
       const n = Number(argv[++i]);
       if (Number.isFinite(n) && n >= 0 && n <= 65535) args.port = Math.round(n);
@@ -180,6 +185,54 @@ async function main() {
   };
 
   process.on("SIGTERM", () => cleanupAndExit(0));
+
+  if (cli.acpMode) {
+    const server = new AcpServer(process.stdin, process.stdout, {
+      createSession: (cwd) => {
+        if (cwd && cwd !== controller.config.workspaceRoot) {
+          try {
+            controller.switchWorkspace(cwd);
+          } catch {
+            // keep current workspace if invalid
+          }
+        }
+        return controller.getSessionId();
+      },
+      runPrompt: async (_sessionId, promptText, emitUpdate, abortSignal) => {
+        const off = controller.eventBus.subscribe((ev) => {
+          if (ev.type === "text_delta" && ev.delta) {
+            emitUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: ev.delta } });
+          } else if (ev.type === "thinking_delta" && ev.delta) {
+            emitUpdate({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: ev.delta } });
+          } else if (ev.type === "tool_start") {
+            emitUpdate({ sessionUpdate: "tool_call", toolCallId: ev.callId, title: ev.toolName, status: "in_progress" });
+          } else if (ev.type === "tool_end") {
+            emitUpdate({
+              sessionUpdate: "tool_call_update",
+              toolCallId: ev.callId,
+              title: ev.toolName,
+              status: ev.isError ? "failed" : "completed",
+            });
+          }
+        });
+        const onAbort = () => controller.interrupt();
+        abortSignal.addEventListener("abort", onAbort, { once: true });
+        try {
+          await controller.submitInput(promptText);
+          return { stopReason: abortSignal.aborted ? "cancelled" : "end_turn" };
+        } finally {
+          off();
+          abortSignal.removeEventListener("abort", onAbort);
+        }
+      },
+    });
+    server.start();
+    process.on("SIGINT", () => {
+      server.dispose();
+      cleanupAndExit(0);
+    });
+    return;
+  }
 
   if (cli.appMode || cli.webMode) {
     const bridge = await startDesktopBridgeServer(controller, { port: cli.port });

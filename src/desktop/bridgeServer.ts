@@ -1460,6 +1460,73 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      if (method === "GET" && pathname === "/api/acp/agents") {
+        sendJson(res, 200, { agents: controller.acpHarness.listAgents() });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/acp/workflows") {
+        sendJson(res, 200, { workflows: controller.acpHarness.listWorkflows() });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/acp/workflows") {
+        const body = await readJsonBody(req);
+        const saved = controller.acpHarness.saveWorkflow(body as any);
+        sendJson(res, saved.ok ? 200 : 400, {
+          ...saved,
+          workflows: controller.acpHarness.listWorkflows(),
+        });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/acp/run") {
+        try {
+          const body = await readJsonBody(req);
+          const agent = String(body.agent ?? "").trim();
+          const prompt = String(body.prompt ?? "").trim();
+          if (!agent || !prompt) {
+            sendJson(res, 400, { ok: false, error: "agent and prompt are required" });
+            return;
+          }
+          const result = await controller.acpHarness.runAgent(agent, prompt, {
+            reuseSession: Boolean(body.reuseSession),
+          });
+          sendJson(res, 200, { ok: true, result });
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: (err as Error).message });
+        }
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/acp/pipeline") {
+        try {
+          const body = await readJsonBody(req);
+          const goal = String(body.goal ?? "").trim();
+          const workflowId = typeof body.workflowId === "string" ? body.workflowId.trim() : "";
+          let nodes = Array.isArray(body.nodes) ? body.nodes : null;
+          let workflowName = typeof body.workflowName === "string" ? body.workflowName : workflowId || "custom-pipeline";
+          if (!nodes && workflowId) {
+            const wf = controller.acpHarness.listWorkflows().find((w) => w.id === workflowId);
+            if (!wf) {
+              sendJson(res, 404, { ok: false, error: `Workflow "${workflowId}" not found` });
+              return;
+            }
+            nodes = wf.nodes;
+            workflowName = wf.name;
+          }
+          if (!goal || !nodes || nodes.length === 0) {
+            sendJson(res, 400, { ok: false, error: "goal and nodes (or valid workflowId) are required" });
+            return;
+          }
+          const report = await controller.acpHarness.runPipeline({ workflowName, goal, nodes });
+          sendJson(res, 200, { ok: report.ok, report });
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: (err as Error).message });
+        }
+        return;
+      }
+
       if (method === "POST" && pathname === "/api/review") {
         try {
           const body = await readJsonBody(req);

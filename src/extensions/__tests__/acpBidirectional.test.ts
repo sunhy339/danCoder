@@ -1,0 +1,275 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { PassThrough } from "node:stream";
+import { describe, expect, it } from "vitest";
+import { AcpClient, AcpServer } from "../acpProtocol.js";
+import {
+  AcpHarnessManager,
+  parsePipeShorthand,
+  validateWorkflowDag,
+} from "../acpHarnessManager.js";
+
+function makeTempDir(prefix: string): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function writeMockAcpAgentScript(dir: string, agentTag: string): string {
+  const scriptPath = path.join(dir, `mock-acp-${agentTag}.mjs`);
+  fs.writeFileSync(
+    scriptPath,
+    `
+let buf = "";
+let permReqId = 900;
+let pendingPerm = null;
+function send(obj) {
+  process.stdout.write(JSON.stringify(obj) + "\\n");
+}
+process.stdin.on("data", (chunk) => {
+  buf += chunk.toString("utf8");
+  let nl = buf.indexOf("\\n");
+  while (nl !== -1) {
+    const line = buf.slice(0, nl).trim();
+    buf = buf.slice(nl + 1);
+    nl = buf.indexOf("\\n");
+    if (!line) continue;
+    const msg = JSON.parse(line);
+
+    if (pendingPerm && msg.id === pendingPerm.id && !msg.method) {
+      const outcome = msg.result?.outcome?.optionId || msg.result?.outcome?.outcome || "unknown";
+      const { promptId, sessionId, text } = pendingPerm;
+      pendingPerm = null;
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId, update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "thinking-" + ${JSON.stringify(agentTag)} } } }
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId, update: { sessionUpdate: "tool_call", toolCallId: "tc1", title: "read_file", status: "completed" } }
+      });
+      send({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "[" + ${JSON.stringify(agentTag)} + "|perm=" + outcome + "] " + text } } }
+      });
+      send({ jsonrpc: "2.0", id: promptId, result: { stopReason: "end_turn" } });
+      continue;
+    }
+
+    if (msg.method === "initialize") {
+      send({ jsonrpc: "2.0", id: msg.id, result: { protocolVersion: 1, agentInfo: { name: ${JSON.stringify(agentTag)}, version: "1.0.0" } } });
+    } else if (msg.method === "session/new") {
+      send({ jsonrpc: "2.0", id: msg.id, result: { sessionId: "sess_" + ${JSON.stringify(agentTag)} + "_1" } });
+    } else if (msg.method === "session/prompt") {
+      const text = (msg.params?.prompt || []).map((p) => p.text || "").join("");
+      const pid = ++permReqId;
+      pendingPerm = { id: pid, promptId: msg.id, sessionId: msg.params.sessionId, text };
+      send({
+        jsonrpc: "2.0",
+        id: pid,
+        method: "session/request_permission",
+        params: {
+          sessionId: msg.params.sessionId,
+          toolCall: { title: "edit_file" },
+          options: [
+            { optionId: "allow_once", name: "Allow", kind: "allow_once" },
+            { optionId: "reject_once", name: "Reject", kind: "reject_once" }
+          ]
+        }
+      });
+    }
+  }
+});
+`,
+    "utf8",
+  );
+  return scriptPath;
+}
+
+describe("Stage 5: Bidirectional ACP Protocol & Multi-Harness DAG Pipeline", () => {
+  it("communicates with an external ACP agent over real stdio NDJSON (initialize, session/new, prompt, streaming updates, permission policy)", async () => {
+    const dir = makeTempDir("dancoder-acp-client-");
+    const mockScript = writeMockAcpAgentScript(dir, "mock-claude");
+
+    const clientAllow = new AcpClient(
+      {
+        id: "mock-claude",
+        name: "Mock Claude ACP",
+        command: process.execPath,
+        args: [mockScript],
+        permissionPolicy: "auto-allow",
+      },
+      dir,
+    );
+    const clientDeny = new AcpClient(
+      {
+        id: "mock-claude-deny",
+        name: "Mock Claude Deny",
+        command: process.execPath,
+        args: [mockScript],
+        permissionPolicy: "deny",
+      },
+      dir,
+    );
+
+    try {
+      const sid = await clientAllow.createSession(dir);
+      expect(sid).toBe("sess_mock-claude_1");
+      expect(clientAllow.getAgentInfo().name).toBe("mock-claude");
+
+      const res = await clientAllow.prompt(sid, "Refactor auth module");
+      expect(res.stopReason).toBe("end_turn");
+      expect(res.text).toBe("[mock-claude|perm=allow_once] Refactor auth module");
+      expect(res.thoughts).toBe("thinking-mock-claude");
+      expect(res.toolEvents).toEqual([{ toolName: "read_file", status: "completed" }]);
+
+      const sid2 = await clientDeny.createSession(dir);
+      const res2 = await clientDeny.prompt(sid2, "Delete file");
+      expect(res2.text).toBe("[mock-claude|perm=reject_once] Delete file");
+    } finally {
+      clientAllow.dispose();
+      clientDeny.dispose();
+      try {
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 });
+      } catch {
+        // best-effort on Windows
+      }
+    }
+  }, 15_000);
+
+  it("exposes DanCoder as a standard ACP Server (initialize -> session/new -> session/prompt -> session/update)", async () => {
+    const clientToServer = new PassThrough();
+    const serverToClient = new PassThrough();
+
+    const server = new AcpServer(clientToServer, serverToClient, {
+      createSession: () => "dc_sess_42",
+      runPrompt: async (_sid, promptText, emitUpdate) => {
+        emitUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: `Echo: ${promptText}` } });
+        return { stopReason: "end_turn" };
+      },
+    });
+    server.start();
+
+    const received: Array<Record<string, unknown>> = [];
+    let buf = "";
+    serverToClient.on("data", (chunk: Buffer) => {
+      buf += chunk.toString("utf8");
+      let nl = buf.indexOf("\n");
+      while (nl !== -1) {
+        const line = buf.slice(0, nl).trim();
+        buf = buf.slice(nl + 1);
+        nl = buf.indexOf("\n");
+        if (line) received.push(JSON.parse(line) as Record<string, unknown>);
+      }
+    });
+
+    const waitForCount = async (n: number) => {
+      for (let i = 0; i < 40 && received.length < n; i++) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+    };
+
+    clientToServer.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 1 } }) + "\n");
+    clientToServer.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "session/new", params: { cwd: process.cwd() } }) + "\n");
+    clientToServer.write(
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "session/prompt",
+        params: { sessionId: "dc_sess_42", prompt: [{ type: "text", text: "Hello ACP" }] },
+      }) + "\n",
+    );
+
+    await waitForCount(4);
+    server.dispose();
+
+    expect(received.find((m) => m.id === 1)).toMatchObject({ id: 1, result: { protocolVersion: 1, agentInfo: { name: "dancoder" } } });
+    expect(received.find((m) => m.id === 2)).toMatchObject({ id: 2, result: { sessionId: "dc_sess_42" } });
+    expect(received.find((m) => m.method === "session/update")).toMatchObject({
+      method: "session/update",
+      params: {
+        sessionId: "dc_sess_42",
+        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Echo: Hello ACP" } },
+      },
+    });
+    expect(received.find((m) => m.id === 3)).toMatchObject({ id: 3, result: { stopReason: "end_turn" } });
+  });
+
+  it("executes multi-harness DAG node workflows with parallel waves, upstream template substitution, cycle validation, and persistence", async () => {
+    const dir = makeTempDir("dancoder-acp-dag-");
+    const geminiScript = writeMockAcpAgentScript(dir, "gemini");
+    const claudeScript = writeMockAcpAgentScript(dir, "claude");
+
+    // 1. Validate cycle detection & shorthand parser
+    expect(
+      validateWorkflowDag([
+        { id: "a", name: "A", agent: "dancoder", promptTemplate: "x", dependsOn: ["b"] },
+        { id: "b", name: "B", agent: "dancoder", promptTemplate: "y", dependsOn: ["a"] },
+      ]).ok,
+    ).toBe(false);
+    expect(parsePipeShorthand("gemini -> claude-code -> codex :: 实现限流")).toEqual({
+      agents: ["gemini", "claude-code", "codex"],
+      goal: "实现限流",
+    });
+
+    const mgr = new AcpHarnessManager(
+      dir,
+      [
+        { id: "gemini", name: "Mock Gemini", command: process.execPath, args: [geminiScript] },
+        { id: "claude-code", name: "Mock Claude", command: process.execPath, args: [claudeScript] },
+      ],
+      async (prompt) => ({ text: `[dancoder-local] ${prompt}` }),
+    );
+
+    try {
+      // Save custom DAG workflow and reload
+      const saved = mgr.saveWorkflow({
+        id: "diamond-dev",
+        name: "菱形多 Harness 协同",
+        nodes: [
+          { id: "design", name: "架构设计", agent: "gemini", promptTemplate: "DESIGN:{{goal}}" },
+          { id: "impl", name: "编码实现", agent: "claude-code", dependsOn: ["design"], promptTemplate: "IMPL({{node.design.output}})" },
+          { id: "tests", name: "并行测试设计", agent: "dancoder", dependsOn: ["design"], promptTemplate: "TEST({{prev_output}})" },
+          {
+            id: "merge",
+            name: "最终验收",
+            agent: "dancoder",
+            dependsOn: ["impl", "tests"],
+            promptTemplate: "MERGE[{{node.impl.output}} + {{node.tests.output}}]",
+          },
+        ],
+      });
+      expect(saved.ok).toBe(true);
+      expect(mgr.listWorkflows().some((w) => w.id === "diamond-dev")).toBe(true);
+
+      // Run the diamond DAG workflow
+      const wf = mgr.listWorkflows().find((w) => w.id === "diamond-dev")!;
+      const report = await mgr.runPipeline({
+        workflowName: wf.name,
+        goal: "RateLimiter",
+        nodes: wf.nodes,
+      });
+
+      expect(report.ok).toBe(true);
+      expect(report.nodes).toHaveLength(4);
+      expect(report.nodes.every((n) => n.status === "done")).toBe(true);
+
+      const mergeNode = report.nodes.find((n) => n.nodeId === "merge")!;
+      expect(mergeNode.output).toContain("DESIGN:RateLimiter");
+      expect(mergeNode.output).toContain("claude|perm=allow_once");
+      expect(mergeNode.output).toContain("TEST([gemini|perm=allow_once] DESIGN:RateLimiter)");
+
+      // Run trace persisted
+      expect(fs.existsSync(path.join(dir, ".dancoder", "acp-runs", `${report.runId}.json`))).toBe(true);
+    } finally {
+      mgr.dispose();
+      try {
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 });
+      } catch {
+        // best-effort on Windows
+      }
+    }
+  }, 15_000);
+});

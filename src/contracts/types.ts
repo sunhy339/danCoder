@@ -78,6 +78,20 @@ export interface LspServerConfig {
   args?: string[];
 }
 
+export interface AcpAgentConfig {
+  id: string;
+  name: string;
+  description?: string;
+  /** Command to spawn the ACP server (omit for built-in "dancoder"). */
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  /** How to respond to `session/request_permission` from this external ACP agent. */
+  permissionPolicy?: "auto-allow" | "deny";
+  timeoutMs?: number;
+  disabled?: boolean;
+}
+
 export interface WebSearchConfig {
   tavilyApiKey?: string;
   braveApiKey?: string;
@@ -133,6 +147,7 @@ export interface DanCoderConfig {
   hooks: HookCommandRule[];
   mcpServers: McpServerConfig[];
   lspServers?: LspServerConfig[];
+  acpAgents?: AcpAgentConfig[];
   webSearch?: WebSearchConfig;
   disabledPlugins?: string[];
   pluginConfigs?: Record<string, Record<string, unknown>>;

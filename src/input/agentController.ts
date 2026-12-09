@@ -19,7 +19,7 @@ import { AgentEventBus } from "../core/eventBus.js";
 import { ContextManager, getEffectiveMaxContextTokens } from "../core/contextManager.js";
 import { checkUnmentionedSubprojectWrite } from "../core/workspaceBoundary.js";
 import { listAllAgentRoles } from "../desktop/routes/studioExtrasRoutes.js";
-import { OpenAICompatProvider } from "../core/llmProvider.js";
+import { OpenAICompatProvider, collectAssistantStep } from "../core/llmProvider.js";
 import { AnthropicNativeProvider } from "../core/anthropicProvider.js";
 import { OpenAIResponsesProvider } from "../core/responsesProvider.js";
 import { GeminiNativeProvider } from "../core/geminiProvider.js";
@@ -43,6 +43,11 @@ import { KnowledgeTelemetryStore } from "../extensions/knowledgeTelemetry.js";
 import { ConnectorService } from "../extensions/connectorService.js";
 import { AutoMemoryExtractor } from "../extensions/autoMemoryExtractor.js";
 import { AutoDreamConsolidator } from "../extensions/autoDream.js";
+import {
+  AcpHarnessManager,
+  parsePipeShorthand,
+  type AcpWorkflowNode,
+} from "../extensions/acpHarnessManager.js";
 import {
   createAdversarialReviewTool,
   formatAdversarialReviewMarkdown,
@@ -114,6 +119,7 @@ export class AgentController {
   readonly backgroundTasks: BackgroundTaskManager;
   repoMapEngine: RepoMapEngine;
   persistentLsp: PersistentLspManager;
+  acpHarness: AcpHarnessManager;
   readonly browserController: BrowserController;
   readonly fileStateTracker = new FileStateTracker();
   private readonly autoMemoryExtractor = new AutoMemoryExtractor();
@@ -212,6 +218,7 @@ export class AgentController {
     this.diagnosticsEngine = new DiagnosticsEngine(config.workspaceRoot);
     this.backgroundTasks = new BackgroundTaskManager(config.workspaceRoot);
     this.persistentLsp = new PersistentLspManager(config.workspaceRoot, config.lspServers ?? []);
+    this.acpHarness = this.createAcpHarnessManager(config.workspaceRoot);
 
     // Expose core host services to Mini-Cordis plugins via ctx.getService(...)
     this.pluginLoader.registerService("eventBus", this.eventBus);
@@ -350,6 +357,24 @@ export class AgentController {
     );
     this.reactLoop = this.createLoop();
     this.reactLoop.setCumulativeUsage(this.session.getCumulativeUsage());
+  }
+
+  private createAcpHarnessManager(workspaceRoot: string): AcpHarnessManager {
+    return new AcpHarnessManager(workspaceRoot, this.config.acpAgents ?? [], async (prompt, abortSignal) => {
+      const step = await collectAssistantStep(
+        this.provider.stream({
+          model: this.config.model,
+          reasoningEffort: this.config.reasoningEffort,
+          stablePrefix: "You are DanCoder executing a node inside a multi-harness ACP workflow. Be concise, concrete, and actionable.",
+          messages: [{ role: "user", content: prompt }],
+          tools: [],
+          abortSignal,
+        }),
+        {},
+        abortSignal,
+      );
+      return { text: step.text, sessionId: this.session.sessionId };
+    });
   }
 
   private buildProviderFromParams(params: {
@@ -561,6 +586,7 @@ export class AgentController {
         },
       }),
       createAdversarialReviewTool((args) => this.runAdversarialReview(args)),
+      ...this.acpHarness.createTools(),
       ...bgTaskTools,
       this.createAskUserQuestionTool(),
       ...this.createSessionReferenceTools(),
@@ -795,6 +821,7 @@ export class AgentController {
     this.backgroundTasks.stopAll();
     this.pluginLoader.disposeAll();
     this.persistentLsp.dispose();
+    this.acpHarness.dispose();
     void this.browserController.dispose();
     void this.autoMemoryExtractor.drainPending(2000);
     this.sandbox.dispose?.();
@@ -1372,6 +1399,8 @@ export class AgentController {
     this.backgroundTasks.setWorkspaceRoot(resolved);
     this.persistentLsp.dispose();
     this.persistentLsp = new PersistentLspManager(resolved, this.config.lspServers ?? []);
+    this.acpHarness.dispose();
+    this.acpHarness = this.createAcpHarnessManager(resolved);
 
     this.approvedContainerSubprojects.clear();
     this.session = new SessionStore(
@@ -1702,6 +1731,74 @@ export class AgentController {
             models: parsed.models,
           });
           return formatAdversarialReviewMarkdown(report);
+        },
+        handleAcpCommand: async (arg: string) => {
+          const trimmed = arg.trim();
+          if (!trimmed || trimmed === "list") {
+            return this.acpHarness.formatStatusSummary();
+          }
+          if (trimmed === "workflows") {
+            const list = this.acpHarness.listWorkflows();
+            return [
+              "### 可用 ACP 多节点工作流（DAG）",
+              ...list.map(
+                (w) =>
+                  `- **${w.id}**（${w.name}） · ${w.nodes.map((n) => `${n.name}[${n.agent}]`).join(" → ")}${w.description ? `\n  - ${w.description}` : ""}`,
+              ),
+              "",
+              "运行模板：`/acp workflow <id> <任务目标>`",
+            ].join("\n");
+          }
+          if (trimmed.startsWith("workflow ")) {
+            const rest = trimmed.slice("workflow ".length).trim();
+            const spaceIdx = rest.indexOf(" ");
+            const wfId = spaceIdx > 0 ? rest.slice(0, spaceIdx).trim() : rest;
+            const goal = spaceIdx > 0 ? rest.slice(spaceIdx + 1).trim() : "";
+            const wf = this.acpHarness.listWorkflows().find((w) => w.id === wfId);
+            if (!wf || !goal) {
+              return "用法：`/acp workflow <workflowId> <任务目标>`（可用 `/acp workflows` 查看模板 ID）";
+            }
+            const report = await this.acpHarness.runPipeline({
+              workflowName: wf.name,
+              goal,
+              nodes: wf.nodes,
+            });
+            return this.acpHarness.formatPipelineReportMarkdown(report);
+          }
+          if (trimmed.startsWith("pipe ")) {
+            const parsed = parsePipeShorthand(trimmed.slice("pipe ".length));
+            if (!parsed) {
+              return "用法：`/acp pipe gemini -> claude-code -> codex :: <任务目标>`";
+            }
+            const nodes: AcpWorkflowNode[] = parsed.agents.map((ag, idx) => ({
+              id: `step_${idx + 1}`,
+              name: `阶段 ${idx + 1}`,
+              agent: ag,
+              dependsOn: idx > 0 ? [`step_${idx}`] : [],
+              promptTemplate:
+                idx === 0
+                  ? `请完成以下目标的第 1 阶段工作：\n\n{{goal}}`
+                  : `请基于上游阶段的产出继续推进目标：\n\n[原始目标]\n{{goal}}\n\n[上游产出]\n{{prev_output}}`,
+            }));
+            const report = await this.acpHarness.runPipeline({
+              workflowName: parsed.agents.join(" → "),
+              goal: parsed.goal,
+              nodes,
+            });
+            return this.acpHarness.formatPipelineReportMarkdown(report);
+          }
+          if (trimmed.startsWith("run ")) {
+            const rest = trimmed.slice("run ".length).trim();
+            const spaceIdx = rest.indexOf(" ");
+            if (spaceIdx <= 0) {
+              return "用法：`/acp run <agentId> <任务提示>`";
+            }
+            const agentId = rest.slice(0, spaceIdx).trim();
+            const prompt = rest.slice(spaceIdx + 1).trim();
+            const res = await this.acpHarness.runAgent(agentId, prompt);
+            return `[ACP:${agentId} · ${res.stopReason} · ${(res.durationMs / 1000).toFixed(1)}s]\n\n${res.text || "(无文本输出)"}`;
+          }
+          return this.acpHarness.formatStatusSummary();
         },
         listMcpSummary: () => this.mcpClient.getStatusSummary(),
         handlePluginsCommand: async (arg: string) => {
