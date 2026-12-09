@@ -5,6 +5,7 @@ import {
   Flag,
   GitBranch,
   GitMerge,
+  Image as ImageIcon,
   Layers,
   PlayCircle,
   Repeat,
@@ -40,6 +41,8 @@ function KindMiniIcon({ kind }: { kind?: WorkflowNodeKind }) {
       return <SearchCheck className={`${cls} text-orange-600`} />;
     case "iteration":
       return <Layers className={`${cls} text-fuchsia-600`} />;
+    case "image_gen":
+      return <ImageIcon className={`${cls} text-pink-600`} />;
     default:
       return <Bot className={`${cls} text-indigo-600`} />;
   }

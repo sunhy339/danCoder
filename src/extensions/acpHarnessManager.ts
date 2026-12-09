@@ -24,6 +24,7 @@ export type AcpWorkflowNodeKind =
   | "tool"
   | "review"
   | "iteration"
+  | "image_gen"
   | "subworkflow";
 
 export type AcpNodePermissionMode = "chat" | "readonly" | "workspace-write" | "auto";
@@ -98,6 +99,9 @@ export interface AcpWorkflowNode {
   iterationSplit?: "lines" | "json_array" | "comma";
   iterationConcurrency?: number;
   iterationMaxItems?: number;
+  /** Image generation settings when kind === "image_gen". */
+  imageSize?: string;
+  imageOutputPath?: string;
   /** Sub-workflow template id when kind === "subworkflow". */
   subWorkflowId?: string;
   /** Optional provider name override when agent === "dancoder". */
@@ -432,6 +436,60 @@ export const BUILTIN_ACP_WORKFLOWS: AcpWorkflowDefinition[] = [
         permissionMode: "readonly",
         dependsOn: ["run_tests"],
         promptTemplate: "请对当前实现进行严格的安全、边界条件与回归审查：\n\n[原始目标]\n{{goal}}\n\n[测试输出]\n{{node.run_tests.output}}",
+      },
+    ],
+  },
+  {
+    id: "ai-image-asset",
+    name: "AI 生图素材流水线（提示词润色 → 图片生成 → 下游交付）",
+    description: "纯推理扩写高质量画面提示词，调用生图节点产出图片文件，并将 image_path 与 markdown 传给下游使用",
+    builtin: true,
+    nodes: [
+      {
+        id: "start",
+        name: "素材需求",
+        kind: "start",
+        agent: "dancoder",
+        promptTemplate: "",
+        inputSchema: [
+          {
+            key: "style",
+            label: "美术风格",
+            type: "select",
+            defaultValue: "精致现代扁平插画",
+            options: ["精致现代扁平插画", "暗黑赛博朋克", "奇幻卡牌厚涂", "极简苹果产品摄影"],
+          },
+          { key: "save_path", label: "保存路径（可选）", type: "text", defaultValue: "", placeholder: "留空自动生成到 assets/" },
+        ],
+      },
+      {
+        id: "prompt_polish",
+        name: "提示词扩写",
+        kind: "agent",
+        agent: "dancoder",
+        permissionMode: "chat",
+        dependsOn: ["start"],
+        promptTemplate:
+          "请将以下视觉需求扩写成一段高质量、细节丰富的英文绘画提示词（仅输出最终英文提示词本身，不要解释）：\n\n主题：{{goal}}\n风格：{{input.style}}",
+      },
+      {
+        id: "gen_img",
+        name: "图片生成",
+        kind: "image_gen",
+        agent: "dancoder",
+        dependsOn: ["prompt_polish"],
+        imageSize: "1024x1024",
+        imageOutputPath: "{{input.save_path}}",
+        promptTemplate: "{{node.prompt_polish.text}}",
+      },
+      {
+        id: "end",
+        name: "图文交付",
+        kind: "end",
+        agent: "dancoder",
+        dependsOn: ["gen_img"],
+        promptTemplate:
+          "### 🎨 已生成图片素材\n\n{{node.gen_img.markdown}}\n\n- **工作区路径**：`{{node.gen_img.image_path}}`\n- **使用提示词**：`{{node.gen_img.prompt}}`",
       },
     ],
   },
@@ -1508,6 +1566,60 @@ export class AcpHarnessManager {
               note: decision.note ?? "",
               text: upstreamPreview,
               isSuccess: true,
+            },
+            durationMs: Date.now() - nodeStart,
+          };
+          opts.emit?.({ type: "node_done", result: doneRes });
+          return doneRes;
+        }
+
+        if (kind === "image_gen") {
+          if (!this.hooks?.runTool) {
+            throw new Error("当前运行环境未挂载工具执行器（localToolRunner），无法调用图片生成");
+          }
+          const renderedPrompt = renderNodePrompt(
+            node.promptTemplate || node.contextVariable || "{{prev_output}}",
+            goal,
+            outputsById,
+            deps,
+            renderExtra,
+          ).trim() || goal;
+          const renderedOutPath = node.imageOutputPath?.trim()
+            ? renderNodePrompt(node.imageOutputPath.trim(), goal, outputsById, deps, renderExtra).trim()
+            : undefined;
+          const size = node.imageSize?.trim() || "1024x1024";
+          lastRenderedInput = clipInput(
+            `提示词：${renderedPrompt}\n尺寸：${size}${renderedOutPath ? `\n保存路径：${renderedOutPath}` : ""}`,
+          );
+          emitProgress(`调用生图工具 (${size})...`);
+          const toolArgs: Record<string, unknown> = { prompt: renderedPrompt, size };
+          if (renderedOutPath) toolArgs.output_path = renderedOutPath;
+          const res = await this.hooks.runTool("generate_image", toolArgs, opts.abortSignal);
+          if (!res.ok) {
+            throw new Error(res.output || "图片生成失败");
+          }
+          // Extract saved workspace-relative image path from generate_image output (e.g. ![...](assets/xxx.png))
+          const mdImgMatch = /!\[[^\]]*\]\(([^)]+)\)/.exec(res.output);
+          const pathMatch = /(?:saved to|已保存至|路径[:：])\s*`?([^\s`)\n]+\.(?:png|jpg|jpeg|webp))`?/i.exec(res.output);
+          const imagePath = (mdImgMatch?.[1] || pathMatch?.[1] || renderedOutPath || "").trim();
+          const markdown = mdImgMatch?.[0] || (imagePath ? `![${node.name}](${imagePath})` : res.output);
+          emitProgress(imagePath ? `生图完成：${imagePath}` : "生图完成");
+          const doneRes: AcpNodeRunResult = {
+            nodeId: node.id,
+            name: node.name,
+            agent: "image_gen",
+            status: "done",
+            renderedInput: lastRenderedInput,
+            progressLogs: progressLogs.length > 0 ? progressLogs : undefined,
+            output: res.output,
+            outputs: {
+              image_path: imagePath,
+              markdown,
+              text: res.output,
+              prompt: renderedPrompt,
+              changed_files: imagePath ? [imagePath] : [],
+              isSuccess: true,
+              errorBody: "",
             },
             durationMs: Date.now() - nodeStart,
           };

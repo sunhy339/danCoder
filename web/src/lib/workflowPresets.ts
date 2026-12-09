@@ -9,7 +9,8 @@ export type WorkflowNodeKind =
   | "end"
   | "tool"
   | "review"
-  | "iteration";
+  | "iteration"
+  | "image_gen";
 
 export type NodePermissionMode = "chat" | "readonly" | "workspace-write" | "auto";
 
@@ -145,6 +146,14 @@ export const NODE_OUTPUT_SCHEMA: Record<WorkflowNodeKind, OutputFieldSpec[]> = {
   iteration: [
     { key: "text", type: "String", desc: "全部条目并发处理后的汇总结果" },
     { key: "isSuccess", type: "Boolean", desc: "批量迭代是否全部完成" },
+  ],
+  image_gen: [
+    { key: "image_path", type: "String", desc: "生成图片的工作区相对路径（下游代码/文档可直接引用）" },
+    { key: "markdown", type: "String", desc: "Markdown 图片预览语法（End 节点可直接内联展示）" },
+    { key: "changed_files", type: "Array[File]", desc: "生成的图片文件路径清单" },
+    { key: "prompt", type: "String", desc: "实际渲染使用的绘画提示词" },
+    { key: "isSuccess", type: "Boolean", desc: "是否生成成功" },
+    { key: "errorBody", type: "String", desc: "失败时的错误详情" },
   ],
   end: [
     { key: "text", type: "String", desc: "最终交付报告正文" },

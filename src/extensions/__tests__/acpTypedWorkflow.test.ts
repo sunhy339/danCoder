@@ -122,4 +122,78 @@ describe("AcpHarnessManager typed I/O outputs, variable resolution & condition r
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("executes image_gen node and passes image_path & markdown to downstream nodes", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-acp-img-"));
+    try {
+      const toolCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
+      const mgr = new AcpHarnessManager(
+        tmpDir,
+        [],
+        async (prompt) => ({ text: `DOWNSTREAM_USED:${prompt}` }),
+        {
+          runTool: async (name, args) => {
+            toolCalls.push({ name, args });
+            return {
+              ok: true,
+              output: `Image generated and saved to \`assets/hero.png\`\n\n![hero](assets/hero.png)`,
+            };
+          },
+        },
+      );
+
+      const report = await mgr.runPipeline({
+        workflowName: "img-flow-test",
+        goal: "a glowing cyberpunk cat",
+        nodes: [
+          { id: "start", name: "开始", kind: "start", agent: "dancoder", dependsOn: [], promptTemplate: "" },
+          {
+            id: "gen_img",
+            name: "图片生成",
+            kind: "image_gen",
+            agent: "dancoder",
+            dependsOn: ["start"],
+            imageSize: "1536x1024",
+            imageOutputPath: "assets/hero.png",
+            promptTemplate: "Draw {{goal}}",
+          },
+          {
+            id: "use_img",
+            name: "下游使用图片",
+            kind: "agent",
+            agent: "dancoder",
+            permissionMode: "chat",
+            dependsOn: ["gen_img"],
+            promptTemplate: "PATH={{node.gen_img.image_path}} MD={{node.gen_img.markdown}}",
+          },
+          {
+            id: "end",
+            name: "交付",
+            kind: "end",
+            agent: "dancoder",
+            dependsOn: ["use_img"],
+            promptTemplate: "{{node.use_img.text}}",
+          },
+        ],
+      });
+
+      expect(report.ok).toBe(true);
+      expect(toolCalls).toEqual([
+        {
+          name: "generate_image",
+          args: { prompt: "Draw a glowing cyberpunk cat", size: "1536x1024", output_path: "assets/hero.png" },
+        },
+      ]);
+      const imgRes = report.nodes.find((n) => n.nodeId === "gen_img");
+      expect(imgRes?.outputs?.image_path).toBe("assets/hero.png");
+      expect(imgRes?.outputs?.markdown).toBe("![hero](assets/hero.png)");
+      expect(imgRes?.outputs?.changed_files).toEqual(["assets/hero.png"]);
+
+      const useRes = report.nodes.find((n) => n.nodeId === "use_img");
+      expect(useRes?.output).toContain("PATH=assets/hero.png");
+      expect(useRes?.output).toContain("MD=![hero](assets/hero.png)");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

@@ -39,6 +39,7 @@ import {
   GitFork,
   GitMerge,
   History,
+  Image as ImageIcon,
   Layers,
   LayoutGrid,
   Loader2,
@@ -157,6 +158,8 @@ interface AcpWorkflowNode {
   iterationSplit?: "lines" | "json_array" | "comma";
   iterationConcurrency?: number;
   iterationMaxItems?: number;
+  imageSize?: string;
+  imageOutputPath?: string;
   position?: { x: number; y: number };
 }
 
@@ -244,6 +247,11 @@ const NODE_CONTRACT_GUIDE: Record<
     what: "将上游列表（按行/逗号/JSON数组）拆分成多条，并发让 AI 逐条处理并汇总。",
     input: "自动拆分直接上游输出，每条作为 {{iter.item}} 传入指令。",
     output: "全部条目的处理结果按序号拼接后流向下游。",
+  },
+  image_gen: {
+    what: "调用模型配置中启用的生图接口生成图片并自动保存到工作区。",
+    input: "画面提示词（可直接引用上游 AI 润色后的提示词）+ 尺寸与保存路径。",
+    output: "产出 image_path 与 markdown 图片语法，下游 Agent 或 End 节点可直接引用展示或写入代码。",
   },
   approval: {
     what: "人工审批门控：运行到此节点自动暂停，弹出上游产物由你决定放行或驳回。",
@@ -413,6 +421,14 @@ function getKindMeta(kind: WorkflowNodeKind): {
         minimap: "#c026d3",
         Icon: Layers,
       };
+    case "image_gen":
+      return {
+        label: "图片生成",
+        headerBg: "bg-pink-50/75 border-b border-pink-100",
+        iconBg: "bg-pink-600 text-white",
+        minimap: "#db2777",
+        Icon: ImageIcon,
+      };
     default:
       return {
         label: "AI Agent",
@@ -437,7 +453,8 @@ const NODE_KIND_MENU: Array<{
   desc: string;
   Icon: React.FC<{ className?: string }>;
 }> = [
-  { kind: "agent", label: "AI Agent", desc: "多 Harness / 独立模型", Icon: Bot },
+  { kind: "agent", label: "AI Agent", desc: "纯推理 / 读代码 / 改代码", Icon: Bot },
+  { kind: "image_gen", label: "图片生成", desc: "文生图并输出路径给下游", Icon: ImageIcon },
   { kind: "loop", label: "自愈循环 Loop", desc: "写代码→跑测试→失败自动修", Icon: Repeat },
   { kind: "iteration", label: "批量迭代 Map", desc: "拆分列表并发逐项处理", Icon: Layers },
   { kind: "condition", label: "IF / ELSE 分支", desc: "绿口(通过) / 红口(未通过)", Icon: GitBranch },
@@ -907,6 +924,10 @@ function getNodePreviewText(node: AcpWorkflowNode): string {
     const mode = node.iterationSplit === "json_array" ? "JSON数组" : node.iterationSplit === "comma" ? "逗号分隔" : "按行拆分";
     return `${mode} · 并发 ${node.iterationConcurrency ?? 3} · 上限 ${node.iterationMaxItems ?? 10} 项`;
   }
+  if (kind === "image_gen") {
+    const sz = node.imageSize || "1024x1024";
+    return `尺寸 ${sz}${node.imageOutputPath ? ` · 保存至 ${node.imageOutputPath}` : " · 自动保存到 assets/"}`;
+  }
   return node.promptTemplate.replace(/\s+/g, " ").trim();
 }
 
@@ -1179,6 +1200,13 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
           iterationConcurrency: 3,
           iterationMaxItems: 10,
           promptTemplate: "请针对第 {{iter.index}} 项条目完成分析与处理：\n\n{{iter.item}}",
+        },
+        image_gen: {
+          name: `图片生成 ${idx}`,
+          agent: "dancoder",
+          imageSize: "1024x1024",
+          imageOutputPath: "",
+          promptTemplate: "{{prev_output}}",
         },
       };
 
@@ -3341,6 +3369,51 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                         />
                         <span>仅审查暂存区（git diff --staged）</span>
                       </label>
+                    </div>
+                  )}
+
+                  {/* IMAGE_GEN Node */}
+                  {selectedKind === "image_gen" && (
+                    <div className="space-y-3">
+                      <div className="rounded-xl border border-pink-200 bg-pink-50/50 p-2.5 text-[11px] text-pink-900">
+                        调用「设置 → 模型配置」中已开启的图片生成接口；生成的图片路径 <code className="font-mono">image_path</code> 与预览 <code className="font-mono">markdown</code> 可直接被下游节点引用。
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-zinc-500">图片尺寸</label>
+                          <select
+                            value={selectedNode.imageSize ?? "1024x1024"}
+                            onChange={(e) => handleUpdateNode(selectedNode.id, { imageSize: e.target.value })}
+                            className="w-full rounded-xl border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[11.5px] outline-none"
+                          >
+                            <option value="1024x1024">1024x1024（方图）</option>
+                            <option value="1536x1024">1536x1024（横版 3:2）</option>
+                            <option value="1024x1536">1024x1536（竖版 2:3）</option>
+                            <option value="1792x1024">1792x1024（宽屏 16:9）</option>
+                          </select>
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-zinc-500">保存路径（可选）</label>
+                          <input
+                            type="text"
+                            spellCheck={false}
+                            value={selectedNode.imageOutputPath ?? ""}
+                            onChange={(e) => handleUpdateNode(selectedNode.id, { imageOutputPath: e.target.value })}
+                            placeholder="留空自动保存到 assets/"
+                            className="w-full rounded-xl border border-zinc-200 px-2.5 py-1.5 font-mono text-[11.5px] outline-none"
+                          />
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-medium text-zinc-500">画面提示词（按 / 可引用上游扩写结果）</label>
+                        <VariablePromptEditor
+                          value={selectedNode.promptTemplate}
+                          onChange={(next) => handleUpdateNode(selectedNode.id, { promptTemplate: next })}
+                          variables={availableVars}
+                          placeholder="输入画面描述，或按 / 引用上游提示词节点输出..."
+                          minRows={4}
+                        />
+                      </div>
                     </div>
                   )}
 
