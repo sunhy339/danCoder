@@ -108,6 +108,10 @@ export interface AcpNodeRunResult {
   agent: string;
   status: "done" | "error" | "skipped";
   output: string;
+  /** Rendered input / prompt / command actually received by this node (truncated to 8KB for UI inspection). */
+  renderedInput?: string;
+  /** Optional workspace-relative file path written by an End node. */
+  outputFilePath?: string;
   error?: string;
   durationMs: number;
   sessionId?: string;
@@ -123,6 +127,10 @@ export interface AcpPipelineRunReport {
   runId: string;
   workflowName: string;
   goal: string;
+  /** Snapshot of structured Start-node inputs used for this run (enables one-click reproduction). */
+  inputs?: Record<string, string>;
+  /** Final deliverable output (from the End node or the last completed node). */
+  finalOutput?: string;
   createdAt: number;
   durationMs: number;
   ok: boolean;
@@ -1014,6 +1022,8 @@ export class AcpHarnessManager {
     opts.emit?.({ type: "node_start", nodeId: node.id, name: node.name, agent: kind === "agent" ? node.agent : kind });
 
     let lastError = "";
+    let lastRenderedInput = "";
+    const clipInput = (s: string): string => (s.length > 8000 ? `${s.slice(0, 8000)}\n...(输入已截断)` : s);
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
         if (kind === "start") {
@@ -1022,11 +1032,13 @@ export class AcpHarnessManager {
             `目标：${goal}`,
             ...entries.map(([k, v]) => `- ${k}: ${v}`),
           ].join("\n");
+          lastRenderedInput = clipInput(summary);
           const doneRes: AcpNodeRunResult = {
             nodeId: node.id,
             name: node.name,
             agent: "start",
             status: "done",
+            renderedInput: lastRenderedInput,
             output: summary,
             durationMs: Date.now() - nodeStart,
           };
@@ -1039,6 +1051,9 @@ export class AcpHarnessManager {
           const available = deps
             .filter((d) => outputsById.has(d))
             .map((d) => ({ id: d, text: outputsById.get(d) ?? "" }));
+          lastRenderedInput = clipInput(
+            `合并策略：${strategy}\n收到 ${available.length} 路上游输出：${available.map((a) => a.id).join(", ") || "(无)"}`,
+          );
           let merged = "";
           if (strategy === "first_success") {
             merged = available[0]?.text ?? "";
@@ -1054,6 +1069,7 @@ export class AcpHarnessManager {
             name: node.name,
             agent: "merge",
             status: "done",
+            renderedInput: lastRenderedInput,
             output: merged,
             durationMs: Date.now() - nodeStart,
           };
@@ -1064,6 +1080,7 @@ export class AcpHarnessManager {
         if (kind === "end") {
           const tpl = (node.promptTemplate ?? "").trim() || "{{prev_output}}";
           const finalOutput = renderNodePrompt(tpl, goal, outputsById, deps, renderExtra);
+          lastRenderedInput = clipInput(finalOutput);
           let fileNote = "";
           const outRel = (node.outputFilePath ?? "").trim();
           if (outRel) {
@@ -1081,6 +1098,8 @@ export class AcpHarnessManager {
             name: node.name,
             agent: "end",
             status: "done",
+            renderedInput: lastRenderedInput,
+            outputFilePath: outRel || undefined,
             output: `${finalOutput}${fileNote}`,
             durationMs: Date.now() - nodeStart,
           };
@@ -1093,6 +1112,7 @@ export class AcpHarnessManager {
           if (!cmdTemplate) throw new Error("Shell 节点未配置执行命令");
           const renderedCmd = renderNodePrompt(cmdTemplate, goal, outputsById, deps, renderExtra);
           const cwd = this.resolveNodeCwd(node.cwd);
+          lastRenderedInput = clipInput(`$ ${renderedCmd}\n(工作目录: ${cwd})`);
           const res = await runShellCommand(renderedCmd, {
             cwd,
             timeoutMs: node.timeoutMs ?? 120_000,
@@ -1113,6 +1133,7 @@ export class AcpHarnessManager {
             name: node.name,
             agent: "shell",
             status: "done",
+            renderedInput: lastRenderedInput,
             output: combined,
             durationMs: Date.now() - nodeStart,
           };
@@ -1124,6 +1145,7 @@ export class AcpHarnessManager {
           const upstreamText = renderNodePrompt("{{prev_output}}", goal, outputsById, deps, renderExtra) || goal;
           const pattern = (node.conditionPattern ?? "").trim();
           const mode = node.conditionMode ?? "contains";
+          lastRenderedInput = clipInput(`判断规则：${mode}${pattern ? ` ("${pattern}")` : ""}\n\n[待判断的上游文本]\n${upstreamText}`);
           let matched = true;
           if (mode === "non_empty") {
             matched = upstreamText.trim().length > 0;
@@ -1145,6 +1167,7 @@ export class AcpHarnessManager {
             agent: "condition",
             status: "done",
             branchResult,
+            renderedInput: lastRenderedInput,
             output: upstreamText,
             durationMs: Date.now() - nodeStart,
           };
@@ -1178,6 +1201,7 @@ export class AcpHarnessManager {
               loopIteration: iter,
               loopLastError,
             });
+            lastRenderedInput = clipInput(rendered);
             const prompt = `${buildPermissionPrefix(node.permissionMode)}${rendered}`;
             const agentRes = await this.runAgent(node.agent, prompt, {
               cwd,
@@ -1248,6 +1272,7 @@ export class AcpHarnessManager {
             agent: `loop:${node.agent}`,
             status: "done",
             iterations: actualIter,
+            renderedInput: lastRenderedInput || undefined,
             output: summary,
             durationMs: Date.now() - nodeStart,
           };
@@ -1291,6 +1316,7 @@ export class AcpHarnessManager {
             name: node.name,
             agent: "approval",
             status: "done",
+            renderedInput: clipInput(upstreamPreview),
             output: decision.note
               ? `[人工已批准] ${decision.note}\n\n${upstreamPreview}`
               : upstreamPreview || "[人工已批准继续]",
@@ -1331,6 +1357,7 @@ export class AcpHarnessManager {
           } catch (e) {
             throw new Error(`工具参数 JSON 解析失败：${(e as Error).message}`);
           }
+          lastRenderedInput = clipInput(`${toolName}(${JSON.stringify(parsedArgs, null, 2)})`);
           const res = await this.hooks.runTool(toolName, parsedArgs, opts.abortSignal);
           if (!res.ok) {
             throw new Error(res.output || `工具 ${toolName} 执行失败`);
@@ -1340,6 +1367,7 @@ export class AcpHarnessManager {
             name: node.name,
             agent: `tool:${toolName}`,
             status: "done",
+            renderedInput: lastRenderedInput,
             output: res.output,
             durationMs: Date.now() - nodeStart,
           };
@@ -1482,6 +1510,7 @@ export class AcpHarnessManager {
 
         // Default: kind === "agent"
         const rendered = renderNodePrompt(node.promptTemplate || "{{goal}}", goal, outputsById, deps, renderExtra);
+        lastRenderedInput = clipInput(rendered);
         const prompt = `${buildPermissionPrefix(node.permissionMode)}${rendered}`;
         const cwd = this.resolveNodeCwd(node.cwd);
         const res = await this.runAgent(node.agent, prompt, {
@@ -1496,6 +1525,7 @@ export class AcpHarnessManager {
           name: node.name,
           agent: node.agent,
           status: "done",
+          renderedInput: lastRenderedInput,
           output: res.text,
           durationMs: Date.now() - nodeStart,
           sessionId: res.sessionId,
@@ -1523,6 +1553,7 @@ export class AcpHarnessManager {
       name: node.name,
       agent: kind === "agent" ? node.agent : kind,
       status: "error",
+      renderedInput: lastRenderedInput || undefined,
       output: "",
       error: maxAttempts > 1 ? `[重试 ${maxAttempts - 1} 次后失败] ${lastError}` : lastError,
       durationMs: Date.now() - nodeStart,
@@ -1753,10 +1784,14 @@ export class AcpHarnessManager {
     this.activeRunControllers.delete(runId);
     opts.abortSignal?.removeEventListener("abort", onExternalAbort);
 
+    const endDone = [...orderedResults].reverse().find((r) => r.agent === "end" && r.status === "done");
+    const lastDone = [...orderedResults].reverse().find((r) => r.status === "done");
     const report: AcpPipelineRunReport = {
       runId,
       workflowName: wfName,
       goal: opts.goal,
+      inputs: Object.keys(mergedInputs).length > 0 ? mergedInputs : undefined,
+      finalOutput: (endDone ?? lastDone)?.output || undefined,
       createdAt: Date.now(),
       durationMs: Date.now() - startMs,
       ok: !orderedResults.some((r) => r.status === "error") && !opts.abortSignal?.aborted,

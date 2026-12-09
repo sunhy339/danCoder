@@ -1349,7 +1349,12 @@ export const App: React.FC = () => {
                             }}
                           />
                         ) : activeView === "workflows" ? (
-                          <AcpWorkflowStudio />
+                          <AcpWorkflowStudio
+                            onSendToChat={(text) => {
+                              setActiveView("chat");
+                              setInput(text);
+                            }}
+                          />
                         ) : (
                           <SettingsView
                             state={state}

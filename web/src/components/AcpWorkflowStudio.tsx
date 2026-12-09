@@ -22,13 +22,17 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import {
+  ArrowRight,
   Bot,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Circle,
   Copy,
   Download,
   FastForward,
+  FileText,
   Flag,
   FolderOpen,
   GitBranch,
@@ -38,12 +42,14 @@ import {
   Layers,
   LayoutGrid,
   Loader2,
+  MessageSquare,
   Pin,
   PinOff,
   Play,
   PlayCircle,
   Plus,
   Repeat,
+  RotateCcw,
   Save,
   SearchCheck,
   ShieldAlert,
@@ -69,6 +75,7 @@ import {
   type NodePermissionMode,
   type WorkflowNodeKind,
 } from "../lib/workflowPresets";
+import { MarkdownView } from "./MarkdownView";
 import { VariablePromptEditor } from "./ui/VariablePromptEditor";
 
 interface AcpAgentStatus {
@@ -152,6 +159,8 @@ interface AcpNodeRunResult {
   agent: string;
   status: "done" | "error" | "skipped";
   output: string;
+  renderedInput?: string;
+  outputFilePath?: string;
   error?: string;
   durationMs: number;
   branchResult?: "true" | "false";
@@ -163,11 +172,78 @@ interface AcpPipelineRunReport {
   runId: string;
   workflowName: string;
   goal: string;
+  inputs?: Record<string, string>;
+  finalOutput?: string;
   createdAt?: number;
   durationMs: number;
   ok: boolean;
   nodes: AcpNodeRunResult[];
 }
+
+export interface AcpWorkflowStudioProps {
+  onSendToChat?: (text: string) => void;
+}
+
+const NODE_CONTRACT_GUIDE: Record<
+  WorkflowNodeKind,
+  { what: string; input: string; output: string }
+> = {
+  start: {
+    what: "整条工作流的入口：收集本次「任务目标」和下方自定义表单参数。",
+    input: "画布底部输入框 +「参数」表单，或聊天窗口发送 /wf 命令传入。",
+    output: "自动转为 {{goal}} 与 {{input.键名}}，供下游所有节点直接引用。",
+  },
+  agent: {
+    what: "调用指定 AI 引擎（DanCoder / Claude / Codex / Gemini）阅读或修改代码并生成结果。",
+    input: "通过指令里的变量胶囊接收 {{goal}}、入参字段与上游节点产出。",
+    output: "本节点生成的回复/结论文本，自动作为下游的 {{prev_output}}。",
+  },
+  loop: {
+    what: "自愈循环：AI 改完代码后自动跑验证命令，失败则把报错喂回 AI 继续修，直到通过或达上限。",
+    input: "任务目标 + 上游方案；每轮失败后自动附带上一轮报错日志。",
+    output: "最终通过（PASS）或达上限（FAIL）的总结与验证命令输出。",
+  },
+  condition: {
+    what: "按规则检查上游文本（包含/正则/非空等），决定走「通过」还是「未通过」分支。",
+    input: "自动读取直接上游节点的输出文本（若上游设了“失败继续”，也会收到报错文本）。",
+    output: "原样透传上游文本，仅激活命中的那条分支，未命中分支自动跳过。",
+  },
+  shell: {
+    what: "在工作区终端直接执行测试、构建、Git 等确定性命令（不消耗模型 Token）。",
+    input: "命令中可引用 {{goal}} 或上游变量；在「高级策略」可指定子目录。",
+    output: "命令退出码 + 标准输出/错误日志（退出码非 0 视为失败）。",
+  },
+  tool: {
+    what: "直接调用已连接的 MCP 工具或内置工具，执行确定性外部操作。",
+    input: "JSON 参数中支持用变量引用任务目标和上游产出。",
+    output: "工具返回的原始文本/JSON 结果，流向下一节点。",
+  },
+  review: {
+    what: "并行启动安全边界、逻辑架构、测试性能 3 视角对抗审查当前代码变更。",
+    input: "直接读取工作区 Git diff（可指定对比基线或仅暂存区）。",
+    output: "去重后的结构化 Markdown 缺陷报告。",
+  },
+  iteration: {
+    what: "将上游列表（按行/逗号/JSON数组）拆分成多条，并发让 AI 逐条处理并汇总。",
+    input: "自动拆分直接上游输出，每条作为 {{iter.item}} 传入指令。",
+    output: "全部条目的处理结果按序号拼接后流向下游。",
+  },
+  approval: {
+    what: "人工审批门控：运行到此节点自动暂停，弹出上游产物由你决定放行或驳回。",
+    input: "展示直接上游节点的产出预览，供人工把关。",
+    output: "通过后附带你的批注继续向下流转；驳回则中止后续节点。",
+  },
+  merge: {
+    what: "并行汇聚：等待多条并行上游分支全部完成后，将结果合并成一份数据。",
+    input: "接收所有连入本节点的并行上游分支产出。",
+    output: "按“分节拼接 / 首个成功 / JSON”策略合并后的文本。",
+  },
+  end: {
+    what: "流水线终点：整理最终交付报告，并可选择自动保存到工作区文件。",
+    input: "可编排多个上游结果，留空则直接透传上游汇总内容。",
+    output: "展示在「交付结果」报告页，并可一键复制到剪贴板或发回对话。",
+  },
+};
 
 interface PendingApprovalState {
   runId: string;
@@ -804,7 +880,7 @@ function getNodePreviewText(node: AcpWorkflowNode): string {
   return node.promptTemplate.replace(/\s+/g, " ").trim();
 }
 
-const AcpWorkflowStudioInner: React.FC = () => {
+const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat }) => {
   const { fitView } = useReactFlow();
   const [agents, setAgents] = useState<AcpAgentStatus[]>([]);
   const [availableModels, setAvailableModels] = useState<AcpModelOption[]>([]);
@@ -859,6 +935,10 @@ const AcpWorkflowStudioInner: React.FC = () => {
   const [liveStates, setLiveStates] = useState<Record<string, LiveNodeState>>({});
   const [liveProgress, setLiveProgress] = useState<Record<string, string>>({});
   const [liveResults, setLiveResults] = useState<Record<string, AcpNodeRunResult>>({});
+  const [lastRunReport, setLastRunReport] = useState<AcpPipelineRunReport | null>(null);
+  const [resultDrawerOpen, setResultDrawerOpen] = useState(false);
+  const [outputViewMode, setOutputViewMode] = useState<"markdown" | "raw">("markdown");
+  const [showRenderedInput, setShowRenderedInput] = useState(false);
   const [pendingApproval, setPendingApproval] = useState<PendingApprovalState | null>(null);
   const [approvalNote, setApprovalNote] = useState("");
   const [resolvingApproval, setResolvingApproval] = useState(false);
@@ -869,6 +949,7 @@ const AcpWorkflowStudioInner: React.FC = () => {
   useEscapeKey(aiModalOpen, () => setAiModalOpen(false));
   useEscapeKey(addDockMenuOpen, () => setAddDockMenuOpen(false));
   useEscapeKey(historyOpen, () => setHistoryOpen(false));
+  useEscapeKey(resultDrawerOpen, () => setResultDrawerOpen(false));
 
   const loadRunHistory = useCallback(async () => {
     try {
@@ -1308,15 +1389,22 @@ const AcpWorkflowStudioInner: React.FC = () => {
         const branch = isCondSrc ? node.dependsOnBranches?.[depId] ?? "true" : undefined;
         const isActiveFlow = targetState === "running" || targetState === "waiting_approval";
         const isCompletedFlow = srcState === "done" && targetState === "done";
+        const isIncomingToSelected = Boolean(selectedNodeId) && node.id === selectedNodeId;
+        const isOutgoingFromSelected = Boolean(selectedNodeId) && depId === selectedNodeId;
+        const isRelatedToSelected = isIncomingToSelected || isOutgoingFromSelected;
         const strokeColor = isActiveFlow
           ? "#2563eb"
-          : isCompletedFlow
-            ? "#10b981"
-            : branch === "true"
-              ? "#10b981"
-              : branch === "false"
-                ? "#f43f5e"
-                : "#94a3b8";
+          : isIncomingToSelected
+            ? "#2563eb"
+            : isOutgoingFromSelected
+              ? "#059669"
+              : isCompletedFlow
+                ? "#10b981"
+                : branch === "true"
+                  ? "#10b981"
+                  : branch === "false"
+                    ? "#f43f5e"
+                    : "#94a3b8";
 
         edges.push({
           id: `${depId}->${node.id}`,
@@ -1324,18 +1412,22 @@ const AcpWorkflowStudioInner: React.FC = () => {
           source: depId,
           sourceHandle: branch,
           target: node.id,
-          animated: isActiveFlow,
-          style: { stroke: strokeColor, strokeWidth: isActiveFlow ? 2.4 : 1.75 },
+          animated: isActiveFlow || isRelatedToSelected,
+          style: {
+            stroke: strokeColor,
+            strokeWidth: isActiveFlow || isRelatedToSelected ? 2.4 : 1.75,
+            opacity: selectedNodeId && !isRelatedToSelected && !isActiveFlow ? 0.42 : 1,
+          },
           markerEnd: { type: MarkerType.ArrowClosed, color: strokeColor, width: 16, height: 16 },
           data: {
-            branchLabel: branch === "true" ? "True" : branch === "false" ? "False" : undefined,
+            branchLabel: branch === "true" ? "通过" : branch === "false" ? "未通过" : undefined,
             onDeleteEdge: handleDeleteEdgePair,
           },
         });
       }
     }
     return edges;
-  }, [draft.nodes, liveStates, liveResults, handleDeleteEdgePair]);
+  }, [draft.nodes, liveStates, liveResults, selectedNodeId, handleDeleteEdgePair]);
 
   const resetRunVisuals = () => {
     setLiveStates({});
@@ -1609,17 +1701,24 @@ const AcpWorkflowStudioInner: React.FC = () => {
     }
   };
 
-  const handleRunPipeline = async (overridePinned?: Record<string, string>) => {
-    const cleanGoal = goal.trim();
-    if (!cleanGoal || running) {
-      if (!cleanGoal) toast.error("请先在底部输入本次流水线的任务目标");
+  const handleRunPipeline = async (
+    overridePinned?: Record<string, string>,
+    overrideParams?: { goal?: string; inputs?: Record<string, string> },
+  ) => {
+    const effectiveGoal = (overrideParams?.goal ?? goal).trim();
+    const effectiveInputs = overrideParams?.inputs ?? formInputs;
+    if (!effectiveGoal || running) {
+      if (!effectiveGoal) toast.error("请先在底部输入本次流水线的任务目标");
       return;
     }
+    if (overrideParams?.goal !== undefined) setGoal(overrideParams.goal);
+    if (overrideParams?.inputs !== undefined) setFormInputs(overrideParams.inputs);
     runAbortRef.current?.abort();
     const ac = new AbortController();
     runAbortRef.current = ac;
     setRunning(true);
     setFormInputsOpen(false);
+    setResultDrawerOpen(false);
     resetRunVisuals();
 
     const effectivePinned = overridePinned ?? pinnedOutputs;
@@ -1630,8 +1729,8 @@ const AcpWorkflowStudioInner: React.FC = () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           workflowName: draft.name,
-          goal: cleanGoal,
-          inputs: formInputs,
+          goal: effectiveGoal,
+          inputs: effectiveInputs,
           pinnedOutputs: Object.keys(effectivePinned).length > 0 ? effectivePinned : undefined,
           nodes: draft.nodes,
         }),
@@ -1714,9 +1813,19 @@ const AcpWorkflowStudioInner: React.FC = () => {
       }
 
       if (finalReport) {
+        setLastRunReport(finalReport);
         void loadRunHistory();
-        if (finalReport.ok) toast.success("流水线执行完成");
-        else toast.error("流水线部分节点失败，点击节点查看产出");
+        if (finalReport.ok) {
+          toast.success("流水线执行完成，已生成交付结果");
+          setResultDrawerOpen(true);
+        } else {
+          const firstErr = finalReport.nodes.find((n) => n.status === "error");
+          if (firstErr) {
+            setSelectedNodeId(firstErr.nodeId);
+            setInspectorTab("output");
+          }
+          toast.error("流水线部分节点失败，已保留上游缓存结果，可直接续跑");
+        }
       }
     } catch (err) {
       if ((err as Error).name !== "AbortError") {
@@ -1730,7 +1839,7 @@ const AcpWorkflowStudioInner: React.FC = () => {
   };
   handleRunPipelineRef.current = handleRunPipeline;
 
-  const handleReplayRun = (rep: AcpPipelineRunReport) => {
+  const handleReplayRun = (rep: AcpPipelineRunReport, openReport = false) => {
     const nextStates: Record<string, LiveNodeState> = {};
     const nextResults: Record<string, AcpNodeRunResult> = {};
     for (const n of rep.nodes) {
@@ -1739,13 +1848,66 @@ const AcpWorkflowStudioInner: React.FC = () => {
     }
     setLiveStates(nextStates);
     setLiveResults(nextResults);
+    setLastRunReport(rep);
     if (rep.goal) setGoal(rep.goal);
+    if (rep.inputs) setFormInputs(rep.inputs);
     setHistoryOpen(false);
-    toast.success(`已回放历史运行（${rep.nodes.length} 节点），可点击任意节点查看产出或续跑`);
+    if (openReport) {
+      setResultDrawerOpen(true);
+    } else {
+      toast.success(`已回放历史运行（${rep.nodes.length} 节点），可点击节点查看产出、打开交付报告或从此续跑`);
+    }
   };
 
   const selectedResult = selectedNode ? liveResults[selectedNode.id] : undefined;
   const selectedKind: WorkflowNodeKind = selectedNode?.kind ?? "agent";
+
+  const downstreamNodes = useMemo(() => {
+    if (!selectedNode) return [];
+    return draft.nodes.filter((n) => (n.dependsOn ?? []).includes(selectedNode.id));
+  }, [draft.nodes, selectedNode]);
+
+  const inputKeyRefs = useMemo(() => {
+    const map: Record<string, AcpWorkflowNode[]> = {};
+    for (const n of draft.nodes) {
+      if (n.kind === "start") continue;
+      const blob = [n.promptTemplate, n.shellCommand, n.toolArgsJson, n.loopVerifyCommand, n.approvalPrompt]
+        .filter(Boolean)
+        .join("\n");
+      const matches = blob.matchAll(/\{\{\s*input\.([a-zA-Z0-9_-]+)\s*\}\}/g);
+      const seen = new Set<string>();
+      for (const m of matches) {
+        const key = m[1];
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        if (!map[key]) map[key] = [];
+        map[key].push(n);
+      }
+    }
+    return map;
+  }, [draft.nodes]);
+
+  const failedNodes = useMemo(
+    () => Object.values(liveResults).filter((r) => r.status === "error"),
+    [liveResults],
+  );
+  const doneNodesCount = useMemo(
+    () => Object.values(liveResults).filter((r) => r.status === "done").length,
+    [liveResults],
+  );
+
+  const resolvedFinalOutput = useMemo(() => {
+    if (!lastRunReport) return "";
+    if (lastRunReport.finalOutput) return lastRunReport.finalOutput;
+    const endDone = [...lastRunReport.nodes].reverse().find((n) => n.agent === "end" && n.status === "done");
+    const lastDone = [...lastRunReport.nodes].reverse().find((n) => n.status === "done");
+    return (endDone ?? lastDone)?.output ?? "";
+  }, [lastRunReport]);
+
+  const resolvedOutputFilePath = useMemo(() => {
+    if (!lastRunReport) return undefined;
+    return [...lastRunReport.nodes].reverse().find((n) => n.outputFilePath)?.outputFilePath;
+  }, [lastRunReport]);
 
   const availableVars = useMemo(() => {
     if (!selectedNode) return [];
@@ -1794,6 +1956,22 @@ const AcpWorkflowStudioInner: React.FC = () => {
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {lastRunReport && (
+            <button
+              type="button"
+              onClick={() => setResultDrawerOpen((v) => !v)}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[12px] font-medium cursor-pointer ${
+                resultDrawerOpen
+                  ? "border-emerald-300 bg-emerald-50 text-emerald-700"
+                  : lastRunReport.ok
+                    ? "border-emerald-200 bg-emerald-50/70 text-emerald-700 hover:bg-emerald-50"
+                    : "border-rose-200 bg-rose-50/70 text-rose-700 hover:bg-rose-50"
+              }`}
+            >
+              <FileText className="h-3.5 w-3.5" />
+              <span>交付结果</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -1909,34 +2087,104 @@ const AcpWorkflowStudioInner: React.FC = () => {
                 <div className="py-12 text-center text-[12px] text-zinc-400">暂无运行记录</div>
               ) : (
                 runHistory.map((rep) => (
-                  <button
+                  <div
                     key={rep.runId}
-                    type="button"
-                    onClick={() => handleReplayRun(rep)}
-                    className="w-full rounded-xl border border-zinc-200 bg-zinc-50/60 p-3 text-left transition-colors hover:border-indigo-300 hover:bg-indigo-50/40 cursor-pointer"
+                    className="rounded-xl border border-zinc-200 bg-zinc-50/60 p-3 transition-colors hover:border-indigo-300 hover:bg-indigo-50/30"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[12px] font-semibold text-zinc-900">{rep.workflowName}</span>
-                      <span
-                        className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                          rep.ok ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"
-                        }`}
+                    <button
+                      type="button"
+                      onClick={() => handleReplayRun(rep, false)}
+                      className="w-full text-left cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-[12px] font-semibold text-zinc-900">{rep.workflowName}</span>
+                        <span
+                          className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                            rep.ok ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"
+                          }`}
+                        >
+                          {rep.ok ? "成功" : "含失败"}
+                        </span>
+                      </div>
+                      <p className="mt-1 line-clamp-2 text-[11px] text-zinc-500">{rep.goal}</p>
+                      <div className="mt-2 flex items-center justify-between font-mono text-[10px] text-zinc-400">
+                        <span>{rep.createdAt ? new Date(rep.createdAt).toLocaleString() : rep.runId}</span>
+                        <span>{(rep.durationMs / 1000).toFixed(1)}s</span>
+                      </div>
+                    </button>
+                    <div className="mt-2 flex items-center gap-1.5 border-t border-zinc-200/70 pt-2">
+                      <button
+                        type="button"
+                        onClick={() => handleReplayRun(rep, true)}
+                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[10.5px] font-medium text-zinc-700 hover:bg-zinc-100 cursor-pointer"
                       >
-                        {rep.ok ? "成功" : "含失败"}
-                      </span>
+                        <FileText className="h-3 w-3 text-emerald-600" />
+                        <span>查看结果报告</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHistoryOpen(false);
+                          void handleRunPipeline(undefined, { goal: rep.goal, inputs: rep.inputs ?? {} });
+                        }}
+                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 text-[10.5px] font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>按原入参重现</span>
+                      </button>
                     </div>
-                    <p className="mt-1 line-clamp-2 text-[11px] text-zinc-500">{rep.goal}</p>
-                    <div className="mt-2 flex items-center justify-between font-mono text-[10px] text-zinc-400">
-                      <span>{rep.createdAt ? new Date(rep.createdAt).toLocaleString() : rep.runId}</span>
-                      <span>{(rep.durationMs / 1000).toFixed(1)}s</span>
-                    </div>
-                  </button>
+                  </div>
                 ))
               )}
             </div>
           </div>
         )}
         <div className="relative min-h-0 flex-1">
+          {/* n8n-style Failure Recovery Banner (makes checkpoint resume obvious) */}
+          {!running && !pendingApproval && failedNodes.length > 0 && (
+            <div className="absolute left-1/2 top-3 z-20 flex w-[640px] max-w-[94%] -translate-x-1/2 flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-white/95 px-4 py-2.5 shadow-lg backdrop-blur-md">
+              <div className="flex min-w-0 items-center gap-2">
+                <XCircle className="h-4 w-4 shrink-0 text-rose-600" />
+                <div className="min-w-0 text-[12px]">
+                  <span className="font-semibold text-rose-700">「{failedNodes[0]!.name}」执行失败</span>
+                  <span className="ml-1.5 text-zinc-500">
+                    {doneNodesCount > 0
+                      ? `上游 ${doneNodesCount} 个已成功节点的结果已保留，无需从头重跑`
+                      : "可检查报错或调整参数后单独重试"}
+                  </span>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleTestNode(failedNodes[0]!.nodeId)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>仅重跑此节点</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleResumeFromNode(failedNodes[0]!.nodeId)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700 cursor-pointer"
+                >
+                  <FastForward className="h-3 w-3" />
+                  <span>从此继续跑完后续</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedNodeId(failedNodes[0]!.nodeId);
+                    setInspectorTab("output");
+                  }}
+                  className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+                >
+                  看报错
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Pending Human Approval Banner */}
           {pendingApproval && (
             <div className="absolute left-1/2 top-4 z-30 w-[560px] max-w-[92%] -translate-x-1/2 rounded-2xl border border-amber-300 bg-white/95 p-4 shadow-xl backdrop-blur-md">
@@ -2290,6 +2538,44 @@ const AcpWorkflowStudioInner: React.FC = () => {
             <div className="flex-1 space-y-4 overflow-y-auto p-4">
               {inspectorTab === "basic" && (
                 <>
+                  {/* Dify-style 3-line Data Contract Card (explains what this node does & how data flows) */}
+                  <div className="space-y-1.5 rounded-xl border border-zinc-200/90 bg-zinc-50/80 p-2.5 text-[11px] leading-relaxed">
+                    <div className="flex items-start gap-1.5">
+                      <span className="shrink-0 rounded bg-zinc-200/80 px-1.5 py-0.2 text-[10px] font-semibold text-zinc-700">
+                        作用
+                      </span>
+                      <span className="text-zinc-600">{NODE_CONTRACT_GUIDE[selectedKind].what}</span>
+                    </div>
+                    <div className="flex items-start gap-1.5">
+                      <span className="shrink-0 rounded bg-blue-100 px-1.5 py-0.2 text-[10px] font-semibold text-blue-700">
+                        输入
+                      </span>
+                      <span className="text-zinc-600">{NODE_CONTRACT_GUIDE[selectedKind].input}</span>
+                    </div>
+                    <div className="flex items-start gap-1.5">
+                      <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.2 text-[10px] font-semibold text-emerald-700">
+                        输出
+                      </span>
+                      <span className="text-zinc-600">{NODE_CONTRACT_GUIDE[selectedKind].output}</span>
+                    </div>
+                    {downstreamNodes.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1 border-t border-zinc-200/70 pt-1.5">
+                        <span className="text-[10px] font-medium text-emerald-700">流向下游：</span>
+                        {downstreamNodes.map((dn) => (
+                          <button
+                            key={dn.id}
+                            type="button"
+                            onClick={() => setSelectedNodeId(dn.id)}
+                            className="inline-flex items-center gap-0.5 rounded-md border border-emerald-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 hover:bg-emerald-50 cursor-pointer"
+                          >
+                            <ArrowRight className="h-2.5 w-2.5" />
+                            <span>{dn.name}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
                   {/* n8n-style Upstream Input Data Preview (so user never guesses what upstream produced) */}
                   {(selectedNode.dependsOn?.length ?? 0) > 0 && (
                     <div className="space-y-1.5 rounded-xl border border-indigo-100 bg-indigo-50/40 p-2.5">
@@ -2381,70 +2667,126 @@ const AcpWorkflowStudioInner: React.FC = () => {
                           <span>加字段</span>
                         </button>
                       </div>
-                      {(selectedNode.inputSchema ?? []).map((f, idx) => (
-                        <div key={idx} className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50/70 p-2.5">
-                          <div className="flex items-end gap-1.5">
-                            <div className="w-28 space-y-1">
-                              <span className="block text-[10px] font-medium text-zinc-500">变量键名（英文）</span>
-                              <input
-                                type="text"
-                                value={f.key}
-                                onChange={(e) => {
-                                  const list = [...(selectedNode.inputSchema ?? [])];
-                                  list[idx] = { ...f, key: e.target.value.replace(/[^a-zA-Z0-9_-]/g, "") };
+                      {(selectedNode.inputSchema ?? []).map((f, idx) => {
+                        const refs = f.key ? inputKeyRefs[f.key] ?? [] : [];
+                        return (
+                          <div key={idx} className="space-y-2 rounded-xl border border-zinc-200 bg-zinc-50/70 p-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-mono text-[10px] text-zinc-400">
+                                引用名：{`{{input.${f.key || "key"}}}`}
+                              </span>
+                              {refs.length > 0 ? (
+                                <button
+                                  type="button"
+                                  title={`引用节点：${refs.map((r) => r.name).join("、")}（点击跳转）`}
+                                  onClick={() => setSelectedNodeId(refs[0]!.id)}
+                                  className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                                >
+                                  <span>已被 {refs.length} 个下游引用</span>
+                                  <ArrowRight className="h-2.5 w-2.5" />
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const tok = `{{input.${f.key || "key"}}}`;
+                                    void navigator.clipboard.writeText(tok);
+                                    toast.success(`已复制 ${tok}，可粘贴到下游节点指令中`);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-1.5 py-0.5 text-[10px] text-zinc-500 hover:border-indigo-200 hover:text-indigo-600 cursor-pointer"
+                                >
+                                  <Copy className="h-2.5 w-2.5" />
+                                  <span>暂未引用 · 点复制</span>
+                                </button>
+                              )}
+                            </div>
+                            <div className="flex items-end gap-1.5">
+                              <div className="w-28 space-y-1">
+                                <span className="block text-[10px] font-medium text-zinc-500">变量键名（英文）</span>
+                                <input
+                                  type="text"
+                                  value={f.key}
+                                  onChange={(e) => {
+                                    const list = [...(selectedNode.inputSchema ?? [])];
+                                    list[idx] = { ...f, key: e.target.value.replace(/[^a-zA-Z0-9_-]/g, "") };
+                                    handleUpdateNode(selectedNode.id, { inputSchema: list });
+                                  }}
+                                  placeholder="如 scope"
+                                  className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1 font-mono text-[11px]"
+                                />
+                              </div>
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <span className="block text-[10px] font-medium text-zinc-500">表单显示名称</span>
+                                <input
+                                  type="text"
+                                  value={f.label}
+                                  onChange={(e) => {
+                                    const list = [...(selectedNode.inputSchema ?? [])];
+                                    list[idx] = { ...f, label: e.target.value };
+                                    handleUpdateNode(selectedNode.id, { inputSchema: list });
+                                  }}
+                                  placeholder="如 改动范围/模块"
+                                  className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11.5px]"
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                title="删除此入参字段"
+                                onClick={() => {
+                                  const list = (selectedNode.inputSchema ?? []).filter((_, i) => i !== idx);
                                   handleUpdateNode(selectedNode.id, { inputSchema: list });
                                 }}
-                                placeholder="如 scope"
-                                className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1 font-mono text-[11px]"
-                              />
+                                className="mb-0.5 rounded p-1 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
                             </div>
-                            <div className="min-w-0 flex-1 space-y-1">
-                              <span className="block text-[10px] font-medium text-zinc-500">表单显示名称</span>
+                            <div className="space-y-1">
+                              <span className="block text-[10px] font-medium text-zinc-500">默认值（可选，运行时未填则自动使用）</span>
                               <input
                                 type="text"
-                                value={f.label}
+                                value={f.defaultValue ?? ""}
                                 onChange={(e) => {
                                   const list = [...(selectedNode.inputSchema ?? [])];
-                                  list[idx] = { ...f, label: e.target.value };
+                                  list[idx] = { ...f, defaultValue: e.target.value };
                                   handleUpdateNode(selectedNode.id, { inputSchema: list });
                                 }}
-                                placeholder="如 改动范围/模块"
-                                className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11.5px]"
+                                placeholder="留空表示无默认值"
+                                className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px]"
                               />
                             </div>
-                            <button
-                              type="button"
-                              title="删除此入参字段"
-                              onClick={() => {
-                                const list = (selectedNode.inputSchema ?? []).filter((_, i) => i !== idx);
-                                handleUpdateNode(selectedNode.id, { inputSchema: list });
-                              }}
-                              className="mb-0.5 rounded p-1 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
                           </div>
-                          <div className="space-y-1">
-                            <span className="block text-[10px] font-medium text-zinc-500">默认值（可选，运行时未填则自动使用）</span>
-                            <input
-                              type="text"
-                              value={f.defaultValue ?? ""}
-                              onChange={(e) => {
-                                const list = [...(selectedNode.inputSchema ?? [])];
-                                list[idx] = { ...f, defaultValue: e.target.value };
-                                handleUpdateNode(selectedNode.id, { inputSchema: list });
-                              }}
-                              placeholder="留空表示无默认值"
-                              className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px]"
-                            />
-                          </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                       {(selectedNode.inputSchema ?? []).length === 0 && (
                         <p className="rounded-xl border border-dashed border-zinc-200 py-4 text-center text-[11.5px] text-zinc-400">
                           暂无自定义表单字段，默认接收底部「任务目标」
                         </p>
                       )}
+                      {/* How to invoke this workflow in Chat */}
+                      <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-2.5 text-[11px]">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-emerald-900">在日常对话中怎么调用？</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const cmd = `/wf ${draft.id} 你的任务描述`;
+                              void navigator.clipboard.writeText(cmd);
+                              toast.success("已复制聊天调用命令");
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                          >
+                            <Copy className="h-2.5 w-2.5" />
+                            <span>复制命令</span>
+                          </button>
+                        </div>
+                        <code className="mt-1 block rounded-lg bg-white/90 px-2 py-1 font-mono text-[10.5px] text-emerald-800">
+                          /wf {draft.id} &lt;任务目标&gt;
+                        </code>
+                        <p className="mt-1 text-[10px] text-emerald-800/80">
+                          也可以直接在下方输入框填目标、点「参数」填完表单后点击「运行」实时调试。
+                        </p>
+                      </div>
                     </div>
                   )}
 
@@ -2994,13 +3336,19 @@ const AcpWorkflowStudioInner: React.FC = () => {
                     </div>
                   )}
 
-                  <label className="flex items-center gap-2 rounded-xl border border-zinc-200 bg-zinc-50/70 px-3 py-2.5 text-[12px] text-zinc-700 cursor-pointer">
+                  <label className="flex items-start gap-2 rounded-xl border border-zinc-200 bg-zinc-50/70 px-3 py-2.5 text-[12px] text-zinc-700 cursor-pointer">
                     <input
                       type="checkbox"
+                      className="mt-0.5"
                       checked={Boolean(selectedNode.continueOnError)}
                       onChange={(e) => handleUpdateNode(selectedNode.id, { continueOnError: e.target.checked })}
                     />
-                    <span>失败时允许下游继续（配合条件分流很有用）</span>
+                    <span className="space-y-0.5">
+                      <span className="block font-medium text-zinc-800">失败时允许下游继续</span>
+                      <span className="block text-[10.5px] text-zinc-500">
+                        默认不勾选：本节点重试仍失败会中断后续分支（前面已成功节点会保留缓存，支持“从此续跑”）。勾选后会将报错转为文本传给下游，适合接 IF/ELSE 做自动诊断或兜底。
+                      </span>
+                    </span>
                   </label>
 
                   <div className="border-t border-zinc-100 pt-2">
@@ -3030,7 +3378,83 @@ const AcpWorkflowStudioInner: React.FC = () => {
                   </div>
 
                   {selectedResult ? (
-                    <div className="space-y-2">
+                    <div className="space-y-2.5">
+                      {/* Inline failure recovery helper */}
+                      {selectedResult.status === "error" && (
+                        <div className="space-y-2 rounded-xl border border-rose-200 bg-rose-50/70 p-2.5 text-[11px] text-rose-900">
+                          <div className="font-semibold">本节点失败后不需要从头重跑</div>
+                          <p className="text-rose-800/85">
+                            前面已完成节点的结果已缓存，修改指令或环境后可直接点击下方按钮重试或续跑。
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => void handleTestNode(selectedNode.id)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-white px-2 py-1 text-[10.5px] font-medium text-indigo-700 hover:bg-indigo-50 cursor-pointer"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              <span>仅重跑此节点</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleResumeFromNode(selectedNode.id)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2 py-1 text-[10.5px] font-medium text-white hover:bg-emerald-700 cursor-pointer"
+                            >
+                              <FastForward className="h-3 w-3" />
+                              <span>从此继续跑完后续</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setInspectorTab("advanced")}
+                              className="rounded-lg border border-rose-200 bg-white px-2 py-1 text-[10.5px] text-rose-700 hover:bg-rose-100 cursor-pointer"
+                            >
+                              调重试/兜底策略
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Collapsible actual rendered input (Input vs Output transparency) */}
+                      {selectedResult.renderedInput && (
+                        <div className="rounded-xl border border-blue-100 bg-blue-50/40">
+                          <button
+                            type="button"
+                            onClick={() => setShowRenderedInput((v) => !v)}
+                            className="flex w-full items-center justify-between px-2.5 py-2 text-left text-[11px] font-semibold text-blue-900 cursor-pointer"
+                          >
+                            <span className="inline-flex items-center gap-1">
+                              {showRenderedInput ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                              <span>本节点实际收到的输入（变量已替换）</span>
+                            </span>
+                            <span className="font-mono text-[10px] font-normal text-blue-600">
+                              {selectedResult.renderedInput.length} 字
+                            </span>
+                          </button>
+                          {showRenderedInput && (
+                            <pre className="max-h-44 overflow-y-auto whitespace-pre-wrap border-t border-blue-100 bg-white/80 p-2.5 font-mono text-[10.5px] leading-relaxed text-zinc-700">
+                              {selectedResult.renderedInput}
+                            </pre>
+                          )}
+                        </div>
+                      )}
+
+                      {/* End-node saved file badge */}
+                      {selectedResult.outputFilePath && (
+                        <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-2.5 py-1.5 text-[11px] text-emerald-900">
+                          <span className="truncate font-mono">已写入：{selectedResult.outputFilePath}</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard.writeText(selectedResult.outputFilePath!);
+                              toast.success("已复制文件路径");
+                            }}
+                            className="shrink-0 rounded border border-emerald-200 bg-white px-1.5 py-0.5 text-[10px] text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                          >
+                            复制路径
+                          </button>
+                        </div>
+                      )}
+
                       <div className="flex items-center justify-between text-[11.5px]">
                         <span
                           className={`font-semibold ${
@@ -3048,10 +3472,17 @@ const AcpWorkflowStudioInner: React.FC = () => {
                               : "⏭️ 已跳过"}
                           {selectedResult.iterations ? ` (${selectedResult.iterations} 轮)` : ""}
                         </span>
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-[11px] text-zinc-400">
+                        <div className="flex items-center gap-1">
+                          <span className="font-mono text-[10.5px] text-zinc-400">
                             {selectedResult.pinned ? "PIN" : `${(selectedResult.durationMs / 1000).toFixed(2)}s`}
                           </span>
+                          <button
+                            type="button"
+                            onClick={() => setOutputViewMode((m) => (m === "markdown" ? "raw" : "markdown"))}
+                            className="rounded-md border border-zinc-200 px-1.5 py-0.5 text-[10px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+                          >
+                            {outputViewMode === "markdown" ? "原文" : "预览"}
+                          </button>
                           <button
                             type="button"
                             onClick={() => {
@@ -3090,7 +3521,7 @@ const AcpWorkflowStudioInner: React.FC = () => {
                             className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10.5px] font-medium text-emerald-700 hover:bg-emerald-100 cursor-pointer"
                           >
                             <FastForward className="h-3 w-3" />
-                            <span>从此续跑</span>
+                            <span>续跑</span>
                           </button>
                           <button
                             type="button"
@@ -3105,9 +3536,15 @@ const AcpWorkflowStudioInner: React.FC = () => {
                           </button>
                         </div>
                       </div>
-                      <pre className="max-h-[420px] overflow-y-auto whitespace-pre-wrap rounded-xl border border-zinc-200 bg-zinc-50 p-3 font-mono text-[11px] leading-relaxed text-zinc-800">
-                        {selectedResult.error || selectedResult.output || "(无文本输出)"}
-                      </pre>
+                      {outputViewMode === "markdown" && !selectedResult.error ? (
+                        <div className="max-h-[420px] overflow-y-auto rounded-xl border border-zinc-200 bg-white p-3 text-[12px]">
+                          <MarkdownView content={selectedResult.output || "(无文本输出)"} />
+                        </div>
+                      ) : (
+                        <pre className="max-h-[420px] overflow-y-auto whitespace-pre-wrap rounded-xl border border-zinc-200 bg-zinc-50 p-3 font-mono text-[11px] leading-relaxed text-zinc-800">
+                          {selectedResult.error || selectedResult.output || "(无文本输出)"}
+                        </pre>
+                      )}
                     </div>
                   ) : (
                     <div className="rounded-xl border border-dashed border-zinc-200 bg-zinc-50/70 py-10 text-center text-[12px] text-zinc-400">
@@ -3119,13 +3556,179 @@ const AcpWorkflowStudioInner: React.FC = () => {
             </div>
           </div>
         )}
+        {/* Dify-style Final Deliverable Result Drawer */}
+        {resultDrawerOpen && lastRunReport && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]">
+            <div className="flex max-h-[86vh] w-[780px] max-w-full flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl">
+              <div className="flex items-center justify-between gap-3 border-b border-zinc-200 px-5 py-3.5">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+                      lastRunReport.ok ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"
+                    }`}
+                  >
+                    {lastRunReport.ok ? <CheckCircle2 className="h-4.5 w-4.5" /> : <XCircle className="h-4.5 w-4.5" />}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-[14px] font-semibold text-zinc-900">
+                        {lastRunReport.workflowName} · 交付结果
+                      </span>
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium ${
+                          lastRunReport.ok ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"
+                        }`}
+                      >
+                        {lastRunReport.ok ? "执行成功" : "部分失败"} · {(lastRunReport.durationMs / 1000).toFixed(1)}s
+                      </span>
+                    </div>
+                    <div className="truncate text-[11px] text-zinc-500">
+                      {lastRunReport.createdAt ? new Date(lastRunReport.createdAt).toLocaleString() : lastRunReport.runId}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(resolvedFinalOutput || "");
+                      toast.success("已复制最终交付结果");
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>复制结果</span>
+                  </button>
+                  {onSendToChat && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const snippet = `【工作流「${lastRunReport.workflowName}」交付结果】\n目标：${lastRunReport.goal}\n\n${resolvedFinalOutput}`;
+                        onSendToChat(snippet);
+                        setResultDrawerOpen(false);
+                        toast.success("已带入当前对话输入框");
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-[11.5px] font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                    >
+                      <MessageSquare className="h-3.5 w-3.5" />
+                      <span>发回对话</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResultDrawerOpen(false);
+                      void handleRunPipeline(undefined, {
+                        goal: lastRunReport.goal,
+                        inputs: lastRunReport.inputs ?? {},
+                      });
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-2.5 py-1.5 text-[11.5px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>按本次入参重现</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setResultDrawerOpen(false)}
+                    className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex-1 space-y-3.5 overflow-y-auto p-5">
+                {/* Input snapshot */}
+                <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-3 text-[11.5px]">
+                  <div className="font-semibold text-zinc-700">本次运行入参快照</div>
+                  <div className="mt-1 text-zinc-600">
+                    <span className="font-medium text-zinc-800">任务目标：</span>
+                    {lastRunReport.goal}
+                  </div>
+                  {lastRunReport.inputs && Object.keys(lastRunReport.inputs).length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {Object.entries(lastRunReport.inputs).map(([k, v]) => (
+                        <span
+                          key={k}
+                          className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-0.5 font-mono text-[10.5px] text-zinc-700"
+                        >
+                          <span className="text-zinc-400">{k}=</span>
+                          <span>{v || "(空)"}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Node execution trace pills */}
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-medium text-zinc-500">执行轨迹（点击任意节点可在画布查看该步输入/输出）</div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {lastRunReport.nodes.map((n, idx) => (
+                      <React.Fragment key={`${n.nodeId}_${idx}`}>
+                        {idx > 0 && <ArrowRight className="h-3 w-3 text-zinc-300" />}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedNodeId(n.nodeId);
+                            setInspectorTab("output");
+                            setResultDrawerOpen(false);
+                          }}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium cursor-pointer ${
+                            n.status === "done"
+                              ? "border-emerald-200 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100"
+                              : n.status === "error"
+                                ? "border-rose-200 bg-rose-50/70 text-rose-800 hover:bg-rose-100"
+                                : "border-zinc-200 bg-zinc-50 text-zinc-500 hover:bg-zinc-100"
+                          }`}
+                        >
+                          <span>{n.status === "done" ? "✅" : n.status === "error" ? "❌" : "⏭️"}</span>
+                          <span>{n.name}</span>
+                          <span className="font-mono text-[10px] opacity-70">{(n.durationMs / 1000).toFixed(1)}s</span>
+                        </button>
+                      </React.Fragment>
+                    ))}
+                  </div>
+                </div>
+
+                {resolvedOutputFilePath && (
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-2 text-[11.5px] text-emerald-900">
+                    <span className="truncate font-mono">已自动保存到工作区文件：{resolvedOutputFilePath}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(resolvedOutputFilePath);
+                        toast.success("已复制文件路径");
+                      }}
+                      className="shrink-0 rounded-md border border-emerald-200 bg-white px-2 py-0.5 text-[10.5px] font-medium text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                    >
+                      复制路径
+                    </button>
+                  </div>
+                )}
+
+                {/* Final Markdown deliverable */}
+                <div className="rounded-xl border border-zinc-200 bg-white p-4 text-[13px]">
+                  {resolvedFinalOutput ? (
+                    <MarkdownView content={resolvedFinalOutput} />
+                  ) : (
+                    <div className="py-8 text-center text-[12px] text-zinc-400">
+                      本次运行未产生最终文本输出，请点击上方轨迹节点排查报错。
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
 };
 
-export const AcpWorkflowStudio: React.FC = () => (
+export const AcpWorkflowStudio: React.FC<AcpWorkflowStudioProps> = (props) => (
   <ReactFlowProvider>
-    <AcpWorkflowStudioInner />
+    <AcpWorkflowStudioInner {...props} />
   </ReactFlowProvider>
 );
