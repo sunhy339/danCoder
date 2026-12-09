@@ -64,10 +64,15 @@ export function createImageGenTool(getConfig: () => DanCoderConfig): ToolDefinit
     },
     async execute(args, ctx) {
       const cfg = getConfig();
-      const activeProfile = cfg.providers.find(
+      const sameEndpointProfiles = cfg.providers.filter(
         (p) => p.baseUrl === cfg.baseUrl && (p.protocol ?? "openai") === (cfg.protocol ?? "openai"),
       );
-      const enabled = cfg.imageGenEnabled ?? activeProfile?.imageGenEnabled ?? false;
+      const activeProfile =
+        sameEndpointProfiles.find((p) => p.imageGenEnabled && p.defaultModel === cfg.model) ??
+        sameEndpointProfiles.find((p) => p.imageGenEnabled) ??
+        cfg.providers.find((p) => p.imageGenEnabled && Boolean((p.imageGenApiKey || p.apiKey || "").trim())) ??
+        sameEndpointProfiles[0];
+      const enabled = cfg.imageGenEnabled || activeProfile?.imageGenEnabled || false;
       if (!enabled) {
         return {
           output:
