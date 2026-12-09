@@ -6,7 +6,10 @@ export type WorkflowNodeKind =
   | "condition"
   | "approval"
   | "merge"
-  | "end";
+  | "end"
+  | "tool"
+  | "review"
+  | "iteration";
 
 export type NodePermissionMode = "readonly" | "workspace-write" | "auto";
 
@@ -111,6 +114,13 @@ export function buildAvailableVariables(opts: {
     list.push(
       { token: "{{loop.iteration}}", label: "loop.iteration", group: "循环上下文", desc: "当前循环轮次（1, 2, ...）" },
       { token: "{{loop.last_error}}", label: "loop.last_error", group: "循环上下文", desc: "上一轮验证失败的报错日志" },
+    );
+  }
+
+  if (opts.selectedKind === "iteration") {
+    list.push(
+      { token: "{{iter.item}}", label: "iter.item", group: "循环上下文", desc: "当前批量迭代处理的条目内容" },
+      { token: "{{iter.index}}", label: "iter.index", group: "循环上下文", desc: "当前条目序号（1, 2, ...）" },
     );
   }
 

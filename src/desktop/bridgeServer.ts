@@ -1508,6 +1508,11 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      if (method === "GET" && pathname === "/api/acp/runs") {
+        sendJson(res, 200, { runs: controller.acpHarness.listRunHistory(25) });
+        return;
+      }
+
       if (method === "GET" && pathname === "/api/acp/agents") {
         const models: Array<{ providerId: string; providerName: string; model: string }> = [];
         for (const p of controller.config.providers ?? []) {
@@ -1519,6 +1524,7 @@ export async function startDesktopBridgeServer(
         sendJson(res, 200, {
           agents: controller.acpHarness.listAgents(),
           models,
+          tools: controller.listAvailableToolsForWorkflow(),
           defaultModel: controller.config.model,
         });
         return;
@@ -1622,6 +1628,10 @@ export async function startDesktopBridgeServer(
         const body = await readJsonBody(req);
         const goal = String(body.goal ?? "").trim();
         const inputs = body.inputs && typeof body.inputs === "object" ? (body.inputs as Record<string, string>) : undefined;
+        const pinnedOutputs =
+          body.pinnedOutputs && typeof body.pinnedOutputs === "object"
+            ? (body.pinnedOutputs as Record<string, string>)
+            : undefined;
         const workflowId = typeof body.workflowId === "string" ? body.workflowId.trim() : "";
         let nodes = Array.isArray(body.nodes) ? body.nodes : null;
         let workflowName = typeof body.workflowName === "string" ? body.workflowName : workflowId || "custom-pipeline";
@@ -1653,6 +1663,7 @@ export async function startDesktopBridgeServer(
             workflowName,
             goal,
             inputs,
+            pinnedOutputs,
             nodes,
             abortSignal: ac.signal,
             onProgress: (ev) => writeEvent(ev),

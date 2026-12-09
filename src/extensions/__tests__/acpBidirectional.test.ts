@@ -514,4 +514,85 @@ describe("Stage 5: Bidirectional ACP Protocol & Multi-Harness DAG Pipeline", () 
       }
     }
   }, 15_000);
+
+  it("supports V2.2 pinnedOutputs resume, run history listing, deterministic tool/review nodes, and batch Iteration", async () => {
+    const dir = makeTempDir("acp-v22");
+    let step1Calls = 0;
+    const mgr = new AcpHarnessManager(
+      dir,
+      [],
+      async (prompt) => {
+        if (prompt.includes("STEP1")) {
+          step1Calls += 1;
+          return { text: "a.ts\nb.ts\nc.ts" };
+        }
+        return { text: `PROCESSED(${prompt.trim()})` };
+      },
+      {
+        runTool: async (name, args) => ({ ok: true, output: `TOOL:${name}:${JSON.stringify(args)}` }),
+        runReview: async (opts) => ({ ok: true, markdown: `REVIEW_OK(staged=${Boolean(opts.staged)})` }),
+      },
+    );
+
+    try {
+      const report = await mgr.runPipeline({
+        workflowName: "v22-e2e",
+        goal: "audit",
+        pinnedOutputs: { step1: "file1.ts\nfile2.ts" },
+        nodes: [
+          { id: "step1", name: "Pinned Source", kind: "agent", agent: "dancoder", promptTemplate: "STEP1" },
+          {
+            id: "iter",
+            name: "Batch Map",
+            kind: "iteration",
+            agent: "dancoder",
+            dependsOn: ["step1"],
+            iterationSplit: "lines",
+            iterationConcurrency: 2,
+            promptTemplate: "ITEM={{iter.item}}#{{iter.index}}",
+          },
+          {
+            id: "t1",
+            name: "MCP Tool",
+            kind: "tool",
+            agent: "dancoder",
+            dependsOn: ["iter"],
+            promptTemplate: "",
+            toolName: "codebase_search",
+            toolArgsJson: '{"query":"{{goal}}"}',
+          },
+          {
+            id: "rev",
+            name: "Adversarial Review",
+            kind: "review",
+            agent: "dancoder",
+            dependsOn: ["t1"],
+            promptTemplate: "",
+            reviewStaged: true,
+          },
+        ],
+      });
+
+      expect(report.ok).toBe(true);
+      // step1 was pinned, so localRunner must NOT have been called for STEP1
+      expect(step1Calls).toBe(0);
+      expect(report.nodes.find((n) => n.nodeId === "step1")?.pinned).toBe(true);
+      expect(report.nodes.find((n) => n.nodeId === "iter")?.iterations).toBe(2);
+      expect(report.nodes.find((n) => n.nodeId === "iter")?.output).toContain("ITEM=file1.ts#1");
+      expect(report.nodes.find((n) => n.nodeId === "iter")?.output).toContain("ITEM=file2.ts#2");
+      expect(report.nodes.find((n) => n.nodeId === "t1")?.output).toContain('TOOL:codebase_search:{"query":"audit"}');
+      expect(report.nodes.find((n) => n.nodeId === "rev")?.output).toContain("REVIEW_OK(staged=true)");
+
+      const history = mgr.listRunHistory(10);
+      expect(history.length).toBeGreaterThanOrEqual(1);
+      expect(history[0]?.runId).toBe(report.runId);
+    } finally {
+      mgr.dispose();
+      try {
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 });
+      } catch {
+        // best-effort
+      }
+    }
+  }, 15_000);
 });

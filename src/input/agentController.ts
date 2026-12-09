@@ -359,43 +359,80 @@ export class AgentController {
     this.reactLoop.setCumulativeUsage(this.session.getCumulativeUsage());
   }
 
-  private createAcpHarnessManager(workspaceRoot: string): AcpHarnessManager {
-    return new AcpHarnessManager(workspaceRoot, this.config.acpAgents ?? [], async (prompt, abortSignal, opts) => {
-      let targetProvider: LLMProvider = this.provider;
-      let targetModel = opts?.model?.trim() || this.config.model;
+  listAvailableToolsForWorkflow(): Array<{ name: string; description: string; isMcp: boolean }> {
+    return this.toolPipeline
+      .listTools()
+      .filter((t) => t.name !== "ask_user_question" && t.name !== "run_acp_pipeline")
+      .map((t) => ({
+        name: t.name,
+        description: (t.description || "").split("\n")[0]?.slice(0, 100) || t.name,
+        isMcp: t.name.startsWith("mcp__"),
+      }))
+      .sort((a, b) => Number(b.isMcp) - Number(a.isMcp) || a.name.localeCompare(b.name));
+  }
 
-      const wantedProviderName = opts?.provider?.trim();
-      if (wantedProviderName) {
-        const matched = (this.config.providers ?? []).find((p) => p.name === wantedProviderName);
-        if (matched && matched.apiKey && matched.baseUrl) {
-          targetProvider = this.buildProviderFromParams({
-            apiKey: matched.apiKey,
-            baseUrl: matched.baseUrl,
-            protocol: matched.protocol,
-            apiVersion: matched.apiVersion,
-            proxyMode: matched.proxyMode ?? this.config.proxyMode,
-            proxyUrl: matched.proxyUrl ?? this.config.proxyUrl,
-          });
-          if (!opts?.model?.trim()) {
-            targetModel = matched.defaultModel || this.config.model;
+  private createAcpHarnessManager(workspaceRoot: string): AcpHarnessManager {
+    return new AcpHarnessManager(
+      workspaceRoot,
+      this.config.acpAgents ?? [],
+      async (prompt, abortSignal, opts) => {
+        let targetProvider: LLMProvider = this.provider;
+        let targetModel = opts?.model?.trim() || this.config.model;
+
+        const wantedProviderName = opts?.provider?.trim();
+        if (wantedProviderName) {
+          const matched = (this.config.providers ?? []).find((p) => p.name === wantedProviderName);
+          if (matched && matched.apiKey && matched.baseUrl) {
+            targetProvider = this.buildProviderFromParams({
+              apiKey: matched.apiKey,
+              baseUrl: matched.baseUrl,
+              protocol: matched.protocol,
+              apiVersion: matched.apiVersion,
+              proxyMode: matched.proxyMode ?? this.config.proxyMode,
+              proxyUrl: matched.proxyUrl ?? this.config.proxyUrl,
+            });
+            if (!opts?.model?.trim()) {
+              targetModel = matched.defaultModel || this.config.model;
+            }
           }
         }
-      }
 
-      const step = await collectAssistantStep(
-        targetProvider.stream({
-          model: targetModel,
-          reasoningEffort: this.config.reasoningEffort,
-          stablePrefix: "You are DanCoder executing a node inside a multi-harness ACP workflow. Be concise, concrete, and actionable.",
-          messages: [{ role: "user", content: prompt }],
-          tools: [],
+        const step = await collectAssistantStep(
+          targetProvider.stream({
+            model: targetModel,
+            reasoningEffort: this.config.reasoningEffort,
+            stablePrefix: "You are DanCoder executing a node inside a multi-harness ACP workflow. Be concise, concrete, and actionable.",
+            messages: [{ role: "user", content: prompt }],
+            tools: [],
+            abortSignal,
+          }),
+          {},
           abortSignal,
-        }),
-        {},
-        abortSignal,
-      );
-      return { text: step.text, sessionId: this.session.sessionId };
-    });
+        );
+        return { text: step.text, sessionId: this.session.sessionId };
+      },
+      {
+        runTool: async (toolName, args, abortSignal) => {
+          const batch = await this.toolPipeline.executeBatch({
+            turnId: `wf_turn_${Date.now()}`,
+            step: 0,
+            calls: [{ id: `wf_tool_${Date.now()}`, name: toolName, arguments: args }],
+            abortSignal,
+          });
+          const res = batch.results[0];
+          if (!res) return { ok: false, output: `Tool ${toolName} returned no result` };
+          return { ok: !res.isError, output: res.content };
+        },
+        runReview: async (opts) => {
+          const report = await this.runAdversarialReview({
+            mode: "review",
+            target: opts.ref,
+            staged: opts.staged,
+          });
+          return { ok: true, markdown: formatAdversarialReviewMarkdown(report) };
+        },
+      },
+    );
   }
 
   private buildProviderFromParams(params: {

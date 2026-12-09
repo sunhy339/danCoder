@@ -20,7 +20,10 @@ export type AcpWorkflowNodeKind =
   | "condition"
   | "loop"
   | "merge"
-  | "end";
+  | "end"
+  | "tool"
+  | "review"
+  | "iteration";
 
 export type AcpNodePermissionMode = "readonly" | "workspace-write" | "auto";
 
@@ -70,6 +73,16 @@ export interface AcpWorkflowNode {
   mergeStrategy?: "concat" | "first_success" | "json";
   /** End node output action when kind === "end". */
   outputFilePath?: string;
+  /** Deterministic tool / MCP call settings when kind === "tool". */
+  toolName?: string;
+  toolArgsJson?: string;
+  /** Adversarial code review settings when kind === "review". */
+  reviewRef?: string;
+  reviewStaged?: boolean;
+  /** Batch Map/Iteration settings when kind === "iteration". */
+  iterationSplit?: "lines" | "json_array" | "comma";
+  iterationConcurrency?: number;
+  iterationMaxItems?: number;
   /** Optional provider name override when agent === "dancoder". */
   provider?: string;
   /** Optional model name override when agent === "dancoder". */
@@ -97,8 +110,10 @@ export interface AcpNodeRunResult {
   sessionId?: string;
   /** Evaluated branch for kind === "condition" ("true" | "false"). */
   branchResult?: "true" | "false";
-  /** Actual iterations executed for kind === "loop". */
+  /** Actual iterations executed for kind === "loop" or "iteration". */
   iterations?: number;
+  /** True when output was reused from a pinned/cached value (Resume / Pin Data). */
+  pinned?: boolean;
 }
 
 export interface AcpPipelineRunReport {
@@ -126,6 +141,23 @@ export type LocalDanCoderRunner = (
   abortSignal?: AbortSignal,
   opts?: { provider?: string; model?: string; cwd?: string },
 ) => Promise<{ text: string; sessionId?: string }>;
+
+export type LocalToolRunner = (
+  toolName: string,
+  args: Record<string, unknown>,
+  abortSignal?: AbortSignal,
+) => Promise<{ ok: boolean; output: string }>;
+
+export type LocalReviewRunner = (opts: {
+  ref?: string;
+  staged?: boolean;
+  abortSignal?: AbortSignal;
+}) => Promise<{ ok: boolean; markdown: string }>;
+
+export interface AcpHarnessHooks {
+  runTool?: LocalToolRunner;
+  runReview?: LocalReviewRunner;
+}
 
 export const DEFAULT_ACP_AGENTS: AcpAgentConfig[] = [
   {
@@ -474,6 +506,8 @@ function renderNodePrompt(
     inputs?: Readonly<Record<string, string>>;
     loopIteration?: number;
     loopLastError?: string;
+    iterItem?: string;
+    iterIndex?: number;
   },
 ): string {
   const validDeps = directDeps.filter((id) => outputsById.has(id));
@@ -491,7 +525,9 @@ function renderNodePrompt(
     .replace(/\{\{\s*goal\s*\}\}/g, goal)
     .replace(/\{\{\s*prev_output\s*\}\}/g, prevOutput)
     .replace(/\{\{\s*loop\.iteration\s*\}\}/g, String(extra?.loopIteration ?? 1))
-    .replace(/\{\{\s*loop\.last_error\s*\}\}/g, extra?.loopLastError ?? "");
+    .replace(/\{\{\s*loop\.last_error\s*\}\}/g, extra?.loopLastError ?? "")
+    .replace(/\{\{\s*iter\.item\s*\}\}/g, extra?.iterItem ?? "")
+    .replace(/\{\{\s*iter\.index\s*\}\}/g, String(extra?.iterIndex ?? 0));
 
   rendered = rendered.replace(/\{\{\s*node\.([a-zA-Z0-9_-]+)\.output\s*\}\}/g, (_m, id: string) => {
     return outputsById.get(id) ?? "";
@@ -600,6 +636,7 @@ export class AcpHarnessManager {
     private readonly workspaceRoot: string,
     customAgents: AcpAgentConfig[] = [],
     private readonly localRunner?: LocalDanCoderRunner,
+    private readonly hooks?: AcpHarnessHooks,
   ) {
     for (const def of DEFAULT_ACP_AGENTS) {
       this.configs.set(def.id, { ...def });
@@ -912,6 +949,25 @@ export class AcpHarnessManager {
     } catch {
       // non-fatal
     }
+  }
+
+  listRunHistory(limit = 25): AcpPipelineRunReport[] {
+    const dir = this.getRunsDir();
+    if (!fs.existsSync(dir)) return [];
+    const reports: AcpPipelineRunReport[] = [];
+    for (const f of fs.readdirSync(dir)) {
+      if (!f.endsWith(".json")) continue;
+      try {
+        const parsed = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")) as AcpPipelineRunReport;
+        if (parsed?.runId && Array.isArray(parsed.nodes)) {
+          reports.push(parsed);
+        }
+      } catch {
+        // ignore corrupt run file
+      }
+    }
+    reports.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+    return reports.slice(0, Math.max(1, limit));
   }
 
   resolveApproval(runId: string, nodeId: string, approved: boolean, note?: string): boolean {
@@ -1231,6 +1287,137 @@ export class AcpHarnessManager {
           return doneRes;
         }
 
+        if (kind === "tool") {
+          const toolName = (node.toolName ?? "").trim();
+          if (!toolName) throw new Error("Tool / MCP 节点未选择要调用的工具名称");
+          if (!this.hooks?.runTool) {
+            throw new Error("当前运行环境未挂载工具执行器（localToolRunner）");
+          }
+          const rawArgs = (node.toolArgsJson ?? "{}").trim() || "{}";
+          const renderedArgs = renderNodePrompt(rawArgs, goal, outputsById, deps, renderExtra);
+          let parsedArgs: Record<string, unknown>;
+          try {
+            const p = JSON.parse(renderedArgs);
+            if (!p || typeof p !== "object" || Array.isArray(p)) {
+              throw new Error("工具参数必须是 JSON 对象");
+            }
+            parsedArgs = p as Record<string, unknown>;
+          } catch (e) {
+            throw new Error(`工具参数 JSON 解析失败：${(e as Error).message}`);
+          }
+          const res = await this.hooks.runTool(toolName, parsedArgs, opts.abortSignal);
+          if (!res.ok) {
+            throw new Error(res.output || `工具 ${toolName} 执行失败`);
+          }
+          const doneRes: AcpNodeRunResult = {
+            nodeId: node.id,
+            name: node.name,
+            agent: `tool:${toolName}`,
+            status: "done",
+            output: res.output,
+            durationMs: Date.now() - nodeStart,
+          };
+          opts.emit?.({ type: "node_done", result: doneRes });
+          return doneRes;
+        }
+
+        if (kind === "review") {
+          if (!this.hooks?.runReview) {
+            throw new Error("当前运行环境未挂载对抗代码审查执行器");
+          }
+          const res = await this.hooks.runReview({
+            ref: node.reviewRef?.trim() || undefined,
+            staged: Boolean(node.reviewStaged),
+            abortSignal: opts.abortSignal,
+          });
+          if (!res.ok) {
+            throw new Error(res.markdown || "对抗代码审查执行失败");
+          }
+          const doneRes: AcpNodeRunResult = {
+            nodeId: node.id,
+            name: node.name,
+            agent: "review",
+            status: "done",
+            output: res.markdown,
+            durationMs: Date.now() - nodeStart,
+          };
+          opts.emit?.({ type: "node_done", result: doneRes });
+          return doneRes;
+        }
+
+        if (kind === "iteration") {
+          const upstreamRaw = renderNodePrompt("{{prev_output}}", goal, outputsById, deps, renderExtra) || goal;
+          const splitMode = node.iterationSplit ?? "lines";
+          const maxItems = Math.min(20, Math.max(1, node.iterationMaxItems ?? 10));
+          const concurrency = Math.min(5, Math.max(1, node.iterationConcurrency ?? 3));
+
+          let items: string[] = [];
+          if (splitMode === "json_array") {
+            const parsed = JSON.parse(upstreamRaw);
+            if (!Array.isArray(parsed)) throw new Error("Iteration(json_array) 上游输出不是 JSON 数组");
+            items = parsed.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).filter((s) => s.trim());
+          } else if (splitMode === "comma") {
+            items = upstreamRaw.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+          } else {
+            items = upstreamRaw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+          }
+          items = items.slice(0, maxItems);
+          if (items.length === 0) {
+            throw new Error("批量迭代节点未从上游提取到任何条目");
+          }
+
+          const cwd = this.resolveNodeCwd(node.cwd);
+          const results: string[] = new Array(items.length);
+          let completed = 0;
+          let cursor = 0;
+
+          const worker = async () => {
+            while (cursor < items.length) {
+              if (opts.abortSignal?.aborted) throw new Error("Iteration aborted.");
+              const idx = cursor++;
+              const item = items[idx]!;
+              opts.emit?.({
+                type: "node_progress",
+                nodeId: node.id,
+                message: `批量迭代 ${completed + 1}/${items.length}：${item.slice(0, 32)}`,
+                iteration: completed + 1,
+                maxIterations: items.length,
+              });
+              const rendered = renderNodePrompt(
+                node.promptTemplate || "请处理以下条目：\n{{iter.item}}",
+                goal,
+                outputsById,
+                deps,
+                { inputs: opts.inputs, iterItem: item, iterIndex: idx + 1 },
+              );
+              const prompt = `${buildPermissionPrefix(node.permissionMode)}${rendered}`;
+              const r = await this.runAgent(node.agent, prompt, {
+                cwd,
+                timeoutMs: node.timeoutMs,
+                provider: node.provider,
+                model: node.model,
+                abortSignal: opts.abortSignal,
+              });
+              completed += 1;
+              results[idx] = `### [${idx + 1}] ${item}\n${r.text}`;
+            }
+          };
+
+          await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, () => worker()));
+
+          const doneRes: AcpNodeRunResult = {
+            nodeId: node.id,
+            name: node.name,
+            agent: `iter:${node.agent}`,
+            status: "done",
+            iterations: items.length,
+            output: results.join("\n\n---\n\n"),
+            durationMs: Date.now() - nodeStart,
+          };
+          opts.emit?.({ type: "node_done", result: doneRes });
+          return doneRes;
+        }
+
         // Default: kind === "agent"
         const rendered = renderNodePrompt(node.promptTemplate || "{{goal}}", goal, outputsById, deps, renderExtra);
         const prompt = `${buildPermissionPrefix(node.permissionMode)}${rendered}`;
@@ -1323,6 +1510,7 @@ export class AcpHarnessManager {
     workflowName?: string;
     goal: string;
     inputs?: Record<string, string>;
+    pinnedOutputs?: Record<string, string>;
     nodes: AcpWorkflowNode[];
     abortSignal?: AbortSignal;
     onProgress?: (ev: AcpPipelineProgressEvent) => void;
@@ -1437,6 +1625,21 @@ export class AcpHarnessManager {
             };
             emit({ type: "node_skipped", result: skipped });
             return skipped;
+          }
+
+          // Reuse pinned / cached output immediately (zero LLM cost, supports Pin Data & Resume from Node)
+          if (opts.pinnedOutputs && Object.prototype.hasOwnProperty.call(opts.pinnedOutputs, node.id)) {
+            const pinnedRes: AcpNodeRunResult = {
+              nodeId: node.id,
+              name: node.name,
+              agent: node.kind && node.kind !== "agent" ? node.kind : node.agent,
+              status: "done",
+              output: String(opts.pinnedOutputs[node.id] ?? ""),
+              durationMs: 0,
+              pinned: true,
+            };
+            emit({ type: "node_done", result: pinnedRes });
+            return pinnedRes;
           }
 
           return this.executeSingleNode(node, opts.goal, outputsById, {
