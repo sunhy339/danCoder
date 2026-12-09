@@ -16,6 +16,8 @@ interface SessionSummaryCacheEntry {
   jsonlSize: number;
   titleMtimeMs: number;
   titleSize: number;
+  autoTitleMtimeMs: number;
+  autoTitleSize: number;
   info: SessionSummaryInfo;
 }
 
@@ -254,13 +256,26 @@ export class SessionStore {
         // title.txt does not exist
       }
 
+      const autoTitlePath = path.join(sessionDir, "auto-title.txt");
+      let autoTitleMtimeMs = -1;
+      let autoTitleSize = -1;
+      try {
+        const autoStat = fs.statSync(autoTitlePath);
+        autoTitleMtimeMs = autoStat.mtimeMs;
+        autoTitleSize = autoStat.size;
+      } catch {
+        // auto-title.txt does not exist
+      }
+
       const cached = sessionSummaryCache.get(jsonlPath);
       if (
         cached &&
         cached.jsonlMtimeMs === jsonlStat.mtimeMs &&
         cached.jsonlSize === jsonlStat.size &&
         cached.titleMtimeMs === titleMtimeMs &&
-        cached.titleSize === titleSize
+        cached.titleSize === titleSize &&
+        cached.autoTitleMtimeMs === autoTitleMtimeMs &&
+        cached.autoTitleSize === autoTitleSize
       ) {
         if (includeEmpty || cached.info.messageCount > 0) {
           list.push(cached.info);
@@ -320,18 +335,28 @@ export class SessionStore {
             // ignore
           }
         }
+        let autoTitle = "";
+        if (!customTitle && autoTitleMtimeMs >= 0) {
+          try {
+            autoTitle = fs.readFileSync(autoTitlePath, "utf8").trim();
+          } catch {
+            // ignore
+          }
+        }
         const info: SessionSummaryInfo = {
           sessionId: ent.name,
           filePath: jsonlPath,
           createdAt,
           messageCount,
-          preview: customTitle || preview || "(empty session)",
+          preview: customTitle || autoTitle || preview || "(empty session)",
         };
         setSessionSummaryCache(jsonlPath, {
           jsonlMtimeMs: jsonlStat.mtimeMs,
           jsonlSize: jsonlStat.size,
           titleMtimeMs,
           titleSize,
+          autoTitleMtimeMs,
+          autoTitleSize,
           info,
         });
         if (!includeEmpty && messageCount === 0) continue;
@@ -351,6 +376,51 @@ export class SessionStore {
     const root = path.resolve(sessionsRoot);
     if (!dir.startsWith(root + path.sep) || !fs.existsSync(dir)) return false;
     fs.writeFileSync(path.join(dir, "title.txt"), cleanTitle, "utf8");
+    sessionSummaryCache.delete(path.join(dir, "session.jsonl"));
+    return true;
+  }
+
+  static hasManualTitle(sessionsRoot: string, sessionId: string): boolean {
+    const cleanId = path.basename(sessionId.trim());
+    if (!cleanId) return false;
+    const dir = path.resolve(sessionsRoot, cleanId);
+    const root = path.resolve(sessionsRoot);
+    if (!dir.startsWith(root + path.sep)) return false;
+    const titlePath = path.join(dir, "title.txt");
+    try {
+      return fs.existsSync(titlePath) && fs.readFileSync(titlePath, "utf8").trim().length > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  static readAutoTitle(sessionsRoot: string, sessionId: string): string {
+    const cleanId = path.basename(sessionId.trim());
+    if (!cleanId) return "";
+    const dir = path.resolve(sessionsRoot, cleanId);
+    const root = path.resolve(sessionsRoot);
+    if (!dir.startsWith(root + path.sep)) return "";
+    const autoPath = path.join(dir, "auto-title.txt");
+    try {
+      return fs.existsSync(autoPath) ? fs.readFileSync(autoPath, "utf8").trim() : "";
+    } catch {
+      return "";
+    }
+  }
+
+  /**
+   * Persist an AI-generated dynamic session title into `auto-title.txt`.
+   * Strictly respects manual renames: if `title.txt` exists, does nothing and returns false.
+   */
+  static setAutoTitle(sessionsRoot: string, sessionId: string, title: string): boolean {
+    const cleanId = path.basename(sessionId.trim());
+    const cleanTitle = title.trim().slice(0, 60);
+    if (!cleanId || !cleanTitle) return false;
+    const dir = path.resolve(sessionsRoot, cleanId);
+    const root = path.resolve(sessionsRoot);
+    if (!dir.startsWith(root + path.sep) || !fs.existsSync(dir)) return false;
+    if (SessionStore.hasManualTitle(sessionsRoot, cleanId)) return false;
+    fs.writeFileSync(path.join(dir, "auto-title.txt"), cleanTitle, "utf8");
     sessionSummaryCache.delete(path.join(dir, "session.jsonl"));
     return true;
   }

@@ -49,6 +49,7 @@ import {
   type EvolutionReport,
 } from "../extensions/selfEvolver.js";
 import { generatePromptSuggestion } from "../extensions/promptSuggestion.js";
+import { generateSessionTitle } from "../extensions/sessionTitleGenerator.js";
 import { VerifierGate } from "../extensions/verifierGate.js";
 import { McpClientManager } from "../extensions/mcpClient.js";
 import { PlanTracker } from "../extensions/planTracker.js";
@@ -1937,6 +1938,25 @@ export class AgentController {
     }, 250);
   }
 
+  private scheduleAutoSessionTitle(sessionId: string, sessionsDir: string, provider: LLMProvider): void {
+    if (SessionStore.hasManualTitle(sessionsDir, sessionId)) return;
+    const msgs = this.session.sessionId === sessionId ? this.session.getActiveViewMessages() : [];
+    if (msgs.length === 0) return;
+    const titleModel = this.config.fastModel || this.config.model;
+    const currentTitle = SessionStore.readAutoTitle(sessionsDir, sessionId) || undefined;
+    void generateSessionTitle({
+      provider,
+      model: titleModel,
+      messages: msgs,
+      currentTitle,
+    }).then((title) => {
+      if (!title || title === currentTitle) return;
+      if (SessionStore.setAutoTitle(sessionsDir, sessionId, title)) {
+        this.eventBus.emit({ type: "session_title_updated", sessionId, title });
+      }
+    });
+  }
+
   private async executeEnvelope(envelope: InputEnvelope): Promise<void> {
     this.draftSessions.delete(envelope.sessionId);
     this.clearPromptSuggestion(envelope.sessionId);
@@ -2017,6 +2037,11 @@ export class AgentController {
             }
           },
         });
+
+        // Fire-and-forget dynamic session title generation / topic refresh in interactive UIs (respects manual rename)
+        if (this.interactiveSuggestionsEnabled && turnResult.finalText.trim().length > 0) {
+          this.scheduleAutoSessionTitle(sid, this.config.sessionsDir, prov);
+        }
 
         // Fire-and-forget cache-friendly next-input suggestion for interactive UIs
         if (this.interactiveSuggestionsEnabled && turnResult.finalText.trim().length > 0) {

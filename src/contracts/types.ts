@@ -509,6 +509,7 @@ export type AgentEvent =
     }
   | { type: "plan_update"; plan: PlanState | null }
   | { type: "prompt_suggestion"; suggestion: string | null; sessionId: string }
+  | { type: "session_title_updated"; sessionId: string; title: string }
   | { type: "system_notice"; level: "info" | "warn" | "error"; message: string }
   | { type: "turn_end"; turnId: string; finalText: string; usage: TokenUsage; aborted: boolean }
   | { type: "error"; message: string; recoverable: boolean };

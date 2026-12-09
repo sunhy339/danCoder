@@ -494,6 +494,11 @@ export async function startDesktopBridgeServer(
       broadcast({ type: "ask_plan_approval", id, plan: ev.plan, sessionId: sid });
       return;
     }
+    if (ev.type === "session_title_updated") {
+      broadcast({ type: "state_sync", state: buildStateSnapshot() });
+      return;
+    }
+
     if (ev.type === "ask_continue") {
       const id = `c_${crypto.randomBytes(4).toString("hex")}`;
       const sid = controller.getRunningSessionId() ?? controller.getSessionId();
@@ -1335,11 +1340,15 @@ export async function startDesktopBridgeServer(
           return;
         }
         const titlePath = path.join(loc.sessionsDir, sessionId, "title.txt");
+        const autoTitlePath = path.join(loc.sessionsDir, sessionId, "auto-title.txt");
         let title = sessionId;
         try {
           if (fs.existsSync(titlePath)) {
             const custom = fs.readFileSync(titlePath, "utf8").trim();
             if (custom) title = custom;
+          } else if (fs.existsSync(autoTitlePath)) {
+            const auto = fs.readFileSync(autoTitlePath, "utf8").trim();
+            if (auto) title = auto;
           }
         } catch {
           // ignore
