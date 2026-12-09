@@ -1130,6 +1130,20 @@ export function renderMobileH5Html(): string {
           updatePendingUI();
         } else if (ev.type === "agent_status" || ev.type === "status_update") {
           setBusy(Boolean(ev.state && ev.state !== "idle"));
+        } else if (ev.type === "goal_progress") {
+          const stMap = {
+            running: "推进中",
+            verifying: "验收中",
+            paused: "已暂停",
+            completed: "已完成",
+            failed: "失败",
+            stopped: "已停止",
+          };
+          const label = stMap[ev.status] || ev.status;
+          appendMsg(
+            "notice",
+            "🎯 Goal [" + label + " · 第 " + (ev.iteration || 0) + "/" + (ev.maxIterations || 10) + " 轮] " + (ev.lastSummary || ev.goal || ""),
+          );
         } else if (ev.type === "system_notice" && ev.message) {
           const m = String(ev.message).trim();
           if (/^(Interrupt signal sent|Turn interrupted)/i.test(m)) {
@@ -1290,6 +1304,18 @@ export function renderMobileH5Html(): string {
     // Mobile H5 slash (commands + skills + MCP) and @ (skills + MCP + files) autocomplete
     const suggestPopEl = document.getElementById("suggestPop");
     const MOBILE_BUILTIN_CMDS = [
+      { cmd: "/goal", desc: "长任务自主闭环：持续推进直到验收通过" },
+      { cmd: "/btw", desc: "顺便问一句（不写入主会话历史）" },
+      { cmd: "/wf", desc: "查看或运行多节点工作流模板" },
+      { cmd: "/review", desc: "3 视角并行对抗审查当前代码改动" },
+      { cmd: "/loop", desc: "会话定时轮询（如 /loop 5m 检查测试）" },
+      { cmd: "/grill", desc: "动手前深度追问，拍实方案细节" },
+      { cmd: "/handoff", desc: "生成交接单并开启干净新会话" },
+      { cmd: "/learn", desc: "立即将纠偏或规则沉淀为持久记忆" },
+      { cmd: "/insights", desc: "查看最近 7 天 Token/费用/工具洞察" },
+      { cmd: "/init", desc: "扫描项目并生成 DANCODER.md 说明书" },
+      { cmd: "/branch", desc: "分叉当前对话为平行会话分支" },
+      { cmd: "/undo", desc: "一键撤回上一轮文件修改与对话" },
       { cmd: "/agents", desc: "查看内置与自定义 Agent 角色" },
       { cmd: "/compact", desc: "压缩历史对话并释放上下文" },
       { cmd: "/plan", desc: "进入只读规划模式" },

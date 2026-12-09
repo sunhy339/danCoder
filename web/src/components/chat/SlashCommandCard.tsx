@@ -1,6 +1,7 @@
 import React, { useMemo } from "react";
 import {
   ArrowRight,
+  BarChart3,
   Bot,
   CheckCircle2,
   Coins,
@@ -14,6 +15,7 @@ import {
   PanelRightOpen,
   Pause,
   Play,
+  Repeat,
   Square,
   Target,
   Terminal,
@@ -103,6 +105,69 @@ function parseBtwCard(text: string): ParsedBtwCard | null {
   const answer = bodyLines.join("\n").trim();
   if (!question || !answer) return null;
   return { question, answer };
+}
+
+interface ParsedInsightsCard {
+  days: number;
+  sessions: number;
+  turns: number;
+  cacheRate: number;
+  costUsd: string;
+  totalTokens: number;
+  models: string[];
+  tools: Array<{ name: string; count: number; errors: number }>;
+}
+
+interface ParsedLoopListCard {
+  jobs: Array<{ id: string; interval: string; runs: number; command: string }>;
+}
+
+function parseInsightsCard(text: string): ParsedInsightsCard | null {
+  const head = /^### 📊 使用洞察报告（最近\s*(\d+)\s*天）/.exec(text);
+  if (!head) return null;
+  const days = Number(head[1]) || 7;
+  const overview = /会话\s*\*\*(\d+)\*\*\s*个\s*·\s*对话轮次\s*\*\*(\d+)\*\*\s*轮\s*·\s*缓存命中率\s*\*\*(\d+)%\*\*\s*·\s*预估费用\s*\*\*\$([\d.]+)\*\*/.exec(text);
+  if (!overview) return null;
+  const totalTokens = Number(/总计\s*(\d+)/.exec(text)?.[1] ?? 0);
+  const modelsLine = /-\s+\*\*常用模型\*\*：([^\n]+)/.exec(text)?.[1] ?? "";
+  const models = modelsLine
+    ? modelsLine
+        .split("·")
+        .map((s) => s.replace(/`/g, "").trim())
+        .filter(Boolean)
+    : [];
+  const tools: Array<{ name: string; count: number; errors: number }> = [];
+  const toolIdx = text.indexOf("**高频工具调用");
+  if (toolIdx !== -1) {
+    for (const line of text.slice(toolIdx).split(/\r?\n/).slice(1)) {
+      const m = /^-\s+`([^`]+)`\s*·\s*(\d+)\s*次(?:\s*·\s*失败\s*(\d+))?/.exec(line.trim());
+      if (m) tools.push({ name: m[1], count: Number(m[2]), errors: Number(m[3] ?? 0) });
+    }
+  }
+  return {
+    days,
+    sessions: Number(overview[1]),
+    turns: Number(overview[2]),
+    cacheRate: Number(overview[3]),
+    costUsd: overview[4],
+    totalTokens,
+    models,
+    tools,
+  };
+}
+
+function parseLoopListCard(text: string): ParsedLoopListCard | null {
+  if (!text.startsWith("### 🔁 会话定时轮询（")) return null;
+  const jobs: Array<{ id: string; interval: string; runs: number; command: string }> = [];
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^-\s+\*\*([^*]+)\*\*\s*·\s*每\s*`([^`]+)`\s*·\s*已执行\s*(\d+)\s*次[^·]*·\s*`([^`]+)`/.exec(
+      line.trim(),
+    );
+    if (m) {
+      jobs.push({ id: m[1].trim(), interval: m[2].trim(), runs: Number(m[3]), command: m[4].trim() });
+    }
+  }
+  return jobs.length > 0 ? { jobs } : null;
 }
 
 function parseGoalCard(text: string): ParsedGoalCard | null {
@@ -259,10 +324,10 @@ const AGENT_BADGE_COLORS: Record<string, string> = {
 };
 
 const HELP_GROUPS: Array<{ title: string; prefixes: string[] }> = [
-  { title: "编排与审查", prefixes: ["/goal", "/wf", "/workflow", "/acp", "/review", "/ultrareview", "/plan", "/execute", "/team"] },
-  { title: "上下文与会话", prefixes: ["/btw", "/branch", "/undo", "/compact", "/context", "/cost", "/clear", "/resume", "/rewind", "/diff", "/commit"] },
+  { title: "编排与审查", prefixes: ["/goal", "/loop", "/grill", "/wf", "/workflow", "/acp", "/review", "/ultrareview", "/plan", "/execute", "/team"] },
+  { title: "上下文与会话", prefixes: ["/btw", "/branch", "/undo", "/handoff", "/compact", "/context", "/cost", "/insights", "/clear", "/resume", "/rewind", "/diff", "/commit"] },
   { title: "模型与权限", prefixes: ["/model", "/provider", "/effort", "/mode", "/sandbox", "/permissions", "/config"] },
-  { title: "记忆与扩展", prefixes: ["/init", "/memory", "/dream", "/evolve", "/skills", "/mcp", "/plugins", "/agents", "/subagents", "/tools", "/hooks", "/lsp", "/repomap", "/tasks", "/doctor"] },
+  { title: "记忆与扩展", prefixes: ["/init", "/learn", "/memory", "/dream", "/evolve", "/skills", "/mcp", "/plugins", "/agents", "/subagents", "/tools", "/hooks", "/lsp", "/repomap", "/tasks", "/doctor"] },
 ];
 
 export const SlashCommandCard: React.FC<SlashCommandCardProps> = ({
@@ -278,6 +343,154 @@ export const SlashCommandCard: React.FC<SlashCommandCardProps> = ({
   const helpItems = useMemo(() => parseHelpList(text), [text]);
   const btwCard = useMemo(() => parseBtwCard(text), [text]);
   const goalCard = useMemo(() => parseGoalCard(text), [text]);
+  const insightsCard = useMemo(() => parseInsightsCard(text), [text]);
+  const loopCard = useMemo(() => parseLoopListCard(text), [text]);
+
+  // 0c. /insights usage analytics dashboard card
+  if (insightsCard) {
+    const maxToolCount = Math.max(1, ...insightsCard.tools.map((t) => t.count));
+    return (
+      <div className="overflow-hidden rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--dc-border)] bg-[var(--dc-surface-2)]/70 px-3.5 py-2.5">
+          <div className="flex items-center gap-2">
+            <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-sky-50 text-sky-600">
+              <BarChart3 className="h-3.5 w-3.5" />
+            </div>
+            <span className="text-[13px] font-semibold text-[var(--dc-text)]">
+              使用洞察报告（最近 {insightsCard.days} 天）
+            </span>
+          </div>
+          <div className="flex items-center gap-1">
+            {[7, 30].map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => onQuickCommand(`/insights ${d}`)}
+                className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                  insightsCard.days === d
+                    ? "bg-sky-600 text-white"
+                    : "border border-[var(--dc-border)] bg-[var(--dc-surface)] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)]"
+                }`}
+              >
+                {d}天
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="space-y-3 p-3.5">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="rounded-lg bg-[var(--dc-surface-2)]/70 px-2.5 py-2">
+              <div className="text-[10.5px] text-[var(--dc-muted)]">会话 / 轮次</div>
+              <div className="mt-0.5 font-mono text-[13px] font-semibold text-[var(--dc-text)] tabular-nums">
+                {insightsCard.sessions} / {insightsCard.turns}
+              </div>
+            </div>
+            <div className="rounded-lg bg-[var(--dc-surface-2)]/70 px-2.5 py-2">
+              <div className="text-[10.5px] text-[var(--dc-muted)]">总 Token</div>
+              <div className="mt-0.5 font-mono text-[13px] font-semibold text-[var(--dc-text)] tabular-nums">
+                {fmtNum(insightsCard.totalTokens)}
+              </div>
+            </div>
+            <div className="rounded-lg bg-[var(--dc-surface-2)]/70 px-2.5 py-2">
+              <div className="text-[10.5px] text-[var(--dc-muted)]">缓存命中率</div>
+              <div className="mt-0.5 font-mono text-[13px] font-semibold text-emerald-600 tabular-nums">
+                {insightsCard.cacheRate}%
+              </div>
+            </div>
+            <div className="rounded-lg bg-[var(--dc-surface-2)]/70 px-2.5 py-2">
+              <div className="text-[10.5px] text-[var(--dc-muted)]">预估费用</div>
+              <div className="mt-0.5 font-mono text-[13px] font-semibold text-[var(--dc-text)] tabular-nums">
+                ${insightsCard.costUsd}
+              </div>
+            </div>
+          </div>
+
+          {insightsCard.tools.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold text-[var(--dc-muted)]">高频工具调用</div>
+              {insightsCard.tools.map((t) => {
+                const widthPct = Math.max(6, Math.round((t.count / maxToolCount) * 100));
+                return (
+                  <div key={t.name} className="flex items-center gap-2 text-[11.5px]">
+                    <code className="w-32 shrink-0 truncate font-mono text-zinc-700" title={t.name}>
+                      {t.name}
+                    </code>
+                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-zinc-100">
+                      <div className="h-full rounded-full bg-sky-500/80" style={{ width: `${widthPct}%` }} />
+                    </div>
+                    <span className="w-16 shrink-0 text-right font-mono text-[11px] text-zinc-500 tabular-nums">
+                      {t.count}次{t.errors > 0 ? ` (${t.errors}错)` : ""}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {insightsCard.models.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--dc-border)] pt-2 text-[11px] text-[var(--dc-muted)]">
+              <span>常用模型：</span>
+              {insightsCard.models.map((m) => (
+                <span key={m} className="rounded-md bg-zinc-100 px-1.5 py-0.5 font-mono text-zinc-600">
+                  {m}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // 0d. /loop active session timers card
+  if (loopCard) {
+    return (
+      <div className="overflow-hidden rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--dc-border)] bg-[var(--dc-surface-2)]/70 px-3.5 py-2.5">
+          <div className="flex items-center gap-2">
+            <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-violet-50 text-violet-600">
+              <Repeat className="h-3.5 w-3.5" />
+            </div>
+            <span className="text-[13px] font-semibold text-[var(--dc-text)]">
+              会话定时轮询（{loopCard.jobs.length} 个运行中）
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onQuickCommand("/loop stop all")}
+            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11.5px] font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
+          >
+            <Square className="h-3 w-3" />
+            <span>停止全部</span>
+          </button>
+        </div>
+        <div className="divide-y divide-[var(--dc-border)]">
+          {loopCard.jobs.map((j) => (
+            <div key={j.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <code className="rounded bg-violet-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-violet-700">
+                    每 {j.interval}
+                  </code>
+                  <span className="truncate text-[12.5px] font-medium text-[var(--dc-text)]">{j.command}</span>
+                </div>
+                <div className="mt-0.5 text-[11px] text-[var(--dc-muted)]">
+                  ID: {j.id} · 已执行 {j.runs} 次
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onQuickCommand(`/loop stop ${j.id}`)}
+                className="shrink-0 rounded-md border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+              >
+                停止
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   // 0a. /btw side-question ephemeral card
   if (btwCard) {

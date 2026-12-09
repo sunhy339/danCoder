@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { GoalRunner, parseGoalCommandArgs } from "../goalRunner.js";
+import { SessionLoopManager, parseLoopCommandArgs } from "../sessionLoopManager.js";
+import { computeUsageInsights, formatInsightsMarkdown } from "../insightsAnalyzer.js";
 import { SessionStore } from "../../core/sessionStore.js";
 
 const tmpDirs: string[] = [];
@@ -123,5 +125,53 @@ describe("GoalRunner & SessionStore.fork", () => {
     expect(branch.getActiveViewMessages()).toHaveLength(3);
     expect(orig.getActiveViewMessages()).toHaveLength(2);
     expect(fs.readFileSync(path.join(branch.sessionDir, "title.txt"), "utf8")).toBe("实验分支 B");
+  });
+
+  it("parses /loop intervals and manages recurring session timers cleanly", () => {
+    const p1 = parseLoopCommandArgs("15m /review");
+    expect(p1.action).toBe("start");
+    expect(p1.intervalMs).toBe(15 * 60 * 1000);
+    expect(p1.command).toBe("/review");
+
+    const p2 = parseLoopCommandArgs("检查部署状态");
+    expect(p2.action).toBe("start");
+    expect(p2.intervalLabel).toBe("5m");
+    expect(p2.command).toBe("检查部署状态");
+
+    expect(parseLoopCommandArgs("stop all").action).toBe("stop");
+    expect(parseLoopCommandArgs("list").action).toBe("list");
+
+    const mgr = new SessionLoopManager();
+    const job = mgr.start(60_000, "1m", "/diff", () => true);
+    expect(mgr.list()).toHaveLength(1);
+    expect(mgr.formatStatusMarkdown()).toContain(job.id);
+    expect(mgr.stop(job.id)).toBe(1);
+    expect(mgr.list()).toHaveLength(0);
+    mgr.dispose();
+  });
+
+  it("computes deterministic /insights metrics from session JSONL files", () => {
+    const root = makeTmpDir("insights");
+    const sessionsDir = path.join(root, "sessions");
+    const store = new SessionStore(sessionsDir, root, "gpt-5");
+    store.appendMessage({ role: "user", content: "测试问题" });
+    store.appendMessage(
+      {
+        role: "assistant",
+        content: "处理中",
+        toolCalls: [{ id: "tc_1", name: "read_file", arguments: { path: "a.ts" } }],
+      },
+      { promptTokens: 1000, completionTokens: 200, cachedTokens: 600, totalTokens: 1200 },
+    );
+    store.appendMessage({ role: "tool", toolCallId: "tc_1", content: "Error: ENOENT" });
+
+    const report = computeUsageInsights(sessionsDir, 7);
+    expect(report.sessionCount).toBe(1);
+    expect(report.userTurns).toBe(1);
+    expect(report.cacheHitRatePct).toBe(60);
+    expect(report.topTools[0]).toEqual({ name: "read_file", count: 1, errors: 1 });
+    const md = formatInsightsMarkdown(report);
+    expect(md).toContain("使用洞察报告（最近 7 天）");
+    expect(md).toContain("`read_file` · 1 次 · 失败 1");
   });
 });

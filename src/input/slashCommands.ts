@@ -36,6 +36,11 @@ export interface SlashCommandContext {
   handleInitCommand?(arg: string): Promise<{ output?: string; expandedPrompt?: string }>;
   handleBranchCommand?(arg: string): string;
   handleUndoCommand?(): string;
+  handleLoopCommand?(arg: string): string;
+  handleGrillCommand?(arg: string): { output?: string; expandedPrompt?: string };
+  handleHandoffCommand?(arg: string): Promise<string>;
+  handleLearnCommand?(arg: string): Promise<string>;
+  handleInsightsCommand?(arg: string): string;
   listMcpSummary(): string;
   handlePluginsCommand(arg: string): Promise<string> | string;
   handleSubagentsCommand(arg: string): string;
@@ -82,6 +87,11 @@ const BUILTIN_HELP = [
   "  /init                       Scan workspace and scaffold project DANCODER.md instructions",
   "  /branch [name]              Fork current conversation into a parallel branch session",
   "  /undo                       One-click rollback of the most recent turn's file edits & messages",
+  "  /loop [interval] <prompt>   Run a prompt or slash command on a recurring session timer (list|stop)",
+  "  /grill [idea/plan]          Relentless decision-tree interview before writing code",
+  "  /handoff [focus]            Summarize long session into a structured handoff doc & start fresh",
+  "  /learn [rule/lesson]        Distill a correction or rule into persistent cross-session memory",
+  "  /insights [days]            Analyze recent session trajectories, tokens, cache rate & tool hotspots",
   "  /sandbox [local|os-sandbox|docker]  Pick or switch sandbox backend",
   "  /tools                      List registered tools",
   "  /hooks                      List configured external hooks",
@@ -394,6 +404,47 @@ export async function handleSlashCommand(
       const res = await ctx.handleInitCommand(arg);
       return { handled: true, output: res.output, expandedPrompt: res.expandedPrompt };
     }
+
+    case "loop":
+      return {
+        handled: true,
+        output: ctx.handleLoopCommand
+          ? ctx.handleLoopCommand(arg)
+          : "Session loop (/loop) is not available in this runtime.",
+      };
+
+    case "grill":
+    case "grill-me": {
+      if (!ctx.handleGrillCommand) {
+        return { handled: true, output: "Grill mode (/grill) is not available in this runtime." };
+      }
+      const res = ctx.handleGrillCommand(arg);
+      return { handled: true, output: res.output, expandedPrompt: res.expandedPrompt };
+    }
+
+    case "handoff":
+      return {
+        handled: true,
+        output: ctx.handleHandoffCommand
+          ? await ctx.handleHandoffCommand(arg)
+          : "Session handoff (/handoff) is not available in this runtime.",
+      };
+
+    case "learn":
+      return {
+        handled: true,
+        output: ctx.handleLearnCommand
+          ? await ctx.handleLearnCommand(arg)
+          : "Rule learning (/learn) is not available in this runtime.",
+      };
+
+    case "insights":
+      return {
+        handled: true,
+        output: ctx.handleInsightsCommand
+          ? ctx.handleInsightsCommand(arg)
+          : "Usage insights (/insights) is not available in this runtime.",
+      };
 
     case "resume": {
       const sessions = SessionStore.listSessions(ctx.sessionsDir);

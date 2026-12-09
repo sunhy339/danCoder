@@ -739,6 +739,14 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
           pushHistory({ kind: "error", body: ev.message, isError: true });
           break;
 
+        case "goal_progress":
+          pushHistory({
+            kind: "notice",
+            body: `🎯 Goal [${ev.status} · ${ev.iteration}/${ev.maxIterations} · $${ev.costUsd.toFixed(4)}] ${ev.lastSummary || ev.goal}`,
+            isError: ev.status === "failed",
+          });
+          break;
+
         case "turn_end": {
           clearStreamFlush();
           const remaining = streamTextRef.current.trimEnd();
