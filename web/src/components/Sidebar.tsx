@@ -22,6 +22,7 @@ import {
   SquarePen,
   Store,
   Trash2,
+  Workflow,
   X,
 } from "lucide-react";
 import type { AppNotification, SessionSummary, WorkspaceEntry } from "../types";
@@ -31,7 +32,7 @@ import { Hint } from "./ui/tooltip";
 import { ConfirmModal } from "./ui/ConfirmModal";
 import { StatusDot } from "./ui/Badge";
 
-export type MainView = "chat" | "schedules" | "mobile" | "connectors" | "settings";
+export type MainView = "chat" | "schedules" | "mobile" | "connectors" | "workflows" | "settings";
 
 interface SidebarProps {
   workspaceRoot: string;
@@ -364,6 +365,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
         >
           <Store className="h-4 w-4 text-zinc-500" />
           <span>技能·连接器</span>
+        </button>
+        <button
+          onClick={() => onSelectView("workflows")}
+          className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-all cursor-pointer ${
+            activeView === "workflows"
+              ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/70"
+              : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900"
+          }`}
+        >
+          <Workflow className="h-4 w-4 text-zinc-500" />
+          <span>节点编排</span>
         </button>
       </div>
 

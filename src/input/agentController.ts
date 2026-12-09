@@ -840,6 +840,10 @@ export class AgentController {
     return this.session.sessionId;
   }
 
+  getProvider(): LLMProvider {
+    return this.provider;
+  }
+
   setInteractiveSuggestionsEnabled(enabled: boolean): void {
     this.interactiveSuggestionsEnabled = enabled;
     if (!enabled) this.clearPromptSuggestion();

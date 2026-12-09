@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
-export type MainView = "chat" | "schedules" | "mobile" | "connectors" | "settings";
-export type CenterTabId = "schedules" | "mobile" | "connectors" | "settings";
+export type MainView = "chat" | "schedules" | "mobile" | "connectors" | "workflows" | "settings";
+export type CenterTabId = "schedules" | "mobile" | "connectors" | "workflows" | "settings";
 export type SettingsTabId =
   | "model"
   | "general"

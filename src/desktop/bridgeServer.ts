@@ -1470,6 +1470,32 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      if (method === "POST" && pathname === "/api/acp/workflows/generate") {
+        try {
+          const body = await readJsonBody(req);
+          const description = String(body.description ?? "").trim();
+          const result = await controller.acpHarness.generateWorkflowFromDescription(
+            description,
+            controller.getProvider(),
+            controller.config.model,
+          );
+          sendJson(res, result.ok ? 200 : 400, result);
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: (err as Error).message });
+        }
+        return;
+      }
+
+      if (method === "DELETE" && pathname.startsWith("/api/acp/workflows/")) {
+        const wfId = decodeURIComponent(pathname.slice("/api/acp/workflows/".length));
+        const result = controller.acpHarness.deleteWorkflow(wfId);
+        sendJson(res, result.ok ? 200 : 400, {
+          ...result,
+          workflows: controller.acpHarness.listWorkflows(),
+        });
+        return;
+      }
+
       if (method === "POST" && pathname === "/api/acp/workflows") {
         const body = await readJsonBody(req);
         const saved = controller.acpHarness.saveWorkflow(body as any);

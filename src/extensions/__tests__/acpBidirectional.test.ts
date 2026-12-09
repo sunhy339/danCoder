@@ -263,6 +263,36 @@ describe("Stage 5: Bidirectional ACP Protocol & Multi-Harness DAG Pipeline", () 
 
       // Run trace persisted
       expect(fs.existsSync(path.join(dir, ".dancoder", "acp-runs", `${report.runId}.json`))).toBe(true);
+
+      // AI natural-language workflow generation (with unknown agent fallback to dancoder)
+      const mockGenProvider = {
+        name: "mock-gen",
+        async *stream() {
+          yield {
+            type: "text_delta" as const,
+            delta: JSON.stringify({
+              id: "ai-fullstack",
+              name: "全栈协同开发",
+              description: "先设计再前后端并行最后审查",
+              nodes: [
+                { id: "design", name: "方案设计", agent: "gemini", dependsOn: [], promptTemplate: "{{goal}}" },
+                { id: "be", name: "后端实现", agent: "claude-code", dependsOn: ["design"], promptTemplate: "{{prev_output}}" },
+                { id: "fe", name: "前端实现", agent: "unknown-harness", dependsOn: ["design"], promptTemplate: "{{prev_output}}" },
+                { id: "rev", name: "审查", agent: "codex", dependsOn: ["be", "fe"], promptTemplate: "{{prev_output}}" },
+              ],
+            }),
+          };
+          yield { type: "done" as const, finishReason: "stop" };
+        },
+      };
+      const genRes = await mgr.generateWorkflowFromDescription("设计后前后端并行最后审查", mockGenProvider, "mock");
+      expect(genRes.ok).toBe(true);
+      expect(genRes.workflow?.nodes).toHaveLength(4);
+      expect(genRes.workflow?.nodes.find((n) => n.id === "fe")?.agent).toBe("dancoder");
+
+      // Delete custom workflow (and refuse built-in deletion)
+      expect(mgr.deleteWorkflow("diamond-dev").ok).toBe(true);
+      expect(mgr.deleteWorkflow("design-code-review").ok).toBe(false);
     } finally {
       mgr.dispose();
       try {

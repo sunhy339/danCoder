@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
-import { CalendarClock, PanelLeft, PanelRight, Settings, Smartphone, Store, Terminal, X } from "lucide-react";
+import { CalendarClock, PanelLeft, PanelRight, Settings, Smartphone, Store, Terminal, Workflow, X } from "lucide-react";
 import { Toaster } from "sonner";
 import { InlineFeedbackBanner } from "./components/ui/ConfirmModal";
 import type { AppNotification, AppState, ImageChip, TimelineItem, WorkspaceEntry } from "./types";
@@ -22,6 +22,7 @@ const ConnectorsView = lazy(() => import("./components/StudioViews").then((m) =>
 const SettingsView = lazy(() => import("./components/StudioViews").then((m) => ({ default: m.SettingsView })));
 const SchedulesView = lazy(() => import("./components/SchedulesView").then((m) => ({ default: m.SchedulesView })));
 const MobileConnectView = lazy(() => import("./components/MobileConnectView").then((m) => ({ default: m.MobileConnectView })));
+const AcpWorkflowStudio = lazy(() => import("./components/AcpWorkflowStudio").then((m) => ({ default: m.AcpWorkflowStudio })));
 const TerminalDrawer = lazy(() => import("./components/TerminalDrawer").then((m) => ({ default: m.TerminalDrawer })));
 
 export const App: React.FC = () => {
@@ -1064,6 +1065,30 @@ export const App: React.FC = () => {
                   </div>
                 )}
 
+                {openCenterTabs.includes("workflows") && (
+                  <div
+                    onClick={() => setActiveView("workflows")}
+                    className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
+                      activeView === "workflows"
+                        ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
+                        : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
+                    }`}
+                  >
+                    <Workflow className="h-3.5 w-3.5 shrink-0" />
+                    <span>节点编排</span>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        closeCenterTab("workflows");
+                      }}
+                      title="关闭标签页"
+                      className="rounded p-0.5 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                )}
+
                 {openCenterTabs.includes("settings") && (
                   <div
                     onClick={() => setActiveView("settings")}
@@ -1246,6 +1271,8 @@ export const App: React.FC = () => {
                               setInput(text);
                             }}
                           />
+                        ) : activeView === "workflows" ? (
+                          <AcpWorkflowStudio />
                         ) : (
                           <SettingsView
                             state={state}
