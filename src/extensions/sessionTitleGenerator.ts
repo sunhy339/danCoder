@@ -94,7 +94,6 @@ export async function generateSessionTitle(params: GenerateSessionTitleParams): 
     stablePrefix: TITLE_SYSTEM_PROMPT,
     messages: [{ role: "user", content: userPrompt }],
     tools: [],
-    reasoningEffort: "none",
     abortSignal: localAbort.signal,
   };
 
@@ -103,7 +102,13 @@ export async function generateSessionTitle(params: GenerateSessionTitleParams): 
     for await (const chunk of provider.stream(payload)) {
       if (chunk.type === "text_delta" && chunk.delta) {
         acc += chunk.delta;
-        if (acc.length > 160) break;
+        const hasOpenThink = /<think>/i.test(acc) && !/<\/think>/i.test(acc);
+        if (hasOpenThink) {
+          if (acc.length > 2000) break;
+        } else {
+          const visible = acc.replace(/<think>[\s\S]*?<\/think>/gi, "");
+          if (visible.length > 160) break;
+        }
       }
     }
     return sanitizeGeneratedTitle(acc);

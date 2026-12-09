@@ -148,8 +148,10 @@ export class AgentController {
   private activeTurnSessionId: string | null = null;
   private agentTeamEnabled = false;
   private activeAbort: AbortController | null = null;
-  private steerQueue: Array<{ text: string; images?: ImageAttachment[] }> = [];
+  private steerQueue: Array<{ text: string; images?: ImageAttachment[]; sessionId?: string }> = [];
   private followUpQueue: InputEnvelope[] = [];
+  private titleGenAbortBySession = new Map<string, AbortController>();
+  private titleGenSeqBySession = new Map<string, number>();
   private bgWakeupTimer: ReturnType<typeof setTimeout> | null = null;
   private cachedModels: string[] | null = null;
   private exitHandler?: () => void;
@@ -2654,12 +2656,13 @@ export class AgentController {
       timestamp: Date.now(),
     };
 
-    // Full-duplex: if already running, enqueue as mid-turn steer note (preserving any attached images)
-    if (this.running) {
-      this.steerQueue.push({
-        text: envelope.content,
-        images: envelope.images && envelope.images.length > 0 ? envelope.images : undefined,
-      });
+      // Full-duplex: if already running, enqueue as mid-turn steer note (bound to sessionId)
+      if (this.running) {
+        this.steerQueue.push({
+          text: envelope.content,
+          images: envelope.images && envelope.images.length > 0 ? envelope.images : undefined,
+          sessionId: envelope.sessionId,
+        });
       this.eventBus.emit({
         type: "system_notice",
         level: "info",
@@ -2707,14 +2710,30 @@ export class AgentController {
     if (SessionStore.hasManualTitle(sessionsDir, sessionId)) return;
     const msgs = this.session.sessionId === sessionId ? this.session.getActiveViewMessages() : [];
     if (msgs.length === 0) return;
-    const titleModel = this.config.fastModel || this.config.model;
+
+    // Throttle: always generate on first user turn (or when no title yet); afterwards refresh every 4 user turns
+    const userTurnCount = msgs.filter((m) => m.role === "user").length;
     const currentTitle = SessionStore.readAutoTitle(sessionsDir, sessionId) || undefined;
+    if (currentTitle && userTurnCount > 1 && userTurnCount % 4 !== 0) {
+      return;
+    }
+
+    this.titleGenAbortBySession.get(sessionId)?.abort();
+    const ac = new AbortController();
+    this.titleGenAbortBySession.set(sessionId, ac);
+    const seq = (this.titleGenSeqBySession.get(sessionId) ?? 0) + 1;
+    this.titleGenSeqBySession.set(sessionId, seq);
+
+    const titleModel = this.config.fastModel || this.config.model;
     void generateSessionTitle({
       provider,
       model: titleModel,
       messages: msgs,
       currentTitle,
+      abortSignal: ac.signal,
     }).then((title) => {
+      if (this.titleGenSeqBySession.get(sessionId) !== seq) return;
+      if (SessionStore.hasManualTitle(sessionsDir, sessionId)) return;
       if (!title || title === currentTitle) return;
       if (SessionStore.setAutoTitle(sessionsDir, sessionId, title)) {
         this.eventBus.emit({ type: "session_title_updated", sessionId, title });
@@ -2729,6 +2748,7 @@ export class AgentController {
     this.activeTurnSessionId = envelope.sessionId;
     this.activeAbort = new AbortController();
     this.checkpointManager.beginTurn(envelope.content, this.session.getRecordCount());
+    let turnAborted = false;
 
     try {
       const hookNotes = await this.hookEngine.runSimpleEvent(
@@ -2761,6 +2781,9 @@ export class AgentController {
         this.activeAbort.signal,
         envelope.images,
       );
+      if (turnResult.aborted || this.activeAbort.signal.aborted) {
+        turnAborted = true;
+      }
 
       // Fire-and-forget post-turn auto-memory extraction on normal completed main turns
       if (!turnResult.aborted && this.permissionGate.getMode() !== "plan") {
@@ -2844,29 +2867,45 @@ export class AgentController {
         recoverable: true,
       });
     } finally {
+      const finishedSid = this.activeTurnSessionId ?? this.session.sessionId;
       this.running = false;
       this.activeTurnSessionId = null;
       this.activeAbort = null;
+
+      // On abort / budget fuse, drop queued user steers for this session so they don't bypass the stop
+      if (turnAborted) {
+        this.steerQueue = this.steerQueue.filter((item) => item.text.includes("<task-notification>"));
+        this.followUpQueue = [];
+      }
+
       if (this.steerQueue.some((item) => item.text.includes("<task-notification>"))) {
         this.scheduleBackgroundWakeup();
       }
 
-      // Consume any remaining steer/follow-up messages that arrived near turn end
-      if (this.steerQueue.length > 0) {
-        const drained = this.steerQueue.splice(0);
-        const nextText = drained.map((i) => i.text).filter(Boolean).join("\n\n");
-        const nextImages = drained.flatMap((i) => i.images ?? []);
-        const nextEnv: InputEnvelope = {
-          id: `in_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
-          kind: "prompt",
-          content: nextText || "Describe the attached image(s).",
-          attachments: [],
-          images: nextImages.length > 0 ? nextImages : undefined,
-          sessionId: this.session.sessionId,
-          timestamp: Date.now(),
-        };
-        await this.executeEnvelope(nextEnv);
-      } else if (this.followUpQueue.length > 0) {
+      // Consume any remaining steer/follow-up messages that belong to the active session
+      if (!turnAborted && this.steerQueue.length > 0 && this.session.sessionId === finishedSid) {
+        const matching: typeof this.steerQueue = [];
+        const remaining: typeof this.steerQueue = [];
+        for (const item of this.steerQueue) {
+          if (!item.sessionId || item.sessionId === this.session.sessionId) matching.push(item);
+          else remaining.push(item);
+        }
+        this.steerQueue = remaining;
+        if (matching.length > 0) {
+          const nextText = matching.map((i) => i.text).filter(Boolean).join("\n\n");
+          const nextImages = matching.flatMap((i) => i.images ?? []).slice(0, 4);
+          const nextEnv: InputEnvelope = {
+            id: `in_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+            kind: "prompt",
+            content: nextText || "Describe the attached image(s).",
+            attachments: [],
+            images: nextImages.length > 0 ? nextImages : undefined,
+            sessionId: this.session.sessionId,
+            timestamp: Date.now(),
+          };
+          await this.executeEnvelope(nextEnv);
+        }
+      } else if (!turnAborted && this.followUpQueue.length > 0 && this.session.sessionId === finishedSid) {
         const next = this.followUpQueue.shift()!;
         await this.executeEnvelope(next);
       }

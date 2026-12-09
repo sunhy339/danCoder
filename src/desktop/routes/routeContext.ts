@@ -18,11 +18,63 @@ export interface RouteContext {
   buildStateSnapshot: () => Record<string, unknown>;
 }
 
-export function readJsonBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+const MAX_JSON_BODY_BYTES = 20 * 1024 * 1024; // 20 MB hard cap
+const ALLOWED_IMAGE_MIME = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"]);
+const MAX_SINGLE_IMAGE_CHARS = 7 * 1024 * 1024; // ~5 MB binary in base64
+const MAX_IMAGES_PER_TURN = 4;
+
+export class PayloadTooLargeError extends Error {
+  readonly statusCode = 413;
+  constructor(limitBytes = MAX_JSON_BODY_BYTES) {
+    super(`请求体超过上限 (${Math.round(limitBytes / (1024 * 1024))}MB)`);
+    this.name = "PayloadTooLargeError";
+  }
+}
+
+export function validateImageAttachments(
+  raw: unknown,
+): Array<{ path: string; mimeType: string; dataUrl: string }> | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const out: Array<{ path: string; mimeType: string; dataUrl: string }> = [];
+  for (const item of raw) {
+    if (out.length >= MAX_IMAGES_PER_TURN) break;
+    if (!item || typeof item !== "object") continue;
+    const rec = item as Record<string, unknown>;
+    const mime = String(rec.mimeType ?? "").toLowerCase().trim();
+    const dataUrl = String(rec.dataUrl ?? "").trim();
+    if (!ALLOWED_IMAGE_MIME.has(mime)) continue;
+    if (!dataUrl.startsWith("data:image/") || dataUrl.length > MAX_SINGLE_IMAGE_CHARS) continue;
+    out.push({
+      path: String(rec.path ?? "attached-image"),
+      mimeType: mime,
+      dataUrl,
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
+export function readJsonBody(
+  req: http.IncomingMessage,
+  maxBytes = MAX_JSON_BODY_BYTES,
+): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
-    req.on("data", (c: Buffer) => chunks.push(c));
+    let total = 0;
+    let settled = false;
+    req.on("data", (c: Buffer) => {
+      if (settled) return;
+      total += c.length;
+      if (total > maxBytes) {
+        settled = true;
+        req.destroy();
+        reject(new PayloadTooLargeError(maxBytes));
+        return;
+      }
+      chunks.push(c);
+    });
     req.on("end", () => {
+      if (settled) return;
+      settled = true;
       const raw = Buffer.concat(chunks).toString("utf8").trim();
       if (!raw) {
         resolve({});
@@ -34,7 +86,11 @@ export function readJsonBody(req: http.IncomingMessage): Promise<Record<string, 
         reject(err);
       }
     });
-    req.on("error", reject);
+    req.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
   });
 }
 

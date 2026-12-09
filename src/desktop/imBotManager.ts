@@ -22,6 +22,7 @@ export interface ImBotConfig {
     appId: string;
     appSecret: string;
     domain: "feishu" | "lark";
+    allowedChatIds?: string;
     autoStart: boolean;
   };
   dingtalk: {
@@ -71,6 +72,7 @@ const DEFAULT_IM_CONFIG: ImBotConfig = {
     appId: "",
     appSecret: "",
     domain: "feishu",
+    allowedChatIds: "",
     autoStart: false,
   },
   dingtalk: {
@@ -163,7 +165,7 @@ export class ImMessageBuffer {
 export interface ImBotCallbacks {
   getStatusText: () => string;
   interruptCurrent: () => void;
-  startNewSession: () => string;
+  startNewSession: () => string | Promise<string>;
   runPromptAndGetReply: (prompt: string) => Promise<string>;
   /** Optional full Agent session runner (tools + ReAct loop + IM permission relay). Triggered via `/agent <task>`. */
   runAgentSessionPrompt?: (prompt: string) => Promise<string>;
@@ -187,6 +189,19 @@ export class ImBotManager {
   private feishuBotRunning = false;
   private feishuBotLastError: string | null = null;
   private feishuWsClient: { close?: (params?: { force?: boolean }) => void } | null = null;
+  private feishuApiClient: {
+    im: {
+      v1: {
+        message: {
+          create: (args: {
+            params: { receive_id_type: "chat_id" };
+            data: { receive_id: string; msg_type: "text"; content: string };
+          }) => Promise<unknown>;
+        };
+      };
+    };
+  } | null = null;
+  private activeFeishuChatId: string | null = null;
   private feishuSeenMsgIds = new Set<string>();
   private logs: ImLogEntry[] = [];
   private activeTelegramChatId: number | null = null;
@@ -249,8 +264,13 @@ export class ImBotManager {
   }
 
   getStatus(): ImStatusSnapshot {
+    const safeConfig = structuredClone(this.config);
+    if (safeConfig.telegram.botToken) safeConfig.telegram.botToken = maskSecret(safeConfig.telegram.botToken);
+    if (safeConfig.feishu.secret) safeConfig.feishu.secret = maskSecret(safeConfig.feishu.secret);
+    if (safeConfig.feishuApp.appSecret) safeConfig.feishuApp.appSecret = maskSecret(safeConfig.feishuApp.appSecret);
+    if (safeConfig.dingtalk.secret) safeConfig.dingtalk.secret = maskSecret(safeConfig.dingtalk.secret);
     return {
-      config: structuredClone(this.config),
+      config: safeConfig,
       telegramRunning: this.telegramRunning,
       telegramBotUsername: this.telegramBotUsername,
       telegramLastError: this.telegramLastError,
@@ -260,18 +280,42 @@ export class ImBotManager {
     };
   }
 
+  private keepIfMasked(incoming: string | undefined, existing: string): string {
+    if (incoming === undefined) return existing;
+    const trimmed = incoming.trim();
+    if (!trimmed) return "";
+    if (trimmed.includes("...") || /^\*+$/.test(trimmed)) return existing;
+    return incoming;
+  }
+
   async updateConfig(patch: Partial<ImBotConfig>): Promise<ImStatusSnapshot> {
     if (patch.telegram) {
-      this.config.telegram = { ...this.config.telegram, ...patch.telegram };
+      this.config.telegram = {
+        ...this.config.telegram,
+        ...patch.telegram,
+        botToken: this.keepIfMasked(patch.telegram.botToken, this.config.telegram.botToken),
+      };
     }
     if (patch.feishu) {
-      this.config.feishu = { ...this.config.feishu, ...patch.feishu };
+      this.config.feishu = {
+        ...this.config.feishu,
+        ...patch.feishu,
+        secret: this.keepIfMasked(patch.feishu.secret, this.config.feishu.secret),
+      };
     }
     if (patch.feishuApp) {
-      this.config.feishuApp = { ...this.config.feishuApp, ...patch.feishuApp };
+      this.config.feishuApp = {
+        ...this.config.feishuApp,
+        ...patch.feishuApp,
+        appSecret: this.keepIfMasked(patch.feishuApp.appSecret, this.config.feishuApp.appSecret),
+      };
     }
     if (patch.dingtalk) {
-      this.config.dingtalk = { ...this.config.dingtalk, ...patch.dingtalk };
+      this.config.dingtalk = {
+        ...this.config.dingtalk,
+        ...patch.dingtalk,
+        secret: this.keepIfMasked(patch.dingtalk.secret, this.config.dingtalk.secret),
+      };
     }
     if (patch.wecom) {
       this.config.wecom = { ...this.config.wecom, ...patch.wecom };
@@ -288,7 +332,11 @@ export class ImBotManager {
     } else if (!this.config.telegram.enabled && this.telegramRunning) {
       this.stopTelegram();
     }
-    if (!this.config.feishuApp.enabled && this.feishuBotRunning) {
+    if (this.config.feishuApp.enabled && this.config.feishuApp.appId && this.config.feishuApp.appSecret) {
+      if (!this.feishuBotRunning) {
+        await this.startFeishuBot().catch(() => {});
+      }
+    } else if (!this.config.feishuApp.enabled && this.feishuBotRunning) {
       this.stopFeishuBot();
     }
     return this.getStatus();
@@ -346,10 +394,13 @@ export class ImBotManager {
 
       const dispatcher = new lark.EventDispatcher({}).register({
         "im.message.receive_v1": async (data: {
-          message?: { message_id?: string; message_type?: string; content?: string };
+          message?: { message_id?: string; chat_id?: string; message_type?: string; content?: string };
+          sender?: { sender_id?: { open_id?: string } };
         }) => {
           const msg = data?.message;
           const msgId = msg?.message_id;
+          const chatId = msg?.chat_id || "";
+          const openId = data?.sender?.sender_id?.open_id || "";
           if (!msgId || this.feishuSeenMsgIds.has(msgId)) return;
           this.feishuSeenMsgIds.add(msgId);
           if (this.feishuSeenMsgIds.size > 200) {
@@ -367,7 +418,16 @@ export class ImBotManager {
           if (!text) return;
           this.pushLog("feishu", "in", text);
 
-          // Run asynchronously so Feishu event ack returns within 3s
+          if (!this.isFeishuAllowed(chatId, openId)) {
+            void replyText(
+              msgId,
+              `未授权的飞书会话，已按安全策略拒绝执行。\n请在 DanCoder 设置 → 远程控制 → 飞书白名单中填入以下 ID 之一：\nchat_id: ${chatId || "(未知)"}\nopen_id: ${openId || "(未知)"}`,
+            ).catch(() => {});
+            this.pushLog("feishu", "info", `已拦截未授权飞书消息 (chat=${chatId}, open=${openId})`);
+            return;
+          }
+          if (chatId) this.activeFeishuChatId = chatId;
+
           void (async () => {
             try {
               const relayRes = this.tryHandleApprovalReply(text, "feishu");
@@ -392,7 +452,7 @@ export class ImBotManager {
                 return;
               }
               if (text === "/new") {
-                const sid = this.callbacks.startNewSession();
+                const sid = await this.callbacks.startNewSession();
                 await replyText(msgId, `已新建会话: ${sid}`);
                 return;
               }
@@ -408,7 +468,8 @@ export class ImBotManager {
                 this.pushLog("feishu", "out", `已回复飞书 Agent 任务 (${reply.length} 字)`);
                 return;
               }
-              this.messageBuffer.push("feishu:chat", text, (merged) => {
+              const bucketKey = `feishu:${chatId || openId || msgId}`;
+              this.messageBuffer.push(bucketKey, text, (merged) => {
                 void (async () => {
                   try {
                     const reply = await this.callbacks.runPromptAndGetReply(merged);
@@ -432,6 +493,7 @@ export class ImBotManager {
 
       wsClient.start({ eventDispatcher: dispatcher });
       this.feishuWsClient = wsClient as unknown as { close?: (params?: { force?: boolean }) => void };
+      this.feishuApiClient = client as unknown as typeof this.feishuApiClient;
       this.feishuBotRunning = true;
       this.feishuBotLastError = null;
       this.config.feishuApp.enabled = true;
@@ -530,7 +592,7 @@ export class ImBotManager {
 
   private isChatAllowed(chatId: string): boolean {
     const raw = this.config.telegram.allowedChatIds.trim();
-    if (!raw) return true;
+    if (!raw) return false;
     const allowSet = new Set(
       raw
         .split(/[\s,;]+/)
@@ -538,6 +600,31 @@ export class ImBotManager {
         .filter(Boolean),
     );
     return allowSet.has(chatId);
+  }
+
+  private isFeishuAllowed(chatId: string, openId: string): boolean {
+    const raw = (this.config.feishuApp.allowedChatIds ?? "").trim();
+    if (!raw) return false;
+    const allowSet = new Set(
+      raw
+        .split(/[\s,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    );
+    return Boolean((chatId && allowSet.has(chatId)) || (openId && allowSet.has(openId)));
+  }
+
+  private async sendFeishuChatText(chatId: string, text: string): Promise<void> {
+    if (!this.feishuApiClient || !chatId) return;
+    const clean = text.trim() || "(空回复)";
+    await this.feishuApiClient.im.v1.message.create({
+      params: { receive_id_type: "chat_id" },
+      data: {
+        receive_id: chatId,
+        msg_type: "text",
+        content: JSON.stringify({ text: clean.slice(0, 3500) }),
+      },
+    });
   }
 
   private async sendTelegramText(chatId: string | number, text: string): Promise<void> {
@@ -630,7 +717,7 @@ export class ImBotManager {
         return;
       }
       if (text === "/new") {
-        const sid = this.callbacks.startNewSession();
+        const sid = await this.callbacks.startNewSession();
         await this.sendTelegramText(chatId, `已新建会话: ${sid}`);
         return;
       }
@@ -803,6 +890,12 @@ export class ImBotManager {
     if (this.config.wecom.enabled && this.config.wecom.webhookUrl) {
       tasks.push(this.sendWeCom(title, body));
     }
+    if (this.telegramRunning && this.activeTelegramChatId !== null) {
+      tasks.push(this.sendTelegramText(this.activeTelegramChatId, `${title}\n${body}`));
+    }
+    if (this.feishuBotRunning && this.activeFeishuChatId) {
+      tasks.push(this.sendFeishuChatText(this.activeFeishuChatId, `${title}\n${body}`));
+    }
     if (tasks.length > 0) {
       await Promise.allSettled(tasks);
     }
@@ -852,6 +945,22 @@ export class ImBotManager {
       }
       for (const cid of targetChatIds) {
         void this.sendTelegramText(cid, promptText).catch(() => {});
+      }
+    }
+    if (this.feishuBotRunning && this.feishuApiClient) {
+      const feishuTargets = new Set<string>();
+      if (this.activeFeishuChatId) {
+        feishuTargets.add(this.activeFeishuChatId);
+      } else {
+        for (const id of (this.config.feishuApp.allowedChatIds ?? "")
+          .split(/[\s,;]+/)
+          .map((s) => s.trim())
+          .filter((s) => s.startsWith("oc_"))) {
+          feishuTargets.add(id);
+        }
+      }
+      for (const cid of feishuTargets) {
+        void this.sendFeishuChatText(cid, promptText).catch(() => {});
       }
     }
     this.pushLog("system", "out", `已转发审批请求 ${req.toolName} (code=${code})`);

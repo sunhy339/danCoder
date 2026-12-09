@@ -331,6 +331,29 @@ export class ChatStore {
     this.setSnapshot({ openSessionTabs: [...prev, { sessionId, title }] });
   }
 
+  private pruneTimelines(
+    map: Record<string, TimelineItem[]>,
+    keepSessionId: string,
+    maxSessions = 10,
+  ): Record<string, TimelineItem[]> {
+    const keys = Object.keys(map);
+    if (keys.length <= maxSessions) return map;
+    const keepSet = new Set(this.snapshot.openSessionTabs.map((t) => t.sessionId));
+    keepSet.add(keepSessionId);
+    const next: Record<string, TimelineItem[]> = {};
+    let count = 0;
+    for (let i = keys.length - 1; i >= 0; i -= 1) {
+      const k = keys[i];
+      if (keepSet.has(k) || count < maxSessions) {
+        next[k] = map[k];
+        count += 1;
+      } else {
+        this.cursorsBySession.delete(k);
+      }
+    }
+    return next;
+  }
+
   setSessionTimeline(
     sid: string,
     updater: TimelineItem[] | ((prev: TimelineItem[]) => TimelineItem[]),
@@ -339,8 +362,9 @@ export class ChatStore {
     const prev = this.snapshot.timelinesBySession[sid] ?? [];
     const next = typeof updater === "function" ? updater(prev) : updater;
     if (next === prev) return;
+    const merged = this.pruneTimelines({ ...this.snapshot.timelinesBySession, [sid]: next }, sid);
     this.setSnapshot({
-      timelinesBySession: { ...this.snapshot.timelinesBySession, [sid]: next },
+      timelinesBySession: merged,
     });
   }
 
@@ -574,10 +598,17 @@ export class ChatStore {
         break;
       }
       case "tool_output_delta": {
+        const MAX_STREAM_OUT = 65_536;
         updateTarget((prev) =>
-          prev.map((it) =>
-            it.kind === "tool" && it.callId === ev.callId ? { ...it, output: it.output + String(ev.chunk ?? "") } : it,
-          ),
+          prev.map((it) => {
+            if (it.kind !== "tool" || it.callId !== ev.callId) return it;
+            const combined = it.output + String(ev.chunk ?? "");
+            const bounded =
+              combined.length > MAX_STREAM_OUT
+                ? `...[earlier output truncated]\n${combined.slice(-MAX_STREAM_OUT)}`
+                : combined;
+            return { ...it, output: bounded };
+          }),
         );
         break;
       }

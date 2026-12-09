@@ -32,7 +32,7 @@ import { SchedulerEngine } from "./schedulerEngine.js";
 import { MobileGateway, isProxiedRequest } from "./mobileGateway.js";
 import { ImBotManager } from "./imBotManager.js";
 import { WorkspaceRegistry } from "./workspaceRegistry.js";
-import { readJsonBody, sendJson, type RouteContext } from "./routes/routeContext.js";
+import { readJsonBody, sendJson, validateImageAttachments, PayloadTooLargeError, type RouteContext } from "./routes/routeContext.js";
 import { handleMarketplaceRoutes } from "./routes/marketplaceRoutes.js";
 import { handleGitAndWorkspaceRoutes } from "./routes/gitAndWorkspaceRoutes.js";
 import { handleStudioExtrasRoutes } from "./routes/studioExtrasRoutes.js";
@@ -542,10 +542,9 @@ export async function startDesktopBridgeServer(
     getStatusText: () =>
       `DanCoder 运行状态\n工作区: ${controller.config.workspaceRoot}\n当前模型: ${controller.config.model}\n会话 ID: ${controller.getSessionId()}\n状态: ${controller.isRunning() ? "任务执行中" : "空闲就绪"}`,
     interruptCurrent: () => controller.interrupt(),
-    startNewSession: () => {
-      void controller.submitInput("/clear").then(() => {
-        broadcast({ type: "state", state: buildStateSnapshot() });
-      });
+    startNewSession: async () => {
+      await controller.submitInput("/clear");
+      broadcast({ type: "state_snapshot", state: buildStateSnapshot(), forceHydrate: true });
       return controller.getSessionId();
     },
     runPromptAndGetReply: async (prompt: string) => {
@@ -1079,11 +1078,12 @@ export async function startDesktopBridgeServer(
 
         if (canResume) {
           const missed = eventRing.filter((f) => f.seq > parsedAfter!);
+          // Keep stream_resumed._seq at parsedAfter so client lastSeq only advances as each missed frame actually arrives
           res.write(
-            `id: ${eventSeq}\ndata: ${JSON.stringify({
+            `id: ${parsedAfter}\ndata: ${JSON.stringify({
               type: "stream_resumed",
               _epoch: streamEpoch,
-              _seq: eventSeq,
+              _seq: parsedAfter,
               replayed: missed.length,
             })}\n\n`,
           );
@@ -1884,7 +1884,7 @@ export async function startDesktopBridgeServer(
         const body = await readJsonBody(req);
         const rawText = String(body.text ?? "").trim();
         const agentTeam = Boolean(body.agentTeam);
-        const images = Array.isArray(body.images) ? (body.images as ImageAttachment[]) : undefined;
+        const images = validateImageAttachments(body.images);
         const clientMessageId =
           typeof body.clientMessageId === "string" && body.clientMessageId.trim()
             ? body.clientMessageId.trim().slice(0, 128)
@@ -2107,7 +2107,11 @@ export async function startDesktopBridgeServer(
 
       sendJson(res, 404, { error: "Not found" });
     } catch (err) {
-      sendJson(res, 500, { error: (err as Error).message });
+      if (err instanceof PayloadTooLargeError) {
+        sendJson(res, 413, { error: err.message });
+      } else {
+        sendJson(res, 500, { error: (err as Error).message });
+      }
     }
   });
 

@@ -333,6 +333,11 @@ export class MobileGateway {
           res.end(JSON.stringify({ error: "Unauthorized: invalid or missing pairing token" }));
           return;
         }
+        if (!this.isAllowedMobileApiPath(pathname)) {
+          res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+          res.end(JSON.stringify({ error: `Forbidden via mobile gateway: ${pathname}` }));
+          return;
+        }
         this.proxyToLocalBridge(req, res, parsedUrl);
         return;
       }
@@ -363,6 +368,39 @@ export class MobileGateway {
     this.server = server;
     this.port = addr.port;
     return this.getStatus();
+  }
+
+  private isAllowedMobileApiPath(pathname: string): boolean {
+    const exactAllowed = new Set([
+      "/api/state",
+      "/api/events",
+      "/api/chat",
+      "/api/btw",
+      "/api/action",
+      "/api/interrupt",
+      "/api/retry",
+      "/api/approval",
+      "/api/question",
+      "/api/plan-approval",
+      "/api/continue",
+      "/api/models",
+      "/api/workspaces",
+      "/api/workspaces/switch",
+      "/api/files",
+      "/api/file",
+      "/api/diff",
+      "/api/git/status",
+      "/api/acp/workflows",
+    ]);
+    if (exactAllowed.has(pathname)) return true;
+    if (
+      pathname.startsWith("/api/session/") ||
+      pathname.startsWith("/api/sessions/") ||
+      pathname.startsWith("/api/acp/pipeline/")
+    ) {
+      return true;
+    }
+    return false;
   }
 
   private proxyToLocalBridge(req: http.IncomingMessage, res: http.ServerResponse, parsedUrl: URL): void {
@@ -581,14 +619,15 @@ export class MobileGateway {
           done(false);
         });
         child.once("exit", (code) => {
-          if (!this.tunnelBaseUrl) {
-            const detail = extractLastErr();
-            this.tunnelError = detail
-              ? `cloudflared 退出 (code ${code ?? "null"}): ${detail}`
-              : `cloudflared 提前退出 (code ${code ?? "null"})`;
-          }
+          const hadUrl = Boolean(this.tunnelBaseUrl);
+          const detail = extractLastErr();
+          this.tunnelError = detail
+            ? `cloudflared 退出 (code ${code ?? "null"}): ${detail}`
+            : `cloudflared 已退出 (code ${code ?? "null"})`;
           if (this.tunnelProc === child) this.tunnelProc = null;
-          if (!this.tunnelBaseUrl) done(false);
+          this.tunnelBaseUrl = null;
+          this.tunnelMode = "none";
+          if (!hadUrl) done(false);
         });
 
         const timer = setTimeout(() => {
@@ -612,14 +651,10 @@ export class MobileGateway {
     if (!firstOk && !this.tunnelBaseUrl) {
       const isRateLimited = Boolean(this.tunnelError && /429|tunnelstore|rate.?limit/i.test(this.tunnelError));
       if (isRateLimited) {
-        // Cloudflare quick-tunnel rate-limited on this egress IP -> try zero-install OpenSSH localhost.run fallback
-        const fallbackOk = await this.startSshFallbackTunnel(this.port!);
-        if (!fallbackOk) {
-          this.tunnelError =
-            "Cloudflare 临时隧道当前出口 IP 触发限流 (429)，请切换代理节点或稍等 1 分钟再试（局域网直连不受影响）。";
-        }
+        // Security: never silently fall back to untrusted third-party anonymous SSH tunnels
+        this.tunnelError =
+          "Cloudflare 临时隧道当前出口 IP 触发限流 (429)，请切换代理节点或稍等 1 分钟再试（局域网直连不受影响）。";
       } else {
-        // One automatic retry for transient Cloudflare quick-tunnel edge failures
         await new Promise((r) => setTimeout(r, 1200));
         await attemptStart();
       }

@@ -752,38 +752,53 @@ export function renderMobileH5Html(): string {
       showScreen("decision");
     }
 
+    const pendingDecisionQueue = [];
+    function enqueuePendingDecision(item) {
+      const key = item.kind + ":" + (item.callId || item.id || "");
+      if (pendingDecision && (pendingDecision.kind + ":" + (pendingDecision.callId || pendingDecision.id || "")) === key) {
+        return;
+      }
+      if (pendingDecisionQueue.some((q) => (q.kind + ":" + (q.callId || q.id || "")) === key)) {
+        return;
+      }
+      if (!pendingDecision) {
+        pendingDecision = item;
+      } else {
+        pendingDecisionQueue.push(item);
+      }
+      updatePendingUI();
+    }
+
     document.getElementById("decisionSubmitBtn").onclick = async () => {
       if (!pendingDecision || selectedOptions.size === 0) return;
       const d = pendingDecision;
       const vals = Array.from(selectedOptions);
-      pendingDecision = null;
+      let url = "/api/question";
+      let payload = { id: d.id, selected: vals };
+      if (d.kind === "approval") {
+        url = "/api/approval";
+        payload = { callId: d.callId, decision: vals[0] };
+      } else if (d.kind === "plan") {
+        url = "/api/plan-approval";
+        payload = { id: d.id, decision: vals[0] };
+      } else if (d.kind === "continue") {
+        url = "/api/continue";
+        payload = { id: d.id, continueRunning: vals[0] === "continue", extraSteps: 10 };
+      }
+      try {
+        const res = await fetch(withToken(url), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+      } catch (err) {
+        alert("提交失败，请重试: " + (err && err.message ? err.message : "网络异常"));
+        return;
+      }
+      pendingDecision = pendingDecisionQueue.shift() || null;
       updatePendingUI();
       showScreen("chat");
-      if (d.kind === "approval") {
-        await fetch(withToken("/api/approval"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ callId: d.callId, decision: vals[0] })
-        });
-      } else if (d.kind === "plan") {
-        await fetch(withToken("/api/plan-approval"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: d.id, decision: vals[0] })
-        });
-      } else if (d.kind === "continue") {
-        await fetch(withToken("/api/continue"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: d.id, continueRunning: vals[0] === "continue", extraSteps: 10 })
-        });
-      } else {
-        await fetch(withToken("/api/question"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: d.id, selected: vals })
-        });
-      }
     };
 
     function fmtMsgTime(ts) {
@@ -1038,14 +1053,64 @@ export function renderMobileH5Html(): string {
           else if (item.kind === "thinking") appendFold("思考过程", item.text || "", "", "");
           else if (item.kind === "tool") upsertTool(item.callId || Math.random().toString(), item.toolName || "tool", item.status || "ok", item.output || "", { args: item.args, durationMs: item.durationMs, diff: item.diff });
         }
+        if (Array.isArray(st.pendingApprovals)) {
+          for (const pa of st.pendingApprovals) {
+            const req = pa && pa.request ? pa.request : {};
+            if (req.callId) {
+              enqueuePendingDecision({
+                kind: "approval",
+                callId: req.callId,
+                toolName: req.toolName,
+                title: "需要权限确认：" + (req.toolName || "tool"),
+                subtitle: req.summary || req.preview || JSON.stringify(req.args || {}),
+                multiSelect: false,
+                options: [
+                  { label: "允许一次", value: "allow" },
+                  { label: "本会话自动放行", value: "allow_session" },
+                  { label: "拒绝执行", value: "deny" },
+                ],
+              });
+            }
+          }
+        }
         renderHomeLists();
       } catch {}
     }
 
+    let sseLastSeq = 0;
+    let sseLastEpoch = "";
+    let sseRetryMs = 1000;
+    let sseSource = null;
+
     function connectSse() {
-      const es = new EventSource(withToken("/api/events"));
+      if (sseSource) {
+        try { sseSource.close(); } catch {}
+      }
+      const qp = [];
+      if (sseLastSeq > 0) qp.push("after=" + sseLastSeq);
+      if (sseLastEpoch) qp.push("epoch=" + encodeURIComponent(sseLastEpoch));
+      const base = withToken("/api/events");
+      const url = qp.length ? base + (base.includes("?") ? "&" : "?") + qp.join("&") : base;
+      const es = new EventSource(url);
+      sseSource = es;
+      es.onopen = () => {
+        sseRetryMs = 1000;
+      };
+      es.onerror = () => {
+        try { es.close(); } catch {}
+        const delay = sseRetryMs;
+        sseRetryMs = Math.min(8000, sseRetryMs * 2);
+        setTimeout(() => {
+          hydrate();
+          connectSse();
+        }, delay);
+      };
       es.onmessage = (e) => {
         const ev = JSON.parse(e.data);
+        if (typeof ev._epoch === "string" && ev._epoch) sseLastEpoch = ev._epoch;
+        if (typeof ev._seq === "number" && ev._seq > sseLastSeq && ev.type !== "stream_resumed") {
+          sseLastSeq = ev._seq;
+        }
         if (ev.type === "thinking_delta") {
           if (!activeThinkingEl) activeThinkingEl = appendFold("思考中...", ev.delta, "", "");
           else { activeThinkingEl.querySelector(".fold-body").textContent += ev.delta; }
@@ -1071,7 +1136,7 @@ export function renderMobileH5Html(): string {
           renderPlanCard(ev.plan || null);
         } else if (ev.type === "ask_approval") {
           const req = ev.request || {};
-          pendingDecision = {
+          enqueuePendingDecision({
             kind: "approval",
             callId: req.callId,
             toolName: req.toolName,
@@ -1083,8 +1148,7 @@ export function renderMobileH5Html(): string {
               { label: "本会话自动放行", value: "allow_session" },
               { label: "拒绝执行", value: "deny" },
             ],
-          };
-          updatePendingUI();
+          });
         } else if (ev.type === "ask_user_question" || ev.type === "ask_question") {
           const req = ev.request || {};
           pendingDecision = {

@@ -371,10 +371,15 @@ export class ReActLoop {
             if (item.images && item.images.length > 0) steerImages.push(...item.images);
           }
         }
+        const boundedImages = steerImages.slice(0, 4);
+        if (boundedImages.length > 0) {
+          // Allow newly injected steer images to be sent even if earlier images triggered media_strip
+          stripImagesForTurn = false;
+        }
         session.appendMessage({
           role: "user",
           content: formatDrainedSteerNotes(steerNotes.length > 0 ? steerNotes : ["See attached image(s)."]),
-          images: steerImages.length > 0 ? steerImages : undefined,
+          images: boundedImages.length > 0 ? boundedImages : undefined,
         });
         this.eventBus.emit({
           type: "system_notice",
