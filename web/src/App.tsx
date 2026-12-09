@@ -327,7 +327,7 @@ export const App: React.FC = () => {
         void refreshWorkspaces();
       }
     } catch {
-      // ignore transient network errors without injecting chat error bubbles
+      setShellError("切换会话失败，请确认 DanCoder 桌面端服务正在运行");
     }
   };
 

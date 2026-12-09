@@ -957,15 +957,28 @@ export function renderMobileH5Html(): string {
             + '<div class="row-sub ' + (isCurPending ? 'warn' : '') + '">' + esc(wsName) + ' · ' + (isCurPending ? '等你决定' : '已完成') + '</div></div></div>'
             + '<span class="row-time">' + esc(fmtRelTime(s.createdAt)) + '</span>';
           row.onclick = async () => {
-            if (appState && appState.sessionId !== s.sessionId) {
-              await fetch(withToken("/api/action"), {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ command: "/resume " + s.sessionId })
-              });
-              await hydrate();
+            if (row.dataset.loading === "1") return;
+            row.dataset.loading = "1";
+            row.style.opacity = "0.6";
+            try {
+              if (!appState || appState.sessionId !== s.sessionId) {
+                const r = await fetch(withToken("/api/sessions/resume"), {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ sessionId: s.sessionId })
+                });
+                if (!r.ok) {
+                  appendMsg("notice", "切换会话失败（HTTP " + r.status + "），请刷新重试");
+                }
+                await hydrate();
+              }
+              showScreen("chat");
+            } catch (err) {
+              alert("无法连接到 DanCoder 服务，请确认桌面端正在运行");
+            } finally {
+              row.dataset.loading = "0";
+              row.style.opacity = "";
             }
-            showScreen("chat");
           };
           recentListEl.appendChild(row);
         });
