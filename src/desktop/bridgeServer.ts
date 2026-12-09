@@ -392,6 +392,8 @@ export async function startDesktopBridgeServer(
       subagentsSummary: controller.subagentRunner.getSummary(""),
       subagents: controller.subagentRunner.listSummaries(),
       backgroundTasks: controller.backgroundTasks.listSummaries(),
+      activeGoal: controller.goalRunner.getActiveSnapshot(),
+      activeLoops: controller.sessionLoopManager.list(),
       pendingApprovals: [...pendingApprovals.values()].map((p) => ({
         sessionId: p.sessionId,
         request: p.request,
@@ -1919,6 +1921,13 @@ export async function startDesktopBridgeServer(
             broadcast({ type: "error", message: (err as Error).message || String(err) });
           })
           .finally(() => {
+            if (/^\/(branch|fork|handoff|undo|rewind|loop)\b/i.test(rawText)) {
+              broadcast({
+                type: "state_snapshot",
+                state: buildStateSnapshot(),
+                forceHydrate: /^\/(branch|fork|handoff|undo|rewind)\b/i.test(rawText),
+              });
+            }
             if (!controller.isRunning()) {
               broadcast({
                 type: "agent_status",
@@ -1930,6 +1939,18 @@ export async function startDesktopBridgeServer(
             }
           });
         sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/btw") {
+        const body = await readJsonBody(req);
+        const question = String(body.question ?? body.text ?? "").trim();
+        if (!question) {
+          sendJson(res, 400, { error: "question is required" });
+          return;
+        }
+        const output = await controller.askSideQuestion(question);
+        sendJson(res, 200, { ok: true, output });
         return;
       }
 
@@ -2053,6 +2074,16 @@ export async function startDesktopBridgeServer(
           sendJson(res, 400, { error: "command is required" });
           return;
         }
+        const isLongGoalStartOrResume =
+          /^\/goal\s+/i.test(command) &&
+          !/^\/goal\s+(status|pause|stop|cancel|list|ls|help|-h|--help)\b/i.test(command);
+        if (isLongGoalStartOrResume) {
+          void controller.submitInput(command).catch((err) => {
+            broadcast({ type: "error", message: (err as Error).message || String(err) });
+          });
+          sendJson(res, 200, { ok: true, output: "", state: buildStateSnapshot() });
+          return;
+        }
         const captured: string[] = [];
         const unsubTemp = controller.eventBus.subscribe((ev) => {
           if (ev.type === "system_notice") captured.push(ev.message);
@@ -2062,7 +2093,15 @@ export async function startDesktopBridgeServer(
         } finally {
           unsubTemp();
         }
-        sendJson(res, 200, { ok: true, output: captured.join("\n"), state: buildStateSnapshot() });
+        const snap = buildStateSnapshot();
+        if (/^\/(branch|fork|handoff|undo|rewind|loop)\b/i.test(command)) {
+          broadcast({
+            type: "state_snapshot",
+            state: snap,
+            forceHydrate: /^\/(branch|fork|handoff|undo|rewind)\b/i.test(command),
+          });
+        }
+        sendJson(res, 200, { ok: true, output: captured.join("\n"), state: snap });
         return;
       }
 

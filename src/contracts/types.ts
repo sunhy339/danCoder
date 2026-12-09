@@ -533,7 +533,7 @@ export type AgentEvent =
       type: "goal_progress";
       goalId: string;
       goal: string;
-      status: "running" | "verifying" | "paused" | "completed" | "failed" | "stopped";
+      status: "running" | "verifying" | "reviewing" | "pausing" | "paused" | "completed" | "failed" | "stopped";
       iteration: number;
       maxIterations: number;
       costUsd: number;

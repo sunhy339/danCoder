@@ -23,7 +23,7 @@ export interface SessionTabItem {
 export interface ActiveGoalState {
   goalId: string;
   goal: string;
-  status: "running" | "verifying" | "paused" | "completed" | "failed" | "stopped";
+  status: "running" | "verifying" | "reviewing" | "pausing" | "paused" | "completed" | "failed" | "stopped";
   iteration: number;
   maxIterations: number;
   costUsd: number;
@@ -406,12 +406,16 @@ export class ChatStore {
       nextTurnStartedAt = 0;
     }
 
+    const hydratedActiveGoal =
+      nextState.activeGoal !== undefined ? (nextState.activeGoal ?? null) : this.snapshot.activeGoal;
+
     this.setSnapshot({
       appState: nextState,
       timelinesBySession: nextTimelines,
       openSessionTabs: nextTabs,
       agentStatus: nextAgentStatus,
       turnStartedAt: nextTurnStartedAt,
+      activeGoal: hydratedActiveGoal,
     });
   }
 
@@ -460,9 +464,12 @@ export class ChatStore {
         }
         break;
       }
-      case "state_snapshot": {
+      case "state_snapshot":
+      case "state_sync": {
         if (ev.state) {
-          this.applyAuthoritativeState(ev.state as AppState);
+          this.applyAuthoritativeState(ev.state as AppState, {
+            forceHydrate: Boolean(ev.forceHydrate),
+          });
         }
         break;
       }
@@ -656,7 +663,8 @@ export class ChatStore {
         const isTerminal =
           nextGoal.status === "completed" ||
           nextGoal.status === "failed" ||
-          nextGoal.status === "stopped";
+          nextGoal.status === "stopped" ||
+          nextGoal.status === "paused";
         this.setSnapshot({ activeGoal: isTerminal ? null : nextGoal });
         break;
       }

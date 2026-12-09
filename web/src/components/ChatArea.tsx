@@ -19,6 +19,7 @@ import {
   Pause,
   Pencil,
   Plus,
+  Repeat,
   Search,
   Sparkles,
   Square,
@@ -844,43 +845,75 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           )}
 
           {/* Docked Active Goal Loop Strip */}
-          {activeGoal && (activeGoal.status === "running" || activeGoal.status === "verifying") && (
-            <div className="mb-2 flex items-center justify-between gap-2.5 rounded-xl border border-indigo-200/80 bg-indigo-50/70 px-3 py-2 text-[12px] text-indigo-950">
+          {activeGoal &&
+            (activeGoal.status === "running" ||
+              activeGoal.status === "verifying" ||
+              activeGoal.status === "reviewing" ||
+              activeGoal.status === "pausing") && (
+              <div className="mb-2 flex items-center justify-between gap-2.5 rounded-xl border border-indigo-200/80 bg-indigo-50/70 px-3 py-2 text-[12px] text-indigo-950">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Target className="h-3.5 w-3.5 shrink-0 animate-pulse text-indigo-600" />
+                  <span className="truncate font-medium" title={activeGoal.goal}>
+                    {activeGoal.goal}
+                  </span>
+                  <span className="shrink-0 rounded-full bg-white/90 px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-700 tabular-nums">
+                    {activeGoal.status === "verifying"
+                      ? `命令验收中 · 第 ${activeGoal.iteration} 轮`
+                      : activeGoal.status === "reviewing"
+                        ? `独立终审中 · 第 ${activeGoal.iteration} 轮`
+                        : activeGoal.status === "pausing"
+                          ? `本轮后暂停 · 第 ${activeGoal.iteration} 轮`
+                          : `第 ${activeGoal.iteration} 轮 · 上限 ${activeGoal.maxIterations}`}
+                  </span>
+                  <span className="hidden shrink-0 font-mono text-[11px] text-indigo-600/80 tabular-nums sm:inline">
+                    ${activeGoal.costUsd.toFixed(4)}
+                    {activeGoal.budgetUsd ? ` / $${activeGoal.budgetUsd.toFixed(2)}` : ""}
+                  </span>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={activeGoal.status === "pausing"}
+                    onClick={() => onQuickCommand("/goal pause")}
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-white px-2 py-0.5 text-[11px] font-medium text-amber-700 hover:bg-amber-50 disabled:opacity-50 cursor-pointer"
+                    title="当前轮次与验收结束后优雅暂停并保存进度"
+                  >
+                    <Pause className="h-3 w-3" />
+                    <span>{activeGoal.status === "pausing" ? "等待暂停" : "暂停"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onQuickCommand("/goal stop")}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-medium text-rose-600 hover:bg-rose-50 cursor-pointer"
+                    title="立即中止长任务"
+                  >
+                    <Square className="h-3 w-3" />
+                    <span>停止</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+          {/* Docked Active /loop Recurring Timer Strip */}
+          {state.activeLoops && state.activeLoops.length > 0 && (
+            <div className="mb-2 flex items-center justify-between gap-2.5 rounded-xl border border-violet-200/80 bg-violet-50/60 px-3 py-1.5 text-[11.5px] text-violet-950">
               <div className="flex min-w-0 items-center gap-2">
-                <Target className="h-3.5 w-3.5 shrink-0 animate-pulse text-indigo-600" />
-                <span className="truncate font-medium" title={activeGoal.goal}>
-                  {activeGoal.goal}
+                <Repeat className="h-3.5 w-3.5 shrink-0 text-violet-600" />
+                <span className="shrink-0 font-medium">
+                  {state.activeLoops.length} 个定时轮询运行中
                 </span>
-                <span className="shrink-0 rounded-full bg-white/90 px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-700 tabular-nums">
-                  {activeGoal.status === "verifying"
-                    ? `验收中 · ${activeGoal.iteration}/${activeGoal.maxIterations}`
-                    : `第 ${activeGoal.iteration}/${activeGoal.maxIterations} 轮`}
-                </span>
-                <span className="hidden shrink-0 font-mono text-[11px] text-indigo-600/80 tabular-nums sm:inline">
-                  ${activeGoal.costUsd.toFixed(4)}
-                  {activeGoal.budgetUsd ? ` / $${activeGoal.budgetUsd.toFixed(2)}` : ""}
+                <span className="truncate text-violet-700/80">
+                  每 {state.activeLoops[0].intervalLabel} · {state.activeLoops[0].command}
                 </span>
               </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onQuickCommand("/goal pause")}
-                  className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-white px-2 py-0.5 text-[11px] font-medium text-amber-700 hover:bg-amber-50 cursor-pointer"
-                  title="当前轮次结束后暂停，保留进度"
-                >
-                  <Pause className="h-3 w-3" />
-                  <span>暂停</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onQuickCommand("/goal stop")}
-                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-medium text-rose-600 hover:bg-rose-50 cursor-pointer"
-                  title="立即中止长任务"
-                >
-                  <Square className="h-3 w-3" />
-                  <span>停止</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => onQuickCommand("/loop stop all")}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-violet-200 bg-white px-2 py-0.5 text-[11px] font-medium text-violet-700 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 cursor-pointer"
+              >
+                <Square className="h-2.5 w-2.5" />
+                <span>全部停止</span>
+              </button>
             </div>
           )}
 

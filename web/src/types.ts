@@ -147,6 +147,25 @@ export interface AppState {
     exitCode: number | null;
     previewUrl?: string;
   }>;
+  activeGoal?: {
+    goalId: string;
+    goal: string;
+    status: "running" | "verifying" | "reviewing" | "pausing" | "paused" | "completed" | "failed" | "stopped";
+    iteration: number;
+    maxIterations: number;
+    costUsd: number;
+    budgetUsd?: number;
+    verifyCommand?: string;
+    lastSummary?: string;
+  } | null;
+  activeLoops?: Array<{
+    id: string;
+    intervalMs: number;
+    intervalLabel: string;
+    command: string;
+    runCount: number;
+    skippedCount: number;
+  }>;
   pendingApprovals?: Array<{
     sessionId: string;
     request: {

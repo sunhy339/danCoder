@@ -243,12 +243,12 @@ export const App: React.FC = () => {
       body: JSON.stringify({ command }),
     });
     const data = (await res.json()) as { output?: string; state?: AppState };
-    const isRewind = command.trim().startsWith("/rewind");
+    const isSessionMutatingCmd = /^\/(rewind|undo|branch|fork|handoff)\b/i.test(command.trim());
     const isSilentStateCmd = /^\/(mode|model|effort|sandbox|status|compact|rewind|config|resume)\b/.test(
       command.trim(),
     );
     if (data.state) {
-      chatStore.applyAuthoritativeState(data.state, { forceHydrate: isRewind });
+      chatStore.applyAuthoritativeState(data.state, { forceHydrate: isSessionMutatingCmd });
     }
     if (data.output && activeView === "chat" && !isSilentStateCmd) {
       setTimeline((prev) => {
@@ -410,6 +410,54 @@ export const App: React.FC = () => {
     }
 
     setActiveView("chat");
+
+    // Lock-free /btw side question: runs concurrently even while a long turn or /goal is active
+    if (/^\/btw(?:\s+|$)/i.test(text)) {
+      const q = text.replace(/^\/btw\s*/i, "").trim();
+      if (!q) {
+        setTimeline((prev) => [
+          ...prev,
+          {
+            id: nextId(),
+            kind: "notice",
+            text: "用法：`/btw <顺便问的问题>` — 即使主任务正在运行，也可并发秒问且不写入主上下文。",
+          },
+        ]);
+        return;
+      }
+      const placeholderId = nextId();
+      setTimeline((prev) => [
+        ...prev,
+        {
+          id: placeholderId,
+          kind: "notice",
+          text: `### 💬 旁路快问（/btw）\n> ${q}\n\n正在基于当前上下文快速回答...`,
+        },
+      ]);
+      void fetch("/api/btw", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: q }),
+      })
+        .then((r) => r.json() as Promise<{ ok?: boolean; output?: string; error?: string }>)
+        .then((d) => {
+          const finalText = d.output || d.error || "旁路快问失败";
+          setTimeline((prev) =>
+            prev.map((it) => (it.id === placeholderId ? { ...it, text: finalText, isError: Boolean(d.error) } : it)),
+          );
+        })
+        .catch((err) => {
+          setTimeline((prev) =>
+            prev.map((it) =>
+              it.id === placeholderId
+                ? { ...it, text: `旁路快问失败：${(err as Error).message}`, isError: true }
+                : it,
+            ),
+          );
+        });
+      return;
+    }
+
     const liveSnap = chatStore.getSnapshot();
     const liveSessionId = liveSnap.appState?.sessionId ?? state?.sessionId;
     const boundWfId = liveSessionId ? useWorkflowLiveStore.getState().boundWorkflowBySession[liveSessionId] : undefined;

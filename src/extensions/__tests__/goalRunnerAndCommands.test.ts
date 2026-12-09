@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { GoalRunner, parseGoalCommandArgs } from "../goalRunner.js";
+import { GoalRunner, detectWorkspaceVerifyCommand, parseGoalCommandArgs } from "../goalRunner.js";
 import { SessionLoopManager, parseLoopCommandArgs } from "../sessionLoopManager.js";
 import { computeUsageInsights, formatInsightsMarkdown } from "../insightsAnalyzer.js";
 import { SessionStore } from "../../core/sessionStore.js";
@@ -173,5 +173,65 @@ describe("GoalRunner & SessionStore.fork", () => {
     const md = formatInsightsMarkdown(report);
     expect(md).toContain("使用洞察报告（最近 7 天）");
     expect(md).toContain("`read_file` · 1 次 · 失败 1");
+  });
+
+  it("auto-detects workspace verify command, enforces independent Verifier review, and pauses gracefully", async () => {
+    const ws = makeTmpDir("goal-deep");
+    fs.writeFileSync(
+      path.join(ws, "package.json"),
+      JSON.stringify({ name: "demo", scripts: { build: "tsc", test: "vitest run" } }),
+      "utf8",
+    );
+    expect(detectWorkspaceVerifyCommand(ws)).toBe("npm run build && npm test");
+
+    const runner = new GoalRunner(ws);
+    const rec = runner.createRecord(parseGoalCommandArgs("补全音效系统 --max-iter 4"));
+    expect(rec.verifyCommand).toBe("npm run build && npm test");
+    expect(rec.autoDetectedVerify).toBe(true);
+
+    const prompts: string[] = [];
+    let turn = 0;
+    let verifierCalls = 0;
+    const finalRec = await runner.runGoal(rec, {
+      workspaceRoot: ws,
+      runTurn: async (prompt) => {
+        prompts.push(prompt);
+        turn += 1;
+        return { finalText: `完成第 ${turn} 轮 <goal_complete>`, aborted: false };
+      },
+      runVerifyShell: async () => ({ exitCode: 0, output: "ok" }),
+      runIndependentVerifier: async () => {
+        verifierCalls += 1;
+        if (verifierCalls === 1) {
+          return { passed: false, feedback: "缺少背景音乐切换逻辑与音量渐变" };
+        }
+        return { passed: true, feedback: "全部达标" };
+      },
+      getContextRatio: () => 0.2,
+      compactContext: async () => {},
+      getCurrentCostUsd: () => 0.01 * turn,
+      onProgress: vi.fn(),
+    });
+
+    expect(finalRec.status).toBe("completed");
+    expect(finalRec.iteration).toBe(2);
+    expect(prompts[1]).toContain("缺少背景音乐切换逻辑与音量渐变");
+
+    // Graceful pause finishes current turn cleanly instead of aborting mid-turn
+    const rec2 = runner.createRecord(parseGoalCommandArgs("长任务暂停测试 --max-iter 4"), false);
+    const pausedRec = await runner.runGoal(rec2, {
+      workspaceRoot: ws,
+      runTurn: async () => {
+        runner.requestPause();
+        return { finalText: "本轮已完成一半", aborted: false };
+      },
+      runVerifyShell: async () => ({ exitCode: 0, output: "ok" }),
+      getContextRatio: () => 0.1,
+      compactContext: async () => {},
+      getCurrentCostUsd: () => 0.01,
+      onProgress: vi.fn(),
+    });
+    expect(pausedRec.status).toBe("paused");
+    expect(pausedRec.iteration).toBe(1);
   });
 });
