@@ -1,13 +1,16 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import {
   ArrowRight,
   BarChart3,
   Bot,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Coins,
   Command,
   Cpu,
   ExternalLink,
+  FileCode2,
   Layers,
   List,
   MessageCircle,
@@ -30,6 +33,55 @@ export interface SlashCommandCardProps {
   onQuickCommand: (cmd: string) => void;
   onOpenWorkflowPane?: () => void;
   onOpenWorkflowStudio?: () => void;
+  onOpenDiffTab?: (relPath: string) => void;
+}
+
+interface ParsedWorkflowDeliveryReport {
+  runId: string;
+  workflowName: string;
+  goal?: string;
+  ok: boolean;
+  durationMs: number;
+  changedFiles: string[];
+  nodes: Array<{
+    nodeId: string;
+    name: string;
+    agent: string;
+    status: "done" | "error" | "skipped";
+    durationMs: number;
+    error?: string;
+    progressLogs?: string[];
+    preview?: string;
+  }>;
+  bodyMarkdown: string;
+}
+
+function parseWorkflowDeliveryReport(text: string): ParsedWorkflowDeliveryReport | null {
+  const m = /^<!-- DANCODER_WF_REPORT:([\s\S]*?) -->\r?\n/.exec(text);
+  if (!m) return null;
+  try {
+    const meta = JSON.parse(m[1].replace(/--\\>/g, "-->")) as Omit<ParsedWorkflowDeliveryReport, "bodyMarkdown">;
+    const rest = text.slice(m[0].length);
+    const bodyLines = rest.split(/\r?\n/);
+    let startIdx = 0;
+    if (bodyLines[0]?.startsWith("### ACP 工作流交付：")) startIdx = 1;
+    if (bodyLines[startIdx]?.startsWith("- **状态**：")) startIdx += 1;
+    while (startIdx < bodyLines.length && bodyLines[startIdx].trim() === "") startIdx += 1;
+    let endIdx = bodyLines.length;
+    if (endIdx > startIdx && bodyLines[endIdx - 1]?.startsWith("**本次涉及文件 (")) {
+      endIdx -= 1;
+      while (endIdx > startIdx && bodyLines[endIdx - 1].trim() === "") endIdx -= 1;
+    }
+    const bodyMarkdown = bodyLines.slice(startIdx, endIdx).join("\n").trim();
+    return {
+      ...meta,
+      changedFiles: Array.isArray(meta.changedFiles) ? meta.changedFiles : [],
+      nodes: Array.isArray(meta.nodes) ? meta.nodes : [],
+      bodyMarkdown,
+    };
+  } catch {
+    return null;
+  }
 }
 
 interface ParsedWorkflowRow {
@@ -336,7 +388,10 @@ export const SlashCommandCard: React.FC<SlashCommandCardProps> = ({
   onQuickCommand,
   onOpenWorkflowPane,
   onOpenWorkflowStudio,
+  onOpenDiffTab,
 }) => {
+  const [wfTraceOpen, setWfTraceOpen] = useState(false);
+  const wfDelivery = useMemo(() => parseWorkflowDeliveryReport(text), [text]);
   const workflows = useMemo(() => parseWorkflowList(text), [text]);
   const harnesses = useMemo(() => parseHarnessList(text), [text]);
   const contextStats = useMemo(() => parseContextSummary(text), [text]);
@@ -622,6 +677,98 @@ export const SlashCommandCard: React.FC<SlashCommandCardProps> = ({
             </div>
           )}
         </div>
+      </div>
+    );
+  }
+
+  // 0. Clean 3-Layer Workflow Delivery Card (collapsible trace + pure Markdown answer + clickable changed files)
+  if (wfDelivery) {
+    return (
+      <div className="overflow-hidden rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] shadow-[0_1px_3px_rgba(0,0,0,0.03)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--dc-border)] bg-[var(--dc-surface-2)]/70 px-3.5 py-2">
+          <button
+            type="button"
+            onClick={() => setWfTraceOpen((v) => !v)}
+            className="inline-flex min-w-0 items-center gap-2 text-left cursor-pointer"
+          >
+            {wfDelivery.ok ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+            ) : (
+              <XCircle className="h-4 w-4 shrink-0 text-rose-600" />
+            )}
+            <span className="truncate text-[12.5px] font-semibold text-[var(--dc-text)]">
+              工作流「{wfDelivery.workflowName}」{wfDelivery.ok ? "已完成" : "含失败节点"}
+            </span>
+            <span className="shrink-0 font-mono text-[11px] text-[var(--dc-muted)]">
+              {wfDelivery.nodes.length} 节点 · {(wfDelivery.durationMs / 1000).toFixed(1)}s
+            </span>
+            <span className="inline-flex shrink-0 items-center gap-0.5 rounded-md border border-zinc-200 bg-white px-1.5 py-0.5 text-[10.5px] text-zinc-600 hover:bg-zinc-50">
+              {wfTraceOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+              <span>{wfTraceOpen ? "收起过程" : "查看各节点过程"}</span>
+            </span>
+          </button>
+          {onOpenWorkflowPane && (
+            <button
+              type="button"
+              onClick={onOpenWorkflowPane}
+              className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[11px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+            >
+              <PanelRightOpen className="h-3 w-3" />
+              <span>侧栏追踪</span>
+            </button>
+          )}
+        </div>
+
+        {wfTraceOpen && (
+          <div className="space-y-1.5 border-b border-[var(--dc-border)] bg-zinc-50/70 px-3.5 py-2.5">
+            {wfDelivery.nodes.map((n, idx) => (
+              <div key={`${n.nodeId}_${idx}`} className="rounded-lg border border-zinc-200/80 bg-white px-2.5 py-1.5">
+                <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                  <span className="font-medium text-zinc-800">
+                    {n.status === "done" ? "✅" : n.status === "error" ? "❌" : "⏭️"} {n.name}
+                    <span className="ml-1.5 font-mono text-[10px] text-zinc-400">{n.agent}</span>
+                  </span>
+                  <span className="font-mono text-[10px] text-zinc-400">{(n.durationMs / 1000).toFixed(1)}s</span>
+                </div>
+                {n.progressLogs && n.progressLogs.length > 0 && (
+                  <div className="mt-1 space-y-0.5 border-t border-zinc-100 pt-1 font-mono text-[10px] text-zinc-500">
+                    {n.progressLogs.map((ln, i) => (
+                      <div key={i} className="truncate">
+                        • {ln}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {n.error && <div className="mt-1 text-[11px] text-rose-600">{n.error}</div>}
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="px-4 py-3 text-[13px] text-[var(--dc-text)]">
+          <MarkdownView content={wfDelivery.bodyMarkdown || "(无最终文本输出)"} />
+        </div>
+
+        {wfDelivery.changedFiles.length > 0 && (
+          <div className="border-t border-[var(--dc-border)] bg-zinc-50/60 px-4 py-2.5">
+            <div className="mb-1.5 text-[11px] font-semibold text-zinc-600">
+              本次工作流改动文件（{wfDelivery.changedFiles.length} 个，点击查看 Diff）
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {wfDelivery.changedFiles.map((f) => (
+                <button
+                  key={f}
+                  type="button"
+                  onClick={() => onOpenDiffTab?.(f)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 font-mono text-[11px] text-zinc-700 hover:border-blue-300 hover:bg-blue-50/50 hover:text-blue-700 cursor-pointer"
+                >
+                  <FileCode2 className="h-3 w-3 text-blue-600" />
+                  <span>{f}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     );
   }

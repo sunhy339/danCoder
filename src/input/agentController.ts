@@ -405,14 +405,15 @@ export class AgentController {
           }
         }
 
+        const isPureChat = opts?.permissionMode === "chat";
         const isReadOnly = opts?.permissionMode === "readonly";
-        const allowedToolDefs = this.toolPipeline
-          .listTools()
-          .filter((t) => {
-            if (t.deferred) return false;
-            if (t.name.startsWith("run_acp_") || t.name === "delegate_subagent") return false;
-            return isReadOnly ? Boolean(t.readOnly) : true;
-          });
+        const allowedToolDefs = isPureChat
+          ? []
+          : this.toolPipeline.listTools().filter((t) => {
+              if (t.deferred) return false;
+              if (t.name.startsWith("run_acp_") || t.name === "delegate_subagent") return false;
+              return isReadOnly ? Boolean(t.readOnly) : true;
+            });
         const toolSchemas = allowedToolDefs.map((t) => ({
           name: t.name,
           description: t.description,
@@ -427,23 +428,29 @@ export class AgentController {
         }> = [
           {
             role: "user",
-            content: opts?.cwd ? `[工作目录] ${opts.cwd}\n\n${prompt}` : prompt,
+            content: !isPureChat && opts?.cwd ? `[工作目录] ${opts.cwd}\n\n${prompt}` : prompt,
           },
         ];
 
-        const maxSteps = isReadOnly ? 8 : 14;
+        const maxSteps = isPureChat ? 1 : isReadOnly ? 8 : 14;
         let lastText = "";
         let hitStepLimitWithTools = false;
         for (let stepIdx = 0; stepIdx < maxSteps; stepIdx += 1) {
           if (abortSignal?.aborted) break;
-          opts?.onProgress?.(`第 ${stepIdx + 1}/${maxSteps} 步：模型思考中 (${targetModel})...`);
+          opts?.onProgress?.(
+            isPureChat
+              ? `纯推理生成中 (${targetModel})...`
+              : `第 ${stepIdx + 1}/${maxSteps} 步：模型思考中 (${targetModel})...`,
+          );
           const step = await collectAssistantStep(
             targetProvider.stream({
               model: targetModel,
               reasoningEffort: this.config.reasoningEffort,
-              stablePrefix: isReadOnly
-                ? "You are DanCoder executing a READ-ONLY node inside a multi-harness ACP workflow. Use read-only tools to inspect real files before answering. Do not modify files."
-                : "You are DanCoder executing a WORKSPACE-WRITE node inside a multi-harness ACP workflow. Use file/edit/shell tools to actually implement and verify changes rather than only describing them.",
+              stablePrefix: isPureChat
+                ? "You are DanCoder executing a PURE-REASONING node (no tools attached) inside a workflow. Answer directly, concisely, and accurately based solely on the provided prompt and context."
+                : isReadOnly
+                  ? "You are DanCoder executing a READ-ONLY node inside a multi-harness ACP workflow. Use read-only tools to inspect real files before answering. Do not modify files."
+                  : "You are DanCoder executing a WORKSPACE-WRITE node inside a multi-harness ACP workflow. Use file/edit/shell tools to actually implement and verify changes rather than only describing them.",
               messages,
               tools: toolSchemas,
               abortSignal,

@@ -26,7 +26,7 @@ export type AcpWorkflowNodeKind =
   | "iteration"
   | "subworkflow";
 
-export type AcpNodePermissionMode = "readonly" | "workspace-write" | "auto";
+export type AcpNodePermissionMode = "chat" | "readonly" | "workspace-write" | "auto";
 
 export interface AcpStartInputField {
   key: string;
@@ -718,6 +718,9 @@ function runShellCommand(
 }
 
 function buildPermissionPrefix(mode?: AcpNodePermissionMode): string {
+  if (mode === "chat") {
+    return "[执行模式：纯推理（无工具），请直接基于输入与上下文给出结论，不要调用任何文件或终端工具。]\n\n";
+  }
   if (mode === "readonly") {
     return "[权限约束：本节点为只读分析模式，禁止修改文件或执行破坏性命令，仅输出分析与建议。]\n\n";
   }
@@ -1731,7 +1734,8 @@ export class AcpHarnessManager {
           },
           onProgress: (m) => emitProgress(m),
         });
-        const gitSnap = getWorkspaceGitSnapshot(cwd);
+        const isPureChat = node.permissionMode === "chat";
+        const gitSnap = isPureChat ? { branch: "", changedFiles: [], diff: "" } : getWorkspaceGitSnapshot(cwd);
         const durationMs = Date.now() - nodeStart;
         const doneRes: AcpNodeRunResult = {
           nodeId: node.id,
@@ -1741,14 +1745,21 @@ export class AcpHarnessManager {
           renderedInput: lastRenderedInput,
           progressLogs: progressLogs.length > 0 ? progressLogs : undefined,
           output: res.text,
-          outputs: {
-            text: res.text,
-            changed_files: gitSnap.changedFiles,
-            git_diff: gitSnap.diff,
-            duration_ms: durationMs,
-            isSuccess: true,
-            errorBody: "",
-          },
+          outputs: isPureChat
+            ? {
+                text: res.text,
+                duration_ms: durationMs,
+                isSuccess: true,
+                errorBody: "",
+              }
+            : {
+                text: res.text,
+                changed_files: gitSnap.changedFiles,
+                git_diff: gitSnap.diff,
+                duration_ms: durationMs,
+                isSuccess: true,
+                errorBody: "",
+              },
           durationMs,
           sessionId: res.sessionId,
         };
@@ -2081,21 +2092,46 @@ export class AcpHarnessManager {
 
   formatPipelineReportMarkdown(report: AcpPipelineRunReport): string {
     const statusIcon = report.ok ? "✅ 全部节点完成" : "⚠️ 部分节点异常/跳过";
-    const lines: string[] = [
-      `### ACP 跨 Harness 流水线结果：${report.workflowName}`,
-      `- **状态**：${statusIcon} · **总耗时**：${(report.durationMs / 1000).toFixed(1)}s · **运行 ID**：\`${report.runId}\``,
-      "",
-    ];
+    const changedSet = new Set<string>();
     for (const n of report.nodes) {
-      const icon = n.status === "done" ? "✅" : n.status === "skipped" ? "⏭️" : "❌";
-      lines.push(`#### ${icon} [${n.nodeId}] ${n.name}（支配：\`${n.agent}\`，${(n.durationMs / 1000).toFixed(1)}s）`);
-      if (n.status === "done") {
-        const preview = n.output.length > 1200 ? `${n.output.slice(0, 1200)}\n...(已截断)` : n.output;
-        lines.push(preview || "(无文本输出)");
-      } else {
-        lines.push(`> ${n.error ?? "未执行"}`);
+      const files = n.outputs?.changed_files;
+      if (Array.isArray(files)) {
+        for (const f of files) {
+          if (typeof f === "string" && f.trim()) changedSet.add(f.trim());
+        }
       }
-      lines.push("");
+    }
+    const endDone = [...report.nodes].reverse().find((n) => n.agent === "end" && n.status === "done");
+    const lastDone = [...report.nodes].reverse().find((n) => n.status === "done");
+    const finalBody = report.finalOutput || (endDone ?? lastDone)?.output || "";
+    const metaPayload = {
+      runId: report.runId,
+      workflowName: report.workflowName,
+      goal: report.goal,
+      ok: report.ok,
+      durationMs: report.durationMs,
+      changedFiles: Array.from(changedSet).slice(0, 40),
+      nodes: report.nodes.map((n) => ({
+        nodeId: n.nodeId,
+        name: n.name,
+        agent: n.agent,
+        status: n.status,
+        durationMs: n.durationMs,
+        error: n.error,
+        progressLogs: n.progressLogs?.slice(-12),
+        preview: (n.output || "").slice(0, 600),
+      })),
+    };
+    const safeJson = JSON.stringify(metaPayload).replace(/-->/g, "--\\>");
+    const lines: string[] = [
+      `<!-- DANCODER_WF_REPORT:${safeJson} -->`,
+      `### ACP 工作流交付：${report.workflowName}`,
+      `- **状态**：${statusIcon} · **总耗时**：${(report.durationMs / 1000).toFixed(1)}s · **节点**：${report.nodes.length} 步`,
+      "",
+      finalBody || "(无最终文本输出)",
+    ];
+    if (changedSet.size > 0) {
+      lines.push("", `**本次涉及文件 (${changedSet.size})**：${Array.from(changedSet).map((f) => `\`${f}\``).join("、")}`);
     }
     return lines.join("\n").trim();
   }

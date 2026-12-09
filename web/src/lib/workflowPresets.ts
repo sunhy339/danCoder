@@ -11,7 +11,7 @@ export type WorkflowNodeKind =
   | "review"
   | "iteration";
 
-export type NodePermissionMode = "readonly" | "workspace-write" | "auto";
+export type NodePermissionMode = "chat" | "readonly" | "workspace-write" | "auto";
 
 export interface AgentRolePreset {
   id: string;

@@ -425,6 +425,7 @@ function getKindMeta(kind: WorkflowNodeKind): {
 }
 
 const PERMISSION_LABEL: Record<NodePermissionMode, string> = {
+  chat: "纯推理",
   readonly: "只读",
   "workspace-write": "可写",
   auto: "自动",
@@ -3060,6 +3061,45 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                           </div>
                         </div>
                       )}
+
+                      {/* Capability / File Access Mode right on main Settings (chat vs readonly vs write vs auto) */}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <label className="text-[11px] font-medium text-zinc-600">节点能力级别（按需挂载文件读写工具）</label>
+                        </div>
+                        <div className="grid grid-cols-4 gap-1">
+                          {(
+                            [
+                              { id: "chat", label: "纯推理", hint: "0工具·极速" },
+                              { id: "readonly", label: "只读代码", hint: "可查文件" },
+                              { id: "workspace-write", label: "可写代码", hint: "可改/测" },
+                              { id: "auto", label: "全自动", hint: "免审批" },
+                            ] as const
+                          ).map((m) => (
+                            <button
+                              key={m.id}
+                              type="button"
+                              onClick={() => handleUpdateNode(selectedNode.id, { permissionMode: m.id })}
+                              className={`rounded-xl border px-1.5 py-1.5 text-center transition-colors cursor-pointer ${
+                                (selectedNode.permissionMode ?? "workspace-write") === m.id
+                                  ? "border-zinc-900 bg-zinc-900 text-white"
+                                  : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                              }`}
+                            >
+                              <div className="text-[11px] font-semibold leading-tight">{m.label}</div>
+                              <div
+                                className={`mt-0.5 text-[9px] leading-tight ${
+                                  (selectedNode.permissionMode ?? "workspace-write") === m.id
+                                    ? "text-zinc-300"
+                                    : "text-zinc-400"
+                                }`}
+                              >
+                                {m.hint}
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
 
                       {/* Dify-style Explicit Context Variable Picker */}
                       <div className="space-y-1">

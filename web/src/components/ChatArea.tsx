@@ -39,6 +39,7 @@ import { ComposerInput, type ComposerChipKind, type ComposerInputHandle } from "
 import { BackgroundTasksStrip } from "./chat/BackgroundTasksStrip";
 import { MessageStream } from "./chat/MessageStream";
 import { WelcomeFooterPills } from "./chat/WelcomeEmptyState";
+import { useWorkflowLiveStore } from "../stores/workflowLiveStore";
 import { WorkspaceBranchBar } from "./chat/WorkspaceBranchBar";
 import { TraceView } from "./TraceView";
 import { chatStore, useChatStore } from "../stores/chatStore";
@@ -153,16 +154,28 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   }
   const [workflowMenuOpen, setWorkflowMenuOpen] = useState(false);
   const [workflowOptions, setWorkflowOptions] = useState<ChatWorkflowOption[]>([]);
+  const [acpAgentOptions, setAcpAgentOptions] = useState<Array<{ id: string; name: string; available: boolean }>>([]);
   const [mountedWorkflow, setMountedWorkflow] = useState<ChatWorkflowOption | null>(null);
+  const [mountedAcpAgent, setMountedAcpAgent] = useState<{ id: string; name: string } | null>(null);
   const [mountedWfInputs, setMountedWfInputs] = useState<Record<string, string>>({});
   const workflowMenuRef = useRef<HTMLDivElement>(null);
 
+  const wfLiveRunning = useWorkflowLiveStore((s) => s.running);
+  const wfLiveName = useWorkflowLiveStore((s) => s.activeWorkflowName);
+  const wfLiveStates = useWorkflowLiveStore((s) => s.liveStates);
+  const wfLiveProgress = useWorkflowLiveStore((s) => s.liveProgress);
+  const wfLiveLogs = useWorkflowLiveStore((s) => s.liveProgressLogs);
+
   const loadChatWorkflows = async () => {
     try {
-      const r = await fetch("/api/acp/workflows");
-      if (r.ok) {
-        const d = (await r.json()) as { workflows?: ChatWorkflowOption[] };
+      const [wfRes, agRes] = await Promise.all([fetch("/api/acp/workflows"), fetch("/api/acp/agents")]);
+      if (wfRes.ok) {
+        const d = (await wfRes.json()) as { workflows?: ChatWorkflowOption[] };
         if (Array.isArray(d.workflows)) setWorkflowOptions(d.workflows);
+      }
+      if (agRes.ok) {
+        const d = (await agRes.json()) as { agents?: Array<{ id: string; name: string; available: boolean }> };
+        if (Array.isArray(d.agents)) setAcpAgentOptions(d.agents.filter((a) => a.id !== "dancoder"));
       }
     } catch {
       // ignore
@@ -192,6 +205,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   }, [mountedWorkflow]);
 
   const selectMountedWorkflow = (wf: ChatWorkflowOption) => {
+    setMountedAcpAgent(null);
     setMountedWorkflow(wf);
     const defaults: Record<string, string> = {};
     for (const n of wf.nodes) {
@@ -208,6 +222,13 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
   const triggerComposerSend = (explicitText?: string) => {
     const raw = (explicitText ?? input).trim();
+    if (mountedAcpAgent && raw && !raw.startsWith("/")) {
+      const cmd = `/acp run ${mountedAcpAgent.id} ${raw}`;
+      setInput("");
+      setTextBeforeCaret(null);
+      onSend(cmd, { agentTeam: false });
+      return;
+    }
     if (mountedWorkflow && raw && !raw.startsWith("/")) {
       const pairs = Object.entries(mountedWfInputs)
         .filter(([, v]) => String(v ?? "").trim() !== "")
@@ -1248,6 +1269,78 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               </div>
             )}
 
+            {/* In-chat Live Workflow Progress Card (shows real-time node steps while running) */}
+            {wfLiveRunning && (
+              <div className="mb-2 space-y-1.5 rounded-xl border border-blue-200 bg-blue-50/50 px-3 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5 text-[12px] font-semibold text-blue-900">
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-600" />
+                    <span className="truncate">正在运行工作流：{wfLiveName || "ACP 编排"}</span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {onOpenWorkflowPane && (
+                      <button
+                        type="button"
+                        onClick={onOpenWorkflowPane}
+                        className="rounded-md border border-blue-200 bg-white px-1.5 py-0.5 text-[10.5px] text-blue-700 hover:bg-blue-100 cursor-pointer"
+                      >
+                        详情
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void fetch("/api/acp/pipeline/cancel", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({}),
+                        }).catch(() => {});
+                      }}
+                      className="rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10.5px] font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
+                    >
+                      停止
+                    </button>
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  {Object.entries(wfLiveStates).map(([nid, st]) => {
+                    const logs = wfLiveLogs[nid];
+                    const latest = logs?.[logs.length - 1] ?? wfLiveProgress[nid];
+                    return (
+                      <div key={nid} className="flex items-center justify-between gap-2 rounded-lg bg-white/90 px-2 py-1 text-[11px]">
+                        <span className="inline-flex min-w-0 items-center gap-1.5">
+                          <span>{st === "running" ? "🔄" : st === "done" ? "✅" : st === "error" ? "❌" : "⏳"}</span>
+                          <span className="shrink-0 font-mono font-medium text-zinc-800">{nid}</span>
+                          {latest && <span className="truncate text-zinc-500">{latest}</span>}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Mounted Standalone ACP Agent Strip */}
+            {mountedAcpAgent && (
+              <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-amber-200/90 bg-amber-50/50 px-3 py-1.5">
+                <div className="flex min-w-0 items-center gap-1.5 text-[12px] font-semibold text-amber-900">
+                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                  <span className="truncate">单独 ACP 模式：{mountedAcpAgent.name}</span>
+                  <span className="shrink-0 font-mono text-[10px] font-normal text-amber-700">
+                    /acp run {mountedAcpAgent.id}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  title="退出 ACP 单步模式"
+                  onClick={() => setMountedAcpAgent(null)}
+                  className="rounded-md p-0.5 text-amber-500 hover:bg-amber-100 hover:text-amber-800 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
             {/* Mounted Workflow Strip (zero-friction Chat <-> Workflow trigger with inline Start params) */}
             {mountedWorkflow && (
               <div className="mb-2 space-y-2 rounded-xl border border-indigo-200/90 bg-indigo-50/50 px-3 py-2">
@@ -1443,11 +1536,13 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 }
               }}
               placeholder={
-                mountedWorkflow
-                  ? `输入任务目标，直接触发工作流「${mountedWorkflow.name}」（可 @文件）...`
-                  : !busy && state.promptSuggestion
-                    ? state.promptSuggestion
-                    : "让 DanCoder 编辑、调试或解释代码..."
+                mountedAcpAgent
+                  ? `输入任务直接交由外部 ACP「${mountedAcpAgent.name}」执行...`
+                  : mountedWorkflow
+                    ? `输入任务目标，直接触发工作流「${mountedWorkflow.name}」（可 @文件）...`
+                    : !busy && state.promptSuggestion
+                      ? state.promptSuggestion
+                      : "让 DanCoder 编辑、调试或解释代码..."
               }
             />
 
@@ -1717,13 +1812,13 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     }}
                     title="在当前对话直接挂载并运行工作流（无需记命令）"
                     className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] font-medium transition-colors cursor-pointer ${
-                      mountedWorkflow
+                      mountedWorkflow || mountedAcpAgent
                         ? "border border-indigo-200 bg-indigo-50 text-indigo-700"
                         : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800"
                     }`}
                   >
                     <Workflow className="h-3.5 w-3.5" />
-                    <span>{mountedWorkflow ? "已挂载工作流" : "工作流"}</span>
+                    <span>{mountedAcpAgent ? `ACP:${mountedAcpAgent.id}` : mountedWorkflow ? "已挂载工作流" : "工作流 / ACP"}</span>
                   </button>
                   {workflowMenuOpen && (
                     <div
@@ -1770,6 +1865,33 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                           ))
                         )}
                       </div>
+                      {acpAgentOptions.length > 0 && (
+                        <div className="mt-1.5 border-t border-zinc-100 pt-1.5">
+                          <div className="px-2.5 py-1 text-[10.5px] font-semibold text-zinc-400">
+                            单独调用外部 ACP Agent
+                          </div>
+                          <div className="grid grid-cols-2 gap-1 px-1">
+                            {acpAgentOptions.map((ag) => (
+                              <button
+                                key={ag.id}
+                                type="button"
+                                onClick={() => {
+                                  setMountedWorkflow(null);
+                                  setMountedAcpAgent({ id: ag.id, name: ag.name });
+                                  setWorkflowMenuOpen(false);
+                                  setTimeout(() => composerRef.current?.focus(true), 0);
+                                }}
+                                className="flex items-center gap-1.5 rounded-lg border border-zinc-200/80 bg-zinc-50/70 px-2 py-1.5 text-left text-[11px] text-zinc-700 hover:border-amber-300 hover:bg-amber-50/50 cursor-pointer"
+                              >
+                                <span
+                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${ag.available ? "bg-emerald-500" : "bg-zinc-300"}`}
+                                />
+                                <span className="truncate font-medium">{ag.id}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

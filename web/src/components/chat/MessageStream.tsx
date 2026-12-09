@@ -694,6 +694,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
             onQuickCommand={onQuickCommand}
             onOpenWorkflowPane={onOpenWorkflowPane}
             onOpenWorkflowStudio={onOpenWorkflowStudio}
+            onOpenDiffTab={onOpenDiffTab}
           />
         </div>
       </TimelineItemBoundary>
