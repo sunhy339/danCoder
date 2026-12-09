@@ -1460,6 +1460,54 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      if (method === "GET" && pathname === "/api/acp/workspace-hints") {
+        const root = controller.config.workspaceRoot;
+        const scripts: Array<{ label: string; command: string }> = [];
+        try {
+          const pkgPath = path.join(root, "package.json");
+          if (fs.existsSync(pkgPath)) {
+            const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { scripts?: Record<string, string> };
+            for (const key of Object.keys(pkg.scripts ?? {})) {
+              scripts.push({
+                label: `npm run ${key}`,
+                command: key === "test" ? "npm test" : `npm run ${key}`,
+              });
+            }
+          }
+        } catch {
+          // ignore unreadable package.json
+        }
+        scripts.push(
+          { label: "git status", command: "git status --short" },
+          { label: "git diff --stat", command: "git diff --stat" },
+        );
+
+        const dirs: string[] = [""];
+        const skip = new Set(["node_modules", ".git", "dist", "release", ".dancoder", ".next", "coverage"]);
+        try {
+          for (const ent of fs.readdirSync(root, { withFileTypes: true })) {
+            if (!ent.isDirectory() || skip.has(ent.name) || ent.name.startsWith(".")) continue;
+            dirs.push(ent.name);
+            const subRoot = path.join(root, ent.name);
+            try {
+              for (const sub of fs.readdirSync(subRoot, { withFileTypes: true })) {
+                if (!sub.isDirectory() || skip.has(sub.name) || sub.name.startsWith(".")) continue;
+                dirs.push(`${ent.name}/${sub.name}`);
+                if (dirs.length >= 40) break;
+              }
+            } catch {
+              // ignore
+            }
+            if (dirs.length >= 40) break;
+          }
+        } catch {
+          // ignore
+        }
+
+        sendJson(res, 200, { scripts: scripts.slice(0, 20), dirs });
+        return;
+      }
+
       if (method === "GET" && pathname === "/api/acp/agents") {
         const models: Array<{ providerId: string; providerName: string; model: string }> = [];
         for (const p of controller.config.providers ?? []) {
@@ -1556,12 +1604,13 @@ export async function startDesktopBridgeServer(
           const body = await readJsonBody(req);
           const node = body.node as any;
           const goal = String(body.goal ?? "").trim() || "单步试跑测试目标";
+          const inputs = body.inputs && typeof body.inputs === "object" ? (body.inputs as Record<string, string>) : undefined;
           const mockUpstream = typeof body.mockUpstream === "string" ? body.mockUpstream : undefined;
           if (!node || !node.id) {
             sendJson(res, 400, { ok: false, error: "node with id is required" });
             return;
           }
-          const result = await controller.acpHarness.testNode({ node, goal, mockUpstream });
+          const result = await controller.acpHarness.testNode({ node, goal, inputs, mockUpstream });
           sendJson(res, 200, { ok: result.status === "done", result });
         } catch (err) {
           sendJson(res, 500, { ok: false, error: (err as Error).message });
@@ -1572,6 +1621,7 @@ export async function startDesktopBridgeServer(
       if (method === "POST" && pathname === "/api/acp/pipeline/stream") {
         const body = await readJsonBody(req);
         const goal = String(body.goal ?? "").trim();
+        const inputs = body.inputs && typeof body.inputs === "object" ? (body.inputs as Record<string, string>) : undefined;
         const workflowId = typeof body.workflowId === "string" ? body.workflowId.trim() : "";
         let nodes = Array.isArray(body.nodes) ? body.nodes : null;
         let workflowName = typeof body.workflowName === "string" ? body.workflowName : workflowId || "custom-pipeline";
@@ -1602,6 +1652,7 @@ export async function startDesktopBridgeServer(
           await controller.acpHarness.runPipeline({
             workflowName,
             goal,
+            inputs,
             nodes,
             abortSignal: ac.signal,
             onProgress: (ev) => writeEvent(ev),

@@ -404,4 +404,114 @@ describe("Stage 5: Bidirectional ACP Protocol & Multi-Harness DAG Pipeline", () 
       }
     }
   }, 15_000);
+
+  it("executes V2.1 control flows: Start structured inputs, self-healing Loop, true IF/ELSE dual routing, Merge, and End file output", async () => {
+    const dir = makeTempDir("acp-v21");
+    let loopCalls = 0;
+    const mgr = new AcpHarnessManager(dir, [], async (prompt) => {
+      if (prompt.includes("SELF_HEAL")) {
+        loopCalls += 1;
+        // Pass on round 2
+        return { text: loopCalls >= 2 ? "FIXED_OK" : "FIRST_TRY_BROKEN" };
+      }
+      return { text: `OUT:${prompt.slice(0, 60)}` };
+    });
+
+    try {
+      const progressMsgs: string[] = [];
+      const report = await mgr.runPipeline({
+        workflowName: "v21-e2e",
+        goal: "SELF_HEAL",
+        inputs: { module: "auth" },
+        nodes: [
+          {
+            id: "start",
+            name: "Start",
+            kind: "start",
+            agent: "dancoder",
+            promptTemplate: "",
+            inputSchema: [{ key: "module", label: "Module", type: "text", defaultValue: "core" }],
+          },
+          {
+            id: "heal",
+            name: "Self-Heal Loop",
+            kind: "loop",
+            agent: "dancoder",
+            dependsOn: ["start"],
+            loopMaxIterations: 3,
+            loopStopPattern: "FIXED_OK",
+            promptTemplate: "SELF_HEAL module={{input.module}} iter={{loop.iteration}} err={{loop.last_error}}",
+          },
+          {
+            id: "branch",
+            name: "IF/ELSE",
+            kind: "condition",
+            agent: "dancoder",
+            dependsOn: ["heal"],
+            promptTemplate: "",
+            conditionMode: "contains",
+            conditionPattern: "FIXED_OK",
+          },
+          {
+            id: "ok_branch",
+            name: "True Path",
+            kind: "agent",
+            agent: "dancoder",
+            dependsOn: ["branch"],
+            dependsOnBranches: { branch: "true" },
+            promptTemplate: "TRUE_PATH:{{input.module}}",
+          },
+          {
+            id: "fail_branch",
+            name: "False Path",
+            kind: "agent",
+            agent: "dancoder",
+            dependsOn: ["branch"],
+            dependsOnBranches: { branch: "false" },
+            promptTemplate: "FALSE_PATH",
+          },
+          {
+            id: "merge",
+            name: "Merge",
+            kind: "merge",
+            agent: "dancoder",
+            dependsOn: ["ok_branch", "fail_branch"],
+            mergeStrategy: "concat",
+            promptTemplate: "",
+          },
+          {
+            id: "end",
+            name: "End Write",
+            kind: "end",
+            agent: "dancoder",
+            dependsOn: ["merge"],
+            outputFilePath: "reports/out.md",
+            promptTemplate: "# Report\n{{node.merge.output}}",
+          },
+        ],
+        onProgress: (ev) => {
+          if (ev.type === "node_progress") progressMsgs.push(ev.message);
+        },
+      });
+
+      expect(report.ok).toBe(true);
+      expect(loopCalls).toBe(2);
+      expect(progressMsgs.length).toBeGreaterThanOrEqual(2);
+      expect(report.nodes.find((n) => n.nodeId === "branch")?.branchResult).toBe("true");
+      expect(report.nodes.find((n) => n.nodeId === "ok_branch")?.status).toBe("done");
+      expect(report.nodes.find((n) => n.nodeId === "fail_branch")?.status).toBe("skipped");
+      expect(report.nodes.find((n) => n.nodeId === "merge")?.status).toBe("done");
+      expect(report.nodes.find((n) => n.nodeId === "end")?.status).toBe("done");
+
+      const written = fs.readFileSync(path.join(dir, "reports", "out.md"), "utf8");
+      expect(written).toContain("TRUE_PATH:auth");
+    } finally {
+      mgr.dispose();
+      try {
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 });
+      } catch {
+        // best-effort
+      }
+    }
+  }, 15_000);
 });

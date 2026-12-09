@@ -12,9 +12,26 @@ export interface AcpAgentStatus extends AcpAgentConfig {
   active: boolean;
 }
 
-export type AcpWorkflowNodeKind = "agent" | "shell" | "approval" | "condition";
+export type AcpWorkflowNodeKind =
+  | "start"
+  | "agent"
+  | "shell"
+  | "approval"
+  | "condition"
+  | "loop"
+  | "merge"
+  | "end";
 
 export type AcpNodePermissionMode = "readonly" | "workspace-write" | "auto";
+
+export interface AcpStartInputField {
+  key: string;
+  label: string;
+  type: "text" | "textarea" | "select" | "boolean";
+  defaultValue?: string;
+  options?: string[];
+  placeholder?: string;
+}
 
 export interface AcpWorkflowNode {
   id: string;
@@ -25,6 +42,8 @@ export interface AcpWorkflowNode {
   agent: string;
   promptTemplate: string;
   dependsOn?: string[];
+  /** Optional branch port mapping from upstream condition nodes: { [upstreamId]: "true" | "false" }. */
+  dependsOnBranches?: Record<string, "true" | "false">;
   continueOnError?: boolean;
   timeoutMs?: number;
   /** Automatic retries on failure (0..3). */
@@ -33,15 +52,25 @@ export interface AcpWorkflowNode {
   cwd?: string;
   /** Execution permission hint for agent nodes. */
   permissionMode?: AcpNodePermissionMode;
-  /** Shell command when kind === "shell". Supports {{goal}} and {{node.<id>.output}}. */
+  /** Structured input schema when kind === "start". */
+  inputSchema?: AcpStartInputField[];
+  /** Shell command when kind === "shell". Supports {{goal}}, {{input.<key>}}, {{node.<id>.output}}. */
   shellCommand?: string;
   /** Human approval prompt when kind === "approval". */
   approvalPrompt?: string;
   /** Condition pattern when kind === "condition". */
   conditionPattern?: string;
   /** Condition match mode when kind === "condition" (default: "contains"). */
-  conditionMode?: "contains" | "not_contains" | "regex";
-  /** Optional provider id override when agent === "dancoder". */
+  conditionMode?: "contains" | "not_contains" | "regex" | "non_empty" | "equals";
+  /** Loop self-healing settings when kind === "loop". */
+  loopMaxIterations?: number;
+  loopVerifyCommand?: string;
+  loopStopPattern?: string;
+  /** Parallel merge strategy when kind === "merge". */
+  mergeStrategy?: "concat" | "first_success" | "json";
+  /** End node output action when kind === "end". */
+  outputFilePath?: string;
+  /** Optional provider name override when agent === "dancoder". */
   provider?: string;
   /** Optional model name override when agent === "dancoder". */
   model?: string;
@@ -66,6 +95,10 @@ export interface AcpNodeRunResult {
   error?: string;
   durationMs: number;
   sessionId?: string;
+  /** Evaluated branch for kind === "condition" ("true" | "false"). */
+  branchResult?: "true" | "false";
+  /** Actual iterations executed for kind === "loop". */
+  iterations?: number;
 }
 
 export interface AcpPipelineRunReport {
@@ -81,6 +114,7 @@ export interface AcpPipelineRunReport {
 export type AcpPipelineProgressEvent =
   | { type: "pipeline_start"; runId: string; workflowName: string; totalNodes: number }
   | { type: "node_start"; nodeId: string; name: string; agent: string }
+  | { type: "node_progress"; nodeId: string; message: string; iteration?: number; maxIterations?: number }
   | { type: "node_waiting_approval"; runId: string; nodeId: string; name: string; prompt: string; upstreamPreview: string }
   | { type: "node_done"; result: AcpNodeRunResult }
   | { type: "node_error"; result: AcpNodeRunResult }
@@ -140,9 +174,147 @@ export const DEFAULT_ACP_AGENTS: AcpAgentConfig[] = [
 
 export const BUILTIN_ACP_WORKFLOWS: AcpWorkflowDefinition[] = [
   {
+    id: "self-healing-dev",
+    name: "自愈研发闭环（设计 → 写测修循环 → 条件分流 → 交付）",
+    description: "包含 Start 表单、Loop 自动写代码+跑测试+失败打回修复、IF/ELSE 双出口分流与 End 输出报告",
+    builtin: true,
+    nodes: [
+      {
+        id: "start",
+        name: "需求输入",
+        kind: "start",
+        agent: "dancoder",
+        promptTemplate: "",
+        inputSchema: [
+          { key: "scope", label: "改动范围/模块", type: "text", defaultValue: "src/", placeholder: "例如：src/auth" },
+          { key: "style", label: "代码风格要求", type: "select", defaultValue: "最小侵入式改动", options: ["最小侵入式改动", "彻底重构优化", "仅补全测试"] },
+        ],
+      },
+      {
+        id: "design",
+        name: "架构师出方案",
+        kind: "agent",
+        agent: "dancoder",
+        permissionMode: "readonly",
+        dependsOn: ["start"],
+        promptTemplate: "请针对目标在 `{{input.scope}}` 范围内按「{{input.style}}」策略输出简洁技术方案：\n\n{{goal}}",
+      },
+      {
+        id: "dev_loop",
+        name: "自愈编码与测试循环",
+        kind: "loop",
+        agent: "dancoder",
+        permissionMode: "workspace-write",
+        dependsOn: ["design"],
+        loopMaxIterations: 3,
+        loopVerifyCommand: "npm test",
+        promptTemplate: "请基于方案完成编码实现。若为重试轮次（第 {{loop.iteration}} 轮），请优先修复以下测试报错：\n\n[上次验证报错]\n{{loop.last_error}}\n\n[原始目标]\n{{goal}}\n\n[技术方案]\n{{node.design.output}}",
+      },
+      {
+        id: "gate",
+        name: "结果分流 (IF / ELSE)",
+        kind: "condition",
+        agent: "dancoder",
+        dependsOn: ["dev_loop"],
+        continueOnError: true,
+        promptTemplate: "",
+        conditionMode: "not_contains",
+        conditionPattern: "FAIL",
+      },
+      {
+        id: "review_ok",
+        name: "通过 → 交付审查",
+        kind: "agent",
+        agent: "dancoder",
+        permissionMode: "readonly",
+        dependsOn: ["gate"],
+        dependsOnBranches: { gate: "true" },
+        promptTemplate: "测试已通过，请做最后一次发布前快速复核并整理交付要点：\n\n{{node.dev_loop.output}}",
+      },
+      {
+        id: "fallback_diag",
+        name: "未通过 → 根因诊断",
+        kind: "agent",
+        agent: "dancoder",
+        permissionMode: "readonly",
+        dependsOn: ["gate"],
+        dependsOnBranches: { gate: "false" },
+        promptTemplate: "自愈循环未完全通过，请分析残余失败原因并给出人工介入建议：\n\n{{node.dev_loop.output}}",
+      },
+      {
+        id: "end",
+        name: "汇总交付",
+        kind: "end",
+        agent: "dancoder",
+        dependsOn: ["review_ok", "fallback_diag"],
+        promptTemplate: "# 研发流水线交付报告\n\n目标：{{goal}}\n\n{{prev_output}}",
+      },
+    ],
+  },
+  {
+    id: "parallel-review",
+    name: "并行双视角代码审查（Shell → 并行 → Merge → End）",
+    description: "采集 Git 变更后并行执行安全审查与架构审查，由 Merge 聚合后输出最终报告",
+    builtin: true,
+    nodes: [
+      {
+        id: "start",
+        name: "审查入口",
+        kind: "start",
+        agent: "dancoder",
+        promptTemplate: "",
+      },
+      {
+        id: "git_diff",
+        name: "采集 Git 变更",
+        kind: "shell",
+        agent: "dancoder",
+        dependsOn: ["start"],
+        promptTemplate: "",
+        shellCommand: "git status --short",
+        timeoutMs: 30_000,
+      },
+      {
+        id: "sec_review",
+        name: "安全与边界审查",
+        kind: "agent",
+        agent: "dancoder",
+        permissionMode: "readonly",
+        dependsOn: ["git_diff"],
+        promptTemplate: "请聚焦安全漏洞、权限越界与异常处理审查当前变更：\n\n[审查目标]\n{{goal}}\n\n[变更概览]\n{{node.git_diff.output}}",
+      },
+      {
+        id: "arch_review",
+        name: "逻辑与架构审查",
+        kind: "agent",
+        agent: "dancoder",
+        permissionMode: "readonly",
+        dependsOn: ["git_diff"],
+        promptTemplate: "请聚焦业务逻辑漏洞、状态一致性与性能审查当前变更：\n\n[审查目标]\n{{goal}}\n\n[变更概览]\n{{node.git_diff.output}}",
+      },
+      {
+        id: "merge_reviews",
+        name: "合并两路审查",
+        kind: "merge",
+        agent: "dancoder",
+        dependsOn: ["sec_review", "arch_review"],
+        mergeStrategy: "concat",
+        promptTemplate: "",
+      },
+      {
+        id: "end",
+        name: "生成审查结论",
+        kind: "end",
+        agent: "dancoder",
+        dependsOn: ["merge_reviews"],
+        promptTemplate: "# 并行双视角代码审查报告\n\n{{node.merge_reviews.output}}",
+      },
+    ],
+  },
+  {
     id: "design-code-review",
-    name: "设计 → 人工确认 → 实现 → 测试 → 审查",
-    description: "标准研发交付流水线：含人工方案审批门控与 Shell 自动测试验证",
+    name: "多 Harness 协同（Gemini → 人工确认 → Claude → 测试 → Codex）",
+    description: "跨 CLI Harness 经典流水线，含人工方案审批门控与 Shell 自动测试",
     builtin: true,
     nodes: [
       {
@@ -151,7 +323,7 @@ export const BUILTIN_ACP_WORKFLOWS: AcpWorkflowDefinition[] = [
         kind: "agent",
         agent: "gemini",
         permissionMode: "readonly",
-        promptTemplate: "请针对以下目标调研当前代码库并输出简洁可执行的技术设计方案（含改动文件清单与边界条件）：\n\n{{goal}}",
+        promptTemplate: "请针对以下目标调研当前代码库并输出简洁可执行的技术设计方案：\n\n{{goal}}",
       },
       {
         id: "approve_plan",
@@ -189,86 +361,7 @@ export const BUILTIN_ACP_WORKFLOWS: AcpWorkflowDefinition[] = [
         agent: "codex",
         permissionMode: "readonly",
         dependsOn: ["run_tests"],
-        promptTemplate: "请对当前实现进行严格的安全、边界条件与回归审查，列出必须修复的缺陷：\n\n[原始目标]\n{{goal}}\n\n[测试输出]\n{{node.run_tests.output}}",
-      },
-    ],
-  },
-  {
-    id: "bugfix-regression",
-    name: "Bug 诊断 → 修复 → 构建验证",
-    description: "全本地 DanCoder + Shell 自动化闭环，无需外部 CLI 即可直接运行",
-    builtin: true,
-    nodes: [
-      {
-        id: "diagnose",
-        name: "根因诊断",
-        kind: "agent",
-        agent: "dancoder",
-        permissionMode: "readonly",
-        promptTemplate: "请只读排查以下 Bug，定位根因文件与具体行号，不要直接修改代码：\n\n{{goal}}",
-      },
-      {
-        id: "fix",
-        name: "精准修复与补测",
-        kind: "agent",
-        agent: "dancoder",
-        permissionMode: "workspace-write",
-        dependsOn: ["diagnose"],
-        promptTemplate: "请根据根因诊断报告实施最小化修复并补充回归单测：\n\n[原始目标]\n{{goal}}\n\n[根因诊断]\n{{node.diagnose.output}}",
-      },
-      {
-        id: "build_check",
-        name: "构建与测试检查",
-        kind: "shell",
-        agent: "dancoder",
-        dependsOn: ["fix"],
-        promptTemplate: "",
-        shellCommand: "npm run build",
-        timeoutMs: 120_000,
-      },
-    ],
-  },
-  {
-    id: "parallel-review",
-    name: "并行双视角代码审查",
-    description: "先抓取 Git 变更，再并行执行安全审查与架构审查，最后汇总交付报告",
-    builtin: true,
-    nodes: [
-      {
-        id: "git_diff",
-        name: "采集 Git 变更",
-        kind: "shell",
-        agent: "dancoder",
-        promptTemplate: "",
-        shellCommand: "git status --short",
-        timeoutMs: 30_000,
-      },
-      {
-        id: "sec_review",
-        name: "安全与边界审查",
-        kind: "agent",
-        agent: "dancoder",
-        permissionMode: "readonly",
-        dependsOn: ["git_diff"],
-        promptTemplate: "请聚焦安全漏洞、权限越界、异常处理与资源泄漏审查当前代码变更：\n\n[审查目标]\n{{goal}}\n\n[变更概览]\n{{node.git_diff.output}}",
-      },
-      {
-        id: "arch_review",
-        name: "逻辑与架构审查",
-        kind: "agent",
-        agent: "dancoder",
-        permissionMode: "readonly",
-        dependsOn: ["git_diff"],
-        promptTemplate: "请聚焦业务逻辑漏洞、状态一致性、性能瓶颈与可维护性审查当前代码变更：\n\n[审查目标]\n{{goal}}\n\n[变更概览]\n{{node.git_diff.output}}",
-      },
-      {
-        id: "summary",
-        name: "汇总最终结论",
-        kind: "agent",
-        agent: "dancoder",
-        permissionMode: "readonly",
-        dependsOn: ["sec_review", "arch_review"],
-        promptTemplate: "请合并两路审查意见，去重并按严重级别输出最终行动清单：\n\n[安全审查]\n{{node.sec_review.output}}\n\n[架构审查]\n{{node.arch_review.output}}",
+        promptTemplate: "请对当前实现进行严格的安全、边界条件与回归审查：\n\n[原始目标]\n{{goal}}\n\n[测试输出]\n{{node.run_tests.output}}",
       },
     ],
   },
@@ -377,23 +470,35 @@ function renderNodePrompt(
   goal: string,
   outputsById: ReadonlyMap<string, string>,
   directDeps: readonly string[],
+  extra?: {
+    inputs?: Readonly<Record<string, string>>;
+    loopIteration?: number;
+    loopLastError?: string;
+  },
 ): string {
+  const validDeps = directDeps.filter((id) => outputsById.has(id));
   const prevOutput =
-    directDeps.length > 0
-      ? directDeps
+    validDeps.length > 0
+      ? validDeps
           .map((id) => {
             const val = outputsById.get(id) ?? "";
-            return directDeps.length > 1 ? `### [${id}]\n${val}` : val;
+            return validDeps.length > 1 ? `### [${id}]\n${val}` : val;
           })
           .join("\n\n")
       : "";
 
   let rendered = template
     .replace(/\{\{\s*goal\s*\}\}/g, goal)
-    .replace(/\{\{\s*prev_output\s*\}\}/g, prevOutput);
+    .replace(/\{\{\s*prev_output\s*\}\}/g, prevOutput)
+    .replace(/\{\{\s*loop\.iteration\s*\}\}/g, String(extra?.loopIteration ?? 1))
+    .replace(/\{\{\s*loop\.last_error\s*\}\}/g, extra?.loopLastError ?? "");
 
   rendered = rendered.replace(/\{\{\s*node\.([a-zA-Z0-9_-]+)\.output\s*\}\}/g, (_m, id: string) => {
     return outputsById.get(id) ?? "";
+  });
+
+  rendered = rendered.replace(/\{\{\s*input\.([a-zA-Z0-9_-]+)\s*\}\}/g, (_m, key: string) => {
+    return extra?.inputs?.[key] ?? "";
   });
 
   return rendered;
@@ -831,6 +936,7 @@ export class AcpHarnessManager {
     outputsById: ReadonlyMap<string, string>,
     opts: {
       runId: string;
+      inputs?: Readonly<Record<string, string>>;
       abortSignal?: AbortSignal;
       emit?: (ev: AcpPipelineProgressEvent) => void;
     },
@@ -839,16 +945,89 @@ export class AcpHarnessManager {
     const deps = node.dependsOn ?? [];
     const nodeStart = Date.now();
     const maxAttempts = Math.min(4, Math.max(1, (node.retries ?? 0) + 1));
+    const renderExtra = { inputs: opts.inputs };
 
     opts.emit?.({ type: "node_start", nodeId: node.id, name: node.name, agent: kind === "agent" ? node.agent : kind });
 
     let lastError = "";
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
+        if (kind === "start") {
+          const entries = Object.entries(opts.inputs ?? {}).filter(([, v]) => String(v ?? "").trim() !== "");
+          const summary = [
+            `目标：${goal}`,
+            ...entries.map(([k, v]) => `- ${k}: ${v}`),
+          ].join("\n");
+          const doneRes: AcpNodeRunResult = {
+            nodeId: node.id,
+            name: node.name,
+            agent: "start",
+            status: "done",
+            output: summary,
+            durationMs: Date.now() - nodeStart,
+          };
+          opts.emit?.({ type: "node_done", result: doneRes });
+          return doneRes;
+        }
+
+        if (kind === "merge") {
+          const strategy = node.mergeStrategy ?? "concat";
+          const available = deps
+            .filter((d) => outputsById.has(d))
+            .map((d) => ({ id: d, text: outputsById.get(d) ?? "" }));
+          let merged = "";
+          if (strategy === "first_success") {
+            merged = available[0]?.text ?? "";
+          } else if (strategy === "json") {
+            const obj: Record<string, string> = {};
+            for (const item of available) obj[item.id] = item.text;
+            merged = JSON.stringify(obj, null, 2);
+          } else {
+            merged = available.map((item) => `### [${item.id}]\n${item.text}`).join("\n\n---\n\n");
+          }
+          const doneRes: AcpNodeRunResult = {
+            nodeId: node.id,
+            name: node.name,
+            agent: "merge",
+            status: "done",
+            output: merged,
+            durationMs: Date.now() - nodeStart,
+          };
+          opts.emit?.({ type: "node_done", result: doneRes });
+          return doneRes;
+        }
+
+        if (kind === "end") {
+          const tpl = (node.promptTemplate ?? "").trim() || "{{prev_output}}";
+          const finalOutput = renderNodePrompt(tpl, goal, outputsById, deps, renderExtra);
+          let fileNote = "";
+          const outRel = (node.outputFilePath ?? "").trim();
+          if (outRel) {
+            const targetPath = path.resolve(this.workspaceRoot, outRel);
+            const relCheck = path.relative(this.workspaceRoot, targetPath);
+            if (relCheck.startsWith("..") || path.isAbsolute(relCheck)) {
+              throw new Error(`End 节点输出路径不允许越出工作区：${outRel}`);
+            }
+            fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+            fs.writeFileSync(targetPath, finalOutput, "utf8");
+            fileNote = `\n\n[已写入文件: ${outRel}]`;
+          }
+          const doneRes: AcpNodeRunResult = {
+            nodeId: node.id,
+            name: node.name,
+            agent: "end",
+            status: "done",
+            output: `${finalOutput}${fileNote}`,
+            durationMs: Date.now() - nodeStart,
+          };
+          opts.emit?.({ type: "node_done", result: doneRes });
+          return doneRes;
+        }
+
         if (kind === "shell") {
           const cmdTemplate = (node.shellCommand ?? node.promptTemplate ?? "").trim();
           if (!cmdTemplate) throw new Error("Shell 节点未配置执行命令");
-          const renderedCmd = renderNodePrompt(cmdTemplate, goal, outputsById, deps);
+          const renderedCmd = renderNodePrompt(cmdTemplate, goal, outputsById, deps, renderExtra);
           const cwd = this.resolveNodeCwd(node.cwd);
           const res = await runShellCommand(renderedCmd, {
             cwd,
@@ -878,27 +1057,30 @@ export class AcpHarnessManager {
         }
 
         if (kind === "condition") {
-          const upstreamText = renderNodePrompt("{{prev_output}}", goal, outputsById, deps) || goal;
+          const upstreamText = renderNodePrompt("{{prev_output}}", goal, outputsById, deps, renderExtra) || goal;
           const pattern = (node.conditionPattern ?? "").trim();
           const mode = node.conditionMode ?? "contains";
           let matched = true;
-          if (pattern) {
+          if (mode === "non_empty") {
+            matched = upstreamText.trim().length > 0;
+          } else if (pattern) {
             if (mode === "contains") {
               matched = upstreamText.toLowerCase().includes(pattern.toLowerCase());
             } else if (mode === "not_contains") {
               matched = !upstreamText.toLowerCase().includes(pattern.toLowerCase());
+            } else if (mode === "equals") {
+              matched = upstreamText.trim().toLowerCase() === pattern.toLowerCase();
             } else if (mode === "regex") {
               matched = new RegExp(pattern, "i").test(upstreamText);
             }
           }
-          if (!matched) {
-            throw new Error(`条件门控未满足（模式: ${mode}, 规则: "${pattern}"）`);
-          }
+          const branchResult: "true" | "false" = matched ? "true" : "false";
           const doneRes: AcpNodeRunResult = {
             nodeId: node.id,
             name: node.name,
             agent: "condition",
             status: "done",
+            branchResult,
             output: upstreamText,
             durationMs: Date.now() - nodeStart,
           };
@@ -906,8 +1088,106 @@ export class AcpHarnessManager {
           return doneRes;
         }
 
+        if (kind === "loop") {
+          const maxIter = Math.min(10, Math.max(1, node.loopMaxIterations ?? 3));
+          const verifyCmd = (node.loopVerifyCommand ?? "").trim();
+          const stopPattern = (node.loopStopPattern ?? "").trim();
+          const cwd = this.resolveNodeCwd(node.cwd);
+          let loopLastError = "";
+          let lastAgentText = "";
+          let lastVerifyOut = "";
+          let passed = false;
+          let actualIter = 0;
+
+          for (let iter = 1; iter <= maxIter; iter++) {
+            if (opts.abortSignal?.aborted) throw new Error("Loop aborted.");
+            actualIter = iter;
+            opts.emit?.({
+              type: "node_progress",
+              nodeId: node.id,
+              message: `第 ${iter}/${maxIter} 轮：执行 ${node.agent}`,
+              iteration: iter,
+              maxIterations: maxIter,
+            });
+            const rendered = renderNodePrompt(node.promptTemplate || "{{goal}}", goal, outputsById, deps, {
+              inputs: opts.inputs,
+              loopIteration: iter,
+              loopLastError,
+            });
+            const prompt = `${buildPermissionPrefix(node.permissionMode)}${rendered}`;
+            const agentRes = await this.runAgent(node.agent, prompt, {
+              cwd,
+              timeoutMs: node.timeoutMs,
+              provider: node.provider,
+              model: node.model,
+              abortSignal: opts.abortSignal,
+            });
+            lastAgentText = agentRes.text;
+
+            if (verifyCmd) {
+              opts.emit?.({
+                type: "node_progress",
+                nodeId: node.id,
+                message: `第 ${iter}/${maxIter} 轮：验证命令 ${verifyCmd}`,
+                iteration: iter,
+                maxIterations: maxIter,
+              });
+              const sh = await runShellCommand(verifyCmd, {
+                cwd,
+                timeoutMs: Math.min(node.timeoutMs ?? 120_000, 120_000),
+                abortSignal: opts.abortSignal,
+              });
+              lastVerifyOut = [
+                `$ ${verifyCmd} (exit: ${sh.exitCode})`,
+                sh.stdout ? sh.stdout : "",
+                sh.stderr ? sh.stderr : "",
+              ]
+                .filter(Boolean)
+                .join("\n");
+              if (sh.exitCode === 0) {
+                passed = true;
+                break;
+              }
+              loopLastError = lastVerifyOut.slice(0, 2000);
+            } else if (stopPattern) {
+              if (lastAgentText.toLowerCase().includes(stopPattern.toLowerCase())) {
+                passed = true;
+                break;
+              }
+              loopLastError = `上一轮输出未包含退出关键字 "${stopPattern}"`;
+            } else {
+              passed = true;
+              break;
+            }
+          }
+
+          const summary = [
+            `[Loop 完成：${passed ? "PASS" : "FAIL"}，共 ${actualIter}/${maxIter} 轮]`,
+            lastAgentText,
+            lastVerifyOut ? `\n[最终验证输出]\n${lastVerifyOut}` : "",
+          ]
+            .filter(Boolean)
+            .join("\n\n");
+
+          if (!passed && !node.continueOnError) {
+            throw new Error(`自愈循环达到上限 (${maxIter} 轮) 仍未通过验证：\n${loopLastError.slice(0, 1200)}`);
+          }
+
+          const doneRes: AcpNodeRunResult = {
+            nodeId: node.id,
+            name: node.name,
+            agent: `loop:${node.agent}`,
+            status: "done",
+            iterations: actualIter,
+            output: summary,
+            durationMs: Date.now() - nodeStart,
+          };
+          opts.emit?.({ type: "node_done", result: doneRes });
+          return doneRes;
+        }
+
         if (kind === "approval") {
-          const upstreamPreview = renderNodePrompt("{{prev_output}}", goal, outputsById, deps);
+          const upstreamPreview = renderNodePrompt("{{prev_output}}", goal, outputsById, deps, renderExtra);
           const promptText =
             (node.approvalPrompt ?? "").trim() || "请确认上游节点产出是否符合预期，通过后将继续执行下游节点。";
           const key = `${opts.runId}:${node.id}`;
@@ -952,7 +1232,7 @@ export class AcpHarnessManager {
         }
 
         // Default: kind === "agent"
-        const rendered = renderNodePrompt(node.promptTemplate || "{{goal}}", goal, outputsById, deps);
+        const rendered = renderNodePrompt(node.promptTemplate || "{{goal}}", goal, outputsById, deps, renderExtra);
         const prompt = `${buildPermissionPrefix(node.permissionMode)}${rendered}`;
         const cwd = this.resolveNodeCwd(node.cwd);
         const res = await this.runAgent(node.agent, prompt, {
@@ -975,7 +1255,15 @@ export class AcpHarnessManager {
         return doneRes;
       } catch (err) {
         lastError = (err as Error).message;
-        if (opts.abortSignal?.aborted || kind === "approval" || kind === "condition" || attempt >= maxAttempts) {
+        if (
+          opts.abortSignal?.aborted ||
+          kind === "approval" ||
+          kind === "condition" ||
+          kind === "loop" ||
+          kind === "start" ||
+          kind === "merge" ||
+          attempt >= maxAttempts
+        ) {
           break;
         }
       }
@@ -1000,6 +1288,7 @@ export class AcpHarnessManager {
   async testNode(opts: {
     node: AcpWorkflowNode;
     goal: string;
+    inputs?: Record<string, string>;
     mockUpstream?: string;
     abortSignal?: AbortSignal;
   }): Promise<AcpNodeRunResult> {
@@ -1021,18 +1310,19 @@ export class AcpHarnessManager {
     }
     return this.executeSingleNode(opts.node, opts.goal, outputs, {
       runId: `test_${Date.now()}`,
+      inputs: opts.inputs,
       abortSignal: opts.abortSignal,
     });
   }
 
   /**
-   * Executes a DAG workflow of nodes where each node can be assigned to any ACP harness
-   * (`dancoder`, `claude-code`, `codex`, `gemini`, `antigravity`, or custom) or be a
-   * local Shell / Condition / Human Approval gate node.
+   * Executes a DAG workflow of nodes supporting parallel waves, true IF/ELSE dual-branch routing,
+   * self-healing Loop nodes, Merge convergence, Start structured inputs, and End output actions.
    */
   async runPipeline(opts: {
     workflowName?: string;
     goal: string;
+    inputs?: Record<string, string>;
     nodes: AcpWorkflowNode[];
     abortSignal?: AbortSignal;
     onProgress?: (ev: AcpPipelineProgressEvent) => void;
@@ -1051,6 +1341,21 @@ export class AcpHarnessManager {
         // never let progress listener crash pipeline execution
       }
     };
+
+    // Merge default values from any Start node's inputSchema with caller-supplied inputs
+    const mergedInputs: Record<string, string> = {};
+    for (const n of opts.nodes) {
+      if (n.kind === "start" && Array.isArray(n.inputSchema)) {
+        for (const f of n.inputSchema) {
+          if (f.key && f.defaultValue !== undefined) mergedInputs[f.key] = String(f.defaultValue);
+        }
+      }
+    }
+    if (opts.inputs) {
+      for (const [k, v] of Object.entries(opts.inputs)) {
+        if (v !== undefined) mergedInputs[k] = String(v);
+      }
+    }
 
     const wfName = opts.workflowName?.trim() || "custom-pipeline";
     emit({ type: "pipeline_start", runId, workflowName: wfName, totalNodes: opts.nodes.length });
@@ -1094,19 +1399,40 @@ export class AcpHarnessManager {
       const waveResults = await Promise.all(
         ready.map(async (node): Promise<AcpNodeRunResult> => {
           const deps = node.dependsOn ?? [];
-          const blockingFailedDep = deps.find((d) => {
+          const isConvergingNode = node.kind === "merge" || node.kind === "end";
+
+          // Evaluate upstream readiness + IF/ELSE branch routing
+          const activeDepCount = deps.filter((d) => {
+            const depRes = resultsById.get(d);
+            if (!depRes || depRes.status !== "done") return false;
+            if (depRes.branchResult) {
+              const requiredBranch = node.dependsOnBranches?.[d] ?? "true";
+              return depRes.branchResult === requiredBranch;
+            }
+            return true;
+          }).length;
+
+          const hasHardFailedDep = deps.some((d) => {
             const depRes = resultsById.get(d);
             const depNode = opts.nodes.find((x) => x.id === d);
-            return depRes && depRes.status !== "done" && !depNode?.continueOnError;
+            return depRes?.status === "error" && !depNode?.continueOnError;
           });
-          if (blockingFailedDep) {
+
+          const shouldSkip =
+            deps.length > 0 &&
+            (hasHardFailedDep ||
+              (isConvergingNode ? activeDepCount === 0 : activeDepCount < deps.length));
+
+          if (shouldSkip) {
             const skipped: AcpNodeRunResult = {
               nodeId: node.id,
               name: node.name,
               agent: node.kind && node.kind !== "agent" ? node.kind : node.agent,
               status: "skipped",
               output: "",
-              error: `Skipped because upstream node "${blockingFailedDep}" did not succeed.`,
+              error: hasHardFailedDep
+                ? "上游节点执行失败，已跳过"
+                : "未命中条件分支（IF/ELSE），已跳过",
               durationMs: 0,
             };
             emit({ type: "node_skipped", result: skipped });
@@ -1115,6 +1441,7 @@ export class AcpHarnessManager {
 
           return this.executeSingleNode(node, opts.goal, outputsById, {
             runId,
+            inputs: mergedInputs,
             abortSignal: opts.abortSignal,
             emit,
           });
@@ -1136,7 +1463,7 @@ export class AcpHarnessManager {
       goal: opts.goal,
       createdAt: Date.now(),
       durationMs: Date.now() - startMs,
-      ok: orderedResults.every((r) => r.status === "done"),
+      ok: !orderedResults.some((r) => r.status === "error") && !opts.abortSignal?.aborted,
       nodes: orderedResults,
     };
 
