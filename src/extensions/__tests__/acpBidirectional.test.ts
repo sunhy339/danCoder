@@ -308,4 +308,100 @@ describe("Stage 5: Bidirectional ACP Protocol & Multi-Harness DAG Pipeline", () 
       }
     }
   }, 15_000);
+
+  it("supports shell, condition, human approval gate, automatic retries, and single-node testNode", async () => {
+    const dir = makeTempDir("acp-rich");
+    let flakyAttempts = 0;
+    const mgr = new AcpHarnessManager(dir, [], async (prompt) => {
+      if (prompt.includes("FLAKY")) {
+        flakyAttempts += 1;
+        if (flakyAttempts === 1) throw new Error("transient network glitch");
+        return { text: "ALL_TESTS_PASSED" };
+      }
+      return { text: `DONE:${prompt}` };
+    });
+
+    try {
+      const report = await mgr.runPipeline({
+        workflowName: "rich-nodes",
+        goal: "FLAKY",
+        nodes: [
+          {
+            id: "sh",
+            name: "Shell Check",
+            kind: "shell",
+            agent: "dancoder",
+            promptTemplate: "",
+            shellCommand: "echo SHELL_OK",
+          },
+          {
+            id: "cond",
+            name: "Gate Check",
+            kind: "condition",
+            agent: "dancoder",
+            dependsOn: ["sh"],
+            promptTemplate: "",
+            conditionMode: "contains",
+            conditionPattern: "SHELL_OK",
+          },
+          {
+            id: "appr",
+            name: "Human Gate",
+            kind: "approval",
+            agent: "dancoder",
+            dependsOn: ["cond"],
+            promptTemplate: "",
+            approvalPrompt: "请确认继续",
+          },
+          {
+            id: "ag",
+            name: "Flaky Agent",
+            kind: "agent",
+            agent: "dancoder",
+            permissionMode: "readonly",
+            retries: 1,
+            dependsOn: ["appr"],
+            promptTemplate: "{{goal}} :: {{prev_output}}",
+          },
+        ],
+        onProgress: (ev) => {
+          if (ev.type === "node_waiting_approval") {
+            setTimeout(() => {
+              mgr.resolveApproval(ev.runId, ev.nodeId, true, "LGTM");
+            }, 20);
+          }
+        },
+      });
+
+      expect(report.ok).toBe(true);
+      expect(flakyAttempts).toBe(2);
+      expect(report.nodes.find((n) => n.nodeId === "sh")?.output).toContain("SHELL_OK");
+      expect(report.nodes.find((n) => n.nodeId === "appr")?.output).toContain("LGTM");
+      expect(report.nodes.find((n) => n.nodeId === "ag")?.output).toBe("ALL_TESTS_PASSED");
+
+      // Single-node isolated testNode
+      const single = await mgr.testNode({
+        node: {
+          id: "cond_test",
+          name: "Regex Gate",
+          kind: "condition",
+          agent: "dancoder",
+          dependsOn: ["prev"],
+          promptTemplate: "",
+          conditionMode: "regex",
+          conditionPattern: "passed\\s+\\d+",
+        },
+        goal: "check",
+        mockUpstream: "Summary: passed 42 tests",
+      });
+      expect(single.status).toBe("done");
+    } finally {
+      mgr.dispose();
+      try {
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 });
+      } catch {
+        // best-effort
+      }
+    }
+  }, 15_000);
 });

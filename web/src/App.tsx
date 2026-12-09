@@ -365,10 +365,15 @@ export const App: React.FC = () => {
 
   const handleCloseSessionTab = async (sessionId: string) => {
     const remaining = openSessionTabs.filter((t) => t.sessionId !== sessionId);
+    if (remaining.length === 0 && openCenterTabs.length === 0) {
+      return;
+    }
     setOpenSessionTabs(remaining);
     if (state?.sessionId === sessionId) {
       if (remaining.length > 0) {
         await handleResumeSession(remaining[remaining.length - 1].sessionId);
+      } else if (openCenterTabs.length > 0) {
+        setActiveView(openCenterTabs[openCenterTabs.length - 1]);
       } else {
         await handleNewSession();
       }
@@ -977,18 +982,20 @@ export const App: React.FC = () => {
                         <StatusDot tone="neutral" />
                       )}
                       <span className="truncate">{tab.title}</span>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void handleCloseSessionTab(tab.sessionId);
-                        }}
-                        title="关闭对话标签"
-                        className={`rounded p-0.5 text-[var(--dc-subtle)] hover:bg-[var(--dc-active)] hover:text-[var(--dc-text)] cursor-pointer ${
-                          isActiveTab ? "opacity-75 hover:opacity-100" : "opacity-0 group-hover:opacity-100"
-                        }`}
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
+                      {(openSessionTabs.length > 1 || openCenterTabs.length > 0) && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleCloseSessionTab(tab.sessionId);
+                          }}
+                          title="关闭对话标签"
+                          className={`rounded p-0.5 text-[var(--dc-subtle)] hover:bg-[var(--dc-active)] hover:text-[var(--dc-text)] cursor-pointer ${
+                            isActiveTab ? "opacity-75 hover:opacity-100" : "opacity-0 group-hover:opacity-100"
+                          }`}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
                     </div>
                   );
                 })}

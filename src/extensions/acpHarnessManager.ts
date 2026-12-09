@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -12,15 +12,35 @@ export interface AcpAgentStatus extends AcpAgentConfig {
   active: boolean;
 }
 
+export type AcpWorkflowNodeKind = "agent" | "shell" | "approval" | "condition";
+
+export type AcpNodePermissionMode = "readonly" | "workspace-write" | "auto";
+
 export interface AcpWorkflowNode {
   id: string;
   name: string;
+  /** Node execution type (default: "agent"). */
+  kind?: AcpWorkflowNodeKind;
   /** Target harness id: "dancoder" | "claude-code" | "codex" | "gemini" | "antigravity" | custom ACP id */
   agent: string;
   promptTemplate: string;
   dependsOn?: string[];
   continueOnError?: boolean;
   timeoutMs?: number;
+  /** Automatic retries on failure (0..3). */
+  retries?: number;
+  /** Optional relative/absolute working directory override. */
+  cwd?: string;
+  /** Execution permission hint for agent nodes. */
+  permissionMode?: AcpNodePermissionMode;
+  /** Shell command when kind === "shell". Supports {{goal}} and {{node.<id>.output}}. */
+  shellCommand?: string;
+  /** Human approval prompt when kind === "approval". */
+  approvalPrompt?: string;
+  /** Condition pattern when kind === "condition". */
+  conditionPattern?: string;
+  /** Condition match mode when kind === "condition" (default: "contains"). */
+  conditionMode?: "contains" | "not_contains" | "regex";
   /** Optional persisted canvas coordinates for the visual DAG editor. */
   position?: { x: number; y: number };
 }
@@ -57,6 +77,7 @@ export interface AcpPipelineRunReport {
 export type AcpPipelineProgressEvent =
   | { type: "pipeline_start"; runId: string; workflowName: string; totalNodes: number }
   | { type: "node_start"; nodeId: string; name: string; agent: string }
+  | { type: "node_waiting_approval"; runId: string; nodeId: string; name: string; prompt: string; upstreamPreview: string }
   | { type: "node_done"; result: AcpNodeRunResult }
   | { type: "node_error"; result: AcpNodeRunResult }
   | { type: "node_skipped"; result: AcpNodeRunResult }
@@ -115,36 +136,134 @@ export const DEFAULT_ACP_AGENTS: AcpAgentConfig[] = [
 export const BUILTIN_ACP_WORKFLOWS: AcpWorkflowDefinition[] = [
   {
     id: "design-code-review",
-    name: "设计 → 实现 → 对抗审查 → 验证",
-    description: "经典跨 Harness 协作流水线：可自由将各节点支配给 Gemini / Claude Code / Codex / DanCoder",
+    name: "设计 → 人工确认 → 实现 → 测试 → 审查",
+    description: "标准研发交付流水线：含人工方案审批门控与 Shell 自动测试验证",
     builtin: true,
     nodes: [
       {
         id: "design",
         name: "架构与方案设计",
+        kind: "agent",
         agent: "gemini",
+        permissionMode: "readonly",
         promptTemplate: "请针对以下目标调研当前代码库并输出简洁可执行的技术设计方案（含改动文件清单与边界条件）：\n\n{{goal}}",
+      },
+      {
+        id: "approve_plan",
+        name: "人工确认方案",
+        kind: "approval",
+        agent: "dancoder",
+        dependsOn: ["design"],
+        promptTemplate: "",
+        approvalPrompt: "请审阅上游技术设计方案，确认无误后点击「通过并继续」进入编码阶段。",
       },
       {
         id: "implement",
         name: "编码实现",
+        kind: "agent",
         agent: "claude-code",
-        dependsOn: ["design"],
+        permissionMode: "workspace-write",
+        retries: 1,
+        dependsOn: ["approve_plan"],
         promptTemplate: "请严格基于以下设计方案完成代码实现与单元测试：\n\n[原始目标]\n{{goal}}\n\n[设计方案]\n{{node.design.output}}",
+      },
+      {
+        id: "run_tests",
+        name: "自动测试门禁",
+        kind: "shell",
+        agent: "dancoder",
+        dependsOn: ["implement"],
+        promptTemplate: "",
+        shellCommand: "npm test",
+        timeoutMs: 120_000,
       },
       {
         id: "review",
         name: "对抗代码审查",
+        kind: "agent",
         agent: "codex",
-        dependsOn: ["implement"],
-        promptTemplate: "请对当前实现进行严格的安全、边界条件与回归审查，列出必须修复的缺陷：\n\n[原始目标]\n{{goal}}\n\n[实现说明]\n{{node.implement.output}}",
+        permissionMode: "readonly",
+        dependsOn: ["run_tests"],
+        promptTemplate: "请对当前实现进行严格的安全、边界条件与回归审查，列出必须修复的缺陷：\n\n[原始目标]\n{{goal}}\n\n[测试输出]\n{{node.run_tests.output}}",
+      },
+    ],
+  },
+  {
+    id: "bugfix-regression",
+    name: "Bug 诊断 → 修复 → 构建验证",
+    description: "全本地 DanCoder + Shell 自动化闭环，无需外部 CLI 即可直接运行",
+    builtin: true,
+    nodes: [
+      {
+        id: "diagnose",
+        name: "根因诊断",
+        kind: "agent",
+        agent: "dancoder",
+        permissionMode: "readonly",
+        promptTemplate: "请只读排查以下 Bug，定位根因文件与具体行号，不要直接修改代码：\n\n{{goal}}",
       },
       {
-        id: "verify",
-        name: "汇总验收",
+        id: "fix",
+        name: "精准修复与补测",
+        kind: "agent",
         agent: "dancoder",
-        dependsOn: ["review"],
-        promptTemplate: "请结合审查意见验证当前改动并输出最终交付结论：\n\n[审查意见]\n{{node.review.output}}",
+        permissionMode: "workspace-write",
+        dependsOn: ["diagnose"],
+        promptTemplate: "请根据根因诊断报告实施最小化修复并补充回归单测：\n\n[原始目标]\n{{goal}}\n\n[根因诊断]\n{{node.diagnose.output}}",
+      },
+      {
+        id: "build_check",
+        name: "构建与测试检查",
+        kind: "shell",
+        agent: "dancoder",
+        dependsOn: ["fix"],
+        promptTemplate: "",
+        shellCommand: "npm run build",
+        timeoutMs: 120_000,
+      },
+    ],
+  },
+  {
+    id: "parallel-review",
+    name: "并行双视角代码审查",
+    description: "先抓取 Git 变更，再并行执行安全审查与架构审查，最后汇总交付报告",
+    builtin: true,
+    nodes: [
+      {
+        id: "git_diff",
+        name: "采集 Git 变更",
+        kind: "shell",
+        agent: "dancoder",
+        promptTemplate: "",
+        shellCommand: "git status --short",
+        timeoutMs: 30_000,
+      },
+      {
+        id: "sec_review",
+        name: "安全与边界审查",
+        kind: "agent",
+        agent: "dancoder",
+        permissionMode: "readonly",
+        dependsOn: ["git_diff"],
+        promptTemplate: "请聚焦安全漏洞、权限越界、异常处理与资源泄漏审查当前代码变更：\n\n[审查目标]\n{{goal}}\n\n[变更概览]\n{{node.git_diff.output}}",
+      },
+      {
+        id: "arch_review",
+        name: "逻辑与架构审查",
+        kind: "agent",
+        agent: "dancoder",
+        permissionMode: "readonly",
+        dependsOn: ["git_diff"],
+        promptTemplate: "请聚焦业务逻辑漏洞、状态一致性、性能瓶颈与可维护性审查当前代码变更：\n\n[审查目标]\n{{goal}}\n\n[变更概览]\n{{node.git_diff.output}}",
+      },
+      {
+        id: "summary",
+        name: "汇总最终结论",
+        kind: "agent",
+        agent: "dancoder",
+        permissionMode: "readonly",
+        dependsOn: ["sec_review", "arch_review"],
+        promptTemplate: "请合并两路审查意见，去重并按严重级别输出最终行动清单：\n\n[安全审查]\n{{node.sec_review.output}}\n\n[架构审查]\n{{node.arch_review.output}}",
       },
     ],
   },
@@ -275,6 +394,89 @@ function renderNodePrompt(
   return rendered;
 }
 
+function runShellCommand(
+  command: string,
+  opts: { cwd: string; timeoutMs?: number; abortSignal?: AbortSignal },
+): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  return new Promise((resolve, reject) => {
+    const isWin = process.platform === "win32";
+    const shell = isWin ? "powershell.exe" : "/bin/sh";
+    const args = isWin ? ["-NoProfile", "-Command", command] : ["-c", command];
+    const child = spawn(shell, args, {
+      cwd: opts.cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+
+    const MAX_BUF = 64 * 1024;
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      opts.abortSignal?.removeEventListener("abort", onAbort);
+      fn();
+    };
+
+    const killTree = () => {
+      try {
+        if (isWin && child.pid) {
+          execFileSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore", timeout: 2000 });
+        } else {
+          child.kill("SIGKILL");
+        }
+      } catch {
+        try {
+          child.kill();
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    const onAbort = () => {
+      killTree();
+      finish(() => reject(new Error("Shell command aborted.")));
+    };
+
+    if (opts.abortSignal?.aborted) {
+      onAbort();
+      return;
+    }
+    opts.abortSignal?.addEventListener("abort", onAbort, { once: true });
+
+    const timeoutMs = Math.max(1000, opts.timeoutMs ?? 120_000);
+    const timer = setTimeout(() => {
+      killTree();
+      finish(() => reject(new Error(`Shell command timed out after ${Math.round(timeoutMs / 1000)}s.`)));
+    }, timeoutMs);
+
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (stdout.length < MAX_BUF) stdout += chunk.toString("utf8");
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      if (stderr.length < MAX_BUF) stderr += chunk.toString("utf8");
+    });
+    child.on("error", (err) => finish(() => reject(err)));
+    child.on("close", (code) => {
+      finish(() => resolve({ stdout: stdout.trim(), stderr: stderr.trim(), exitCode: code ?? 1 }));
+    });
+  });
+}
+
+function buildPermissionPrefix(mode?: AcpNodePermissionMode): string {
+  if (mode === "readonly") {
+    return "[权限约束：本节点为只读分析模式，禁止修改文件或执行破坏性命令，仅输出分析与建议。]\n\n";
+  }
+  if (mode === "workspace-write") {
+    return "[权限约束：本节点允许在工作区内修改代码与运行测试，禁止越界操作工作区外文件。]\n\n";
+  }
+  return "";
+}
+
 /**
  * Manages built-in + custom ACP harnesses and executes multi-harness DAG node workflows.
  */
@@ -282,6 +484,7 @@ export class AcpHarnessManager {
   private readonly configs = new Map<string, AcpAgentConfig>();
   private readonly clients = new Map<string, AcpClient>();
   private readonly sessions = new Map<string, string>(); // agentId -> latest sessionId
+  private readonly pendingApprovals = new Map<string, (decision: { approved: boolean; note?: string }) => void>();
 
   constructor(
     private readonly workspaceRoot: string,
@@ -595,10 +798,224 @@ export class AcpHarnessManager {
     }
   }
 
+  resolveApproval(runId: string, nodeId: string, approved: boolean, note?: string): boolean {
+    const key = `${runId}:${nodeId}`;
+    const resolver = this.pendingApprovals.get(key);
+    if (!resolver) return false;
+    this.pendingApprovals.delete(key);
+    resolver({ approved, note });
+    return true;
+  }
+
+  private resolveNodeCwd(rawCwd?: string): string {
+    const trimmed = rawCwd?.trim();
+    if (!trimmed) return this.workspaceRoot;
+    const candidate = path.isAbsolute(trimmed) ? trimmed : path.resolve(this.workspaceRoot, trimmed);
+    return fs.existsSync(candidate) ? candidate : this.workspaceRoot;
+  }
+
+  private async executeSingleNode(
+    node: AcpWorkflowNode,
+    goal: string,
+    outputsById: ReadonlyMap<string, string>,
+    opts: {
+      runId: string;
+      abortSignal?: AbortSignal;
+      emit?: (ev: AcpPipelineProgressEvent) => void;
+    },
+  ): Promise<AcpNodeRunResult> {
+    const kind: AcpWorkflowNodeKind = node.kind ?? "agent";
+    const deps = node.dependsOn ?? [];
+    const nodeStart = Date.now();
+    const maxAttempts = Math.min(4, Math.max(1, (node.retries ?? 0) + 1));
+
+    opts.emit?.({ type: "node_start", nodeId: node.id, name: node.name, agent: kind === "agent" ? node.agent : kind });
+
+    let lastError = "";
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        if (kind === "shell") {
+          const cmdTemplate = (node.shellCommand ?? node.promptTemplate ?? "").trim();
+          if (!cmdTemplate) throw new Error("Shell 节点未配置执行命令");
+          const renderedCmd = renderNodePrompt(cmdTemplate, goal, outputsById, deps);
+          const cwd = this.resolveNodeCwd(node.cwd);
+          const res = await runShellCommand(renderedCmd, {
+            cwd,
+            timeoutMs: node.timeoutMs ?? 120_000,
+            abortSignal: opts.abortSignal,
+          });
+          const combined = [
+            `$ ${renderedCmd}  (cwd: ${cwd}, exit: ${res.exitCode})`,
+            res.stdout ? `\n[stdout]\n${res.stdout}` : "",
+            res.stderr ? `\n[stderr]\n${res.stderr}` : "",
+          ]
+            .filter(Boolean)
+            .join("\n");
+          if (res.exitCode !== 0) {
+            throw new Error(`命令退出码 ${res.exitCode}\n${combined.slice(0, 1500)}`);
+          }
+          const doneRes: AcpNodeRunResult = {
+            nodeId: node.id,
+            name: node.name,
+            agent: "shell",
+            status: "done",
+            output: combined,
+            durationMs: Date.now() - nodeStart,
+          };
+          opts.emit?.({ type: "node_done", result: doneRes });
+          return doneRes;
+        }
+
+        if (kind === "condition") {
+          const upstreamText = renderNodePrompt("{{prev_output}}", goal, outputsById, deps) || goal;
+          const pattern = (node.conditionPattern ?? "").trim();
+          const mode = node.conditionMode ?? "contains";
+          let matched = true;
+          if (pattern) {
+            if (mode === "contains") {
+              matched = upstreamText.toLowerCase().includes(pattern.toLowerCase());
+            } else if (mode === "not_contains") {
+              matched = !upstreamText.toLowerCase().includes(pattern.toLowerCase());
+            } else if (mode === "regex") {
+              matched = new RegExp(pattern, "i").test(upstreamText);
+            }
+          }
+          if (!matched) {
+            throw new Error(`条件门控未满足（模式: ${mode}, 规则: "${pattern}"）`);
+          }
+          const doneRes: AcpNodeRunResult = {
+            nodeId: node.id,
+            name: node.name,
+            agent: "condition",
+            status: "done",
+            output: upstreamText,
+            durationMs: Date.now() - nodeStart,
+          };
+          opts.emit?.({ type: "node_done", result: doneRes });
+          return doneRes;
+        }
+
+        if (kind === "approval") {
+          const upstreamPreview = renderNodePrompt("{{prev_output}}", goal, outputsById, deps);
+          const promptText =
+            (node.approvalPrompt ?? "").trim() || "请确认上游节点产出是否符合预期，通过后将继续执行下游节点。";
+          const key = `${opts.runId}:${node.id}`;
+          opts.emit?.({
+            type: "node_waiting_approval",
+            runId: opts.runId,
+            nodeId: node.id,
+            name: node.name,
+            prompt: promptText,
+            upstreamPreview: upstreamPreview.slice(0, 1600),
+          });
+          const decision = await new Promise<{ approved: boolean; note?: string }>((resolve, reject) => {
+            const onAbort = () => {
+              this.pendingApprovals.delete(key);
+              reject(new Error("审批已中止"));
+            };
+            if (opts.abortSignal?.aborted) {
+              onAbort();
+              return;
+            }
+            opts.abortSignal?.addEventListener("abort", onAbort, { once: true });
+            this.pendingApprovals.set(key, (d) => {
+              opts.abortSignal?.removeEventListener("abort", onAbort);
+              resolve(d);
+            });
+          });
+          if (!decision.approved) {
+            throw new Error(decision.note ? `人工驳回：${decision.note}` : "人工审批未通过，已中止下游执行");
+          }
+          const doneRes: AcpNodeRunResult = {
+            nodeId: node.id,
+            name: node.name,
+            agent: "approval",
+            status: "done",
+            output: decision.note
+              ? `[人工已批准] ${decision.note}\n\n${upstreamPreview}`
+              : upstreamPreview || "[人工已批准继续]",
+            durationMs: Date.now() - nodeStart,
+          };
+          opts.emit?.({ type: "node_done", result: doneRes });
+          return doneRes;
+        }
+
+        // Default: kind === "agent"
+        const rendered = renderNodePrompt(node.promptTemplate || "{{goal}}", goal, outputsById, deps);
+        const prompt = `${buildPermissionPrefix(node.permissionMode)}${rendered}`;
+        const cwd = this.resolveNodeCwd(node.cwd);
+        const res = await this.runAgent(node.agent, prompt, {
+          cwd,
+          timeoutMs: node.timeoutMs,
+          abortSignal: opts.abortSignal,
+        });
+        const doneRes: AcpNodeRunResult = {
+          nodeId: node.id,
+          name: node.name,
+          agent: node.agent,
+          status: "done",
+          output: res.text,
+          durationMs: Date.now() - nodeStart,
+          sessionId: res.sessionId,
+        };
+        opts.emit?.({ type: "node_done", result: doneRes });
+        return doneRes;
+      } catch (err) {
+        lastError = (err as Error).message;
+        if (opts.abortSignal?.aborted || kind === "approval" || kind === "condition" || attempt >= maxAttempts) {
+          break;
+        }
+      }
+    }
+
+    const errRes: AcpNodeRunResult = {
+      nodeId: node.id,
+      name: node.name,
+      agent: kind === "agent" ? node.agent : kind,
+      status: "error",
+      output: "",
+      error: maxAttempts > 1 ? `[重试 ${maxAttempts - 1} 次后失败] ${lastError}` : lastError,
+      durationMs: Date.now() - nodeStart,
+    };
+    opts.emit?.({ type: "node_error", result: errRes });
+    return errRes;
+  }
+
+  /**
+   * Executes a single workflow node in isolation for quick testing/debugging (like n8n "Test Step").
+   */
+  async testNode(opts: {
+    node: AcpWorkflowNode;
+    goal: string;
+    mockUpstream?: string;
+    abortSignal?: AbortSignal;
+  }): Promise<AcpNodeRunResult> {
+    const outputs = new Map<string, string>();
+    if (opts.mockUpstream !== undefined) {
+      for (const dep of opts.node.dependsOn ?? []) {
+        outputs.set(dep, opts.mockUpstream);
+      }
+    }
+    if ((opts.node.kind ?? "agent") === "approval") {
+      return {
+        nodeId: opts.node.id,
+        name: opts.node.name,
+        agent: "approval",
+        status: "done",
+        output: `[试跑预览] 审批提示：${opts.node.approvalPrompt || "人工确认通过"}\n\n[上游内容]\n${opts.mockUpstream ?? "(空)"}`,
+        durationMs: 1,
+      };
+    }
+    return this.executeSingleNode(opts.node, opts.goal, outputs, {
+      runId: `test_${Date.now()}`,
+      abortSignal: opts.abortSignal,
+    });
+  }
+
   /**
    * Executes a DAG workflow of nodes where each node can be assigned to any ACP harness
-   * (`dancoder`, `claude-code`, `codex`, `gemini`, `antigravity`, or custom).
-   * Independent nodes in the same wave execute in parallel automatically.
+   * (`dancoder`, `claude-code`, `codex`, `gemini`, `antigravity`, or custom) or be a
+   * local Shell / Condition / Human Approval gate node.
    */
   async runPipeline(opts: {
     workflowName?: string;
@@ -638,7 +1055,7 @@ export class AcpHarnessManager {
           const skipped: AcpNodeRunResult = {
             nodeId: n.id,
             name: n.name,
-            agent: n.agent,
+            agent: n.kind && n.kind !== "agent" ? n.kind : n.agent,
             status: "skipped",
             output: "",
             error: "Pipeline aborted.",
@@ -657,7 +1074,7 @@ export class AcpHarnessManager {
         const allDepsSettled = deps.every((d) => resultsById.has(d));
         if (allDepsSettled) ready.push(n);
       }
-      if (ready.length === 0) break; // safety guard (already acyclic)
+      if (ready.length === 0) break;
 
       for (const n of ready) remaining.delete(n.id);
 
@@ -673,7 +1090,7 @@ export class AcpHarnessManager {
             const skipped: AcpNodeRunResult = {
               nodeId: node.id,
               name: node.name,
-              agent: node.agent,
+              agent: node.kind && node.kind !== "agent" ? node.kind : node.agent,
               status: "skipped",
               output: "",
               error: `Skipped because upstream node "${blockingFailedDep}" did not succeed.`,
@@ -683,38 +1100,11 @@ export class AcpHarnessManager {
             return skipped;
           }
 
-          const nodeStart = Date.now();
-          emit({ type: "node_start", nodeId: node.id, name: node.name, agent: node.agent });
-          const prompt = renderNodePrompt(node.promptTemplate, opts.goal, outputsById, deps);
-          try {
-            const res = await this.runAgent(node.agent, prompt, {
-              timeoutMs: node.timeoutMs,
-              abortSignal: opts.abortSignal,
-            });
-            const doneRes: AcpNodeRunResult = {
-              nodeId: node.id,
-              name: node.name,
-              agent: node.agent,
-              status: "done",
-              output: res.text,
-              durationMs: Date.now() - nodeStart,
-              sessionId: res.sessionId,
-            };
-            emit({ type: "node_done", result: doneRes });
-            return doneRes;
-          } catch (err) {
-            const errRes: AcpNodeRunResult = {
-              nodeId: node.id,
-              name: node.name,
-              agent: node.agent,
-              status: "error",
-              output: "",
-              error: (err as Error).message,
-              durationMs: Date.now() - nodeStart,
-            };
-            emit({ type: "node_error", result: errRes });
-            return errRes;
-          }
+          return this.executeSingleNode(node, opts.goal, outputsById, {
+            runId,
+            abortSignal: opts.abortSignal,
+            emit,
+          });
         }),
       );
 

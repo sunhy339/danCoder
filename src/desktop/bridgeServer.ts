@@ -1525,6 +1525,39 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      if (method === "POST" && pathname === "/api/acp/pipeline/approve") {
+        const body = await readJsonBody(req);
+        const runId = String(body.runId ?? "").trim();
+        const nodeId = String(body.nodeId ?? "").trim();
+        const approved = Boolean(body.approved);
+        const note = typeof body.note === "string" ? body.note.trim() : undefined;
+        if (!runId || !nodeId) {
+          sendJson(res, 400, { ok: false, error: "runId and nodeId are required" });
+          return;
+        }
+        const ok = controller.acpHarness.resolveApproval(runId, nodeId, approved, note);
+        sendJson(res, ok ? 200 : 404, { ok, error: ok ? undefined : "No pending approval for this node" });
+        return;
+      }
+
+      if (method === "POST" && pathname === "/api/acp/node/test") {
+        try {
+          const body = await readJsonBody(req);
+          const node = body.node as any;
+          const goal = String(body.goal ?? "").trim() || "单步试跑测试目标";
+          const mockUpstream = typeof body.mockUpstream === "string" ? body.mockUpstream : undefined;
+          if (!node || !node.id) {
+            sendJson(res, 400, { ok: false, error: "node with id is required" });
+            return;
+          }
+          const result = await controller.acpHarness.testNode({ node, goal, mockUpstream });
+          sendJson(res, 200, { ok: result.status === "done", result });
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: (err as Error).message });
+        }
+        return;
+      }
+
       if (method === "POST" && pathname === "/api/acp/pipeline/stream") {
         const body = await readJsonBody(req);
         const goal = String(body.goal ?? "").trim();
