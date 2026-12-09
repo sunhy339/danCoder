@@ -668,6 +668,7 @@ export const Inspector: React.FC<InspectorProps> = ({
           </Suspense>
         ) : currentOpenTab.kind === "workflow" ? (
           <WorkflowSidePane
+            sessionId={state.sessionId}
             sessionGoalHint={sessionGoalHint}
             onSendToChat={(text) => {
               if (onSendWorkflowToChat) onSendWorkflowToChat(text);

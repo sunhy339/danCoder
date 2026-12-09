@@ -1660,6 +1660,7 @@ export async function startDesktopBridgeServer(
         };
         try {
           await controller.acpHarness.runPipeline({
+            workflowId: workflowId || undefined,
             workflowName,
             goal,
             inputs,

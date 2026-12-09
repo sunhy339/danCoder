@@ -431,6 +431,12 @@ export class AgentController {
           });
           return { ok: true, markdown: formatAdversarialReviewMarkdown(report) };
         },
+        onProgressBroadcast: (ev) => {
+          this.eventBus.emit({
+            type: "workflow_progress",
+            event: ev as unknown as Record<string, unknown>,
+          });
+        },
       },
     );
   }

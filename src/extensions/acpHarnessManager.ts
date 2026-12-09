@@ -130,7 +130,7 @@ export interface AcpPipelineRunReport {
 }
 
 export type AcpPipelineProgressEvent =
-  | { type: "pipeline_start"; runId: string; workflowName: string; totalNodes: number }
+  | { type: "pipeline_start"; runId: string; workflowId?: string; workflowName: string; totalNodes: number }
   | { type: "node_start"; nodeId: string; name: string; agent: string }
   | { type: "node_progress"; nodeId: string; message: string; iteration?: number; maxIterations?: number }
   | { type: "node_waiting_approval"; runId: string; nodeId: string; name: string; prompt: string; upstreamPreview: string }
@@ -160,6 +160,7 @@ export type LocalReviewRunner = (opts: {
 export interface AcpHarnessHooks {
   runTool?: LocalToolRunner;
   runReview?: LocalReviewRunner;
+  onProgressBroadcast?: (ev: AcpPipelineProgressEvent) => void;
 }
 
 export const DEFAULT_ACP_AGENTS: AcpAgentConfig[] = [
@@ -1547,6 +1548,7 @@ export class AcpHarnessManager {
    * self-healing Loop nodes, Merge convergence, Start structured inputs, and End output actions.
    */
   async runPipeline(opts: {
+    workflowId?: string;
     workflowName?: string;
     goal: string;
     inputs?: Record<string, string>;
@@ -1569,6 +1571,11 @@ export class AcpHarnessManager {
       } catch {
         // never let progress listener crash pipeline execution
       }
+      try {
+        this.hooks?.onProgressBroadcast?.(ev);
+      } catch {
+        // never let broadcast listener crash pipeline execution
+      }
     };
 
     // Merge default values from any Start node's inputSchema with caller-supplied inputs
@@ -1587,7 +1594,7 @@ export class AcpHarnessManager {
     }
 
     const wfName = opts.workflowName?.trim() || "custom-pipeline";
-    emit({ type: "pipeline_start", runId, workflowName: wfName, totalNodes: opts.nodes.length });
+    emit({ type: "pipeline_start", runId, workflowId: opts.workflowId, workflowName: wfName, totalNodes: opts.nodes.length });
 
     const remaining = new Map<string, AcpWorkflowNode>();
     for (const n of opts.nodes) remaining.set(n.id, n);
@@ -1799,20 +1806,27 @@ export class AcpHarnessManager {
       },
     };
 
+    const savedListHint = this.listWorkflows()
+      .map((w) => `"${w.id}" (${w.name})`)
+      .join(", ");
+
     const pipelineTool: ToolDefinition<{
+      workflow_id?: string;
       workflow_name?: string;
       goal: string;
-      nodes: AcpWorkflowNode[];
+      inputs?: Record<string, string>;
+      nodes?: AcpWorkflowNode[];
     }> = {
       name: "run_acp_pipeline",
-      description:
-        "Execute a multi-harness DAG workflow where each node is assigned to a chosen harness ('dancoder', 'claude-code', 'codex', 'gemini', 'antigravity', or custom). Independent nodes run in parallel; prompts support {{goal}}, {{prev_output}}, and {{node.<id>.output}}.",
+      description: `Execute a saved or ad-hoc multi-harness DAG workflow (Workflow-as-a-Tool). Prefer passing workflow_id to invoke a saved template directly (available: ${savedListHint || "none"}), or supply custom nodes.`,
       readOnly: false,
       riskLevel: "moderate",
       deferred: true,
       schema: z.object({
+        workflow_id: z.string().optional(),
         workflow_name: z.string().optional(),
         goal: z.string().min(1),
+        inputs: z.record(z.string(), z.string()).optional(),
         nodes: z
           .array(
             z.object({
@@ -1826,16 +1840,22 @@ export class AcpHarnessManager {
             }),
           )
           .min(1)
-          .max(12),
+          .max(12)
+          .optional(),
       }),
       jsonSchema: {
         type: "object",
         properties: {
-          workflow_name: { type: "string", description: "Optional workflow name" },
+          workflow_id: {
+            type: "string",
+            description: `Saved workflow template ID or name to execute directly (e.g. ${savedListHint || "self-healing-dev"})`,
+          },
+          workflow_name: { type: "string", description: "Optional workflow name when using ad-hoc nodes" },
           goal: { type: "string", description: "Overall workflow goal (injected as {{goal}})" },
+          inputs: { type: "object", description: "Optional key-value inputs for Start node form fields" },
           nodes: {
             type: "array",
-            description: "DAG workflow nodes specifying id, name, agent harness, promptTemplate, and optional dependsOn",
+            description: "Optional custom DAG nodes if workflow_id is omitted",
             items: {
               type: "object",
               properties: {
@@ -1850,13 +1870,37 @@ export class AcpHarnessManager {
             },
           },
         },
-        required: ["goal", "nodes"],
+        required: ["goal"],
       },
       execute: async (args, ctx) => {
+        let resolvedNodes = args.nodes;
+        let resolvedName = args.workflow_name;
+        let resolvedId = args.workflow_id;
+        if (args.workflow_id?.trim()) {
+          const matched = this.listWorkflows().find(
+            (w) => w.id === args.workflow_id!.trim() || w.name === args.workflow_id!.trim(),
+          );
+          if (!matched) {
+            return {
+              output: `找不到编排模板 "${args.workflow_id}"。可用模板：${this.listWorkflows()
+                .map((w) => w.id)
+                .join(", ")}`,
+              isError: true,
+            };
+          }
+          resolvedNodes = matched.nodes;
+          resolvedName = matched.name;
+          resolvedId = matched.id;
+        }
+        if (!resolvedNodes || resolvedNodes.length === 0) {
+          return { output: "请提供 workflow_id 或至少 1 个 nodes 节点。", isError: true };
+        }
         const report = await this.runPipeline({
-          workflowName: args.workflow_name,
+          workflowId: resolvedId,
+          workflowName: resolvedName,
           goal: args.goal,
-          nodes: args.nodes,
+          inputs: args.inputs,
+          nodes: resolvedNodes,
           abortSignal: ctx.abortSignal,
         });
         return {

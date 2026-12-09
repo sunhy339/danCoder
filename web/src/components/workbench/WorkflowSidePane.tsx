@@ -4,19 +4,28 @@ import {
   CheckCircle2,
   Circle,
   ExternalLink,
+  Link2,
+  Link2Off,
   Loader2,
   Play,
+  Plus,
   RefreshCw,
   Send,
   ShieldAlert,
   ShieldCheck,
   SkipForward,
   Square,
+  Trash2,
   Workflow,
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { isPlainEnter } from "../../lib/keyboard";
+import {
+  useWorkflowLiveStore,
+  type WorkflowLiveNodeResult,
+  type WorkflowLiveNodeState,
+} from "../../stores/workflowLiveStore";
 
 interface SideWorkflowNode {
   id: string;
@@ -36,42 +45,41 @@ interface SideWorkflowDef {
   builtin?: boolean;
 }
 
-interface SideNodeResult {
-  nodeId: string;
-  name: string;
-  agent: string;
-  status: "done" | "error" | "skipped";
-  output: string;
-  error?: string;
-  durationMs: number;
-}
-
-interface PendingApproval {
-  runId: string;
-  nodeId: string;
-  name: string;
-  prompt: string;
-  upstreamPreview: string;
-}
-
-type LiveState = "idle" | "running" | "waiting_approval" | "done" | "error" | "skipped";
-
 export const WorkflowSidePane: React.FC<{
+  sessionId?: string;
   sessionGoalHint?: string;
   onSendToChat: (text: string) => void;
   onOpenFullStudio: () => void;
-}> = ({ sessionGoalHint, onSendToChat, onOpenFullStudio }) => {
+}> = ({ sessionId, sessionGoalHint, onSendToChat, onOpenFullStudio }) => {
+  const {
+    running: storeRunning,
+    activeWorkflowId,
+    liveStates,
+    liveProgress,
+    liveResults,
+    pendingApproval,
+    boundWorkflowBySession,
+    sessionVarsBySession,
+    applyProgressEvent,
+    clearPendingApproval,
+    resetLive,
+    setBoundWorkflow,
+    setSessionVar,
+    deleteSessionVar,
+  } = useWorkflowLiveStore();
+
   const [workflows, setWorkflows] = useState<SideWorkflowDef[]>([]);
   const [selectedWfId, setSelectedWfId] = useState<string>("");
   const [goal, setGoal] = useState<string>("");
-  const [running, setRunning] = useState(false);
-  const [liveStates, setLiveStates] = useState<Record<string, LiveState>>({});
-  const [liveProgress, setLiveProgress] = useState<Record<string, string>>({});
-  const [liveResults, setLiveResults] = useState<Record<string, SideNodeResult>>({});
+  const [localRunning, setLocalRunning] = useState(false);
   const [expandedNodeId, setExpandedNodeId] = useState<string | null>(null);
-  const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const [approvalNote, setApprovalNote] = useState("");
+  const [showVars, setShowVars] = useState(false);
+  const [newVarKey, setNewVarKey] = useState("");
+  const [newVarVal, setNewVarVal] = useState("");
   const abortRef = useRef<AbortController | null>(null);
+
+  const running = storeRunning || localRunning;
 
   const loadWorkflows = useCallback(async () => {
     try {
@@ -92,13 +100,23 @@ export const WorkflowSidePane: React.FC<{
     };
   }, [loadWorkflows]);
 
+  // Automatically focus the workflow triggered from main chat (/wf or Workflow-as-a-Tool)
+  useEffect(() => {
+    if (activeWorkflowId && workflows.some((w) => w.id === activeWorkflowId)) {
+      setSelectedWfId(activeWorkflowId);
+    }
+  }, [activeWorkflowId, workflows]);
+
   const activeWf = workflows.find((w) => w.id === selectedWfId) ?? workflows[0] ?? null;
+  const boundWfId = sessionId ? boundWorkflowBySession[sessionId] : undefined;
+  const isBoundToThis = Boolean(activeWf && boundWfId === activeWf.id);
+  const sessionVars = (sessionId ? sessionVarsBySession[sessionId] : undefined) ?? {};
 
   const handleStop = () => {
     abortRef.current?.abort();
     abortRef.current = null;
-    setRunning(false);
-    setPendingApproval(null);
+    setLocalRunning(false);
+    clearPendingApproval();
     toast.info("已中止右侧编排运行");
   };
 
@@ -118,7 +136,7 @@ export const WorkflowSidePane: React.FC<{
       const d = await res.json();
       if (d.ok) {
         toast.success(approved ? "已批准继续" : "已驳回");
-        setPendingApproval(null);
+        clearPendingApproval();
         setApprovalNote("");
       }
     } catch {
@@ -136,11 +154,8 @@ export const WorkflowSidePane: React.FC<{
     abortRef.current?.abort();
     const ac = new AbortController();
     abortRef.current = ac;
-    setRunning(true);
-    setLiveStates({});
-    setLiveProgress({});
-    setLiveResults({});
-    setPendingApproval(null);
+    setLocalRunning(true);
+    resetLive();
 
     try {
       const res = await fetch("/api/acp/pipeline/stream", {
@@ -150,6 +165,7 @@ export const WorkflowSidePane: React.FC<{
           workflowId: activeWf.id,
           workflowName: activeWf.name,
           goal: effectiveGoal,
+          inputs: sessionVars,
           nodes: activeWf.nodes,
         }),
         signal: ac.signal,
@@ -178,41 +194,13 @@ export const WorkflowSidePane: React.FC<{
             .trim();
           if (!dataLine) continue;
           try {
-            const ev = JSON.parse(dataLine) as {
-              type: string;
-              runId?: string;
-              nodeId?: string;
-              name?: string;
-              message?: string;
-              prompt?: string;
-              upstreamPreview?: string;
-              result?: SideNodeResult;
-              report?: { ok: boolean };
-              error?: string;
-            };
-            if (ev.type === "node_start" && ev.nodeId) {
-              setLiveStates((p) => ({ ...p, [ev.nodeId!]: "running" }));
-            } else if (ev.type === "node_progress" && ev.nodeId && ev.message) {
-              setLiveProgress((p) => ({ ...p, [ev.nodeId!]: ev.message! }));
-            } else if (ev.type === "node_waiting_approval" && ev.runId && ev.nodeId) {
-              setLiveStates((p) => ({ ...p, [ev.nodeId!]: "waiting_approval" }));
-              setPendingApproval({
-                runId: ev.runId,
-                nodeId: ev.nodeId,
-                name: ev.name || ev.nodeId,
-                prompt: ev.prompt || "",
-                upstreamPreview: ev.upstreamPreview || "",
-              });
-            } else if (
-              (ev.type === "node_done" || ev.type === "node_error" || ev.type === "node_skipped") &&
-              ev.result
-            ) {
-              const r = ev.result;
-              setLiveStates((p) => ({ ...p, [r.nodeId]: r.status }));
-              setLiveResults((p) => ({ ...p, [r.nodeId]: r }));
-              setExpandedNodeId(r.nodeId);
-            } else if (ev.type === "pipeline_done" && ev.report) {
-              if (ev.report.ok) toast.success("侧边栏编排执行完成，可一键发回主对话");
+            const ev = JSON.parse(dataLine) as Record<string, unknown>;
+            applyProgressEvent(ev);
+            if (ev.type === "node_done" && ev.result && typeof ev.result === "object") {
+              setExpandedNodeId((ev.result as WorkflowLiveNodeResult).nodeId);
+            } else if (ev.type === "pipeline_done" && ev.report && typeof ev.report === "object") {
+              const ok = Boolean((ev.report as { ok?: boolean }).ok);
+              if (ok) toast.success("编排执行完成，可一键发回主对话");
               else toast.error("编排部分节点失败，点开节点查看详情");
             }
           } catch {
@@ -226,8 +214,7 @@ export const WorkflowSidePane: React.FC<{
       }
     } finally {
       if (abortRef.current === ac) abortRef.current = null;
-      setRunning(false);
-      setPendingApproval(null);
+      setLocalRunning(false);
     }
   };
 
@@ -235,7 +222,7 @@ export const WorkflowSidePane: React.FC<{
     if (!activeWf) return;
     const doneNodes = activeWf.nodes
       .map((n) => liveResults[n.id])
-      .filter((r): r is SideNodeResult => Boolean(r && r.status === "done" && r.output));
+      .filter((r): r is WorkflowLiveNodeResult => Boolean(r && r.status === "done" && r.output));
     if (doneNodes.length === 0) {
       toast.error("暂无可发回主对话的节点产出");
       return;
@@ -259,10 +246,9 @@ export const WorkflowSidePane: React.FC<{
             value={selectedWfId}
             onChange={(e) => {
               setSelectedWfId(e.target.value);
-              setLiveStates({});
-              setLiveResults({});
+              resetLive();
             }}
-            className="min-w-0 max-w-[190px] truncate rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11.5px] font-medium text-zinc-800 outline-none"
+            className="min-w-0 max-w-[175px] truncate rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11.5px] font-medium text-zinc-800 outline-none"
           >
             {workflows.map((w) => (
               <option key={w.id} value={w.id}>
@@ -290,6 +276,89 @@ export const WorkflowSidePane: React.FC<{
           </button>
         </div>
       </div>
+
+      {/* Dify Chatflow Mode Toggle + Session Variables Bar */}
+      {sessionId && activeWf && (
+        <div className="border-b border-zinc-100 bg-zinc-50/70 px-3 py-2 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (isBoundToThis) {
+                  setBoundWorkflow(sessionId, null);
+                  toast.info("已解除当前会话的 Chatflow 绑定");
+                } else {
+                  setBoundWorkflow(sessionId, activeWf.id);
+                  toast.success(`已绑定「${activeWf.name}」：主对话发消息将自动走此编排`);
+                }
+              }}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium cursor-pointer ${
+                isBoundToThis
+                  ? "border-indigo-300 bg-indigo-50 text-indigo-700"
+                  : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100"
+              }`}
+            >
+              {isBoundToThis ? <Link2Off className="h-3 w-3" /> : <Link2 className="h-3 w-3" />}
+              <span>{isBoundToThis ? "已绑定当前会话（Chatflow 中）" : "绑定当前会话（Chatflow）"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowVars((v) => !v)}
+              className="rounded-md px-1.5 py-0.5 text-[10.5px] text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-800 cursor-pointer"
+            >
+              会话变量 ({Object.keys(sessionVars).length})
+            </button>
+          </div>
+
+          {showVars && (
+            <div className="space-y-1.5 rounded-lg border border-zinc-200 bg-white p-2">
+              {Object.entries(sessionVars).map(([k, v]) => (
+                <div key={k} className="flex items-center gap-1 text-[11px]">
+                  <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700">
+                    {k}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-zinc-700">{v}</span>
+                  <button
+                    type="button"
+                    onClick={() => deleteSessionVar(sessionId, k)}
+                    className="rounded p-0.5 text-zinc-400 hover:text-rose-600 cursor-pointer"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+              <div className="flex items-center gap-1">
+                <input
+                  type="text"
+                  value={newVarKey}
+                  onChange={(e) => setNewVarKey(e.target.value.replace(/[^a-zA-Z0-9_-]/g, ""))}
+                  placeholder="键 (如 scope)"
+                  className="w-24 rounded border border-zinc-200 px-1.5 py-0.5 font-mono text-[10.5px] outline-none"
+                />
+                <input
+                  type="text"
+                  value={newVarVal}
+                  onChange={(e) => setNewVarVal(e.target.value)}
+                  placeholder="值"
+                  className="min-w-0 flex-1 rounded border border-zinc-200 px-1.5 py-0.5 text-[10.5px] outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!newVarKey.trim()) return;
+                    setSessionVar(sessionId, newVarKey.trim(), newVarVal.trim());
+                    setNewVarKey("");
+                    setNewVarVal("");
+                  }}
+                  className="rounded border border-zinc-200 bg-zinc-50 p-1 text-zinc-600 hover:bg-zinc-100 cursor-pointer"
+                >
+                  <Plus className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Inline Human Approval Box */}
       {pendingApproval && (
@@ -332,7 +401,7 @@ export const WorkflowSidePane: React.FC<{
           <div className="py-10 text-center text-[12px] text-zinc-400">暂无编排模板</div>
         ) : (
           activeWf.nodes.map((node, idx) => {
-            const st: LiveState = liveStates[node.id] ?? liveResults[node.id]?.status ?? "idle";
+            const st: WorkflowLiveNodeState = liveStates[node.id] ?? liveResults[node.id]?.status ?? "idle";
             const res = liveResults[node.id];
             const isExpanded = expandedNodeId === node.id;
             return (
@@ -365,7 +434,11 @@ export const WorkflowSidePane: React.FC<{
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
-                    {res && <span className="font-mono text-[10px] text-zinc-400">{(res.durationMs / 1000).toFixed(1)}s</span>}
+                    {res && (
+                      <span className="font-mono text-[10px] text-zinc-400">
+                        {(res.durationMs / 1000).toFixed(1)}s
+                      </span>
+                    )}
                     {st === "running" ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />
                     ) : st === "waiting_approval" ? (
@@ -427,7 +500,7 @@ export const WorkflowSidePane: React.FC<{
                 void handleRun();
               }
             }}
-            placeholder={sessionGoalHint ? `留空则沿用当前对话：${sessionGoalHint.slice(0, 24)}...` : "输入编排目标..."}
+            placeholder={sessionGoalHint ? `留空则沿用当前对话：${sessionGoalHint.slice(0, 22)}...` : "输入编排目标..."}
             className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11.5px] outline-none focus:border-indigo-400"
           />
           {running ? (

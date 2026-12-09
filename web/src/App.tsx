@@ -7,6 +7,7 @@ import type { AppNotification, AppState, ImageChip, TimelineItem, WorkspaceEntry
 import { chatStore, useChatStore } from "./stores/chatStore";
 import { useUIStore } from "./stores/uiStore";
 import { useWorkbenchStore } from "./stores/workbenchStore";
+import { useWorkflowLiveStore } from "./stores/workflowLiveStore";
 import { EventStreamClient } from "./api/eventStream";
 import { Sidebar, type MainView } from "./components/Sidebar";
 import { ChatArea } from "./components/ChatArea";
@@ -216,6 +217,15 @@ export const App: React.FC = () => {
         void refreshState(false);
       },
       onEvent: (ev) => {
+        if (ev.type === "workflow_progress" && ev.event && typeof ev.event === "object") {
+          const wfEv = ev.event as Record<string, unknown>;
+          useWorkflowLiveStore.getState().applyProgressEvent(wfEv);
+          if (wfEv.type === "pipeline_start" && useUIStore.getState().activeView === "chat") {
+            useUIStore.getState().setShowRight(true);
+            useWorkbenchStore.getState().openSingletonTab("workflow", "节点编排");
+          }
+          return;
+        }
         chatStore.applyServerEvent(ev, {
           onRefreshState: () => void refreshState(false),
           onNotify: notifyUserIfEnabled,
@@ -402,6 +412,16 @@ export const App: React.FC = () => {
     setActiveView("chat");
     const liveSnap = chatStore.getSnapshot();
     const liveSessionId = liveSnap.appState?.sessionId ?? state?.sessionId;
+    const boundWfId = liveSessionId ? useWorkflowLiveStore.getState().boundWorkflowBySession[liveSessionId] : undefined;
+    const sessionVars = liveSessionId ? useWorkflowLiveStore.getState().sessionVarsBySession[liveSessionId] : undefined;
+    let outboundText = text;
+    if (boundWfId && text && !text.startsWith("/")) {
+      const varLines = Object.entries(sessionVars ?? {})
+        .filter(([k, v]) => k.trim() && v.trim())
+        .map(([k, v]) => `${k}=${v}`);
+      const ctxSuffix = varLines.length > 0 ? `\n[会话变量: ${varLines.join("; ")}]` : "";
+      outboundText = `/wf ${boundWfId} ${text}${ctxSuffix}`;
+    }
     const isCurrentlyBusy = !options?.forceImmediate && liveSnap.agentStatus.state !== "idle";
     const isLocalInstantCmd = /^\/(lsp|cost|diff|status|help|permissions|mode|model|effort|sandbox|plugins|clear|rewind|repomap|agents)\b/i.test(
       text,
@@ -434,7 +454,7 @@ export const App: React.FC = () => {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          text: text || "Describe the attached image(s).",
+          text: outboundText || "Describe the attached image(s).",
           images: imgs,
           agentTeam: Boolean(options?.agentTeam),
         }),

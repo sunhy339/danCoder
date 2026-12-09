@@ -2257,6 +2257,58 @@ const AcpWorkflowStudioInner: React.FC = () => {
             <div className="flex-1 space-y-4 overflow-y-auto p-4">
               {inspectorTab === "basic" && (
                 <>
+                  {/* n8n-style Upstream Input Data Preview (so user never guesses what upstream produced) */}
+                  {(selectedNode.dependsOn?.length ?? 0) > 0 && (
+                    <div className="space-y-1.5 rounded-xl border border-indigo-100 bg-indigo-50/40 p-2.5">
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-indigo-900">
+                        <span>上游输入数据预览（点击一键引用）</span>
+                        <span className="font-mono text-[10px] text-indigo-500">
+                          {selectedNode.dependsOn!.length} 个上游
+                        </span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {selectedNode.dependsOn!.map((depId) => {
+                          const depNode = draft.nodes.find((n) => n.id === depId);
+                          const depRes = liveResults[depId];
+                          const preview =
+                            depRes?.output?.trim() ||
+                            (depNode?.kind === "start" && depNode.inputSchema?.length
+                              ? `表单字段：${depNode.inputSchema.map((f) => f.label || f.key).join(" / ")}`
+                              : "尚未运行（可点上游节点「试跑」预览真实数据）");
+                          return (
+                            <div
+                              key={depId}
+                              className="rounded-lg border border-indigo-100/90 bg-white px-2.5 py-1.5"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="truncate text-[11px] font-semibold text-zinc-800">
+                                  {depNode?.name ?? depId}
+                                </span>
+                                {(selectedKind === "agent" || selectedKind === "loop" || selectedKind === "end" || selectedKind === "iteration") && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const tok = `{{node.${depId}.output}}`;
+                                      const cur = selectedNode.promptTemplate || "";
+                                      handleUpdateNode(selectedNode.id, {
+                                        promptTemplate: cur ? `${cur}\n${tok}` : tok,
+                                      });
+                                      toast.success(`已插入「${depNode?.name ?? depId} · 输出」`);
+                                    }}
+                                    className="shrink-0 rounded-md border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                                  >
+                                    + 引用输出
+                                  </button>
+                                )}
+                              </div>
+                              <p className="mt-1 line-clamp-2 font-mono text-[10px] text-zinc-500">{preview}</p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Node Name */}
                   <div className="space-y-1">
                     <label className="text-[11px] font-medium text-zinc-500">节点名称</label>
