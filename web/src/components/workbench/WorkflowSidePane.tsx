@@ -56,6 +56,7 @@ export const WorkflowSidePane: React.FC<{
     activeWorkflowId,
     liveStates,
     liveProgress,
+    liveProgressLogs,
     liveResults,
     pendingApproval,
     boundWorkflowBySession,
@@ -460,14 +461,30 @@ export const WorkflowSidePane: React.FC<{
                   </div>
                 </div>
 
-                {liveProgress[node.id] && st === "running" && (
-                  <div className="mt-1.5 rounded bg-blue-100/60 px-2 py-0.5 text-[10.5px] text-blue-700">
-                    {liveProgress[node.id]}
+                {st === "running" && ((liveProgressLogs[node.id]?.length ?? 0) > 0 || liveProgress[node.id]) && (
+                  <div className="mt-1.5 space-y-0.5 rounded-lg bg-blue-100/60 px-2 py-1 font-mono text-[10px] text-blue-800">
+                    {(liveProgressLogs[node.id]?.length
+                      ? liveProgressLogs[node.id]!.slice(-5)
+                      : [liveProgress[node.id]!]
+                    ).map((ln, i) => (
+                      <div key={i} className="truncate">
+                        › {ln}
+                      </div>
+                    ))}
                   </div>
                 )}
 
                 {isExpanded && res && (
                   <div className="mt-2 space-y-1.5 border-t border-zinc-100 pt-2">
+                    {res.progressLogs && res.progressLogs.length > 0 && (
+                      <div className="max-h-28 space-y-0.5 overflow-y-auto rounded-lg bg-indigo-50/50 p-2 font-mono text-[10px] text-indigo-900/80">
+                        {res.progressLogs.map((ln, i) => (
+                          <div key={i} className="truncate">
+                            • {ln}
+                          </div>
+                        ))}
+                      </div>
+                    )}
                     <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-lg bg-zinc-50 p-2 font-mono text-[10.5px] text-zinc-700">
                       {res.error || res.output || "(无输出)"}
                     </pre>

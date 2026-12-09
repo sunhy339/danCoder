@@ -175,6 +175,7 @@ interface AcpNodeRunResult {
   status: "done" | "error" | "skipped";
   output: string;
   renderedInput?: string;
+  progressLogs?: string[];
   outputs?: Record<string, unknown>;
   outputFilePath?: string;
   error?: string;
@@ -966,6 +967,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
 
   const [liveStates, setLiveStates] = useState<Record<string, LiveNodeState>>({});
   const [liveProgress, setLiveProgress] = useState<Record<string, string>>({});
+  const [liveProgressLogs, setLiveProgressLogs] = useState<Record<string, string[]>>({});
   const [liveResults, setLiveResults] = useState<Record<string, AcpNodeRunResult>>({});
   const [lastRunReport, setLastRunReport] = useState<AcpPipelineRunReport | null>(null);
   const [resultDrawerOpen, setResultDrawerOpen] = useState(false);
@@ -1473,6 +1475,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
   const resetRunVisuals = () => {
     setLiveStates({});
     setLiveProgress({});
+    setLiveProgressLogs({});
     setLiveResults({});
     setPendingApproval(null);
     setApprovalNote("");
@@ -1820,7 +1823,14 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
             if (ev.type === "node_start" && ev.nodeId) {
               setLiveStates((prev) => ({ ...prev, [ev.nodeId!]: "running" }));
             } else if (ev.type === "node_progress" && ev.nodeId && ev.message) {
-              setLiveProgress((prev) => ({ ...prev, [ev.nodeId!]: ev.message! }));
+              const nid = ev.nodeId;
+              const msg = ev.message;
+              setLiveProgress((prev) => ({ ...prev, [nid]: msg }));
+              setLiveProgressLogs((prev) => {
+                const cur = prev[nid] ?? [];
+                const next = cur.length >= 40 ? [...cur.slice(-39), msg] : [...cur, msg];
+                return { ...prev, [nid]: next };
+              });
             } else if (ev.type === "node_waiting_approval" && ev.runId && ev.nodeId) {
               setLiveStates((prev) => ({ ...prev, [ev.nodeId!]: "waiting_approval" }));
               setPendingApproval({
@@ -2698,20 +2708,34 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                   {selectedKind === "start" && (
                     <div className="space-y-3">
                       <div className="space-y-1.5">
-                        <div className="text-[11px] font-semibold text-zinc-700">系统内置输入变量（自动注入）</div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-semibold text-zinc-700">系统自动提供（无需手填）</span>
+                          <span className="text-[10px] text-zinc-400">下游直接引用</span>
+                        </div>
                         <div className="space-y-1">
                           {SYSTEM_OUTPUT_SCHEMA.map((sf) => (
-                            <div
+                            <button
                               key={sf.key}
-                              title={sf.desc}
-                              className="flex items-center justify-between rounded-xl border border-zinc-200/80 bg-zinc-50/70 px-3 py-1.5 text-[11.5px]"
+                              type="button"
+                              title={`${sf.desc}（点击复制引用）`}
+                              onClick={() => {
+                                const tok = sf.key === "sys.goal" ? "{{goal}}" : `{{${sf.key}}}`;
+                                void navigator.clipboard.writeText(tok);
+                                toast.success(`已复制 ${tok}`);
+                              }}
+                              className="flex w-full items-center justify-between rounded-xl border border-zinc-200/80 bg-zinc-50/70 px-3 py-1.5 text-left text-[11.5px] hover:border-blue-300 hover:bg-blue-50/40 cursor-pointer"
                             >
                               <span className="inline-flex items-center gap-1.5 font-mono font-medium text-zinc-800">
                                 <span className="font-semibold text-blue-600">{`{x}`}</span>
                                 <span>{sf.key}</span>
                               </span>
-                              <span className="font-mono text-[10.5px] text-zinc-400">{sf.type}</span>
-                            </div>
+                              <span className="inline-flex items-center gap-1.5">
+                                <span className="rounded bg-white px-1.5 py-0.5 text-[9.5px] text-zinc-500">
+                                  {sf.sourceHint}
+                                </span>
+                                <span className="font-mono text-[10px] text-zinc-400">{sf.type}</span>
+                              </span>
+                            </button>
                           ))}
                         </div>
                       </div>
@@ -2814,20 +2838,63 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
                             </div>
-                            <div className="space-y-1">
-                              <span className="block text-[10px] font-medium text-zinc-500">默认值（可选，运行时未填则自动使用）</span>
-                              <input
-                                type="text"
-                                value={f.defaultValue ?? ""}
-                                onChange={(e) => {
-                                  const list = [...(selectedNode.inputSchema ?? [])];
-                                  list[idx] = { ...f, defaultValue: e.target.value };
-                                  handleUpdateNode(selectedNode.id, { inputSchema: list });
-                                }}
-                                placeholder="留空表示无默认值"
-                                className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px]"
-                              />
+                            <div className="grid grid-cols-2 gap-1.5">
+                              <div className="space-y-1">
+                                <span className="block text-[10px] font-medium text-zinc-500">字段类型</span>
+                                <select
+                                  value={f.type || "text"}
+                                  onChange={(e) => {
+                                    const list = [...(selectedNode.inputSchema ?? [])];
+                                    const nextType = e.target.value as AcpStartInputField["type"];
+                                    list[idx] = {
+                                      ...f,
+                                      type: nextType,
+                                      options: nextType === "select" && (!f.options || f.options.length === 0) ? ["选项1", "选项2"] : f.options,
+                                    };
+                                    handleUpdateNode(selectedNode.id, { inputSchema: list });
+                                  }}
+                                  className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] outline-none"
+                                >
+                                  <option value="text">单行文本</option>
+                                  <option value="textarea">多行文本</option>
+                                  <option value="select">下拉选项</option>
+                                  <option value="boolean">开关 (是/否)</option>
+                                </select>
+                              </div>
+                              <div className="space-y-1">
+                                <span className="block text-[10px] font-medium text-zinc-500">默认值（可选）</span>
+                                <input
+                                  type="text"
+                                  value={f.defaultValue ?? ""}
+                                  onChange={(e) => {
+                                    const list = [...(selectedNode.inputSchema ?? [])];
+                                    list[idx] = { ...f, defaultValue: e.target.value };
+                                    handleUpdateNode(selectedNode.id, { inputSchema: list });
+                                  }}
+                                  placeholder="留空无默认值"
+                                  className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px]"
+                                />
+                              </div>
                             </div>
+                            {f.type === "select" && (
+                              <div className="space-y-1">
+                                <span className="block text-[10px] font-medium text-zinc-500">下拉选项（用逗号分隔）</span>
+                                <input
+                                  type="text"
+                                  value={(f.options ?? []).join(", ")}
+                                  onChange={(e) => {
+                                    const list = [...(selectedNode.inputSchema ?? [])];
+                                    list[idx] = {
+                                      ...f,
+                                      options: e.target.value.split(/[,，]/).map((s) => s.trim()).filter(Boolean),
+                                    };
+                                    handleUpdateNode(selectedNode.id, { inputSchema: list });
+                                  }}
+                                  placeholder="例如：最小改动, 彻底重构, 仅补测试"
+                                  className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px]"
+                                />
+                              </div>
+                            )}
                           </div>
                         );
                       })}
@@ -3297,45 +3364,46 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                       />
                     </div>
                   )}
-                  {/* Dify-style Typed Output Variables Tree */}
-                  <div className="border-t border-zinc-100 pt-3">
-                    <button
-                      type="button"
-                      onClick={() => setShowOutputSchema((v) => !v)}
-                      className="flex w-full items-center justify-between text-left text-[12px] font-semibold text-zinc-800 cursor-pointer"
-                    >
-                      <span className="inline-flex items-center gap-1">
-                        <span>输出变量</span>
-                        {showOutputSchema ? <ChevronDown className="h-3.5 w-3.5 text-zinc-400" /> : <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />}
-                      </span>
-                      <span className="text-[10px] font-normal text-zinc-400">点击任意字段复制引用</span>
-                    </button>
-                    {showOutputSchema && (
-                      <div className="mt-2 space-y-1.5 border-l-2 border-zinc-100 pl-2.5">
-                        {(NODE_OUTPUT_SCHEMA[selectedKind] ?? []).map((field) => {
-                          const refTok =
-                            selectedKind === "start" ? `{{sys.${field.key}}}` : `{{node.${selectedNode.id}.${field.key}}}`;
-                          return (
-                            <button
-                              key={field.key}
-                              type="button"
-                              onClick={() => {
-                                void navigator.clipboard.writeText(refTok);
-                                toast.success(`已复制 ${refTok}`);
-                              }}
-                              className="block w-full rounded-lg px-2 py-1 text-left transition-colors hover:bg-blue-50/70 cursor-pointer"
-                            >
-                              <div className="flex items-center gap-2">
-                                <span className="font-mono text-[11.5px] font-semibold text-zinc-800">{field.key}</span>
-                                <span className="font-mono text-[10px] text-zinc-400">{field.type}</span>
-                              </div>
-                              <div className="text-[10.5px] text-zinc-500">{field.desc}</div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
+                  {/* Dify-style Typed Output Variables Tree (hidden on Start node to avoid duplicating inputs) */}
+                  {selectedKind !== "start" && (
+                    <div className="border-t border-zinc-100 pt-3">
+                      <button
+                        type="button"
+                        onClick={() => setShowOutputSchema((v) => !v)}
+                        className="flex w-full items-center justify-between text-left text-[12px] font-semibold text-zinc-800 cursor-pointer"
+                      >
+                        <span className="inline-flex items-center gap-1">
+                          <span>输出变量</span>
+                          {showOutputSchema ? <ChevronDown className="h-3.5 w-3.5 text-zinc-400" /> : <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />}
+                        </span>
+                        <span className="text-[10px] font-normal text-zinc-400">点击任意字段复制引用</span>
+                      </button>
+                      {showOutputSchema && (
+                        <div className="mt-2 space-y-1.5 border-l-2 border-zinc-100 pl-2.5">
+                          {(NODE_OUTPUT_SCHEMA[selectedKind] ?? []).map((field) => {
+                            const refTok = `{{node.${selectedNode.id}.${field.key}}}`;
+                            return (
+                              <button
+                                key={field.key}
+                                type="button"
+                                onClick={() => {
+                                  void navigator.clipboard.writeText(refTok);
+                                  toast.success(`已复制 ${refTok}`);
+                                }}
+                                className="block w-full rounded-lg px-2 py-1 text-left transition-colors hover:bg-blue-50/70 cursor-pointer"
+                              >
+                                <div className="flex items-center gap-2">
+                                  <span className="font-mono text-[11.5px] font-semibold text-zinc-800">{field.key}</span>
+                                  <span className="font-mono text-[10px] text-zinc-400">{field.type}</span>
+                                </div>
+                                <div className="text-[10.5px] text-zinc-500">{field.desc}</div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Dify/Coze-style Retry & Exception Handling inline at bottom of Settings */}
                   {selectedKind !== "start" && selectedKind !== "end" && (
@@ -3689,34 +3757,51 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                         </div>
                       )}
 
-                      {/* Coze/Dify-style Structured Output Fields Table */}
-                      {selectedResult.outputs && Object.keys(selectedResult.outputs).length > 0 && (
+                      {/* Real-time / Historical Step Progress Logs */}
+                      {((liveProgressLogs[selectedNode.id]?.length ?? 0) > 0 || (selectedResult.progressLogs?.length ?? 0) > 0) && (
+                        <div className="space-y-1 rounded-xl border border-indigo-100 bg-indigo-50/40 p-2.5">
+                          <div className="text-[11px] font-semibold text-indigo-900">单步执行进展过程</div>
+                          <div className="max-h-36 space-y-0.5 overflow-y-auto font-mono text-[10.5px] text-indigo-950/80">
+                            {(selectedResult.progressLogs ?? liveProgressLogs[selectedNode.id] ?? []).map((line, idx) => (
+                              <div key={idx} className="truncate">
+                                • {line}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Coze/Dify-style Structured Output Fields Table (deduping main text/report body) */}
+                      {selectedResult.outputs &&
+                        Object.entries(selectedResult.outputs).filter(([k]) => k !== "text" && k !== "report").length > 0 && (
                         <div className="space-y-1.5 rounded-xl border border-zinc-200 bg-zinc-50/70 p-2.5">
-                          <div className="text-[11px] font-semibold text-zinc-700">结构化输出字段（下游可按字段引用）</div>
+                          <div className="text-[11px] font-semibold text-zinc-700">附加结构化字段（下游可按字段引用）</div>
                           <div className="space-y-1">
-                            {Object.entries(selectedResult.outputs).map(([k, v]) => {
-                              const isArr = Array.isArray(v);
-                              const strVal = isArr
-                                ? (v as unknown[]).length > 0
-                                  ? (v as unknown[]).join(", ")
-                                  : "(空列表)"
-                                : typeof v === "boolean"
-                                  ? v
-                                    ? "true"
-                                    : "false"
-                                  : String(v ?? "");
-                              return (
-                                <div
-                                  key={k}
-                                  className="flex items-start justify-between gap-2 rounded-lg border border-zinc-200/80 bg-white px-2 py-1 text-[10.5px]"
-                                >
-                                  <span className="shrink-0 font-mono font-semibold text-blue-700">{k}</span>
-                                  <span className="line-clamp-2 break-all text-right font-mono text-zinc-600">
-                                    {strVal || "(空)"}
-                                  </span>
-                                </div>
-                              );
-                            })}
+                            {Object.entries(selectedResult.outputs)
+                              .filter(([k]) => k !== "text" && k !== "report")
+                              .map(([k, v]) => {
+                                const isArr = Array.isArray(v);
+                                const strVal = isArr
+                                  ? (v as unknown[]).length > 0
+                                    ? (v as unknown[]).join(", ")
+                                    : "(空列表)"
+                                  : typeof v === "boolean"
+                                    ? v
+                                      ? "true"
+                                      : "false"
+                                    : String(v ?? "");
+                                return (
+                                  <div
+                                    key={k}
+                                    className="flex items-start justify-between gap-2 rounded-lg border border-zinc-200/80 bg-white px-2 py-1 text-[10.5px]"
+                                  >
+                                    <span className="shrink-0 font-mono font-semibold text-blue-700">{k}</span>
+                                    <span className="line-clamp-2 break-all text-right font-mono text-zinc-600">
+                                      {strVal || "(空)"}
+                                    </span>
+                                  </div>
+                                );
+                              })}
                           </div>
                         </div>
                       )}
@@ -3812,9 +3897,23 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                         </pre>
                       )}
                     </div>
+                  ) : liveStates[selectedNode.id] === "running" ? (
+                    <div className="space-y-2 rounded-xl border border-blue-200 bg-blue-50/50 p-3">
+                      <div className="flex items-center gap-2 text-[12px] font-semibold text-blue-700">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>节点正在运行...</span>
+                      </div>
+                      <div className="max-h-60 space-y-1 overflow-y-auto font-mono text-[11px] text-blue-900/80">
+                        {(liveProgressLogs[selectedNode.id] ?? [liveProgress[selectedNode.id] || "正在初始化..."]).map(
+                          (line, idx) => (
+                            <div key={idx}>• {line}</div>
+                          ),
+                        )}
+                      </div>
+                    </div>
                   ) : (
                     <div className="rounded-xl border border-dashed border-zinc-200 bg-zinc-50/70 py-10 text-center text-[12px] text-zinc-400">
-                      暂无运行产出，点击右上角「单步试跑」或底部「运行」
+                      暂无运行产出，点击右上角「单步试跑」或顶部「预览」
                     </div>
                   )}
                 </div>
@@ -3904,40 +4003,50 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                         const st = liveStates[n.id] ?? liveResults[n.id]?.status ?? "idle";
                         const res = liveResults[n.id];
                         const prog = liveProgress[n.id];
+                        const logs = liveProgressLogs[n.id] ?? res?.progressLogs ?? [];
                         return (
-                          <button
-                            key={n.id}
-                            type="button"
-                            onClick={() => {
-                              setPreviewOpen(false);
-                              setSelectedNodeId(n.id);
-                              setInspectorTab("last_run");
-                            }}
-                            className="flex w-full items-center justify-between gap-2 rounded-lg border border-zinc-200/70 bg-white px-2.5 py-1.5 text-left text-[11.5px] hover:border-blue-300 cursor-pointer"
-                          >
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              {st === "running" ? (
-                                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-600" />
-                              ) : st === "done" ? (
-                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                              ) : st === "error" ? (
-                                <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
-                              ) : st === "skipped" ? (
-                                <SkipForward className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                              ) : (
-                                <Circle className="h-3.5 w-3.5 shrink-0 text-zinc-300" />
-                              )}
-                              <span className="truncate font-medium text-zinc-800">{n.name}</span>
-                              {prog && st === "running" && (
-                                <span className="truncate text-[10px] text-blue-600">{prog}</span>
-                              )}
-                            </div>
-                            {res && (
-                              <span className="shrink-0 font-mono text-[10px] text-zinc-400">
-                                {(res.durationMs / 1000).toFixed(1)}s
-                              </span>
+                          <div key={n.id} className="rounded-lg border border-zinc-200/70 bg-white">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPreviewOpen(false);
+                                setSelectedNodeId(n.id);
+                                setInspectorTab("last_run");
+                              }}
+                              className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[11.5px] hover:bg-blue-50/40 cursor-pointer"
+                            >
+                              <div className="flex min-w-0 items-center gap-1.5">
+                                {st === "running" ? (
+                                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-600" />
+                                ) : st === "done" ? (
+                                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                                ) : st === "error" ? (
+                                  <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
+                                ) : st === "skipped" ? (
+                                  <SkipForward className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                                ) : (
+                                  <Circle className="h-3.5 w-3.5 shrink-0 text-zinc-300" />
+                                )}
+                                <span className="truncate font-medium text-zinc-800">{n.name}</span>
+                              </div>
+                              {res ? (
+                                <span className="shrink-0 font-mono text-[10px] text-zinc-400">
+                                  {(res.durationMs / 1000).toFixed(1)}s
+                                </span>
+                              ) : st === "running" ? (
+                                <span className="shrink-0 text-[10px] text-blue-600">运行中</span>
+                              ) : null}
+                            </button>
+                            {(st === "running" || (logs.length > 0 && st === "error")) && (
+                              <div className="border-t border-zinc-100 bg-zinc-50/70 px-2.5 py-1.5 font-mono text-[10px] text-zinc-600">
+                                {(logs.length > 0 ? logs.slice(-4) : prog ? [prog] : ["正在启动..."]).map((ln, i) => (
+                                  <div key={i} className="truncate">
+                                    › {ln}
+                                  </div>
+                                ))}
+                              </div>
                             )}
-                          </button>
+                          </div>
                         );
                       })}
                     </div>

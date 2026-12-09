@@ -431,10 +431,12 @@ export class AgentController {
           },
         ];
 
-        const maxSteps = isReadOnly ? 5 : 8;
+        const maxSteps = isReadOnly ? 8 : 14;
         let lastText = "";
+        let hitStepLimitWithTools = false;
         for (let stepIdx = 0; stepIdx < maxSteps; stepIdx += 1) {
           if (abortSignal?.aborted) break;
+          opts?.onProgress?.(`第 ${stepIdx + 1}/${maxSteps} 步：模型思考中 (${targetModel})...`);
           const step = await collectAssistantStep(
             targetProvider.stream({
               model: targetModel,
@@ -451,8 +453,22 @@ export class AgentController {
           );
           if (step.text.trim()) lastText = step.text.trim();
           if (!step.toolCalls || step.toolCalls.length === 0) {
+            opts?.onProgress?.(`第 ${stepIdx + 1} 步：已生成节点结论`);
             break;
           }
+          const toolSummary = step.toolCalls
+            .map((tc) => {
+              const argVal =
+                (tc.arguments?.path as string) ||
+                (tc.arguments?.filePath as string) ||
+                (tc.arguments?.command as string) ||
+                (tc.arguments?.query as string) ||
+                (tc.arguments?.pattern as string) ||
+                "";
+              return argVal ? `${tc.name}(${String(argVal).slice(0, 32)})` : tc.name;
+            })
+            .join("、");
+          opts?.onProgress?.(`调用工具：${toolSummary}`);
           messages.push({
             role: "assistant",
             content: step.text || "",
@@ -464,6 +480,8 @@ export class AgentController {
             calls: step.toolCalls,
             abortSignal,
           });
+          const okCnt = batch.results.filter((r) => !r.isError).length;
+          opts?.onProgress?.(`工具完成：${okCnt}/${batch.results.length} 成功，继续推理...`);
           for (const res of batch.results) {
             messages.push({
               role: "tool",
@@ -471,6 +489,29 @@ export class AgentController {
               content: (res.content || "").slice(0, 6000),
             });
           }
+          if (stepIdx === maxSteps - 1) {
+            hitStepLimitWithTools = true;
+          }
+        }
+        if (hitStepLimitWithTools && !abortSignal?.aborted) {
+          opts?.onProgress?.("正在整理最终交付结论...");
+          messages.push({
+            role: "user",
+            content: "工具调用已达到本节点步数上限。请不再调用任何工具，直接基于以上已收集的所有真实信息，输出完整、清晰、结构化的最终结论。",
+          });
+          const finalStep = await collectAssistantStep(
+            targetProvider.stream({
+              model: targetModel,
+              reasoningEffort: this.config.reasoningEffort,
+              stablePrefix: "You are finalizing a workflow node. Synthesize all gathered tool results into a complete, actionable final answer without calling tools.",
+              messages,
+              tools: [],
+              abortSignal,
+            }),
+            {},
+            abortSignal,
+          );
+          if (finalStep.text.trim()) lastText = finalStep.text.trim();
         }
         return { text: lastText, sessionId: this.session.sessionId };
       },

@@ -8,6 +8,7 @@ export interface WorkflowLiveNodeResult {
   agent: string;
   status: "done" | "error" | "skipped";
   output: string;
+  progressLogs?: string[];
   error?: string;
   durationMs: number;
   branchResult?: "true" | "false";
@@ -28,6 +29,7 @@ interface WorkflowLiveStoreState {
   activeWorkflowName: string | null;
   liveStates: Record<string, WorkflowLiveNodeState>;
   liveProgress: Record<string, string>;
+  liveProgressLogs: Record<string, string[]>;
   liveResults: Record<string, WorkflowLiveNodeResult>;
   pendingApproval: WorkflowPendingApproval | null;
 
@@ -50,6 +52,7 @@ export const useWorkflowLiveStore = create<WorkflowLiveStoreState>((set) => ({
   activeWorkflowName: null,
   liveStates: {},
   liveProgress: {},
+  liveProgressLogs: {},
   liveResults: {},
   pendingApproval: null,
   boundWorkflowBySession: {},
@@ -64,6 +67,7 @@ export const useWorkflowLiveStore = create<WorkflowLiveStoreState>((set) => ({
         activeWorkflowName: typeof ev.workflowName === "string" ? ev.workflowName : null,
         liveStates: {},
         liveProgress: {},
+        liveProgressLogs: {},
         liveResults: {},
         pendingApproval: null,
       });
@@ -77,9 +81,16 @@ export const useWorkflowLiveStore = create<WorkflowLiveStoreState>((set) => ({
       return;
     }
     if (type === "node_progress" && typeof ev.nodeId === "string" && typeof ev.message === "string") {
-      set((s) => ({
-        liveProgress: { ...s.liveProgress, [ev.nodeId as string]: ev.message as string },
-      }));
+      const nid = ev.nodeId as string;
+      const msg = ev.message as string;
+      set((s) => {
+        const prev = s.liveProgressLogs[nid] ?? [];
+        const next = prev.length >= 40 ? [...prev.slice(-39), msg] : [...prev, msg];
+        return {
+          liveProgress: { ...s.liveProgress, [nid]: msg },
+          liveProgressLogs: { ...s.liveProgressLogs, [nid]: next },
+        };
+      });
       return;
     }
     if (

@@ -27,6 +27,7 @@ import {
   Trash2,
   Users,
   Wand2,
+  Workflow,
   X,
 } from "lucide-react";
 import type { AppState, ImageChip, TimelineItem, WorkspaceEntry } from "../types";
@@ -131,6 +132,95 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [browserToggling, setBrowserToggling] = useState(false);
   const [computerUseEnabled, setComputerUseEnabled] = useState(false);
   const [computerUseToggling, setComputerUseToggling] = useState(false);
+
+  // Composer Workflow Mount State (zero-friction Chat <-> Workflow invocation)
+  interface ChatWorkflowOption {
+    id: string;
+    name: string;
+    description?: string;
+    nodes: Array<{
+      id: string;
+      kind?: string;
+      inputSchema?: Array<{
+        key: string;
+        label: string;
+        type?: "text" | "textarea" | "select" | "boolean";
+        defaultValue?: string;
+        options?: string[];
+        placeholder?: string;
+      }>;
+    }>;
+  }
+  const [workflowMenuOpen, setWorkflowMenuOpen] = useState(false);
+  const [workflowOptions, setWorkflowOptions] = useState<ChatWorkflowOption[]>([]);
+  const [mountedWorkflow, setMountedWorkflow] = useState<ChatWorkflowOption | null>(null);
+  const [mountedWfInputs, setMountedWfInputs] = useState<Record<string, string>>({});
+  const workflowMenuRef = useRef<HTMLDivElement>(null);
+
+  const loadChatWorkflows = async () => {
+    try {
+      const r = await fetch("/api/acp/workflows");
+      if (r.ok) {
+        const d = (await r.json()) as { workflows?: ChatWorkflowOption[] };
+        if (Array.isArray(d.workflows)) setWorkflowOptions(d.workflows);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  useEffect(() => {
+    if (!workflowMenuOpen) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (workflowMenuRef.current && !workflowMenuRef.current.contains(e.target as Node)) {
+        setWorkflowMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocDown);
+    return () => document.removeEventListener("mousedown", onDocDown);
+  }, [workflowMenuOpen]);
+
+  const mountedStartFields = useMemo(() => {
+    if (!mountedWorkflow) return [];
+    const out: NonNullable<ChatWorkflowOption["nodes"][number]["inputSchema"]> = [];
+    for (const n of mountedWorkflow.nodes) {
+      if (n.kind === "start" && Array.isArray(n.inputSchema)) {
+        out.push(...n.inputSchema);
+      }
+    }
+    return out;
+  }, [mountedWorkflow]);
+
+  const selectMountedWorkflow = (wf: ChatWorkflowOption) => {
+    setMountedWorkflow(wf);
+    const defaults: Record<string, string> = {};
+    for (const n of wf.nodes) {
+      if (n.kind === "start" && Array.isArray(n.inputSchema)) {
+        for (const f of n.inputSchema) {
+          if (f.key) defaults[f.key] = f.defaultValue ?? (f.type === "select" ? f.options?.[0] ?? "" : "");
+        }
+      }
+    }
+    setMountedWfInputs(defaults);
+    setWorkflowMenuOpen(false);
+    setTimeout(() => composerRef.current?.focus(true), 0);
+  };
+
+  const triggerComposerSend = (explicitText?: string) => {
+    const raw = (explicitText ?? input).trim();
+    if (mountedWorkflow && raw && !raw.startsWith("/")) {
+      const pairs = Object.entries(mountedWfInputs)
+        .filter(([, v]) => String(v ?? "").trim() !== "")
+        .map(([k, v]) => `${k}=${String(v).trim()}`);
+      const varPrefix = pairs.length > 0 ? `[会话变量: ${pairs.join("; ")}] ` : "";
+      const cmd = `/wf ${mountedWorkflow.id} ${varPrefix}${raw}`;
+      setInput("");
+      setTextBeforeCaret(null);
+      onSend(cmd, { agentTeam: false });
+      return;
+    }
+    onSend(explicitText, { agentTeam: agentTeamEnabled });
+  };
 
   const historyIdxRef = useRef<number>(-1);
   const draftBeforeHistoryRef = useRef<string>("");
@@ -1158,6 +1248,84 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               </div>
             )}
 
+            {/* Mounted Workflow Strip (zero-friction Chat <-> Workflow trigger with inline Start params) */}
+            {mountedWorkflow && (
+              <div className="mb-2 space-y-2 rounded-xl border border-indigo-200/90 bg-indigo-50/50 px-3 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5 text-[12px] font-semibold text-indigo-900">
+                    <Workflow className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+                    <span className="truncate">工作流模式：{mountedWorkflow.name}</span>
+                    <span className="shrink-0 rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px] font-normal text-indigo-600">
+                      {mountedWorkflow.nodes.length} 节点
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {onOpenWorkflowStudio && (
+                      <button
+                        type="button"
+                        onClick={onOpenWorkflowStudio}
+                        className="rounded-md border border-indigo-200 bg-white px-1.5 py-0.5 text-[10.5px] text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                      >
+                        去画布编辑
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      title="退出工作流模式"
+                      onClick={() => {
+                        setMountedWorkflow(null);
+                        setMountedWfInputs({});
+                      }}
+                      className="rounded-md p-0.5 text-indigo-400 hover:bg-indigo-100 hover:text-indigo-700 cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+                {mountedStartFields.length > 0 && (
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                    {mountedStartFields.map((f) => (
+                      <div key={f.key} className="flex items-center gap-1.5 rounded-lg border border-indigo-200/70 bg-white px-2 py-1">
+                        <span className="shrink-0 text-[10.5px] font-medium text-zinc-500">{f.label || f.key}:</span>
+                        {f.type === "select" && Array.isArray(f.options) && f.options.length > 0 ? (
+                          <select
+                            value={mountedWfInputs[f.key] ?? f.defaultValue ?? f.options[0] ?? ""}
+                            onChange={(e) => setMountedWfInputs((prev) => ({ ...prev, [f.key]: e.target.value }))}
+                            className="min-w-0 flex-1 bg-transparent text-[11px] text-zinc-800 outline-none"
+                          >
+                            {f.options.map((opt) => (
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
+                            ))}
+                          </select>
+                        ) : f.type === "boolean" ? (
+                          <label className="inline-flex items-center gap-1 text-[11px] text-zinc-700 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={(mountedWfInputs[f.key] ?? f.defaultValue ?? "") === "true"}
+                              onChange={(e) =>
+                                setMountedWfInputs((prev) => ({ ...prev, [f.key]: e.target.checked ? "true" : "false" }))
+                              }
+                            />
+                            <span>{(mountedWfInputs[f.key] ?? f.defaultValue ?? "") === "true" ? "是" : "否"}</span>
+                          </label>
+                        ) : (
+                          <input
+                            type="text"
+                            value={mountedWfInputs[f.key] ?? ""}
+                            onChange={(e) => setMountedWfInputs((prev) => ({ ...prev, [f.key]: e.target.value }))}
+                            placeholder={f.placeholder || (f.defaultValue ? `默认 ${f.defaultValue}` : "可选")}
+                            className="min-w-0 flex-1 bg-transparent text-[11px] text-zinc-800 placeholder:text-zinc-400 outline-none"
+                          />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             <ComposerInput
               ref={composerRef}
               value={input}
@@ -1265,19 +1433,21 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     e.preventDefault();
                     recordInputHistory(input);
                     setTextBeforeCaret(null);
-                    onSend(undefined, { agentTeam: agentTeamEnabled });
+                    triggerComposerSend();
                   }
                 } else if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   recordInputHistory(input);
                   setTextBeforeCaret(null);
-                  onSend(undefined, { agentTeam: agentTeamEnabled });
+                  triggerComposerSend();
                 }
               }}
               placeholder={
-                !busy && state.promptSuggestion
-                  ? state.promptSuggestion
-                  : "让 DanCoder 编辑、调试或解释代码..."
+                mountedWorkflow
+                  ? `输入任务目标，直接触发工作流「${mountedWorkflow.name}」（可 @文件）...`
+                  : !busy && state.promptSuggestion
+                    ? state.promptSuggestion
+                    : "让 DanCoder 编辑、调试或解释代码..."
               }
             />
 
@@ -1537,6 +1707,73 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
+                <div ref={workflowMenuRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !workflowMenuOpen;
+                      setWorkflowMenuOpen(next);
+                      if (next) void loadChatWorkflows();
+                    }}
+                    title="在当前对话直接挂载并运行工作流（无需记命令）"
+                    className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] font-medium transition-colors cursor-pointer ${
+                      mountedWorkflow
+                        ? "border border-indigo-200 bg-indigo-50 text-indigo-700"
+                        : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800"
+                    }`}
+                  >
+                    <Workflow className="h-3.5 w-3.5" />
+                    <span>{mountedWorkflow ? "已挂载工作流" : "工作流"}</span>
+                  </button>
+                  {workflowMenuOpen && (
+                    <div
+                      className={`absolute left-0 z-40 w-[300px] overflow-hidden rounded-2xl border border-zinc-200 bg-white p-1.5 shadow-2xl ${
+                        timeline.length === 0 ? "top-8" : "bottom-8"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between px-2.5 py-1.5 text-[11px] font-semibold text-zinc-500">
+                        <span>选择一个工作流在对话中运行</span>
+                        {onOpenWorkflowStudio && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setWorkflowMenuOpen(false);
+                              onOpenWorkflowStudio();
+                            }}
+                            className="text-[10.5px] font-medium text-indigo-600 hover:underline cursor-pointer"
+                          >
+                            打开画布
+                          </button>
+                        )}
+                      </div>
+                      <div className="max-h-64 space-y-1 overflow-y-auto">
+                        {workflowOptions.length === 0 ? (
+                          <div className="py-5 text-center text-[11.5px] text-zinc-400">正在加载工作流...</div>
+                        ) : (
+                          workflowOptions.map((wf) => (
+                            <button
+                              key={wf.id}
+                              type="button"
+                              onClick={() => selectMountedWorkflow(wf)}
+                              className={`block w-full rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                                mountedWorkflow?.id === wf.id ? "bg-indigo-50 text-indigo-800" : "hover:bg-zinc-50"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="truncate text-[12px] font-semibold text-zinc-800">{wf.name}</span>
+                                <span className="shrink-0 font-mono text-[10px] text-zinc-400">{wf.nodes.length} 步</span>
+                              </div>
+                              {wf.description && (
+                                <p className="mt-0.5 line-clamp-1 text-[10.5px] text-zinc-500">{wf.description}</p>
+                              )}
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 <PermissionModePopover
                   value={state.permissionMode}
                   direction={timeline.length === 0 ? "down" : "up"}
@@ -1594,7 +1831,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     onClick={() => {
                       recordInputHistory(input);
                       setTextBeforeCaret(null);
-                      onSend(undefined, { agentTeam: agentTeamEnabled });
+                      triggerComposerSend();
                     }}
                     disabled={!input.trim() && images.length === 0}
                     title={sendKey === "ctrl-enter" ? "发送 (Ctrl+Enter)" : "发送 (Enter)"}

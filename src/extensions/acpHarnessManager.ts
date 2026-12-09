@@ -124,6 +124,8 @@ export interface AcpNodeRunResult {
   output: string;
   /** Rendered input / prompt / command actually received by this node (truncated to 8KB for UI inspection). */
   renderedInput?: string;
+  /** Real-time step-by-step progress log lines emitted while this node ran. */
+  progressLogs?: string[];
   /** Typed structured output fields produced by this node (e.g. text, changed_files, git_diff, exit_code, passed). */
   outputs?: Record<string, unknown>;
   /** Optional workspace-relative file path written by an End node. */
@@ -166,7 +168,13 @@ export type AcpPipelineProgressEvent =
 export type LocalDanCoderRunner = (
   prompt: string,
   abortSignal?: AbortSignal,
-  opts?: { provider?: string; model?: string; cwd?: string; permissionMode?: AcpNodePermissionMode },
+  opts?: {
+    provider?: string;
+    model?: string;
+    cwd?: string;
+    permissionMode?: AcpNodePermissionMode;
+    onProgress?: (message: string) => void;
+  },
 ) => Promise<{ text: string; sessionId?: string }>;
 
 export type LocalToolRunner = (
@@ -278,8 +286,9 @@ export const BUILTIN_ACP_WORKFLOWS: AcpWorkflowDefinition[] = [
         agent: "dancoder",
         dependsOn: ["dev_loop"],
         promptTemplate: "",
-        conditionMode: "not_contains",
-        conditionPattern: "FAIL",
+        conditionVariable: "{{node.dev_loop.passed}}",
+        conditionMode: "is_true",
+        conditionPattern: "",
       },
       {
         id: "review_ok",
@@ -289,7 +298,8 @@ export const BUILTIN_ACP_WORKFLOWS: AcpWorkflowDefinition[] = [
         permissionMode: "readonly",
         dependsOn: ["gate"],
         dependsOnBranches: { gate: "true" },
-        promptTemplate: "测试已通过，请做最后一次发布前快速复核并整理交付要点：\n\n{{node.dev_loop.output}}",
+        contextVariable: "{{node.dev_loop.git_diff}}",
+        promptTemplate: "测试已通过，请结合上方代码 Diff 与循环总结做发布前复核并整理交付要点：\n\n{{node.dev_loop.text}}",
       },
       {
         id: "fallback_diag",
@@ -585,7 +595,7 @@ function renderNodePrompt(
   extra?: {
     inputs?: Readonly<Record<string, string>>;
     structuredOutputsById?: ReadonlyMap<string, Record<string, unknown>>;
-    sysContext?: { workspace: string; branch: string; changedFiles: string[] };
+    sysContext?: { workspace: string; branch: string; changedFiles: string[]; files?: string[] };
     contextValue?: string;
     loopIteration?: number;
     loopLastError?: string;
@@ -609,6 +619,7 @@ function renderNodePrompt(
     .replace(/\{\{\s*sys\.workspace\s*\}\}/g, extra?.sysContext?.workspace ?? "")
     .replace(/\{\{\s*sys\.branch\s*\}\}/g, extra?.sysContext?.branch ?? "")
     .replace(/\{\{\s*sys\.changed_files\s*\}\}/g, (extra?.sysContext?.changedFiles ?? []).join("\n"))
+    .replace(/\{\{\s*sys\.files\s*\}\}/g, (extra?.sysContext?.files ?? []).join("\n"))
     .replace(/\{\{\s*context\s*\}\}/g, extra?.contextValue ?? "")
     .replace(/\{\{\s*prev_output\s*\}\}/g, prevOutput)
     .replace(/\{\{\s*loop\.iteration\s*\}\}/g, String(extra?.loopIteration ?? 1))
@@ -794,6 +805,7 @@ export class AcpHarnessManager {
       permissionMode?: AcpNodePermissionMode;
       abortSignal?: AbortSignal;
       onUpdate?: (ev: AcpSessionUpdateEvent) => void;
+      onProgress?: (message: string) => void;
     },
   ): Promise<AcpPromptResult> {
     const cleanId = agentId.trim();
@@ -815,6 +827,7 @@ export class AcpHarnessManager {
         model: opts?.model,
         cwd: opts?.cwd,
         permissionMode: opts?.permissionMode,
+        onProgress: opts?.onProgress,
       });
       return {
         sessionId: res.sessionId ?? "dancoder-local",
@@ -1090,7 +1103,7 @@ export class AcpHarnessManager {
       runId: string;
       inputs?: Readonly<Record<string, string>>;
       structuredOutputsById?: ReadonlyMap<string, Record<string, unknown>>;
-      sysContext?: { workspace: string; branch: string; changedFiles: string[] };
+      sysContext?: { workspace: string; branch: string; changedFiles: string[]; files?: string[] };
       depth?: number;
       abortSignal?: AbortSignal;
       emit?: (ev: AcpPipelineProgressEvent) => void;
@@ -1100,7 +1113,21 @@ export class AcpHarnessManager {
     const deps = node.dependsOn ?? [];
     const nodeStart = Date.now();
     const maxAttempts = Math.min(4, Math.max(1, (node.retries ?? 0) + 1));
-    const baseSysContext = opts.sysContext ?? { workspace: this.workspaceRoot, branch: "", changedFiles: [] };
+    const baseSysContext = opts.sysContext ?? { workspace: this.workspaceRoot, branch: "", changedFiles: [], files: [] };
+    const progressLogs: string[] = [];
+    const emitProgress = (msg: string, extra?: { iteration?: number; maxIterations?: number }) => {
+      const clean = msg.trim();
+      if (!clean) return;
+      const stamped = `[${((Date.now() - nodeStart) / 1000).toFixed(1)}s] ${clean}`;
+      if (progressLogs.length < 40) progressLogs.push(stamped);
+      opts.emit?.({
+        type: "node_progress",
+        nodeId: node.id,
+        message: clean,
+        iteration: extra?.iteration,
+        maxIterations: extra?.maxIterations,
+      });
+    };
     const resolvedContextVal = node.contextVariable?.trim()
       ? renderNodePrompt(node.contextVariable.trim(), goal, outputsById, deps, {
           inputs: opts.inputs,
@@ -1141,6 +1168,7 @@ export class AcpHarnessManager {
               workspace: baseSysContext.workspace,
               branch: baseSysContext.branch,
               changed_files: baseSysContext.changedFiles,
+              files: baseSysContext.files ?? [],
               ...(opts.inputs ?? {}),
               isSuccess: true,
             },
@@ -1334,13 +1362,7 @@ export class AcpHarnessManager {
           for (let iter = 1; iter <= maxIter; iter++) {
             if (opts.abortSignal?.aborted) throw new Error("Loop aborted.");
             actualIter = iter;
-            opts.emit?.({
-              type: "node_progress",
-              nodeId: node.id,
-              message: `第 ${iter}/${maxIter} 轮：执行 ${node.agent}`,
-              iteration: iter,
-              maxIterations: maxIter,
-            });
+            emitProgress(`第 ${iter}/${maxIter} 轮：执行 ${node.agent}`, { iteration: iter, maxIterations: maxIter });
             const rendered = renderNodePrompt(node.promptTemplate || "{{goal}}", goal, outputsById, deps, {
               inputs: opts.inputs,
               loopIteration: iter,
@@ -1354,6 +1376,10 @@ export class AcpHarnessManager {
               provider: node.provider,
               model: node.model,
               abortSignal: opts.abortSignal,
+              onUpdate: (ev) => {
+                if (ev.kind === "tool_call" && ev.toolName) emitProgress(`第 ${iter} 轮 · 工具：${ev.toolName}`);
+              },
+              onProgress: (m) => emitProgress(`第 ${iter} 轮 · ${m}`),
             });
             lastAgentText = agentRes.text;
 
@@ -1363,10 +1389,7 @@ export class AcpHarnessManager {
                 loopIteration: iter,
                 loopLastError,
               });
-              opts.emit?.({
-                type: "node_progress",
-                nodeId: node.id,
-                message: `第 ${iter}/${maxIter} 轮：验证命令 ${renderedVerifyCmd}`,
+              emitProgress(`第 ${iter}/${maxIter} 轮：验证命令 ${renderedVerifyCmd}`, {
                 iteration: iter,
                 maxIterations: maxIter,
               });
@@ -1419,6 +1442,7 @@ export class AcpHarnessManager {
             status: "done",
             iterations: actualIter,
             renderedInput: lastRenderedInput || undefined,
+            progressLogs: progressLogs.length > 0 ? progressLogs : undefined,
             output: summary,
             outputs: {
               text: lastAgentText || summary,
@@ -1695,12 +1719,17 @@ export class AcpHarnessManager {
         lastRenderedInput = clipInput(rendered);
         const prompt = `${buildPermissionPrefix(node.permissionMode)}${rendered}`;
         const cwd = this.resolveNodeCwd(node.cwd);
+        emitProgress(`启动 ${node.agent} 执行节点...`);
         const res = await this.runAgent(node.agent, prompt, {
           cwd,
           timeoutMs: node.timeoutMs,
           provider: node.provider,
           model: node.model,
           abortSignal: opts.abortSignal,
+          onUpdate: (ev) => {
+            if (ev.kind === "tool_call" && ev.toolName) emitProgress(`调用工具：${ev.toolName}`);
+          },
+          onProgress: (m) => emitProgress(m),
         });
         const gitSnap = getWorkspaceGitSnapshot(cwd);
         const durationMs = Date.now() - nodeStart;
@@ -1710,6 +1739,7 @@ export class AcpHarnessManager {
           agent: node.agent,
           status: "done",
           renderedInput: lastRenderedInput,
+          progressLogs: progressLogs.length > 0 ? progressLogs : undefined,
           output: res.text,
           outputs: {
             text: res.text,
@@ -1747,6 +1777,7 @@ export class AcpHarnessManager {
       agent: kind === "agent" ? node.agent : kind,
       status: "error",
       renderedInput: lastRenderedInput || undefined,
+      progressLogs: progressLogs.length > 0 ? progressLogs : undefined,
       output: "",
       outputs: {
         text: "",
@@ -1859,10 +1890,18 @@ export class AcpHarnessManager {
     const outputsById = new Map<string, string>();
     const structuredOutputsById = new Map<string, Record<string, unknown>>();
     const initialGit = getWorkspaceGitSnapshot(this.workspaceRoot);
+    const mentionedFiles = Array.from(
+      new Set(
+        Array.from(opts.goal.matchAll(/@([a-zA-Z0-9_./\\-]+\.[a-zA-Z0-9]+)/g))
+          .map((m) => m[1]?.trim())
+          .filter(Boolean) as string[],
+      ),
+    );
     const sysContext = {
       workspace: this.workspaceRoot,
       branch: initialGit.branch,
       changedFiles: initialGit.changedFiles,
+      files: mentionedFiles,
     };
     const orderedResults: AcpNodeRunResult[] = [];
 

@@ -80,11 +80,12 @@ export interface OutputFieldSpec {
   desc: string;
 }
 
-export const SYSTEM_OUTPUT_SCHEMA: OutputFieldSpec[] = [
-  { key: "sys.goal", type: "String", desc: "本次流水线的任务目标" },
-  { key: "sys.workspace", type: "String", desc: "当前工作区根目录路径" },
-  { key: "sys.branch", type: "String", desc: "当前 Git 分支名" },
-  { key: "sys.changed_files", type: "Array[File]", desc: "运行前工作区已改动文件列表" },
+export const SYSTEM_OUTPUT_SCHEMA: Array<OutputFieldSpec & { sourceHint: string }> = [
+  { key: "sys.goal", type: "String", desc: "本次流水线的任务目标", sourceHint: "运行时输入" },
+  { key: "sys.workspace", type: "String", desc: "当前工作区根目录路径", sourceHint: "自动读取" },
+  { key: "sys.branch", type: "String", desc: "当前 Git 分支名", sourceHint: "自动读取" },
+  { key: "sys.changed_files", type: "Array[File]", desc: "运行前工作区已改动文件列表", sourceHint: "自动读取" },
+  { key: "sys.files", type: "Array[File]", desc: "对话中 @ 附带的文件列表", sourceHint: "自动读取" },
 ];
 
 export const NODE_OUTPUT_SCHEMA: Record<WorkflowNodeKind, OutputFieldSpec[]> = {
@@ -178,6 +179,7 @@ export function buildAvailableVariables(opts: {
     { token: "{{sys.workspace}}", label: "sys.workspace", group: "系统变量", desc: "当前工作区根目录路径", valueType: "String", nodeName: "开始", nodeKind: "start", fieldKey: "sys.workspace" },
     { token: "{{sys.branch}}", label: "sys.branch", group: "系统变量", desc: "当前 Git 分支名", valueType: "String", nodeName: "开始", nodeKind: "start", fieldKey: "sys.branch" },
     { token: "{{sys.changed_files}}", label: "sys.changed_files", group: "系统变量", desc: "当前工作区已改动文件列表", valueType: "Array[File]", nodeName: "开始", nodeKind: "start", fieldKey: "sys.changed_files" },
+    { token: "{{sys.files}}", label: "sys.files", group: "系统变量", desc: "对话中 @ 附带的文件列表", valueType: "Array[File]", nodeName: "开始", nodeKind: "start", fieldKey: "sys.files" },
     { token: "{{prev_output}}", label: "prev_output", group: "系统变量", desc: "所有直接上游节点的输出汇总", valueType: "String", nodeName: "上游汇总", fieldKey: "prev_output" },
   ];
 
