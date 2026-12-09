@@ -6,6 +6,11 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { BypassPermissionModal } from "../ui/ConfirmModal";
 
 export const SLASH_HINTS = [
+  { cmd: "/wf", desc: "查看或直接运行已保存的节点编排工作流（/wf 模板名 目标）" },
+  { cmd: "/workflow", desc: "查看或触发多 Harness 节点编排工作流（同 /wf）" },
+  { cmd: "/review", desc: "3 视角并行对抗审查当前代码改动（安全/逻辑/测试）" },
+  { cmd: "/ultrareview", desc: "跨异构模型背靠背深度对抗审查代码" },
+  { cmd: "/acp", desc: "管理与调用 Claude Code / Codex / Gemini 等外部 ACP Harness" },
   { cmd: "/plan", desc: "进入只读规划模式并拆解任务" },
   { cmd: "/diff", desc: "查看工作区彩色 Git Diff" },
   { cmd: "/commit", desc: "根据 Diff 生成规范提交信息并提交" },

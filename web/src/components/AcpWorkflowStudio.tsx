@@ -463,11 +463,17 @@ const AcpRichNode = memo<NodeProps<Node<AcpFlowNodeData>>>(({ data, selected }) 
 
   return (
     <div
-      className={`group relative flex w-[268px] flex-col rounded-2xl border bg-white transition-shadow ${frameCls}`}
-      onMouseLeave={() => setAddMenuOpen(false)}
+      className={`group relative flex w-[268px] flex-col rounded-2xl border bg-white transition-shadow ${frameCls} ${addMenuOpen ? "z-50" : ""}`}
     >
-      {/* Floating Quick Action Pill on Hover (with clear Chinese labels) */}
-      <div className="nodrag nopan pointer-events-none absolute -top-9 right-0 flex items-center gap-0.5 rounded-xl border border-zinc-200 bg-white/95 px-1 py-0.5 text-[10.5px] font-medium shadow-md backdrop-blur-xs transition-opacity group-hover:pointer-events-auto group-hover:opacity-100">
+      {/* Floating Quick Action Pill: bottom-full + pb-2 creates a zero-gap hover bridge */}
+      <div
+        className={`nodrag nopan absolute bottom-full right-0 z-40 pb-2 transition-opacity ${
+          selected
+            ? "pointer-events-auto opacity-100"
+            : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100"
+        }`}
+      >
+        <div className="flex items-center gap-0.5 rounded-xl border border-zinc-200 bg-white/95 px-1 py-0.5 text-[10.5px] font-medium shadow-md backdrop-blur-xs">
         {data.kind !== "start" && (
           <>
             <button
@@ -532,6 +538,7 @@ const AcpRichNode = memo<NodeProps<Node<AcpFlowNodeData>>>(({ data, selected }) 
           <Trash2 className="h-3 w-3" />
           <span>删除</span>
         </button>
+        </div>
       </div>
 
       {/* Left Input Handle (omitted on Start nodes) */}
@@ -676,37 +683,61 @@ const AcpRichNode = memo<NodeProps<Node<AcpFlowNodeData>>>(({ data, selected }) 
             position={Position.Right}
             className="!-right-[7px] !h-3.5 !w-3.5 !border-2 !border-white !bg-zinc-400 hover:!scale-125 hover:!bg-indigo-600"
           />
-          <div className="nodrag nopan absolute -right-8 top-1/2 -translate-y-1/2 opacity-0 transition-opacity group-hover:opacity-100">
-            <button
-              type="button"
-              title="在下游快捷插入新节点"
-              onClick={(e) => {
-                e.stopPropagation();
-                setAddMenuOpen((v) => !v);
-              }}
-              className="flex h-5 w-5 items-center justify-center rounded-full border border-indigo-200 bg-indigo-50 text-indigo-600 shadow-xs hover:bg-indigo-600 hover:text-white cursor-pointer"
-            >
-              <Plus className="h-3 w-3" />
-            </button>
-            {addMenuOpen && (
-              <div className="absolute left-6 top-1/2 z-30 w-44 -translate-y-1/2 rounded-xl border border-zinc-200 bg-white p-1 shadow-xl">
-                {NODE_KIND_MENU.filter((x) => x.kind !== "start").map((opt) => (
-                  <button
-                    key={opt.kind}
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setAddMenuOpen(false);
-                      data.onQuickAddChild(data.nodeId, opt.kind);
-                    }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-zinc-700 hover:bg-zinc-100 cursor-pointer"
-                  >
-                    <opt.Icon className="h-3.5 w-3.5 text-zinc-500" />
-                    <span>{opt.label}</span>
-                  </button>
-                ))}
-              </div>
-            )}
+          {/* Right "+" Downstream Inserter: left-full + pl-2.5 creates a zero-gap hover bridge */}
+          <div
+            className={`nodrag nopan absolute left-full top-1/2 z-40 -translate-y-1/2 pl-2.5 transition-opacity ${
+              selected || addMenuOpen
+                ? "pointer-events-auto opacity-100"
+                : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100"
+            }`}
+          >
+            <div className="relative">
+              <button
+                type="button"
+                title="在下游快捷插入新节点"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setAddMenuOpen((v) => !v);
+                }}
+                className="flex h-6 w-6 items-center justify-center rounded-full border border-indigo-200 bg-indigo-50 text-indigo-600 shadow-xs hover:bg-indigo-600 hover:text-white cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+              {addMenuOpen && (
+                <div className="absolute left-full top-1/2 z-50 -translate-y-1/2 pl-2">
+                  <div className="w-44 rounded-xl border border-zinc-200 bg-white p-1.5 shadow-2xl">
+                    <div className="flex items-center justify-between px-2 pb-1 text-[10px] font-medium text-zinc-400">
+                      <span>插入下游节点</span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setAddMenuOpen(false);
+                        }}
+                        className="rounded p-0.5 hover:bg-zinc-100 hover:text-zinc-600 cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                    {NODE_KIND_MENU.filter((x) => x.kind !== "start").map((opt) => (
+                      <button
+                        key={opt.kind}
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setAddMenuOpen(false);
+                          data.onQuickAddChild(data.nodeId, opt.kind);
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-zinc-700 hover:bg-indigo-50 hover:text-indigo-700 cursor-pointer"
+                      >
+                        <opt.Icon className="h-3.5 w-3.5 text-zinc-500" />
+                        <span>{opt.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </>
       ) : null}
