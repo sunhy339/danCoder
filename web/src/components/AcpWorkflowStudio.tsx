@@ -72,11 +72,14 @@ import { isPlainEnter, useEscapeKey } from "../lib/keyboard";
 import {
   AGENT_ROLE_PRESETS,
   buildAvailableVariables,
+  NODE_OUTPUT_SCHEMA,
+  SYSTEM_OUTPUT_SCHEMA,
   type NodePermissionMode,
   type WorkflowNodeKind,
 } from "../lib/workflowPresets";
 import { MarkdownView } from "./MarkdownView";
 import { VariablePromptEditor } from "./ui/VariablePromptEditor";
+import { VariableSelector } from "./ui/VariableSelector";
 
 interface AcpAgentStatus {
   id: string;
@@ -128,8 +131,20 @@ interface AcpWorkflowNode {
   inputSchema?: AcpStartInputField[];
   shellCommand?: string;
   approvalPrompt?: string;
+  contextVariable?: string;
+  conditionVariable?: string;
   conditionPattern?: string;
-  conditionMode?: "contains" | "not_contains" | "regex" | "non_empty" | "equals";
+  conditionMode?:
+    | "contains"
+    | "not_contains"
+    | "regex"
+    | "non_empty"
+    | "equals"
+    | "not_equals"
+    | "gt"
+    | "lt"
+    | "is_true"
+    | "is_false";
   loopMaxIterations?: number;
   loopVerifyCommand?: string;
   loopStopPattern?: string;
@@ -160,6 +175,7 @@ interface AcpNodeRunResult {
   status: "done" | "error" | "skipped";
   output: string;
   renderedInput?: string;
+  outputs?: Record<string, unknown>;
   outputFilePath?: string;
   error?: string;
   durationMs: number;
@@ -273,6 +289,7 @@ interface AcpFlowNodeData extends Record<string, unknown> {
   branchResult?: "true" | "false";
   durationMs?: number;
   previewText: string;
+  ioBinding?: { label: string; token: string };
   permissionMode?: NodePermissionMode;
   retries?: number;
   isPinned?: boolean;
@@ -679,9 +696,20 @@ const AcpRichNode = memo<NodeProps<Node<AcpFlowNodeData>>>(({ data, selected }) 
             $ {data.previewText || "点击选择或输入命令"}
           </div>
         ) : (
-          <p className="line-clamp-2 min-h-[30px] text-[11.5px] leading-relaxed text-zinc-600">
-            {data.previewText || "点击右侧配置此节点..."}
-          </p>
+          <div className="space-y-1.5">
+            {data.ioBinding && (
+              <div className="flex items-center gap-1.5 rounded-lg border border-zinc-200/80 bg-zinc-50 px-2 py-1 text-[10.5px]">
+                <span className="shrink-0 font-medium text-zinc-400">{data.ioBinding.label}</span>
+                <span className="truncate rounded bg-white px-1.5 py-0.5 font-mono text-[10px] font-medium text-blue-700 shadow-[0_1px_1px_rgba(0,0,0,0.03)]">
+                  {`{x} `}
+                  {data.ioBinding.token.replace(/^\{\{\s*|\s*\}\}$/g, "")}
+                </span>
+              </div>
+            )}
+            <p className="line-clamp-2 min-h-[26px] text-[11.5px] leading-relaxed text-zinc-600">
+              {data.previewText || "点击右侧配置此节点..."}
+            </p>
+          </div>
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-1">
@@ -916,7 +944,11 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
     ],
   });
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>("design");
-  const [inspectorTab, setInspectorTab] = useState<"basic" | "advanced" | "output">("basic");
+  const [inspectorTab, setInspectorTab] = useState<"settings" | "last_run">("settings");
+  const [showOutputSchema, setShowOutputSchema] = useState(true);
+  const [showAdvancedSection, setShowAdvancedSection] = useState(false);
+  const [nextStepMenuOpen, setNextStepMenuOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [aiPrompt, setAiPrompt] = useState("");
@@ -950,6 +982,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
   useEscapeKey(addDockMenuOpen, () => setAddDockMenuOpen(false));
   useEscapeKey(historyOpen, () => setHistoryOpen(false));
   useEscapeKey(resultDrawerOpen, () => setResultDrawerOpen(false));
+  useEscapeKey(previewOpen, () => setPreviewOpen(false));
 
   const loadRunHistory = useCallback(async () => {
     try {
@@ -1154,7 +1187,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
         ...(defaults[kind] as Pick<AcpWorkflowNode, "name" | "agent" | "promptTemplate">),
       };
       setSelectedNodeId(nextId);
-      setInspectorTab("basic");
+      setInspectorTab("settings");
       return { ...prev, nodes: [...prev.nodes, newNode] };
     });
   }, []);
@@ -1182,7 +1215,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
           : undefined,
       };
       setSelectedNodeId(nextId);
-      setInspectorTab("basic");
+      setInspectorTab("settings");
       toast.success("已添加同波次并行分支节点");
       return { ...prev, nodes: [...prev.nodes, newNode] };
     });
@@ -1251,7 +1284,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
         if (data.result) {
           setLiveStates((prev) => ({ ...prev, [nodeId]: data.result!.status }));
           setLiveResults((prev) => ({ ...prev, [nodeId]: data.result! }));
-          setInspectorTab("output");
+          setInspectorTab("last_run");
           if (data.result.status === "done") toast.success(`节点「${targetNode.name}」试跑成功`);
           else toast.error(`节点试跑失败：${data.result.error || "未知错误"}`);
         } else {
@@ -1330,6 +1363,14 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
             branchResult: res?.branchResult,
             durationMs: res?.durationMs,
             previewText: getNodePreviewText(node),
+            ioBinding:
+              node.kind === "condition" && node.conditionVariable
+                ? { label: "判断", token: node.conditionVariable }
+                : node.kind === "end" && node.contextVariable
+                  ? { label: "回复", token: node.contextVariable }
+                  : (node.kind === "agent" || node.kind === "loop" || !node.kind) && node.contextVariable
+                    ? { label: "上下文", token: node.contextVariable }
+                    : undefined,
             permissionMode: node.permissionMode,
             retries: node.retries,
             isPinned: Object.prototype.hasOwnProperty.call(pinnedOutputs, node.id),
@@ -1478,7 +1519,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
       ],
     });
     setSelectedNodeId("step_1");
-    setInspectorTab("basic");
+    setInspectorTab("settings");
     resetRunVisuals();
     setConfirmDeleteWf(false);
     setTimeout(() => void fitView({ padding: 0.24, duration: 220 }), 40);
@@ -1822,7 +1863,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
           const firstErr = finalReport.nodes.find((n) => n.status === "error");
           if (firstErr) {
             setSelectedNodeId(firstErr.nodeId);
-            setInspectorTab("output");
+            setInspectorTab("last_run");
           }
           toast.error("流水线部分节点失败，已保留上游缓存结果，可直接续跑");
         }
@@ -1956,6 +1997,20 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setPreviewOpen((v) => !v);
+            }}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[12px] font-medium cursor-pointer ${
+              previewOpen
+                ? "border-blue-300 bg-blue-50 text-blue-700"
+                : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+            }`}
+          >
+            <Play className="h-3.5 w-3.5 text-blue-600" />
+            <span>预览</span>
+          </button>
           {lastRunReport && (
             <button
               type="button"
@@ -2175,7 +2230,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                   type="button"
                   onClick={() => {
                     setSelectedNodeId(failedNodes[0]!.nodeId);
-                    setInspectorTab("output");
+                    setInspectorTab("last_run");
                   }}
                   className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
                 >
@@ -2337,6 +2392,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
             edgeTypes={EDGE_TYPES}
             onNodesChange={onNodesChange}
             onNodeClick={(_ev, node) => {
+              setPreviewOpen(false);
               setSelectedNodeId(node.id);
             }}
             onPaneClick={() => {
@@ -2480,9 +2536,9 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
           </div>
         </div>
 
-        {/* Slide-out Right Inspector Drawer */}
-        {selectedNode && (
-          <div className="flex w-[392px] shrink-0 flex-col border-l border-zinc-200 bg-white shadow-lg">
+        {/* Slide-out Right Inspector Drawer (Dify 2-Tab: 设置 | 上次运行) */}
+        {selectedNode && !previewOpen && (
+          <div className="flex w-[408px] shrink-0 flex-col border-l border-zinc-200 bg-white shadow-lg">
             <div className="flex items-center justify-between gap-2 border-b border-zinc-200 px-4 py-3">
               <div className="min-w-0">
                 <div className="truncate text-[13px] font-semibold text-zinc-900">{selectedNode.name}</div>
@@ -2512,22 +2568,21 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
               </div>
             </div>
 
-            <div className="grid grid-cols-3 border-b border-zinc-200 bg-zinc-50/70 px-3 pt-2 text-[12px]">
+            <div className="flex items-center gap-5 border-b border-zinc-200 bg-white px-4 pt-2.5 text-[12.5px]">
               {(
                 [
-                  { id: "basic", label: "核心配置" },
-                  { id: "advanced", label: "高级策略" },
-                  { id: "output", label: selectedResult ? "运行产出 ●" : "运行产出" },
+                  { id: "settings", label: "设置" },
+                  { id: "last_run", label: selectedResult ? "上次运行 ●" : "上次运行" },
                 ] as const
               ).map((t) => (
                 <button
                   key={t.id}
                   type="button"
                   onClick={() => setInspectorTab(t.id)}
-                  className={`border-b-2 pb-2 font-medium transition-colors cursor-pointer ${
+                  className={`border-b-2 pb-2 font-semibold transition-colors cursor-pointer ${
                     inspectorTab === t.id
-                      ? "border-zinc-900 text-zinc-900"
-                      : "border-transparent text-zinc-500 hover:text-zinc-800"
+                      ? "border-blue-600 text-zinc-900"
+                      : "border-transparent text-zinc-400 hover:text-zinc-700"
                   }`}
                 >
                   {t.label}
@@ -2536,7 +2591,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
             </div>
 
             <div className="flex-1 space-y-4 overflow-y-auto p-4">
-              {inspectorTab === "basic" && (
+              {inspectorTab === "settings" && (
                 <>
                   {/* Dify-style 3-line Data Contract Card (explains what this node does & how data flows) */}
                   <div className="space-y-1.5 rounded-xl border border-zinc-200/90 bg-zinc-50/80 p-2.5 text-[11px] leading-relaxed">
@@ -2639,9 +2694,27 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                     />
                   </div>
 
-                  {/* START Node: Structured Input Schema Editor */}
+                  {/* START Node: System Built-in Fields + Structured Input Schema Editor (Dify style) */}
                   {selectedKind === "start" && (
-                    <div className="space-y-2.5">
+                    <div className="space-y-3">
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-semibold text-zinc-700">系统内置输入变量（自动注入）</div>
+                        <div className="space-y-1">
+                          {SYSTEM_OUTPUT_SCHEMA.map((sf) => (
+                            <div
+                              key={sf.key}
+                              title={sf.desc}
+                              className="flex items-center justify-between rounded-xl border border-zinc-200/80 bg-zinc-50/70 px-3 py-1.5 text-[11.5px]"
+                            >
+                              <span className="inline-flex items-center gap-1.5 font-mono font-medium text-zinc-800">
+                                <span className="font-semibold text-blue-600">{`{x}`}</span>
+                                <span>{sf.key}</span>
+                              </span>
+                              <span className="font-mono text-[10.5px] text-zinc-400">{sf.type}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
                       <div className="flex items-center justify-between">
                         <div>
                           <label className="text-[11.5px] font-medium text-zinc-700">自定义入参字段</label>
@@ -2921,6 +2994,20 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                         </div>
                       )}
 
+                      {/* Dify-style Explicit Context Variable Picker */}
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between">
+                          <label className="text-[11px] font-medium text-zinc-600">上下文变量（可选）</label>
+                          <span className="text-[10px] text-zinc-400">自动以 &lt;context&gt; 注入或通过 {`{{context}}`} 引用</span>
+                        </div>
+                        <VariableSelector
+                          value={selectedNode.contextVariable}
+                          onChange={(next) => handleUpdateNode(selectedNode.id, { contextVariable: next || undefined })}
+                          variables={availableVars}
+                          placeholder="选择上游输出作为本节点上下文（如 git_diff / text）"
+                        />
+                      </div>
+
                       {/* Rich Chinese Pill Variable Prompt Editor */}
                       <VariablePromptEditor
                         value={selectedNode.promptTemplate}
@@ -2962,14 +3049,23 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                     </div>
                   )}
 
-                  {/* CONDITION Node (True / False dual outputs) */}
+                  {/* CONDITION Node (Dify/Coze style Typed Variable + Operator) */}
                   {selectedKind === "condition" && (
                     <div className="space-y-2.5">
-                      <div className="rounded-xl border border-cyan-200 bg-cyan-50/50 p-2.5 text-[11.5px] text-cyan-900">
-                        右侧 <b>绿色圆点（通过）</b> 连满足条件后的下游，<b>红色圆点（未通过）</b> 连兜底/修复下游。
+                      <div className="rounded-xl border border-cyan-200 bg-cyan-50/50 p-2.5 text-[11px] text-cyan-900">
+                        右侧 <b>绿色圆点（通过）</b> 连满足条件的下游，<b>红色圆点（未通过）</b> 连兜底/修复下游。
                       </div>
                       <div className="space-y-1">
-                        <label className="text-[11px] font-medium text-zinc-500">判断方式</label>
+                        <label className="text-[11px] font-medium text-zinc-600">输入判断变量（留空默认判断上游主输出）</label>
+                        <VariableSelector
+                          value={selectedNode.conditionVariable}
+                          onChange={(next) => handleUpdateNode(selectedNode.id, { conditionVariable: next || undefined })}
+                          variables={availableVars}
+                          placeholder="例如选择 Shell / exit_code 或 审查 / issue_count"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-medium text-zinc-500">判断条件</label>
                         <select
                           value={selectedNode.conditionMode ?? "contains"}
                           onChange={(e) =>
@@ -2979,25 +3075,32 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                           }
                           className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-[12px] outline-none"
                         >
-                          <option value="contains">上游输出包含关键词</option>
-                          <option value="not_contains">上游输出不包含关键词</option>
-                          <option value="equals">上游输出完全等于</option>
-                          <option value="non_empty">上游输出非空</option>
+                          <option value="equals">等于（如 exit_code == 0）</option>
+                          <option value="not_equals">不等于</option>
+                          <option value="gt">数值大于 (&gt;)</option>
+                          <option value="lt">数值小于 (&lt;)</option>
+                          <option value="is_true">布尔值为真 (true / PASS)</option>
+                          <option value="is_false">布尔值为假 (false / 0 / 空)</option>
+                          <option value="contains">文本包含关键词</option>
+                          <option value="not_contains">文本不包含关键词</option>
+                          <option value="non_empty">文本非空</option>
                           <option value="regex">匹配正则表达式</option>
                         </select>
                       </div>
-                      {selectedNode.conditionMode !== "non_empty" && (
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-medium text-zinc-500">目标关键词 / 正则</label>
-                          <input
-                            type="text"
-                            value={selectedNode.conditionPattern ?? ""}
-                            onChange={(e) => handleUpdateNode(selectedNode.id, { conditionPattern: e.target.value })}
-                            placeholder="例如：PASS 或 FAIL"
-                            className="w-full rounded-xl border border-zinc-200 px-3 py-1.5 font-mono text-[12px] outline-none"
-                          />
-                        </div>
-                      )}
+                      {selectedNode.conditionMode !== "non_empty" &&
+                        selectedNode.conditionMode !== "is_true" &&
+                        selectedNode.conditionMode !== "is_false" && (
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-medium text-zinc-500">对比目标值 / 关键词</label>
+                            <input
+                              type="text"
+                              value={selectedNode.conditionPattern ?? ""}
+                              onChange={(e) => handleUpdateNode(selectedNode.id, { conditionPattern: e.target.value })}
+                              placeholder="例如：0 或 PASS 或 FAIL"
+                              className="w-full rounded-xl border border-zinc-200 px-3 py-1.5 font-mono text-[12px] outline-none"
+                            />
+                          </div>
+                        )}
                     </div>
                   )}
 
@@ -3038,6 +3141,20 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                   {/* END Node */}
                   {selectedKind === "end" && (
                     <div className="space-y-3">
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-medium text-zinc-600">直接回复来源变量（可选，优先于下方模板）</label>
+                        <VariableSelector
+                          value={selectedNode.contextVariable}
+                          onChange={(next) =>
+                            handleUpdateNode(selectedNode.id, {
+                              contextVariable: next || undefined,
+                              ...(next ? { promptTemplate: next } : {}),
+                            })
+                          }
+                          variables={availableVars}
+                          placeholder="选择某个上游节点的输出作为最终交付内容"
+                        />
+                      </div>
                       <VariablePromptEditor
                         value={selectedNode.promptTemplate}
                         onChange={(next) => handleUpdateNode(selectedNode.id, { promptTemplate: next })}
@@ -3180,191 +3297,305 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                       />
                     </div>
                   )}
-                </>
-              )}
-
-              {inspectorTab === "advanced" && (
-                <div className="space-y-4">
-                  {(selectedKind === "agent" || selectedKind === "loop") && (
-                    <div className="space-y-1.5">
-                      <label className="text-[11px] font-medium text-zinc-500">执行权限级别</label>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {(
-                          [
-                            { id: "readonly", label: "只读分析" },
-                            { id: "workspace-write", label: "工作区可写" },
-                            { id: "auto", label: "全自动" },
-                          ] as const
-                        ).map((m) => (
-                          <button
-                            key={m.id}
-                            type="button"
-                            onClick={() => handleUpdateNode(selectedNode.id, { permissionMode: m.id })}
-                            className={`rounded-xl border py-1.5 text-[11.5px] font-medium cursor-pointer ${
-                              (selectedNode.permissionMode ?? "workspace-write") === m.id
-                                ? "border-zinc-900 bg-zinc-900 text-white"
-                                : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
-                            }`}
-                          >
-                            {m.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Workspace Directory Picker with Real Path Display & Native Folder Dialog */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="text-[11px] font-medium text-zinc-500">执行目录（留空则跟随当前工作区）</label>
-                      {window.dancoderDesktop?.pickFolder && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const picked = await window.dancoderDesktop?.pickFolder();
-                            if (picked) {
-                              handleUpdateNode(selectedNode.id, { cwd: picked });
-                              toast.success(`已设置节点执行目录：${picked}`);
-                            }
-                          }}
-                          className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[10.5px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-                        >
-                          <FolderOpen className="h-3 w-3 text-zinc-500" />
-                          <span>选择文件夹...</span>
-                        </button>
-                      )}
-                    </div>
-                    <input
-                      type="text"
-                      spellCheck={false}
-                      value={selectedNode.cwd ?? ""}
-                      onChange={(e) => handleUpdateNode(selectedNode.id, { cwd: e.target.value })}
-                      placeholder={hints.workspaceRoot ? `默认跟随：${hints.workspaceRoot}` : "留空默认跟随当前工作区"}
-                      className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[11.5px] text-zinc-800 outline-none focus:border-zinc-400"
-                    />
-                    {hints.dirs.length > 1 && (
-                      <div className="flex flex-wrap gap-1">
-                        <button
-                          type="button"
-                          onClick={() => handleUpdateNode(selectedNode.id, { cwd: "" })}
-                          className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] cursor-pointer ${
-                            !(selectedNode.cwd ?? "")
-                              ? "border-zinc-900 bg-zinc-900 text-white"
-                              : "border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100"
-                          }`}
-                        >
-                          根目录
-                        </button>
-                        {hints.dirs
-                          .filter(Boolean)
-                          .slice(0, 8)
-                          .map((d) => (
+                  {/* Dify-style Typed Output Variables Tree */}
+                  <div className="border-t border-zinc-100 pt-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowOutputSchema((v) => !v)}
+                      className="flex w-full items-center justify-between text-left text-[12px] font-semibold text-zinc-800 cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-1">
+                        <span>输出变量</span>
+                        {showOutputSchema ? <ChevronDown className="h-3.5 w-3.5 text-zinc-400" /> : <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />}
+                      </span>
+                      <span className="text-[10px] font-normal text-zinc-400">点击任意字段复制引用</span>
+                    </button>
+                    {showOutputSchema && (
+                      <div className="mt-2 space-y-1.5 border-l-2 border-zinc-100 pl-2.5">
+                        {(NODE_OUTPUT_SCHEMA[selectedKind] ?? []).map((field) => {
+                          const refTok =
+                            selectedKind === "start" ? `{{sys.${field.key}}}` : `{{node.${selectedNode.id}.${field.key}}}`;
+                          return (
                             <button
-                              key={d}
+                              key={field.key}
                               type="button"
-                              onClick={() => handleUpdateNode(selectedNode.id, { cwd: d })}
-                              className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] cursor-pointer ${
-                                selectedNode.cwd === d
-                                  ? "border-zinc-900 bg-zinc-900 text-white"
-                                  : "border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100"
-                              }`}
+                              onClick={() => {
+                                void navigator.clipboard.writeText(refTok);
+                                toast.success(`已复制 ${refTok}`);
+                              }}
+                              className="block w-full rounded-lg px-2 py-1 text-left transition-colors hover:bg-blue-50/70 cursor-pointer"
                             >
-                              ./{d}
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono text-[11.5px] font-semibold text-zinc-800">{field.key}</span>
+                                <span className="font-mono text-[10px] text-zinc-400">{field.type}</span>
+                              </div>
+                              <div className="text-[10.5px] text-zinc-500">{field.desc}</div>
                             </button>
-                          ))}
+                          );
+                        })}
                       </div>
                     )}
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-medium text-zinc-500">超时时间（秒）</label>
-                      <input
-                        type="number"
-                        min={5}
-                        max={1800}
-                        value={Math.round((selectedNode.timeoutMs ?? 180_000) / 1000)}
-                        onChange={(e) =>
-                          handleUpdateNode(selectedNode.id, {
-                            timeoutMs: Math.max(5, Number(e.target.value) || 180) * 1000,
-                          })
-                        }
-                        className="w-full rounded-xl border border-zinc-200 px-3 py-1.5 font-mono text-[12px] outline-none"
-                      />
-                    </div>
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-medium text-zinc-500">失败自动重试（0-3 次）</label>
-                      <input
-                        type="number"
-                        min={0}
-                        max={3}
-                        value={selectedNode.retries ?? 0}
-                        onChange={(e) =>
-                          handleUpdateNode(selectedNode.id, {
-                            retries: Math.min(3, Math.max(0, Number(e.target.value) || 0)),
-                          })
-                        }
-                        className="w-full rounded-xl border border-zinc-200 px-3 py-1.5 font-mono text-[12px] outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  {selectedKind !== "start" && (
-                    <div className="space-y-1.5">
-                      <label className="text-[11px] font-medium text-zinc-500">上游依赖节点</label>
-                      <div className="flex flex-wrap gap-1.5">
-                        {draft.nodes
-                          .filter((n) => n.id !== selectedNode.id)
-                          .map((other) => {
-                            const checked = (selectedNode.dependsOn ?? []).includes(other.id);
-                            return (
-                              <button
-                                key={other.id}
-                                type="button"
-                                onClick={() => handleToggleDep(selectedNode, other.id)}
-                                className={`rounded-lg border px-2 py-1 text-[11px] cursor-pointer ${
-                                  checked
-                                    ? "border-zinc-900 bg-zinc-900 text-white"
-                                    : "border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100"
-                                }`}
-                              >
-                                {other.name}
-                              </button>
-                            );
-                          })}
+                  {/* Dify/Coze-style Retry & Exception Handling inline at bottom of Settings */}
+                  {selectedKind !== "start" && selectedKind !== "end" && (
+                    <div className="space-y-2.5 border-t border-zinc-100 pt-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-[11.5px] font-semibold text-zinc-800">失败时重试</div>
+                          <div className="text-[10px] text-zinc-400">节点超时或报错时自动重试（0-3 次）</div>
+                        </div>
+                        <input
+                          type="number"
+                          min={0}
+                          max={3}
+                          value={selectedNode.retries ?? 0}
+                          onChange={(e) =>
+                            handleUpdateNode(selectedNode.id, {
+                              retries: Math.min(3, Math.max(0, Number(e.target.value) || 0)),
+                            })
+                          }
+                          className="w-16 rounded-lg border border-zinc-200 px-2 py-1 text-center font-mono text-[12px] outline-none"
+                        />
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-[11.5px] font-semibold text-zinc-800">异常处理</div>
+                          <div className="text-[10px] text-zinc-400">
+                            {selectedNode.continueOnError ? "输出 errorBody 并继续下游（可接 IF/ELSE）" : "中止后续并保留上游缓存断点"}
+                          </div>
+                        </div>
+                        <select
+                          value={selectedNode.continueOnError ? "continue" : "stop"}
+                          onChange={(e) =>
+                            handleUpdateNode(selectedNode.id, { continueOnError: e.target.value === "continue" })
+                          }
+                          className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] text-zinc-700 outline-none"
+                        >
+                          <option value="stop">中止（默认）</option>
+                          <option value="continue">继续并透传报错</option>
+                        </select>
                       </div>
                     </div>
                   )}
 
-                  <label className="flex items-start gap-2 rounded-xl border border-zinc-200 bg-zinc-50/70 px-3 py-2.5 text-[12px] text-zinc-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      className="mt-0.5"
-                      checked={Boolean(selectedNode.continueOnError)}
-                      onChange={(e) => handleUpdateNode(selectedNode.id, { continueOnError: e.target.checked })}
-                    />
-                    <span className="space-y-0.5">
-                      <span className="block font-medium text-zinc-800">失败时允许下游继续</span>
-                      <span className="block text-[10.5px] text-zinc-500">
-                        默认不勾选：本节点重试仍失败会中断后续分支（前面已成功节点会保留缓存，支持“从此续跑”）。勾选后会将报错转为文本传给下游，适合接 IF/ELSE 做自动诊断或兜底。
-                      </span>
-                    </span>
-                  </label>
-
-                  <div className="border-t border-zinc-100 pt-2">
+                  {/* Collapsible Advanced Runtime Options */}
+                  <div className="border-t border-zinc-100 pt-3">
                     <button
                       type="button"
-                      onClick={() => handleDeleteNode(selectedNode.id)}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-[12px] font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
+                      onClick={() => setShowAdvancedSection((v) => !v)}
+                      className="flex w-full items-center justify-between text-left text-[11.5px] font-semibold text-zinc-600 hover:text-zinc-900 cursor-pointer"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>删除此节点</span>
+                      <span className="inline-flex items-center gap-1">
+                        <span>高级设置（权限 / 目录 / 超时 / 依赖）</span>
+                        {showAdvancedSection ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                      </span>
                     </button>
+                    {showAdvancedSection && (
+                      <div className="mt-3 space-y-3.5">
+                        {(selectedKind === "agent" || selectedKind === "loop") && (
+                          <div className="space-y-1.5">
+                            <label className="text-[11px] font-medium text-zinc-500">执行权限级别</label>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              {(
+                                [
+                                  { id: "readonly", label: "只读分析" },
+                                  { id: "workspace-write", label: "工作区可写" },
+                                  { id: "auto", label: "全自动" },
+                                ] as const
+                              ).map((m) => (
+                                <button
+                                  key={m.id}
+                                  type="button"
+                                  onClick={() => handleUpdateNode(selectedNode.id, { permissionMode: m.id })}
+                                  className={`rounded-xl border py-1.5 text-[11.5px] font-medium cursor-pointer ${
+                                    (selectedNode.permissionMode ?? "workspace-write") === m.id
+                                      ? "border-zinc-900 bg-zinc-900 text-white"
+                                      : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                                  }`}
+                                >
+                                  {m.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="text-[11px] font-medium text-zinc-500">执行目录（留空跟随当前工作区）</label>
+                            {window.dancoderDesktop?.pickFolder && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const picked = await window.dancoderDesktop?.pickFolder();
+                                  if (picked) {
+                                    handleUpdateNode(selectedNode.id, { cwd: picked });
+                                    toast.success(`已设置节点执行目录：${picked}`);
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[10.5px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                              >
+                                <FolderOpen className="h-3 w-3 text-zinc-500" />
+                                <span>选择文件夹...</span>
+                              </button>
+                            )}
+                          </div>
+                          <input
+                            type="text"
+                            spellCheck={false}
+                            value={selectedNode.cwd ?? ""}
+                            onChange={(e) => handleUpdateNode(selectedNode.id, { cwd: e.target.value })}
+                            placeholder={hints.workspaceRoot ? `默认跟随：${hints.workspaceRoot}` : "留空默认跟随当前工作区"}
+                            className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[11.5px] text-zinc-800 outline-none focus:border-zinc-400"
+                          />
+                          {hints.dirs.length > 1 && (
+                            <div className="flex flex-wrap gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleUpdateNode(selectedNode.id, { cwd: "" })}
+                                className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] cursor-pointer ${
+                                  !(selectedNode.cwd ?? "")
+                                    ? "border-zinc-900 bg-zinc-900 text-white"
+                                    : "border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100"
+                                }`}
+                              >
+                                根目录
+                              </button>
+                              {hints.dirs
+                                .filter(Boolean)
+                                .slice(0, 8)
+                                .map((d) => (
+                                  <button
+                                    key={d}
+                                    type="button"
+                                    onClick={() => handleUpdateNode(selectedNode.id, { cwd: d })}
+                                    className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] cursor-pointer ${
+                                      selectedNode.cwd === d
+                                        ? "border-zinc-900 bg-zinc-900 text-white"
+                                        : "border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100"
+                                    }`}
+                                  >
+                                    ./{d}
+                                  </button>
+                                ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-zinc-500">超时时间（秒）</label>
+                          <input
+                            type="number"
+                            min={5}
+                            max={1800}
+                            value={Math.round((selectedNode.timeoutMs ?? 180_000) / 1000)}
+                            onChange={(e) =>
+                              handleUpdateNode(selectedNode.id, {
+                                timeoutMs: Math.max(5, Number(e.target.value) || 180) * 1000,
+                              })
+                            }
+                            className="w-full rounded-xl border border-zinc-200 px-3 py-1.5 font-mono text-[12px] outline-none"
+                          />
+                        </div>
+
+                        {selectedKind !== "start" && (
+                          <div className="space-y-1.5">
+                            <label className="text-[11px] font-medium text-zinc-500">上游依赖节点</label>
+                            <div className="flex flex-wrap gap-1.5">
+                              {draft.nodes
+                                .filter((n) => n.id !== selectedNode.id)
+                                .map((other) => {
+                                  const checked = (selectedNode.dependsOn ?? []).includes(other.id);
+                                  return (
+                                    <button
+                                      key={other.id}
+                                      type="button"
+                                      onClick={() => handleToggleDep(selectedNode, other.id)}
+                                      className={`rounded-lg border px-2 py-1 text-[11px] cursor-pointer ${
+                                        checked
+                                          ? "border-zinc-900 bg-zinc-900 text-white"
+                                          : "border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100"
+                                      }`}
+                                    >
+                                      {other.name}
+                                    </button>
+                                  );
+                                })}
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="pt-1">
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteNode(selectedNode.id)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-[12px] font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>删除此节点</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                </div>
+
+                  {/* Dify-style "下一步" Direct Downstream Card */}
+                  {selectedKind !== "end" && (
+                    <div className="space-y-2 border-t border-zinc-100 pt-3">
+                      <div>
+                        <div className="text-[12px] font-semibold text-zinc-800">下一步</div>
+                        <div className="text-[10.5px] text-zinc-400">查看或添加此工作流中的下一个节点</div>
+                      </div>
+                      <div className="space-y-1.5">
+                        {downstreamNodes.map((dn) => (
+                          <button
+                            key={dn.id}
+                            type="button"
+                            onClick={() => setSelectedNodeId(dn.id)}
+                            className="flex w-full items-center justify-between rounded-xl border border-zinc-200 bg-white px-3 py-2 text-left text-[12px] font-medium text-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-blue-300 hover:bg-blue-50/30 cursor-pointer"
+                          >
+                            <span className="truncate">{dn.name}</span>
+                            <span className="font-mono text-[10px] text-zinc-400">{getKindMeta(dn.kind ?? "agent").label}</span>
+                          </button>
+                        ))}
+                        <div className="relative">
+                          <div className="flex gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setNextStepMenuOpen((v) => !v)}
+                              className="flex flex-1 items-center justify-center gap-1 rounded-xl border border-dashed border-zinc-300 bg-zinc-50/70 py-2 text-[11.5px] font-medium text-zinc-600 hover:border-blue-400 hover:bg-blue-50/40 hover:text-blue-700 cursor-pointer"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              <span>{downstreamNodes.length > 0 ? "添加并行下游节点" : "选择下一个节点"}</span>
+                            </button>
+                          </div>
+                          {nextStepMenuOpen && (
+                            <div className="mt-1.5 grid grid-cols-2 gap-1 rounded-xl border border-zinc-200 bg-white p-1.5 shadow-lg">
+                              {NODE_KIND_MENU.filter((x) => x.kind !== "start").map((opt) => (
+                                <button
+                                  key={opt.kind}
+                                  type="button"
+                                  onClick={() => {
+                                    setNextStepMenuOpen(false);
+                                    handleCreateNode(opt.kind, selectedNode.id);
+                                  }}
+                                  className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] text-zinc-700 hover:bg-blue-50 hover:text-blue-700 cursor-pointer"
+                                >
+                                  <opt.Icon className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                                  <span className="truncate">{opt.label}</span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
 
-              {inspectorTab === "output" && (
+              {inspectorTab === "last_run" && (
                 <div className="space-y-3">
                   <div className="space-y-1">
                     <label className="text-[11px] font-medium text-zinc-500">单步试跑模拟上游输入（可选）</label>
@@ -3405,7 +3636,10 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                             </button>
                             <button
                               type="button"
-                              onClick={() => setInspectorTab("advanced")}
+                              onClick={() => {
+                                setInspectorTab("settings");
+                                setShowAdvancedSection(true);
+                              }}
                               className="rounded-lg border border-rose-200 bg-white px-2 py-1 text-[10.5px] text-rose-700 hover:bg-rose-100 cursor-pointer"
                             >
                               调重试/兜底策略
@@ -3452,6 +3686,38 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                           >
                             复制路径
                           </button>
+                        </div>
+                      )}
+
+                      {/* Coze/Dify-style Structured Output Fields Table */}
+                      {selectedResult.outputs && Object.keys(selectedResult.outputs).length > 0 && (
+                        <div className="space-y-1.5 rounded-xl border border-zinc-200 bg-zinc-50/70 p-2.5">
+                          <div className="text-[11px] font-semibold text-zinc-700">结构化输出字段（下游可按字段引用）</div>
+                          <div className="space-y-1">
+                            {Object.entries(selectedResult.outputs).map(([k, v]) => {
+                              const isArr = Array.isArray(v);
+                              const strVal = isArr
+                                ? (v as unknown[]).length > 0
+                                  ? (v as unknown[]).join(", ")
+                                  : "(空列表)"
+                                : typeof v === "boolean"
+                                  ? v
+                                    ? "true"
+                                    : "false"
+                                  : String(v ?? "");
+                              return (
+                                <div
+                                  key={k}
+                                  className="flex items-start justify-between gap-2 rounded-lg border border-zinc-200/80 bg-white px-2 py-1 text-[10.5px]"
+                                >
+                                  <span className="shrink-0 font-mono font-semibold text-blue-700">{k}</span>
+                                  <span className="line-clamp-2 break-all text-right font-mono text-zinc-600">
+                                    {strVal || "(空)"}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
                       )}
 
@@ -3553,6 +3819,213 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                   )}
                 </div>
               )}
+            </div>
+          </div>
+        )}
+        {/* Dify-style Right Preview / Chat Test Runner Panel */}
+        {previewOpen && (
+          <div className="flex w-[420px] shrink-0 flex-col border-l border-zinc-200 bg-white shadow-lg">
+            <div className="flex items-center justify-between border-b border-zinc-200 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-blue-600 text-white">
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                </span>
+                <div>
+                  <div className="text-[13px] font-semibold text-zinc-900">预览运行</div>
+                  <div className="text-[10.5px] text-zinc-400">{draft.name}</div>
+                </div>
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  title="清空本次预览状态"
+                  onClick={() => {
+                    resetRunVisuals();
+                    setLastRunReport(null);
+                  }}
+                  className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewOpen(false)}
+                  className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            {startFields.length > 0 && (
+              <div className="space-y-2 border-b border-zinc-100 bg-zinc-50/70 px-4 py-3">
+                <div className="text-[11px] font-semibold text-zinc-700">输入参数（开始节点表单）</div>
+                <div className="space-y-1.5">
+                  {startFields.map((f) => (
+                    <div key={f.key} className="space-y-0.5">
+                      <label className="text-[10.5px] font-medium text-zinc-500">{f.label || f.key}</label>
+                      <input
+                        type="text"
+                        value={formInputs[f.key] ?? ""}
+                        onChange={(e) => setFormInputs((prev) => ({ ...prev, [f.key]: e.target.value }))}
+                        placeholder={f.defaultValue ? `默认：${f.defaultValue}` : `填写 ${f.label || f.key}...`}
+                        className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] outline-none focus:border-blue-400"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex-1 space-y-3 overflow-y-auto p-4">
+              {!running && Object.keys(liveStates).length === 0 && !lastRunReport ? (
+                <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-[12px] text-zinc-400">
+                  <Workflow className="h-8 w-8 text-zinc-300" />
+                  <p>在下方输入任务目标，像对话一样实时预览整条工作流的执行过程与最终交付结果。</p>
+                </div>
+              ) : (
+                <>
+                  {goal.trim() && (
+                    <div className="flex justify-end">
+                      <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-blue-600 px-3.5 py-2 text-[12.5px] text-white shadow-sm">
+                        {goal}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Live node step trace */}
+                  <div className="space-y-1.5 rounded-2xl border border-zinc-200 bg-zinc-50/70 p-3">
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-zinc-700">
+                      <span>{running ? "正在执行节点..." : "执行轨迹（点击节点查看输入/输出）"}</span>
+                      {running && <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />}
+                    </div>
+                    <div className="space-y-1">
+                      {draft.nodes.map((n) => {
+                        const st = liveStates[n.id] ?? liveResults[n.id]?.status ?? "idle";
+                        const res = liveResults[n.id];
+                        const prog = liveProgress[n.id];
+                        return (
+                          <button
+                            key={n.id}
+                            type="button"
+                            onClick={() => {
+                              setPreviewOpen(false);
+                              setSelectedNodeId(n.id);
+                              setInspectorTab("last_run");
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded-lg border border-zinc-200/70 bg-white px-2.5 py-1.5 text-left text-[11.5px] hover:border-blue-300 cursor-pointer"
+                          >
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              {st === "running" ? (
+                                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-600" />
+                              ) : st === "done" ? (
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                              ) : st === "error" ? (
+                                <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
+                              ) : st === "skipped" ? (
+                                <SkipForward className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                              ) : (
+                                <Circle className="h-3.5 w-3.5 shrink-0 text-zinc-300" />
+                              )}
+                              <span className="truncate font-medium text-zinc-800">{n.name}</span>
+                              {prog && st === "running" && (
+                                <span className="truncate text-[10px] text-blue-600">{prog}</span>
+                              )}
+                            </div>
+                            {res && (
+                              <span className="shrink-0 font-mono text-[10px] text-zinc-400">
+                                {(res.durationMs / 1000).toFixed(1)}s
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Final reply bubble */}
+                  {!running && lastRunReport && (
+                    <div className="space-y-2 rounded-2xl border border-zinc-200 bg-white p-3.5 shadow-sm">
+                      <div className="flex items-center justify-between border-b border-zinc-100 pb-2 text-[11px]">
+                        <span className={lastRunReport.ok ? "font-semibold text-emerald-700" : "font-semibold text-rose-700"}>
+                          {lastRunReport.ok ? "✅ 最终交付回复" : "❌ 执行含失败节点"}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard.writeText(resolvedFinalOutput || "");
+                              toast.success("已复制最终回复");
+                            }}
+                            className="rounded border border-zinc-200 px-1.5 py-0.5 text-[10px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+                          >
+                            复制
+                          </button>
+                          {onSendToChat && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSendToChat(`【工作流「${lastRunReport.workflowName}」结果】\n${resolvedFinalOutput}`);
+                                toast.success("已带入主对话输入框");
+                              }}
+                              className="rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                            >
+                              发回对话
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <div className="text-[12.5px]">
+                        {resolvedFinalOutput ? (
+                          <MarkdownView content={resolvedFinalOutput} />
+                        ) : (
+                          <span className="text-rose-600">
+                            {failedNodes[0]?.error || "本次运行未产出最终文本，请点击上方节点查看报错。"}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            <div className="border-t border-zinc-200 bg-zinc-50/70 p-3">
+              <div className="flex items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 focus-within:border-blue-400">
+                <input
+                  type="text"
+                  value={goal}
+                  onChange={(e) => setGoal(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (isPlainEnter(e)) {
+                      e.preventDefault();
+                      void handleRunPipeline();
+                    }
+                  }}
+                  placeholder="输入任务目标，回车运行工作流..."
+                  className="min-w-0 flex-1 bg-transparent text-[12px] text-zinc-800 placeholder:text-zinc-400 outline-none"
+                />
+                {running ? (
+                  <button
+                    type="button"
+                    onClick={handleStopPipeline}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-rose-700 cursor-pointer"
+                  >
+                    <Square className="h-3 w-3 fill-current" />
+                    <span>停止</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!goal.trim()}
+                    onClick={() => void handleRunPipeline()}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-blue-700 disabled:opacity-45 cursor-pointer"
+                  >
+                    <Play className="h-3 w-3 fill-current" />
+                    <span>运行</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -3672,7 +4145,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                           type="button"
                           onClick={() => {
                             setSelectedNodeId(n.nodeId);
-                            setInspectorTab("output");
+                            setInspectorTab("last_run");
                             setResultDrawerOpen(false);
                           }}
                           className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium cursor-pointer ${

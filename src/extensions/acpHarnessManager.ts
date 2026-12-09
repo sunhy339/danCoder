@@ -62,10 +62,24 @@ export interface AcpWorkflowNode {
   shellCommand?: string;
   /** Human approval prompt when kind === "approval". */
   approvalPrompt?: string;
+  /** Optional explicit context variable reference (e.g. "{{node.design.text}}" or "{{node.code.git_diff}}"). */
+  contextVariable?: string;
+  /** Optional explicit variable reference for condition evaluation (default: "{{prev_output}}"). */
+  conditionVariable?: string;
   /** Condition pattern when kind === "condition". */
   conditionPattern?: string;
   /** Condition match mode when kind === "condition" (default: "contains"). */
-  conditionMode?: "contains" | "not_contains" | "regex" | "non_empty" | "equals";
+  conditionMode?:
+    | "contains"
+    | "not_contains"
+    | "regex"
+    | "non_empty"
+    | "equals"
+    | "not_equals"
+    | "gt"
+    | "lt"
+    | "is_true"
+    | "is_false";
   /** Loop self-healing settings when kind === "loop". */
   loopMaxIterations?: number;
   loopVerifyCommand?: string;
@@ -110,6 +124,8 @@ export interface AcpNodeRunResult {
   output: string;
   /** Rendered input / prompt / command actually received by this node (truncated to 8KB for UI inspection). */
   renderedInput?: string;
+  /** Typed structured output fields produced by this node (e.g. text, changed_files, git_diff, exit_code, passed). */
+  outputs?: Record<string, unknown>;
   /** Optional workspace-relative file path written by an End node. */
   outputFilePath?: string;
   error?: string;
@@ -509,6 +525,58 @@ export function parsePipeShorthand(raw: string): { agents: string[]; goal: strin
   return { agents, goal };
 }
 
+function formatStructuredValue(val: unknown): string {
+  if (val === undefined || val === null) return "";
+  if (typeof val === "string") return val;
+  if (typeof val === "number" || typeof val === "boolean") return String(val);
+  if (Array.isArray(val)) {
+    return val.map((item) => (typeof item === "string" ? item : JSON.stringify(item))).join("\n");
+  }
+  try {
+    return JSON.stringify(val, null, 2);
+  } catch {
+    return String(val);
+  }
+}
+
+function getWorkspaceGitSnapshot(cwd: string): { branch: string; changedFiles: string[]; diff: string } {
+  try {
+    const branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+      cwd,
+      encoding: "utf8",
+      timeout: 2500,
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    const statusRaw = execFileSync("git", ["status", "--porcelain"], {
+      cwd,
+      encoding: "utf8",
+      timeout: 2500,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const changedFiles = statusRaw
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .map((l) => l.replace(/^[MADRCU?!]{1,2}\s+/, "").trim())
+      .filter(Boolean)
+      .slice(0, 60);
+    let diff = "";
+    if (changedFiles.length > 0) {
+      const rawDiff = execFileSync("git", ["diff", "--no-color"], {
+        cwd,
+        encoding: "utf8",
+        timeout: 3000,
+        maxBuffer: 256 * 1024,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+      diff = rawDiff.length > 12_000 ? `${rawDiff.slice(0, 12_000)}\n...(diff 已截断)` : rawDiff;
+    }
+    return { branch, changedFiles, diff };
+  } catch {
+    return { branch: "", changedFiles: [], diff: "" };
+  }
+}
+
 function renderNodePrompt(
   template: string,
   goal: string,
@@ -516,6 +584,9 @@ function renderNodePrompt(
   directDeps: readonly string[],
   extra?: {
     inputs?: Readonly<Record<string, string>>;
+    structuredOutputsById?: ReadonlyMap<string, Record<string, unknown>>;
+    sysContext?: { workspace: string; branch: string; changedFiles: string[] };
+    contextValue?: string;
     loopIteration?: number;
     loopLastError?: string;
     iterItem?: string;
@@ -534,15 +605,25 @@ function renderNodePrompt(
       : "";
 
   let rendered = template
-    .replace(/\{\{\s*goal\s*\}\}/g, goal)
+    .replace(/\{\{\s*(?:goal|sys\.goal)\s*\}\}/g, goal)
+    .replace(/\{\{\s*sys\.workspace\s*\}\}/g, extra?.sysContext?.workspace ?? "")
+    .replace(/\{\{\s*sys\.branch\s*\}\}/g, extra?.sysContext?.branch ?? "")
+    .replace(/\{\{\s*sys\.changed_files\s*\}\}/g, (extra?.sysContext?.changedFiles ?? []).join("\n"))
+    .replace(/\{\{\s*context\s*\}\}/g, extra?.contextValue ?? "")
     .replace(/\{\{\s*prev_output\s*\}\}/g, prevOutput)
     .replace(/\{\{\s*loop\.iteration\s*\}\}/g, String(extra?.loopIteration ?? 1))
     .replace(/\{\{\s*loop\.last_error\s*\}\}/g, extra?.loopLastError ?? "")
     .replace(/\{\{\s*iter\.item\s*\}\}/g, extra?.iterItem ?? "")
     .replace(/\{\{\s*iter\.index\s*\}\}/g, String(extra?.iterIndex ?? 0));
 
-  rendered = rendered.replace(/\{\{\s*node\.([a-zA-Z0-9_-]+)\.output\s*\}\}/g, (_m, id: string) => {
-    return outputsById.get(id) ?? "";
+  rendered = rendered.replace(/\{\{\s*node\.([a-zA-Z0-9_-]+)\.([a-zA-Z0-9_-]+)\s*\}\}/g, (_m, id: string, field: string) => {
+    if (field === "output") return outputsById.get(id) ?? "";
+    const bag = extra?.structuredOutputsById?.get(id);
+    if (bag && Object.prototype.hasOwnProperty.call(bag, field)) {
+      return formatStructuredValue(bag[field]);
+    }
+    if (field === "text") return outputsById.get(id) ?? "";
+    return "";
   });
 
   rendered = rendered.replace(/\{\{\s*input\.([a-zA-Z0-9_-]+)\s*\}\}/g, (_m, key: string) => {
@@ -1008,6 +1089,8 @@ export class AcpHarnessManager {
     opts: {
       runId: string;
       inputs?: Readonly<Record<string, string>>;
+      structuredOutputsById?: ReadonlyMap<string, Record<string, unknown>>;
+      sysContext?: { workspace: string; branch: string; changedFiles: string[] };
       depth?: number;
       abortSignal?: AbortSignal;
       emit?: (ev: AcpPipelineProgressEvent) => void;
@@ -1017,7 +1100,20 @@ export class AcpHarnessManager {
     const deps = node.dependsOn ?? [];
     const nodeStart = Date.now();
     const maxAttempts = Math.min(4, Math.max(1, (node.retries ?? 0) + 1));
-    const renderExtra = { inputs: opts.inputs };
+    const baseSysContext = opts.sysContext ?? { workspace: this.workspaceRoot, branch: "", changedFiles: [] };
+    const resolvedContextVal = node.contextVariable?.trim()
+      ? renderNodePrompt(node.contextVariable.trim(), goal, outputsById, deps, {
+          inputs: opts.inputs,
+          structuredOutputsById: opts.structuredOutputsById,
+          sysContext: baseSysContext,
+        })
+      : "";
+    const renderExtra = {
+      inputs: opts.inputs,
+      structuredOutputsById: opts.structuredOutputsById,
+      sysContext: baseSysContext,
+      contextValue: resolvedContextVal,
+    };
 
     opts.emit?.({ type: "node_start", nodeId: node.id, name: node.name, agent: kind === "agent" ? node.agent : kind });
 
@@ -1040,6 +1136,14 @@ export class AcpHarnessManager {
             status: "done",
             renderedInput: lastRenderedInput,
             output: summary,
+            outputs: {
+              goal,
+              workspace: baseSysContext.workspace,
+              branch: baseSysContext.branch,
+              changed_files: baseSysContext.changedFiles,
+              ...(opts.inputs ?? {}),
+              isSuccess: true,
+            },
             durationMs: Date.now() - nodeStart,
           };
           opts.emit?.({ type: "node_done", result: doneRes });
@@ -1071,6 +1175,11 @@ export class AcpHarnessManager {
             status: "done",
             renderedInput: lastRenderedInput,
             output: merged,
+            outputs: {
+              text: merged,
+              branch_count: available.length,
+              isSuccess: true,
+            },
             durationMs: Date.now() - nodeStart,
           };
           opts.emit?.({ type: "node_done", result: doneRes });
@@ -1078,7 +1187,7 @@ export class AcpHarnessManager {
         }
 
         if (kind === "end") {
-          const tpl = (node.promptTemplate ?? "").trim() || "{{prev_output}}";
+          const tpl = (node.promptTemplate ?? "").trim() || node.contextVariable?.trim() || "{{prev_output}}";
           const finalOutput = renderNodePrompt(tpl, goal, outputsById, deps, renderExtra);
           lastRenderedInput = clipInput(finalOutput);
           let fileNote = "";
@@ -1101,6 +1210,11 @@ export class AcpHarnessManager {
             renderedInput: lastRenderedInput,
             outputFilePath: outRel || undefined,
             output: `${finalOutput}${fileNote}`,
+            outputs: {
+              text: finalOutput,
+              output_file: outRel || "",
+              isSuccess: true,
+            },
             durationMs: Date.now() - nodeStart,
           };
           opts.emit?.({ type: "node_done", result: doneRes });
@@ -1125,39 +1239,64 @@ export class AcpHarnessManager {
           ]
             .filter(Boolean)
             .join("\n");
-          if (res.exitCode !== 0) {
+          if (res.exitCode !== 0 && !node.continueOnError) {
             throw new Error(`命令退出码 ${res.exitCode}\n${combined.slice(0, 1500)}`);
           }
           const doneRes: AcpNodeRunResult = {
             nodeId: node.id,
             name: node.name,
             agent: "shell",
-            status: "done",
+            status: res.exitCode === 0 ? "done" : "error",
             renderedInput: lastRenderedInput,
             output: combined,
+            error: res.exitCode === 0 ? undefined : `命令退出码 ${res.exitCode}`,
+            outputs: {
+              exit_code: res.exitCode,
+              stdout: res.stdout,
+              stderr: res.stderr,
+              passed: res.exitCode === 0,
+              text: combined,
+              isSuccess: res.exitCode === 0,
+              errorBody: res.exitCode === 0 ? "" : res.stderr || combined.slice(0, 1000),
+            },
             durationMs: Date.now() - nodeStart,
           };
-          opts.emit?.({ type: "node_done", result: doneRes });
+          opts.emit?.({ type: res.exitCode === 0 ? "node_done" : "node_error", result: doneRes });
           return doneRes;
         }
 
         if (kind === "condition") {
-          const upstreamText = renderNodePrompt("{{prev_output}}", goal, outputsById, deps, renderExtra) || goal;
+          const varExpr = (node.conditionVariable ?? "").trim() || "{{prev_output}}";
+          const targetVal = renderNodePrompt(varExpr, goal, outputsById, deps, renderExtra) || (varExpr === "{{prev_output}}" ? goal : "");
           const pattern = (node.conditionPattern ?? "").trim();
           const mode = node.conditionMode ?? "contains";
-          lastRenderedInput = clipInput(`判断规则：${mode}${pattern ? ` ("${pattern}")` : ""}\n\n[待判断的上游文本]\n${upstreamText}`);
+          lastRenderedInput = clipInput(
+            `判断变量：${varExpr}\n判断规则：${mode}${pattern ? ` ("${pattern}")` : ""}\n\n[变量实际值]\n${targetVal}`,
+          );
           let matched = true;
           if (mode === "non_empty") {
-            matched = upstreamText.trim().length > 0;
+            matched = targetVal.trim().length > 0;
+          } else if (mode === "is_true") {
+            const low = targetVal.trim().toLowerCase();
+            matched = low === "true" || low === "1" || low === "yes" || low === "pass";
+          } else if (mode === "is_false") {
+            const low = targetVal.trim().toLowerCase();
+            matched = low === "false" || low === "0" || low === "no" || low === "" || low === "fail";
           } else if (pattern) {
             if (mode === "contains") {
-              matched = upstreamText.toLowerCase().includes(pattern.toLowerCase());
+              matched = targetVal.toLowerCase().includes(pattern.toLowerCase());
             } else if (mode === "not_contains") {
-              matched = !upstreamText.toLowerCase().includes(pattern.toLowerCase());
+              matched = !targetVal.toLowerCase().includes(pattern.toLowerCase());
             } else if (mode === "equals") {
-              matched = upstreamText.trim().toLowerCase() === pattern.toLowerCase();
+              matched = targetVal.trim().toLowerCase() === pattern.toLowerCase();
+            } else if (mode === "not_equals") {
+              matched = targetVal.trim().toLowerCase() !== pattern.toLowerCase();
+            } else if (mode === "gt") {
+              matched = Number(targetVal.trim()) > Number(pattern);
+            } else if (mode === "lt") {
+              matched = Number(targetVal.trim()) < Number(pattern);
             } else if (mode === "regex") {
-              matched = new RegExp(pattern, "i").test(upstreamText);
+              matched = new RegExp(pattern, "i").test(targetVal);
             }
           }
           const branchResult: "true" | "false" = matched ? "true" : "false";
@@ -1168,7 +1307,13 @@ export class AcpHarnessManager {
             status: "done",
             branchResult,
             renderedInput: lastRenderedInput,
-            output: upstreamText,
+            output: targetVal,
+            outputs: {
+              matched,
+              branch: branchResult,
+              text: targetVal,
+              isSuccess: true,
+            },
             durationMs: Date.now() - nodeStart,
           };
           opts.emit?.({ type: "node_done", result: doneRes });
@@ -1266,6 +1411,7 @@ export class AcpHarnessManager {
             throw new Error(`自愈循环达到上限 (${maxIter} 轮) 仍未通过验证：\n${loopLastError.slice(0, 1200)}`);
           }
 
+          const gitAfterLoop = getWorkspaceGitSnapshot(cwd);
           const doneRes: AcpNodeRunResult = {
             nodeId: node.id,
             name: node.name,
@@ -1274,6 +1420,16 @@ export class AcpHarnessManager {
             iterations: actualIter,
             renderedInput: lastRenderedInput || undefined,
             output: summary,
+            outputs: {
+              text: lastAgentText || summary,
+              passed,
+              iterations: actualIter,
+              last_verify_output: lastVerifyOut,
+              changed_files: gitAfterLoop.changedFiles,
+              git_diff: gitAfterLoop.diff,
+              isSuccess: passed,
+              errorBody: passed ? "" : loopLastError,
+            },
             durationMs: Date.now() - nodeStart,
           };
           opts.emit?.({ type: "node_done", result: doneRes });
@@ -1320,6 +1476,12 @@ export class AcpHarnessManager {
             output: decision.note
               ? `[人工已批准] ${decision.note}\n\n${upstreamPreview}`
               : upstreamPreview || "[人工已批准继续]",
+            outputs: {
+              approved: true,
+              note: decision.note ?? "",
+              text: upstreamPreview,
+              isSuccess: true,
+            },
             durationMs: Date.now() - nodeStart,
           };
           opts.emit?.({ type: "node_done", result: doneRes });
@@ -1369,6 +1531,13 @@ export class AcpHarnessManager {
             status: "done",
             renderedInput: lastRenderedInput,
             output: res.output,
+            outputs: {
+              output: res.output,
+              text: res.output,
+              ok: res.ok,
+              isSuccess: res.ok,
+              errorBody: res.ok ? "" : res.output,
+            },
             durationMs: Date.now() - nodeStart,
           };
           opts.emit?.({ type: "node_done", result: doneRes });
@@ -1387,12 +1556,22 @@ export class AcpHarnessManager {
           if (!res.ok) {
             throw new Error(res.markdown || "对抗代码审查执行失败");
           }
+          const issueMatches = res.markdown.match(/(?:^|\n)\s*(?:[-*]|\d+\.)\s*(?:\*\*\[?(?:P0|P1|P2|高危|中危|严重|问题|缺陷|Bug))/gi);
+          const issueCount = issueMatches ? issueMatches.length : 0;
           const doneRes: AcpNodeRunResult = {
             nodeId: node.id,
             name: node.name,
             agent: "review",
             status: "done",
+            renderedInput: clipInput(`reviewRef=${node.reviewRef || "(当前工作区)"} · staged=${Boolean(node.reviewStaged)}`),
             output: res.markdown,
+            outputs: {
+              report: res.markdown,
+              text: res.markdown,
+              passed: issueCount === 0,
+              issue_count: issueCount,
+              isSuccess: true,
+            },
             durationMs: Date.now() - nodeStart,
           };
           opts.emit?.({ type: "node_done", result: doneRes });
@@ -1509,7 +1688,10 @@ export class AcpHarnessManager {
         }
 
         // Default: kind === "agent"
-        const rendered = renderNodePrompt(node.promptTemplate || "{{goal}}", goal, outputsById, deps, renderExtra);
+        let rendered = renderNodePrompt(node.promptTemplate || "{{goal}}", goal, outputsById, deps, renderExtra);
+        if (resolvedContextVal && !(node.promptTemplate || "").includes("{{context}}")) {
+          rendered = `<context>\n${resolvedContextVal}\n</context>\n\n${rendered}`;
+        }
         lastRenderedInput = clipInput(rendered);
         const prompt = `${buildPermissionPrefix(node.permissionMode)}${rendered}`;
         const cwd = this.resolveNodeCwd(node.cwd);
@@ -1520,6 +1702,8 @@ export class AcpHarnessManager {
           model: node.model,
           abortSignal: opts.abortSignal,
         });
+        const gitSnap = getWorkspaceGitSnapshot(cwd);
+        const durationMs = Date.now() - nodeStart;
         const doneRes: AcpNodeRunResult = {
           nodeId: node.id,
           name: node.name,
@@ -1527,7 +1711,15 @@ export class AcpHarnessManager {
           status: "done",
           renderedInput: lastRenderedInput,
           output: res.text,
-          durationMs: Date.now() - nodeStart,
+          outputs: {
+            text: res.text,
+            changed_files: gitSnap.changedFiles,
+            git_diff: gitSnap.diff,
+            duration_ms: durationMs,
+            isSuccess: true,
+            errorBody: "",
+          },
+          durationMs,
           sessionId: res.sessionId,
         };
         opts.emit?.({ type: "node_done", result: doneRes });
@@ -1548,6 +1740,7 @@ export class AcpHarnessManager {
       }
     }
 
+    const errMsg = maxAttempts > 1 ? `[重试 ${maxAttempts - 1} 次后失败] ${lastError}` : lastError;
     const errRes: AcpNodeRunResult = {
       nodeId: node.id,
       name: node.name,
@@ -1555,7 +1748,12 @@ export class AcpHarnessManager {
       status: "error",
       renderedInput: lastRenderedInput || undefined,
       output: "",
-      error: maxAttempts > 1 ? `[重试 ${maxAttempts - 1} 次后失败] ${lastError}` : lastError,
+      outputs: {
+        text: "",
+        isSuccess: false,
+        errorBody: errMsg,
+      },
+      error: errMsg,
       durationMs: Date.now() - nodeStart,
     };
     opts.emit?.({ type: "node_error", result: errRes });
@@ -1659,6 +1857,13 @@ export class AcpHarnessManager {
 
     const resultsById = new Map<string, AcpNodeRunResult>();
     const outputsById = new Map<string, string>();
+    const structuredOutputsById = new Map<string, Record<string, unknown>>();
+    const initialGit = getWorkspaceGitSnapshot(this.workspaceRoot);
+    const sysContext = {
+      workspace: this.workspaceRoot,
+      branch: initialGit.branch,
+      changedFiles: initialGit.changedFiles,
+    };
     const orderedResults: AcpNodeRunResult[] = [];
 
     while (remaining.size > 0) {
@@ -1762,6 +1967,8 @@ export class AcpHarnessManager {
           return this.executeSingleNode(node, opts.goal, outputsById, {
             runId,
             inputs: mergedInputs,
+            structuredOutputsById,
+            sysContext,
             depth: opts.depth ?? 0,
             abortSignal: runAbort.signal,
             emit,
@@ -1772,10 +1979,22 @@ export class AcpHarnessManager {
       for (const r of waveResults) {
         resultsById.set(r.nodeId, r);
         const srcNode = opts.nodes.find((x) => x.id === r.nodeId);
+        if (r.outputs) {
+          structuredOutputsById.set(r.nodeId, r.outputs);
+        } else if (r.status === "done") {
+          structuredOutputsById.set(r.nodeId, { text: r.output, isSuccess: true });
+        }
         if (r.status === "done") {
           outputsById.set(r.nodeId, r.output);
         } else if (r.status === "error" && srcNode?.continueOnError) {
           outputsById.set(r.nodeId, `FAIL: ${r.error || r.output || "节点执行失败"}`);
+          if (!structuredOutputsById.has(r.nodeId)) {
+            structuredOutputsById.set(r.nodeId, {
+              text: `FAIL: ${r.error || r.output || "节点执行失败"}`,
+              isSuccess: false,
+              errorBody: r.error || "节点执行失败",
+            });
+          }
         }
         orderedResults.push(r);
       }

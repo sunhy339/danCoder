@@ -72,11 +72,94 @@ export const AGENT_ROLE_PRESETS: AgentRolePreset[] = [
   },
 ];
 
+export type OutputFieldType = "String" | "Number" | "Boolean" | "Array[File]" | "Object";
+
+export interface OutputFieldSpec {
+  key: string;
+  type: OutputFieldType;
+  desc: string;
+}
+
+export const SYSTEM_OUTPUT_SCHEMA: OutputFieldSpec[] = [
+  { key: "sys.goal", type: "String", desc: "本次流水线的任务目标" },
+  { key: "sys.workspace", type: "String", desc: "当前工作区根目录路径" },
+  { key: "sys.branch", type: "String", desc: "当前 Git 分支名" },
+  { key: "sys.changed_files", type: "Array[File]", desc: "运行前工作区已改动文件列表" },
+];
+
+export const NODE_OUTPUT_SCHEMA: Record<WorkflowNodeKind, OutputFieldSpec[]> = {
+  start: [
+    { key: "goal", type: "String", desc: "用户输入的任务目标" },
+    { key: "workspace", type: "String", desc: "当前工作区路径" },
+    { key: "branch", type: "String", desc: "当前 Git 分支" },
+    { key: "changed_files", type: "Array[File]", desc: "当前改动文件列表" },
+  ],
+  agent: [
+    { key: "text", type: "String", desc: "Agent 最终结论与回复内容" },
+    { key: "changed_files", type: "Array[File]", desc: "本节点修改或新建的文件清单" },
+    { key: "git_diff", type: "String", desc: "本节点产生的代码变更 Diff" },
+    { key: "duration_ms", type: "Number", desc: "节点执行耗时（毫秒）" },
+    { key: "isSuccess", type: "Boolean", desc: "是否执行成功" },
+    { key: "errorBody", type: "String", desc: "失败时的错误详情（异常兜底时可用）" },
+  ],
+  loop: [
+    { key: "text", type: "String", desc: "自愈循环最终总结" },
+    { key: "passed", type: "Boolean", desc: "验证命令是否通过" },
+    { key: "iterations", type: "Number", desc: "实际执行的循环轮数" },
+    { key: "last_verify_output", type: "String", desc: "最后一轮验证命令输出日志" },
+    { key: "changed_files", type: "Array[File]", desc: "循环中改动的文件清单" },
+    { key: "git_diff", type: "String", desc: "循环产生的代码 Diff" },
+  ],
+  shell: [
+    { key: "exit_code", type: "Number", desc: "命令退出码（0 表示成功）" },
+    { key: "stdout", type: "String", desc: "标准输出内容" },
+    { key: "stderr", type: "String", desc: "标准错误输出" },
+    { key: "passed", type: "Boolean", desc: "退出码是否为 0" },
+    { key: "text", type: "String", desc: "完整命令与输出日志" },
+  ],
+  condition: [
+    { key: "matched", type: "Boolean", desc: "条件是否命中" },
+    { key: "branch", type: "String", desc: "命中的分支（true / false）" },
+    { key: "text", type: "String", desc: "透传的上游判断值" },
+  ],
+  approval: [
+    { key: "approved", type: "Boolean", desc: "人工审批是否通过" },
+    { key: "note", type: "String", desc: "审批人填写的批注" },
+    { key: "text", type: "String", desc: "透传的上游产物文本" },
+  ],
+  merge: [
+    { key: "text", type: "String", desc: "合并后的最终文本" },
+    { key: "branch_count", type: "Number", desc: "汇聚的并行上游路数" },
+  ],
+  tool: [
+    { key: "output", type: "String", desc: "工具 / MCP 返回的原始结果" },
+    { key: "ok", type: "Boolean", desc: "工具调用是否成功" },
+    { key: "errorBody", type: "String", desc: "调用失败时的错误信息" },
+  ],
+  review: [
+    { key: "report", type: "String", desc: "多视角对抗审查 Markdown 报告" },
+    { key: "passed", type: "Boolean", desc: "是否未发现阻断级缺陷" },
+    { key: "issue_count", type: "Number", desc: "发现的问题数量" },
+  ],
+  iteration: [
+    { key: "text", type: "String", desc: "全部条目并发处理后的汇总结果" },
+    { key: "isSuccess", type: "Boolean", desc: "批量迭代是否全部完成" },
+  ],
+  end: [
+    { key: "text", type: "String", desc: "最终交付报告正文" },
+    { key: "output_file", type: "String", desc: "自动写入的工作区文件路径（如有）" },
+  ],
+};
+
 export interface WorkflowVariableItem {
   token: string;
   label: string;
   group: "系统变量" | "开始表单" | "上游节点" | "循环上下文";
   desc: string;
+  valueType?: OutputFieldType;
+  nodeName?: string;
+  nodeKind?: WorkflowNodeKind;
+  fieldKey?: string;
 }
 
 export function buildAvailableVariables(opts: {
@@ -91,8 +174,11 @@ export function buildAvailableVariables(opts: {
   dependsOn: readonly string[];
 }): WorkflowVariableItem[] {
   const list: WorkflowVariableItem[] = [
-    { token: "{{goal}}", label: "goal", group: "系统变量", desc: "本次流水线的核心任务目标" },
-    { token: "{{prev_output}}", label: "prev_output", group: "系统变量", desc: "所有直接上游节点的输出汇总" },
+    { token: "{{goal}}", label: "sys.goal", group: "系统变量", desc: "本次流水线的核心任务目标", valueType: "String", nodeName: "开始", nodeKind: "start", fieldKey: "sys.goal" },
+    { token: "{{sys.workspace}}", label: "sys.workspace", group: "系统变量", desc: "当前工作区根目录路径", valueType: "String", nodeName: "开始", nodeKind: "start", fieldKey: "sys.workspace" },
+    { token: "{{sys.branch}}", label: "sys.branch", group: "系统变量", desc: "当前 Git 分支名", valueType: "String", nodeName: "开始", nodeKind: "start", fieldKey: "sys.branch" },
+    { token: "{{sys.changed_files}}", label: "sys.changed_files", group: "系统变量", desc: "当前工作区已改动文件列表", valueType: "Array[File]", nodeName: "开始", nodeKind: "start", fieldKey: "sys.changed_files" },
+    { token: "{{prev_output}}", label: "prev_output", group: "系统变量", desc: "所有直接上游节点的输出汇总", valueType: "String", nodeName: "上游汇总", fieldKey: "prev_output" },
   ];
 
   // Collect Start node input fields
@@ -105,6 +191,10 @@ export function buildAvailableVariables(opts: {
           label: `input.${field.key}`,
           group: "开始表单",
           desc: field.label || field.key,
+          valueType: "String",
+          nodeName: n.name || "开始",
+          nodeKind: "start",
+          fieldKey: `input.${field.key}`,
         });
       }
     }
@@ -112,27 +202,39 @@ export function buildAvailableVariables(opts: {
 
   if (opts.selectedKind === "loop") {
     list.push(
-      { token: "{{loop.iteration}}", label: "loop.iteration", group: "循环上下文", desc: "当前循环轮次（1, 2, ...）" },
-      { token: "{{loop.last_error}}", label: "loop.last_error", group: "循环上下文", desc: "上一轮验证失败的报错日志" },
+      { token: "{{loop.iteration}}", label: "loop.iteration", group: "循环上下文", desc: "当前循环轮次（1, 2, ...）", valueType: "Number", nodeName: "循环", nodeKind: "loop", fieldKey: "loop.iteration" },
+      { token: "{{loop.last_error}}", label: "loop.last_error", group: "循环上下文", desc: "上一轮验证失败的报错日志", valueType: "String", nodeName: "循环", nodeKind: "loop", fieldKey: "loop.last_error" },
     );
   }
 
   if (opts.selectedKind === "iteration") {
     list.push(
-      { token: "{{iter.item}}", label: "iter.item", group: "循环上下文", desc: "当前批量迭代处理的条目内容" },
-      { token: "{{iter.index}}", label: "iter.index", group: "循环上下文", desc: "当前条目序号（1, 2, ...）" },
+      { token: "{{iter.item}}", label: "iter.item", group: "循环上下文", desc: "当前批量迭代处理的条目内容", valueType: "String", nodeName: "迭代", nodeKind: "iteration", fieldKey: "iter.item" },
+      { token: "{{iter.index}}", label: "iter.index", group: "循环上下文", desc: "当前条目序号（1, 2, ...）", valueType: "Number", nodeName: "迭代", nodeKind: "iteration", fieldKey: "iter.index" },
     );
   }
 
   const depSet = new Set(opts.dependsOn);
-  for (const n of opts.allNodes) {
-    if (n.id === opts.selectedNodeId) continue;
-    list.push({
-      token: `{{node.${n.id}.output}}`,
-      label: `${n.name} (${n.id})`,
-      group: "上游节点",
-      desc: depSet.has(n.id) ? "直接上游节点输出" : "其他节点输出",
-    });
+  // Put direct upstream nodes first, then other non-start nodes
+  const orderedNodes = [...opts.allNodes]
+    .filter((n) => n.id !== opts.selectedNodeId && n.kind !== "start")
+    .sort((a, b) => Number(depSet.has(b.id)) - Number(depSet.has(a.id)));
+
+  for (const n of orderedNodes) {
+    const kind: WorkflowNodeKind = n.kind ?? "agent";
+    const schema = NODE_OUTPUT_SCHEMA[kind] ?? [{ key: "text", type: "String" as OutputFieldType, desc: "节点输出" }];
+    for (const f of schema) {
+      list.push({
+        token: `{{node.${n.id}.${f.key}}}`,
+        label: `${n.name} / ${f.key}`,
+        group: "上游节点",
+        desc: `${f.desc}${depSet.has(n.id) ? "" : "（非直接上游）"}`,
+        valueType: f.type,
+        nodeName: n.name,
+        nodeKind: kind,
+        fieldKey: f.key,
+      });
+    }
   }
 
   return list;
