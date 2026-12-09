@@ -142,7 +142,7 @@ export type AcpPipelineProgressEvent =
 export type LocalDanCoderRunner = (
   prompt: string,
   abortSignal?: AbortSignal,
-  opts?: { provider?: string; model?: string; cwd?: string },
+  opts?: { provider?: string; model?: string; cwd?: string; permissionMode?: AcpNodePermissionMode },
 ) => Promise<{ text: string; sessionId?: string }>;
 
 export type LocalToolRunner = (
@@ -242,6 +242,7 @@ export const BUILTIN_ACP_WORKFLOWS: AcpWorkflowDefinition[] = [
         agent: "dancoder",
         permissionMode: "workspace-write",
         dependsOn: ["design"],
+        continueOnError: true,
         loopMaxIterations: 3,
         loopVerifyCommand: "npm test",
         promptTemplate: "请基于方案完成编码实现。若为重试轮次（第 {{loop.iteration}} 轮），请优先修复以下测试报错：\n\n[上次验证报错]\n{{loop.last_error}}\n\n[原始目标]\n{{goal}}\n\n[技术方案]\n{{node.design.output}}",
@@ -252,7 +253,6 @@ export const BUILTIN_ACP_WORKFLOWS: AcpWorkflowDefinition[] = [
         kind: "condition",
         agent: "dancoder",
         dependsOn: ["dev_loop"],
-        continueOnError: true,
         promptTemplate: "",
         conditionMode: "not_contains",
         conditionPattern: "FAIL",
@@ -634,6 +634,7 @@ export class AcpHarnessManager {
   private readonly configs = new Map<string, AcpAgentConfig>();
   private readonly clients = new Map<string, AcpClient>();
   private readonly sessions = new Map<string, string>(); // agentId -> latest sessionId
+  private readonly activeRunControllers = new Map<string, AbortController>();
   private readonly pendingApprovals = new Map<string, (decision: { approved: boolean; note?: string }) => void>();
 
   constructor(
@@ -701,6 +702,7 @@ export class AcpHarnessManager {
       timeoutMs?: number;
       provider?: string;
       model?: string;
+      permissionMode?: AcpNodePermissionMode;
       abortSignal?: AbortSignal;
       onUpdate?: (ev: AcpSessionUpdateEvent) => void;
     },
@@ -723,6 +725,7 @@ export class AcpHarnessManager {
         provider: opts?.provider,
         model: opts?.model,
         cwd: opts?.cwd,
+        permissionMode: opts?.permissionMode,
       });
       return {
         sessionId: res.sessionId ?? "dancoder-local",
@@ -1186,20 +1189,25 @@ export class AcpHarnessManager {
             lastAgentText = agentRes.text;
 
             if (verifyCmd) {
+              const renderedVerifyCmd = renderNodePrompt(verifyCmd, goal, outputsById, deps, {
+                ...renderExtra,
+                loopIteration: iter,
+                loopLastError,
+              });
               opts.emit?.({
                 type: "node_progress",
                 nodeId: node.id,
-                message: `第 ${iter}/${maxIter} 轮：验证命令 ${verifyCmd}`,
+                message: `第 ${iter}/${maxIter} 轮：验证命令 ${renderedVerifyCmd}`,
                 iteration: iter,
                 maxIterations: maxIter,
               });
-              const sh = await runShellCommand(verifyCmd, {
+              const sh = await runShellCommand(renderedVerifyCmd, {
                 cwd,
                 timeoutMs: Math.min(node.timeoutMs ?? 120_000, 120_000),
                 abortSignal: opts.abortSignal,
               });
               lastVerifyOut = [
-                `$ ${verifyCmd} (exit: ${sh.exitCode})`,
+                `$ ${renderedVerifyCmd} (exit: ${sh.exitCode})`,
                 sh.stdout ? sh.stdout : "",
                 sh.stderr ? sh.stderr : "",
               ]
@@ -1299,14 +1307,27 @@ export class AcpHarnessManager {
             throw new Error("当前运行环境未挂载工具执行器（localToolRunner）");
           }
           const rawArgs = (node.toolArgsJson ?? "{}").trim() || "{}";
-          const renderedArgs = renderNodePrompt(rawArgs, goal, outputsById, deps, renderExtra);
           let parsedArgs: Record<string, unknown>;
           try {
-            const p = JSON.parse(renderedArgs);
+            const p = JSON.parse(rawArgs);
             if (!p || typeof p !== "object" || Array.isArray(p)) {
               throw new Error("工具参数必须是 JSON 对象");
             }
-            parsedArgs = p as Record<string, unknown>;
+            const renderDeep = (val: unknown): unknown => {
+              if (typeof val === "string") {
+                return renderNodePrompt(val, goal, outputsById, deps, renderExtra);
+              }
+              if (Array.isArray(val)) return val.map(renderDeep);
+              if (val && typeof val === "object") {
+                const out: Record<string, unknown> = {};
+                for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+                  out[k] = renderDeep(v);
+                }
+                return out;
+              }
+              return val;
+            };
+            parsedArgs = renderDeep(p) as Record<string, unknown>;
           } catch (e) {
             throw new Error(`工具参数 JSON 解析失败：${(e as Error).message}`);
           }
@@ -1565,6 +1586,12 @@ export class AcpHarnessManager {
       throw new Error(`Invalid ACP workflow DAG: ${check.error}`);
     }
 
+    const runAbort = new AbortController();
+    this.activeRunControllers.set(runId, runAbort);
+    const onExternalAbort = () => runAbort.abort();
+    if (opts.abortSignal?.aborted) runAbort.abort();
+    else opts.abortSignal?.addEventListener("abort", onExternalAbort, { once: true });
+
     const emit = (ev: AcpPipelineProgressEvent) => {
       try {
         opts.onProgress?.(ev);
@@ -1637,10 +1664,13 @@ export class AcpHarnessManager {
           const deps = node.dependsOn ?? [];
           const isConvergingNode = node.kind === "merge" || node.kind === "end";
 
-          // Evaluate upstream readiness + IF/ELSE branch routing
+          // Evaluate upstream readiness + IF/ELSE branch routing (allow error deps marked continueOnError)
           const activeDepCount = deps.filter((d) => {
             const depRes = resultsById.get(d);
-            if (!depRes || depRes.status !== "done") return false;
+            if (!depRes) return false;
+            const depNode = opts.nodes.find((x) => x.id === d);
+            const isConsumable = depRes.status === "done" || (depRes.status === "error" && Boolean(depNode?.continueOnError));
+            if (!isConsumable) return false;
             if (depRes.branchResult) {
               const requiredBranch = node.dependsOnBranches?.[d] ?? "true";
               return depRes.branchResult === requiredBranch;
@@ -1677,12 +1707,20 @@ export class AcpHarnessManager {
 
           // Reuse pinned / cached output immediately (zero LLM cost, supports Pin Data & Resume from Node)
           if (opts.pinnedOutputs && Object.prototype.hasOwnProperty.call(opts.pinnedOutputs, node.id)) {
+            const pinnedText = String(opts.pinnedOutputs[node.id] ?? "");
+            const inferredBranch: "true" | "false" | undefined =
+              node.kind === "condition"
+                ? /\bFALSE\b|未命中|未通过/i.test(pinnedText)
+                  ? "false"
+                  : "true"
+                : undefined;
             const pinnedRes: AcpNodeRunResult = {
               nodeId: node.id,
               name: node.name,
               agent: node.kind && node.kind !== "agent" ? node.kind : node.agent,
               status: "done",
-              output: String(opts.pinnedOutputs[node.id] ?? ""),
+              output: pinnedText,
+              branchResult: inferredBranch,
               durationMs: 0,
               pinned: true,
             };
@@ -1694,7 +1732,7 @@ export class AcpHarnessManager {
             runId,
             inputs: mergedInputs,
             depth: opts.depth ?? 0,
-            abortSignal: opts.abortSignal,
+            abortSignal: runAbort.signal,
             emit,
           });
         }),
@@ -1702,12 +1740,18 @@ export class AcpHarnessManager {
 
       for (const r of waveResults) {
         resultsById.set(r.nodeId, r);
+        const srcNode = opts.nodes.find((x) => x.id === r.nodeId);
         if (r.status === "done") {
           outputsById.set(r.nodeId, r.output);
+        } else if (r.status === "error" && srcNode?.continueOnError) {
+          outputsById.set(r.nodeId, `FAIL: ${r.error || r.output || "节点执行失败"}`);
         }
         orderedResults.push(r);
       }
     }
+
+    this.activeRunControllers.delete(runId);
+    opts.abortSignal?.removeEventListener("abort", onExternalAbort);
 
     const report: AcpPipelineRunReport = {
       runId,
@@ -1913,7 +1957,24 @@ export class AcpHarnessManager {
     return [delegateTool, pipelineTool];
   }
 
+  cancelActiveRuns(runId?: string): number {
+    if (runId) {
+      const ac = this.activeRunControllers.get(runId);
+      if (!ac) return 0;
+      ac.abort();
+      this.activeRunControllers.delete(runId);
+      return 1;
+    }
+    const count = this.activeRunControllers.size;
+    for (const ac of this.activeRunControllers.values()) {
+      ac.abort();
+    }
+    this.activeRunControllers.clear();
+    return count;
+  }
+
   dispose(): void {
+    this.cancelActiveRuns();
     for (const client of this.clients.values()) {
       client.dispose();
     }

@@ -74,6 +74,11 @@ function serializeEditorDom(root: HTMLElement): string {
     if (isBlock && out.length > 0 && !out.endsWith("\n")) {
       out += "\n";
     }
+    // Avoid doubling newline for empty block placeholder `<div><br></div>`
+    if (isBlock && el.childNodes.length === 1 && el.firstChild?.nodeName === "BR") {
+      if (!out.endsWith("\n")) out += "\n";
+      return;
+    }
     for (const child of Array.from(el.childNodes)) {
       walk(child);
     }
@@ -357,14 +362,48 @@ export const VariablePromptEditor: React.FC<VariablePromptEditorProps> = ({
               composingRef.current = false;
               syncFromDom();
             }}
+            onPaste={(e) => {
+              e.preventDefault();
+              const plain = e.clipboardData.getData("text/plain");
+              if (!plain) return;
+              const sel = window.getSelection();
+              if (sel && sel.rangeCount > 0) {
+                const range = sel.getRangeAt(0);
+                range.deleteContents();
+                const textNode = document.createTextNode(plain);
+                range.insertNode(textNode);
+                range.setStartAfter(textNode);
+                range.collapse(true);
+                sel.removeAllRanges();
+                sel.addRange(range);
+              }
+              saveSelection();
+              syncFromDom();
+            }}
             onInput={() => {
               saveSelection();
               syncFromDom();
             }}
             onKeyUp={(e) => {
               saveSelection();
-              if (e.key === "/") setPickerOpen(true);
-              if (e.key === "Escape") setPickerOpen(false);
+              if (e.key === "Escape") {
+                setPickerOpen(false);
+                return;
+              }
+              if (e.key === "/" && !composingRef.current) {
+                // Only open variable picker when `/` is at start of line or after whitespace (avoid triggering on `src/auth/login.ts`)
+                const sel = window.getSelection();
+                const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+                let prevChar = "";
+                if (range && range.startContainer.nodeType === Node.TEXT_NODE) {
+                  const text = range.startContainer.textContent ?? "";
+                  const idx = range.startOffset - 2;
+                  prevChar = idx >= 0 ? text[idx] : "";
+                }
+                if (!prevChar || /\s/.test(prevChar)) {
+                  setPickerOpen(true);
+                }
+              }
             }}
             onMouseUp={saveSelection}
             onBlur={saveSelection}

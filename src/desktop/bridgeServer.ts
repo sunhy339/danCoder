@@ -1607,6 +1607,16 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      if (method === "POST" && pathname === "/api/acp/pipeline/cancel") {
+        const body = await readJsonBody(req).catch(() => ({}));
+        const runId = typeof (body as Record<string, unknown>).runId === "string"
+          ? String((body as Record<string, unknown>).runId).trim()
+          : undefined;
+        const cancelled = controller.acpHarness.cancelActiveRuns(runId || undefined);
+        sendJson(res, 200, { ok: true, cancelled });
+        return;
+      }
+
       if (method === "POST" && pathname === "/api/acp/node/test") {
         try {
           const body = await readJsonBody(req);

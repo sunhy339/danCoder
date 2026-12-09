@@ -117,7 +117,12 @@ export const WorkflowSidePane: React.FC<{
     abortRef.current = null;
     setLocalRunning(false);
     clearPendingApproval();
-    toast.info("已中止右侧编排运行");
+    void fetch("/api/acp/pipeline/cancel", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    }).catch(() => {});
+    toast.info("已发送中止编排指令");
   };
 
   const handleResolveApproval = async (approved: boolean) => {

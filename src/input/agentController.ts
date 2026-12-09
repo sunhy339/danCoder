@@ -405,19 +405,74 @@ export class AgentController {
           }
         }
 
-        const step = await collectAssistantStep(
-          targetProvider.stream({
-            model: targetModel,
-            reasoningEffort: this.config.reasoningEffort,
-            stablePrefix: "You are DanCoder executing a node inside a multi-harness ACP workflow. Be concise, concrete, and actionable.",
-            messages: [{ role: "user", content: prompt }],
-            tools: [],
+        const isReadOnly = opts?.permissionMode === "readonly";
+        const allowedToolDefs = this.toolPipeline
+          .listTools()
+          .filter((t) => {
+            if (t.deferred) return false;
+            if (t.name.startsWith("run_acp_") || t.name === "delegate_subagent") return false;
+            return isReadOnly ? Boolean(t.readOnly) : true;
+          });
+        const toolSchemas = allowedToolDefs.map((t) => ({
+          name: t.name,
+          description: t.description,
+          parameters: t.jsonSchema ?? { type: "object", properties: {} },
+        }));
+
+        const messages: Array<{
+          role: "user" | "assistant" | "tool";
+          content: string;
+          toolCalls?: Array<{ id: string; name: string; arguments: Record<string, unknown> }>;
+          toolCallId?: string;
+        }> = [
+          {
+            role: "user",
+            content: opts?.cwd ? `[工作目录] ${opts.cwd}\n\n${prompt}` : prompt,
+          },
+        ];
+
+        const maxSteps = isReadOnly ? 5 : 8;
+        let lastText = "";
+        for (let stepIdx = 0; stepIdx < maxSteps; stepIdx += 1) {
+          if (abortSignal?.aborted) break;
+          const step = await collectAssistantStep(
+            targetProvider.stream({
+              model: targetModel,
+              reasoningEffort: this.config.reasoningEffort,
+              stablePrefix: isReadOnly
+                ? "You are DanCoder executing a READ-ONLY node inside a multi-harness ACP workflow. Use read-only tools to inspect real files before answering. Do not modify files."
+                : "You are DanCoder executing a WORKSPACE-WRITE node inside a multi-harness ACP workflow. Use file/edit/shell tools to actually implement and verify changes rather than only describing them.",
+              messages,
+              tools: toolSchemas,
+              abortSignal,
+            }),
+            {},
             abortSignal,
-          }),
-          {},
-          abortSignal,
-        );
-        return { text: step.text, sessionId: this.session.sessionId };
+          );
+          if (step.text.trim()) lastText = step.text.trim();
+          if (!step.toolCalls || step.toolCalls.length === 0) {
+            break;
+          }
+          messages.push({
+            role: "assistant",
+            content: step.text || "",
+            toolCalls: step.toolCalls,
+          });
+          const batch = await this.toolPipeline.executeBatch({
+            turnId: `wf_node_${Date.now()}_${stepIdx}`,
+            step: stepIdx + 1,
+            calls: step.toolCalls,
+            abortSignal,
+          });
+          for (const res of batch.results) {
+            messages.push({
+              role: "tool",
+              toolCallId: res.callId,
+              content: (res.content || "").slice(0, 6000),
+            });
+          }
+        }
+        return { text: lastText, sessionId: this.session.sessionId };
       },
       {
         runTool: async (toolName, args, abortSignal) => {
@@ -1909,15 +1964,32 @@ export class AgentController {
             const rest = trimmed.slice("workflow ".length).trim();
             const spaceIdx = rest.indexOf(" ");
             const wfId = spaceIdx > 0 ? rest.slice(0, spaceIdx).trim() : rest;
-            const goal = spaceIdx > 0 ? rest.slice(spaceIdx + 1).trim() : "";
+            let goal = spaceIdx > 0 ? rest.slice(spaceIdx + 1).trim() : "";
             const wf = this.acpHarness.listWorkflows().find((w) => w.id === wfId);
             if (!wf || !goal) {
-              return "用法：`/acp workflow <workflowId> <任务目标>`（可用 `/acp workflows` 查看模板 ID）";
+              return "用法：`/wf <workflowId> <任务目标>`（可用 `/wf` 查看模板 ID）";
+            }
+            // Extract structured Chatflow session variables suffix `[会话变量: k=v, ...]` into inputs
+            const parsedInputs: Record<string, string> = {};
+            const varBlock = /\n?\[会话变量:\s*([^\]]+)\]\s*$/.exec(goal);
+            if (varBlock) {
+              goal = goal.slice(0, varBlock.index).trim();
+              for (const pair of varBlock[1].split(/[,，]/)) {
+                const eq = pair.indexOf("=");
+                if (eq > 0) {
+                  const k = pair.slice(0, eq).trim();
+                  const v = pair.slice(eq + 1).trim();
+                  if (k) parsedInputs[k] = v;
+                }
+              }
             }
             const report = await this.acpHarness.runPipeline({
+              workflowId: wf.id,
               workflowName: wf.name,
               goal,
+              inputs: Object.keys(parsedInputs).length > 0 ? parsedInputs : undefined,
               nodes: wf.nodes,
+              abortSignal: this.activeAbort?.signal,
             });
             return this.acpHarness.formatPipelineReportMarkdown(report);
           }

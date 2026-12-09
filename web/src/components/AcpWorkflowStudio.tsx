@@ -1350,12 +1350,14 @@ const AcpWorkflowStudioInner: React.FC = () => {
     if (!found) return;
     setDraft(JSON.parse(JSON.stringify(found)) as AcpWorkflowDefinition);
     setSelectedNodeId(found.nodes[0]?.id ?? null);
+    setPinnedOutputs({});
     resetRunVisuals();
     setConfirmDeleteWf(false);
     setTimeout(() => void fitView({ padding: 0.2, duration: 240 }), 40);
   };
 
   const handleCreateBlank = () => {
+    setPinnedOutputs({});
     const newId = `workflow-${Date.now().toString(36).slice(-4)}`;
     setDraft({
       id: newId,
