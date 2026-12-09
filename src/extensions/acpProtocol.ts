@@ -123,7 +123,7 @@ export class AcpClient {
     return () => this.updateListeners.delete(listener);
   }
 
-  async connect(timeoutMs = 15_000): Promise<void> {
+  async connect(timeoutMs = 45_000): Promise<void> {
     if (this.isAlive()) return;
     if (!this.config.command) {
       throw new Error(`ACP agent "${this.config.id}" has no command configured.`);
@@ -387,7 +387,9 @@ export class AcpClient {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`ACP request "${method}" to "${this.config.id}" timed out after ${timeoutMs}ms`));
+        reject(
+          new Error(`ACP request "${method}" to "${this.config.id || this.config.command}" timed out after ${timeoutMs}ms`),
+        );
       }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       this.sendRaw({ jsonrpc: "2.0", id, method, params });
