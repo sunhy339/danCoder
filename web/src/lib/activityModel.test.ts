@@ -161,4 +161,24 @@ describe("Block 7: Activity Model & Markdown Security Utilities", () => {
     const g2 = groupTimelineEntries(tl);
     expect(g2).toBe(g1);
   });
+
+  it("summarizes consecutive memory_write calls as '保存了 N 条记忆'", () => {
+    const m1 = makeTool({
+      id: "m1",
+      callId: "cm1",
+      toolName: "memory_write",
+      args: { topic: "feedback_novel_preferences", type: "feedback" },
+    });
+    const m2 = makeTool({
+      id: "m2",
+      callId: "cm2",
+      toolName: "memory_write",
+      args: { topic: "project_jiuxiao_dizun", type: "project" },
+    });
+    const d1 = describeTool(m1);
+    expect(d1.category).toBe("memory");
+    expect(d1.label).toBe("保存记忆 · feedback_novel_preferences.md");
+    expect(d1.metaRight).toBe("偏好纠偏");
+    expect(buildGroupSummary([m1, m2]).title).toBe("保存了 2 条记忆");
+  });
 });

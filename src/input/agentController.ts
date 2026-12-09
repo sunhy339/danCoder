@@ -486,7 +486,11 @@ export class AgentController {
     const repoMapTools = this.repoMapEngine
       .createTools()
       .map((t) => (t.name === "codebase_search" ? t : { ...t, deferred: true }));
-    const memoryTools = this.memoryStore.createTools().map((t) => ({ ...t, deferred: true }));
+    // Expose memory_write as an always-on core tool so the agent proactively records user corrections/preferences;
+    // keep memory_read deferred since MEMORY.md index + relevant memories are already auto-injected.
+    const memoryTools = this.memoryStore.createTools().map((t) =>
+      t.name === "memory_write" ? t : { ...t, deferred: true },
+    );
     const bgTaskTools = this.backgroundTasks.createTools();
     const enterPlanTool = {
       ...this.planTracker.createEnterPlanTool(),
@@ -800,6 +804,8 @@ export class AgentController {
       workspaceRoot: this.config.workspaceRoot,
       sessionsDir: this.config.sessionsDir,
       skillLoader: this.skillLoader,
+      knowledgeTelemetry: this.knowledgeTelemetry,
+      memoryStore: this.memoryStore,
       provider: this.provider,
       model: this.config.fastModel || this.config.model,
       maxSessions,

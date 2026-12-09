@@ -110,6 +110,8 @@ export const COORDINATOR_MODE_ALLOWED_TOOLS = new Set([
   "verify_changes",
   "list_sessions",
   "read_session",
+  "memory_read",
+  "memory_write",
 ]);
 
 export interface ToolCallPartition {

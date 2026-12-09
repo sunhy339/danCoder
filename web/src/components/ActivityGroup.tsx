@@ -1,5 +1,6 @@
 import React, { memo, useEffect, useMemo, useState } from "react";
 import {
+  BookmarkCheck,
   Bot,
   Check,
   CheckCircle2,
@@ -353,6 +354,8 @@ const CategoryIcon: React.FC<{ category: ToolCategory; running?: boolean }> = ({
       return <FileText className={cls} />;
     case "search":
       return <Search className={cls} />;
+    case "memory":
+      return <BookmarkCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600/80" />;
     case "plan":
       return <ListChecks className={cls} />;
     case "web":

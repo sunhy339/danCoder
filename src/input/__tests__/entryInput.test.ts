@@ -18,7 +18,7 @@ function makeConfig(dir: string): DanCoderConfig {
     permissionMode: "default",
     sandboxMode: "local",
     dockerImage: "node:22-alpine",
-    maxContextTokens: 8000,
+    maxContextTokens: 64000,
     compactThresholdRatio: 0.8,
     maxStepsPerTurn: 10,
     toolOutputMaxLines: 200,

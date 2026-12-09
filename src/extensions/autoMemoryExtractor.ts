@@ -1,10 +1,11 @@
 import type { ChatMessage, DanCoderConfig, LLMProvider, LLMRequestPayload } from "../contracts/types.js";
-import type { MemoryStore } from "./memoryStore.js";
+import { VALID_MEMORY_TYPES, type MemoryStore, type MemoryTopicType } from "./memoryStore.js";
 
 export interface ExtractedMemoryItem {
   topic: string;
   summary: string;
   content: string;
+  type?: MemoryTopicType;
 }
 
 export interface AutoMemoryExtractResult {
@@ -25,6 +26,51 @@ export interface AutoMemoryExtractParams {
 }
 
 export const AUTO_MEMORY_MIN_NEW_MESSAGES = 6;
+export const AUTO_MEMORY_FAST_TRIGGER_MESSAGES = 2;
+
+const USER_CORRECTION_OR_PREF_RE =
+  /(太慢了|太碎了|别这样|不要再|不要用|以后(?:都|请|改成|直接)|改成|一口气|不对|错了|搞错|记住|偏好|规范|习惯|wrong|instead|don't do|never do|always use|prefer|too slow)/i;
+
+/**
+ * Detects whether recent user messages contain an explicit correction or durable preference signal,
+ * enabling immediate post-turn feedback memory extraction (instead of waiting for 6 messages).
+ */
+export function hasUserCorrectionOrPreferenceSignal(messages: readonly ChatMessage[]): boolean {
+  for (const m of messages) {
+    if (m.role !== "user") continue;
+    const text = (m.content ?? "").trim();
+    if (text && USER_CORRECTION_OR_PREF_RE.test(text)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Detects a multi-step error -> resolution procedural trajectory (MemP style):
+ * at least 1 failed tool call followed later in the slice by successful tool execution.
+ */
+export function hasProceduralResolutionTrajectory(messages: readonly ChatMessage[]): boolean {
+  let sawError = false;
+  let successesAfterError = 0;
+  let totalToolResults = 0;
+  for (const m of messages) {
+    if (m.role !== "tool") continue;
+    totalToolResults += 1;
+    const content = m.content ?? "";
+    const isErr =
+      Boolean((m as { isError?: boolean }).isError) ||
+      /^(?:Error|EXIT_CODE:\s*[1-9]|Blocked|Permission denied|InputValidationError|Tool execution threw)/i.test(
+        content.trim(),
+      );
+    if (isErr) {
+      sawError = true;
+    } else if (sawError) {
+      successesAfterError += 1;
+    }
+  }
+  return sawError && successesAfterError >= 1 && totalToolResults >= 3;
+}
 
 /**
  * Checks whether the main agent already wrote memory via `memory_write` since `cursorIndex`.
@@ -59,11 +105,19 @@ export function parseExtractedMemories(raw: string): ExtractedMemoryItem[] {
     const out: ExtractedMemoryItem[] = [];
     for (const item of parsed) {
       if (!item || typeof item !== "object") continue;
-      const topic = String((item as Record<string, unknown>).topic ?? "").trim();
-      const summary = String((item as Record<string, unknown>).summary ?? "").trim();
-      const content = String((item as Record<string, unknown>).content ?? "").trim();
+      const obj = item as Record<string, unknown>;
+      const topic = String(obj.topic ?? "").trim();
+      const summary = String(obj.summary ?? "").trim();
+      const content = String(obj.content ?? "").trim();
+      const rawType = String(obj.type ?? "").trim().toLowerCase() as MemoryTopicType;
+      const type = VALID_MEMORY_TYPES.includes(rawType) ? rawType : undefined;
       if (topic && summary && content) {
-        out.push({ topic: topic.slice(0, 60), summary: summary.slice(0, 160), content: content.slice(0, 2000) });
+        out.push({
+          topic: topic.slice(0, 60),
+          summary: summary.slice(0, 160),
+          content: content.slice(0, 2000),
+          ...(type ? { type } : {}),
+        });
       }
       if (out.length >= 3) break;
     }
@@ -134,7 +188,16 @@ export class AutoMemoryExtractor {
     const slice = messages.slice(effectiveCursor);
 
     const visibleCount = slice.filter((m) => m.role === "user" || m.role === "assistant").length;
-    if (visibleCount < minNew) {
+    const hasCorrection = hasUserCorrectionOrPreferenceSignal(slice);
+    const hasProcedural = hasProceduralResolutionTrajectory(slice);
+    const effectiveMin =
+      params.minNewMessages !== undefined
+        ? params.minNewMessages
+        : hasCorrection || hasProcedural
+          ? AUTO_MEMORY_FAST_TRIGGER_MESSAGES
+          : minNew;
+
+    if (visibleCount < effectiveMin) {
       return { ran: false, reason: "below_threshold", savedTopics: [] };
     }
 
@@ -147,20 +210,34 @@ export class AutoMemoryExtractor {
     try {
       const existingIndex = memoryStore.readIndex() || "(empty)";
       const transcript = slice
-        .filter((m) => m.role === "user" || m.role === "assistant")
-        .slice(-24)
-        .map((m) => `[${m.role.toUpperCase()}]: ${(m.content ?? "").slice(0, 600)}`)
+        .filter((m) => m.role === "user" || m.role === "assistant" || (hasProcedural && m.role === "tool"))
+        .slice(-28)
+        .map((m) => {
+          const prefix = m.role === "tool" ? `[TOOL:${m.toolName ?? "tool"}]` : `[${m.role.toUpperCase()}]`;
+          return `${prefix}: ${(m.content ?? "").slice(0, m.role === "tool" ? 260 : 600)}`;
+        })
         .join("\n\n");
+
+      const proceduralHint = hasProcedural
+        ? "A multi-step error->fix trajectory was detected: if a reusable debugging/build playbook emerged, distill a `procedural` memory (topic starting with `procedural_`) with Trigger, Steps, Verification, and Pitfall."
+        : "";
+      const feedbackHint = hasCorrection
+        ? "A user correction or preference signal was detected: capture the durable rule as a `feedback` memory (topic starting with `feedback_`)."
+        : "";
 
       const req: LLMRequestPayload = {
         model: config.fastModel || config.model,
         reasoningEffort: "none",
         stablePrefix: [
-          "You extract ONLY durable, reusable cross-session project facts or user preferences from a coding session.",
-          "Save things like: build/test commands, environment quirks, architecture conventions, recurring pitfalls, or explicit user style preferences.",
+          "You extract ONLY durable, reusable cross-session memories from a coding session.",
+          "Supported types: `user` (role/habits), `feedback` (user corrections & workflow preferences), `project` (architecture/conventions/facts), `reference` (external links/resources), `procedural` (reusable multi-step troubleshooting/build playbooks).",
+          feedbackHint,
+          proceduralHint,
           "NEVER save ephemeral task progress, temporary file diffs, secrets/API keys, or facts already listed in Existing MEMORY.md.",
-          'Respond strictly with a JSON array of 0 to 3 objects: [{"topic":"short_snake_id","summary":"one-line index summary","content":"concise markdown notes"}]. Return [] if nothing durable is worth saving.',
-        ].join("\n"),
+          'Respond strictly with a JSON array of 0 to 3 objects: [{"type":"feedback|project|procedural|user|reference","topic":"short_snake_id","summary":"one-line index summary","content":"concise markdown notes"}]. Return [] if nothing durable is worth saving.',
+        ]
+          .filter(Boolean)
+          .join("\n"),
         messages: [
           {
             role: "user",
@@ -185,7 +262,7 @@ export class AutoMemoryExtractor {
       const savedTopics: string[] = [];
       for (const item of items) {
         const exists = memoryStore.readTopic(item.topic) !== null;
-        memoryStore.writeTopic(item.topic, item.summary, item.content, exists);
+        memoryStore.writeTopic(item.topic, item.summary, item.content, exists, item.type);
         savedTopics.push(item.topic);
       }
       if (savedTopics.length > 0 && onSaved) {

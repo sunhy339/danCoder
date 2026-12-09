@@ -9,7 +9,7 @@ export type GroupedTimelineEntry =
   | { kind: "activity_group"; id: string; items: ActivityTimelineItem[] }
   | { kind: "single"; item: TimelineItem };
 
-export type ToolCategory = "edit" | "shell" | "read" | "search" | "plan" | "web" | "subagent" | "other";
+export type ToolCategory = "edit" | "shell" | "read" | "search" | "plan" | "web" | "subagent" | "memory" | "other";
 
 /**
  * Distinguishes self-recovered intermediate tool failures from unrecovered/terminal errors.
@@ -139,6 +139,7 @@ export function detectShellLabel(command: string): string {
 
 export function classifyTool(toolName: string): ToolCategory {
   const n = toolName.toLowerCase();
+  if (n === "memory_write" || n === "memory_read") return "memory";
   if (n.includes("subagent")) return "subagent";
   if (n.includes("background_task") || n.includes("task_output")) return "shell";
   if (n.includes("edit") || n.includes("write") || n.includes("patch") || n.includes("create_file")) return "edit";
@@ -169,6 +170,29 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
   const file = baseName(rawPath);
   const lowerName = item.toolName.toLowerCase();
 
+  if (lowerName === "memory_write") {
+    const topic = typeof args.topic === "string" ? args.topic.trim() : "";
+    const memType = typeof args.type === "string" ? args.type.trim() : "";
+    const typeLabels: Record<string, string> = {
+      user: "用户画像",
+      feedback: "偏好纠偏",
+      project: "项目事实",
+      reference: "外部引用",
+      procedural: "过程经验",
+    };
+    return {
+      category: "memory",
+      label: topic ? `保存记忆 · ${topic}.md` : "保存长期记忆",
+      metaRight: memType ? (typeLabels[memType] ?? memType) : undefined,
+    };
+  }
+  if (lowerName === "memory_read") {
+    const topic = typeof args.topic === "string" ? args.topic.trim() : "";
+    return {
+      category: "memory",
+      label: topic ? `读取记忆 · ${topic}.md` : "读取记忆索引 MEMORY.md",
+    };
+  }
   if (lowerName === "codebase_search") {
     const q = typeof args.query === "string" ? args.query.trim() : "";
     const hitsMatch = item.output?.match(/\((\d+)\s+hits/i);
@@ -490,6 +514,8 @@ export function buildGroupSummary(items: readonly ActivityTimelineItem[]): {
   let searches = 0;
   let plans = 0;
   let webs = 0;
+  let memoryWrites = 0;
+  let memoryReads = 0;
   let others = 0;
   let hasThinking = false;
   let totalMs = 0;
@@ -544,6 +570,9 @@ export function buildGroupSummary(items: readonly ActivityTimelineItem[]): {
       plans++;
     } else if (info.category === "web") {
       webs++;
+    } else if (info.category === "memory") {
+      if (tn === "memory_write") memoryWrites++;
+      else memoryReads++;
     } else {
       others++;
     }
@@ -559,6 +588,8 @@ export function buildGroupSummary(items: readonly ActivityTimelineItem[]): {
   if (reads > 0) parts.push(`查看 ${reads} 项代码`);
   if (searches > 0) parts.push(`搜索 ${searches} 次`);
   if (webs > 0) parts.push(`网页检索 ${webs} 次`);
+  if (memoryWrites > 0) parts.push(`保存了 ${memoryWrites} 条记忆`);
+  if (memoryReads > 0) parts.push(`查阅 ${memoryReads} 条记忆`);
   if (plans > 0) parts.push(`更新计划`);
   if (others > 0) parts.push(`调用 ${others} 个工具`);
   if (parts.length === 0 && hasThinking) parts.push("已思考");

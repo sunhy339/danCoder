@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { LLMProvider } from "../contracts/types.js";
+import type { KnowledgeTelemetryStore } from "./knowledgeTelemetry.js";
+import type { MemoryStore } from "./memoryStore.js";
 import type { SkillLoader } from "./skillLoader.js";
 
 export interface FailureCluster {
@@ -58,10 +60,14 @@ export interface RunEvolutionOptions {
   workspaceRoot: string;
   sessionsDir: string;
   skillLoader: SkillLoader;
+  knowledgeTelemetry?: KnowledgeTelemetryStore;
+  memoryStore?: MemoryStore;
   provider?: LLMProvider;
   model?: string;
   maxSessions?: number;
   minClusterCount?: number;
+  /** Minimum telemetry hits required to propose promoting a procedural memory to a formal Skill (default 3). */
+  proceduralPromoteMinHits?: number;
 }
 
 const CORRECTION_RE = /(不对|错了|重新|为什么|还是有|缺少|没有|搞错|别这样|不要用|太奇怪|bug|wrong|incorrect|instead|still failing|not working)/i;
@@ -450,6 +456,76 @@ export class SelfEvolver {
       } catch {
         // Keep deterministic audit summary even if LLM distillation fails
       }
+    }
+
+    // Telemetry-driven closed loop:
+    // 1) Promote frequently-recalled procedural memories into formal SKILL.md proposals
+    // 2) Surface 0-hit / 30d-stale skills & memories as concrete prune suggestions
+    if (opts.knowledgeTelemetry) {
+      const registeredSkills = opts.skillLoader.listSkills().map((s) => s.name);
+      const registeredSkillSlugs = new Set(registeredSkills.map((n) => sanitizeSlug(n)));
+      const registeredMemories = opts.memoryStore ? opts.memoryStore.listTopics() : [];
+      const telemetrySummary = opts.knowledgeTelemetry.summarize(registeredSkills, registeredMemories);
+
+      const promoteMinHits = opts.proceduralPromoteMinHits ?? 3;
+      if (opts.memoryStore) {
+        for (const memStat of telemetrySummary.memories) {
+          if (memStat.hits < promoteMinHits) continue;
+          const body = opts.memoryStore.readTopic(memStat.name);
+          if (!body) continue;
+          const isProcedural =
+            memStat.name.startsWith("procedural_") || /^type:\s*procedural\b/m.test(body.slice(0, 300));
+          if (!isProcedural) continue;
+
+          const slug = sanitizeSlug(memStat.name.replace(/^procedural_/, ""));
+          if (!slug || registeredSkillSlugs.has(slug) || skillProposals.some((p) => p.slug === slug)) {
+            continue;
+          }
+          const cleanBody = body
+            .replace(/^---[\s\S]*?---\s*/, "")
+            .trim()
+            .slice(0, 1200);
+          const descLine =
+            cleanBody
+              .split(/\r?\n/)
+              .map((l) => l.replace(/^#+\s*/, "").trim())
+              .find((l) => l.length > 0 && l !== memStat.name)
+              ?.slice(0, 120) || `Reusable procedural workflow promoted from memory ${memStat.name}`;
+          const skillMarkdown = [
+            "---",
+            `name: ${slug}`,
+            `description: ${descLine.replace(/:/g, " -")}`,
+            "---",
+            "",
+            cleanBody,
+          ].join("\n");
+          if (validateSkillMarkdown(skillMarkdown).ok) {
+            skillProposals.push({
+              slug,
+              title: `晋升过程记忆：${memStat.name}`,
+              action: "create",
+              rationale: `过程记忆 "${memStat.name}" 已被高频召回 ${memStat.hits} 次，建议晋升为正式项目 Skill 以便按需加载与团队复用。`,
+              skillMarkdown,
+            });
+          }
+        }
+      }
+
+      const staleMemories = telemetrySummary.memories.filter((m) => m.stale);
+      const staleSkills = telemetrySummary.skills.filter((s) => s.stale);
+      if (staleMemories.length > 0) {
+        const names = staleMemories.slice(0, 5).map((m) => `\`${m.name}\``).join("、");
+        pruneSuggestions.push(
+          `发现 ${staleMemories.length} 条长期未命中（0 次或超过 30 天未召回）的沉睡记忆：${names}，建议审阅后归档或清理。`,
+        );
+      }
+      if (staleSkills.length > 0) {
+        const names = staleSkills.slice(0, 5).map((s) => `\`${s.name}\``).join("、");
+        pruneSuggestions.push(
+          `发现 ${staleSkills.length} 个长期未命中的沉睡技能：${names}，建议优化触发描述或移除冗余技能。`,
+        );
+      }
+      pruneSuggestions = pruneSuggestions.slice(0, 8);
     }
 
     const report: EvolutionReport = {

@@ -422,6 +422,8 @@ export class PermissionGate {
       return false;
     }
     if (tool.readOnly) return true;
+    // Internal isolated memory store (.dancoder/memory/*.md) is safe to auto-allow without prompting
+    if (tool.name === "memory_write" && tool.riskLevel === "safe") return true;
     if (this.mode === "plan") return false;
     if (this.mode === "bypass") return true;
     if (tool.name === "run_shell" && typeof args.command === "string") {
@@ -472,9 +474,9 @@ export class PermissionGate {
       };
     }
 
-    // 2. Read-only tools are safe to auto-allow unless a PreToolUse hook explicitly forces interactive confirmation
-    if (tool.readOnly && hookPermission?.decision !== "ask") {
-      return { callId: call.id, decision: "allow", decisionSource: "read_only" };
+    // 2. Read-only tools (and isolated internal memory_write) are safe to auto-allow unless a PreToolUse hook explicitly forces confirmation
+    if ((tool.readOnly || (tool.name === "memory_write" && tool.riskLevel === "safe")) && hookPermission?.decision !== "ask") {
+      return { callId: call.id, decision: "allow", decisionSource: tool.readOnly ? "read_only" : "auto_edit" };
     }
 
     // 3. Plan mode forbids all side-effect tools (never bypassed by hook 'allow')

@@ -8,6 +8,19 @@ export const MAX_MEMORY_INDEX_LINES = 200;
 export const MAX_MEMORY_INDEX_BYTES = 25_000;
 export const MAX_MEMORY_FILES = 200;
 
+export type MemoryTopicType = "user" | "feedback" | "project" | "reference" | "procedural";
+
+export const VALID_MEMORY_TYPES: readonly MemoryTopicType[] = [
+  "user",
+  "feedback",
+  "project",
+  "reference",
+  "procedural",
+];
+
+export const PROACTIVE_MEMORY_POLICY =
+  "Proactive Long-Term Memory Policy: When the user corrects you or states a durable preference/convention, proactively call `memory_write` (type: user|feedback|project|reference|procedural) in the same turn without waiting to be asked. Never store ephemeral diffs or secrets.";
+
 export interface RelevantMemoryMatch {
   topic: string;
   score: number;
@@ -183,17 +196,27 @@ export class MemoryStore {
     }
   }
 
-  writeTopic(topic: string, summary: string, content: string, append = false): string {
+  writeTopic(
+    topic: string,
+    summary: string,
+    content: string,
+    append = false,
+    type?: MemoryTopicType,
+  ): string {
     this.ensureDir();
     const safe = sanitizeTopic(topic);
     const file = path.join(this.memoryDir, `${safe}.md`);
+    const cleanSummary = summary.replace(/\s+/g, " ").trim().slice(0, 160);
+    const frontmatter = type
+      ? `---\ntype: ${type}\nsummary: ${cleanSummary.replace(/:/g, " -")}\nupdated_at: ${new Date().toISOString()}\n---\n\n`
+      : "";
 
     const body = append && fs.existsSync(file)
       ? `${fs.readFileSync(file, "utf8").trimEnd()}\n\n${content.trim()}\n`
-      : `# ${safe}\n\n${content.trim()}\n`;
+      : `${frontmatter}# ${safe}\n\n${content.trim()}\n`;
 
     fs.writeFileSync(file, body, "utf8");
-    this.upsertIndexEntry(safe, summary);
+    this.upsertIndexEntry(safe, cleanSummary, type);
     return file;
   }
 
@@ -225,9 +248,10 @@ export class MemoryStore {
     return removed;
   }
 
-  private upsertIndexEntry(topic: string, summary: string): void {
+  private upsertIndexEntry(topic: string, summary: string, type?: MemoryTopicType): void {
     const oneLine = summary.replace(/\s+/g, " ").trim().slice(0, 160);
-    const entry = `- [${topic}](${topic}.md): ${oneLine}`;
+    const tag = type ? `[${type}] ` : "";
+    const entry = `- [${topic}](${topic}.md): ${tag}${oneLine}`;
 
     let lines: string[] = [];
     if (fs.existsSync(this.indexPath)) {
@@ -372,12 +396,15 @@ export class MemoryStore {
   }
 
   /**
-   * Compact index section injected into ContextManager's stablePrefix at session start.
-   * Enforces dual line (200) and byte (25KB, or caller maxBytes) caps cleanly on line boundaries.
+   * Compact proactive memory policy + MEMORY.md index injected into ContextManager's stablePrefix.
+   * Always includes the concise proactive memory policy even when MEMORY.md is empty so new projects
+   * immediately record user corrections and durable preferences.
    */
   buildPromptSection(maxBytes = MAX_MEMORY_INDEX_BYTES): string {
     const index = this.readIndex();
-    if (!index) return "";
+    if (!index) {
+      return PROACTIVE_MEMORY_POLICY;
+    }
     const truncated = truncateMemoryIndex(index, MAX_MEMORY_INDEX_LINES, maxBytes);
     const staleTopics = this.listTopicMetas().filter((t) => t.ageDays >= 30);
     const staleNote =
@@ -385,6 +412,8 @@ export class MemoryStore {
         ? `\nNote: Some memory topics are 30+ days old (${staleTopics.map((t) => `${t.topic}:${t.ageDays}d`).join(", ")}); verify against current code before relying on them.`
         : "";
     return [
+      PROACTIVE_MEMORY_POLICY,
+      "",
       "Persistent Cross-Session Memory (MEMORY.md — use memory_read for details, memory_write to record durable preferences/facts):",
       truncated.content + staleNote,
     ].join("\n");
@@ -433,32 +462,34 @@ export class MemoryStore {
       topic: string;
       summary: string;
       content: string;
+      type?: MemoryTopicType;
       append?: boolean;
     }> = {
       name: "memory_write",
-      description:
-        "Save or update a durable cross-session memory topic (user preferences, project conventions, debugging lessons) and update MEMORY.md index.",
+      description: "Proactively save a durable cross-session memory (user/feedback/project/reference/procedural).",
       readOnly: false,
-      riskLevel: "moderate",
+      riskLevel: "safe",
       schema: z.object({
         topic: z.string().min(1),
         summary: z.string().min(1),
         content: z.string().min(1),
+        type: z.enum(["user", "feedback", "project", "reference", "procedural"]).optional(),
         append: z.boolean().optional(),
       }),
       jsonSchema: {
         type: "object",
         properties: {
-          topic: { type: "string", description: "Short topic identifier (e.g. 'project_conventions')" },
-          summary: { type: "string", description: "One-line summary for MEMORY.md index" },
-          content: { type: "string", description: "Detailed markdown memory content" },
-          append: { type: "boolean", description: "Append to existing topic instead of overwriting" },
+          topic: { type: "string" },
+          summary: { type: "string" },
+          content: { type: "string" },
+          type: { type: "string", enum: ["user", "feedback", "project", "reference", "procedural"] },
+          append: { type: "boolean" },
         },
         required: ["topic", "summary", "content"],
       },
       execute: async (args) => {
-        const savedPath = this.writeTopic(args.topic, args.summary, args.content, args.append);
-        return { output: `Saved memory topic "${args.topic}" to ${savedPath} and updated MEMORY.md.` };
+        const savedPath = this.writeTopic(args.topic, args.summary, args.content, args.append, args.type);
+        return { output: `Saved memory topic "${args.topic}" (${args.type ?? "project"}) to ${savedPath} and updated MEMORY.md.` };
       },
     };
 
