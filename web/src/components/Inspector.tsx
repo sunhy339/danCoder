@@ -21,6 +21,7 @@ import {
   Save,
   Search,
   Terminal,
+  Workflow,
   X,
 } from "lucide-react";
 import type { AppState, FileEntry, GitChange } from "../types";
@@ -28,6 +29,7 @@ import { DiffView, MarkdownView } from "./MarkdownView";
 import { GitReviewPane } from "./workbench/GitReviewPane";
 import { SideChatPane } from "./workbench/SideChatPane";
 import { PreviewBrowserPane } from "./workbench/PreviewBrowserPane";
+import { WorkflowSidePane } from "./workbench/WorkflowSidePane";
 
 const CodeEditor = lazy(() => import("./CodeEditor").then((m) => ({ default: m.CodeEditor })));
 const TerminalDrawer = lazy(() => import("./TerminalDrawer").then((m) => ({ default: m.TerminalDrawer })));
@@ -41,7 +43,7 @@ import { useRovingTree, type TreeNavRow } from "../lib/useRovingTree";
 export interface OpenWorkbenchTab {
   id: string;
   title: string;
-  kind: "files" | "file" | "diff" | "review" | "browser" | "side_chat" | "terminal";
+  kind: "files" | "file" | "diff" | "review" | "browser" | "side_chat" | "terminal" | "workflow";
   path: string;
   content: string;
 }
@@ -60,6 +62,9 @@ interface InspectorProps {
   onRefresh: () => void;
   onQuickCommand: (cmd: string) => void;
   onToggleTerminal?: () => void;
+  sessionGoalHint?: string;
+  onSendWorkflowToChat?: (text: string) => void;
+  onOpenWorkflowStudio?: () => void;
 }
 
 function renderFileTypeIcon(fileName: string): React.ReactNode {
@@ -127,6 +132,9 @@ export const Inspector: React.FC<InspectorProps> = ({
   onAttachFile,
   onRefresh,
   onQuickCommand,
+  sessionGoalHint,
+  onSendWorkflowToChat,
+  onOpenWorkflowStudio,
 }) => {
   const isElectron = Boolean(window.dancoderDesktop?.isElectron);
   const [treeMap, setTreeMap] = useState<Record<string, FileEntry[]>>({});
@@ -239,7 +247,7 @@ export const Inspector: React.FC<InspectorProps> = ({
   }, [showPlusMenu]);
 
   const openSingletonTab = (
-    kind: "files" | "review" | "browser" | "side_chat" | "terminal",
+    kind: "files" | "review" | "browser" | "side_chat" | "terminal" | "workflow",
     title: string,
   ) => {
     setOpenTabs((prev) =>
@@ -489,6 +497,8 @@ export const Inspector: React.FC<InspectorProps> = ({
         return <GitCompare className="h-3.5 w-3.5 text-emerald-600" />;
       case "side_chat":
         return <MessageSquare className="h-3.5 w-3.5 text-blue-600" />;
+      case "workflow":
+        return <Workflow className="h-3.5 w-3.5 text-indigo-600" />;
       case "terminal":
         return <Terminal className="h-3.5 w-3.5 text-zinc-500" />;
       default: {
@@ -535,8 +545,20 @@ export const Inspector: React.FC<InspectorProps> = ({
           })}
         </div>
 
-        {/* + Action Menu Button right next to tabs, well away from Electron window controls */}
-        <div className={`relative ml-1 shrink-0 ${isElectron ? "electron-no-drag" : ""}`} ref={plusMenuRef}>
+        {/* Quick Workflow Sidebar Button + Action Menu Button */}
+        <div className={`relative ml-1 flex shrink-0 items-center gap-0.5 ${isElectron ? "electron-no-drag" : ""}`} ref={plusMenuRef}>
+          <button
+            type="button"
+            title="在右侧栏打开节点编排（与当前对话联动）"
+            onClick={() => openSingletonTab("workflow", "节点编排")}
+            className={`rounded-md p-1.5 cursor-pointer outline-none ${
+              activeTab === "workflow"
+                ? "bg-indigo-50 text-indigo-600"
+                : "text-zinc-500 hover:bg-zinc-200/70 hover:text-indigo-600"
+            }`}
+          >
+            <Workflow className="h-3.5 w-3.5" />
+          </button>
           <DropdownMenu open={showPlusMenu} onOpenChange={setShowPlusMenu}>
             <DropdownMenuTrigger asChild>
               <button
@@ -550,6 +572,12 @@ export const Inspector: React.FC<InspectorProps> = ({
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" side="bottom" sideOffset={6} className="w-56">
+              <DropdownMenuItem onSelect={() => openSingletonTab("workflow", "节点编排")} className="justify-between">
+                <span className="inline-flex items-center gap-2.5">
+                  <Workflow className="h-4 w-4 text-indigo-600" />
+                  <span>节点编排（联动对话）</span>
+                </span>
+              </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => openSingletonTab("side_chat", "侧边聊天")} className="justify-between">
                 <span className="inline-flex items-center gap-2.5">
                   <MessageSquare className="h-4 w-4 text-zinc-500" />
@@ -638,6 +666,15 @@ export const Inspector: React.FC<InspectorProps> = ({
               onClose={() => onCloseTab(currentOpenTab.id)}
             />
           </Suspense>
+        ) : currentOpenTab.kind === "workflow" ? (
+          <WorkflowSidePane
+            sessionGoalHint={sessionGoalHint}
+            onSendToChat={(text) => {
+              if (onSendWorkflowToChat) onSendWorkflowToChat(text);
+              else onQuickCommand(text);
+            }}
+            onOpenFullStudio={() => onOpenWorkflowStudio?.()}
+          />
         ) : currentOpenTab.kind === "side_chat" ? (
           <SideChatPane
             state={state}

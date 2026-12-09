@@ -1338,6 +1338,16 @@ export const App: React.FC = () => {
                   onRefresh={() => void refreshState()}
                   onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
                   onToggleTerminal={() => setShowTerminal((v) => !v)}
+                  sessionGoalHint={
+                    openSessionTabs.find((t) => t.sessionId === state.sessionId)?.title !== "新对话"
+                      ? openSessionTabs.find((t) => t.sessionId === state.sessionId)?.title
+                      : undefined
+                  }
+                  onSendWorkflowToChat={(text) => {
+                    setActiveView("chat");
+                    void handleSend(text);
+                  }}
+                  onOpenWorkflowStudio={() => openView("workflows")}
                 />
               </ErrorBoundary>
             </Panel>

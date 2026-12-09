@@ -27,6 +27,7 @@ import {
   CheckCircle2,
   Circle,
   Copy,
+  Download,
   FastForward,
   Flag,
   GitBranch,
@@ -52,6 +53,7 @@ import {
   Square,
   Terminal,
   Trash2,
+  Upload,
   Workflow,
   Wrench,
   X,
@@ -1773,6 +1775,49 @@ const AcpWorkflowStudioInner: React.FC = () => {
           >
             <History className="h-3.5 w-3.5" />
             <span>运行历史 ({runHistory.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard.writeText(JSON.stringify(draft, null, 2));
+              toast.success("已复制当前编排图 JSON 到剪贴板");
+            }}
+            title="导出当前编排图为 JSON"
+            className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>导出</span>
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              try {
+                const raw = await navigator.clipboard.readText();
+                const parsed = JSON.parse(raw) as AcpWorkflowDefinition;
+                if (!parsed || !Array.isArray(parsed.nodes) || parsed.nodes.length === 0) {
+                  toast.error("剪贴板内容不是有效的编排图 JSON");
+                  return;
+                }
+                setDraft({
+                  id: parsed.id || `imported-${Date.now().toString(36).slice(-4)}`,
+                  name: parsed.name || "导入的编排图",
+                  description: parsed.description || "",
+                  nodes: parsed.nodes,
+                  builtin: false,
+                });
+                setSelectedNodeId(parsed.nodes[0]?.id ?? null);
+                resetRunVisuals();
+                toast.success(`已导入 ${parsed.nodes.length} 个节点的编排图`);
+                setTimeout(() => void fitView({ padding: 0.2, duration: 240 }), 40);
+              } catch {
+                toast.error("请先复制有效的编排图 JSON 到剪贴板再点导入");
+              }
+            }}
+            title="从剪贴板 JSON 导入编排图"
+            className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span>导入</span>
           </button>
           <button
             type="button"

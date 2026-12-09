@@ -272,6 +272,15 @@ export async function handleSlashCommand(
           : "ACP multi-harness hub (/acp) is not available in this runtime.",
       };
 
+    case "wf":
+    case "workflow":
+      return {
+        handled: true,
+        output: ctx.handleAcpCommand
+          ? await ctx.handleAcpCommand(arg.trim() ? `workflow ${arg.trim()}` : "workflows")
+          : "工作流编排（/wf）在当前运行环境不可用。",
+      };
+
     case "mcp":
       return { handled: true, output: ctx.listMcpSummary() };
 

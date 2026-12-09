@@ -1,0 +1,466 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Check,
+  CheckCircle2,
+  Circle,
+  ExternalLink,
+  Loader2,
+  Play,
+  RefreshCw,
+  Send,
+  ShieldAlert,
+  ShieldCheck,
+  SkipForward,
+  Square,
+  Workflow,
+  XCircle,
+} from "lucide-react";
+import { toast } from "sonner";
+import { isPlainEnter } from "../../lib/keyboard";
+
+interface SideWorkflowNode {
+  id: string;
+  name: string;
+  kind?: string;
+  agent: string;
+  model?: string;
+  dependsOn?: string[];
+  promptTemplate: string;
+}
+
+interface SideWorkflowDef {
+  id: string;
+  name: string;
+  description?: string;
+  nodes: SideWorkflowNode[];
+  builtin?: boolean;
+}
+
+interface SideNodeResult {
+  nodeId: string;
+  name: string;
+  agent: string;
+  status: "done" | "error" | "skipped";
+  output: string;
+  error?: string;
+  durationMs: number;
+}
+
+interface PendingApproval {
+  runId: string;
+  nodeId: string;
+  name: string;
+  prompt: string;
+  upstreamPreview: string;
+}
+
+type LiveState = "idle" | "running" | "waiting_approval" | "done" | "error" | "skipped";
+
+export const WorkflowSidePane: React.FC<{
+  sessionGoalHint?: string;
+  onSendToChat: (text: string) => void;
+  onOpenFullStudio: () => void;
+}> = ({ sessionGoalHint, onSendToChat, onOpenFullStudio }) => {
+  const [workflows, setWorkflows] = useState<SideWorkflowDef[]>([]);
+  const [selectedWfId, setSelectedWfId] = useState<string>("");
+  const [goal, setGoal] = useState<string>("");
+  const [running, setRunning] = useState(false);
+  const [liveStates, setLiveStates] = useState<Record<string, LiveState>>({});
+  const [liveProgress, setLiveProgress] = useState<Record<string, string>>({});
+  const [liveResults, setLiveResults] = useState<Record<string, SideNodeResult>>({});
+  const [expandedNodeId, setExpandedNodeId] = useState<string | null>(null);
+  const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
+  const [approvalNote, setApprovalNote] = useState("");
+  const abortRef = useRef<AbortController | null>(null);
+
+  const loadWorkflows = useCallback(async () => {
+    try {
+      const res = await fetch("/api/acp/workflows");
+      const data = (await res.json()) as { workflows?: SideWorkflowDef[] };
+      const list = Array.isArray(data.workflows) ? data.workflows : [];
+      setWorkflows(list);
+      setSelectedWfId((prev) => (prev && list.some((w) => w.id === prev) ? prev : list[0]?.id ?? ""));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadWorkflows();
+    return () => {
+      abortRef.current?.abort();
+    };
+  }, [loadWorkflows]);
+
+  const activeWf = workflows.find((w) => w.id === selectedWfId) ?? workflows[0] ?? null;
+
+  const handleStop = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setRunning(false);
+    setPendingApproval(null);
+    toast.info("已中止右侧编排运行");
+  };
+
+  const handleResolveApproval = async (approved: boolean) => {
+    if (!pendingApproval) return;
+    try {
+      const res = await fetch("/api/acp/pipeline/approve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          runId: pendingApproval.runId,
+          nodeId: pendingApproval.nodeId,
+          approved,
+          note: approvalNote.trim() || undefined,
+        }),
+      });
+      const d = await res.json();
+      if (d.ok) {
+        toast.success(approved ? "已批准继续" : "已驳回");
+        setPendingApproval(null);
+        setApprovalNote("");
+      }
+    } catch {
+      toast.error("审批响应失败");
+    }
+  };
+
+  const handleRun = async () => {
+    if (!activeWf || running) return;
+    const effectiveGoal = goal.trim() || sessionGoalHint?.trim() || "";
+    if (!effectiveGoal) {
+      toast.error("请先输入任务目标，或在主对话发一条消息后再联动运行");
+      return;
+    }
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
+    setRunning(true);
+    setLiveStates({});
+    setLiveProgress({});
+    setLiveResults({});
+    setPendingApproval(null);
+
+    try {
+      const res = await fetch("/api/acp/pipeline/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          workflowId: activeWf.id,
+          workflowName: activeWf.name,
+          goal: effectiveGoal,
+          nodes: activeWf.nodes,
+        }),
+        signal: ac.signal,
+      });
+      if (!res.ok || !res.body) {
+        toast.error("启动编排失败");
+        return;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let idx = buf.indexOf("\n\n");
+        while (idx !== -1) {
+          const block = buf.slice(0, idx).trim();
+          buf = buf.slice(idx + 2);
+          idx = buf.indexOf("\n\n");
+          const dataLine = block
+            .split("\n")
+            .find((l) => l.startsWith("data:"))
+            ?.slice(5)
+            .trim();
+          if (!dataLine) continue;
+          try {
+            const ev = JSON.parse(dataLine) as {
+              type: string;
+              runId?: string;
+              nodeId?: string;
+              name?: string;
+              message?: string;
+              prompt?: string;
+              upstreamPreview?: string;
+              result?: SideNodeResult;
+              report?: { ok: boolean };
+              error?: string;
+            };
+            if (ev.type === "node_start" && ev.nodeId) {
+              setLiveStates((p) => ({ ...p, [ev.nodeId!]: "running" }));
+            } else if (ev.type === "node_progress" && ev.nodeId && ev.message) {
+              setLiveProgress((p) => ({ ...p, [ev.nodeId!]: ev.message! }));
+            } else if (ev.type === "node_waiting_approval" && ev.runId && ev.nodeId) {
+              setLiveStates((p) => ({ ...p, [ev.nodeId!]: "waiting_approval" }));
+              setPendingApproval({
+                runId: ev.runId,
+                nodeId: ev.nodeId,
+                name: ev.name || ev.nodeId,
+                prompt: ev.prompt || "",
+                upstreamPreview: ev.upstreamPreview || "",
+              });
+            } else if (
+              (ev.type === "node_done" || ev.type === "node_error" || ev.type === "node_skipped") &&
+              ev.result
+            ) {
+              const r = ev.result;
+              setLiveStates((p) => ({ ...p, [r.nodeId]: r.status }));
+              setLiveResults((p) => ({ ...p, [r.nodeId]: r }));
+              setExpandedNodeId(r.nodeId);
+            } else if (ev.type === "pipeline_done" && ev.report) {
+              if (ev.report.ok) toast.success("侧边栏编排执行完成，可一键发回主对话");
+              else toast.error("编排部分节点失败，点开节点查看详情");
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+    } catch (err) {
+      if ((err as Error).name !== "AbortError") {
+        toast.error(`运行失败：${(err as Error).message}`);
+      }
+    } finally {
+      if (abortRef.current === ac) abortRef.current = null;
+      setRunning(false);
+      setPendingApproval(null);
+    }
+  };
+
+  const handleSendAllToChat = () => {
+    if (!activeWf) return;
+    const doneNodes = activeWf.nodes
+      .map((n) => liveResults[n.id])
+      .filter((r): r is SideNodeResult => Boolean(r && r.status === "done" && r.output));
+    if (doneNodes.length === 0) {
+      toast.error("暂无可发回主对话的节点产出");
+      return;
+    }
+    const last = doneNodes[doneNodes.length - 1]!;
+    onSendToChat(
+      `请结合刚刚在节点编排「${activeWf.name}」中产出的结果继续推进：\n\n### [${last.name}]\n${last.output.slice(0, 3000)}`,
+    );
+    toast.success("已将编排产出发送至当前主对话");
+  };
+
+  const hasAnyDone = Object.values(liveResults).some((r) => r.status === "done");
+
+  return (
+    <div className="flex h-full flex-col bg-white">
+      {/* Header */}
+      <div className="flex items-center justify-between gap-2 border-b border-zinc-200/80 px-3 py-2">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <Workflow className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+          <select
+            value={selectedWfId}
+            onChange={(e) => {
+              setSelectedWfId(e.target.value);
+              setLiveStates({});
+              setLiveResults({});
+            }}
+            className="min-w-0 max-w-[190px] truncate rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11.5px] font-medium text-zinc-800 outline-none"
+          >
+            {workflows.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            title="刷新模板列表"
+            onClick={() => void loadWorkflows()}
+            className="rounded-md p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onOpenFullStudio}
+            className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+          >
+            <span>全屏画布</span>
+            <ExternalLink className="h-3 w-3" />
+          </button>
+        </div>
+      </div>
+
+      {/* Inline Human Approval Box */}
+      {pendingApproval && (
+        <div className="border-b border-amber-200 bg-amber-50/70 p-3 space-y-2">
+          <div className="flex items-center gap-1.5 text-[12px] font-semibold text-amber-900">
+            <ShieldCheck className="h-3.5 w-3.5 text-amber-600" />
+            <span>等待人工审批：{pendingApproval.name}</span>
+          </div>
+          <p className="text-[11px] text-amber-800">{pendingApproval.prompt}</p>
+          <input
+            type="text"
+            value={approvalNote}
+            onChange={(e) => setApprovalNote(e.target.value)}
+            placeholder="可选批注..."
+            className="w-full rounded-md border border-amber-200 bg-white px-2 py-1 text-[11px] outline-none"
+          />
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void handleResolveApproval(true)}
+              className="inline-flex flex-1 items-center justify-center gap-1 rounded-md bg-emerald-600 py-1 text-[11px] font-medium text-white hover:bg-emerald-700 cursor-pointer"
+            >
+              <Check className="h-3 w-3" />
+              <span>通过继续</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleResolveApproval(false)}
+              className="flex-1 rounded-md border border-rose-200 bg-rose-50 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
+            >
+              驳回中止
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Vertical Compact Node Timeline */}
+      <div className="flex-1 space-y-2 overflow-y-auto p-3">
+        {!activeWf ? (
+          <div className="py-10 text-center text-[12px] text-zinc-400">暂无编排模板</div>
+        ) : (
+          activeWf.nodes.map((node, idx) => {
+            const st: LiveState = liveStates[node.id] ?? liveResults[node.id]?.status ?? "idle";
+            const res = liveResults[node.id];
+            const isExpanded = expandedNodeId === node.id;
+            return (
+              <div
+                key={node.id}
+                className={`rounded-xl border p-2.5 transition-colors ${
+                  st === "running"
+                    ? "border-blue-400 bg-blue-50/40"
+                    : st === "waiting_approval"
+                      ? "border-amber-400 bg-amber-50/40"
+                      : st === "done"
+                        ? "border-emerald-200 bg-white"
+                        : st === "error"
+                          ? "border-rose-200 bg-rose-50/30"
+                          : "border-zinc-200/80 bg-zinc-50/40"
+                }`}
+              >
+                <div
+                  onClick={() => setExpandedNodeId(isExpanded ? null : node.id)}
+                  className="flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="font-mono text-[10px] text-zinc-400">{idx + 1}.</span>
+                    <div className="min-w-0">
+                      <div className="truncate text-[12px] font-semibold text-zinc-900">{node.name}</div>
+                      <div className="truncate text-[10.5px] text-zinc-500">
+                        {node.kind && node.kind !== "agent" ? node.kind : node.agent}
+                        {node.model ? ` · ${node.model}` : ""}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {res && <span className="font-mono text-[10px] text-zinc-400">{(res.durationMs / 1000).toFixed(1)}s</span>}
+                    {st === "running" ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />
+                    ) : st === "waiting_approval" ? (
+                      <ShieldAlert className="h-3.5 w-3.5 animate-pulse text-amber-600" />
+                    ) : st === "done" ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                    ) : st === "error" ? (
+                      <XCircle className="h-3.5 w-3.5 text-rose-600" />
+                    ) : st === "skipped" ? (
+                      <SkipForward className="h-3.5 w-3.5 text-zinc-400" />
+                    ) : (
+                      <Circle className="h-3 w-3 text-zinc-300" />
+                    )}
+                  </div>
+                </div>
+
+                {liveProgress[node.id] && st === "running" && (
+                  <div className="mt-1.5 rounded bg-blue-100/60 px-2 py-0.5 text-[10.5px] text-blue-700">
+                    {liveProgress[node.id]}
+                  </div>
+                )}
+
+                {isExpanded && res && (
+                  <div className="mt-2 space-y-1.5 border-t border-zinc-100 pt-2">
+                    <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap rounded-lg bg-zinc-50 p-2 font-mono text-[10.5px] text-zinc-700">
+                      {res.error || res.output || "(无输出)"}
+                    </pre>
+                    {res.status === "done" && res.output && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSendToChat(`请基于节点「${node.name}」的产出继续处理：\n\n${res.output.slice(0, 2500)}`);
+                          toast.success(`已将「${node.name}」产出发送至主对话`);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10.5px] font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                      >
+                        <Send className="h-2.5 w-2.5" />
+                        <span>引用此产出到主对话</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Bottom Chat-Linked Runner Bar */}
+      <div className="space-y-2 border-t border-zinc-200/80 bg-zinc-50/70 p-3">
+        <div className="flex items-center gap-1.5">
+          <input
+            type="text"
+            value={goal}
+            onChange={(e) => setGoal(e.target.value)}
+            onKeyDown={(e) => {
+              if (isPlainEnter(e)) {
+                e.preventDefault();
+                void handleRun();
+              }
+            }}
+            placeholder={sessionGoalHint ? `留空则沿用当前对话：${sessionGoalHint.slice(0, 24)}...` : "输入编排目标..."}
+            className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11.5px] outline-none focus:border-indigo-400"
+          />
+          {running ? (
+            <button
+              type="button"
+              onClick={handleStop}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1.5 text-[11.5px] font-medium text-white hover:bg-rose-700 cursor-pointer"
+            >
+              <Square className="h-3 w-3 fill-current" />
+              <span>停止</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleRun()}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-[11.5px] font-medium text-white hover:bg-emerald-700 cursor-pointer"
+            >
+              <Play className="h-3 w-3 fill-current" />
+              <span>运行</span>
+            </button>
+          )}
+        </div>
+        {hasAnyDone && (
+          <button
+            type="button"
+            onClick={handleSendAllToChat}
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 py-1.5 text-[11.5px] font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+          >
+            <Send className="h-3 w-3" />
+            <span>将最终编排结果发回当前对话</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};

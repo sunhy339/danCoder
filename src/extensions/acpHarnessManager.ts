@@ -23,7 +23,8 @@ export type AcpWorkflowNodeKind =
   | "end"
   | "tool"
   | "review"
-  | "iteration";
+  | "iteration"
+  | "subworkflow";
 
 export type AcpNodePermissionMode = "readonly" | "workspace-write" | "auto";
 
@@ -83,6 +84,8 @@ export interface AcpWorkflowNode {
   iterationSplit?: "lines" | "json_array" | "comma";
   iterationConcurrency?: number;
   iterationMaxItems?: number;
+  /** Sub-workflow template id when kind === "subworkflow". */
+  subWorkflowId?: string;
   /** Optional provider name override when agent === "dancoder". */
   provider?: string;
   /** Optional model name override when agent === "dancoder". */
@@ -993,6 +996,7 @@ export class AcpHarnessManager {
     opts: {
       runId: string;
       inputs?: Readonly<Record<string, string>>;
+      depth?: number;
       abortSignal?: AbortSignal;
       emit?: (ev: AcpPipelineProgressEvent) => void;
     },
@@ -1418,6 +1422,42 @@ export class AcpHarnessManager {
           return doneRes;
         }
 
+        if (kind === "subworkflow") {
+          const subId = (node.subWorkflowId ?? "").trim();
+          if (!subId) throw new Error("子工作流节点未指定目标模板 ID");
+          const depth = opts.depth ?? 0;
+          if (depth >= 3) throw new Error("子工作流嵌套深度超过上限 (3 层)，已熔断防止死循环");
+          const subWf = this.listWorkflows().find((w) => w.id === subId || w.name === subId);
+          if (!subWf) throw new Error(`找不到子工作流模板：${subId}`);
+          const subGoal =
+            renderNodePrompt(node.promptTemplate || "{{prev_output}}", goal, outputsById, deps, renderExtra).trim() ||
+            goal;
+          opts.emit?.({ type: "node_progress", nodeId: node.id, message: `执行子工作流：${subWf.name}` });
+          const subReport = await this.runPipeline({
+            workflowName: subWf.name,
+            goal: subGoal,
+            inputs: opts.inputs as Record<string, string> | undefined,
+            nodes: subWf.nodes,
+            depth: depth + 1,
+            abortSignal: opts.abortSignal,
+          });
+          const lastDone = [...subReport.nodes].reverse().find((n) => n.status === "done");
+          if (!subReport.ok) {
+            const firstErr = subReport.nodes.find((n) => n.status === "error");
+            throw new Error(`子工作流「${subWf.name}」执行失败：${firstErr?.error || "部分节点失败"}`);
+          }
+          const doneRes: AcpNodeRunResult = {
+            nodeId: node.id,
+            name: node.name,
+            agent: `sub:${subWf.id}`,
+            status: "done",
+            output: lastDone?.output || this.formatPipelineReportMarkdown(subReport),
+            durationMs: Date.now() - nodeStart,
+          };
+          opts.emit?.({ type: "node_done", result: doneRes });
+          return doneRes;
+        }
+
         // Default: kind === "agent"
         const rendered = renderNodePrompt(node.promptTemplate || "{{goal}}", goal, outputsById, deps, renderExtra);
         const prompt = `${buildPermissionPrefix(node.permissionMode)}${rendered}`;
@@ -1512,6 +1552,7 @@ export class AcpHarnessManager {
     inputs?: Record<string, string>;
     pinnedOutputs?: Record<string, string>;
     nodes: AcpWorkflowNode[];
+    depth?: number;
     abortSignal?: AbortSignal;
     onProgress?: (ev: AcpPipelineProgressEvent) => void;
   }): Promise<AcpPipelineRunReport> {
@@ -1645,6 +1686,7 @@ export class AcpHarnessManager {
           return this.executeSingleNode(node, opts.goal, outputsById, {
             runId,
             inputs: mergedInputs,
+            depth: opts.depth ?? 0,
             abortSignal: opts.abortSignal,
             emit,
           });

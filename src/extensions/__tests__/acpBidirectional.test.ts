@@ -586,6 +586,29 @@ describe("Stage 5: Bidirectional ACP Protocol & Multi-Harness DAG Pipeline", () 
       const history = mgr.listRunHistory(10);
       expect(history.length).toBeGreaterThanOrEqual(1);
       expect(history[0]?.runId).toBe(report.runId);
+
+      // Sub-workflow invocation
+      mgr.saveWorkflow({
+        id: "mini-sub",
+        name: "Mini Sub",
+        nodes: [{ id: "s1", name: "Sub Step", kind: "agent", agent: "dancoder", promptTemplate: "SUB:{{goal}}" }],
+      });
+      const parentReport = await mgr.runPipeline({
+        workflowName: "parent-wf",
+        goal: "HELLO_SUB",
+        nodes: [
+          {
+            id: "call_sub",
+            name: "Invoke Sub",
+            kind: "subworkflow",
+            agent: "dancoder",
+            subWorkflowId: "mini-sub",
+            promptTemplate: "{{goal}}",
+          },
+        ],
+      });
+      expect(parentReport.ok).toBe(true);
+      expect(parentReport.nodes[0]?.output).toContain("SUB:HELLO_SUB");
     } finally {
       mgr.dispose();
       try {

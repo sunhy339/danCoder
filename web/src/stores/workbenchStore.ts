@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import type { OpenWorkbenchTab } from "../components/Inspector";
 
-export type WorkbenchSingletonKind = "files" | "review" | "browser" | "side_chat" | "terminal";
+export type WorkbenchSingletonKind = "files" | "review" | "browser" | "side_chat" | "terminal" | "workflow";
 
 export interface WorkbenchStoreState {
   activeTab: string;
