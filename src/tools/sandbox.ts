@@ -347,35 +347,98 @@ export class LocalGuardedSandbox implements SandboxBackend {
  * Lazily starts ONE isolated container (`--network none`) and reuses it via `docker exec`
  * across all tool calls in the session, then removes it cleanly on dispose().
  */
+export interface DockerSandboxSecurityOptions {
+  /** Allow outbound network access (default false -> `--network none`). */
+  allowNetwork?: boolean;
+  /** Container memory limit (default "2g"). */
+  memoryLimit?: string;
+  /** Container CPU limit (default "2"). */
+  cpus?: string;
+  /** Max PIDs to prevent fork bombs (default 256). */
+  pidsLimit?: number;
+  /** Bounded /tmp tmpfs size (default "256m"). */
+  tmpfsSize?: string;
+}
+
+/**
+ * Builds hardened `docker run` arguments for unattended sandboxed command execution:
+ * drops all Linux capabilities, forbids privilege escalation, caps PIDs/RAM/CPU,
+ * mounts bounded noexec /tmp, and defaults to `--network none`.
+ */
+export function buildDockerRunArgs(
+  absWorkspace: string,
+  image: string,
+  security: DockerSandboxSecurityOptions = {},
+): string[] {
+  const memory = security.memoryLimit?.trim() || "2g";
+  const cpus = security.cpus?.trim() || "2";
+  const pids = Math.max(32, Math.min(security.pidsLimit ?? 256, 2048));
+  const tmpfsSize = security.tmpfsSize?.trim() || "256m";
+
+  const args = [
+    "run",
+    "-d",
+    "--rm",
+    "--cap-drop",
+    "ALL",
+    "--security-opt",
+    "no-new-privileges:true",
+    "--pids-limit",
+    String(pids),
+    "--memory",
+    memory,
+    "--memory-swap",
+    memory,
+    "--cpus",
+    cpus,
+    "--tmpfs",
+    `/tmp:rw,noexec,nosuid,size=${tmpfsSize}`,
+  ];
+  if (!security.allowNetwork) {
+    args.push("--network", "none");
+  }
+  args.push("-v", `${absWorkspace}:/workspace`, "-w", "/workspace", image, "sleep", "infinity");
+  return args;
+}
+
+/**
+ * Safely maps a host cwd inside `workspaceRoot` to its `/workspace/...` path inside Docker.
+ * Rejects any path escaping outside the mounted workspace root.
+ */
+export function resolveContainerWorkdir(workspaceRoot: string, requestedCwd: string): string {
+  const absRoot = path.resolve(workspaceRoot);
+  const absCwd = path.resolve(requestedCwd);
+  const rel = path.relative(absRoot, absCwd);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new Error(`DockerSandbox refused cwd outside mounted workspace: ${requestedCwd}`);
+  }
+  if (!rel || rel === ".") return "/workspace";
+  return `/workspace/${rel.replace(/\\/g, "/")}`;
+}
+
 export class DockerSandbox implements SandboxBackend {
   readonly mode = "docker" as const;
   private containerId: string | null = null;
   private mountedCwd: string | null = null;
 
-  constructor(private readonly image: string) {}
+  constructor(
+    private readonly image: string,
+    private readonly security: DockerSandboxSecurityOptions = {},
+  ) {}
 
   private ensureContainer(cwd: string): string {
     const absWorkspace = path.resolve(cwd);
-    if (this.containerId && this.mountedCwd === absWorkspace) {
-      return this.containerId;
+    if (this.containerId && this.mountedCwd) {
+      // Reuse existing container if requested cwd is inside the already-mounted workspace
+      const rel = path.relative(this.mountedCwd, absWorkspace);
+      if (!rel.startsWith("..") && !path.isAbsolute(rel)) {
+        return this.containerId;
+      }
     }
     this.dispose();
     const out = execFileSync(
       "docker",
-      [
-        "run",
-        "-d",
-        "--rm",
-        "--network",
-        "none",
-        "-v",
-        `${absWorkspace}:/workspace`,
-        "-w",
-        "/workspace",
-        this.image,
-        "sleep",
-        "infinity",
-      ],
+      buildDockerRunArgs(absWorkspace, this.image, this.security),
       { encoding: "utf8", windowsHide: true },
     ).trim();
     this.containerId = out.slice(0, 12);
@@ -385,8 +448,12 @@ export class DockerSandbox implements SandboxBackend {
 
   async exec(command: string, options: SandboxExecOptions): Promise<SandboxExecResult> {
     let cid: string;
+    let containerWorkdir = "/workspace";
     try {
       cid = this.ensureContainer(options.cwd);
+      if (this.mountedCwd) {
+        containerWorkdir = resolveContainerWorkdir(this.mountedCwd, options.cwd);
+      }
     } catch (err) {
       return {
         stdout: "",
@@ -395,7 +462,7 @@ export class DockerSandbox implements SandboxBackend {
         timedOut: false,
       };
     }
-    return runSpawned("docker", ["exec", "-w", "/workspace", cid, "sh", "-c", command], options);
+    return runSpawned("docker", ["exec", "-w", containerWorkdir, cid, "sh", "-c", command], options);
   }
 
   dispose(): void {
@@ -419,7 +486,7 @@ export class DockerSandbox implements SandboxBackend {
  */
 export function sanitizeEnvForSandbox(isolatedTmpDir: string): NodeJS.ProcessEnv {
   const secretKeyRe =
-    /(api_?key|token|secret|password|passwd|credential|private_?key|^aws_|^openai_|^anthropic_|^dancoder_|^tavily_|^brave_|^github_token|^gh_token|http_proxy|https_proxy|all_proxy)/i;
+    /(api_?key|token|secret|password|passwd|credential|private_?key|^aws_|^openai_|^anthropic_|^google_|^gemini_|^deepseek_|^minimax_|^dashscope_|^moonshot_|^zhipu_|^azure_|^dancoder_|^tavily_|^brave_|^github_token|^gh_token|^npm_token$|^pypi_|^ssh_auth_sock$|^docker_auth_config$|http_proxy|https_proxy|all_proxy)/i;
   const clean: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (v === undefined) continue;
