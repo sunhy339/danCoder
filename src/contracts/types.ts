@@ -528,6 +528,18 @@ export type AgentEvent =
   | { type: "system_notice"; level: "info" | "warn" | "error"; message: string }
   | { type: "turn_end"; turnId: string; finalText: string; usage: TokenUsage; aborted: boolean }
   | { type: "error"; message: string; recoverable: boolean }
-  | { type: "workflow_progress"; event: Record<string, unknown> };
+  | { type: "workflow_progress"; event: Record<string, unknown> }
+  | {
+      type: "goal_progress";
+      goalId: string;
+      goal: string;
+      status: "running" | "verifying" | "paused" | "completed" | "failed" | "stopped";
+      iteration: number;
+      maxIterations: number;
+      costUsd: number;
+      budgetUsd?: number;
+      verifyCommand?: string;
+      lastSummary?: string;
+    };
 
 export type EventListener = (event: AgentEvent) => void;

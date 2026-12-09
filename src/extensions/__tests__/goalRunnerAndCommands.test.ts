@@ -1,0 +1,127 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { GoalRunner, parseGoalCommandArgs } from "../goalRunner.js";
+import { SessionStore } from "../../core/sessionStore.js";
+
+const tmpDirs: string[] = [];
+
+function makeTmpDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `dancoder-${prefix}-`));
+  tmpDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tmpDirs.length > 0) {
+    const d = tmpDirs.pop()!;
+    try {
+      fs.rmSync(d, { recursive: true, force: true });
+    } catch {
+      // ignore cleanup race on Windows
+    }
+  }
+});
+
+describe("GoalRunner & SessionStore.fork", () => {
+  it("parses /goal flags (--verify, --max-iter, --budget) and subcommands accurately", () => {
+    const parsed = parseGoalCommandArgs(
+      '重构认证模块并补齐单测 --verify "npm test && npm run build" --max-iter 8 --budget $1.5',
+    );
+    expect(parsed.subcommand).toBe("start");
+    expect(parsed.goalText).toBe("重构认证模块并补齐单测");
+    expect(parsed.verifyCommand).toBe("npm test && npm run build");
+    expect(parsed.maxIterations).toBe(8);
+    expect(parsed.budgetUsd).toBe(1.5);
+
+    expect(parseGoalCommandArgs("status").subcommand).toBe("status");
+    expect(parseGoalCommandArgs("pause").subcommand).toBe("pause");
+    expect(parseGoalCommandArgs("stop").subcommand).toBe("stop");
+    expect(parseGoalCommandArgs("list").subcommand).toBe("list");
+    const resume = parseGoalCommandArgs("resume goal_abc");
+    expect(resume.subcommand).toBe("resume");
+    expect(resume.targetId).toBe("goal_abc");
+  });
+
+  it("blocks premature completion when verification fails and completes after self-repair", async () => {
+    const ws = makeTmpDir("goal-gate");
+    const runner = new GoalRunner(ws);
+    const parsed = parseGoalCommandArgs('修复测试 --verify "npm test" --max-iter 4');
+    const rec = runner.createRecord(parsed);
+
+    const prompts: string[] = [];
+    let turnIdx = 0;
+    let compacted = false;
+
+    const finalRec = await runner.runGoal(rec, {
+      workspaceRoot: ws,
+      runTurn: async (prompt) => {
+        prompts.push(prompt);
+        turnIdx += 1;
+        return { finalText: `第 ${turnIdx} 轮已完成修改 <goal_complete>`, aborted: false };
+      },
+      runVerifyShell: async () => {
+        if (turnIdx === 1) {
+          return { exitCode: 1, output: "FAIL src/auth.test.ts: expected 200 got 401" };
+        }
+        return { exitCode: 0, output: "All tests passed" };
+      },
+      getContextRatio: () => (turnIdx >= 1 ? 0.75 : 0.2),
+      compactContext: async () => {
+        compacted = true;
+      },
+      getCurrentCostUsd: () => turnIdx * 0.02,
+      onProgress: vi.fn(),
+    });
+
+    expect(finalRec.status).toBe("completed");
+    expect(finalRec.iteration).toBe(2);
+    expect(compacted).toBe(true);
+    expect(prompts[1]).toContain("expected 200 got 401");
+    expect(fs.existsSync(path.join(ws, ".dancoder", "goals", `${rec.id}.json`))).toBe(true);
+    expect(fs.existsSync(path.join(ws, ".dancoder", "goals", `${rec.id}.md`))).toBe(true);
+  });
+
+  it("pauses cleanly when USD budget fuse is exceeded", async () => {
+    const ws = makeTmpDir("goal-budget");
+    const runner = new GoalRunner(ws);
+    const parsed = parseGoalCommandArgs("长任务 --max-iter 5 --budget 0.05");
+    const rec = runner.createRecord(parsed);
+
+    let cost = 0;
+    const finalRec = await runner.runGoal(rec, {
+      workspaceRoot: ws,
+      runTurn: async () => {
+        cost += 0.06;
+        return { finalText: "仍在推进中", aborted: false };
+      },
+      runVerifyShell: async () => ({ exitCode: 0, output: "ok" }),
+      getContextRatio: () => 0.1,
+      compactContext: async () => {},
+      getCurrentCostUsd: () => cost,
+      onProgress: vi.fn(),
+    });
+
+    expect(finalRec.status).toBe("paused");
+    expect(finalRec.iteration).toBe(1);
+    expect(finalRec.lastError).toContain("费用熔断上限");
+  });
+
+  it("forks a SessionStore into a parallel branch preserving full message history", () => {
+    const root = makeTmpDir("session-fork");
+    const sessionsDir = path.join(root, "sessions");
+    const orig = new SessionStore(sessionsDir, root, "gpt-5");
+    orig.appendMessage({ role: "user", content: "原始问题 A" });
+    orig.appendMessage({ role: "assistant", content: "原始回答 A" });
+
+    const branch = orig.fork("实验分支 B");
+    expect(branch.sessionId).not.toBe(orig.sessionId);
+    expect(branch.getActiveViewMessages().map((m) => m.content)).toEqual(["原始问题 A", "原始回答 A"]);
+
+    branch.appendMessage({ role: "user", content: "仅在分支中的尝试" });
+    expect(branch.getActiveViewMessages()).toHaveLength(3);
+    expect(orig.getActiveViewMessages()).toHaveLength(2);
+    expect(fs.readFileSync(path.join(branch.sessionDir, "title.txt"), "utf8")).toBe("实验分支 B");
+  });
+});

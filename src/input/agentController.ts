@@ -48,6 +48,7 @@ import {
   parsePipeShorthand,
   type AcpWorkflowNode,
 } from "../extensions/acpHarnessManager.js";
+import { GoalRunner, parseGoalCommandArgs } from "../extensions/goalRunner.js";
 import {
   createAdversarialReviewTool,
   formatAdversarialReviewMarkdown,
@@ -120,6 +121,7 @@ export class AgentController {
   repoMapEngine: RepoMapEngine;
   persistentLsp: PersistentLspManager;
   acpHarness: AcpHarnessManager;
+  goalRunner: GoalRunner;
   readonly browserController: BrowserController;
   readonly fileStateTracker = new FileStateTracker();
   private readonly autoMemoryExtractor = new AutoMemoryExtractor();
@@ -219,6 +221,7 @@ export class AgentController {
     this.backgroundTasks = new BackgroundTaskManager(config.workspaceRoot);
     this.persistentLsp = new PersistentLspManager(config.workspaceRoot, config.lspServers ?? []);
     this.acpHarness = this.createAcpHarnessManager(config.workspaceRoot);
+    this.goalRunner = new GoalRunner(config.workspaceRoot);
 
     // Expose core host services to Mini-Cordis plugins via ctx.getService(...)
     this.pluginLoader.registerService("eventBus", this.eventBus);
@@ -886,6 +889,7 @@ export class AgentController {
     this.pluginLoader.disposeAll();
     this.persistentLsp.dispose();
     this.acpHarness.dispose();
+    this.goalRunner.requestStop();
     void this.browserController.dispose();
     void this.autoMemoryExtractor.drainPending(2000);
     this.sandbox.dispose?.();
@@ -1469,6 +1473,8 @@ export class AgentController {
     this.persistentLsp = new PersistentLspManager(resolved, this.config.lspServers ?? []);
     this.acpHarness.dispose();
     this.acpHarness = this.createAcpHarnessManager(resolved);
+    this.goalRunner.requestStop();
+    this.goalRunner = new GoalRunner(resolved);
 
     this.approvedContainerSubprojects.clear();
     this.session = new SessionStore(
@@ -1533,6 +1539,9 @@ export class AgentController {
   interrupt(): void {
     this.steerQueue = [];
     this.followUpQueue = [];
+    if (this.goalRunner.isRunning()) {
+      this.goalRunner.requestStop();
+    }
     if (this.activeAbort && !this.activeAbort.signal.aborted) {
       this.activeAbort.abort();
       this.eventBus.emit({
@@ -1867,6 +1876,231 @@ export class AgentController {
             return `[ACP:${agentId} · ${res.stopReason} · ${(res.durationMs / 1000).toFixed(1)}s]\n\n${res.text || "(无文本输出)"}`;
           }
           return this.acpHarness.formatStatusSummary();
+        },
+        handleGoalCommand: async (arg: string) => {
+          const parsed = parseGoalCommandArgs(arg);
+          if (parsed.subcommand === "help") {
+            return this.goalRunner.formatStatusMarkdown(null);
+          }
+          if (parsed.subcommand === "status") {
+            const activeId = this.goalRunner.getActiveGoalId();
+            const rec = activeId ? this.goalRunner.loadRecord(activeId) : this.goalRunner.getLatestRecord();
+            return this.goalRunner.formatStatusMarkdown(rec);
+          }
+          if (parsed.subcommand === "list") {
+            const list = this.goalRunner.listRecords(12);
+            if (list.length === 0) return this.goalRunner.formatStatusMarkdown(null);
+            const icons: Record<string, string> = {
+              running: "🟢",
+              paused: "🟡",
+              completed: "✅",
+              failed: "❌",
+              stopped: "⏹️",
+            };
+            return [
+              "### 🎯 历史 Goal 长任务列表",
+              ...list.map(
+                (r) =>
+                  `- ${icons[r.status] ?? "•"} **${r.id}**（${r.iteration}/${r.maxIterations} 轮 · $${r.totalCostUsd.toFixed(4)}）· ${r.goal.slice(0, 80)}`,
+              ),
+              "",
+              "恢复执行：`/goal resume <id>` · 查看详情：`/goal status`",
+            ].join("\n");
+          }
+          if (parsed.subcommand === "pause") {
+            return this.goalRunner.requestPause()
+              ? "已发送暂停信号，当前轮次结束后将保存进度（可随时 `/goal resume` 继续）。"
+              : "当前没有正在运行的 `/goal` 长任务。";
+          }
+          if (parsed.subcommand === "stop") {
+            return this.goalRunner.requestStop()
+              ? "已发送停止信号，正在中止当前 `/goal` 长任务。"
+              : "当前没有正在运行的 `/goal` 长任务。";
+          }
+
+          let targetRecord =
+            parsed.subcommand === "resume"
+              ? parsed.targetId
+                ? this.goalRunner.loadRecord(parsed.targetId)
+                : this.goalRunner.getLatestRecord()
+              : null;
+
+          if (parsed.subcommand === "resume") {
+            if (!targetRecord) {
+              return "未找到可恢复的历史 Goal，请先运行 `/goal <目标>` 启动一个新任务。";
+            }
+            if (targetRecord.status === "completed") {
+              return `Goal \`${targetRecord.id}\` 已完成，无需恢复。`;
+            }
+            if (targetRecord.iteration >= targetRecord.maxIterations) {
+              targetRecord.maxIterations += 5;
+              this.goalRunner.saveRecord(targetRecord);
+            }
+          } else {
+            if (!parsed.goalText) {
+              return this.goalRunner.formatStatusMarkdown(this.goalRunner.getLatestRecord());
+            }
+            targetRecord = this.goalRunner.createRecord(parsed);
+          }
+
+          const finalRec = await this.goalRunner.runGoal(targetRecord, {
+            workspaceRoot: this.config.workspaceRoot,
+            runTurn: async (prompt, signal) => {
+              this.activeAbort = new AbortController();
+              const onAbort = () => this.activeAbort?.abort();
+              signal.addEventListener("abort", onAbort, { once: true });
+              try {
+                const res = await this.reactLoop.runTurn(this.session, prompt, this.activeAbort.signal);
+                return { finalText: res.finalText, aborted: res.aborted };
+              } finally {
+                signal.removeEventListener("abort", onAbort);
+                this.activeAbort = null;
+              }
+            },
+            runVerifyShell: async (cmd) => {
+              const res = await this.sandbox.exec(cmd, {
+                cwd: this.config.workspaceRoot,
+                timeoutMs: Math.max(this.config.toolTimeoutMs, 120_000),
+              });
+              const out = [res.stdout.trimEnd(), res.stderr.trimEnd()].filter(Boolean).join("\n");
+              return { exitCode: res.exitCode, output: out || "(no output)" };
+            },
+            getContextRatio: () => {
+              const built = this.contextManager.buildPayload(
+                this.session,
+                this.toolPipeline.getToolSchemas(),
+              );
+              const maxTokens = getEffectiveMaxContextTokens(this.config);
+              return maxTokens > 0 ? built.estimatedTokens / maxTokens : 0;
+            },
+            compactContext: async (focus) => {
+              await this.contextManager.compact(
+                this.session,
+                this.provider,
+                focus,
+                undefined,
+                this.buildDurableProgressAnchor(),
+                this.fileStateTracker.getRecentFilePaths(5),
+              );
+            },
+            getCurrentCostUsd: () => estimateUsageCostUsd(this.config.model, this.reactLoop.getCumulativeUsage()),
+            onProgress: (ev) => {
+              this.eventBus.emit({ type: "goal_progress", ...ev });
+            },
+          });
+
+          return this.goalRunner.formatStatusMarkdown(finalRec);
+        },
+        handleBtwCommand: async (arg: string) => {
+          const question = arg.trim();
+          if (!question) {
+            return "用法：`/btw <顺便问的问题>` — 基于当前会话上下文快速回答，**不写入主对话历史**、不触发工具调用。";
+          }
+          const recent = this.session
+            .getActiveViewMessages()
+            .slice(-10)
+            .map((m) => `[${m.role}] ${(typeof m.content === "string" ? m.content : "").slice(0, 400)}`)
+            .join("\n");
+          const step = await collectAssistantStep(
+            this.provider.stream({
+              model: this.config.fastModel || this.config.model,
+              reasoningEffort: "low",
+              stablePrefix:
+                "你是 DanCoder 的旁路快问助手（/btw）。请结合提供的最近对话上下文，用简洁、直接、准确的中文回答用户的旁路问题。不要调用工具，不要铺陈无关内容。",
+              messages: [
+                ...(recent
+                  ? [
+                      {
+                        role: "user" as const,
+                        content: `当前工作区：${this.config.workspaceRoot}\n最近主会话摘要（仅供参考）：\n${recent}`,
+                      },
+                    ]
+                  : []),
+                { role: "user" as const, content: question },
+              ],
+              tools: [],
+            }),
+            {},
+          );
+          const answer = (step.text || "(无回复)").trim();
+          return `### 💬 旁路快问（/btw）\n> ${question}\n\n${answer}\n\n_此问答未写入主会话历史，不占用主上下文窗口。_`;
+        },
+        handleInitCommand: async (arg: string) => {
+          const ws = this.config.workspaceRoot;
+          const entries = fs.existsSync(ws)
+            ? fs
+                .readdirSync(ws, { withFileTypes: true })
+                .filter((e) => !e.name.startsWith(".") && e.name !== "node_modules" && e.name !== "dist")
+                .slice(0, 30)
+                .map((e) => (e.isDirectory() ? `${e.name}/` : e.name))
+            : [];
+          const pkgPath = path.join(ws, "package.json");
+          let pkgSummary = "";
+          if (fs.existsSync(pkgPath)) {
+            try {
+              const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as {
+                name?: string;
+                scripts?: Record<string, string>;
+              };
+              const scriptKeys = Object.keys(pkg.scripts ?? {});
+              pkgSummary = `package.json: name=${pkg.name ?? "?"}, scripts=[${scriptKeys.join(", ")}]`;
+            } catch {
+              // ignore
+            }
+          }
+          const existingDocs = ["DANCODER.md", "AGENTS.md", "CLAUDE.md"].filter((f) =>
+            fs.existsSync(path.join(ws, f)),
+          );
+          const scanHint = [
+            `工作区目录：${ws}`,
+            `顶层结构：${entries.join(", ") || "(空目录)"}`,
+            pkgSummary || "未检测到 package.json（请检查 pyproject.toml / Cargo.toml / go.mod 等）",
+            existingDocs.length > 0 ? `已有说明文件：${existingDocs.join(", ")}` : "尚无项目说明文件",
+          ].join("\n");
+          return {
+            output: `已扫描工作区结构，正在生成/更新 \`DANCODER.md\` 项目说明书...`,
+            expandedPrompt: [
+              "请为当前项目生成（或增量更新）一份精炼、高信息密度的 `DANCODER.md`（放在工作区根目录），供后续 Coding Agent 快速上手。",
+              "必须包含：1) 项目概述与核心架构目录；2) 准确的构建、运行、测试、Lint 命令；3) 关键代码规范、约束与禁止踩坑点。",
+              arg ? `用户补充要求：${arg}` : "",
+              `已自动扫描到的环境事实：\n${scanHint}`,
+              "请先抽查核心配置文件确认事实，再写入 `DANCODER.md`。",
+            ]
+              .filter(Boolean)
+              .join("\n\n"),
+          };
+        },
+        handleBranchCommand: (arg: string) => {
+          const parentId = this.session.sessionId;
+          const forked = this.session.fork(arg.trim() || undefined);
+          this.session = forked;
+          this.checkpointManager.switchSessionDir(forked.sessionDir);
+          return [
+            `### 🌿 已创建平行会话分支`,
+            `- **新分支 ID**：\`${forked.sessionId}\`${arg.trim() ? `（${arg.trim()}）` : ""}`,
+            `- **来源会话**：\`${parentId}\`（原会话完整保留）`,
+            "",
+            `现在可放心尝试新方案；随时可用 \`/resume ${parentId}\` 切回原分支。`,
+          ].join("\n");
+        },
+        handleUndoCommand: () => {
+          const list = this.checkpointManager.listCheckpoints();
+          if (list.length === 0) {
+            return "当前会话还没有可撤回的变更快照（Checkpoint）。";
+          }
+          const latest = list[0];
+          const res = this.checkpointManager.rewindTo(latest.id);
+          if (!res) return "撤回失败：未能定位最近快照。";
+          this.session.truncateToRecordCount(res.targetRecordCount);
+          const parts = [
+            `已一键撤回上一轮变更（\`${res.checkpointId}\` · "${res.promptPreview}"）。`,
+            res.restoredFiles.length > 0 ? `- 恢复文件：${res.restoredFiles.join(", ")}` : "",
+            res.deletedFiles.length > 0 ? `- 删除新建文件：${res.deletedFiles.join(", ")}` : "",
+            res.restoredFiles.length === 0 && res.deletedFiles.length === 0
+              ? "- 本轮未修改磁盘文件，仅回滚对话历史。"
+              : "",
+          ].filter(Boolean);
+          return parts.join("\n");
         },
         listMcpSummary: () => this.mcpClient.getStatusSummary(),
         handlePluginsCommand: async (arg: string) => {

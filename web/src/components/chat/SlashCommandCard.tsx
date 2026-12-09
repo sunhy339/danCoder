@@ -8,9 +8,14 @@ import {
   Cpu,
   ExternalLink,
   Layers,
+  List,
+  MessageCircle,
   Minimize2,
   PanelRightOpen,
+  Pause,
   Play,
+  Square,
+  Target,
   Terminal,
   Workflow,
   XCircle,
@@ -58,6 +63,83 @@ interface ParsedContextStats {
 interface ParsedHelpEntry {
   cmd: string;
   desc: string;
+}
+
+interface ParsedBtwCard {
+  question: string;
+  answer: string;
+}
+
+interface ParsedGoalCard {
+  id: string;
+  goal: string;
+  statusLabel: string;
+  isRunning: boolean;
+  isPaused: boolean;
+  isCompleted: boolean;
+  iteration: number;
+  maxIterations: number;
+  costText: string;
+  verifyCommand?: string;
+  note?: string;
+  recentLogs: string[];
+}
+
+function parseBtwCard(text: string): ParsedBtwCard | null {
+  if (!text.startsWith("### 💬 旁路快问（/btw）")) return null;
+  const lines = text.split(/\r?\n/).slice(1);
+  let question = "";
+  const bodyLines: string[] = [];
+  let inBody = false;
+  for (const line of lines) {
+    if (!inBody && line.startsWith("> ")) {
+      question = line.slice(2).trim();
+      inBody = true;
+      continue;
+    }
+    if (line.trim().startsWith("_此问答未写入主会话历史")) continue;
+    bodyLines.push(line);
+  }
+  const answer = bodyLines.join("\n").trim();
+  if (!question || !answer) return null;
+  return { question, answer };
+}
+
+function parseGoalCard(text: string): ParsedGoalCard | null {
+  const head = /^### 🎯 Goal 状态 · `([^`]+)`/.exec(text);
+  if (!head) return null;
+  const id = head[1].trim();
+  const goal = /-\s+\*\*目标\*\*：([^\n]+)/.exec(text)?.[1]?.trim() ?? "";
+  const statusLine = /-\s+\*\*状态\*\*：([^\n]+)/.exec(text)?.[1]?.trim() ?? "";
+  const iterMatch = /第\s*\*\*(\d+)\/(\d+)\*\*\s*轮/.exec(statusLine);
+  const iteration = iterMatch ? Number(iterMatch[1]) : 0;
+  const maxIterations = iterMatch ? Number(iterMatch[2]) : 10;
+  const statusLabel = statusLine.split("·")[0]?.trim() ?? statusLine;
+  const costText = /-\s+\*\*累计花费\*\*：([^\n]+)/.exec(text)?.[1]?.trim() ?? "$0.0000";
+  const verifyCommand = /-\s+\*\*验收门禁\*\*：`([^`]+)`/.exec(text)?.[1]?.trim();
+  const note = /-\s+\*\*当前说明\*\*：([^\n]+)/.exec(text)?.[1]?.trim();
+  const recentLogs: string[] = [];
+  const logIdx = text.indexOf("**最近迭代**：");
+  if (logIdx !== -1) {
+    for (const line of text.slice(logIdx).split(/\r?\n/).slice(1)) {
+      const m = /^-\s+(.+)$/.exec(line.trim());
+      if (m) recentLogs.push(m[1].trim());
+    }
+  }
+  return {
+    id,
+    goal,
+    statusLabel,
+    isRunning: statusLabel.includes("运行中"),
+    isPaused: statusLabel.includes("已暂停") || statusLabel.includes("已停止"),
+    isCompleted: statusLabel.includes("已完成"),
+    iteration,
+    maxIterations,
+    costText,
+    verifyCommand,
+    note,
+    recentLogs,
+  };
 }
 
 function parseWorkflowList(text: string): ParsedWorkflowRow[] | null {
@@ -177,10 +259,10 @@ const AGENT_BADGE_COLORS: Record<string, string> = {
 };
 
 const HELP_GROUPS: Array<{ title: string; prefixes: string[] }> = [
-  { title: "编排与审查", prefixes: ["/wf", "/workflow", "/acp", "/review", "/ultrareview", "/plan", "/execute", "/team"] },
-  { title: "上下文与会话", prefixes: ["/compact", "/context", "/cost", "/clear", "/resume", "/rewind", "/diff", "/commit"] },
+  { title: "编排与审查", prefixes: ["/goal", "/wf", "/workflow", "/acp", "/review", "/ultrareview", "/plan", "/execute", "/team"] },
+  { title: "上下文与会话", prefixes: ["/btw", "/branch", "/undo", "/compact", "/context", "/cost", "/clear", "/resume", "/rewind", "/diff", "/commit"] },
   { title: "模型与权限", prefixes: ["/model", "/provider", "/effort", "/mode", "/sandbox", "/permissions", "/config"] },
-  { title: "记忆与扩展", prefixes: ["/memory", "/dream", "/evolve", "/skills", "/mcp", "/plugins", "/agents", "/subagents", "/tools", "/hooks", "/lsp", "/repomap", "/tasks", "/doctor"] },
+  { title: "记忆与扩展", prefixes: ["/init", "/memory", "/dream", "/evolve", "/skills", "/mcp", "/plugins", "/agents", "/subagents", "/tools", "/hooks", "/lsp", "/repomap", "/tasks", "/doctor"] },
 ];
 
 export const SlashCommandCard: React.FC<SlashCommandCardProps> = ({
@@ -194,6 +276,142 @@ export const SlashCommandCard: React.FC<SlashCommandCardProps> = ({
   const harnesses = useMemo(() => parseHarnessList(text), [text]);
   const contextStats = useMemo(() => parseContextSummary(text), [text]);
   const helpItems = useMemo(() => parseHelpList(text), [text]);
+  const btwCard = useMemo(() => parseBtwCard(text), [text]);
+  const goalCard = useMemo(() => parseGoalCard(text), [text]);
+
+  // 0a. /btw side-question ephemeral card
+  if (btwCard) {
+    return (
+      <div className="overflow-hidden rounded-xl border border-indigo-200/70 bg-indigo-50/30 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+        <div className="flex items-center justify-between gap-2 border-b border-indigo-100/80 bg-indigo-50/60 px-3.5 py-2">
+          <div className="flex items-center gap-1.5">
+            <MessageCircle className="h-3.5 w-3.5 text-indigo-600" />
+            <span className="text-[12px] font-semibold text-indigo-900">旁路快问 · /btw</span>
+          </div>
+          <span className="rounded-full bg-white/80 px-2 py-0.5 text-[10.5px] font-medium text-indigo-600">
+            不写入主上下文
+          </span>
+        </div>
+        <div className="space-y-2 px-3.5 py-2.5">
+          <div className="rounded-lg bg-white/75 px-2.5 py-1.5 text-[12px] font-medium text-zinc-700">
+            {btwCard.question}
+          </div>
+          <div className="text-[13px] text-[var(--dc-text)]">
+            <MarkdownView content={btwCard.answer} />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // 0b. /goal autonomous loop status card
+  if (goalCard) {
+    const pct =
+      goalCard.maxIterations > 0
+        ? Math.min(100, Math.round((goalCard.iteration / goalCard.maxIterations) * 100))
+        : 0;
+    const barColor = goalCard.isCompleted
+      ? "bg-emerald-500"
+      : goalCard.isRunning
+        ? "bg-indigo-500"
+        : "bg-amber-500";
+    return (
+      <div className="overflow-hidden rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--dc-border)] bg-[var(--dc-surface-2)]/70 px-3.5 py-2.5">
+          <div className="flex items-center gap-2">
+            <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+              <Target className="h-3.5 w-3.5" />
+            </div>
+            <span className="text-[13px] font-semibold text-[var(--dc-text)]">长任务 Goal</span>
+            <code className="rounded bg-zinc-200/70 px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-600">
+              {goalCard.id}
+            </code>
+            <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-700 shadow-[0_0_0_1px_rgba(0,0,0,0.06)]">
+              {goalCard.statusLabel}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {goalCard.isRunning ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onQuickCommand("/goal pause")}
+                  className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11.5px] font-medium text-amber-800 hover:bg-amber-100 cursor-pointer"
+                >
+                  <Pause className="h-3 w-3" />
+                  <span>暂停</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onQuickCommand("/goal stop")}
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11.5px] font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
+                >
+                  <Square className="h-3 w-3" />
+                  <span>停止</span>
+                </button>
+              </>
+            ) : (
+              !goalCard.isCompleted && (
+                <button
+                  type="button"
+                  onClick={() => onQuickCommand(`/goal resume ${goalCard.id}`)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-indigo-700 cursor-pointer"
+                >
+                  <Play className="h-3 w-3 fill-current" />
+                  <span>继续推进</span>
+                </button>
+              )
+            )}
+            <button
+              type="button"
+              onClick={() => onQuickCommand("/goal list")}
+              className="inline-flex items-center gap-1 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2 py-1 text-[11.5px] font-medium text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer"
+            >
+              <List className="h-3 w-3" />
+              <span>历史</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-2.5 p-3.5">
+          <div className="text-[13px] font-medium leading-relaxed text-[var(--dc-text)]">{goalCard.goal}</div>
+          <div>
+            <div className="mb-1 flex items-center justify-between text-[11.5px] text-[var(--dc-muted)]">
+              <span>
+                迭代进度：第 <strong className="text-[var(--dc-text)]">{goalCard.iteration}</strong> /{" "}
+                {goalCard.maxIterations} 轮
+              </span>
+              <span className="font-mono tabular-nums">费用：{goalCard.costText}</span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-100">
+              <div className={`h-full rounded-full transition-all ${barColor}`} style={{ width: `${Math.max(4, pct)}%` }} />
+            </div>
+          </div>
+          {goalCard.verifyCommand && (
+            <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--dc-muted)]">
+              <Terminal className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+              <span>验收门禁：</span>
+              <code className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] text-zinc-700">
+                {goalCard.verifyCommand}
+              </code>
+            </div>
+          )}
+          {goalCard.note && (
+            <div className="rounded-lg bg-amber-50/70 px-2.5 py-1.5 text-[12px] text-amber-800">{goalCard.note}</div>
+          )}
+          {goalCard.recentLogs.length > 0 && (
+            <div className="space-y-1 border-t border-[var(--dc-border)] pt-2">
+              {goalCard.recentLogs.map((log, i) => (
+                <div key={i} className="truncate text-[11.5px] text-[var(--dc-text-2)]">
+                  {log}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   // 1. /wf & /workflow interactive workflow selector card
   if (workflows) {

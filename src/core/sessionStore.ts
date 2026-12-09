@@ -229,6 +229,32 @@ export class SessionStore {
     return active;
   }
 
+  /**
+   * Fork the current session into a brand-new sibling session preserving all history.
+   * Used by /branch so users can explore alternative paths without losing the original track.
+   */
+  fork(branchTitle?: string): SessionStore {
+    const forked = new SessionStore(this.sessionsRoot, this.workspaceRoot, this.model);
+    const now = Date.now();
+    const clonedRecords: SessionRecord[] = this.records.map((rec) => {
+      if (rec.type === "meta") {
+        return {
+          ...rec,
+          sessionId: forked.sessionId,
+          createdAt: now,
+        };
+      }
+      return JSON.parse(JSON.stringify(rec)) as SessionRecord;
+    });
+    fs.mkdirSync(forked.outputsDir, { recursive: true });
+    const serialized = clonedRecords.map((r) => JSON.stringify(r)).join("\n") + "\n";
+    fs.writeFileSync(forked.jsonlPath, serialized, "utf8");
+    const reloaded = new SessionStore(this.sessionsRoot, this.workspaceRoot, this.model, forked.sessionId);
+    const label = branchTitle?.trim() || `分支 · ${this.sessionId.slice(-6)}`;
+    fs.writeFileSync(path.join(reloaded.sessionDir, "title.txt"), label, "utf8");
+    return reloaded;
+  }
+
   static listSessions(sessionsRoot: string, includeEmpty = false): SessionSummaryInfo[] {
     if (!fs.existsSync(sessionsRoot)) return [];
     const entries = fs.readdirSync(sessionsRoot, { withFileTypes: true });

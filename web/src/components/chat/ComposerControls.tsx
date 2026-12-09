@@ -6,6 +6,11 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { BypassPermissionModal } from "../ui/ConfirmModal";
 
 export const SLASH_HINTS = [
+  { cmd: "/goal", desc: "长任务自主闭环：持续推进直到验收通过（/goal 目标 --verify \"npm test\"）" },
+  { cmd: "/btw", desc: "顺便问一句：基于当前上下文快问，不写入主会话历史" },
+  { cmd: "/init", desc: "自动扫描仓库结构并生成项目级 DANCODER.md 说明书" },
+  { cmd: "/branch", desc: "从当前对话节点分叉出一条平行会话分支（保留原会话）" },
+  { cmd: "/undo", desc: "一键撤回上一轮的文件修改与对话（快捷版 /rewind）" },
   { cmd: "/wf", desc: "查看或直接运行已保存的节点编排工作流（/wf 模板名 目标）" },
   { cmd: "/workflow", desc: "查看或触发多 Harness 节点编排工作流（同 /wf）" },
   { cmd: "/review", desc: "3 视角并行对抗审查当前代码改动（安全/逻辑/测试）" },

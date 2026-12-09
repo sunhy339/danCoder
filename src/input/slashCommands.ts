@@ -31,6 +31,11 @@ export interface SlashCommandContext {
   handleEvolveCommand?(arg: string): Promise<string>;
   handleReviewCommand?(mode: "review" | "ultrareview", arg: string): Promise<string>;
   handleAcpCommand?(arg: string): Promise<string>;
+  handleGoalCommand?(arg: string): Promise<string>;
+  handleBtwCommand?(arg: string): Promise<string>;
+  handleInitCommand?(arg: string): Promise<{ output?: string; expandedPrompt?: string }>;
+  handleBranchCommand?(arg: string): string;
+  handleUndoCommand?(): string;
   listMcpSummary(): string;
   handlePluginsCommand(arg: string): Promise<string> | string;
   handleSubagentsCommand(arg: string): string;
@@ -72,6 +77,11 @@ const BUILTIN_HELP = [
   "  /doctor                     Run local environment & runtime health diagnostics",
   "  /plan [task]                Enter read-only Plan mode (optionally decompose a task)",
   "  /execute                    Approve current plan, exit Plan mode, and execute step-by-step",
+  "  /goal <goal> [--verify cmd] Run an autonomous multi-iteration goal loop until verified (status|pause|resume|stop|list)",
+  "  /btw <question>             Ask a quick side question without polluting main conversation context",
+  "  /init                       Scan workspace and scaffold project DANCODER.md instructions",
+  "  /branch [name]              Fork current conversation into a parallel branch session",
+  "  /undo                       One-click rollback of the most recent turn's file edits & messages",
   "  /sandbox [local|os-sandbox|docker]  Pick or switch sandbox backend",
   "  /tools                      List registered tools",
   "  /hooks                      List configured external hooks",
@@ -343,6 +353,47 @@ export async function handleSlashCommand(
 
     case "rewind":
       return { handled: true, output: ctx.handleRewindCommand(arg) };
+
+    case "undo":
+      return {
+        handled: true,
+        output: ctx.handleUndoCommand
+          ? ctx.handleUndoCommand()
+          : "Undo is not available in this runtime.",
+      };
+
+    case "branch":
+    case "fork":
+      return {
+        handled: true,
+        output: ctx.handleBranchCommand
+          ? ctx.handleBranchCommand(arg)
+          : "Session branching is not available in this runtime.",
+      };
+
+    case "goal":
+      return {
+        handled: true,
+        output: ctx.handleGoalCommand
+          ? await ctx.handleGoalCommand(arg)
+          : "Autonomous Goal Loop is not available in this runtime.",
+      };
+
+    case "btw":
+      return {
+        handled: true,
+        output: ctx.handleBtwCommand
+          ? await ctx.handleBtwCommand(arg)
+          : "Side question (/btw) is not available in this runtime.",
+      };
+
+    case "init": {
+      if (!ctx.handleInitCommand) {
+        return { handled: true, output: "Project /init is not available in this runtime." };
+      }
+      const res = await ctx.handleInitCommand(arg);
+      return { handled: true, output: res.output, expandedPrompt: res.expandedPrompt };
+    }
 
     case "resume": {
       const sessions = SessionStore.listSessions(ctx.sessionsDir);

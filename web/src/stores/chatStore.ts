@@ -20,10 +20,23 @@ export interface SessionTabItem {
   title: string;
 }
 
+export interface ActiveGoalState {
+  goalId: string;
+  goal: string;
+  status: "running" | "verifying" | "paused" | "completed" | "failed" | "stopped";
+  iteration: number;
+  maxIterations: number;
+  costUsd: number;
+  budgetUsd?: number;
+  verifyCommand?: string;
+  lastSummary?: string;
+}
+
 export interface ChatStoreSnapshot {
   appState: AppState | null;
   timelinesBySession: Record<string, TimelineItem[]>;
   agentStatus: AgentRuntimeStatus;
+  activeGoal: ActiveGoalState | null;
   turnStartedAt: number;
   tokensPerSec: number;
   queuedSteers: QueuedSteerItem[];
@@ -215,6 +228,7 @@ export class ChatStore {
     appState: null,
     timelinesBySession: {},
     agentStatus: { state: "idle", step: 0 },
+    activeGoal: null,
     turnStartedAt: 0,
     tokensPerSec: 0,
     queuedSteers: [],
@@ -625,6 +639,25 @@ export class ChatStore {
           ];
         });
         callbacks?.onNotify?.("DanCoder 需要你确认是否继续", String(ev.reason ?? "已达到单轮步数上限"), true);
+        break;
+      }
+      case "goal_progress": {
+        const nextGoal: ActiveGoalState = {
+          goalId: String(ev.goalId ?? ""),
+          goal: String(ev.goal ?? ""),
+          status: ev.status ?? "running",
+          iteration: Number(ev.iteration ?? 0),
+          maxIterations: Number(ev.maxIterations ?? 10),
+          costUsd: Number(ev.costUsd ?? 0),
+          budgetUsd: typeof ev.budgetUsd === "number" ? ev.budgetUsd : undefined,
+          verifyCommand: typeof ev.verifyCommand === "string" ? ev.verifyCommand : undefined,
+          lastSummary: typeof ev.lastSummary === "string" ? ev.lastSummary : undefined,
+        };
+        const isTerminal =
+          nextGoal.status === "completed" ||
+          nextGoal.status === "failed" ||
+          nextGoal.status === "stopped";
+        this.setSnapshot({ activeGoal: isTerminal ? null : nextGoal });
         break;
       }
       case "agent_status": {
