@@ -1513,7 +1513,12 @@ export class AcpHarnessManager {
           );
           let merged = "";
           if (strategy === "first_success") {
-            merged = available[0]?.text ?? "";
+            const firstOk = available.find(
+              (item) =>
+                opts.structuredOutputsById?.get(item.id)?.isSuccess !== false &&
+                !item.text.startsWith("FAIL:"),
+            );
+            merged = (firstOk ?? available[0])?.text ?? "";
           } else if (strategy === "json") {
             const obj: Record<string, string> = {};
             for (const item of available) obj[item.id] = item.text;
@@ -1982,14 +1987,33 @@ export class AcpHarnessManager {
         }
 
         if (kind === "iteration") {
-          const upstreamRaw = renderNodePrompt("{{prev_output}}", goal, outputsById, deps, renderExtra) || goal;
+          // Prefer explicit contextVariable, or raw shell stdout when single upstream is a shell node, before falling back to {{prev_output}}
+          const singleShellStdout =
+            deps.length === 1 && typeof opts.structuredOutputsById?.get(deps[0]!)?.stdout === "string"
+              ? String(opts.structuredOutputsById.get(deps[0]!)!.stdout).trim()
+              : "";
+          const upstreamRaw =
+            resolvedContextVal.trim() ||
+            singleShellStdout ||
+            renderNodePrompt("{{prev_output}}", goal, outputsById, deps, renderExtra) ||
+            goal;
           const splitMode = node.iterationSplit ?? "lines";
           const maxItems = Math.min(20, Math.max(1, node.iterationMaxItems ?? 10));
           const concurrency = Math.min(5, Math.max(1, node.iterationConcurrency ?? 3));
 
           let items: string[] = [];
           if (splitMode === "json_array") {
-            const parsed = JSON.parse(upstreamRaw);
+            let jsonCandidate = upstreamRaw.trim();
+            const fenceMatch = jsonCandidate.match(/```(?:json)?\s*([\s\S]*?)```/i);
+            if (fenceMatch?.[1]) jsonCandidate = fenceMatch[1].trim();
+            else {
+              const firstBracket = jsonCandidate.indexOf("[");
+              const lastBracket = jsonCandidate.lastIndexOf("]");
+              if (firstBracket >= 0 && lastBracket > firstBracket) {
+                jsonCandidate = jsonCandidate.slice(firstBracket, lastBracket + 1);
+              }
+            }
+            const parsed = JSON.parse(jsonCandidate);
             if (!Array.isArray(parsed)) throw new Error("Iteration(json_array) 上游输出不是 JSON 数组");
             items = parsed.map((x) => (typeof x === "string" ? x : JSON.stringify(x))).filter((s) => s.trim());
           } else if (splitMode === "comma") {
