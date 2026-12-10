@@ -2107,7 +2107,7 @@ export class AgentController {
               goal = `${goal.slice(0, varBlock.index)} ${goal.slice(varBlock.index + varBlock[0].length)}`.trim();
               const rawPairs = varBlock[1].includes(";") || varBlock[1].includes("；")
                 ? varBlock[1].split(/[;；]/)
-                : varBlock[1].split(/[,，]/);
+                : varBlock[1].split(/[,，](?=\s*[a-zA-Z0-9_-]+\s*=)/);
               for (const pair of rawPairs) {
                 const eq = pair.indexOf("=");
                 if (eq > 0) {

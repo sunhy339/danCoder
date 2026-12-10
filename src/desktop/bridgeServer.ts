@@ -1557,6 +1557,10 @@ export async function startDesktopBridgeServer(
           );
           sendJson(res, result.ok ? 200 : 400, result);
         } catch (err) {
+          if (err instanceof PayloadTooLargeError) {
+            sendJson(res, 413, { ok: false, error: "单个上传文件过大，超出请求体上限" });
+            return;
+          }
           sendJson(res, 500, { ok: false, error: (err as Error).message });
         }
         return;
@@ -1596,6 +1600,10 @@ export async function startDesktopBridgeServer(
           });
           sendJson(res, 200, { ok: true, result });
         } catch (err) {
+          if (err instanceof PayloadTooLargeError) {
+            sendJson(res, 413, { ok: false, error: "单个上传文件过大，超出请求体上限" });
+            return;
+          }
           sendJson(res, 500, { ok: false, error: (err as Error).message });
         }
         return;
@@ -1640,6 +1648,10 @@ export async function startDesktopBridgeServer(
           const result = await controller.acpHarness.testNode({ node, goal, inputs, mockUpstream });
           sendJson(res, 200, { ok: result.status === "done", result });
         } catch (err) {
+          if (err instanceof PayloadTooLargeError) {
+            sendJson(res, 413, { ok: false, error: "单个上传文件过大，超出请求体上限" });
+            return;
+          }
           sendJson(res, 500, { ok: false, error: (err as Error).message });
         }
         return;
@@ -1670,6 +1682,10 @@ export async function startDesktopBridgeServer(
           const relPath = path.relative(controller.config.workspaceRoot, absPath).replace(/\\/g, "/");
           sendJson(res, 200, { ok: true, path: relPath, absPath, name: baseName, size: buf.length, mimeType });
         } catch (err) {
+          if (err instanceof PayloadTooLargeError) {
+            sendJson(res, 413, { ok: false, error: "单个上传文件过大，超出请求体上限" });
+            return;
+          }
           sendJson(res, 500, { ok: false, error: (err as Error).message });
         }
         return;
@@ -1711,7 +1727,9 @@ export async function startDesktopBridgeServer(
           Connection: "keep-alive",
         });
         const ac = new AbortController();
-        req.on("close", () => ac.abort());
+        res.on("close", () => {
+          if (!res.writableEnded) ac.abort();
+        });
         const writeEvent = (payload: unknown) => {
           if (!res.writableEnded) {
             res.write(`data: ${JSON.stringify(payload)}\n\n`);
@@ -1762,6 +1780,10 @@ export async function startDesktopBridgeServer(
           const report = await controller.acpHarness.runPipeline({ workflowName, goal, nodes });
           sendJson(res, 200, { ok: report.ok, report });
         } catch (err) {
+          if (err instanceof PayloadTooLargeError) {
+            sendJson(res, 413, { ok: false, error: "单个上传文件过大，超出请求体上限" });
+            return;
+          }
           sendJson(res, 500, { ok: false, error: (err as Error).message });
         }
         return;
@@ -1779,6 +1801,10 @@ export async function startDesktopBridgeServer(
           const report = await controller.runAdversarialReview({ mode, target, staged, models });
           sendJson(res, 200, { ok: true, report });
         } catch (err) {
+          if (err instanceof PayloadTooLargeError) {
+            sendJson(res, 413, { ok: false, error: "单个上传文件过大，超出请求体上限" });
+            return;
+          }
           sendJson(res, 500, { ok: false, error: (err as Error).message });
         }
         return;
@@ -1789,6 +1815,10 @@ export async function startDesktopBridgeServer(
           const report = await controller.runEvolutionCycle(10);
           sendJson(res, 200, { ok: true, report, reports: controller.listEvolutionReports(15) });
         } catch (err) {
+          if (err instanceof PayloadTooLargeError) {
+            sendJson(res, 413, { ok: false, error: "单个上传文件过大，超出请求体上限" });
+            return;
+          }
           sendJson(res, 500, { ok: false, error: (err as Error).message });
         }
         return;

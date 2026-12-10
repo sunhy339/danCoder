@@ -226,6 +226,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       const cmd = `/acp run ${mountedAcpAgent.id} ${raw}`;
       setInput("");
       setTextBeforeCaret(null);
+      if (images.length > 0) setImages([]);
       onSend(cmd, { agentTeam: false });
       return;
     }
@@ -237,6 +238,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       const cmd = `/wf ${mountedWorkflow.id} ${varPrefix}${raw}`;
       setInput("");
       setTextBeforeCaret(null);
+      if (images.length > 0) setImages([]);
       onSend(cmd, { agentTeam: false });
       return;
     }
@@ -1425,9 +1427,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                                     const d = await res.json();
                                     if (res.ok && d.ok && d.path) {
                                       setMountedWfInputs((prev) => ({ ...prev, [f.key]: String(d.path) }));
+                                    } else {
+                                      reportError(d.error || `文件上传失败 (HTTP ${res.status})`);
                                     }
-                                  } catch {
-                                    // ignore
+                                  } catch (err) {
+                                    reportError((err as Error).message || "文件上传失败");
                                   }
                                 }}
                               />

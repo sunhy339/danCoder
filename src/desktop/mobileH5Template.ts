@@ -968,7 +968,8 @@ export function renderMobileH5Html(): string {
                   body: JSON.stringify({ sessionId: s.sessionId })
                 });
                 if (!r.ok) {
-                  appendMsg("notice", "切换会话失败（HTTP " + r.status + "），请刷新重试");
+                  alert("切换会话失败（HTTP " + r.status + "），请刷新重试");
+                  return;
                 }
                 await hydrate();
               }

@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -649,9 +650,18 @@ export function extractWorkspaceImages(
 ): { images: ImageAttachment[]; skipped: string[] } {
   const candidates: string[] = [];
   const mdRe = /!\[[^\]]*\]\(([^)\r\n]+?\.(?:png|jpe?g|webp|gif))\)/gi;
-  const plainRe = /(?:^|[\s`"'(\[=：:])([a-zA-Z0-9_./\\-]+\.(?:png|jpe?g|webp|gif))(?=$|[\s`"')\]|,，;；])/gim;
+  // Support Unicode/CJK filenames and paths (not ASCII-only)
+  const plainRe = /(?:^|[\s`"'(\[=：:,，;；])([^\s`"'()\[\]=：:,，;；]+?\.(?:png|jpe?g|webp|gif))(?=$|[\s`"')\]|,，;；])/gim;
   for (const src of sources) {
     if (!src) continue;
+    const trimmed = src.trim();
+    // Direct whole-line / single-entry path (preserves filenames with spaces & Unicode, e.g. from sys.files)
+    for (const line of trimmed.split(/\r?\n/)) {
+      const cleanLine = line.trim().replace(/^["'`]|["'`]$/g, "");
+      if (/\.(?:png|jpe?g|webp|gif)$/i.test(cleanLine) && !/^https?:\/\//i.test(cleanLine)) {
+        candidates.push(cleanLine);
+      }
+    }
     for (const m of src.matchAll(mdRe)) {
       if (m[1]) candidates.push(m[1].trim());
     }
@@ -747,12 +757,36 @@ export function buildExternalAcpByokEnv(
 
 function isBlockedPrivateHost(hostname: string): boolean {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (h === "localhost" || h === "::1" || h === "0.0.0.0" || h.endsWith(".local")) return true;
-  if (/^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h)) return true;
+  if (
+    !h ||
+    h === "localhost" ||
+    h === "::1" ||
+    h === "::" ||
+    h === "0.0.0.0" ||
+    h === "metadata.google.internal" ||
+    h === "metadata" ||
+    h.endsWith(".local") ||
+    h.endsWith(".internal")
+  ) {
+    return true;
+  }
+  // IPv6 private/link-local/ULA/IPv4-mapped ranges (e.g. ::ffff:127.0.0.1 / ::ffff:7f00:1 / fe80:: / fc00:: / fd00::)
+  if (h.includes(":")) {
+    if (h.startsWith("::ffff:") || h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd") || h === "::1" || h === "::") {
+      return true;
+    }
+  }
+  if (/^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^0\./.test(h)) return true;
   const m172 = /^172\.(\d+)\./.exec(h);
   if (m172) {
     const second = Number(m172[1]);
     if (second >= 16 && second <= 31) return true;
+  }
+  // CGNAT 100.64.0.0/10
+  const m100 = /^100\.(\d+)\./.exec(h);
+  if (m100) {
+    const second = Number(m100[1]);
+    if (second >= 64 && second <= 127) return true;
   }
   return false;
 }
@@ -1169,7 +1203,12 @@ export class AcpHarnessManager {
           ...cfg,
           env: { ...(cfg.env ?? {}), ...byokEnv },
         };
-        poolKey = `${agentId}::${creds.name}::${effectiveModel}`;
+        const credHash = crypto
+          .createHash("sha256")
+          .update(`${creds.apiKey}|${creds.baseUrl}|${effectiveModel}`)
+          .digest("hex")
+          .slice(0, 10);
+        poolKey = `${agentId}::${creds.name}::${effectiveModel}::${credHash}`;
         usingByok = true;
       }
     }
@@ -1780,7 +1819,7 @@ export class AcpHarnessManager {
             actualIter = iter;
             emitProgress(`第 ${iter}/${maxIter} 轮：执行 ${node.agent}`, { iteration: iter, maxIterations: maxIter });
             const rendered = renderNodePrompt(node.promptTemplate || "{{goal}}", goal, outputsById, deps, {
-              inputs: opts.inputs,
+              ...renderExtra,
               loopIteration: iter,
               loopLastError,
             });
@@ -1791,6 +1830,7 @@ export class AcpHarnessManager {
               timeoutMs: node.timeoutMs,
               provider: node.provider,
               model: node.model,
+              permissionMode: node.permissionMode,
               abortSignal: opts.abortSignal,
               onUpdate: (ev) => {
                 if (ev.kind === "tool_call" && ev.toolName) emitProgress(`第 ${iter} 轮 · 工具：${ev.toolName}`);
@@ -2135,7 +2175,7 @@ export class AcpHarnessManager {
                 goal,
                 outputsById,
                 deps,
-                { inputs: opts.inputs, iterItem: item, iterIndex: idx + 1 },
+                { ...renderExtra, iterItem: item, iterIndex: idx + 1 },
               );
               const prompt = `${buildPermissionPrefix(node.permissionMode)}${rendered}`;
               const r = await this.runAgent(node.agent, prompt, {
@@ -2143,6 +2183,7 @@ export class AcpHarnessManager {
                 timeoutMs: node.timeoutMs,
                 provider: node.provider,
                 model: node.model,
+                permissionMode: node.permissionMode,
                 abortSignal: opts.abortSignal,
               });
               completed += 1;
@@ -2242,12 +2283,34 @@ export class AcpHarnessManager {
           opts.abortSignal?.addEventListener("abort", onOuterAbort, { once: true });
           const timer = setTimeout(() => reqAbort.abort(), timeoutMs);
           try {
-            const resp = await fetch(renderedUrl, {
-              method,
-              headers,
-              body: renderedBody,
-              signal: reqAbort.signal,
-            });
+            // Manual redirect handling so every redirect hop is validated against SSRF rules
+            let currentUrl = renderedUrl;
+            let resp: Response | null = null;
+            for (let hop = 0; hop <= 5; hop += 1) {
+              const hopUrl = new URL(currentUrl);
+              if (hopUrl.protocol !== "http:" && hopUrl.protocol !== "https:") {
+                throw new Error(`HTTP 重定向协议非法：${hopUrl.protocol}`);
+              }
+              if (!node.httpAllowLocal && isBlockedPrivateHost(hopUrl.hostname)) {
+                throw new Error(`HTTP 节点拦截重定向至内网/本机地址 (${hopUrl.hostname})`);
+              }
+              resp = await fetch(currentUrl, {
+                method: hop === 0 ? method : "GET",
+                headers,
+                body: hop === 0 ? renderedBody : undefined,
+                redirect: "manual",
+                signal: reqAbort.signal,
+              });
+              if (resp.status >= 300 && resp.status < 400) {
+                const loc = resp.headers.get("location");
+                if (!loc) break;
+                if (hop === 5) throw new Error("HTTP 节点重定向次数超过上限 (5)");
+                currentUrl = new URL(loc, currentUrl).toString();
+                continue;
+              }
+              break;
+            }
+            if (!resp) throw new Error("HTTP 请求未收到响应");
             const rawText = await resp.text();
             const bodyClipped = rawText.length > 16_000 ? budgetTextValue(rawText, 16_000) : rawText;
             const ok = resp.status >= 200 && resp.status < 300;
@@ -2404,6 +2467,15 @@ export class AcpHarnessManager {
         const prompt = `${buildPermissionPrefix(node.permissionMode)}${rendered}`;
         const cwd = this.resolveNodeCwd(node.cwd);
         const isPureChat = node.permissionMode === "chat";
+        const fbVisionEnabled = node.visionEnabled !== false;
+        const fbImages = fbVisionEnabled
+          ? extractWorkspaceImages(
+              node.visionVariable?.trim()
+                ? [renderNodePrompt(node.visionVariable.trim(), goal, outputsById, deps, renderExtra)]
+                : [rendered, budgetedContextVal, ...(baseSysContext.files ?? [])],
+              this.workspaceRoot,
+            ).images
+          : [];
         const preSnap = isPureChat ? undefined : getWorkspaceGitSnapshot(cwd);
         const res = await this.runAgent(fallbackAgent, prompt, {
           cwd,
@@ -2411,6 +2483,7 @@ export class AcpHarnessManager {
           provider: fallbackAgent === "dancoder" ? node.provider : undefined,
           model: fallbackAgent === "dancoder" ? node.model : undefined,
           permissionMode: node.permissionMode,
+          images: fbImages.length > 0 ? fbImages : undefined,
           abortSignal: opts.abortSignal,
           onUpdate: (ev) => {
             if (ev.kind === "tool_call" && ev.toolName) emitProgress(`[降级:${fallbackAgent}] 调用工具：${ev.toolName}`);
@@ -2727,7 +2800,7 @@ export class AcpHarnessManager {
       const cwdChains = new Map<string, Promise<unknown>>();
       const cwdWriteCount = new Map<string, number>();
       for (const n of ready) {
-        if (isWriteCapableNode(n) && !(opts.pinnedOutputs && Object.prototype.hasOwnProperty.call(opts.pinnedOutputs, n.id))) {
+        if (isWriteCapableNode(n) && !(effectivePinnedOutputs && Object.prototype.hasOwnProperty.call(effectivePinnedOutputs, n.id))) {
           const dirKey = path.resolve(this.resolveNodeCwd(n.cwd)).toLowerCase();
           cwdWriteCount.set(dirKey, (cwdWriteCount.get(dirKey) ?? 0) + 1);
         }
@@ -2845,7 +2918,7 @@ export class AcpHarnessManager {
 
       const waveResults = await Promise.all(
         ready.map(async (node): Promise<AcpNodeRunResult> => {
-          const isPinned = Boolean(opts.pinnedOutputs && Object.prototype.hasOwnProperty.call(opts.pinnedOutputs, node.id));
+          const isPinned = Boolean(effectivePinnedOutputs && Object.prototype.hasOwnProperty.call(effectivePinnedOutputs, node.id));
           if (!isPinned && isWriteCapableNode(node)) {
             const dirKey = path.resolve(this.resolveNodeCwd(node.cwd)).toLowerCase();
             if ((cwdWriteCount.get(dirKey) ?? 0) > 1) {
@@ -2937,6 +3010,8 @@ export class AcpHarnessManager {
         });
         for (const nid of resetSet) {
           resultsById.delete(nid);
+          outputsById.delete(nid);
+          structuredOutputsById.delete(nid);
           if (effectivePinnedOutputs) delete effectivePinnedOutputs[nid];
           const nodeDef = opts.nodes.find((n) => n.id === nid);
           if (nodeDef) remaining.set(nid, nodeDef);

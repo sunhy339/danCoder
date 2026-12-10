@@ -217,6 +217,7 @@ interface AcpPipelineRunReport {
 
 export interface AcpWorkflowStudioProps {
   initialWorkflowId?: string;
+  onConsumedInitialWorkflow?: () => void;
   onSendToChat?: (text: string) => void;
 }
 
@@ -550,12 +551,14 @@ const DeletableEdge = memo<EdgeProps<Edge<DeletableEdgeData>>>(
               {data?.branchLabel && (
                 <span
                   className={`rounded-full border px-1.5 py-0.5 text-[9.5px] font-semibold shadow-2xs ${
-                    data.branchLabel === "True"
+                    data.branchLabel === "True" || data.branchLabel === "通过"
                       ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                      : "border-rose-200 bg-rose-50 text-rose-700"
+                      : data.branchLabel.startsWith("打回")
+                        ? "border-orange-200 bg-orange-50 text-orange-700"
+                        : "border-rose-200 bg-rose-50 text-rose-700"
                   }`}
                 >
-                  {data.branchLabel === "True" ? "通过" : "未通过"}
+                  {data.branchLabel === "True" ? "通过" : data.branchLabel}
                 </span>
               )}
               {(hovered || selected) && data?.onDeleteEdge && (
@@ -964,7 +967,11 @@ function getNodePreviewText(node: AcpWorkflowNode): string {
   return node.promptTemplate.replace(/\s+/g, " ").trim();
 }
 
-const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ initialWorkflowId, onSendToChat }) => {
+const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
+  initialWorkflowId,
+  onConsumedInitialWorkflow,
+  onSendToChat,
+}) => {
   const { fitView } = useReactFlow();
   const [agents, setAgents] = useState<AcpAgentStatus[]>([]);
   const [availableModels, setAvailableModels] = useState<AcpModelOption[]>([]);
@@ -975,6 +982,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ initialWorkf
   const [runHistory, setRunHistory] = useState<AcpPipelineRunReport[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [pinnedOutputs, setPinnedOutputs] = useState<Record<string, string>>({});
+  const [pinnedStructuredOutputs, setPinnedStructuredOutputs] = useState<Record<string, Record<string, unknown>>>({});
   const [draft, setDraft] = useState<AcpWorkflowDefinition>({
     id: "custom-workflow",
     name: "自定义多 Harness 编排",
@@ -1118,6 +1126,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ initialWorkf
           const wanted = initialWorkflowId ? wfList.find((w) => w.id === initialWorkflowId) : undefined;
           if (wanted) {
             setSelectedNodeId(wanted.nodes[0]?.id ?? null);
+            onConsumedInitialWorkflow?.();
             return wanted;
           }
           const matched = wfList.find((w) => w.id === prev.id);
@@ -1139,17 +1148,19 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ initialWorkf
     };
   }, [loadAll]);
 
-  // Jump directly to requested workflow when navigated from Chat "去画布编辑"
+  // Jump directly to requested workflow when navigated from Chat "去画布编辑" (consume once so later saves don't yank back)
   useEffect(() => {
     if (!initialWorkflowId || workflows.length === 0) return;
     const target = workflows.find((w) => w.id === initialWorkflowId);
+    onConsumedInitialWorkflow?.();
     if (!target || draft.id === target.id) return;
     setDraft(JSON.parse(JSON.stringify(target)) as AcpWorkflowDefinition);
     setSelectedNodeId(target.nodes[0]?.id ?? null);
     setConfirmDeleteWf(false);
     setPinnedOutputs({});
+    setPinnedStructuredOutputs({});
     setTimeout(() => void fitView({ padding: 0.2, duration: 240 }), 40);
-  }, [initialWorkflowId, workflows]);
+  }, [initialWorkflowId, workflows, onConsumedInitialWorkflow]);
 
   // Sync default values of Start node inputSchema into formInputs
   const startFields = useMemo<AcpStartInputField[]>(() => {
@@ -1384,6 +1395,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ initialWorkf
             ...n,
             dependsOn: (n.dependsOn ?? []).filter((d) => d !== nodeId),
             dependsOnBranches: nextBranches,
+            ...(n.loopbackTargetNodeId === nodeId ? { loopbackTargetNodeId: undefined } : {}),
           };
         });
       setSelectedNodeId((cur) => (cur === nodeId ? nextNodes[0]?.id ?? null : cur));
@@ -1458,7 +1470,12 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ initialWorkf
         }
       }
       const resumePinned: Record<string, string> = { ...pinnedOutputs };
-      const resumeStructured: Record<string, Record<string, unknown>> = {};
+      const resumeStructured: Record<string, Record<string, unknown>> = { ...pinnedStructuredOutputs };
+      // Ensure downstream nodes (including startNodeId) are NOT pinned so they actually re-run
+      for (const did of downstream) {
+        delete resumePinned[did];
+        delete resumeStructured[did];
+      }
       let reusedCount = 0;
       for (const [nid, res] of Object.entries(liveResults)) {
         if (!downstream.has(nid) && res.status === "done") {
@@ -1470,7 +1487,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ initialWorkf
       toast.info(`从「${draft.nodes.find((n) => n.id === startNodeId)?.name ?? startNodeId}」断点续跑（复用 ${reusedCount} 个上游缓存）`);
       void handleRunPipelineRef.current(resumePinned, { pinnedStructuredOutputs: resumeStructured });
     },
-    [draft.nodes, liveResults, pinnedOutputs],
+    [draft.nodes, liveResults, pinnedOutputs, pinnedStructuredOutputs],
   );
 
   // Sync draft & live states into React Flow without breaking 60fps drag
@@ -1761,11 +1778,16 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ initialWorkf
 
   const handleEdgesDelete = useCallback((deleted: Edge[]) => {
     if (deleted.length === 0) return;
+    const deletedLoopbackSources = new Set(
+      deleted.filter((e) => e.id.startsWith("loopback:")).map((e) => e.source),
+    );
+    const normalDeleted = deleted.filter((e) => !e.id.startsWith("loopback:"));
     setDraft((prev) => ({
       ...prev,
       nodes: prev.nodes.map((n) => {
-        const toRemove = new Set(deleted.filter((e) => e.target === n.id).map((e) => e.source));
-        if (toRemove.size === 0) return n;
+        const toRemove = new Set(normalDeleted.filter((e) => e.target === n.id).map((e) => e.source));
+        const clearLoopback = deletedLoopbackSources.has(n.id);
+        if (toRemove.size === 0 && !clearLoopback) return n;
         const nextBranches = n.dependsOnBranches ? { ...n.dependsOnBranches } : undefined;
         if (nextBranches) {
           for (const sid of toRemove) delete nextBranches[sid];
@@ -1774,6 +1796,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ initialWorkf
           ...n,
           dependsOn: (n.dependsOn ?? []).filter((d) => !toRemove.has(d)),
           dependsOnBranches: nextBranches,
+          ...(clearLoopback ? { loopbackTargetNodeId: undefined } : {}),
         };
       }),
     }));
@@ -1910,8 +1933,10 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ initialWorkf
       goal?: string;
       inputs?: Record<string, string>;
       pinnedStructuredOutputs?: Record<string, Record<string, unknown>>;
+      overrideWorkflow?: AcpWorkflowDefinition;
     },
   ) => {
+    const activeWf = overrideParams?.overrideWorkflow ?? draft;
     const effectiveGoal = (overrideParams?.goal ?? goal).trim();
     const effectiveInputs = overrideParams?.inputs ?? formInputs;
     if (!effectiveGoal || running) {
@@ -1929,15 +1954,15 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ initialWorkf
     resetRunVisuals();
 
     const effectivePinned = overridePinned ?? pinnedOutputs;
-    const effectiveStructuredPinned = overrideParams?.pinnedStructuredOutputs;
+    const effectiveStructuredPinned = overrideParams?.pinnedStructuredOutputs ?? pinnedStructuredOutputs;
 
     try {
       const res = await fetch("/api/acp/pipeline/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          workflowId: draft.id,
-          workflowName: draft.name,
+          workflowId: activeWf.id,
+          workflowName: activeWf.name,
           goal: effectiveGoal,
           inputs: effectiveInputs,
           files: attachedFiles.length > 0 ? attachedFiles : undefined,
@@ -1946,7 +1971,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ initialWorkf
             effectiveStructuredPinned && Object.keys(effectiveStructuredPinned).length > 0
               ? effectiveStructuredPinned
               : undefined,
-          nodes: draft.nodes,
+          nodes: activeWf.nodes,
         }),
         signal: ac.signal,
       });
@@ -2381,6 +2406,13 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ initialWorkf
                         <button
                           type="button"
                           onClick={() => {
+                            const matchedWf =
+                              (rep.workflowId ? workflows.find((w) => w.id === rep.workflowId) : undefined) ??
+                              workflows.find((w) => w.name === rep.workflowName);
+                            if (matchedWf && matchedWf.id !== draft.id) {
+                              setDraft(JSON.parse(JSON.stringify(matchedWf)) as AcpWorkflowDefinition);
+                              setSelectedNodeId(matchedWf.nodes[0]?.id ?? null);
+                            }
                             const pinMap: Record<string, string> = {};
                             const structMap: Record<string, Record<string, unknown>> = {};
                             for (const n of rep.nodes) {
@@ -2395,6 +2427,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ initialWorkf
                               goal: rep.goal,
                               inputs: rep.inputs ?? {},
                               pinnedStructuredOutputs: structMap,
+                              overrideWorkflow: matchedWf,
                             });
                           }}
                           className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10.5px] font-medium text-emerald-700 hover:bg-emerald-100 cursor-pointer"
@@ -2415,8 +2448,19 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ initialWorkf
                       <button
                         type="button"
                         onClick={() => {
+                          const matchedWf =
+                            (rep.workflowId ? workflows.find((w) => w.id === rep.workflowId) : undefined) ??
+                            workflows.find((w) => w.name === rep.workflowName);
+                          if (matchedWf && matchedWf.id !== draft.id) {
+                            setDraft(JSON.parse(JSON.stringify(matchedWf)) as AcpWorkflowDefinition);
+                            setSelectedNodeId(matchedWf.nodes[0]?.id ?? null);
+                          }
                           setHistoryOpen(false);
-                          void handleRunPipeline(undefined, { goal: rep.goal, inputs: rep.inputs ?? {} });
+                          void handleRunPipeline(undefined, {
+                            goal: rep.goal,
+                            inputs: rep.inputs ?? {},
+                            overrideWorkflow: matchedWf,
+                          });
                         }}
                         className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-1 text-[10.5px] font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
                       >
@@ -2626,6 +2670,18 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ initialWorkf
                           />
                         </label>
                       </div>
+                    ) : f.type === "boolean" ? (
+                      <label className="inline-flex items-center gap-2 rounded-lg border border-zinc-200 px-2.5 py-1.5 text-[12px] text-zinc-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={(formInputs[f.key] ?? f.defaultValue ?? "") === "true"}
+                          onChange={(e) =>
+                            setFormInputs((prev) => ({ ...prev, [f.key]: e.target.checked ? "true" : "false" }))
+                          }
+                          className="h-3.5 w-3.5 accent-emerald-600"
+                        />
+                        <span>{(formInputs[f.key] ?? f.defaultValue ?? "") === "true" ? "是 (true)" : "否 (false)"}</span>
+                      </label>
                     ) : f.type === "textarea" ? (
                       <textarea
                         rows={2}
@@ -3275,12 +3331,14 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ initialWorkf
                           <label className="text-[11px] font-medium text-zinc-500">执行引擎（Harness）</label>
                           <select
                             value={selectedNode.agent}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              const nextAgent = e.target.value;
                               handleUpdateNode(selectedNode.id, {
-                                agent: e.target.value,
-                                ...(e.target.value !== "dancoder" ? { provider: undefined, model: undefined } : {}),
-                              })
-                            }
+                                agent: nextAgent,
+                                ...(nextAgent === "antigravity" ? { provider: undefined, model: undefined } : {}),
+                                ...(selectedNode.fallbackAgent === nextAgent ? { fallbackAgent: undefined } : {}),
+                              });
+                            }}
                             className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
                           >
                             {agents.map((a) => (
@@ -4402,12 +4460,23 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ initialWorkf
                                   delete next[selectedNode.id];
                                   return next;
                                 });
+                                setPinnedStructuredOutputs((prev) => {
+                                  const next = { ...prev };
+                                  delete next[selectedNode.id];
+                                  return next;
+                                });
                                 toast.info("已取消固定产出");
                               } else {
                                 setPinnedOutputs((prev) => ({
                                   ...prev,
                                   [selectedNode.id]: selectedResult.output || "",
                                 }));
+                                if (selectedResult.outputs) {
+                                  setPinnedStructuredOutputs((prev) => ({
+                                    ...prev,
+                                    [selectedNode.id]: selectedResult.outputs!,
+                                  }));
+                                }
                                 toast.success("已固定此产出，下次运行直接复用零消耗");
                               }
                             }}

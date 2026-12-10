@@ -1325,7 +1325,7 @@ export const App: React.FC = () => {
                         onOpenSideChat={() => openWorkbenchSingleton("side_chat", "侧边聊天")}
                         onOpenWorkflowPane={() => openWorkbenchSingleton("workflow", "节点编排")}
                         onOpenWorkflowStudio={(wfId) => {
-                          if (wfId) setTargetWorkflowId(wfId);
+                          setTargetWorkflowId(typeof wfId === "string" && wfId.trim() ? wfId.trim() : undefined);
                           openView("workflows");
                         }}
                         onOpenDiffTab={(p) => void handleOpenDiffTab(p)}
@@ -1359,6 +1359,7 @@ export const App: React.FC = () => {
                         ) : activeView === "workflows" ? (
                           <AcpWorkflowStudio
                             initialWorkflowId={targetWorkflowId}
+                            onConsumedInitialWorkflow={() => setTargetWorkflowId(undefined)}
                             onSendToChat={(text) => {
                               setActiveView("chat");
                               setInput(text);

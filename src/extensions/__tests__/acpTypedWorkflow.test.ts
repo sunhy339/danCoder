@@ -399,10 +399,12 @@ describe("AcpHarnessManager typed I/O outputs, variable resolution & condition r
         "base64",
       );
       fs.writeFileSync(path.join(imgDir, "ui_mock.png"), pngBytes);
+      fs.writeFileSync(path.join(imgDir, "系统 架构图.png"), pngBytes);
 
-      const ext = extractWorkspaceImages(["请参考 assets/ui_mock.png 和 ../escape.png"], tmpDir);
-      expect(ext.images.length).toBe(1);
+      const ext = extractWorkspaceImages(["请参考 assets/ui_mock.png 和 ../escape.png", "assets/系统 架构图.png"], tmpDir);
+      expect(ext.images.length).toBe(2);
       expect(ext.images[0]?.path).toBe("assets/ui_mock.png");
+      expect(ext.images[1]?.path).toBe("assets/系统 架构图.png");
       expect(ext.images[0]?.mimeType).toBe("image/png");
       expect(ext.images[0]?.dataUrl.startsWith("data:image/png;base64,")).toBe(true);
 

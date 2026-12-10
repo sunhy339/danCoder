@@ -80,20 +80,33 @@ export function createImageGenTool(getConfig: () => DanCoderConfig): ToolDefinit
           isError: true,
         };
       }
-      const effectiveApiKey = (cfg.imageGenApiKey || activeProfile?.imageGenApiKey || cfg.apiKey || "").trim();
-      const effectiveBaseUrl = (cfg.imageGenBaseUrl || activeProfile?.imageGenBaseUrl || cfg.baseUrl || "").trim();
+      const effectiveApiKey = (
+        cfg.imageGenApiKey ||
+        activeProfile?.imageGenApiKey ||
+        activeProfile?.apiKey ||
+        cfg.apiKey ||
+        ""
+      ).trim();
+      const effectiveBaseUrl = (
+        cfg.imageGenBaseUrl ||
+        activeProfile?.imageGenBaseUrl ||
+        activeProfile?.baseUrl ||
+        cfg.baseUrl ||
+        ""
+      ).trim();
+      const effectiveProtocol = activeProfile?.protocol ?? cfg.protocol;
       if (!effectiveApiKey) {
         return { output: "当前服务商未配置 API Key，无法调用图片生成接口。", isError: true };
       }
 
       const imageModel =
         (cfg.imageGenModel || activeProfile?.imageGenModel || "").trim() ||
-        (cfg.protocol === "gemini" ? "gemini-2.5-flash-image-preview" : "gpt-image-1");
+        (effectiveProtocol === "gemini" ? "gemini-2.5-flash-image-preview" : "gpt-image-1");
 
       const imageProtocol: ImageGenProtocol =
         cfg.imageGenProtocol ||
         activeProfile?.imageGenProtocol ||
-        (cfg.protocol === "gemini" || /^gemini-/i.test(imageModel) ? "gemini" : "openai-images");
+        (effectiveProtocol === "gemini" || /^gemini-/i.test(imageModel) ? "gemini" : "openai-images");
 
       const { abs, rel } = sanitizeImageOutputPath(ctx.workspaceRoot, args.output_path);
       fs.mkdirSync(path.dirname(abs), { recursive: true });
@@ -192,7 +205,7 @@ export function createImageGenTool(getConfig: () => DanCoderConfig): ToolDefinit
           const endpoint = `${base}/images/generations`;
           const headers: Record<string, string> = {
             "Content-Type": "application/json",
-            ...(cfg.protocol === "azure-openai"
+            ...(effectiveProtocol === "azure-openai"
               ? { "api-key": effectiveApiKey }
               : { Authorization: `Bearer ${effectiveApiKey}` }),
           };
