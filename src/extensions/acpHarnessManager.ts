@@ -1821,19 +1821,20 @@ export class AcpHarnessManager {
           if (!decision.approved) {
             throw new Error(decision.note ? `人工驳回：${decision.note}` : "人工审批未通过，已中止下游执行");
           }
+          const approvalText = decision.note
+            ? `[人工已批准] ${decision.note}\n\n${upstreamPreview}`
+            : upstreamPreview || "[人工已批准继续]";
           const doneRes: AcpNodeRunResult = {
             nodeId: node.id,
             name: node.name,
             agent: "approval",
             status: "done",
             renderedInput: clipInput(upstreamPreview),
-            output: decision.note
-              ? `[人工已批准] ${decision.note}\n\n${upstreamPreview}`
-              : upstreamPreview || "[人工已批准继续]",
+            output: approvalText,
             outputs: {
               approved: true,
               note: decision.note ?? "",
-              text: upstreamPreview,
+              text: approvalText,
               isSuccess: true,
             },
             durationMs: Date.now() - nodeStart,

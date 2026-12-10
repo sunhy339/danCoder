@@ -299,4 +299,271 @@ describe("Complex Workflow DAG Chaos & Stress Tests", () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("7. pauses on human approval gate, propagates approval note on allow, and blocks downstream on reject", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-stress-7-"));
+    try {
+      let deployRan = 0;
+      const mgr = new AcpHarnessManager(tmpDir, undefined, async (prompt) => {
+        if (prompt.includes("DEPLOY_NOW")) {
+          deployRan += 1;
+          return { text: `DEPLOYED:${prompt.includes("注意限流")}` };
+        }
+        return { text: "PLAN_READY" };
+      });
+
+      const nodes: AcpWorkflowNode[] = [
+        { id: "plan", name: "方案", kind: "agent", agent: "dancoder", permissionMode: "chat", dependsOn: [], promptTemplate: "PLAN" },
+        { id: "approve", name: "发布审批", kind: "approval", agent: "dancoder", approvalPrompt: "确认上线？", dependsOn: ["plan"], promptTemplate: "" },
+        { id: "deploy", name: "上线", kind: "agent", agent: "dancoder", permissionMode: "chat", dependsOn: ["approve"], promptTemplate: "DEPLOY_NOW {{node.approve.text}}" },
+      ];
+
+      // 7a: Allow with note
+      const repAllow = await mgr.runPipeline({
+        goal: "审批放行测试",
+        nodes,
+        onProgress: (ev) => {
+          if (ev.type === "node_waiting_approval") {
+            setTimeout(() => mgr.resolveApproval(ev.runId, ev.nodeId, true, "注意限流"), 20);
+          }
+        },
+      });
+      expect(repAllow.ok).toBe(true);
+      expect(deployRan).toBe(1);
+      expect(repAllow.nodes.find((n) => n.nodeId === "deploy")?.output).toContain("DEPLOYED:true");
+
+      // 7b: Reject blocks deploy completely
+      const repReject = await mgr.runPipeline({
+        goal: "审批拒绝测试",
+        nodes,
+        onProgress: (ev) => {
+          if (ev.type === "node_waiting_approval") {
+            setTimeout(() => mgr.resolveApproval(ev.runId, ev.nodeId, false, "测试不足"), 20);
+          }
+        },
+      });
+      expect(repReject.ok).toBe(false);
+      expect(deployRan).toBe(1); // still 1 — never ran on reject!
+      expect(repReject.nodes.find((n) => n.nodeId === "deploy")?.status).toBe("skipped");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("8. runs self-healing Loop node across real verification failure -> auto-fix -> verification pass", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-stress-8-"));
+    try {
+      let attempts = 0;
+      const mgr = new AcpHarnessManager(tmpDir, undefined, async (prompt) => {
+        attempts += 1;
+        if (attempts >= 2) {
+          fs.writeFileSync(path.join(tmpDir, "fixed.txt"), "ok", "utf8");
+          return { text: `FIXED_ON_ROUND_${attempts}|SAW_ERR=${prompt.includes("MISSING_FIXED_TXT")}` };
+        }
+        return { text: "FIRST_TRY_INCOMPLETE" };
+      });
+
+      const report = await mgr.runPipeline({
+        goal: "自愈循环实测",
+        nodes: [
+          {
+            id: "heal",
+            name: "开发自愈",
+            kind: "loop",
+            agent: "dancoder",
+            loopMaxIterations: 3,
+            loopVerifyCommand: 'node -e "const fs=require(\'fs\'); if(!fs.existsSync(\'fixed.txt\')){console.error(\'MISSING_FIXED_TXT\'); process.exit(1);} console.log(\'ALL_GREEN\')"',
+            dependsOn: [],
+            promptTemplate: "round={{loop.iteration}} err={{loop.last_error}}",
+          },
+          {
+            id: "end",
+            name: "交付",
+            kind: "end",
+            agent: "dancoder",
+            dependsOn: ["heal"],
+            promptTemplate: "PASSED={{node.heal.passed}} | ITER={{node.heal.iterations}} | OUT={{node.heal.text}}",
+          },
+        ],
+      });
+
+      expect(report.ok).toBe(true);
+      expect(attempts).toBe(2);
+      const healNode = report.nodes.find((n) => n.nodeId === "heal");
+      expect(healNode?.outputs?.passed).toBe(true);
+      expect(healNode?.iterations).toBe(2);
+      expect(report.finalOutput).toContain("PASSED=true | ITER=2");
+      expect(report.finalOutput).toContain("SAW_ERR=true");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("9. evaluates chained nested IF/ELSE numeric conditions (gt & lt) and routes cleanly to End", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-stress-9-"));
+    try {
+      const mgr = new AcpHarnessManager(tmpDir, undefined, async (prompt) => ({ text: `HANDLED:${prompt.slice(-12)}` }), {
+        runReview: async () => ({
+          ok: true,
+          markdown: "- **P1** 问题1\n- **P1** 问题2\n- **P2** 问题3",
+        }),
+      });
+
+      const report = await mgr.runPipeline({
+        goal: "嵌套数值分支测试",
+        nodes: [
+          { id: "rev", name: "审查", kind: "review", agent: "dancoder", dependsOn: [], promptTemplate: "" },
+          { id: "has_issues", name: "有问题?", kind: "condition", agent: "dancoder", conditionVariable: "{{node.rev.issue_count}}", conditionMode: "gt", conditionPattern: "0", dependsOn: ["rev"], promptTemplate: "" },
+          { id: "zero_ok", name: "零问题直通", kind: "agent", agent: "dancoder", permissionMode: "chat", dependsOn: ["has_issues"], dependsOnBranches: { has_issues: "false" }, promptTemplate: "ZERO_OK" },
+          { id: "is_minor", name: "轻微(<5)?", kind: "condition", agent: "dancoder", conditionVariable: "{{node.rev.issue_count}}", conditionMode: "lt", conditionPattern: "5", dependsOn: ["has_issues"], dependsOnBranches: { has_issues: "true" }, promptTemplate: "" },
+          { id: "minor_fix", name: "快速小修", kind: "agent", agent: "dancoder", permissionMode: "chat", dependsOn: ["is_minor"], dependsOnBranches: { is_minor: "true" }, promptTemplate: "MINOR_FIX" },
+          { id: "major_block", name: "重大阻断", kind: "agent", agent: "dancoder", permissionMode: "chat", dependsOn: ["is_minor"], dependsOnBranches: { is_minor: "false" }, promptTemplate: "MAJOR_BLOCK" },
+          { id: "end", name: "收敛交付", kind: "end", agent: "dancoder", dependsOn: ["zero_ok", "minor_fix", "major_block"], promptTemplate: "{{prev_output}}" },
+        ],
+      });
+
+      expect(report.ok).toBe(true);
+      expect(report.nodes.find((n) => n.nodeId === "rev")?.outputs?.issue_count).toBe(3);
+      expect(report.nodes.find((n) => n.nodeId === "zero_ok")?.status).toBe("skipped");
+      expect(report.nodes.find((n) => n.nodeId === "major_block")?.status).toBe("skipped");
+      expect(report.nodes.find((n) => n.nodeId === "minor_fix")?.status).toBe("done");
+      expect(report.finalOutput).toContain("MINOR_FIX");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("10. retries transient 503 with backoff to recover, and degrades to fallbackAgent after exhausting 502 retries", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-stress-10-"));
+    try {
+      const mgr = new AcpHarnessManager(tmpDir, undefined, async (prompt) => ({
+        text: `FALLBACK_RECOVERED:${prompt.includes("TASK_B") ? "B" : "A"}`,
+      }));
+      let aCalls = 0;
+      let bPrimaryCalls = 0;
+      const origRunAgent = mgr.runAgent.bind(mgr);
+      mgr.runAgent = async (agentId, prompt, opts) => {
+        if (agentId === "antigravity" && prompt.includes("TASK_A")) {
+          aCalls += 1;
+          if (aCalls === 1) throw new Error("503 Service Unavailable");
+          return { sessionId: "s", stopReason: "end_turn", text: "A_RECOVERED_ON_RETRY", thoughts: "", toolEvents: [], durationMs: 1 };
+        }
+        if (agentId === "claude-code" && prompt.includes("TASK_B")) {
+          bPrimaryCalls += 1;
+          throw new Error("502 Bad Gateway");
+        }
+        return origRunAgent(agentId, prompt, opts);
+      };
+
+      const report = await mgr.runPipeline({
+        goal: "退避重试与降级测试",
+        skipPreflight: true,
+        nodes: [
+          { id: "a", name: "瞬时恢复", kind: "agent", agent: "antigravity", permissionMode: "chat", retries: 2, dependsOn: [], promptTemplate: "TASK_A" },
+          { id: "b", name: "重试耗尽降级", kind: "agent", agent: "claude-code", fallbackAgent: "dancoder", permissionMode: "chat", retries: 1, dependsOn: ["a"], promptTemplate: "TASK_B" },
+        ],
+      });
+
+      expect(report.ok).toBe(true);
+      expect(aCalls).toBe(2);
+      expect(bPrimaryCalls).toBe(2);
+      expect(report.nodes.find((n) => n.nodeId === "a")?.output).toBe("A_RECOVERED_ON_RETRY");
+      const bNode = report.nodes.find((n) => n.nodeId === "b");
+      expect(bNode?.agent).toBe("claude-code→dancoder");
+      expect(bNode?.outputs?.fallback_used).toBe(true);
+      expect(bNode?.output).toContain("FALLBACK_RECOVERED:B");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }, 15_000);
+
+  it("11. enforces security boundaries: blocks End path traversal and illegal HTTP protocols", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-stress-11-"));
+    try {
+      const mgr = new AcpHarnessManager(tmpDir, undefined, async () => ({ text: "DATA" }));
+
+      const badEnd = await mgr.runPipeline({
+        goal: "越权写文件测试",
+        nodes: [
+          { id: "end", name: "越权输出", kind: "end", agent: "dancoder", outputFilePath: "../../evil_escape.md", dependsOn: [], promptTemplate: "SECRET" },
+        ],
+      });
+      expect(badEnd.ok).toBe(false);
+      expect(badEnd.nodes[0]?.error).toContain("不允许越出工作区");
+
+      const badProto = await mgr.runPipeline({
+        goal: "非法协议测试",
+        nodes: [
+          { id: "h", name: "非法协议", kind: "http", agent: "dancoder", httpMethod: "GET", httpUrl: "file:///C:/Windows/win.ini", dependsOn: [], promptTemplate: "" },
+        ],
+      });
+      expect(badProto.ok).toBe(false);
+      expect(badProto.nodes[0]?.error).toContain("仅支持 http/https");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("12. executes full 9-node kitchen-sink topology (Start[file+select] -> 3-way parallel -> Merge[json] -> ImageGen -> End file write)", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-stress-12-"));
+    try {
+      const mgr = new AcpHarnessManager(
+        tmpDir,
+        undefined,
+        async (prompt) => {
+          if (prompt.includes("P_CHAT")) return { text: "CHAT_IDEA" };
+          if (prompt.includes("P_RO")) return { text: "RO_AUDIT" };
+          return { text: "FINAL_SYNTH" };
+        },
+        {
+          runTool: async (name, args) => {
+            expect(name).toBe("generate_image");
+            return { ok: true, output: `Saved.\n![banner](${String(args.output_path || "assets/b.png")})` };
+          },
+        },
+      );
+
+      const report = await mgr.runPipeline({
+        workflowId: "kitchen-sink",
+        workflowName: "全功能综合压测",
+        goal: "综合流水线",
+        inputs: { env: "prod", ref_file: ".dancoder/uploads/prd.md" },
+        nodes: [
+          {
+            id: "start",
+            name: "入参",
+            kind: "start",
+            agent: "dancoder",
+            dependsOn: [],
+            promptTemplate: "",
+            inputSchema: [
+              { key: "env", label: "环境", type: "select", options: ["dev", "prod"], defaultValue: "dev" },
+              { key: "ref_file", label: "PRD", type: "file" },
+            ],
+          },
+          { id: "p1", name: "纯推理", kind: "agent", agent: "dancoder", permissionMode: "chat", dependsOn: ["start"], promptTemplate: "P_CHAT {{input.env}}" },
+          { id: "p2", name: "只读", kind: "agent", agent: "dancoder", permissionMode: "readonly", dependsOn: ["start"], promptTemplate: "P_RO {{sys.files}}" },
+          { id: "p3", name: "Shell", kind: "shell", agent: "dancoder", shellCommand: 'node -e "console.log(\'SHELL_OK\')"', dependsOn: ["start"], promptTemplate: "" },
+          { id: "merge", name: "JSON合并", kind: "merge", agent: "dancoder", mergeStrategy: "json", dependsOn: ["p1", "p2", "p3"], promptTemplate: "" },
+          { id: "art", name: "生图", kind: "image_gen", agent: "dancoder", imageOutputPath: "assets/banner.png", dependsOn: ["merge"], promptTemplate: "Banner for {{input.env}}" },
+          { id: "end", name: "落盘交付", kind: "end", agent: "dancoder", outputFilePath: "deliverable/final_report.md", dependsOn: ["merge", "art"], promptTemplate: "# Report ({{input.env}})\n{{node.art.markdown}}\n```json\n{{node.merge.text}}\n```" },
+        ],
+      });
+
+      expect(report.ok).toBe(true);
+      const mergeJson = JSON.parse(report.nodes.find((n) => n.nodeId === "merge")?.output || "{}");
+      expect(mergeJson.p1).toBe("CHAT_IDEA");
+      expect(mergeJson.p2).toBe("RO_AUDIT");
+      expect(String(mergeJson.p3)).toContain("SHELL_OK");
+
+      const writtenPath = path.join(tmpDir, "deliverable", "final_report.md");
+      expect(fs.existsSync(writtenPath)).toBe(true);
+      const diskContent = fs.readFileSync(writtenPath, "utf8");
+      expect(diskContent).toContain("# Report (prod)");
+      expect(diskContent).toContain("![banner](assets/banner.png)");
+      expect(mgr.listRunHistory(5).some((r) => r.runId === report.runId)).toBe(true);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
