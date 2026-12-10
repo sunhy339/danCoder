@@ -28,6 +28,7 @@ const TerminalDrawer = lazy(() => import("./components/TerminalDrawer").then((m)
 
 export const App: React.FC = () => {
   const isElectron = Boolean(window.dancoderDesktop?.isElectron);
+  const [targetWorkflowId, setTargetWorkflowId] = useState<string | undefined>(undefined);
   const {
     appState: state,
     timelinesBySession,
@@ -1323,7 +1324,10 @@ export const App: React.FC = () => {
                         onQuickCommand={(cmd) => void handleQuickCommand(cmd)}
                         onOpenSideChat={() => openWorkbenchSingleton("side_chat", "侧边聊天")}
                         onOpenWorkflowPane={() => openWorkbenchSingleton("workflow", "节点编排")}
-                        onOpenWorkflowStudio={() => openView("workflows")}
+                        onOpenWorkflowStudio={(wfId) => {
+                          if (wfId) setTargetWorkflowId(wfId);
+                          openView("workflows");
+                        }}
                         onOpenDiffTab={(p) => void handleOpenDiffTab(p)}
                         onOpenFileTab={(p) => void handleOpenFileTab(p)}
                         onResumeSession={(id) => void handleResumeSession(id)}
@@ -1354,6 +1358,7 @@ export const App: React.FC = () => {
                           />
                         ) : activeView === "workflows" ? (
                           <AcpWorkflowStudio
+                            initialWorkflowId={targetWorkflowId}
                             onSendToChat={(text) => {
                               setActiveView("chat");
                               setInput(text);

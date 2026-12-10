@@ -79,6 +79,7 @@ import {
   type NodePermissionMode,
   type WorkflowNodeKind,
 } from "../lib/workflowPresets";
+import { Dropdown, type DropdownOption } from "./Dropdown";
 import { MarkdownView } from "./MarkdownView";
 import { VariablePromptEditor } from "./ui/VariablePromptEditor";
 import { VariableSelector } from "./ui/VariableSelector";
@@ -215,6 +216,7 @@ interface AcpPipelineRunReport {
 }
 
 export interface AcpWorkflowStudioProps {
+  initialWorkflowId?: string;
   onSendToChat?: (text: string) => void;
 }
 
@@ -962,7 +964,7 @@ function getNodePreviewText(node: AcpWorkflowNode): string {
   return node.promptTemplate.replace(/\s+/g, " ").trim();
 }
 
-const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat }) => {
+const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ initialWorkflowId, onSendToChat }) => {
   const { fitView } = useReactFlow();
   const [agents, setAgents] = useState<AcpAgentStatus[]>([]);
   const [availableModels, setAvailableModels] = useState<AcpModelOption[]>([]);
@@ -1113,6 +1115,11 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
       void loadRunHistory();
       if (wfList.length > 0) {
         setDraft((prev) => {
+          const wanted = initialWorkflowId ? wfList.find((w) => w.id === initialWorkflowId) : undefined;
+          if (wanted) {
+            setSelectedNodeId(wanted.nodes[0]?.id ?? null);
+            return wanted;
+          }
           const matched = wfList.find((w) => w.id === prev.id);
           if (matched) return matched;
           const first = wfList[0];
@@ -1123,7 +1130,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
     } catch {
       toast.error("加载 ACP 工作流配置失败");
     }
-  }, []);
+  }, [initialWorkflowId]);
 
   useEffect(() => {
     void loadAll();
@@ -1131,6 +1138,18 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
       runAbortRef.current?.abort();
     };
   }, [loadAll]);
+
+  // Jump directly to requested workflow when navigated from Chat "去画布编辑"
+  useEffect(() => {
+    if (!initialWorkflowId || workflows.length === 0) return;
+    const target = workflows.find((w) => w.id === initialWorkflowId);
+    if (!target || draft.id === target.id) return;
+    setDraft(JSON.parse(JSON.stringify(target)) as AcpWorkflowDefinition);
+    setSelectedNodeId(target.nodes[0]?.id ?? null);
+    setConfirmDeleteWf(false);
+    setPinnedOutputs({});
+    setTimeout(() => void fitView({ padding: 0.2, duration: 240 }), 40);
+  }, [initialWorkflowId, workflows]);
 
   // Sync default values of Start node inputSchema into formInputs
   const startFields = useMemo<AcpStartInputField[]>(() => {
@@ -2121,43 +2140,69 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
     });
   }, [selectedNode, selectedKind, draft.nodes]);
 
+  const workflowDropdownOptions = useMemo<DropdownOption[]>(() => {
+    const opts: DropdownOption[] = [];
+    const exists = workflows.some((w) => w.id === draft.id);
+    if (!exists) {
+      opts.push({
+        value: "__unsaved__",
+        label: `${draft.name || "未命名编排"}（未保存）`,
+        dotClass: "bg-amber-400",
+      });
+    }
+    for (const w of workflows) {
+      opts.push({
+        value: w.id,
+        label: w.name,
+        description: `${w.builtin ? "内置模板" : "自定义"} · ${w.nodes.length} 节点${w.description ? ` · ${w.description}` : ""}`,
+        dotClass: w.builtin ? "bg-indigo-500" : "bg-emerald-500",
+      });
+    }
+    return opts;
+  }, [workflows, draft.id, draft.name]);
+
+  const availableAgentsCount = useMemo(() => agents.filter((a) => a.available).length, [agents]);
+
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[#f8fafc]">
-      {/* Minimal Single Header Bar (48px) */}
-      <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-zinc-200/90 bg-white px-4">
-        <div className="flex min-w-0 items-center gap-2.5">
+      {/* Minimal Single Header Bar (48px) — unified Dropdown + compact status pill + breathable right actions */}
+      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-zinc-200/90 bg-white px-3.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-white">
             <Workflow className="h-4 w-4" />
           </div>
-          <select
-            value={workflows.some((w) => w.id === draft.id) ? draft.id : ""}
-            onChange={(e) => handleSelectWorkflow(e.target.value)}
-            className="max-w-[260px] rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[12px] font-medium text-zinc-700 outline-none focus:border-zinc-400"
-          >
-            {!workflows.some((w) => w.id === draft.id) && <option value="">{draft.name}（未保存）</option>}
-            {workflows.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.name} {w.builtin ? "（内置）" : ""}
-              </option>
-            ))}
-          </select>
+          <Dropdown
+            searchable
+            maxWidthClass="max-w-[230px]"
+            value={workflows.some((w) => w.id === draft.id) ? draft.id : "__unsaved__"}
+            options={workflowDropdownOptions}
+            onChange={(val) => {
+              if (val && val !== "__unsaved__") handleSelectWorkflow(val);
+            }}
+          />
           <input
             type="text"
             value={draft.name}
             onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
-            className="w-48 truncate rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-[13px] font-semibold text-zinc-900 outline-none hover:border-zinc-200 focus:border-zinc-300 focus:bg-white"
+            title="点击修改当前工作流名称"
+            className="min-w-[110px] max-w-[210px] flex-1 truncate rounded-lg border border-transparent bg-transparent px-2 py-1 text-[12.5px] font-semibold text-zinc-900 outline-none hover:border-zinc-200 focus:border-zinc-300 focus:bg-white"
           />
-          <div className="hidden items-center gap-2 border-l border-zinc-200 pl-3 text-[11px] text-zinc-500 xl:flex">
-            {agents.map((a) => (
-              <span key={a.id} className="inline-flex items-center gap-1" title={a.description || a.name}>
-                <span className={`h-1.5 w-1.5 rounded-full ${a.available ? "bg-emerald-500" : "bg-zinc-300"}`} />
-                <span>{a.id}</span>
+          {agents.length > 0 && (
+            <span
+              title={agents.map((a) => `${a.available ? "●" : "○"} ${a.id} (${a.name})`).join("\n")}
+              className="hidden shrink-0 items-center gap-1.5 rounded-full border border-zinc-200/80 bg-zinc-50 px-2.5 py-0.5 text-[11px] font-medium text-zinc-600 lg:inline-flex"
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${availableAgentsCount > 0 ? "bg-emerald-500" : "bg-zinc-300"}`}
+              />
+              <span>
+                {availableAgentsCount}/{agents.length} 底座
               </span>
-            ))}
-          </div>
+            </span>
+          )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
           <button
             type="button"
             onClick={() => {
@@ -2185,7 +2230,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
               }`}
             >
               <FileText className="h-3.5 w-3.5" />
-              <span>交付结果</span>
+              <span>结果</span>
             </button>
           )}
           <button
@@ -2194,6 +2239,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
               setHistoryOpen((v) => !v);
               void loadRunHistory();
             }}
+            title={`运行历史 (${runHistory.length})`}
             className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[12px] cursor-pointer ${
               historyOpen
                 ? "border-indigo-300 bg-indigo-50 font-medium text-indigo-700"
@@ -2201,7 +2247,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
             }`}
           >
             <History className="h-3.5 w-3.5" />
-            <span>运行历史 ({runHistory.length})</span>
+            <span>历史 ({runHistory.length})</span>
           </button>
           <button
             type="button"
@@ -2210,10 +2256,9 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
               toast.success("已复制当前编排图 JSON 到剪贴板");
             }}
             title="导出当前编排图为 JSON"
-            className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 cursor-pointer"
           >
             <Download className="h-3.5 w-3.5" />
-            <span>导出</span>
           </button>
           <button
             type="button"
@@ -2241,10 +2286,9 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
               }
             }}
             title="从剪贴板 JSON 导入编排图"
-            className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[12px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 cursor-pointer"
           >
             <Upload className="h-3.5 w-3.5" />
-            <span>导入</span>
           </button>
           <button
             type="button"

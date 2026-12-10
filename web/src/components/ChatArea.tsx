@@ -70,7 +70,7 @@ interface ChatAreaProps {
   onQuickCommand: (cmd: string) => void;
   onOpenSideChat?: () => void;
   onOpenWorkflowPane?: () => void;
-  onOpenWorkflowStudio?: () => void;
+  onOpenWorkflowStudio?: (workflowId?: string) => void;
   onOpenDiffTab?: (relPath: string) => void;
   onOpenFileTab?: (relPath: string) => void;
   onResumeSession?: (id: string) => void;
@@ -1356,7 +1356,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     {onOpenWorkflowStudio && (
                       <button
                         type="button"
-                        onClick={onOpenWorkflowStudio}
+                        onClick={() => onOpenWorkflowStudio(mountedWorkflow.id)}
                         className="rounded-md border border-indigo-200 bg-white px-1.5 py-0.5 text-[10.5px] text-indigo-700 hover:bg-indigo-100 cursor-pointer"
                       >
                         去画布编辑
