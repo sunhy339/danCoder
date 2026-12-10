@@ -2045,12 +2045,15 @@ export class AgentController {
             if (!wf || !goal) {
               return "用法：`/wf <workflowId> <任务目标>`（可用 `/wf` 查看模板 ID）";
             }
-            // Extract structured Chatflow session variables suffix `[会话变量: k=v, ...]` into inputs
+            // Extract structured Chatflow session variables `[会话变量: k=v; ...]` (prefix or suffix) into inputs
             const parsedInputs: Record<string, string> = {};
-            const varBlock = /\n?\[会话变量:\s*([^\]]+)\]\s*$/.exec(goal);
+            const varBlock = /\[会话变量:\s*([^\]]+)\]/.exec(goal);
             if (varBlock) {
-              goal = goal.slice(0, varBlock.index).trim();
-              for (const pair of varBlock[1].split(/[,，]/)) {
+              goal = `${goal.slice(0, varBlock.index)} ${goal.slice(varBlock.index + varBlock[0].length)}`.trim();
+              const rawPairs = varBlock[1].includes(";") || varBlock[1].includes("；")
+                ? varBlock[1].split(/[;；]/)
+                : varBlock[1].split(/[,，]/);
+              for (const pair of rawPairs) {
                 const eq = pair.indexOf("=");
                 if (eq > 0) {
                   const k = pair.slice(0, eq).trim();
