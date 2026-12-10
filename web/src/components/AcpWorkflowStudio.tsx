@@ -1477,7 +1477,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
             name: node.name,
             kind,
             agent: node.agent,
-            modelLabel: node.agent === "dancoder" && node.model ? node.model : undefined,
+            modelLabel: node.model ? node.model : undefined,
             available: ag ? ag.available : true,
             liveState,
             liveProgressText: liveProgress[node.id],
@@ -3247,9 +3247,13 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                           </select>
                         </div>
 
-                        {selectedNode.agent === "dancoder" && (
+                        {selectedNode.agent !== "antigravity" && (
                           <div className="space-y-1">
-                            <label className="text-[11px] font-medium text-zinc-500">独立模型选择（可按节点分厂商）</label>
+                            <label className="text-[11px] font-medium text-zinc-500">
+                              {selectedNode.agent === "dancoder"
+                                ? "独立模型选择（可按节点分厂商）"
+                                : "绑定模型驱动（留空走本机登录态，选定则免 /login 注入 Key）"}
+                            </label>
                             <select
                               value={
                                 selectedNode.provider && selectedNode.model
@@ -3272,13 +3276,22 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                               }}
                               className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
                             >
-                              <option value="">跟随默认模型{defaultModel ? ` (${defaultModel})` : ""}</option>
+                              <option value="">
+                                {selectedNode.agent === "dancoder"
+                                  ? `跟随默认模型${defaultModel ? ` (${defaultModel})` : ""}`
+                                  : `使用 ${selectedNode.agent} 本机登录态（默认）`}
+                              </option>
                               {availableModels.map((m) => (
                                 <option key={`${m.providerId}::${m.model}`} value={`${m.providerId}::${m.model}`}>
                                   [{m.providerName}] {m.model}
                                 </option>
                               ))}
                             </select>
+                            {selectedNode.agent !== "dancoder" && selectedNode.provider && selectedNode.model && (
+                              <p className="text-[10px] text-emerald-700">
+                                将自动注入 [{selectedNode.provider}] 的 API Key 与 BaseURL，使用 {selectedNode.model} 驱动 {selectedNode.agent}（不修改全局环境）。
+                              </p>
+                            )}
                           </div>
                         )}
                       </div>

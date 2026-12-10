@@ -585,6 +585,31 @@ export class AgentController {
           });
           return { ok: true, markdown: formatAdversarialReviewMarkdown(report) };
         },
+        resolveProviderCredentials: (providerName) => {
+          const wanted = providerName?.trim();
+          if (wanted) {
+            const matched = (this.config.providers ?? []).find((p) => p.name === wanted);
+            if (matched && matched.apiKey && matched.baseUrl) {
+              return {
+                name: matched.name,
+                apiKey: matched.apiKey,
+                baseUrl: matched.baseUrl,
+                defaultModel: matched.defaultModel,
+                protocol: matched.protocol,
+              };
+            }
+          }
+          if (this.config.apiKey && this.config.baseUrl) {
+            return {
+              name: "default",
+              apiKey: this.config.apiKey,
+              baseUrl: this.config.baseUrl,
+              defaultModel: this.config.model,
+              protocol: this.config.protocol,
+            };
+          }
+          return null;
+        },
         onProgressBroadcast: (ev) => {
           this.eventBus.emit({
             type: "workflow_progress",

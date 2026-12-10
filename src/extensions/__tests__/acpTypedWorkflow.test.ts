@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   AcpHarnessManager,
   budgetTextValue,
+  buildExternalAcpByokEnv,
   classifyWorkflowError,
   extractWorkspaceImages,
   validateWorkflowDag,
@@ -537,6 +538,34 @@ describe("AcpHarnessManager typed I/O outputs, variable resolution & condition r
       expect(notifyNode?.status).toBe("done");
       expect(notifyNode?.outputs?.status_code).toBe(200);
       expect(lastWebhookBody).toBe('{"summary":"DEV_V2_FIXED"}');
+
+      // BYOK env injection maps selected model/provider cleanly per external ACP harness
+      const ccEnv = buildExternalAcpByokEnv("claude-code", {
+        apiKey: "sk-test-cc",
+        baseUrl: "https://relay.example.com/v1/",
+        model: "claude-sonnet-4-5",
+      });
+      expect(ccEnv.ANTHROPIC_API_KEY).toBe("sk-test-cc");
+      expect(ccEnv.ANTHROPIC_BASE_URL).toBe("https://relay.example.com");
+      expect(ccEnv.ANTHROPIC_MODEL).toBe("claude-sonnet-4-5");
+
+      const codexEnv = buildExternalAcpByokEnv("codex", {
+        apiKey: "sk-test-cx",
+        baseUrl: "https://relay.example.com/v1/",
+        model: "gpt-5-codex",
+      });
+      expect(codexEnv.OPENAI_API_KEY).toBe("sk-test-cx");
+      expect(codexEnv.OPENAI_BASE_URL).toBe("https://relay.example.com/v1");
+      expect(codexEnv.CODEX_MODEL).toBe("gpt-5-codex");
+
+      const gemEnv = buildExternalAcpByokEnv("gemini", {
+        apiKey: "sk-test-gm",
+        baseUrl: "https://relay.example.com/gemini",
+        model: "gemini-2.5-pro",
+      });
+      expect(gemEnv.GEMINI_API_KEY).toBe("sk-test-gm");
+      expect(gemEnv.GOOGLE_GEMINI_BASE_URL).toBe("https://relay.example.com/gemini");
+      expect(gemEnv.GEMINI_MODEL).toBe("gemini-2.5-pro");
     } finally {
       if (server) server.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });

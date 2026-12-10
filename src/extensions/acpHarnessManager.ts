@@ -213,9 +213,18 @@ export type LocalReviewRunner = (opts: {
   abortSignal?: AbortSignal;
 }) => Promise<{ ok: boolean; markdown: string }>;
 
+export interface AcpProviderCredentials {
+  name: string;
+  apiKey: string;
+  baseUrl: string;
+  defaultModel?: string;
+  protocol?: string;
+}
+
 export interface AcpHarnessHooks {
   runTool?: LocalToolRunner;
   runReview?: LocalReviewRunner;
+  resolveProviderCredentials?: (providerName?: string) => AcpProviderCredentials | null;
   onProgressBroadcast?: (ev: AcpPipelineProgressEvent) => void;
 }
 
@@ -693,6 +702,49 @@ export function extractWorkspaceImages(
   return { images, skipped };
 }
 
+export function buildExternalAcpByokEnv(
+  agentId: string,
+  creds: { apiKey: string; baseUrl: string; model?: string; protocol?: string },
+): Record<string, string> {
+  const cleanUrl = (creds.baseUrl || "").trim().replace(/\/+$/, "");
+  const anthropicBase = cleanUrl.replace(/\/v1$/i, "");
+  const model = (creds.model || "").trim();
+  const key = (creds.apiKey || "").trim();
+  const env: Record<string, string> = {};
+  if (!key) return env;
+
+  if (agentId === "claude-code") {
+    env.ANTHROPIC_API_KEY = key;
+    env.ANTHROPIC_AUTH_TOKEN = key;
+    if (anthropicBase) env.ANTHROPIC_BASE_URL = anthropicBase;
+    if (model) env.ANTHROPIC_MODEL = model;
+    env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
+    return env;
+  }
+  if (agentId === "codex") {
+    env.OPENAI_API_KEY = key;
+    if (cleanUrl) env.OPENAI_BASE_URL = cleanUrl;
+    if (model) env.CODEX_MODEL = model;
+    return env;
+  }
+  if (agentId === "gemini") {
+    env.GEMINI_API_KEY = key;
+    if (cleanUrl && !/generativelanguage\.googleapis\.com/i.test(cleanUrl)) {
+      env.GOOGLE_GEMINI_BASE_URL = cleanUrl;
+    }
+    if (model) env.GEMINI_MODEL = model;
+    return env;
+  }
+  // Custom external ACP agent: expose standard keys cleanly
+  env.OPENAI_API_KEY = key;
+  if (cleanUrl) env.OPENAI_BASE_URL = cleanUrl;
+  env.ANTHROPIC_API_KEY = key;
+  if (anthropicBase) env.ANTHROPIC_BASE_URL = anthropicBase;
+  env.GEMINI_API_KEY = key;
+  if (model) env.DANCODER_ACP_MODEL = model;
+  return env;
+}
+
 function isBlockedPrivateHost(hostname: string): boolean {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (h === "localhost" || h === "::1" || h === "0.0.0.0" || h.endsWith(".local")) return true;
@@ -1084,7 +1136,10 @@ export class AcpHarnessManager {
     return this.configs.get(agentId.trim());
   }
 
-  private async getOrCreateClient(agentId: string): Promise<AcpClient> {
+  private async getOrCreateClient(
+    agentId: string,
+    byok?: { provider?: string; model?: string },
+  ): Promise<{ client: AcpClient; poolKey: string; usingByok: boolean }> {
     const cfg = this.configs.get(agentId);
     if (!cfg) {
       throw new Error(
@@ -1094,13 +1149,38 @@ export class AcpHarnessManager {
     if (cfg.disabled) {
       throw new Error(`ACP agent "${agentId}" is disabled.`);
     }
-    let client = this.clients.get(agentId);
+
+    let effectiveCfg: AcpAgentConfig = cfg;
+    let poolKey = agentId;
+    let usingByok = false;
+
+    const wantsByok = Boolean((byok?.provider?.trim() || byok?.model?.trim()) && agentId !== "antigravity");
+    if (wantsByok) {
+      const creds = this.hooks?.resolveProviderCredentials?.(byok?.provider?.trim() || undefined);
+      if (creds && creds.apiKey) {
+        const effectiveModel = byok?.model?.trim() || creds.defaultModel || "";
+        const byokEnv = buildExternalAcpByokEnv(agentId, {
+          apiKey: creds.apiKey,
+          baseUrl: creds.baseUrl,
+          model: effectiveModel,
+          protocol: creds.protocol,
+        });
+        effectiveCfg = {
+          ...cfg,
+          env: { ...(cfg.env ?? {}), ...byokEnv },
+        };
+        poolKey = `${agentId}::${creds.name}::${effectiveModel}`;
+        usingByok = true;
+      }
+    }
+
+    let client = this.clients.get(poolKey);
     if (!client) {
-      client = new AcpClient(cfg, this.workspaceRoot);
-      this.clients.set(agentId, client);
+      client = new AcpClient(effectiveCfg, this.workspaceRoot);
+      this.clients.set(poolKey, client);
     }
     await client.connect();
-    return client;
+    return { client, poolKey, usingByok };
   }
 
   async runAgent(
@@ -1153,14 +1233,20 @@ export class AcpHarnessManager {
     }
 
     const effectiveCwd = opts?.cwd ?? this.workspaceRoot;
-    const client = await this.getOrCreateClient(cleanId);
+    const { client, poolKey, usingByok } = await this.getOrCreateClient(cleanId, {
+      provider: opts?.provider,
+      model: opts?.model,
+    });
+    if (usingByok && opts?.model) {
+      opts?.onProgress?.(`已注入所选模型 [${opts.provider || "默认"}/${opts.model}] 免登录驱动 ${cleanId}...`);
+    }
     let sid = opts?.sessionId;
     if (!sid && opts?.reuseSession) {
-      sid = this.sessions.get(cleanId);
+      sid = this.sessions.get(poolKey);
     }
     if (!sid) {
       sid = await client.createSession(effectiveCwd);
-      this.sessions.set(cleanId, sid);
+      this.sessions.set(poolKey, sid);
     }
 
     const hasCustomCwd =
