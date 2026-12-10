@@ -2,7 +2,7 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import type { AcpAgentConfig, LLMProvider, ToolDefinition } from "../contracts/types.js";
+import type { AcpAgentConfig, ImageAttachment, LLMProvider, ToolDefinition } from "../contracts/types.js";
 import { collectAssistantStep } from "../core/llmProvider.js";
 import { AcpClient, type AcpPromptResult, type AcpSessionUpdateEvent } from "./acpProtocol.js";
 
@@ -25,6 +25,7 @@ export type AcpWorkflowNodeKind =
   | "review"
   | "iteration"
   | "image_gen"
+  | "http"
   | "subworkflow";
 
 export type AcpNodePermissionMode = "chat" | "readonly" | "workspace-write" | "auto";
@@ -104,6 +105,19 @@ export interface AcpWorkflowNode {
   /** Image generation settings when kind === "image_gen". */
   imageSize?: string;
   imageOutputPath?: string;
+  /** Vision image attachment settings for kind === "agent" (default: enabled). */
+  visionEnabled?: boolean;
+  visionVariable?: string;
+  /** Bounded cross-node loopback settings when kind === "condition". */
+  loopbackTargetNodeId?: string;
+  loopbackBranch?: "true" | "false";
+  loopbackMaxRounds?: number;
+  /** Lightweight HTTP / Webhook request settings when kind === "http". */
+  httpMethod?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  httpUrl?: string;
+  httpHeadersJson?: string;
+  httpBodyTemplate?: string;
+  httpAllowLocal?: boolean;
   /** Sub-workflow template id when kind === "subworkflow". */
   subWorkflowId?: string;
   /** Optional provider name override when agent === "dancoder". */
@@ -182,6 +196,7 @@ export type LocalDanCoderRunner = (
     model?: string;
     cwd?: string;
     permissionMode?: AcpNodePermissionMode;
+    images?: ImageAttachment[];
     onProgress?: (message: string) => void;
   },
 ) => Promise<{ text: string; sessionId?: string }>;
@@ -577,7 +592,117 @@ export function validateWorkflowDag(nodes: readonly AcpWorkflowNode[]): { ok: bo
   if (visited !== nodes.length) {
     return { ok: false, error: "Workflow DAG contains a dependency cycle." };
   }
+  // Validate bounded loopback edges on condition nodes: target must exist and be an upstream ancestor of the condition node
+  const isAncestor = (candidateAncestor: string, nodeId: string): boolean => {
+    const seen = new Set<string>();
+    const stack = [...(byId.get(nodeId)?.dependsOn ?? [])];
+    while (stack.length > 0) {
+      const cur = stack.pop()!;
+      if (cur === candidateAncestor) return true;
+      if (seen.has(cur)) continue;
+      seen.add(cur);
+      for (const p of byId.get(cur)?.dependsOn ?? []) stack.push(p);
+    }
+    return false;
+  };
+  for (const n of nodes) {
+    const target = n.loopbackTargetNodeId?.trim();
+    if (!target) continue;
+    if ((n.kind ?? "agent") !== "condition") {
+      return { ok: false, error: `Only condition nodes may declare loopbackTargetNodeId (node "${n.id}").` };
+    }
+    if (!byId.has(target)) {
+      return { ok: false, error: `Condition node "${n.id}" loopbackTargetNodeId "${target}" does not exist.` };
+    }
+    if (!isAncestor(target, n.id)) {
+      return {
+        ok: false,
+        error: `Condition node "${n.id}" loopbackTargetNodeId "${target}" must be an upstream ancestor of "${n.id}".`,
+      };
+    }
+  }
   return { ok: true };
+}
+
+const IMAGE_EXT_MIME: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+};
+
+export function extractWorkspaceImages(
+  sources: readonly string[],
+  workspaceRoot: string,
+  maxImages = 4,
+  maxBytesPerImage = 6 * 1024 * 1024,
+): { images: ImageAttachment[]; skipped: string[] } {
+  const candidates: string[] = [];
+  const mdRe = /!\[[^\]]*\]\(([^)\r\n]+?\.(?:png|jpe?g|webp|gif))\)/gi;
+  const plainRe = /(?:^|[\s`"'(\[=：:])([a-zA-Z0-9_./\\-]+\.(?:png|jpe?g|webp|gif))(?=$|[\s`"')\]|,，;；])/gim;
+  for (const src of sources) {
+    if (!src) continue;
+    for (const m of src.matchAll(mdRe)) {
+      if (m[1]) candidates.push(m[1].trim());
+    }
+    for (const m of src.matchAll(plainRe)) {
+      if (m[1]) candidates.push(m[1].trim());
+    }
+  }
+
+  const rootResolved = path.resolve(workspaceRoot);
+  const seen = new Set<string>();
+  const images: ImageAttachment[] = [];
+  const skipped: string[] = [];
+
+  for (const raw of candidates) {
+    if (/^https?:\/\//i.test(raw) || raw.startsWith("data:")) continue;
+    const cleaned = raw.replace(/^file:\/\/\/?/i, "").trim();
+    const abs = path.isAbsolute(cleaned) ? path.resolve(cleaned) : path.resolve(rootResolved, cleaned);
+    const rel = path.relative(rootResolved, abs);
+    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) continue;
+    const normKey = abs.toLowerCase();
+    if (seen.has(normKey)) continue;
+    seen.add(normKey);
+    if (!fs.existsSync(abs)) continue;
+    const ext = path.extname(abs).toLowerCase();
+    const mimeType = IMAGE_EXT_MIME[ext];
+    if (!mimeType) continue;
+    try {
+      const stat = fs.statSync(abs);
+      if (!stat.isFile()) continue;
+      if (stat.size > maxBytesPerImage) {
+        skipped.push(`${rel.replace(/\\/g, "/")} (超过 6MB)`);
+        continue;
+      }
+      if (images.length >= maxImages) {
+        skipped.push(`${rel.replace(/\\/g, "/")} (超出 ${maxImages} 张上限)`);
+        continue;
+      }
+      const b64 = fs.readFileSync(abs).toString("base64");
+      images.push({
+        path: rel.replace(/\\/g, "/"),
+        mimeType,
+        dataUrl: `data:${mimeType};base64,${b64}`,
+      });
+    } catch {
+      // ignore unreadable file
+    }
+  }
+  return { images, skipped };
+}
+
+function isBlockedPrivateHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (h === "localhost" || h === "::1" || h === "0.0.0.0" || h.endsWith(".local")) return true;
+  if (/^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h)) return true;
+  const m172 = /^172\.(\d+)\./.exec(h);
+  if (m172) {
+    const second = Number(m172[1]);
+    if (second >= 16 && second <= 31) return true;
+  }
+  return false;
 }
 
 /**
@@ -989,6 +1114,7 @@ export class AcpHarnessManager {
       provider?: string;
       model?: string;
       permissionMode?: AcpNodePermissionMode;
+      images?: ImageAttachment[];
       abortSignal?: AbortSignal;
       onUpdate?: (ev: AcpSessionUpdateEvent) => void;
       onProgress?: (message: string) => void;
@@ -1013,6 +1139,7 @@ export class AcpHarnessManager {
         model: opts?.model,
         cwd: opts?.cwd,
         permissionMode: opts?.permissionMode,
+        images: opts?.images,
         onProgress: opts?.onProgress,
       });
       return {
@@ -1296,6 +1423,8 @@ export class AcpHarnessManager {
       inputs?: Readonly<Record<string, string>>;
       structuredOutputsById?: ReadonlyMap<string, Record<string, unknown>>;
       sysContext?: { workspace: string; branch: string; changedFiles: string[]; files?: string[]; chatSummary?: string };
+      loopIteration?: number;
+      loopLastError?: string;
       depth?: number;
       abortSignal?: AbortSignal;
       emit?: (ev: AcpPipelineProgressEvent) => void;
@@ -1332,6 +1461,8 @@ export class AcpHarnessManager {
       structuredOutputsById: opts.structuredOutputsById,
       sysContext: baseSysContext,
       contextValue: resolvedContextVal,
+      loopIteration: opts.loopIteration,
+      loopLastError: opts.loopLastError,
     };
 
     opts.emit?.({ type: "node_start", nodeId: node.id, name: node.name, agent: kind === "agent" ? node.agent : kind });
@@ -1959,6 +2090,85 @@ export class AcpHarnessManager {
           return doneRes;
         }
 
+        if (kind === "http") {
+          const method = (node.httpMethod ?? "POST").toUpperCase();
+          const renderedUrl = renderNodePrompt(node.httpUrl || "", goal, outputsById, deps, renderExtra).trim();
+          if (!renderedUrl) throw new Error("HTTP 节点未配置请求 URL");
+          let parsedUrl: URL;
+          try {
+            parsedUrl = new URL(renderedUrl);
+          } catch {
+            throw new Error(`HTTP 节点 URL 格式无效：${renderedUrl}`);
+          }
+          if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+            throw new Error(`HTTP 节点仅支持 http/https 协议，不支持：${parsedUrl.protocol}`);
+          }
+          if (!node.httpAllowLocal && isBlockedPrivateHost(parsedUrl.hostname)) {
+            throw new Error(`HTTP 节点默认拦截内网/本机地址 (${parsedUrl.hostname})，如需调试请开启「允许本机/内网」`);
+          }
+          let headers: Record<string, string> = {};
+          if (node.httpHeadersJson?.trim()) {
+            const renderedHeaders = renderNodePrompt(node.httpHeadersJson, goal, outputsById, deps, renderExtra);
+            const parsed = JSON.parse(renderedHeaders);
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+              for (const [k, v] of Object.entries(parsed)) headers[k] = String(v ?? "");
+            }
+          }
+          const renderedBody =
+            method !== "GET" && method !== "HEAD" && (node.httpBodyTemplate?.trim() || node.promptTemplate?.trim())
+              ? renderNodePrompt(node.httpBodyTemplate || node.promptTemplate || "", goal, outputsById, deps, renderExtra)
+              : undefined;
+          if (renderedBody !== undefined && !Object.keys(headers).some((k) => k.toLowerCase() === "content-type")) {
+            const trimmed = renderedBody.trim();
+            headers["Content-Type"] =
+              (trimmed.startsWith("{") || trimmed.startsWith("[")) ? "application/json; charset=utf-8" : "text/plain; charset=utf-8";
+          }
+          lastRenderedInput = clipInput(`${method} ${renderedUrl}${renderedBody ? `\n\n${renderedBody}` : ""}`);
+          emitProgress(`发送 ${method} 请求至 ${parsedUrl.host}...`);
+          const timeoutMs = Math.max(1000, Math.min(60_000, node.timeoutMs ?? 15_000));
+          const reqAbort = new AbortController();
+          const onOuterAbort = () => reqAbort.abort();
+          opts.abortSignal?.addEventListener("abort", onOuterAbort, { once: true });
+          const timer = setTimeout(() => reqAbort.abort(), timeoutMs);
+          try {
+            const resp = await fetch(renderedUrl, {
+              method,
+              headers,
+              body: renderedBody,
+              signal: reqAbort.signal,
+            });
+            const rawText = await resp.text();
+            const bodyClipped = rawText.length > 16_000 ? budgetTextValue(rawText, 16_000) : rawText;
+            const ok = resp.status >= 200 && resp.status < 300;
+            if (!ok) {
+              throw new Error(`HTTP ${resp.status} ${resp.statusText}: ${bodyClipped.slice(0, 400)}`);
+            }
+            emitProgress(`HTTP ${resp.status} 成功 (${rawText.length} chars)`);
+            const doneRes: AcpNodeRunResult = {
+              nodeId: node.id,
+              name: node.name,
+              agent: "http",
+              status: "done",
+              renderedInput: lastRenderedInput,
+              progressLogs: progressLogs.length > 0 ? progressLogs : undefined,
+              output: bodyClipped || `HTTP ${resp.status} OK`,
+              outputs: {
+                status_code: resp.status,
+                body: bodyClipped,
+                text: bodyClipped || `HTTP ${resp.status} OK`,
+                isSuccess: true,
+                errorBody: "",
+              },
+              durationMs: Date.now() - nodeStart,
+            };
+            opts.emit?.({ type: "node_done", result: doneRes });
+            return doneRes;
+          } finally {
+            clearTimeout(timer);
+            opts.abortSignal?.removeEventListener("abort", onOuterAbort);
+          }
+        }
+
         // Default: kind === "agent"
         const agentRenderExtra = { ...renderExtra, maxVarChars: 16_000 };
         const budgetedContextVal = resolvedContextVal ? budgetTextValue(resolvedContextVal, 16_000) : "";
@@ -1974,6 +2184,21 @@ export class AcpHarnessManager {
         const prompt = `${buildPermissionPrefix(node.permissionMode)}${rendered}`;
         const cwd = this.resolveNodeCwd(node.cwd);
         const isPureChat = node.permissionMode === "chat";
+        const visionEnabled = node.visionEnabled !== false;
+        let attachedImages: ImageAttachment[] = [];
+        if (visionEnabled) {
+          const visionSources = node.visionVariable?.trim()
+            ? [renderNodePrompt(node.visionVariable.trim(), goal, outputsById, deps, renderExtra)]
+            : [rendered, budgetedContextVal, ...(baseSysContext.files ?? [])];
+          const extracted = extractWorkspaceImages(visionSources, this.workspaceRoot);
+          attachedImages = extracted.images;
+          if (attachedImages.length > 0) {
+            emitProgress(`已挂载 ${attachedImages.length} 张视觉图片：${attachedImages.map((i) => path.basename(i.path)).join("、")}`);
+          }
+          if (extracted.skipped.length > 0) {
+            emitProgress(`已跳过超限图片：${extracted.skipped.join("、")}`);
+          }
+        }
         const preSnap = isPureChat ? undefined : getWorkspaceGitSnapshot(cwd);
         emitProgress(`启动 ${node.agent} 执行节点...`);
         const res = await this.runAgent(node.agent, prompt, {
@@ -1981,6 +2206,8 @@ export class AcpHarnessManager {
           timeoutMs: node.timeoutMs,
           provider: node.provider,
           model: node.model,
+          permissionMode: node.permissionMode,
+          images: attachedImages.length > 0 ? attachedImages : undefined,
           abortSignal: opts.abortSignal,
           onUpdate: (ev) => {
             if (ev.kind === "tool_call" && ev.toolName) emitProgress(`调用工具：${ev.toolName}`);
@@ -2072,6 +2299,7 @@ export class AcpHarnessManager {
           timeoutMs: node.timeoutMs,
           provider: fallbackAgent === "dancoder" ? node.provider : undefined,
           model: fallbackAgent === "dancoder" ? node.model : undefined,
+          permissionMode: node.permissionMode,
           abortSignal: opts.abortSignal,
           onUpdate: (ev) => {
             if (ev.kind === "tool_call" && ev.toolName) emitProgress(`[降级:${fallbackAgent}] 调用工具：${ev.toolName}`);
@@ -2337,6 +2565,12 @@ export class AcpHarnessManager {
       chatSummary: opts.chatSummary?.trim() ? budgetTextValue(opts.chatSummary.trim(), 3000) : "",
     };
     const orderedResults: AcpNodeRunResult[] = [];
+    const effectivePinnedOutputs: Record<string, string> | undefined = opts.pinnedOutputs
+      ? { ...opts.pinnedOutputs }
+      : undefined;
+    const loopbackRounds = new Map<string, number>();
+    let activeLoopIteration = 1;
+    let activeLoopLastError = "";
 
     const isWriteCapableNode = (n: AcpWorkflowNode): boolean => {
       const k: AcpWorkflowNodeKind = n.kind ?? "agent";
@@ -2437,8 +2671,8 @@ export class AcpHarnessManager {
           }
 
           // Reuse pinned / cached output immediately (zero LLM cost, supports Pin Data & Resume from Node)
-          if (opts.pinnedOutputs && Object.prototype.hasOwnProperty.call(opts.pinnedOutputs, node.id)) {
-            const pinnedText = String(opts.pinnedOutputs[node.id] ?? "");
+          if (effectivePinnedOutputs && Object.prototype.hasOwnProperty.call(effectivePinnedOutputs, node.id)) {
+            const pinnedText = String(effectivePinnedOutputs[node.id] ?? "");
             const inferredBranch: "true" | "false" | undefined =
               node.kind === "condition"
                 ? /\bFALSE\b|未命中|未通过/i.test(pinnedText)
@@ -2490,6 +2724,8 @@ export class AcpHarnessManager {
             inputs: mergedInputs,
             structuredOutputsById,
             sysContext,
+            loopIteration: activeLoopIteration,
+            loopLastError: activeLoopLastError,
             depth: opts.depth ?? 0,
             abortSignal: runAbort.signal,
             emit,
@@ -2535,7 +2771,66 @@ export class AcpHarnessManager {
             });
           }
         }
-        orderedResults.push(r);
+        const existingIdx = orderedResults.findIndex((x) => x.nodeId === r.nodeId);
+        if (existingIdx >= 0) orderedResults[existingIdx] = r;
+        else orderedResults.push(r);
+      }
+
+      // Bounded cross-node loopback: if a condition node hits its loopback branch within maxRounds,
+      // reset the target node and its downstream closure so the loop re-executes cleanly with feedback.
+      for (const r of waveResults) {
+        if (r.status !== "done") continue;
+        const condNode = opts.nodes.find((x) => x.id === r.nodeId);
+        const targetId = condNode?.loopbackTargetNodeId?.trim();
+        if (!condNode || (condNode.kind ?? "agent") !== "condition" || !targetId) continue;
+        const triggerBranch = condNode.loopbackBranch ?? "false";
+        if (r.branchResult !== triggerBranch) continue;
+        const maxRounds = Math.min(3, Math.max(1, condNode.loopbackMaxRounds ?? 2));
+        const usedRounds = loopbackRounds.get(condNode.id) ?? 0;
+        if (usedRounds >= maxRounds) {
+          emit({
+            type: "node_progress",
+            nodeId: condNode.id,
+            message: `已达到最大打回轮次 (${maxRounds}/${maxRounds})，不再回跳，进入后续分支`,
+          });
+          continue;
+        }
+        loopbackRounds.set(condNode.id, usedRounds + 1);
+        activeLoopIteration = usedRounds + 2;
+        const upstreamFeedback = (condNode.dependsOn ?? [])
+          .map((d) => outputsById.get(d) || "")
+          .filter(Boolean)
+          .join("\n\n");
+        activeLoopLastError = upstreamFeedback || r.output;
+
+        // Collect downstream closure of targetId (including targetId itself)
+        const resetSet = new Set<string>([targetId]);
+        let grew = true;
+        while (grew) {
+          grew = false;
+          for (const n of opts.nodes) {
+            if (resetSet.has(n.id)) continue;
+            if ((n.dependsOn ?? []).some((d) => resetSet.has(d))) {
+              resetSet.add(n.id);
+              grew = true;
+            }
+          }
+        }
+        const targetName = opts.nodes.find((n) => n.id === targetId)?.name ?? targetId;
+        emit({
+          type: "node_progress",
+          nodeId: condNode.id,
+          message: `触发第 ${usedRounds + 1}/${maxRounds} 轮跨节点打回 → 回到「${targetName}」重新执行`,
+          iteration: usedRounds + 1,
+          maxIterations: maxRounds,
+        });
+        for (const nid of resetSet) {
+          resultsById.delete(nid);
+          if (effectivePinnedOutputs) delete effectivePinnedOutputs[nid];
+          const nodeDef = opts.nodes.find((n) => n.id === nid);
+          if (nodeDef) remaining.set(nid, nodeDef);
+        }
+        break;
       }
 
       // Incremental checkpoint: persist completed wave progress immediately so crashes/refreshes never lose work

@@ -1,8 +1,16 @@
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { AcpHarnessManager, budgetTextValue, classifyWorkflowError, type AcpWorkflowNode } from "../acpHarnessManager.js";
+import {
+  AcpHarnessManager,
+  budgetTextValue,
+  classifyWorkflowError,
+  extractWorkspaceImages,
+  validateWorkflowDag,
+  type AcpWorkflowNode,
+} from "../acpHarnessManager.js";
 
 describe("AcpHarnessManager typed I/O outputs, variable resolution & condition routing", () => {
   it("resolves sys.*, context, node.<id>.<field>, shell exit_code/stdout, and typed condition branching end-to-end", async () => {
@@ -374,6 +382,163 @@ describe("AcpHarnessManager typed I/O outputs, variable resolution & condition r
       expect(fileReport.finalOutput).toContain("README.md");
       expect(fileReport.finalOutput).toContain("REF=.dancoder/uploads/design_notes.md");
     } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("supports M1 image Vision pass-through, M2 bounded cross-node loopback, and M3 HTTP webhook node with SSRF guard", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-m123-"));
+    let server: http.Server | null = null;
+    try {
+      // M1: Create a tiny valid 1x1 PNG in workspace
+      const imgDir = path.join(tmpDir, "assets");
+      fs.mkdirSync(imgDir, { recursive: true });
+      const pngBytes = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
+        "base64",
+      );
+      fs.writeFileSync(path.join(imgDir, "ui_mock.png"), pngBytes);
+
+      const ext = extractWorkspaceImages(["请参考 assets/ui_mock.png 和 ../escape.png"], tmpDir);
+      expect(ext.images.length).toBe(1);
+      expect(ext.images[0]?.path).toBe("assets/ui_mock.png");
+      expect(ext.images[0]?.mimeType).toBe("image/png");
+      expect(ext.images[0]?.dataUrl.startsWith("data:image/png;base64,")).toBe(true);
+
+      // M2: validateWorkflowDag rejects non-ancestor loopback targets
+      const badLoop = validateWorkflowDag([
+        { id: "a", name: "A", kind: "agent", agent: "dancoder", dependsOn: [], promptTemplate: "" },
+        { id: "c", name: "C", kind: "condition", agent: "dancoder", dependsOn: ["a"], loopbackTargetNodeId: "b", promptTemplate: "" },
+        { id: "b", name: "B", kind: "agent", agent: "dancoder", dependsOn: ["c"], promptTemplate: "" },
+      ]);
+      expect(badLoop.ok).toBe(false);
+
+      // M3: Spin up local HTTP webhook server to test both SSRF block and httpAllowLocal success
+      let lastWebhookBody = "";
+      server = http.createServer((req, res) => {
+        let data = "";
+        req.on("data", (chunk) => {
+          data += chunk;
+        });
+        req.on("end", () => {
+          lastWebhookBody = data;
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ received: true, len: data.length }));
+        });
+      });
+      await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", () => resolve()));
+      const addr = server.address() as { port: number };
+      const webhookUrl = `http://127.0.0.1:${addr.port}/hook`;
+
+      let designRuns = 0;
+      let devRuns = 0;
+      let receivedVisionCount = 0;
+      let sawLoopFeedback = false;
+
+      const mgr = new AcpHarnessManager(tmpDir, undefined, async (prompt, _sig, opts) => {
+        if (prompt.includes("STAGE_DESIGN")) {
+          designRuns += 1;
+          receivedVisionCount = opts?.images?.length ?? 0;
+          return { text: "SPEC_READY" };
+        }
+        if (prompt.includes("STAGE_DEV")) {
+          devRuns += 1;
+          if (prompt.includes("P0: 缺少错误码")) sawLoopFeedback = true;
+          return { text: devRuns === 1 ? "DEV_V1" : "DEV_V2_FIXED" };
+        }
+        if (prompt.includes("STAGE_REVIEW")) {
+          return { text: prompt.includes("DEV_V2_FIXED") ? "VERDICT: PASS\n全部通过" : "VERDICT: REJECT\nP0: 缺少错误码" };
+        }
+        return { text: "OK" };
+      });
+
+      // SSRF guard must block 127.0.0.1 when httpAllowLocal is false
+      const ssrfRep = await mgr.runPipeline({
+        goal: "SSRF 测试",
+        nodes: [
+          { id: "h", name: "HTTP", kind: "http", agent: "dancoder", httpMethod: "POST", httpUrl: webhookUrl, promptTemplate: "{}" },
+        ],
+      });
+      expect(ssrfRep.ok).toBe(false);
+      expect(ssrfRep.nodes[0]?.error).toContain("拦截内网/本机地址");
+
+      // Full M1 + M2 + M3 integrated pipeline!
+      const report = await mgr.runPipeline({
+        goal: "按设计稿实现功能",
+        files: ["assets/ui_mock.png"],
+        nodes: [
+          {
+            id: "design",
+            name: "看图设计",
+            kind: "agent",
+            agent: "dancoder",
+            permissionMode: "chat",
+            visionEnabled: true,
+            dependsOn: [],
+            promptTemplate: "STAGE_DESIGN {{sys.files}}",
+          },
+          {
+            id: "dev",
+            name: "开发",
+            kind: "agent",
+            agent: "dancoder",
+            permissionMode: "chat",
+            dependsOn: ["design"],
+            promptTemplate: "STAGE_DEV round={{loop.iteration}} fb={{loop.last_error}}",
+          },
+          {
+            id: "review",
+            name: "验收",
+            kind: "agent",
+            agent: "dancoder",
+            permissionMode: "chat",
+            dependsOn: ["dev"],
+            promptTemplate: "STAGE_REVIEW {{node.dev.text}}",
+          },
+          {
+            id: "gate",
+            name: "验收门控",
+            kind: "condition",
+            agent: "dancoder",
+            conditionVariable: "{{node.review.text}}",
+            conditionMode: "regex",
+            conditionPattern: "VERDICT:\\s*PASS",
+            loopbackTargetNodeId: "dev",
+            loopbackBranch: "false",
+            loopbackMaxRounds: 2,
+            dependsOn: ["review"],
+            promptTemplate: "",
+          },
+          {
+            id: "notify",
+            name: "Webhook 通知",
+            kind: "http",
+            agent: "dancoder",
+            httpMethod: "POST",
+            httpUrl: webhookUrl,
+            httpAllowLocal: true,
+            httpBodyTemplate: '{"summary":"{{node.dev.text}}"}',
+            dependsOn: ["gate"],
+            dependsOnBranches: { gate: "true" },
+            promptTemplate: "",
+          },
+        ],
+      });
+
+      expect(report.ok).toBe(true);
+      // M1: design node received 1 vision image even in pure chat mode
+      expect(receivedVisionCount).toBe(1);
+      // M2: design ran ONCE (cached across loopback!), dev ran TWICE, round 2 saw round 1's review feedback!
+      expect(designRuns).toBe(1);
+      expect(devRuns).toBe(2);
+      expect(sawLoopFeedback).toBe(true);
+      // M3: HTTP webhook fired after PASS with final dev output
+      const notifyNode = report.nodes.find((n) => n.nodeId === "notify");
+      expect(notifyNode?.status).toBe("done");
+      expect(notifyNode?.outputs?.status_code).toBe(200);
+      expect(lastWebhookBody).toBe('{"summary":"DEV_V2_FIXED"}');
+    } finally {
+      if (server) server.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });

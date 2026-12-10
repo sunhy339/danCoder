@@ -423,41 +423,71 @@ export class AgentController {
         const messages: Array<{
           role: "user" | "assistant" | "tool";
           content: string;
+          images?: Array<{ path: string; mimeType: string; dataUrl: string }>;
           toolCalls?: Array<{ id: string; name: string; arguments: Record<string, unknown> }>;
           toolCallId?: string;
         }> = [
           {
             role: "user",
             content: !isPureChat && opts?.cwd ? `[工作目录] ${opts.cwd}\n\n${prompt}` : prompt,
+            images: opts?.images && opts.images.length > 0 ? opts.images : undefined,
           },
         ];
 
         const maxSteps = isPureChat ? 1 : isReadOnly ? 8 : 14;
         let lastText = "";
         let hitStepLimitWithTools = false;
+        const stablePrefix = isPureChat
+          ? "You are DanCoder executing a PURE-REASONING node (no tools attached) inside a workflow. Answer directly, concisely, and accurately based solely on the provided prompt, attached images (if any), and context."
+          : isReadOnly
+            ? "You are DanCoder executing a READ-ONLY node inside a multi-harness ACP workflow. Use read-only tools to inspect real files before answering. Do not modify files."
+            : "You are DanCoder executing a WORKSPACE-WRITE node inside a multi-harness ACP workflow. Use file/edit/shell tools to actually implement and verify changes rather than only describing them.";
         for (let stepIdx = 0; stepIdx < maxSteps; stepIdx += 1) {
           if (abortSignal?.aborted) break;
           opts?.onProgress?.(
             isPureChat
-              ? `纯推理生成中 (${targetModel})...`
+              ? `纯推理生成中 (${targetModel}${messages[0]?.images?.length ? ` · 含 ${messages[0].images.length} 张图` : ""})...`
               : `第 ${stepIdx + 1}/${maxSteps} 步：模型思考中 (${targetModel})...`,
           );
-          const step = await collectAssistantStep(
-            targetProvider.stream({
-              model: targetModel,
-              reasoningEffort: this.config.reasoningEffort,
-              stablePrefix: isPureChat
-                ? "You are DanCoder executing a PURE-REASONING node (no tools attached) inside a workflow. Answer directly, concisely, and accurately based solely on the provided prompt and context."
-                : isReadOnly
-                  ? "You are DanCoder executing a READ-ONLY node inside a multi-harness ACP workflow. Use read-only tools to inspect real files before answering. Do not modify files."
-                  : "You are DanCoder executing a WORKSPACE-WRITE node inside a multi-harness ACP workflow. Use file/edit/shell tools to actually implement and verify changes rather than only describing them.",
-              messages,
-              tools: toolSchemas,
+          let step;
+          try {
+            step = await collectAssistantStep(
+              targetProvider.stream({
+                model: targetModel,
+                reasoningEffort: this.config.reasoningEffort,
+                stablePrefix,
+                messages,
+                tools: toolSchemas,
+                abortSignal,
+              }),
+              {},
               abortSignal,
-            }),
-            {},
-            abortSignal,
-          );
+            );
+          } catch (visionErr) {
+            const errMsg = (visionErr as Error).message || String(visionErr);
+            if (
+              stepIdx === 0 &&
+              messages[0]?.images?.length &&
+              /400|415|image|vision|multimodal|unsupported|not support/i.test(errMsg)
+            ) {
+              opts?.onProgress?.("当前模型不支持视觉图片输入，已自动降级为纯文本重试...");
+              delete messages[0].images;
+              step = await collectAssistantStep(
+                targetProvider.stream({
+                  model: targetModel,
+                  reasoningEffort: this.config.reasoningEffort,
+                  stablePrefix,
+                  messages,
+                  tools: toolSchemas,
+                  abortSignal,
+                }),
+                {},
+                abortSignal,
+              );
+            } else {
+              throw visionErr;
+            }
+          }
           if (step.text.trim()) lastText = step.text.trim();
           if (!step.toolCalls || step.toolCalls.length === 0) {
             opts?.onProgress?.(`第 ${stepIdx + 1} 步：已生成节点结论`);

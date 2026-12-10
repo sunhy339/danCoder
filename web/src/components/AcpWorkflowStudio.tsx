@@ -38,6 +38,7 @@ import {
   GitBranch,
   GitFork,
   GitMerge,
+  Globe,
   History,
   Image as ImageIcon,
   Layers,
@@ -161,6 +162,16 @@ interface AcpWorkflowNode {
   iterationMaxItems?: number;
   imageSize?: string;
   imageOutputPath?: string;
+  visionEnabled?: boolean;
+  visionVariable?: string;
+  loopbackTargetNodeId?: string;
+  loopbackBranch?: "true" | "false";
+  loopbackMaxRounds?: number;
+  httpMethod?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  httpUrl?: string;
+  httpHeadersJson?: string;
+  httpBodyTemplate?: string;
+  httpAllowLocal?: boolean;
   position?: { x: number; y: number };
 }
 
@@ -255,6 +266,11 @@ const NODE_CONTRACT_GUIDE: Record<
     what: "调用模型配置中启用的生图接口生成图片并自动保存到工作区。",
     input: "画面提示词（可直接引用上游 AI 润色后的提示词）+ 尺寸与保存路径。",
     output: "产出 image_path 与 markdown 图片语法，下游 Agent 或 End 节点可直接引用展示或写入代码。",
+  },
+  http: {
+    what: "发送 HTTP / Webhook 请求（如推送飞书/钉钉/企业微信通知或调用外部 API），零 LLM 消耗。",
+    input: "请求 URL、方法、可选 JSON Headers 与 Body 模板（支持引用上游节点变量）。",
+    output: "产出 status_code 与 body，供下游判断或记录。",
   },
   approval: {
     what: "人工审批门控：运行到此节点自动暂停，弹出上游产物由你决定放行或驳回。",
@@ -432,6 +448,14 @@ function getKindMeta(kind: WorkflowNodeKind): {
         minimap: "#db2777",
         Icon: ImageIcon,
       };
+    case "http":
+      return {
+        label: "HTTP / Webhook",
+        headerBg: "bg-sky-50/75 border-b border-sky-100",
+        iconBg: "bg-sky-600 text-white",
+        minimap: "#0284c7",
+        Icon: Globe,
+      };
     default:
       return {
         label: "AI Agent",
@@ -464,6 +488,7 @@ const NODE_KIND_MENU: Array<{
   { kind: "tool", label: "MCP / 工具节点", desc: "确定性调用连接器与内置工具", Icon: Wrench },
   { kind: "review", label: "对抗代码审查", desc: "多视角自动审查 Git 变更", Icon: SearchCheck },
   { kind: "shell", label: "Shell 命令", desc: "零 LLM 跑构建/测试/Git", Icon: Terminal },
+  { kind: "http", label: "HTTP / Webhook", desc: "推送通知或调外部接口", Icon: Globe },
   { kind: "approval", label: "人工审批门控", desc: "暂停等待人工确认", Icon: ShieldCheck },
   { kind: "merge", label: "并行合并 Merge", desc: "汇总多路并行产出", Icon: GitMerge },
   { kind: "start", label: "开始 / 入参", desc: "定义结构化启动表单", Icon: PlayCircle },
@@ -931,6 +956,9 @@ function getNodePreviewText(node: AcpWorkflowNode): string {
     const sz = node.imageSize || "1024x1024";
     return `尺寸 ${sz}${node.imageOutputPath ? ` · 保存至 ${node.imageOutputPath}` : " · 自动保存到 assets/"}`;
   }
+  if (kind === "http") {
+    return `${node.httpMethod || "POST"} ${node.httpUrl || "(未填 URL)"}`;
+  }
   return node.promptTemplate.replace(/\s+/g, " ").trim();
 }
 
@@ -1251,6 +1279,14 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
           imageOutputPath: "",
           promptTemplate: "{{prev_output}}",
         },
+        http: {
+          name: `HTTP 通知 ${idx}`,
+          agent: "dancoder",
+          httpMethod: "POST",
+          httpUrl: "",
+          httpBodyTemplate: '{\n  "msg_type": "text",\n  "content": { "text": "{{prev_output}}" }\n}',
+          promptTemplate: "",
+        },
       };
 
       const newNode: AcpWorkflowNode = {
@@ -1548,6 +1584,27 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
           data: {
             branchLabel: branch === "true" ? "通过" : branch === "false" ? "未通过" : undefined,
             onDeleteEdge: handleDeleteEdgePair,
+          },
+        });
+      }
+      // Dashed orange loopback edge for condition nodes with bounded cross-node loopback
+      if (node.kind === "condition" && node.loopbackTargetNodeId && nodeById.has(node.loopbackTargetNodeId)) {
+        edges.push({
+          id: `loopback:${node.id}->${node.loopbackTargetNodeId}`,
+          source: node.id,
+          sourceHandle: node.loopbackBranch ?? "false",
+          target: node.loopbackTargetNodeId,
+          type: "deletable",
+          animated: true,
+          style: {
+            stroke: "#ea580c",
+            strokeWidth: 2,
+            strokeDasharray: "6 4",
+          },
+          markerEnd: { type: MarkerType.ArrowClosed, color: "#ea580c", width: 15, height: 15 },
+          data: {
+            branchLabel: `打回≤${node.loopbackMaxRounds ?? 2}轮`,
+            onDeleteEdge: () => handleUpdateNode(node.id, { loopbackTargetNodeId: undefined }),
           },
         });
       }
@@ -3415,6 +3472,49 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                             />
                           </div>
                         )}
+                      <div className="space-y-2 rounded-xl border border-orange-200/80 bg-orange-50/40 p-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <div className="text-[11px] font-semibold text-orange-900">未通过时打回上游节点（有界循环）</div>
+                            <div className="text-[10px] text-orange-700/80">命中未通过分支时自动回到上游重跑，并注入评审反馈至 {`{{loop.last_error}}`}</div>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-3 gap-1.5">
+                          <select
+                            value={selectedNode.loopbackTargetNodeId ?? ""}
+                            onChange={(e) =>
+                              handleUpdateNode(selectedNode.id, {
+                                loopbackTargetNodeId: e.target.value || undefined,
+                                loopbackBranch: "false",
+                              })
+                            }
+                            className="col-span-2 rounded-lg border border-orange-200 bg-white px-2 py-1 text-[11px] text-zinc-700 outline-none"
+                          >
+                            <option value="">不打回（仅走下方分支）</option>
+                            {draft.nodes
+                              .filter((n) => n.id !== selectedNode.id && n.kind !== "start" && n.kind !== "end")
+                              .map((n) => (
+                                <option key={n.id} value={n.id}>
+                                  回到：{n.name}
+                                </option>
+                              ))}
+                          </select>
+                          <select
+                            value={selectedNode.loopbackMaxRounds ?? 2}
+                            disabled={!selectedNode.loopbackTargetNodeId}
+                            onChange={(e) =>
+                              handleUpdateNode(selectedNode.id, {
+                                loopbackMaxRounds: Math.min(3, Math.max(1, Number(e.target.value) || 2)),
+                              })
+                            }
+                            className="rounded-lg border border-orange-200 bg-white px-2 py-1 text-[11px] text-zinc-700 outline-none disabled:opacity-50"
+                          >
+                            <option value={1}>最多 1 轮</option>
+                            <option value={2}>最多 2 轮</option>
+                            <option value={3}>最多 3 轮</option>
+                          </select>
+                        </div>
+                      </div>
                     </div>
                   )}
 
@@ -3547,6 +3647,75 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                           onChange={(e) => handleUpdateNode(selectedNode.id, { reviewStaged: e.target.checked })}
                         />
                         <span>仅审查暂存区（git diff --staged）</span>
+                      </label>
+                    </div>
+                  )}
+
+                  {/* HTTP / WEBHOOK Node */}
+                  {selectedKind === "http" && (
+                    <div className="space-y-3">
+                      <div className="rounded-xl border border-sky-200 bg-sky-50/50 p-2.5 text-[11px] text-sky-900">
+                        发送 HTTP / Webhook 请求（支持飞书、钉钉、企业微信机器人或外部 API），默认拦截内网地址防 SSRF。
+                      </div>
+                      <div className="grid grid-cols-4 gap-2">
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-zinc-500">方法</label>
+                          <select
+                            value={selectedNode.httpMethod ?? "POST"}
+                            onChange={(e) =>
+                              handleUpdateNode(selectedNode.id, {
+                                httpMethod: e.target.value as NonNullable<AcpWorkflowNode["httpMethod"]>,
+                              })
+                            }
+                            className="w-full rounded-xl border border-zinc-200 bg-white px-2 py-1.5 text-[12px] outline-none"
+                          >
+                            <option value="POST">POST</option>
+                            <option value="GET">GET</option>
+                            <option value="PUT">PUT</option>
+                            <option value="PATCH">PATCH</option>
+                            <option value="DELETE">DELETE</option>
+                          </select>
+                        </div>
+                        <div className="col-span-3 space-y-1">
+                          <label className="text-[11px] font-medium text-zinc-500">请求 URL</label>
+                          <input
+                            type="text"
+                            value={selectedNode.httpUrl ?? ""}
+                            onChange={(e) => handleUpdateNode(selectedNode.id, { httpUrl: e.target.value })}
+                            placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
+                            className="w-full rounded-xl border border-zinc-200 px-2.5 py-1.5 font-mono text-[11.5px] outline-none"
+                          />
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-medium text-zinc-500">请求头 Headers JSON（可选）</label>
+                        <textarea
+                          rows={2}
+                          value={selectedNode.httpHeadersJson ?? ""}
+                          onChange={(e) => handleUpdateNode(selectedNode.id, { httpHeadersJson: e.target.value })}
+                          placeholder='{"Authorization": "Bearer ..."}'
+                          className="w-full rounded-xl border border-zinc-200 p-2 font-mono text-[11px] outline-none"
+                        />
+                      </div>
+                      {(selectedNode.httpMethod ?? "POST") !== "GET" && (
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-zinc-500">请求体 Body 模板（按 / 插入变量）</label>
+                          <VariablePromptEditor
+                            value={selectedNode.httpBodyTemplate ?? ""}
+                            onChange={(next) => handleUpdateNode(selectedNode.id, { httpBodyTemplate: next })}
+                            variables={availableVars}
+                            placeholder='{"msg_type":"text","content":{"text":"{{prev_output}}"}}'
+                            minRows={4}
+                          />
+                        </div>
+                      )}
+                      <label className="flex items-center gap-2 text-[11px] text-zinc-600 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(selectedNode.httpAllowLocal)}
+                          onChange={(e) => handleUpdateNode(selectedNode.id, { httpAllowLocal: e.target.checked })}
+                        />
+                        <span>允许访问本机 / 内网地址（本地调试 Webhook 时开启）</span>
                       </label>
                     </div>
                   )}
@@ -3718,6 +3887,22 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                           className="w-16 rounded-lg border border-zinc-200 px-2 py-1 text-center font-mono text-[12px] outline-none"
                         />
                       </div>
+                      {selectedKind === "agent" && (
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <div className="text-[11.5px] font-semibold text-zinc-800">视觉读图 (Vision)</div>
+                            <div className="text-[10px] text-zinc-400">自动将引用/上传的本地图片以视觉附件发给模型（不兼容模型自动降级）</div>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={selectedNode.visionEnabled !== false}
+                            onChange={(e) =>
+                              handleUpdateNode(selectedNode.id, { visionEnabled: e.target.checked })
+                            }
+                            className="h-4 w-4 accent-indigo-600 cursor-pointer"
+                          />
+                        </div>
+                      )}
                       {selectedKind === "agent" && (
                         <div className="flex items-center justify-between gap-2">
                           <div>

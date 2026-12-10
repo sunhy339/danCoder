@@ -10,7 +10,8 @@ export type WorkflowNodeKind =
   | "tool"
   | "review"
   | "iteration"
-  | "image_gen";
+  | "image_gen"
+  | "http";
 
 export type NodePermissionMode = "chat" | "readonly" | "workspace-write" | "auto";
 
@@ -155,6 +156,12 @@ export const NODE_OUTPUT_SCHEMA: Record<WorkflowNodeKind, OutputFieldSpec[]> = {
     { key: "prompt", type: "String", desc: "实际渲染使用的绘画提示词" },
     { key: "isSuccess", type: "Boolean", desc: "是否生成成功" },
     { key: "errorBody", type: "String", desc: "失败时的错误详情" },
+  ],
+  http: [
+    { key: "status_code", type: "Number", desc: "HTTP 响应状态码（如 200）" },
+    { key: "body", type: "String", desc: "HTTP 响应正文（最多保留 16K 字符）" },
+    { key: "isSuccess", type: "Boolean", desc: "请求是否返回 2xx 成功状态" },
+    { key: "errorBody", type: "String", desc: "请求失败时的错误详情" },
   ],
   end: [
     { key: "text", type: "String", desc: "最终交付报告正文" },
