@@ -695,10 +695,22 @@ export class RepoMapEngine {
     }
   }
 
-  private collectCodeFiles(dirAbs: string, limit = 1500): string[] {
+  private collectCodeFiles(dirAbs: string, limit = 1500, deadlineMs?: number): { files: string[]; truncated: boolean } {
     const out: string[] = [];
-    const walk = (cur: string) => {
-      if (out.length >= limit) return;
+    let visitedDirs = 0;
+    let truncated = false;
+    const maxDirs = 1200;
+    const maxDepth = 10;
+    const walk = (cur: string, depth: number) => {
+      if (out.length >= limit || visitedDirs >= maxDirs || depth > maxDepth) {
+        truncated = true;
+        return;
+      }
+      if (deadlineMs && (visitedDirs & 15) === 0 && Date.now() >= deadlineMs) {
+        truncated = true;
+        return;
+      }
+      visitedDirs += 1;
       let entries: fs.Dirent[];
       try {
         entries = fs.readdirSync(cur, { withFileTypes: true });
@@ -706,27 +718,34 @@ export class RepoMapEngine {
         return;
       }
       for (const ent of entries) {
-        if (out.length >= limit) break;
+        if (out.length >= limit || truncated) {
+          truncated = true;
+          break;
+        }
         const full = path.join(cur, ent.name);
         if (ent.isDirectory()) {
           if (IGNORED_DIRS.has(ent.name)) continue;
-          walk(full);
+          walk(full, depth + 1);
         } else if (ent.isFile() && CODE_EXTS.has(path.extname(ent.name).toLowerCase())) {
           out.push(full);
         }
       }
     };
-    walk(dirAbs);
-    return out;
+    walk(dirAbs, 0);
+    return { files: out, truncated };
   }
 
-  private refreshIndex(dirAbs: string): CachedIndexedFile[] {
+  private cachedArchHint: string | null = null;
+  private cachedArchHintAt = 0;
+
+  private refreshIndex(dirAbs: string, deadlineMs?: number): CachedIndexedFile[] {
     this.loadDiskCache();
-    const files = this.collectCodeFiles(dirAbs);
+    const { files, truncated } = this.collectCodeFiles(dirAbs, 1500, deadlineMs);
     const liveSet = new Set(files);
     let dirty = false;
-    // Prune deleted files only when indexing full workspace
-    if (path.resolve(dirAbs) === path.resolve(this.workspaceRoot)) {
+    let timedOut = truncated;
+    // Prune deleted files only when indexing full workspace and scan was not truncated
+    if (!truncated && path.resolve(dirAbs) === path.resolve(this.workspaceRoot)) {
       for (const key of this.fileCache.keys()) {
         if (!liveSet.has(key)) {
           this.fileCache.delete(key);
@@ -736,7 +755,12 @@ export class RepoMapEngine {
     }
 
     const indexed: CachedIndexedFile[] = [];
-    for (const abs of files) {
+    for (let i = 0; i < files.length; i++) {
+      if (deadlineMs && (i & 15) === 0 && Date.now() >= deadlineMs) {
+        timedOut = true;
+        break;
+      }
+      const abs = files[i];
       try {
         const stat = fs.statSync(abs);
         if (stat.size > 256 * 1024) continue;
@@ -767,7 +791,7 @@ export class RepoMapEngine {
         // skip unreadable file
       }
     }
-    if (dirty && path.resolve(dirAbs) === path.resolve(this.workspaceRoot)) {
+    if (dirty && !timedOut && path.resolve(dirAbs) === path.resolve(this.workspaceRoot)) {
       this.saveDiskCache();
     }
     return indexed;
@@ -899,19 +923,30 @@ export class RepoMapEngine {
    * Compact 1-line-per-module architectural hint for large repositories (>45 files)
    * where the flat 2-level file tree is truncated.
    */
-  buildCompactArchitectureHint(maxModules = 12): string {
-    const indexedFiles = this.refreshIndex(path.resolve(this.workspaceRoot));
-    if (indexedFiles.length <= 20) return "";
-    const allText = indexedFiles
-      .map((f) => f.text || f.chunks.map((c) => c.preview).join("\n"))
-      .join("\n");
-    const ranked = indexedFiles.map((f) => {
-      const base = path.basename(f.relPath, path.extname(f.relPath));
-      let score = f.symbols.length;
-      if (base.length > 2) {
-        const matches = allText.match(new RegExp(`\\b${base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "g"));
-        score += Math.min(30, matches?.length ?? 0);
+  buildCompactArchitectureHint(maxModules = 12, maxBudgetMs = 150): string {
+    const now = Date.now();
+    if (this.cachedArchHint !== null && now - this.cachedArchHintAt < 60_000) {
+      return this.cachedArchHint;
+    }
+    const indexedFiles = this.refreshIndex(path.resolve(this.workspaceRoot), now + maxBudgetMs);
+    if (indexedFiles.length <= 20) {
+      this.cachedArchHint = "";
+      this.cachedArchHintAt = Date.now();
+      return "";
+    }
+    // O(N) import-reference ranking instead of O(N^2) full-text regex scanning (prevents Electron UI freezes on large folders)
+    const refCounts = new Map<string, number>();
+    for (const f of indexedFiles) {
+      for (const imp of f.imports) {
+        const base = path.basename(imp, path.extname(imp)).toLowerCase();
+        if (base.length > 2) {
+          refCounts.set(base, (refCounts.get(base) ?? 0) + 1);
+        }
       }
+    }
+    const ranked = indexedFiles.map((f) => {
+      const base = path.basename(f.relPath, path.extname(f.relPath)).toLowerCase();
+      const score = f.symbols.length + Math.min(30, (refCounts.get(base) ?? 0) * 3);
       return { f, score };
     });
     ranked.sort((a, b) => b.score - a.score);
@@ -922,14 +957,16 @@ export class RepoMapEngine {
         .join(", ");
       return `  ${f.relPath}${syms ? `: ${syms}` : ""}`;
     });
-    return `Key Codebase Modules (${indexedFiles.length} code files indexed; use codebase_search for semantic lookup):\n${lines.join("\n")}`;
+    this.cachedArchHint = `Key Codebase Modules (${indexedFiles.length} code files indexed; use codebase_search for semantic lookup):\n${lines.join("\n")}`;
+    this.cachedArchHintAt = Date.now();
+    return this.cachedArchHint;
   }
 
   buildRepoMap(subDir?: string, maxFiles = 25): string {
     const rootAbs = subDir
       ? resolveSafePath(this.workspaceRoot, subDir)
       : path.resolve(this.workspaceRoot);
-    const files = this.collectCodeFiles(rootAbs);
+    const { files } = this.collectCodeFiles(rootAbs);
     if (files.length === 0) return "(No supported source files found for RepoMap.)";
 
     const contents = new Map<string, string>();
@@ -997,7 +1034,7 @@ export class RepoMapEngine {
   }
 
   findSymbol(symbolName: string): string {
-    const files = this.collectCodeFiles(path.resolve(this.workspaceRoot));
+    const { files } = this.collectCodeFiles(path.resolve(this.workspaceRoot));
     const defs: string[] = [];
     const refs: string[] = [];
     const wordRe = new RegExp(`\\b${symbolName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`);

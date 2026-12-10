@@ -232,6 +232,8 @@ export async function startDesktopBridgeServer(
       .trim();
   };
 
+  let cachedGitBranch = { root: "", branch: "", at: 0 };
+
   const buildStateSnapshot = () => {
     const usage = controller.getCumulativeUsage();
     const cached = usage.cachedTokens ?? 0;
@@ -244,14 +246,21 @@ export async function startDesktopBridgeServer(
       .map((m) => ({ ...m, content: sanitizeDisplayMessage(m.content) }))
       .filter((m) => m.content.length > 0 || (m.images && m.images.length > 0));
     let gitBranch = "";
-    try {
-      gitBranch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
-        cwd: controller.config.workspaceRoot,
-        encoding: "utf8",
-        timeout: 1500,
-      }).trim();
-    } catch {
-      gitBranch = "";
+    const nowMs = Date.now();
+    if (cachedGitBranch.root === controller.config.workspaceRoot && nowMs - cachedGitBranch.at < 5000) {
+      gitBranch = cachedGitBranch.branch;
+    } else {
+      try {
+        gitBranch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+          cwd: controller.config.workspaceRoot,
+          encoding: "utf8",
+          timeout: 800,
+          stdio: ["ignore", "pipe", "ignore"],
+        }).trim();
+      } catch {
+        gitBranch = "";
+      }
+      cachedGitBranch = { root: controller.config.workspaceRoot, branch: gitBranch, at: nowMs };
     }
     const currentContextTokens =
       recentMessages.length === 0 && usage.totalTokens === 0
