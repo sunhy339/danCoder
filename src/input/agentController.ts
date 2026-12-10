@@ -2162,12 +2162,59 @@ export class AgentController {
             const rest = trimmed.slice("run ".length).trim();
             const spaceIdx = rest.indexOf(" ");
             if (spaceIdx <= 0) {
-              return "用法：`/acp run <agentId> <任务提示>`";
+              return "用法：`/acp run <agentId> [--model <模型>] [--provider <供应商>] <任务提示>`";
             }
             const agentId = rest.slice(0, spaceIdx).trim();
-            const prompt = rest.slice(spaceIdx + 1).trim();
-            const res = await this.acpHarness.runAgent(agentId, prompt);
-            return `[ACP:${agentId} · ${res.stopReason} · ${(res.durationMs / 1000).toFixed(1)}s]\n\n${res.text || "(无文本输出)"}`;
+            let prompt = rest.slice(spaceIdx + 1).trim();
+            let explicitModel: string | undefined;
+            let explicitProvider: string | undefined;
+            while (prompt.startsWith("--")) {
+              const mModel = /^--model\s+(\S+)\s+([\s\S]+)$/.exec(prompt);
+              if (mModel) {
+                explicitModel = mModel[1].trim();
+                prompt = mModel[2].trim();
+                continue;
+              }
+              const mProv = /^--provider\s+(\S+)\s+([\s\S]+)$/.exec(prompt);
+              if (mProv) {
+                explicitProvider = mProv[1].trim();
+                prompt = mProv[2].trim();
+                continue;
+              }
+              break;
+            }
+            if (!prompt) {
+              return "用法：`/acp run <agentId> [--model <模型>] [--provider <供应商>] <任务提示>`";
+            }
+            const runOpts = {
+              provider: explicitProvider,
+              model: explicitModel,
+              abortSignal: this.activeAbort?.signal,
+            };
+            let res;
+            let usedByokModel = explicitModel || "";
+            try {
+              res = await this.acpHarness.runAgent(agentId, prompt, runOpts);
+            } catch (err) {
+              const errMsg = err instanceof Error ? err.message : String(err);
+              const canAutoByok =
+                !explicitModel &&
+                !explicitProvider &&
+                agentId !== "dancoder" &&
+                agentId !== "antigravity" &&
+                Boolean(this.config.apiKey && this.config.baseUrl && this.config.model) &&
+                /authentication required|not logged in|please run \/login|unauthorized|\b401\b|exited \(code=1\)/i.test(
+                  errMsg,
+                );
+              if (!canAutoByok) throw err;
+              usedByokModel = this.config.model;
+              res = await this.acpHarness.runAgent(agentId, prompt, {
+                model: this.config.model,
+                abortSignal: this.activeAbort?.signal,
+              });
+            }
+            const modelTag = usedByokModel ? ` · BYOK:${usedByokModel}` : "";
+            return `[ACP:${agentId}${modelTag} · ${res.stopReason} · ${(res.durationMs / 1000).toFixed(1)}s]\n\n${res.text || "(无文本输出)"}`;
           }
           return this.acpHarness.formatStatusSummary();
         },

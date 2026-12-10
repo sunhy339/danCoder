@@ -550,6 +550,10 @@ describe("AcpHarnessManager typed I/O outputs, variable resolution & condition r
       expect(ccEnv.ANTHROPIC_API_KEY).toBe("sk-test-cc");
       expect(ccEnv.ANTHROPIC_BASE_URL).toBe("https://relay.example.com");
       expect(ccEnv.ANTHROPIC_MODEL).toBe("claude-sonnet-4-5");
+      expect(ccEnv.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe("claude-sonnet-4-5");
+      expect(ccEnv.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe("claude-sonnet-4-5");
+      expect(ccEnv.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe("claude-sonnet-4-5");
+      expect(ccEnv.ANTHROPIC_SMALL_FAST_MODEL).toBe("claude-sonnet-4-5");
 
       const codexEnv = buildExternalAcpByokEnv("codex", {
         apiKey: "sk-test-cx",

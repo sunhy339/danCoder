@@ -97,6 +97,7 @@ export class AcpClient {
   private proc: ChildProcessWithoutNullStreams | null = null;
   private nextId = 1;
   private readBuf = "";
+  private stderrBuf = "";
   private initialized = false;
   private pending = new Map<
     string | number,
@@ -129,6 +130,11 @@ export class AcpClient {
       throw new Error(`ACP agent "${this.config.id}" has no command configured.`);
     }
 
+    if (this.proc) {
+      killAcpProcessTree(this.proc);
+      this.proc = null;
+    }
+
     const useCmdShim =
       process.platform === "win32" &&
       (!path.isAbsolute(this.config.command) || /\.(?:cmd|bat)$/i.test(this.config.command));
@@ -145,19 +151,34 @@ export class AcpClient {
     );
     this.proc = child;
     this.readBuf = "";
+    this.stderrBuf = "";
 
     child.stdin.on("error", () => {
       // suppress EPIPE if external agent exits early
     });
     child.stdout.on("data", (chunk: Buffer) => this.onStdoutData(chunk.toString("utf8")));
+    child.stderr.on("data", (chunk: Buffer) => {
+      this.stderrBuf += chunk.toString("utf8");
+      if (this.stderrBuf.length > 4096) {
+        this.stderrBuf = this.stderrBuf.slice(this.stderrBuf.length - 4096);
+      }
+    });
     child.on("error", (err) => {
       this.initialized = false;
       this.rejectAll(new Error(`ACP agent "${this.config.id}" failed to start: ${err.message}`));
     });
     child.on("exit", (code) => {
       this.initialized = false;
-      this.proc = null;
-      this.rejectAll(new Error(`ACP agent "${this.config.id}" exited (code=${code ?? "null"}).`));
+      if (this.proc === child) this.proc = null;
+      const tail = this.stderrBuf
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .slice(-6)
+        .join(" | ")
+        .slice(-400);
+      const detail = tail ? ` — ${tail}` : "";
+      this.rejectAll(new Error(`ACP agent "${this.config.id}" exited (code=${code ?? "null"})${detail}`));
     });
 
     const initRes = (await this.request(

@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import type { AcpAgentConfig, ImageAttachment, LLMProvider, ToolDefinition } from "../contracts/types.js";
@@ -725,9 +726,14 @@ export function buildExternalAcpByokEnv(
 
   if (agentId === "claude-code") {
     env.ANTHROPIC_API_KEY = key;
-    env.ANTHROPIC_AUTH_TOKEN = key;
     if (anthropicBase) env.ANTHROPIC_BASE_URL = anthropicBase;
-    if (model) env.ANTHROPIC_MODEL = model;
+    if (model) {
+      env.ANTHROPIC_MODEL = model;
+      env.ANTHROPIC_DEFAULT_OPUS_MODEL = model;
+      env.ANTHROPIC_DEFAULT_SONNET_MODEL = model;
+      env.ANTHROPIC_DEFAULT_HAIKU_MODEL = model;
+      env.ANTHROPIC_SMALL_FAST_MODEL = model;
+    }
     env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
     return env;
   }
@@ -832,7 +838,7 @@ export interface WorkflowErrorClassification {
 export function classifyWorkflowError(errMsg: string): WorkflowErrorClassification {
   const m = String(errMsg || "");
   if (
-    /authentication required|api key is missing|not configured|unauthorized|invalid[_\s-]?api[_\s-]?key|\b401\b|\b403\b|未登录|鉴权失败|登录/i.test(
+    /authentication required|not logged in|please run \/login|api key is missing|not configured|unauthorized|invalid[_\s-]?api[_\s-]?key|\b401\b|\b403\b|未登录|鉴权失败|登录/i.test(
       m,
     )
   ) {
@@ -1199,15 +1205,39 @@ export class AcpHarnessManager {
           model: effectiveModel,
           protocol: creds.protocol,
         });
-        effectiveCfg = {
-          ...cfg,
-          env: { ...(cfg.env ?? {}), ...byokEnv },
-        };
         const credHash = crypto
           .createHash("sha256")
           .update(`${creds.apiKey}|${creds.baseUrl}|${effectiveModel}`)
           .digest("hex")
           .slice(0, 10);
+        // Claude Code reads ~/.claude/settings.json `env` which overrides process.env models.
+        // Point BYOK sessions to an isolated CLAUDE_CONFIG_DIR so the user's selected model always wins.
+        if (agentId === "claude-code") {
+          try {
+            const byokConfigDir = path.join(os.tmpdir(), "dancoder-acp-byok", `claude-${credHash}`);
+            fs.mkdirSync(byokConfigDir, { recursive: true, mode: 0o700 });
+            fs.writeFileSync(
+              path.join(byokConfigDir, "settings.json"),
+              JSON.stringify(
+                {
+                  skipAutoPermissionPrompt: true,
+                  ...(effectiveModel ? { model: effectiveModel } : {}),
+                  env: byokEnv,
+                },
+                null,
+                2,
+              ),
+              { encoding: "utf8", mode: 0o600 },
+            );
+            byokEnv.CLAUDE_CONFIG_DIR = byokConfigDir;
+          } catch {
+            // fallback to env-only injection if temp dir is not writable
+          }
+        }
+        effectiveCfg = {
+          ...cfg,
+          env: { ...(cfg.env ?? {}), ...byokEnv },
+        };
         poolKey = `${agentId}::${creds.name}::${effectiveModel}::${credHash}`;
         usingByok = true;
       }
