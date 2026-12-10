@@ -1963,6 +1963,7 @@ export class AcpHarnessManager {
     goal: string;
     inputs?: Record<string, string>;
     pinnedOutputs?: Record<string, string>;
+    pinnedStructuredOutputs?: Record<string, Record<string, unknown>>;
     nodes: AcpWorkflowNode[];
     depth?: number;
     abortSignal?: AbortSignal;
@@ -2121,12 +2122,38 @@ export class AcpHarnessManager {
                   ? "false"
                   : "true"
                 : undefined;
+            let pinnedOutputsMap: Record<string, unknown> | undefined =
+              opts.pinnedStructuredOutputs &&
+              Object.prototype.hasOwnProperty.call(opts.pinnedStructuredOutputs, node.id)
+                ? { ...opts.pinnedStructuredOutputs[node.id] }
+                : undefined;
+            if (!pinnedOutputsMap && node.kind === "image_gen") {
+              const mdMatch = pinnedText.match(/!\[[^\]]*\]\(([^)]+)\)/);
+              const pathMatch = pinnedText.match(/保存路径[：:]\s*([^\r\n]+)/);
+              const imgPath = (mdMatch?.[1] || pathMatch?.[1] || "").trim();
+              const md = mdMatch?.[0] || (imgPath ? `![${node.name}](${imgPath})` : "");
+              pinnedOutputsMap = {
+                text: pinnedText,
+                image_path: imgPath,
+                markdown: md,
+                changed_files: imgPath ? [imgPath] : [],
+                isSuccess: true,
+              };
+            } else if (!pinnedOutputsMap && node.kind === "condition") {
+              pinnedOutputsMap = {
+                text: pinnedText,
+                passed: inferredBranch === "true",
+                branch: inferredBranch,
+                isSuccess: true,
+              };
+            }
             const pinnedRes: AcpNodeRunResult = {
               nodeId: node.id,
               name: node.name,
               agent: node.kind && node.kind !== "agent" ? node.kind : node.agent,
               status: "done",
               output: pinnedText,
+              outputs: pinnedOutputsMap,
               branchResult: inferredBranch,
               durationMs: 0,
               pinned: true,

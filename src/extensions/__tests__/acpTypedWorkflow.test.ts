@@ -192,6 +192,34 @@ describe("AcpHarnessManager typed I/O outputs, variable resolution & condition r
       const useRes = report.nodes.find((n) => n.nodeId === "use_img");
       expect(useRes?.output).toContain("PATH=assets/hero.png");
       expect(useRes?.output).toContain("MD=![hero](assets/hero.png)");
+
+      // Resume with pinned image_gen output (plain pinnedOutputs fallback auto-parses image_path & markdown)
+      const resumed = await mgr.runPipeline({
+        goal: "续跑复用生图节点",
+        pinnedOutputs: {
+          gen_img: "Image generated successfully.\n![hero](assets/hero.png)",
+        },
+        nodes: [
+          {
+            id: "gen_img",
+            name: "生成英雄海报",
+            kind: "image_gen",
+            agent: "dancoder",
+            dependsOn: [],
+            promptTemplate: "Draw a glowing cyberpunk cat",
+          },
+          {
+            id: "end",
+            name: "交付",
+            kind: "end",
+            agent: "dancoder",
+            dependsOn: ["gen_img"],
+            promptTemplate: "PATH={{node.gen_img.image_path}} | MD={{node.gen_img.markdown}}",
+          },
+        ],
+      });
+      expect(resumed.ok).toBe(true);
+      expect(resumed.finalOutput).toBe("PATH=assets/hero.png | MD=![hero](assets/hero.png)");
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
