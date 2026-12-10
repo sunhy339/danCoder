@@ -87,6 +87,7 @@ export const SYSTEM_OUTPUT_SCHEMA: Array<OutputFieldSpec & { sourceHint: string 
   { key: "sys.branch", type: "String", desc: "当前 Git 分支名", sourceHint: "自动读取" },
   { key: "sys.changed_files", type: "Array[File]", desc: "运行前工作区已改动文件列表", sourceHint: "自动读取" },
   { key: "sys.files", type: "Array[File]", desc: "对话中 @ 附带的文件列表", sourceHint: "自动读取" },
+  { key: "sys.chat_summary", type: "String", desc: "主对话近期上下文摘要（从聊天页发起时自动注入）", sourceHint: "自动读取" },
 ];
 
 export const NODE_OUTPUT_SCHEMA: Record<WorkflowNodeKind, OutputFieldSpec[]> = {

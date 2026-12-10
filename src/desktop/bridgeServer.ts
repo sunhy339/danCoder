@@ -1648,6 +1648,7 @@ export async function startDesktopBridgeServer(
           body.pinnedStructuredOutputs && typeof body.pinnedStructuredOutputs === "object"
             ? (body.pinnedStructuredOutputs as Record<string, Record<string, unknown>>)
             : undefined;
+        const chatSummary = typeof body.chatSummary === "string" ? body.chatSummary : undefined;
         const workflowId = typeof body.workflowId === "string" ? body.workflowId.trim() : "";
         let nodes = Array.isArray(body.nodes) ? body.nodes : null;
         let workflowName = typeof body.workflowName === "string" ? body.workflowName : workflowId || "custom-pipeline";
@@ -1682,6 +1683,7 @@ export async function startDesktopBridgeServer(
             inputs,
             pinnedOutputs,
             pinnedStructuredOutputs,
+            chatSummary,
             nodes,
             abortSignal: ac.signal,
             onProgress: (ev) => writeEvent(ev),

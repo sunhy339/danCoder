@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { AcpHarnessManager, type AcpWorkflowNode } from "../acpHarnessManager.js";
+import { AcpHarnessManager, budgetTextValue, classifyWorkflowError, type AcpWorkflowNode } from "../acpHarnessManager.js";
 
 describe("AcpHarnessManager typed I/O outputs, variable resolution & condition routing", () => {
   it("resolves sys.*, context, node.<id>.<field>, shell exit_code/stdout, and typed condition branching end-to-end", async () => {
@@ -220,6 +220,128 @@ describe("AcpHarnessManager typed I/O outputs, variable resolution & condition r
       });
       expect(resumed.ok).toBe(true);
       expect(resumed.finalOutput).toBe("PATH=assets/hero.png | MD=![hero](assets/hero.png)");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("classifies errors, skips non-retryable retries, degrades to fallbackAgent, budgets huge context, and serializes same-cwd writes", async () => {
+    expect(classifyWorkflowError("Authentication required").retryable).toBe(false);
+    expect(classifyWorkflowError("Authentication required").category).toBe("auth");
+    expect(classifyWorkflowError("429 Too Many Requests").retryable).toBe(true);
+    expect(classifyWorkflowError("429 Too Many Requests").category).toBe("rate_limit");
+
+    const clipped = budgetTextValue("A".repeat(1000) + "B".repeat(1000), 200);
+    expect(clipped).toContain("上下文预算保护");
+    expect(clipped.startsWith("A")).toBe(true);
+    expect(clipped.endsWith("B")).toBe(true);
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-resilience-"));
+    try {
+      let concurrentWrites = 0;
+      let maxConcurrentWrites = 0;
+
+      const mgr = new AcpHarnessManager(tmpDir, undefined, async (prompt) => {
+        if (prompt.includes("WRITE_TASK_")) {
+          concurrentWrites += 1;
+          maxConcurrentWrites = Math.max(maxConcurrentWrites, concurrentWrites);
+          await new Promise((r) => setTimeout(r, 35));
+          concurrentWrites -= 1;
+          return { text: `DONE:${prompt.includes("WRITE_TASK_1") ? "1" : "2"}` };
+        }
+        if (prompt.includes("HUGE_CONSUMER")) {
+          return { text: `LEN=${prompt.length}|HAS_GUARD=${prompt.includes("上下文预算保护")}` };
+        }
+        return { text: `FALLBACK_OK|CHAT=${prompt.includes("前期决策：用SQLite")}` };
+      });
+
+      // Pre-flight check rejects nonexistent cwd and unknown agent without fallback
+      const pfBad = mgr.preflightCheckPipeline([
+        { id: "a", name: "坏目录", kind: "agent", agent: "dancoder", cwd: "no_such_dir_xyz", promptTemplate: "{{goal}}" },
+        { id: "b", name: "未知底座", kind: "agent", agent: "no_such_agent", promptTemplate: "{{goal}}" },
+      ]);
+      expect(pfBad.ok).toBe(false);
+      expect(pfBad.errors.length).toBe(2);
+
+      // Stub external runAgent failure for primary "claude-code" -> should NOT retry auth error and should fallback to dancoder!
+      let primaryAttempts = 0;
+      const origRunAgent = mgr.runAgent.bind(mgr);
+      mgr.runAgent = async (agentId, prompt, opts) => {
+        if (agentId === "claude-code") {
+          primaryAttempts += 1;
+          throw new Error("Authentication required");
+        }
+        return origRunAgent(agentId, prompt, opts);
+      };
+
+      const report = await mgr.runPipeline({
+        workflowId: "resilience-test",
+        workflowName: "健壮性测试",
+        goal: "验证降级、预算、并发写串行与会话摘要",
+        chatSummary: "前期决策：用SQLite",
+        skipPreflight: true,
+        nodes: [
+          {
+            id: "primary_with_fb",
+            name: "自动降级节点",
+            kind: "agent",
+            agent: "claude-code",
+            fallbackAgent: "dancoder",
+            permissionMode: "chat",
+            retries: 2,
+            dependsOn: [],
+            promptTemplate: "摘要={{sys.chat_summary}}",
+          },
+          {
+            id: "w1",
+            name: "并发写1",
+            kind: "agent",
+            agent: "dancoder",
+            permissionMode: "workspace-write",
+            dependsOn: ["primary_with_fb"],
+            promptTemplate: "WRITE_TASK_1",
+          },
+          {
+            id: "w2",
+            name: "并发写2",
+            kind: "agent",
+            agent: "dancoder",
+            permissionMode: "workspace-write",
+            dependsOn: ["primary_with_fb"],
+            promptTemplate: "WRITE_TASK_2",
+          },
+          {
+            id: "huge_consumer",
+            name: "大上下文消费",
+            kind: "agent",
+            agent: "dancoder",
+            permissionMode: "chat",
+            dependsOn: ["w1", "w2"],
+            promptTemplate: "HUGE_CONSUMER {{input.huge}}",
+          },
+        ],
+        inputs: {
+          huge: "X".repeat(45_000),
+        },
+      });
+
+      expect(report.ok).toBe(true);
+      // Auth error must NOT waste retries (only 1 primary attempt before falling back!)
+      expect(primaryAttempts).toBe(1);
+      const fbNode = report.nodes.find((n) => n.nodeId === "primary_with_fb");
+      expect(fbNode?.status).toBe("done");
+      expect(fbNode?.agent).toBe("claude-code→dancoder");
+      expect(fbNode?.outputs?.fallback_used).toBe(true);
+      expect(fbNode?.output).toContain("FALLBACK_OK|CHAT=true");
+
+      // Same-cwd parallel write nodes must be serialized (maxConcurrentWrites === 1)
+      expect(maxConcurrentWrites).toBe(1);
+
+      // Huge rendered prompt must be protected by context budget guard
+      const hugeNode = report.nodes.find((n) => n.nodeId === "huge_consumer");
+      expect(hugeNode?.output).toContain("HAS_GUARD=true");
+      expect(report.workflowId).toBe("resilience-test");
+      expect(report.inProgress).toBe(false);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

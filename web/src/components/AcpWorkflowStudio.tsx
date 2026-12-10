@@ -119,6 +119,7 @@ interface AcpWorkflowNode {
   name: string;
   kind?: WorkflowNodeKind;
   agent: string;
+  fallbackAgent?: string;
   provider?: string;
   model?: string;
   promptTemplate: string;
@@ -190,6 +191,7 @@ interface AcpNodeRunResult {
 
 interface AcpPipelineRunReport {
   runId: string;
+  workflowId?: string;
   workflowName: string;
   goal: string;
   inputs?: Record<string, string>;
@@ -197,6 +199,7 @@ interface AcpPipelineRunReport {
   createdAt?: number;
   durationMs: number;
   ok: boolean;
+  inProgress?: boolean;
   nodes: AcpNodeRunResult[];
 }
 
@@ -1332,12 +1335,21 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
     [draft.nodes, goal, formInputs, mockUpstream, testingNodeId],
   );
 
-  const handleRunPipelineRef = useRef<(overridePinned?: Record<string, string>) => Promise<void>>(async () => {});
+  const handleRunPipelineRef = useRef<
+    (
+      overridePinned?: Record<string, string>,
+      overrideParams?: {
+        goal?: string;
+        inputs?: Record<string, string>;
+        pinnedStructuredOutputs?: Record<string, Record<string, unknown>>;
+      },
+    ) => Promise<void>
+  >(async () => {});
 
   const handleResumeFromNode = useCallback(
     (startNodeId: string) => {
       // Collect downstream closure of startNodeId (including startNodeId itself) so they will re-run,
-      // while all other already-done nodes reuse their cached outputs via pinnedOutputs!
+      // while all other already-done nodes reuse their cached outputs (including structured fields!) via pinnedOutputs!
       const downstream = new Set<string>([startNodeId]);
       let grew = true;
       while (grew) {
@@ -1351,15 +1363,17 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
         }
       }
       const resumePinned: Record<string, string> = { ...pinnedOutputs };
+      const resumeStructured: Record<string, Record<string, unknown>> = {};
       let reusedCount = 0;
       for (const [nid, res] of Object.entries(liveResults)) {
         if (!downstream.has(nid) && res.status === "done") {
           resumePinned[nid] = res.output;
+          if (res.outputs) resumeStructured[nid] = res.outputs;
           reusedCount += 1;
         }
       }
       toast.info(`从「${draft.nodes.find((n) => n.id === startNodeId)?.name ?? startNodeId}」断点续跑（复用 ${reusedCount} 个上游缓存）`);
-      void handleRunPipelineRef.current(resumePinned);
+      void handleRunPipelineRef.current(resumePinned, { pinnedStructuredOutputs: resumeStructured });
     },
     [draft.nodes, liveResults, pinnedOutputs],
   );
@@ -1776,7 +1790,11 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
 
   const handleRunPipeline = async (
     overridePinned?: Record<string, string>,
-    overrideParams?: { goal?: string; inputs?: Record<string, string> },
+    overrideParams?: {
+      goal?: string;
+      inputs?: Record<string, string>;
+      pinnedStructuredOutputs?: Record<string, Record<string, unknown>>;
+    },
   ) => {
     const effectiveGoal = (overrideParams?.goal ?? goal).trim();
     const effectiveInputs = overrideParams?.inputs ?? formInputs;
@@ -1795,16 +1813,22 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
     resetRunVisuals();
 
     const effectivePinned = overridePinned ?? pinnedOutputs;
+    const effectiveStructuredPinned = overrideParams?.pinnedStructuredOutputs;
 
     try {
       const res = await fetch("/api/acp/pipeline/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          workflowId: draft.id,
           workflowName: draft.name,
           goal: effectiveGoal,
           inputs: effectiveInputs,
           pinnedOutputs: Object.keys(effectivePinned).length > 0 ? effectivePinned : undefined,
+          pinnedStructuredOutputs:
+            effectiveStructuredPinned && Object.keys(effectiveStructuredPinned).length > 0
+              ? effectiveStructuredPinned
+              : undefined,
           nodes: draft.nodes,
         }),
         signal: ac.signal,
@@ -2194,10 +2218,14 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                         <span className="truncate text-[12px] font-semibold text-zinc-900">{rep.workflowName}</span>
                         <span
                           className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                            rep.ok ? "bg-emerald-50 text-emerald-700" : "bg-rose-50 text-rose-700"
+                            rep.ok
+                              ? "bg-emerald-50 text-emerald-700"
+                              : rep.inProgress
+                                ? "bg-amber-50 text-amber-700"
+                                : "bg-rose-50 text-rose-700"
                           }`}
                         >
-                          {rep.ok ? "成功" : "含失败"}
+                          {rep.ok ? "成功" : rep.inProgress ? "已中断/检查点" : "含失败"}
                         </span>
                       </div>
                       <p className="mt-1 line-clamp-2 text-[11px] text-zinc-500">{rep.goal}</p>
@@ -2207,14 +2235,41 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                       </div>
                     </button>
                     <div className="mt-2 flex items-center gap-1.5 border-t border-zinc-200/70 pt-2">
-                      <button
-                        type="button"
-                        onClick={() => handleReplayRun(rep, true)}
-                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[10.5px] font-medium text-zinc-700 hover:bg-zinc-100 cursor-pointer"
-                      >
-                        <FileText className="h-3 w-3 text-emerald-600" />
-                        <span>查看结果报告</span>
-                      </button>
+                      {!rep.ok && rep.nodes.some((n) => n.status === "done") ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const pinMap: Record<string, string> = {};
+                            const structMap: Record<string, Record<string, unknown>> = {};
+                            for (const n of rep.nodes) {
+                              if (n.status === "done") {
+                                pinMap[n.nodeId] = n.output;
+                                if (n.outputs) structMap[n.nodeId] = n.outputs;
+                              }
+                            }
+                            setHistoryOpen(false);
+                            toast.info(`已从历史检查点恢复（复用 ${Object.keys(pinMap).length} 个已完成节点）`);
+                            void handleRunPipeline(pinMap, {
+                              goal: rep.goal,
+                              inputs: rep.inputs ?? {},
+                              pinnedStructuredOutputs: structMap,
+                            });
+                          }}
+                          className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10.5px] font-medium text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                        >
+                          <FastForward className="h-3 w-3" />
+                          <span>从断点续跑</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleReplayRun(rep, true)}
+                          className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[10.5px] font-medium text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                        >
+                          <FileText className="h-3 w-3 text-emerald-600" />
+                          <span>查看结果报告</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
@@ -3539,6 +3594,30 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                           className="w-16 rounded-lg border border-zinc-200 px-2 py-1 text-center font-mono text-[12px] outline-none"
                         />
                       </div>
+                      {selectedKind === "agent" && (
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <div className="text-[11.5px] font-semibold text-zinc-800">备选降级底座</div>
+                            <div className="text-[10px] text-zinc-400">主底座未登录或失败时自动切换兜底</div>
+                          </div>
+                          <select
+                            value={selectedNode.fallbackAgent ?? ""}
+                            onChange={(e) =>
+                              handleUpdateNode(selectedNode.id, { fallbackAgent: e.target.value || undefined })
+                            }
+                            className="max-w-[150px] rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] text-zinc-700 outline-none"
+                          >
+                            <option value="">不降级</option>
+                            {agents
+                              .filter((a) => a.id !== selectedNode.agent)
+                              .map((a) => (
+                                <option key={a.id} value={a.id}>
+                                  {a.name}
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+                      )}
                       <div className="flex items-center justify-between gap-2">
                         <div>
                           <div className="text-[11.5px] font-semibold text-zinc-800">异常处理</div>

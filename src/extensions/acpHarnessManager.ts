@@ -45,6 +45,8 @@ export interface AcpWorkflowNode {
   kind?: AcpWorkflowNodeKind;
   /** Target harness id: "dancoder" | "claude-code" | "codex" | "gemini" | "antigravity" | custom ACP id */
   agent: string;
+  /** Optional fallback harness id automatically used when primary agent fails (e.g. unauthenticated or unavailable). */
+  fallbackAgent?: string;
   promptTemplate: string;
   dependsOn?: string[];
   /** Optional branch port mapping from upstream condition nodes: { [upstreamId]: "true" | "false" }. */
@@ -147,6 +149,7 @@ export interface AcpNodeRunResult {
 
 export interface AcpPipelineRunReport {
   runId: string;
+  workflowId?: string;
   workflowName: string;
   goal: string;
   /** Snapshot of structured Start-node inputs used for this run (enables one-click reproduction). */
@@ -156,6 +159,8 @@ export interface AcpPipelineRunReport {
   createdAt: number;
   durationMs: number;
   ok: boolean;
+  /** True while intermediate waves are still executing (incremental checkpoint persisted to disk). */
+  inProgress?: boolean;
   nodes: AcpNodeRunResult[];
 }
 
@@ -607,7 +612,83 @@ function formatStructuredValue(val: unknown): string {
   }
 }
 
-function getWorkspaceGitSnapshot(cwd: string): { branch: string; changedFiles: string[]; diff: string } {
+export interface WorkflowErrorClassification {
+  retryable: boolean;
+  category: "auth" | "config" | "timeout" | "rate_limit" | "network" | "unknown";
+  hint: string;
+}
+
+export function classifyWorkflowError(errMsg: string): WorkflowErrorClassification {
+  const m = String(errMsg || "");
+  if (
+    /authentication required|api key is missing|not configured|unauthorized|invalid[_\s-]?api[_\s-]?key|\b401\b|\b403\b|未登录|鉴权失败|登录/i.test(
+      m,
+    )
+  ) {
+    return {
+      retryable: false,
+      category: "auth",
+      hint: "外部底座未登录或缺少凭证（非瞬时故障，已跳过无效重试；可在节点设置中配置备选底座 fallbackAgent）",
+    };
+  }
+  if (
+    /unknown acp agent|not found|enoent|未指定|越出工作区|未配置支持生图|invalid acp workflow|找不到子工作流|工具未注册|does not exist/i.test(
+      m,
+    )
+  ) {
+    return {
+      retryable: false,
+      category: "config",
+      hint: "节点配置或环境缺失（非瞬时故障，请修正节点配置或前置环境）",
+    };
+  }
+  if (/\b429\b|rate[_\s-]?limit|too many requests|quota exceeded/i.test(m)) {
+    return { retryable: true, category: "rate_limit", hint: "触发上游限流，将退避后重试" };
+  }
+  if (/timed?\s*out|etimedout|超时/i.test(m)) {
+    return { retryable: true, category: "timeout", hint: "执行超时，将退避后重试" };
+  }
+  if (/\b50[234]\b|econnreset|econnrefused|fetch failed|socket hang up|empty response|network/i.test(m)) {
+    return { retryable: true, category: "network", hint: "网络或上游服务瞬时抖动，将退避后重试" };
+  }
+  return { retryable: true, category: "unknown", hint: "遇到临时错误，将退避后重试" };
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("Pipeline aborted."));
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error("Pipeline aborted."));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+export function budgetTextValue(val: string, maxChars: number): string {
+  if (!maxChars || val.length <= maxChars) return val;
+  const headLen = Math.floor(maxChars * 0.65);
+  const tailLen = Math.floor(maxChars * 0.25);
+  const omitted = val.length - headLen - tailLen;
+  return `${val.slice(0, headLen)}\n\n...[上下文预算保护：内容过长已智能折叠中间 ${omitted} 字符，保留首尾要点；如需完整源码细节请按路径调用 read_file]...\n\n${val.slice(val.length - tailLen)}`;
+}
+
+interface WorkspaceGitSnapshot {
+  branch: string;
+  changedFiles: string[];
+  diff: string;
+  fileSignatures: Map<string, string>;
+}
+
+function getWorkspaceGitSnapshot(cwd: string): WorkspaceGitSnapshot {
   try {
     const branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
       cwd,
@@ -621,13 +702,24 @@ function getWorkspaceGitSnapshot(cwd: string): { branch: string; changedFiles: s
       timeout: 2500,
       stdio: ["ignore", "pipe", "ignore"],
     });
-    const changedFiles = statusRaw
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean)
-      .map((l) => l.replace(/^[MADRCU?!]{1,2}\s+/, "").trim())
-      .filter(Boolean)
-      .slice(0, 60);
+    const fileSignatures = new Map<string, string>();
+    const changedFiles: string[] = [];
+    for (const rawLine of statusRaw.split(/\r?\n/)) {
+      const line = rawLine.trimEnd();
+      if (!line.trim()) continue;
+      const statusCode = line.slice(0, 2);
+      const fileRel = line.replace(/^\s*[MADRCU?!]{1,2}\s+/, "").trim().replace(/^"|"$/g, "");
+      if (!fileRel) continue;
+      if (changedFiles.length < 60) changedFiles.push(fileRel);
+      let statSig = "";
+      try {
+        const st = fs.statSync(path.resolve(cwd, fileRel));
+        statSig = `${st.size}:${Math.trunc(st.mtimeMs)}`;
+      } catch {
+        statSig = "deleted";
+      }
+      fileSignatures.set(fileRel, `${statusCode}|${statSig}`);
+    }
     let diff = "";
     if (changedFiles.length > 0) {
       const rawDiff = execFileSync("git", ["diff", "--no-color"], {
@@ -637,12 +729,42 @@ function getWorkspaceGitSnapshot(cwd: string): { branch: string; changedFiles: s
         maxBuffer: 256 * 1024,
         stdio: ["ignore", "pipe", "ignore"],
       });
-      diff = rawDiff.length > 12_000 ? `${rawDiff.slice(0, 12_000)}\n...(diff 已截断)` : rawDiff;
+      diff = rawDiff.length > 12_000 ? budgetTextValue(rawDiff, 12_000) : rawDiff;
     }
-    return { branch, changedFiles, diff };
+    return { branch, changedFiles, diff, fileSignatures };
   } catch {
-    return { branch: "", changedFiles: [], diff: "" };
+    return { branch: "", changedFiles: [], diff: "", fileSignatures: new Map() };
   }
+}
+
+function getWorkspaceGitDelta(cwd: string, preSnap?: WorkspaceGitSnapshot): { branch: string; changedFiles: string[]; diff: string } {
+  const postSnap = getWorkspaceGitSnapshot(cwd);
+  if (!preSnap) {
+    return { branch: postSnap.branch, changedFiles: postSnap.changedFiles, diff: postSnap.diff };
+  }
+  const deltaFiles: string[] = [];
+  for (const [file, sig] of postSnap.fileSignatures.entries()) {
+    if (preSnap.fileSignatures.get(file) !== sig) {
+      deltaFiles.push(file);
+    }
+  }
+  if (deltaFiles.length === 0) {
+    return { branch: postSnap.branch, changedFiles: [], diff: "" };
+  }
+  let diff = "";
+  try {
+    const rawDiff = execFileSync("git", ["diff", "--no-color", "--", ...deltaFiles.slice(0, 40)], {
+      cwd,
+      encoding: "utf8",
+      timeout: 3000,
+      maxBuffer: 256 * 1024,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    diff = rawDiff.length > 12_000 ? budgetTextValue(rawDiff, 12_000) : rawDiff;
+  } catch {
+    diff = postSnap.diff;
+  }
+  return { branch: postSnap.branch, changedFiles: deltaFiles.slice(0, 60), diff };
 }
 
 function renderNodePrompt(
@@ -653,20 +775,22 @@ function renderNodePrompt(
   extra?: {
     inputs?: Readonly<Record<string, string>>;
     structuredOutputsById?: ReadonlyMap<string, Record<string, unknown>>;
-    sysContext?: { workspace: string; branch: string; changedFiles: string[]; files?: string[] };
+    sysContext?: { workspace: string; branch: string; changedFiles: string[]; files?: string[]; chatSummary?: string };
     contextValue?: string;
     loopIteration?: number;
     loopLastError?: string;
     iterItem?: string;
     iterIndex?: number;
+    maxVarChars?: number;
   },
 ): string {
+  const budget = (s: string): string => (extra?.maxVarChars ? budgetTextValue(s, extra.maxVarChars) : s);
   const validDeps = directDeps.filter((id) => outputsById.has(id));
   const prevOutput =
     validDeps.length > 0
       ? validDeps
           .map((id) => {
-            const val = outputsById.get(id) ?? "";
+            const val = budget(outputsById.get(id) ?? "");
             return validDeps.length > 1 ? `### [${id}]\n${val}` : val;
           })
           .join("\n\n")
@@ -678,20 +802,21 @@ function renderNodePrompt(
     .replace(/\{\{\s*sys\.branch\s*\}\}/g, extra?.sysContext?.branch ?? "")
     .replace(/\{\{\s*sys\.changed_files\s*\}\}/g, (extra?.sysContext?.changedFiles ?? []).join("\n"))
     .replace(/\{\{\s*sys\.files\s*\}\}/g, (extra?.sysContext?.files ?? []).join("\n"))
-    .replace(/\{\{\s*context\s*\}\}/g, extra?.contextValue ?? "")
+    .replace(/\{\{\s*sys\.chat_summary\s*\}\}/g, budget(extra?.sysContext?.chatSummary ?? ""))
+    .replace(/\{\{\s*context\s*\}\}/g, budget(extra?.contextValue ?? ""))
     .replace(/\{\{\s*prev_output\s*\}\}/g, prevOutput)
     .replace(/\{\{\s*loop\.iteration\s*\}\}/g, String(extra?.loopIteration ?? 1))
-    .replace(/\{\{\s*loop\.last_error\s*\}\}/g, extra?.loopLastError ?? "")
+    .replace(/\{\{\s*loop\.last_error\s*\}\}/g, budget(extra?.loopLastError ?? ""))
     .replace(/\{\{\s*iter\.item\s*\}\}/g, extra?.iterItem ?? "")
     .replace(/\{\{\s*iter\.index\s*\}\}/g, String(extra?.iterIndex ?? 0));
 
   rendered = rendered.replace(/\{\{\s*node\.([a-zA-Z0-9_-]+)\.([a-zA-Z0-9_-]+)\s*\}\}/g, (_m, id: string, field: string) => {
-    if (field === "output") return outputsById.get(id) ?? "";
+    if (field === "output") return budget(outputsById.get(id) ?? "");
     const bag = extra?.structuredOutputsById?.get(id);
     if (bag && Object.prototype.hasOwnProperty.call(bag, field)) {
-      return formatStructuredValue(bag[field]);
+      return budget(formatStructuredValue(bag[field]));
     }
-    if (field === "text") return outputsById.get(id) ?? "";
+    if (field === "text") return budget(outputsById.get(id) ?? "");
     return "";
   });
 
@@ -1170,7 +1295,7 @@ export class AcpHarnessManager {
       runId: string;
       inputs?: Readonly<Record<string, string>>;
       structuredOutputsById?: ReadonlyMap<string, Record<string, unknown>>;
-      sysContext?: { workspace: string; branch: string; changedFiles: string[]; files?: string[] };
+      sysContext?: { workspace: string; branch: string; changedFiles: string[]; files?: string[]; chatSummary?: string };
       depth?: number;
       abortSignal?: AbortSignal;
       emit?: (ev: AcpPipelineProgressEvent) => void;
@@ -1833,13 +1958,21 @@ export class AcpHarnessManager {
         }
 
         // Default: kind === "agent"
-        let rendered = renderNodePrompt(node.promptTemplate || "{{goal}}", goal, outputsById, deps, renderExtra);
-        if (resolvedContextVal && !(node.promptTemplate || "").includes("{{context}}")) {
-          rendered = `<context>\n${resolvedContextVal}\n</context>\n\n${rendered}`;
+        const agentRenderExtra = { ...renderExtra, maxVarChars: 16_000 };
+        const budgetedContextVal = resolvedContextVal ? budgetTextValue(resolvedContextVal, 16_000) : "";
+        let rendered = renderNodePrompt(node.promptTemplate || "{{goal}}", goal, outputsById, deps, {
+          ...agentRenderExtra,
+          contextValue: budgetedContextVal,
+        });
+        if (budgetedContextVal && !(node.promptTemplate || "").includes("{{context}}")) {
+          rendered = `<context>\n${budgetedContextVal}\n</context>\n\n${rendered}`;
         }
+        rendered = budgetTextValue(rendered, 36_000);
         lastRenderedInput = clipInput(rendered);
         const prompt = `${buildPermissionPrefix(node.permissionMode)}${rendered}`;
         const cwd = this.resolveNodeCwd(node.cwd);
+        const isPureChat = node.permissionMode === "chat";
+        const preSnap = isPureChat ? undefined : getWorkspaceGitSnapshot(cwd);
         emitProgress(`启动 ${node.agent} 执行节点...`);
         const res = await this.runAgent(node.agent, prompt, {
           cwd,
@@ -1852,8 +1985,7 @@ export class AcpHarnessManager {
           },
           onProgress: (m) => emitProgress(m),
         });
-        const isPureChat = node.permissionMode === "chat";
-        const gitSnap = isPureChat ? { branch: "", changedFiles: [], diff: "" } : getWorkspaceGitSnapshot(cwd);
+        const gitSnap = isPureChat ? { branch: "", changedFiles: [], diff: "" } : getWorkspaceGitDelta(cwd, preSnap);
         const durationMs = Date.now() - nodeStart;
         const doneRes: AcpNodeRunResult = {
           nodeId: node.id,
@@ -1885,6 +2017,7 @@ export class AcpHarnessManager {
         return doneRes;
       } catch (err) {
         lastError = (err as Error).message;
+        const errInfo = classifyWorkflowError(lastError);
         if (
           opts.abortSignal?.aborted ||
           kind === "approval" ||
@@ -1892,14 +2025,101 @@ export class AcpHarnessManager {
           kind === "loop" ||
           kind === "start" ||
           kind === "merge" ||
+          !errInfo.retryable ||
           attempt >= maxAttempts
         ) {
+          if (!errInfo.retryable && attempt < maxAttempts) {
+            emitProgress(`${errInfo.hint}`);
+          }
+          break;
+        }
+        const backoffMs = Math.min(8000, 1500 * Math.pow(2, attempt - 1));
+        emitProgress(`${errInfo.hint}（${(backoffMs / 1000).toFixed(1)}s 后第 ${attempt + 1}/${maxAttempts} 次尝试）...`);
+        try {
+          await sleepAbortable(backoffMs, opts.abortSignal);
+        } catch {
           break;
         }
       }
     }
 
-    const errMsg = maxAttempts > 1 ? `[重试 ${maxAttempts - 1} 次后失败] ${lastError}` : lastError;
+    // Automatic degradation to fallbackAgent for agent nodes when primary agent failed
+    const fallbackAgent = kind === "agent" ? (node.fallbackAgent ?? "").trim() : "";
+    if (fallbackAgent && fallbackAgent !== node.agent && !opts.abortSignal?.aborted) {
+      const primaryErr = lastError;
+      const errInfo = classifyWorkflowError(primaryErr);
+      emitProgress(`主底座 ${node.agent} 失败（${errInfo.category}），自动降级至备选底座 ${fallbackAgent}...`);
+      try {
+        const agentRenderExtra = { ...renderExtra, maxVarChars: 16_000 };
+        const budgetedContextVal = resolvedContextVal ? budgetTextValue(resolvedContextVal, 16_000) : "";
+        let rendered = renderNodePrompt(node.promptTemplate || "{{goal}}", goal, outputsById, deps, {
+          ...agentRenderExtra,
+          contextValue: budgetedContextVal,
+        });
+        if (budgetedContextVal && !(node.promptTemplate || "").includes("{{context}}")) {
+          rendered = `<context>\n${budgetedContextVal}\n</context>\n\n${rendered}`;
+        }
+        rendered = budgetTextValue(rendered, 36_000);
+        lastRenderedInput = clipInput(rendered);
+        const prompt = `${buildPermissionPrefix(node.permissionMode)}${rendered}`;
+        const cwd = this.resolveNodeCwd(node.cwd);
+        const isPureChat = node.permissionMode === "chat";
+        const preSnap = isPureChat ? undefined : getWorkspaceGitSnapshot(cwd);
+        const res = await this.runAgent(fallbackAgent, prompt, {
+          cwd,
+          timeoutMs: node.timeoutMs,
+          provider: fallbackAgent === "dancoder" ? node.provider : undefined,
+          model: fallbackAgent === "dancoder" ? node.model : undefined,
+          abortSignal: opts.abortSignal,
+          onUpdate: (ev) => {
+            if (ev.kind === "tool_call" && ev.toolName) emitProgress(`[降级:${fallbackAgent}] 调用工具：${ev.toolName}`);
+          },
+          onProgress: (m) => emitProgress(`[降级:${fallbackAgent}] ${m}`),
+        });
+        const gitSnap = isPureChat ? { branch: "", changedFiles: [], diff: "" } : getWorkspaceGitDelta(cwd, preSnap);
+        const durationMs = Date.now() - nodeStart;
+        const doneRes: AcpNodeRunResult = {
+          nodeId: node.id,
+          name: node.name,
+          agent: `${node.agent}→${fallbackAgent}`,
+          status: "done",
+          renderedInput: lastRenderedInput,
+          progressLogs: progressLogs.length > 0 ? progressLogs : undefined,
+          output: res.text,
+          outputs: isPureChat
+            ? {
+                text: res.text,
+                duration_ms: durationMs,
+                fallback_used: true,
+                primary_error: primaryErr,
+                isSuccess: true,
+                errorBody: "",
+              }
+            : {
+                text: res.text,
+                changed_files: gitSnap.changedFiles,
+                git_diff: gitSnap.diff,
+                duration_ms: durationMs,
+                fallback_used: true,
+                primary_error: primaryErr,
+                isSuccess: true,
+                errorBody: "",
+              },
+          durationMs,
+          sessionId: res.sessionId,
+        };
+        opts.emit?.({ type: "node_done", result: doneRes });
+        return doneRes;
+      } catch (fbErr) {
+        lastError = `主底座(${node.agent})失败: ${primaryErr}；降级底座(${fallbackAgent})也失败: ${(fbErr as Error).message}`;
+      }
+    }
+
+    const finalErrInfo = classifyWorkflowError(lastError);
+    const errMsg =
+      maxAttempts > 1 && finalErrInfo.retryable
+        ? `[重试 ${maxAttempts - 1} 次后失败] ${lastError}`
+        : lastError;
     const errRes: AcpNodeRunResult = {
       nodeId: node.id,
       name: node.name,
@@ -1954,6 +2174,64 @@ export class AcpHarnessManager {
   }
 
   /**
+   * Fast static pre-flight check before starting Wave 1 (zero LLM cost).
+   * Catches missing agents (without fallback), nonexistent custom cwd, missing subworkflows, or unattached image tools early.
+   */
+  preflightCheckPipeline(
+    nodes: AcpWorkflowNode[],
+    pinnedOutputs?: Record<string, string>,
+  ): { ok: boolean; errors: string[]; warnings: string[] } {
+    const errors: string[] = [];
+    const warnings: string[] = [];
+    const agents = this.listAgents();
+    const agentById = new Map(agents.map((a) => [a.id, a]));
+    const workflows = this.listWorkflows();
+
+    for (const node of nodes) {
+      if (pinnedOutputs && Object.prototype.hasOwnProperty.call(pinnedOutputs, node.id)) continue;
+      const kind: AcpWorkflowNodeKind = node.kind ?? "agent";
+      if (node.cwd?.trim()) {
+        const candidate = path.isAbsolute(node.cwd.trim())
+          ? node.cwd.trim()
+          : path.resolve(this.workspaceRoot, node.cwd.trim());
+        if (!fs.existsSync(candidate)) {
+          errors.push(`节点「${node.name}」的工作目录不存在：${node.cwd.trim()}`);
+        }
+      }
+      if (kind === "agent") {
+        const primary = agentById.get(node.agent);
+        const fbId = (node.fallbackAgent ?? "").trim();
+        const fb = fbId ? agentById.get(fbId) : undefined;
+        if (!primary) {
+          if (fb && fb.available) {
+            warnings.push(`节点「${node.name}」的主底座 ${node.agent} 未注册，执行时将自动降级至 ${fbId}`);
+          } else {
+            errors.push(`节点「${node.name}」指定了未知底座：${node.agent}`);
+          }
+        } else if (!primary.available && node.agent !== "dancoder") {
+          if (fb && (fb.available || fbId === "dancoder")) {
+            warnings.push(`节点「${node.name}」的主底座 ${node.agent} 当前不可用，将自动降级至 ${fbId}`);
+          } else {
+            errors.push(
+              `节点「${node.name}」的主底座 ${node.agent} 命令不可用（请安装对应 CLI 或配置备选底座 fallbackAgent）`,
+            );
+          }
+        }
+      } else if (kind === "image_gen") {
+        if (!this.hooks?.runTool) {
+          errors.push(`节点「${node.name}」需要生图工具，但当前运行环境未挂载工具执行器`);
+        }
+      } else if (kind === "subworkflow") {
+        const subId = (node.subWorkflowId ?? "").trim();
+        if (!subId || !workflows.some((w) => w.id === subId || w.name === subId)) {
+          errors.push(`节点「${node.name}」引用的子工作流不存在：${subId || "(未指定)"}`);
+        }
+      }
+    }
+    return { ok: errors.length === 0, errors, warnings };
+  }
+
+  /**
    * Executes a DAG workflow of nodes supporting parallel waves, true IF/ELSE dual-branch routing,
    * self-healing Loop nodes, Merge convergence, Start structured inputs, and End output actions.
    */
@@ -1964,6 +2242,8 @@ export class AcpHarnessManager {
     inputs?: Record<string, string>;
     pinnedOutputs?: Record<string, string>;
     pinnedStructuredOutputs?: Record<string, Record<string, unknown>>;
+    chatSummary?: string;
+    skipPreflight?: boolean;
     nodes: AcpWorkflowNode[];
     depth?: number;
     abortSignal?: AbortSignal;
@@ -1974,6 +2254,12 @@ export class AcpHarnessManager {
     const check = validateWorkflowDag(opts.nodes);
     if (!check.ok) {
       throw new Error(`Invalid ACP workflow DAG: ${check.error}`);
+    }
+    if (!opts.skipPreflight) {
+      const preflight = this.preflightCheckPipeline(opts.nodes, opts.pinnedOutputs);
+      if (!preflight.ok) {
+        throw new Error(`工作流运行前预检未通过：\n- ${preflight.errors.join("\n- ")}`);
+      }
     }
 
     const runAbort = new AbortController();
@@ -2032,11 +2318,22 @@ export class AcpHarnessManager {
       branch: initialGit.branch,
       changedFiles: initialGit.changedFiles,
       files: mentionedFiles,
+      chatSummary: opts.chatSummary?.trim() ? budgetTextValue(opts.chatSummary.trim(), 3000) : "",
     };
     const orderedResults: AcpNodeRunResult[] = [];
 
+    const isWriteCapableNode = (n: AcpWorkflowNode): boolean => {
+      const k: AcpWorkflowNodeKind = n.kind ?? "agent";
+      if (k === "loop" || k === "shell") return true;
+      if (k === "agent") {
+        const pm = n.permissionMode ?? "workspace-write";
+        return pm === "workspace-write" || pm === "auto";
+      }
+      return false;
+    };
+
     while (remaining.size > 0) {
-      if (opts.abortSignal?.aborted) {
+      if (runAbort.signal.aborted) {
         for (const n of remaining.values()) {
           const skipped: AcpNodeRunResult = {
             nodeId: n.id,
@@ -2064,8 +2361,18 @@ export class AcpHarnessManager {
 
       for (const n of ready) remaining.delete(n.id);
 
-      const waveResults = await Promise.all(
-        ready.map(async (node): Promise<AcpNodeRunResult> => {
+      // Same-directory write mutex: serialize write-capable nodes targeting the same cwd within the same wave
+      // while still running non-conflicting nodes in parallel.
+      const cwdChains = new Map<string, Promise<unknown>>();
+      const cwdWriteCount = new Map<string, number>();
+      for (const n of ready) {
+        if (isWriteCapableNode(n) && !(opts.pinnedOutputs && Object.prototype.hasOwnProperty.call(opts.pinnedOutputs, n.id))) {
+          const dirKey = path.resolve(this.resolveNodeCwd(n.cwd)).toLowerCase();
+          cwdWriteCount.set(dirKey, (cwdWriteCount.get(dirKey) ?? 0) + 1);
+        }
+      }
+
+      const executeWaveNode = async (node: AcpWorkflowNode): Promise<AcpNodeRunResult> => {
           const deps = node.dependsOn ?? [];
           const isConvergingNode = node.kind === "merge" || node.kind === "end";
 
@@ -2171,6 +2478,24 @@ export class AcpHarnessManager {
             abortSignal: runAbort.signal,
             emit,
           });
+      };
+
+      const waveResults = await Promise.all(
+        ready.map(async (node): Promise<AcpNodeRunResult> => {
+          const isPinned = Boolean(opts.pinnedOutputs && Object.prototype.hasOwnProperty.call(opts.pinnedOutputs, node.id));
+          if (!isPinned && isWriteCapableNode(node)) {
+            const dirKey = path.resolve(this.resolveNodeCwd(node.cwd)).toLowerCase();
+            if ((cwdWriteCount.get(dirKey) ?? 0) > 1) {
+              const prevChain = cwdChains.get(dirKey) ?? Promise.resolve();
+              if (cwdChains.has(dirKey)) {
+                emit({ type: "node_progress", nodeId: node.id, message: "检测到同目录并发写节点，自动排队防冲突..." });
+              }
+              const nextTask = prevChain.catch(() => undefined).then(() => executeWaveNode(node));
+              cwdChains.set(dirKey, nextTask);
+              return nextTask;
+            }
+          }
+          return executeWaveNode(node);
         }),
       );
 
@@ -2196,6 +2521,22 @@ export class AcpHarnessManager {
         }
         orderedResults.push(r);
       }
+
+      // Incremental checkpoint: persist completed wave progress immediately so crashes/refreshes never lose work
+      if (remaining.size > 0) {
+        this.persistRunReport({
+          runId,
+          workflowId: opts.workflowId,
+          workflowName: wfName,
+          goal: opts.goal,
+          inputs: Object.keys(mergedInputs).length > 0 ? mergedInputs : undefined,
+          createdAt: startMs,
+          durationMs: Date.now() - startMs,
+          ok: false,
+          inProgress: true,
+          nodes: [...orderedResults],
+        });
+      }
     }
 
     this.activeRunControllers.delete(runId);
@@ -2205,13 +2546,15 @@ export class AcpHarnessManager {
     const lastDone = [...orderedResults].reverse().find((r) => r.status === "done");
     const report: AcpPipelineRunReport = {
       runId,
+      workflowId: opts.workflowId,
       workflowName: wfName,
       goal: opts.goal,
       inputs: Object.keys(mergedInputs).length > 0 ? mergedInputs : undefined,
       finalOutput: (endDone ?? lastDone)?.output || undefined,
-      createdAt: Date.now(),
+      createdAt: startMs,
       durationMs: Date.now() - startMs,
-      ok: !orderedResults.some((r) => r.status === "error") && !opts.abortSignal?.aborted,
+      ok: !orderedResults.some((r) => r.status === "error") && !runAbort.signal.aborted,
+      inProgress: false,
       nodes: orderedResults,
     };
 

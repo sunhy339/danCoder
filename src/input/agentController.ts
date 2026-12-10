@@ -2059,11 +2059,20 @@ export class AgentController {
                 }
               }
             }
+            const recentTurns = this.getRecentSessionMessages(6)
+              .map((m) => {
+                const label = m.role === "user" ? "用户" : "助手";
+                const text = String(m.content || "").replace(/<!--\s*DANCODER_WF_REPORT:[\s\S]*?-->/g, "").trim();
+                return text ? `${label}: ${text.length > 350 ? `${text.slice(0, 350)}...` : text}` : "";
+              })
+              .filter(Boolean)
+              .join("\n");
             const report = await this.acpHarness.runPipeline({
               workflowId: wf.id,
               workflowName: wf.name,
               goal,
               inputs: Object.keys(parsedInputs).length > 0 ? parsedInputs : undefined,
+              chatSummary: recentTurns || undefined,
               nodes: wf.nodes,
               abortSignal: this.activeAbort?.signal,
             });
