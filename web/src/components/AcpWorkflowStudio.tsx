@@ -108,7 +108,7 @@ interface AcpToolOption {
 interface AcpStartInputField {
   key: string;
   label: string;
-  type: "text" | "textarea" | "select" | "boolean";
+  type: "text" | "textarea" | "select" | "boolean" | "file";
   defaultValue?: string;
   options?: string[];
   placeholder?: string;
@@ -982,6 +982,46 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
   const [addDockMenuOpen, setAddDockMenuOpen] = useState(false);
   const [formInputsOpen, setFormInputsOpen] = useState(false);
   const [formInputs, setFormInputs] = useState<Record<string, string>>({});
+  const [attachedFiles, setAttachedFiles] = useState<string[]>([]);
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const dockFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const uploadWorkflowFile = useCallback(async (file: File): Promise<string | null> => {
+    if (file.size > 15 * 1024 * 1024) {
+      toast.error(`文件「${file.name}」超过 15 MB 上限`);
+      return null;
+    }
+    setUploadingFile(true);
+    try {
+      const dataBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ""));
+        reader.onerror = () => reject(new Error("读取本地文件失败"));
+        reader.readAsDataURL(file);
+      });
+      const res = await fetch("/api/acp/upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: file.name,
+          mimeType: file.type || "application/octet-stream",
+          dataBase64,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok || !data.path) {
+        toast.error(data.error || "文件上传失败");
+        return null;
+      }
+      toast.success(`已上传到工作区：${data.path}`);
+      return String(data.path);
+    } catch (err) {
+      toast.error((err as Error).message || "文件上传失败");
+      return null;
+    } finally {
+      setUploadingFile(false);
+    }
+  }, []);
 
   const [goal, setGoal] = useState("");
   const [mockUpstream, setMockUpstream] = useState("");
@@ -1824,6 +1864,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
           workflowName: draft.name,
           goal: effectiveGoal,
           inputs: effectiveInputs,
+          files: attachedFiles.length > 0 ? attachedFiles : undefined,
           pinnedOutputs: Object.keys(effectivePinned).length > 0 ? effectivePinned : undefined,
           pinnedStructuredOutputs:
             effectiveStructuredPinned && Object.keys(effectiveStructuredPinned).length > 0
@@ -2456,6 +2497,34 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                           </option>
                         ))}
                       </select>
+                    ) : f.type === "file" ? (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={formInputs[f.key] ?? ""}
+                          onChange={(e) => setFormInputs((prev) => ({ ...prev, [f.key]: e.target.value }))}
+                          placeholder={f.placeholder || "上传本地文件或输入工作区路径..."}
+                          className="min-w-0 flex-1 rounded-lg border border-zinc-200 px-2.5 py-1.5 font-mono text-[11.5px] outline-none"
+                        />
+                        <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100">
+                          <Upload className="h-3 w-3" />
+                          <span>{uploadingFile ? "上传中..." : "上传"}</span>
+                          <input
+                            type="file"
+                            className="hidden"
+                            disabled={uploadingFile}
+                            onChange={async (e) => {
+                              const picked = e.target.files?.[0];
+                              e.target.value = "";
+                              if (!picked) return;
+                              const savedPath = await uploadWorkflowFile(picked);
+                              if (savedPath) {
+                                setFormInputs((prev) => ({ ...prev, [f.key]: savedPath }));
+                              }
+                            }}
+                          />
+                        </label>
+                      </div>
                     ) : f.type === "textarea" ? (
                       <textarea
                         rows={2}
@@ -2522,7 +2591,30 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
           </ReactFlow>
 
           {/* Bottom Centered Floating Dock */}
-          <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center px-4">
+          <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex flex-col items-center gap-1.5 px-4">
+            {attachedFiles.length > 0 && (
+              <div className="pointer-events-auto flex w-full max-w-[880px] flex-wrap items-center gap-1.5 rounded-xl border border-emerald-200/80 bg-white/95 px-3 py-1.5 shadow-sm backdrop-blur-md">
+                <span className="text-[10.5px] font-medium text-emerald-700">已附带文件 ({`{{sys.files}}`})：</span>
+                {attachedFiles.map((fp) => (
+                  <span
+                    key={fp}
+                    className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 font-mono text-[10.5px] text-zinc-700"
+                  >
+                    <FileText className="h-3 w-3 text-emerald-600" />
+                    <span className="max-w-[200px] truncate" title={fp}>
+                      {fp.split("/").pop() || fp}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setAttachedFiles((prev) => prev.filter((x) => x !== fp))}
+                      className="rounded p-0.5 text-zinc-400 hover:text-rose-600 cursor-pointer"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
             <div className="pointer-events-auto flex w-full max-w-[880px] items-center gap-2 rounded-2xl border border-zinc-200/90 bg-white/95 p-2 shadow-xl backdrop-blur-md">
               <div className="relative">
                 <button
@@ -2589,6 +2681,37 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                   <span>参数 ({startFields.length})</span>
                 </button>
               )}
+
+              <input
+                ref={dockFileInputRef}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={async (e) => {
+                  const list = Array.from(e.target.files ?? []);
+                  e.target.value = "";
+                  for (const file of list) {
+                    const savedPath = await uploadWorkflowFile(file);
+                    if (savedPath) {
+                      setAttachedFiles((prev) => (prev.includes(savedPath) ? prev : [...prev, savedPath]));
+                    }
+                  }
+                }}
+              />
+              <button
+                type="button"
+                disabled={uploadingFile}
+                onClick={() => dockFileInputRef.current?.click()}
+                title="从电脑任意位置上传文件作为工作流输入（自动存入工作区并注入 {{sys.files}}）"
+                className={`inline-flex shrink-0 items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[12px] font-medium cursor-pointer ${
+                  attachedFiles.length > 0
+                    ? "border-emerald-300 bg-emerald-50 text-emerald-700"
+                    : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
+                }`}
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>{uploadingFile ? "上传中..." : attachedFiles.length > 0 ? `文件 (${attachedFiles.length})` : "传文件"}</span>
+              </button>
 
               <div className="h-5 w-px bg-zinc-200" />
 
@@ -2943,6 +3066,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({ onSendToChat
                                   <option value="textarea">多行文本</option>
                                   <option value="select">下拉选项</option>
                                   <option value="boolean">开关 (是/否)</option>
+                                  <option value="file">文件上传 (File)</option>
                                 </select>
                               </div>
                               <div className="space-y-1">

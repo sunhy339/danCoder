@@ -32,7 +32,7 @@ export type AcpNodePermissionMode = "chat" | "readonly" | "workspace-write" | "a
 export interface AcpStartInputField {
   key: string;
   label: string;
-  type: "text" | "textarea" | "select" | "boolean";
+  type: "text" | "textarea" | "select" | "boolean" | "file";
   defaultValue?: string;
   options?: string[];
   placeholder?: string;
@@ -1343,9 +1343,11 @@ export class AcpHarnessManager {
       try {
         if (kind === "start") {
           const entries = Object.entries(opts.inputs ?? {}).filter(([, v]) => String(v ?? "").trim() !== "");
+          const filesList = baseSysContext.files ?? [];
           const summary = [
             `目标：${goal}`,
             ...entries.map(([k, v]) => `- ${k}: ${v}`),
+            ...(filesList.length > 0 ? [`- 附带文件: ${filesList.join(", ")}`] : []),
           ].join("\n");
           lastRenderedInput = clipInput(summary);
           const doneRes: AcpNodeRunResult = {
@@ -2242,6 +2244,7 @@ export class AcpHarnessManager {
     inputs?: Record<string, string>;
     pinnedOutputs?: Record<string, string>;
     pinnedStructuredOutputs?: Record<string, Record<string, unknown>>;
+    files?: string[];
     chatSummary?: string;
     skipPreflight?: boolean;
     nodes: AcpWorkflowNode[];
@@ -2307,11 +2310,24 @@ export class AcpHarnessManager {
     const structuredOutputsById = new Map<string, Record<string, unknown>>();
     const initialGit = getWorkspaceGitSnapshot(this.workspaceRoot);
     const mentionedFiles = Array.from(
-      new Set(
-        Array.from(opts.goal.matchAll(/@([a-zA-Z0-9_./\\-]+\.[a-zA-Z0-9]+)/g))
+      new Set([
+        ...(Array.isArray(opts.files) ? opts.files.map((f) => String(f || "").trim()).filter(Boolean) : []),
+        ...opts.nodes.flatMap((n) =>
+          n.kind === "start" && Array.isArray(n.inputSchema)
+            ? n.inputSchema
+                .filter((f) => f.type === "file")
+                .flatMap((f) =>
+                  String(mergedInputs[f.key] ?? "")
+                    .split(/[\r\n,，]+/)
+                    .map((p) => p.trim())
+                    .filter(Boolean),
+                )
+            : [],
+        ),
+        ...(Array.from(opts.goal.matchAll(/@([a-zA-Z0-9_./\\-]+\.[a-zA-Z0-9]+)/g))
           .map((m) => m[1]?.trim())
-          .filter(Boolean) as string[],
-      ),
+          .filter(Boolean) as string[]),
+      ]),
     );
     const sysContext = {
       workspace: this.workspaceRoot,

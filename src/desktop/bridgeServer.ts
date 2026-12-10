@@ -1636,6 +1636,36 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      if (method === "POST" && pathname === "/api/acp/upload") {
+        try {
+          const body = await readJsonBody(req);
+          const rawName = String(body.name ?? "").trim();
+          const dataBase64 = String(body.dataBase64 ?? "").trim();
+          const mimeType = typeof body.mimeType === "string" ? body.mimeType : "application/octet-stream";
+          if (!rawName || !dataBase64) {
+            sendJson(res, 400, { ok: false, error: "name and dataBase64 are required" });
+            return;
+          }
+          const cleanB64 = dataBase64.includes(",") ? dataBase64.slice(dataBase64.indexOf(",") + 1) : dataBase64;
+          const buf = Buffer.from(cleanB64, "base64");
+          if (buf.length > 15 * 1024 * 1024) {
+            sendJson(res, 413, { ok: false, error: "单个上传文件不能超过 15 MB" });
+            return;
+          }
+          const baseName = path.basename(rawName).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim() || "upload.bin";
+          const uploadDir = path.join(controller.config.workspaceRoot, ".dancoder", "uploads");
+          fs.mkdirSync(uploadDir, { recursive: true });
+          const stampedName = `${Date.now()}_${baseName}`;
+          const absPath = path.join(uploadDir, stampedName);
+          fs.writeFileSync(absPath, buf);
+          const relPath = path.relative(controller.config.workspaceRoot, absPath).replace(/\\/g, "/");
+          sendJson(res, 200, { ok: true, path: relPath, absPath, name: baseName, size: buf.length, mimeType });
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: (err as Error).message });
+        }
+        return;
+      }
+
       if (method === "POST" && pathname === "/api/acp/pipeline/stream") {
         const body = await readJsonBody(req);
         const goal = String(body.goal ?? "").trim();
@@ -1649,6 +1679,9 @@ export async function startDesktopBridgeServer(
             ? (body.pinnedStructuredOutputs as Record<string, Record<string, unknown>>)
             : undefined;
         const chatSummary = typeof body.chatSummary === "string" ? body.chatSummary : undefined;
+        const files = Array.isArray(body.files)
+          ? (body.files as unknown[]).map((f) => String(f || "").trim()).filter(Boolean)
+          : undefined;
         const workflowId = typeof body.workflowId === "string" ? body.workflowId.trim() : "";
         let nodes = Array.isArray(body.nodes) ? body.nodes : null;
         let workflowName = typeof body.workflowName === "string" ? body.workflowName : workflowId || "custom-pipeline";
@@ -1683,6 +1716,7 @@ export async function startDesktopBridgeServer(
             inputs,
             pinnedOutputs,
             pinnedStructuredOutputs,
+            files,
             chatSummary,
             nodes,
             abortSignal: ac.signal,

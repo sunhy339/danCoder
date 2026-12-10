@@ -145,7 +145,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       inputSchema?: Array<{
         key: string;
         label: string;
-        type?: "text" | "textarea" | "select" | "boolean";
+        type?: "text" | "textarea" | "select" | "boolean" | "file";
         defaultValue?: string;
         options?: string[];
         placeholder?: string;
@@ -1392,6 +1392,47 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                               </option>
                             ))}
                           </select>
+                        ) : f.type === "file" ? (
+                          <div className="flex min-w-0 flex-1 items-center gap-1">
+                            <input
+                              type="text"
+                              value={mountedWfInputs[f.key] ?? ""}
+                              onChange={(e) => setMountedWfInputs((prev) => ({ ...prev, [f.key]: e.target.value }))}
+                              placeholder={f.placeholder || "上传或填路径..."}
+                              className="min-w-0 flex-1 bg-transparent font-mono text-[10.5px] text-zinc-800 placeholder:text-zinc-400 outline-none"
+                            />
+                            <label className="shrink-0 cursor-pointer rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 hover:bg-indigo-100">
+                              上传
+                              <input
+                                type="file"
+                                className="hidden"
+                                onChange={async (e) => {
+                                  const picked = e.target.files?.[0];
+                                  e.target.value = "";
+                                  if (!picked) return;
+                                  try {
+                                    const dataBase64 = await new Promise<string>((resolve, reject) => {
+                                      const reader = new FileReader();
+                                      reader.onload = () => resolve(String(reader.result ?? ""));
+                                      reader.onerror = () => reject(new Error("读取失败"));
+                                      reader.readAsDataURL(picked);
+                                    });
+                                    const res = await fetch("/api/acp/upload", {
+                                      method: "POST",
+                                      headers: { "Content-Type": "application/json" },
+                                      body: JSON.stringify({ name: picked.name, mimeType: picked.type, dataBase64 }),
+                                    });
+                                    const d = await res.json();
+                                    if (res.ok && d.ok && d.path) {
+                                      setMountedWfInputs((prev) => ({ ...prev, [f.key]: String(d.path) }));
+                                    }
+                                  } catch {
+                                    // ignore
+                                  }
+                                }}
+                              />
+                            </label>
+                          </div>
                         ) : f.type === "boolean" ? (
                           <label className="inline-flex items-center gap-1 text-[11px] text-zinc-700 cursor-pointer">
                             <input

@@ -342,6 +342,37 @@ describe("AcpHarnessManager typed I/O outputs, variable resolution & condition r
       expect(hugeNode?.output).toContain("HAS_GUARD=true");
       expect(report.workflowId).toBe("resilience-test");
       expect(report.inProgress).toBe(false);
+
+      // Uploaded files (both Start type="file" input & runPipeline files[]) merge cleanly into {{sys.files}}
+      const fileReport = await mgr.runPipeline({
+        goal: "分析上传文件 @README.md",
+        files: [".dancoder/uploads/external_spec.pdf"],
+        inputs: { ref_doc: ".dancoder/uploads/design_notes.md" },
+        nodes: [
+          {
+            id: "start",
+            name: "输入",
+            kind: "start",
+            agent: "dancoder",
+            dependsOn: [],
+            promptTemplate: "",
+            inputSchema: [{ key: "ref_doc", label: "参考文档", type: "file" }],
+          },
+          {
+            id: "end",
+            name: "输出",
+            kind: "end",
+            agent: "dancoder",
+            dependsOn: ["start"],
+            promptTemplate: "FILES={{sys.files}} | REF={{input.ref_doc}}",
+          },
+        ],
+      });
+      expect(fileReport.ok).toBe(true);
+      expect(fileReport.finalOutput).toContain(".dancoder/uploads/external_spec.pdf");
+      expect(fileReport.finalOutput).toContain(".dancoder/uploads/design_notes.md");
+      expect(fileReport.finalOutput).toContain("README.md");
+      expect(fileReport.finalOutput).toContain("REF=.dancoder/uploads/design_notes.md");
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
