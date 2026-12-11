@@ -23,6 +23,7 @@ import {
   isBlockedPrivateHost,
   isCommandAvailable,
   parsePipeShorthand,
+  registerBuiltinExecutors,
   renderNodePrompt,
   runShellCommand,
   sanitizeWorkflowId,
@@ -94,6 +95,11 @@ export class AcpHarnessManager {
     private readonly hooks?: AcpHarnessHooks,
   ) {
     this.store = new WorkflowStore(workspaceRoot);
+    registerBuiltinExecutors(this.executorRegistry, {
+      workspaceRoot,
+      resolveNodeCwd: (rawCwd) => this.resolveNodeCwd(rawCwd),
+      hooks,
+    });
     for (const def of DEFAULT_ACP_AGENTS) {
       this.configs.set(def.id, { ...def });
     }
@@ -427,12 +433,14 @@ export class AcpHarnessManager {
           const customRes = await customExecutor({
             runId: opts.runId ?? "",
             node,
+            nodeStart,
             goal,
             deps,
             outputsById,
             structuredOutputsById: opts.structuredOutputsById ?? new Map(),
             inputs: opts.inputs,
             sysContext: baseSysContext,
+            renderExtra,
             abortSignal: opts.abortSignal,
             emitProgress,
             setRenderedInput: (inp) => {
@@ -450,212 +458,6 @@ export class AcpHarnessManager {
             result: customRes,
           });
           return customRes;
-        }
-
-        if (kind === "start") {
-          const entries = Object.entries(opts.inputs ?? {}).filter(([, v]) => String(v ?? "").trim() !== "");
-          const filesList = baseSysContext.files ?? [];
-          const summary = [
-            `目标：${goal}`,
-            ...entries.map(([k, v]) => `- ${k}: ${v}`),
-            ...(filesList.length > 0 ? [`- 附带文件: ${filesList.join(", ")}`] : []),
-          ].join("\n");
-          lastRenderedInput = clipInput(summary);
-          const doneRes: AcpNodeRunResult = {
-            nodeId: node.id,
-            name: node.name,
-            agent: "start",
-            status: "done",
-            renderedInput: lastRenderedInput,
-            output: summary,
-            outputs: {
-              goal,
-              workspace: baseSysContext.workspace,
-              branch: baseSysContext.branch,
-              changed_files: baseSysContext.changedFiles,
-              files: baseSysContext.files ?? [],
-              ...(opts.inputs ?? {}),
-              isSuccess: true,
-            },
-            durationMs: Date.now() - nodeStart,
-          };
-          opts.emit?.({ type: "node_done", result: doneRes });
-          return doneRes;
-        }
-
-        if (kind === "merge") {
-          const strategy = node.mergeStrategy ?? "concat";
-          const available = deps
-            .filter((d) => outputsById.has(d))
-            .map((d) => ({ id: d, text: outputsById.get(d) ?? "" }));
-          lastRenderedInput = clipInput(
-            `合并策略：${strategy}\n收到 ${available.length} 路上游输出：${available.map((a) => a.id).join(", ") || "(无)"}`,
-          );
-          let merged = "";
-          if (strategy === "first_success") {
-            const firstOk = available.find(
-              (item) =>
-                opts.structuredOutputsById?.get(item.id)?.isSuccess !== false &&
-                !item.text.startsWith("FAIL:"),
-            );
-            merged = (firstOk ?? available[0])?.text ?? "";
-          } else if (strategy === "json") {
-            const obj: Record<string, string> = {};
-            for (const item of available) obj[item.id] = item.text;
-            merged = JSON.stringify(obj, null, 2);
-          } else {
-            merged = available.map((item) => `### [${item.id}]\n${item.text}`).join("\n\n---\n\n");
-          }
-          const doneRes: AcpNodeRunResult = {
-            nodeId: node.id,
-            name: node.name,
-            agent: "merge",
-            status: "done",
-            renderedInput: lastRenderedInput,
-            output: merged,
-            outputs: {
-              text: merged,
-              branch_count: available.length,
-              isSuccess: true,
-            },
-            durationMs: Date.now() - nodeStart,
-          };
-          opts.emit?.({ type: "node_done", result: doneRes });
-          return doneRes;
-        }
-
-        if (kind === "end") {
-          const tpl = (node.promptTemplate ?? "").trim() || node.contextVariable?.trim() || "{{prev_output}}";
-          const finalOutput = renderNodePrompt(tpl, goal, outputsById, deps, renderExtra);
-          lastRenderedInput = clipInput(finalOutput);
-          let fileNote = "";
-          const outRel = (node.outputFilePath ?? "").trim();
-          if (outRel) {
-            const targetPath = path.resolve(this.workspaceRoot, outRel);
-            const relCheck = path.relative(this.workspaceRoot, targetPath);
-            if (relCheck.startsWith("..") || path.isAbsolute(relCheck)) {
-              throw new Error(`End 节点输出路径不允许越出工作区：${outRel}`);
-            }
-            fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-            fs.writeFileSync(targetPath, finalOutput, "utf8");
-            fileNote = `\n\n[已写入文件: ${outRel}]`;
-          }
-          const doneRes: AcpNodeRunResult = {
-            nodeId: node.id,
-            name: node.name,
-            agent: "end",
-            status: "done",
-            renderedInput: lastRenderedInput,
-            outputFilePath: outRel || undefined,
-            output: `${finalOutput}${fileNote}`,
-            outputs: {
-              text: finalOutput,
-              output_file: outRel || "",
-              isSuccess: true,
-            },
-            durationMs: Date.now() - nodeStart,
-          };
-          opts.emit?.({ type: "node_done", result: doneRes });
-          return doneRes;
-        }
-
-        if (kind === "shell") {
-          const cmdTemplate = (node.shellCommand ?? node.promptTemplate ?? "").trim();
-          if (!cmdTemplate) throw new Error("Shell 节点未配置执行命令");
-          const renderedCmd = renderNodePrompt(cmdTemplate, goal, outputsById, deps, renderExtra);
-          const cwd = this.resolveNodeCwd(node.cwd);
-          lastRenderedInput = clipInput(`$ ${renderedCmd}\n(工作目录: ${cwd})`);
-          const res = await runShellCommand(renderedCmd, {
-            cwd,
-            timeoutMs: node.timeoutMs ?? 120_000,
-            abortSignal: opts.abortSignal,
-          });
-          const combined = [
-            `$ ${renderedCmd}  (cwd: ${cwd}, exit: ${res.exitCode})`,
-            res.stdout ? `\n[stdout]\n${res.stdout}` : "",
-            res.stderr ? `\n[stderr]\n${res.stderr}` : "",
-          ]
-            .filter(Boolean)
-            .join("\n");
-          if (res.exitCode !== 0 && !node.continueOnError) {
-            throw new Error(`命令退出码 ${res.exitCode}\n${combined.slice(0, 1500)}`);
-          }
-          const doneRes: AcpNodeRunResult = {
-            nodeId: node.id,
-            name: node.name,
-            agent: "shell",
-            status: res.exitCode === 0 ? "done" : "error",
-            renderedInput: lastRenderedInput,
-            output: combined,
-            error: res.exitCode === 0 ? undefined : `命令退出码 ${res.exitCode}`,
-            outputs: {
-              exit_code: res.exitCode,
-              stdout: res.stdout,
-              stderr: res.stderr,
-              passed: res.exitCode === 0,
-              text: combined,
-              isSuccess: res.exitCode === 0,
-              errorBody: res.exitCode === 0 ? "" : res.stderr || combined.slice(0, 1000),
-            },
-            durationMs: Date.now() - nodeStart,
-          };
-          opts.emit?.({ type: res.exitCode === 0 ? "node_done" : "node_error", result: doneRes });
-          return doneRes;
-        }
-
-        if (kind === "condition") {
-          const varExpr = (node.conditionVariable ?? "").trim() || "{{prev_output}}";
-          const targetVal = renderNodePrompt(varExpr, goal, outputsById, deps, renderExtra) || (varExpr === "{{prev_output}}" ? goal : "");
-          const pattern = (node.conditionPattern ?? "").trim();
-          const mode = node.conditionMode ?? "contains";
-          lastRenderedInput = clipInput(
-            `判断变量：${varExpr}\n判断规则：${mode}${pattern ? ` ("${pattern}")` : ""}\n\n[变量实际值]\n${targetVal}`,
-          );
-          let matched = true;
-          if (mode === "non_empty") {
-            matched = targetVal.trim().length > 0;
-          } else if (mode === "is_true") {
-            const low = targetVal.trim().toLowerCase();
-            matched = low === "true" || low === "1" || low === "yes" || low === "pass";
-          } else if (mode === "is_false") {
-            const low = targetVal.trim().toLowerCase();
-            matched = low === "false" || low === "0" || low === "no" || low === "" || low === "fail";
-          } else if (pattern) {
-            if (mode === "contains") {
-              matched = targetVal.toLowerCase().includes(pattern.toLowerCase());
-            } else if (mode === "not_contains") {
-              matched = !targetVal.toLowerCase().includes(pattern.toLowerCase());
-            } else if (mode === "equals") {
-              matched = targetVal.trim().toLowerCase() === pattern.toLowerCase();
-            } else if (mode === "not_equals") {
-              matched = targetVal.trim().toLowerCase() !== pattern.toLowerCase();
-            } else if (mode === "gt") {
-              matched = Number(targetVal.trim()) > Number(pattern);
-            } else if (mode === "lt") {
-              matched = Number(targetVal.trim()) < Number(pattern);
-            } else if (mode === "regex") {
-              matched = new RegExp(pattern, "i").test(targetVal);
-            }
-          }
-          const branchResult: "true" | "false" = matched ? "true" : "false";
-          const doneRes: AcpNodeRunResult = {
-            nodeId: node.id,
-            name: node.name,
-            agent: "condition",
-            status: "done",
-            branchResult,
-            renderedInput: lastRenderedInput,
-            output: targetVal,
-            outputs: {
-              matched,
-              branch: branchResult,
-              text: targetVal,
-              isSuccess: true,
-            },
-            durationMs: Date.now() - nodeStart,
-          };
-          opts.emit?.({ type: "node_done", result: doneRes });
-          return doneRes;
         }
 
         if (kind === "loop") {
@@ -824,152 +626,6 @@ export class AcpHarnessManager {
           return doneRes;
         }
 
-        if (kind === "image_gen") {
-          if (!this.hooks?.runTool) {
-            throw new Error("当前运行环境未挂载工具执行器（localToolRunner），无法调用图片生成");
-          }
-          const renderedPrompt = renderNodePrompt(
-            node.promptTemplate || node.contextVariable || "{{prev_output}}",
-            goal,
-            outputsById,
-            deps,
-            renderExtra,
-          ).trim() || goal;
-          const renderedOutPath = node.imageOutputPath?.trim()
-            ? renderNodePrompt(node.imageOutputPath.trim(), goal, outputsById, deps, renderExtra).trim()
-            : undefined;
-          const size = node.imageSize?.trim()
-            ? renderNodePrompt(node.imageSize.trim(), goal, outputsById, deps, renderExtra).trim() || "1024x1024"
-            : "1024x1024";
-          lastRenderedInput = clipInput(
-            `提示词：${renderedPrompt}\n尺寸：${size}${renderedOutPath ? `\n保存路径：${renderedOutPath}` : ""}`,
-          );
-          emitProgress(`调用生图工具 (${size})...`);
-          const toolArgs: Record<string, unknown> = { prompt: renderedPrompt, size };
-          if (renderedOutPath) toolArgs.output_path = renderedOutPath;
-          const res = await this.hooks.runTool("generate_image", toolArgs, opts.abortSignal);
-          if (!res.ok) {
-            throw new Error(res.output || "图片生成失败");
-          }
-          // Extract saved workspace-relative image path from generate_image output (e.g. ![...](assets/xxx.png))
-          const mdImgMatch = /!\[[^\]]*\]\(([^)]+)\)/.exec(res.output);
-          const pathMatch = /(?:saved to|已保存至|路径[:：])\s*`?([^\s`)\n]+\.(?:png|jpg|jpeg|webp))`?/i.exec(res.output);
-          const imagePath = (mdImgMatch?.[1] || pathMatch?.[1] || renderedOutPath || "").trim();
-          const markdown = mdImgMatch?.[0] || (imagePath ? `![${node.name}](${imagePath})` : res.output);
-          emitProgress(imagePath ? `生图完成：${imagePath}` : "生图完成");
-          const doneRes: AcpNodeRunResult = {
-            nodeId: node.id,
-            name: node.name,
-            agent: "image_gen",
-            status: "done",
-            renderedInput: lastRenderedInput,
-            progressLogs: progressLogs.length > 0 ? progressLogs : undefined,
-            output: res.output,
-            outputs: {
-              image_path: imagePath,
-              markdown,
-              text: res.output,
-              prompt: renderedPrompt,
-              changed_files: imagePath ? [imagePath] : [],
-              isSuccess: true,
-              errorBody: "",
-            },
-            durationMs: Date.now() - nodeStart,
-          };
-          opts.emit?.({ type: "node_done", result: doneRes });
-          return doneRes;
-        }
-
-        if (kind === "tool") {
-          const toolName = (node.toolName ?? "").trim();
-          if (!toolName) throw new Error("Tool / MCP 节点未选择要调用的工具名称");
-          if (!this.hooks?.runTool) {
-            throw new Error("当前运行环境未挂载工具执行器（localToolRunner）");
-          }
-          const rawArgs = (node.toolArgsJson ?? "{}").trim() || "{}";
-          let parsedArgs: Record<string, unknown>;
-          try {
-            const p = JSON.parse(rawArgs);
-            if (!p || typeof p !== "object" || Array.isArray(p)) {
-              throw new Error("工具参数必须是 JSON 对象");
-            }
-            const renderDeep = (val: unknown): unknown => {
-              if (typeof val === "string") {
-                return renderNodePrompt(val, goal, outputsById, deps, renderExtra);
-              }
-              if (Array.isArray(val)) return val.map(renderDeep);
-              if (val && typeof val === "object") {
-                const out: Record<string, unknown> = {};
-                for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
-                  out[k] = renderDeep(v);
-                }
-                return out;
-              }
-              return val;
-            };
-            parsedArgs = renderDeep(p) as Record<string, unknown>;
-          } catch (e) {
-            throw new Error(`工具参数 JSON 解析失败：${(e as Error).message}`);
-          }
-          lastRenderedInput = clipInput(`${toolName}(${JSON.stringify(parsedArgs, null, 2)})`);
-          const res = await this.hooks.runTool(toolName, parsedArgs, opts.abortSignal);
-          if (!res.ok) {
-            throw new Error(res.output || `工具 ${toolName} 执行失败`);
-          }
-          const doneRes: AcpNodeRunResult = {
-            nodeId: node.id,
-            name: node.name,
-            agent: `tool:${toolName}`,
-            status: "done",
-            renderedInput: lastRenderedInput,
-            output: res.output,
-            outputs: {
-              output: res.output,
-              text: res.output,
-              ok: res.ok,
-              isSuccess: res.ok,
-              errorBody: res.ok ? "" : res.output,
-            },
-            durationMs: Date.now() - nodeStart,
-          };
-          opts.emit?.({ type: "node_done", result: doneRes });
-          return doneRes;
-        }
-
-        if (kind === "review") {
-          if (!this.hooks?.runReview) {
-            throw new Error("当前运行环境未挂载对抗代码审查执行器");
-          }
-          const res = await this.hooks.runReview({
-            ref: node.reviewRef?.trim() || undefined,
-            staged: Boolean(node.reviewStaged),
-            abortSignal: opts.abortSignal,
-          });
-          if (!res.ok) {
-            throw new Error(res.markdown || "对抗代码审查执行失败");
-          }
-          const issueMatches = res.markdown.match(/(?:^|\n)\s*(?:[-*]|\d+\.)\s*(?:\*\*\[?(?:P0|P1|P2|高危|中危|严重|问题|缺陷|Bug))/gi);
-          const issueCount = issueMatches ? issueMatches.length : 0;
-          const doneRes: AcpNodeRunResult = {
-            nodeId: node.id,
-            name: node.name,
-            agent: "review",
-            status: "done",
-            renderedInput: clipInput(`reviewRef=${node.reviewRef || "(当前工作区)"} · staged=${Boolean(node.reviewStaged)}`),
-            output: res.markdown,
-            outputs: {
-              report: res.markdown,
-              text: res.markdown,
-              passed: issueCount === 0,
-              issue_count: issueCount,
-              isSuccess: true,
-            },
-            durationMs: Date.now() - nodeStart,
-          };
-          opts.emit?.({ type: "node_done", result: doneRes });
-          return doneRes;
-        }
-
         if (kind === "iteration") {
           // Prefer explicit contextVariable, or raw shell stdout when single upstream is a shell node, before falling back to {{prev_output}}
           const singleShellStdout =
@@ -1097,107 +753,6 @@ export class AcpHarnessManager {
           };
           opts.emit?.({ type: "node_done", result: doneRes });
           return doneRes;
-        }
-
-        if (kind === "http") {
-          const method = (node.httpMethod ?? "POST").toUpperCase();
-          const renderedUrl = renderNodePrompt(node.httpUrl || "", goal, outputsById, deps, renderExtra).trim();
-          if (!renderedUrl) throw new Error("HTTP 节点未配置请求 URL");
-          let parsedUrl: URL;
-          try {
-            parsedUrl = new URL(renderedUrl);
-          } catch {
-            throw new Error(`HTTP 节点 URL 格式无效：${renderedUrl}`);
-          }
-          if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
-            throw new Error(`HTTP 节点仅支持 http/https 协议，不支持：${parsedUrl.protocol}`);
-          }
-          if (!node.httpAllowLocal && isBlockedPrivateHost(parsedUrl.hostname)) {
-            throw new Error(`HTTP 节点默认拦截内网/本机地址 (${parsedUrl.hostname})，如需调试请开启「允许本机/内网」`);
-          }
-          let headers: Record<string, string> = {};
-          if (node.httpHeadersJson?.trim()) {
-            const renderedHeaders = renderNodePrompt(node.httpHeadersJson, goal, outputsById, deps, renderExtra);
-            const parsed = JSON.parse(renderedHeaders);
-            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-              for (const [k, v] of Object.entries(parsed)) headers[k] = String(v ?? "");
-            }
-          }
-          const renderedBody =
-            method !== "GET" && method !== "HEAD" && (node.httpBodyTemplate?.trim() || node.promptTemplate?.trim())
-              ? renderNodePrompt(node.httpBodyTemplate || node.promptTemplate || "", goal, outputsById, deps, renderExtra)
-              : undefined;
-          if (renderedBody !== undefined && !Object.keys(headers).some((k) => k.toLowerCase() === "content-type")) {
-            const trimmed = renderedBody.trim();
-            headers["Content-Type"] =
-              (trimmed.startsWith("{") || trimmed.startsWith("[")) ? "application/json; charset=utf-8" : "text/plain; charset=utf-8";
-          }
-          lastRenderedInput = clipInput(`${method} ${renderedUrl}${renderedBody ? `\n\n${renderedBody}` : ""}`);
-          emitProgress(`发送 ${method} 请求至 ${parsedUrl.host}...`);
-          const timeoutMs = Math.max(1000, Math.min(60_000, node.timeoutMs ?? 15_000));
-          const reqAbort = new AbortController();
-          const onOuterAbort = () => reqAbort.abort();
-          opts.abortSignal?.addEventListener("abort", onOuterAbort, { once: true });
-          const timer = setTimeout(() => reqAbort.abort(), timeoutMs);
-          try {
-            // Manual redirect handling so every redirect hop is validated against SSRF rules
-            let currentUrl = renderedUrl;
-            let resp: Response | null = null;
-            for (let hop = 0; hop <= 5; hop += 1) {
-              const hopUrl = new URL(currentUrl);
-              if (hopUrl.protocol !== "http:" && hopUrl.protocol !== "https:") {
-                throw new Error(`HTTP 重定向协议非法：${hopUrl.protocol}`);
-              }
-              if (!node.httpAllowLocal && isBlockedPrivateHost(hopUrl.hostname)) {
-                throw new Error(`HTTP 节点拦截重定向至内网/本机地址 (${hopUrl.hostname})`);
-              }
-              resp = await fetch(currentUrl, {
-                method: hop === 0 ? method : "GET",
-                headers,
-                body: hop === 0 ? renderedBody : undefined,
-                redirect: "manual",
-                signal: reqAbort.signal,
-              });
-              if (resp.status >= 300 && resp.status < 400) {
-                const loc = resp.headers.get("location");
-                if (!loc) break;
-                if (hop === 5) throw new Error("HTTP 节点重定向次数超过上限 (5)");
-                currentUrl = new URL(loc, currentUrl).toString();
-                continue;
-              }
-              break;
-            }
-            if (!resp) throw new Error("HTTP 请求未收到响应");
-            const rawText = await resp.text();
-            const bodyClipped = rawText.length > 16_000 ? budgetTextValue(rawText, 16_000) : rawText;
-            const ok = resp.status >= 200 && resp.status < 300;
-            if (!ok) {
-              throw new Error(`HTTP ${resp.status} ${resp.statusText}: ${bodyClipped.slice(0, 400)}`);
-            }
-            emitProgress(`HTTP ${resp.status} 成功 (${rawText.length} chars)`);
-            const doneRes: AcpNodeRunResult = {
-              nodeId: node.id,
-              name: node.name,
-              agent: "http",
-              status: "done",
-              renderedInput: lastRenderedInput,
-              progressLogs: progressLogs.length > 0 ? progressLogs : undefined,
-              output: bodyClipped || `HTTP ${resp.status} OK`,
-              outputs: {
-                status_code: resp.status,
-                body: bodyClipped,
-                text: bodyClipped || `HTTP ${resp.status} OK`,
-                isSuccess: true,
-                errorBody: "",
-              },
-              durationMs: Date.now() - nodeStart,
-            };
-            opts.emit?.({ type: "node_done", result: doneRes });
-            return doneRes;
-          } finally {
-            clearTimeout(timer);
-            opts.abortSignal?.removeEventListener("abort", onOuterAbort);
-          }
         }
 
         // Default: kind === "agent"
