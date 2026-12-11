@@ -1,0 +1,10 @@
+#!/usr/bin/env sh
+set -eu
+
+echo "[pre-commit] Running architecture & staged-file guardrails..."
+node scripts/check-arch.mjs --staged
+
+echo "[pre-commit] Running TypeScript typecheck (backend + web)..."
+npm run typecheck
+
+echo "[pre-commit] ✓ All pre-commit gates passed."

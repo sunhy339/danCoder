@@ -16,7 +16,7 @@ import { ReActLoop } from "../core/reactLoop.js";
 import { SessionStore } from "../core/sessionStore.js";
 import { createBuiltinTools } from "../tools/builtinTools.js";
 import { FileStateTracker } from "../tools/fileStateTracker.js";
-import { listAllAgentRoles } from "../desktop/routes/studioExtrasRoutes.js";
+import { listAllAgentRoles } from "./agentRoleStore.js";
 import type { HookEngine } from "../tools/hookEngine.js";
 import { PermissionGate } from "../tools/permissionGate.js";
 import { ToolPipeline } from "../tools/toolPipeline.js";

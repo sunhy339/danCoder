@@ -18,7 +18,7 @@ import type {
 import { AgentEventBus } from "../core/eventBus.js";
 import { ContextManager, getEffectiveMaxContextTokens } from "../core/contextManager.js";
 import { checkUnmentionedSubprojectWrite } from "../core/workspaceBoundary.js";
-import { listAllAgentRoles } from "../desktop/routes/studioExtrasRoutes.js";
+import { listAllAgentRoles } from "../extensions/agentRoleStore.js";
 import { OpenAICompatProvider, collectAssistantStep } from "../core/llmProvider.js";
 import { AnthropicNativeProvider } from "../core/anthropicProvider.js";
 import { OpenAIResponsesProvider } from "../core/responsesProvider.js";

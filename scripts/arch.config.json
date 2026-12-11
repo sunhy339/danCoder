@@ -1,0 +1,51 @@
+{
+  "newFileMaxLines": 600,
+  "scanRoots": [
+    { "dir": "src", "exts": [".ts", ".tsx"] },
+    { "dir": "web/src", "exts": [".ts", ".tsx"] },
+    { "dir": "electron", "exts": [".cjs", ".mjs", ".js"] }
+  ],
+  "layerRules": [
+    {
+      "fromPrefix": "src/contracts/",
+      "forbidTargets": ["core", "tools", "workflow", "extensions", "input", "desktop", "ui"]
+    },
+    {
+      "fromPrefix": "src/core/",
+      "forbidTargets": ["desktop", "ui", "input"]
+    },
+    {
+      "fromPrefix": "src/tools/",
+      "forbidTargets": ["desktop", "ui", "input"]
+    },
+    {
+      "fromPrefix": "src/workflow/",
+      "forbidTargets": ["desktop", "ui", "input"]
+    },
+    {
+      "fromPrefix": "src/extensions/",
+      "forbidTargets": ["desktop", "ui", "input"]
+    },
+    {
+      "fromPrefix": "src/input/",
+      "forbidTargets": ["desktop", "ui"]
+    }
+  ],
+  "forbiddenPatterns": [
+    {
+      "id": "UX-DROPDOWN",
+      "includePrefix": "web/src/",
+      "includeExt": ".tsx",
+      "regex": "<select\\b",
+      "message": "native <select> found; use unified <Dropdown> component instead"
+    }
+  ],
+  "forbiddenStagedPaths": [
+    "(^|/)\\.env($|\\.)",
+    "\\.(pem|key|p12|pfx)$",
+    "^\\.dancoder/",
+    "^release/",
+    "^dist/",
+    "^web/src/.*\\.(js|js\\.map|d\\.ts)$"
+  ]
+}

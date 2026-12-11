@@ -31,6 +31,8 @@ jobs:
         run: npm ci
       - name: Install desktop web UI dependencies
         run: npm --prefix web ci
+      - name: Run architecture guardrails
+        run: npm run check:arch
       - name: Typecheck and build backend + desktop UI
         run: npm run build
       - name: Run full unit & integration test suite

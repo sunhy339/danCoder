@@ -1,21 +1,32 @@
 #!/usr/bin/env node
-// DanCoder Architecture & Engineering Guardrails Check (`npm run check:arch`)
+// Reusable Config-Driven Architecture & Commit Guardrails (`npm run check:arch`)
 //
-// Enforces:
-// 1. File size guardrail: new files must be <= 600 lines; legacy large files cannot grow beyond `scripts/arch-baseline.json`.
-// 2. Layer boundary: `src/core/` must never import `src/desktop/`, `src/ui/`, or `src/input/`.
-// 3. UX consistency: zero native `<select>` tags in web TSX files (must use unified `Dropdown`).
+// Reads rules from `scripts/arch.config.json` and legacy file ceilings from
+// `scripts/arch-baseline.json`, making this script drop-in reusable across projects.
+//
+// Modes:
+//   node scripts/check-arch.mjs                  Full repo architecture check
+//   node scripts/check-arch.mjs --staged         Also verify git staged files (for pre-commit)
+//   node scripts/check-arch.mjs --update-baseline Ratchet legacy file ceilings downward
 
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
+const CONFIG_FILE = path.join(__dirname, "arch.config.json");
 const BASELINE_FILE = path.join(__dirname, "arch-baseline.json");
 const UPDATE_BASELINE = process.argv.includes("--update-baseline");
+const CHECK_STAGED = process.argv.includes("--staged");
 
-const NEW_FILE_MAX_LINES = 600;
+const config = JSON.parse(fs.readFileSync(CONFIG_FILE, "utf8"));
+const NEW_FILE_MAX_LINES = Number(config.newFileMaxLines) || 600;
+const SCAN_ROOTS = Array.isArray(config.scanRoots) ? config.scanRoots : [];
+const LAYER_RULES = Array.isArray(config.layerRules) ? config.layerRules : [];
+const FORBIDDEN_PATTERNS = Array.isArray(config.forbiddenPatterns) ? config.forbiddenPatterns : [];
+const FORBIDDEN_STAGED_PATTERNS = (config.forbiddenStagedPaths || []).map((p) => new RegExp(p));
 
 function walkFiles(dir, exts, out = []) {
   if (!fs.existsSync(dir)) return out;
@@ -31,11 +42,7 @@ function walkFiles(dir, exts, out = []) {
   return out;
 }
 
-const files = [
-  ...walkFiles(path.join(ROOT, "src"), [".ts", ".tsx"]),
-  ...walkFiles(path.join(ROOT, "web", "src"), [".ts", ".tsx"]),
-  ...walkFiles(path.join(ROOT, "electron"), [".cjs", ".mjs", ".js"]),
-];
+const files = SCAN_ROOTS.flatMap((r) => walkFiles(path.join(ROOT, r.dir), r.exts));
 
 const legacyCeilings = fs.existsSync(BASELINE_FILE)
   ? JSON.parse(fs.readFileSync(BASELINE_FILE, "utf8"))
@@ -61,26 +68,67 @@ for (const full of files) {
       if (lines > ceiling) {
         errors.push(
           `[FILE-SIZE] ${rel}: ${lines} lines exceeds limit ${ceiling}${
-            legacyCeilings[rel] ? " (legacy ceiling — split instead of growing)" : " (new file max 600)"
+            legacyCeilings[rel]
+              ? " (legacy ceiling — split instead of growing)"
+              : ` (new file max ${NEW_FILE_MAX_LINES})`
           }`,
         );
       }
     }
   }
 
-  // Layer boundary: src/core/ must never depend on desktop/ui/input
-  if (rel.startsWith("src/core/") && !isTest) {
-    const badImport = content.match(/from\s+["']\.\.\/(desktop|ui|input)\//);
-    if (badImport) {
-      errors.push(`[LAYER-BOUNDARY] ${rel}: core module cannot import from "../${badImport[1]}/"`);
+  // Layer DAG boundary rules (check all relative imports in file)
+  if (!isTest) {
+    for (const rule of LAYER_RULES) {
+      if (!rel.startsWith(rule.fromPrefix)) continue;
+      const forbidSet = new Set(rule.forbidTargets || []);
+      const importMatches = content.matchAll(/from\s+["'](\.[^"']+)["']/g);
+      for (const m of importMatches) {
+        const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(rel), m[1]));
+        const parts = resolved.split("/");
+        if (parts[0] === "src" && parts.length >= 2 && forbidSet.has(parts[1])) {
+          errors.push(
+            `[LAYER-BOUNDARY] ${rel}: layer "${rule.fromPrefix}" cannot import "${resolved}" (forbidden target "${parts[1]}")`,
+          );
+        }
+      }
     }
   }
 
-  // UX consistency: zero native <select> in web/src/**/*.tsx
-  if (rel.startsWith("web/src/") && rel.endsWith(".tsx") && !isTest) {
-    if (/<select\b/.test(content)) {
-      errors.push(`[UX-DROPDOWN] ${rel}: native <select> found; use unified <Dropdown> component instead`);
+  // Configurable forbidden code patterns (e.g., UX consistency)
+  if (!isTest) {
+    for (const pat of FORBIDDEN_PATTERNS) {
+      if (pat.includePrefix && !rel.startsWith(pat.includePrefix)) continue;
+      if (pat.includeExt && !rel.endsWith(pat.includeExt)) continue;
+      const rx = new RegExp(pat.regex);
+      if (rx.test(content)) {
+        errors.push(`[${pat.id}] ${rel}: ${pat.message}`);
+      }
     }
+  }
+}
+
+// Optional staged-file hygiene check (used by .githooks/pre-commit)
+if (CHECK_STAGED && !UPDATE_BASELINE) {
+  try {
+    const out = execFileSync("git", ["diff", "--cached", "--name-only", "--diff-filter=ACMR"], {
+      cwd: ROOT,
+      encoding: "utf8",
+    });
+    const staged = out
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    for (const f of staged) {
+      for (const rx of FORBIDDEN_STAGED_PATTERNS) {
+        if (rx.test(f)) {
+          errors.push(`[STAGED-HYGIENE] ${f}: blocked by forbidden staged path rule (${rx})`);
+          break;
+        }
+      }
+    }
+  } catch {
+    // ignore if not inside a git worktree
   }
 }
 
@@ -94,7 +142,9 @@ if (UPDATE_BASELINE) {
 }
 
 const legacyCount = Object.keys(legacyCeilings).length;
-console.log(`Architecture check scanned ${files.length} files (${totalLines} lines, ${legacyCount} legacy files tracked).`);
+console.log(
+  `Architecture check scanned ${files.length} files (${totalLines} lines, ${legacyCount} legacy files tracked).`,
+);
 
 if (errors.length > 0) {
   console.error(`\nArchitecture violations (${errors.length}):`);

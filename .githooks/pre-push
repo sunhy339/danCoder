@@ -1,0 +1,13 @@
+#!/usr/bin/env sh
+set -eu
+
+echo "[pre-push] Running full architecture guardrails..."
+npm run check:arch
+
+echo "[pre-push] Running full build (backend + web)..."
+npm run build
+
+echo "[pre-push] Running unit & integration test suite..."
+npx vitest run --testTimeout=20000
+
+echo "[pre-push] ✓ All pre-push gates passed."

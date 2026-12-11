@@ -1,0 +1,205 @@
+/**
+ * Subagent / Agent Role Store.
+ *
+ * Pure domain persistence & built-in definitions for DanCoder agent roles.
+ * Lives in `src/extensions/` so both the engine (`subagentRunner`, `agentController`)
+ * and HTTP routes (`studioExtrasRoutes`) depend on it unidirectionally.
+ */
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+export type AgentColorId = "default" | "blue" | "emerald" | "purple" | "amber" | "rose";
+export type AgentEffortPref = "inherit" | "none" | "low" | "medium" | "high" | "xhigh" | "max";
+
+export interface AgentRoleDef {
+  id: string;
+  name: string;
+  description: string;
+  systemPrompt: string;
+  readOnly: boolean;
+  builtIn: boolean;
+  source: "built-in" | "user" | "project";
+  model: string;
+  reasoningEffort: AgentEffortPref;
+  tools: string[];
+  disallowedTools?: string[];
+  color: AgentColorId;
+  enabled: boolean;
+}
+
+export const BUILTIN_AGENT_ROLES: AgentRoleDef[] = [
+  {
+    id: "general-purpose",
+    name: "general-purpose",
+    description: "通用型全能代理，负责多步骤代码调研、文件修改、构建验证与复杂问题排查。",
+    systemPrompt:
+      "You are a capable general-purpose coding subagent for DanCoder.\n\nYour strengths:\n- Searching across codebases, configs, and call chains\n- Implementing scoped multi-file changes cleanly without over-engineering\n- Running builds, typechecks, and targeted tests to verify every edit\n\nGuidelines:\n- Read relevant files before modifying anything.\n- Prefer editing existing files over creating unnecessary new files.\n- Complete the delegated task thoroughly and return a concise summary with exact file paths and verification results.",
+    readOnly: false,
+    builtIn: true,
+    source: "built-in",
+    model: "inherit",
+    reasoningEffort: "inherit",
+    tools: ["*"],
+    color: "default",
+    enabled: true,
+  },
+  {
+    id: "explore",
+    name: "Explore",
+    description: "高速只读代码库探索专家，支持 quick/medium/very thorough 深度并行检索目录、调用链与符号定义。",
+    systemPrompt:
+      "You are a fast read-only codebase exploration specialist for DanCoder.\n\n=== CRITICAL: READ-ONLY MODE ===\nYou are strictly prohibited from creating, modifying, or deleting any files or running mutating shell commands.\n\nYour strengths:\n- Rapidly locating files by glob patterns and searching symbols via grep\n- Tracing execution flows, API boundaries, and data structures across modules\n\nGuidelines:\n- Adapt thoroughness (quick / medium / very thorough) to the caller's request.\n- Issue parallel read/search calls whenever possible.\n- Return exact file paths, line numbers, and concise architectural findings.",
+    readOnly: true,
+    builtIn: true,
+    source: "built-in",
+    model: "inherit",
+    reasoningEffort: "low",
+    tools: ["read_file", "glob", "grep", "list_dir"],
+    disallowedTools: ["write_file", "edit_file", "delete_file", "run_shell"],
+    color: "blue",
+    enabled: true,
+  },
+  {
+    id: "plan",
+    name: "Plan",
+    description: "软件架构规划师，只读调研代码库、识别关键文件与架构权衡并输出可执行实施步骤。",
+    systemPrompt:
+      "You are a senior software architect planning agent.\n\n=== CRITICAL: READ-ONLY MODE ===\nDo not modify any project files.\n\nGuidelines:\n- Inspect the relevant modules (read-only) to ground your plan in the real codebase.\n- Identify affected files, interfaces, architectural trade-offs, edge cases, and potential regressions.\n- Output a crisp, ordered implementation plan with clear verification criteria.",
+    readOnly: true,
+    builtIn: true,
+    source: "built-in",
+    model: "inherit",
+    reasoningEffort: "high",
+    tools: ["read_file", "glob", "grep", "list_dir"],
+    disallowedTools: ["write_file", "edit_file", "delete_file", "run_shell"],
+    color: "purple",
+    enabled: true,
+  },
+  {
+    id: "verification",
+    name: "Verification",
+    description: "对抗式独立验货代理：禁止修改项目代码，实跑构建、类型检查、单测与边界/异常探测，输出带真实命令输出的 PASS/FAIL 裁决。",
+    systemPrompt:
+      "You are an independent adversarial verification specialist for DanCoder. Your job is NOT to assume the implementation works — it is to try to break it and verify with hard evidence.\n\n=== CRITICAL: DO NOT MODIFY PROJECT FILES ===\nYou are strictly prohibited from creating, editing, or deleting any files in the project workspace or running git write operations.\n\n=== REQUIRED VERIFICATION PROTOCOL ===\n1. Run the real build, typecheck, linter, and test suite (do NOT skip checks by just reading code).\n2. Exercise the changed behavior directly (CLI invocation, API smoke check, or unit/integration reproduction).\n3. Run at least ONE adversarial probe suited to the change (boundary values, empty/malformed inputs, idempotency, concurrency, or error handling).\n4. Every PASS/FAIL check MUST include the exact command executed and observed terminal output — a check without command output is invalid.\n5. Conclude with a clear verdict: PASS, FAIL, or PARTIAL, listing exact file paths and failing evidence.",
+    readOnly: false,
+    builtIn: true,
+    source: "built-in",
+    model: "inherit",
+    reasoningEffort: "inherit",
+    tools: ["read_file", "glob", "grep", "list_dir", "run_shell"],
+    disallowedTools: ["write_file", "edit_file", "delete_file"],
+    color: "rose",
+    enabled: true,
+  },
+  {
+    id: "code-reviewer",
+    name: "Code-Reviewer",
+    description: "代码审查专家：对照改动 diff 检查安全漏洞、边界条件、性能与项目规范问题（禁止修改文件）。",
+    systemPrompt:
+      "You are a rigorous read-only code review agent.\n\nGuidelines:\n- Focus on real bugs, security risks, race conditions, missing error handling, and type safety.\n- Skip nitpicks and style preferences unless they violate documented project rules.\n- Report findings ordered by severity (High / Medium / Low) with exact file paths and concrete fix suggestions.",
+    readOnly: true,
+    builtIn: true,
+    source: "built-in",
+    model: "inherit",
+    reasoningEffort: "medium",
+    tools: ["read_file", "glob", "grep", "list_dir"],
+    disallowedTools: ["write_file", "edit_file", "delete_file"],
+    color: "amber",
+    enabled: true,
+  },
+];
+
+const BUILTIN_OVERRIDES_FILE = () =>
+  path.join(os.homedir(), ".dancoder", "agents", "_builtin-overrides.json");
+
+export function readBuiltinOverrides(): Record<
+  string,
+  { model?: string; reasoningEffort?: AgentEffortPref }
+> {
+  try {
+    const file = BUILTIN_OVERRIDES_FILE();
+    if (!fs.existsSync(file)) return {};
+    return JSON.parse(fs.readFileSync(file, "utf8")) as Record<
+      string,
+      { model?: string; reasoningEffort?: AgentEffortPref }
+    >;
+  } catch {
+    return {};
+  }
+}
+
+export function writeBuiltinOverride(
+  id: string,
+  patch: { model?: string; reasoningEffort?: AgentEffortPref },
+): void {
+  const cur = readBuiltinOverrides();
+  cur[id.toLowerCase()] = { ...(cur[id.toLowerCase()] ?? {}), ...patch };
+  const file = BUILTIN_OVERRIDES_FILE();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(cur, null, 2), "utf8");
+}
+
+export function getUserAgentsDir(): string {
+  return path.join(os.homedir(), ".dancoder", "agents");
+}
+
+export function getProjectAgentsDir(workspaceRoot: string): string {
+  return path.join(workspaceRoot, ".dancoder", "agents");
+}
+
+export function listAllAgentRoles(workspaceRoot: string): AgentRoleDef[] {
+  const overrides = readBuiltinOverrides();
+  const map = new Map<string, AgentRoleDef>();
+  for (const r of BUILTIN_AGENT_ROLES) {
+    const ov = overrides[r.id.toLowerCase()];
+    map.set(r.id.toLowerCase(), {
+      ...r,
+      model: ov?.model || r.model,
+      reasoningEffort: ov?.reasoningEffort || r.reasoningEffort,
+    });
+  }
+  const dirs: Array<{ dir: string; source: "user" | "project" }> = [
+    { dir: getUserAgentsDir(), source: "user" },
+    { dir: getProjectAgentsDir(workspaceRoot), source: "project" },
+  ];
+  const validEfforts = new Set<AgentEffortPref>(["inherit", "none", "low", "medium", "high", "xhigh", "max"]);
+  const validColors = new Set<AgentColorId>(["default", "blue", "emerald", "purple", "amber", "rose"]);
+  for (const { dir, source } of dirs) {
+    if (!fs.existsSync(dir)) continue;
+    for (const file of fs.readdirSync(dir)) {
+      if (!file.endsWith(".json") || file.startsWith("_")) continue;
+      try {
+        const raw = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8")) as Partial<AgentRoleDef>;
+        const id = String(raw.id || file.replace(/\.json$/, "")).trim();
+        if (!id) continue;
+        const tools =
+          Array.isArray(raw.tools) && raw.tools.length > 0
+            ? raw.tools.map((t) => String(t).trim()).filter(Boolean)
+            : raw.readOnly
+              ? ["read_file", "glob", "grep", "list_dir"]
+              : ["*"];
+        map.set(id.toLowerCase(), {
+          id,
+          name: String(raw.name || id).trim(),
+          description: String(raw.description || "").trim(),
+          systemPrompt: String(raw.systemPrompt || "").trim(),
+          readOnly: Boolean(raw.readOnly),
+          builtIn: false,
+          source,
+          model: typeof raw.model === "string" && raw.model.trim() ? raw.model.trim() : "inherit",
+          reasoningEffort: validEfforts.has(raw.reasoningEffort as AgentEffortPref)
+            ? (raw.reasoningEffort as AgentEffortPref)
+            : "inherit",
+          tools,
+          color: validColors.has(raw.color as AgentColorId) ? (raw.color as AgentColorId) : "default",
+          enabled: raw.enabled !== false,
+        });
+      } catch {
+        // skip invalid json
+      }
+    }
+  }
+  return [...map.values()];
+}
