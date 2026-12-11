@@ -35,12 +35,20 @@ type QuickMode = "ask" | "translate" | "explain_error" | "summarize" | "polish" 
 
 interface PetConfig {
   enabled: boolean;
-  skinType: "sprite" | "custom";
+  skinType: "orange-cat" | "sprite" | "custom";
   skinPath?: string;
   skinName?: string;
   hotkey: string;
   pomodoroMinutes: number;
 }
+
+const CAT_MOOD_GIFS: Record<PetMood, string> = {
+  idle: "/pet-cat/idle.gif",
+  thinking: "/pet-cat/thinking.gif",
+  busy: "/pet-cat/busy.gif",
+  happy: "/pet-cat/happy.gif",
+  alert: "/pet-cat/alert.gif",
+};
 
 interface QuickImage {
   path: string;
@@ -204,7 +212,7 @@ export const DesktopPetApp: React.FC = () => {
   // Config & skin
   const [petConfig, setPetConfig] = useState<PetConfig>({
     enabled: true,
-    skinType: "sprite",
+    skinType: "orange-cat",
     hotkey: "Alt+Space",
     pomodoroMinutes: 25,
   });
@@ -312,6 +320,11 @@ export const DesktopPetApp: React.FC = () => {
 
   useEffect(() => {
     void loadMeta();
+    // Preload all 5 orange cat state GIFs for 0ms instant mood transitions
+    Object.values(CAT_MOOD_GIFS).forEach((src) => {
+      const img = new Image();
+      img.src = src;
+    });
   }, [loadMeta]);
 
   // Listen to main Harness SSE status so pet reflects background work
@@ -711,17 +724,20 @@ export const DesktopPetApp: React.FC = () => {
     flashNotice("请在桌面端选择本地皮肤图片");
   }, [flashNotice]);
 
-  const handleResetSkin = useCallback(async () => {
-    const res = await fetch("/api/pet/config", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ skinType: "sprite" }),
-    });
-    if (res.ok) {
-      setPetConfig((prev) => ({ ...prev, skinType: "sprite" }));
-      flashNotice("已恢复默认小精灵");
-    }
-  }, [flashNotice]);
+  const handleSelectSkinPreset = useCallback(
+    async (skinType: "orange-cat" | "sprite") => {
+      const res = await fetch("/api/pet/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ skinType }),
+      });
+      if (res.ok) {
+        setPetConfig((prev) => ({ ...prev, skinType }));
+        flashNotice(skinType === "orange-cat" ? "已切换为橘猫动态助手" : "已切换为极简小精灵", "success");
+      }
+    },
+    [flashNotice],
+  );
 
   // Native window drag handlers on the pet avatar
   const onAvatarMouseDown = (e: React.MouseEvent) => {
@@ -1206,30 +1222,66 @@ export const DesktopPetApp: React.FC = () => {
               {/* Skin Switcher */}
               <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold text-zinc-700">桌宠外观换肤（PNG / GIF / WebP / SVG）</span>
-                  {petConfig.skinType === "custom" && (
-                    <button
-                      type="button"
-                      onClick={() => void handleResetSkin()}
-                      className="text-[10.5px] text-zinc-500 hover:text-zinc-900 cursor-pointer"
-                    >
-                      恢复默认
-                    </button>
-                  )}
-                </div>
-                <div className="mt-2 flex items-center justify-between gap-2">
-                  <span className="truncate text-[11px] text-zinc-500">
-                    当前：{petConfig.skinType === "custom" ? petConfig.skinName || "自定义图片" : "默认灵动小精灵"}
-                  </span>
+                  <span className="text-[11px] font-semibold text-zinc-700">桌宠外观与多状态皮肤</span>
                   <button
                     type="button"
                     onClick={() => void handlePickSkin()}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[10.5px] font-medium text-zinc-700 hover:bg-zinc-100 cursor-pointer"
                   >
-                    <Upload className="h-3 w-3" />
-                    <span>选择皮肤</span>
+                    <Upload className="h-2.5 w-2.5" />
+                    <span>自定义图片</span>
                   </button>
                 </div>
+                <div className="mt-2 grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleSelectSkinPreset("orange-cat")}
+                    className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium cursor-pointer ${
+                      petConfig.skinType === "orange-cat"
+                        ? "border-amber-400 bg-amber-50 text-amber-900"
+                        : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100"
+                    }`}
+                  >
+                    🐱 橘猫动态 (5态)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSelectSkinPreset("sprite")}
+                    className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium cursor-pointer ${
+                      petConfig.skinType === "sprite"
+                        ? "border-indigo-400 bg-indigo-50 text-indigo-900"
+                        : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100"
+                    }`}
+                  >
+                    🤖 极简小精灵
+                  </button>
+                </div>
+                {petConfig.skinType === "orange-cat" && (
+                  <div className="mt-2 flex items-center justify-between gap-1">
+                    {(
+                      [
+                        { id: "idle", label: "揣手" },
+                        { id: "thinking", label: "思考" },
+                        { id: "busy", label: "敲代码" },
+                        { id: "happy", label: "开心" },
+                        { id: "alert", label: "摇铃" },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setMood(m.id)}
+                        className={`flex-1 rounded-md border px-1 py-0.5 text-[10px] cursor-pointer ${
+                          mood === m.id
+                            ? "border-amber-400 bg-amber-100/80 font-semibold text-amber-900"
+                            : "border-zinc-200 bg-white text-zinc-500 hover:bg-zinc-100"
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* App Controls */}
@@ -1274,19 +1326,28 @@ export const DesktopPetApp: React.FC = () => {
       <div
         onMouseDown={onAvatarMouseDown}
         title="点击展开/收起 · 按住拖动位置 · 拖入文件/图片秒处理 · Alt+Space 呼出"
-        className="relative flex h-[92px] w-[92px] cursor-grab items-center justify-center active:cursor-grabbing"
+        className="relative flex h-[106px] w-[106px] cursor-grab items-center justify-center active:cursor-grabbing"
       >
         {petConfig.skinType === "custom" && petConfig.skinPath ? (
           <img
             src={`/api/pet/skin?v=${skinVer}`}
             alt="DanCoder Pet"
             draggable={false}
-            className={`h-[84px] w-[84px] select-none rounded-2xl object-contain drop-shadow-[0_8px_16px_rgba(15,23,42,0.22)] transition-transform duration-200 ${
+            className={`h-[96px] w-[96px] select-none rounded-2xl object-contain drop-shadow-[0_8px_16px_rgba(15,23,42,0.22)] transition-transform duration-200 ${
               mood === "alert" ? "animate-bounce" : dragOver ? "scale-110 ring-2 ring-emerald-400" : "hover:scale-105"
             }`}
           />
-        ) : (
+        ) : petConfig.skinType === "sprite" ? (
           <SpriteAvatar mood={mood} blinking={blinking} dragOver={dragOver} />
+        ) : (
+          <img
+            src={CAT_MOOD_GIFS[mood]}
+            alt={`橘猫助手 (${mood})`}
+            draggable={false}
+            className={`h-[104px] w-[104px] select-none object-contain drop-shadow-[0_6px_14px_rgba(15,23,42,0.24)] transition-transform duration-200 ${
+              dragOver ? "scale-110" : "hover:scale-105"
+            }`}
+          />
         )}
       </div>
     </div>

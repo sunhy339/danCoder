@@ -1062,7 +1062,7 @@ export const GeneralPreferencesCard: React.FC = () => {
   const [searxngDraft, setSearxngDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [petEnabled, setPetEnabled] = useState(false);
-  const [petSkinLabel, setPetSkinLabel] = useState("默认灵动小精灵");
+  const [petSkinLabel, setPetSkinLabel] = useState("橘猫动态助手（5态）");
 
   useEffect(() => {
     fetch("/api/general/config")
@@ -1084,7 +1084,11 @@ export const GeneralPreferencesCard: React.FC = () => {
         if (d?.config) {
           setPetEnabled(Boolean(d.config.enabled));
           setPetSkinLabel(
-            d.config.skinType === "custom" ? d.config.skinName || "自定义皮肤" : "默认灵动小精灵",
+            d.config.skinType === "custom"
+              ? d.config.skinName || "自定义皮肤"
+              : d.config.skinType === "sprite"
+                ? "极简小精灵"
+                : "橘猫动态助手（5态）",
           );
         }
       })
@@ -1265,23 +1269,23 @@ export const GeneralPreferencesCard: React.FC = () => {
               >
                 选择皮肤图片
               </button>
-              {petSkinLabel !== "默认灵动小精灵" && (
+              {petSkinLabel !== "橘猫动态助手（5态）" && (
                 <button
                   type="button"
                   onClick={async () => {
                     const res = await fetch("/api/pet/config", {
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ skinType: "sprite" }),
+                      body: JSON.stringify({ skinType: "orange-cat" }),
                     });
                     if (res.ok) {
-                      setPetSkinLabel("默认灵动小精灵");
-                      toast.success("已恢复默认灵动小精灵");
+                      setPetSkinLabel("橘猫动态助手（5态）");
+                      toast.success("已切换为橘猫动态助手（5态）");
                     }
                   }}
                   className="rounded-lg px-2.5 py-1.5 text-[12px] text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer whitespace-nowrap"
                 >
-                  恢复默认
+                  恢复橘猫动态
                 </button>
               )}
             </div>

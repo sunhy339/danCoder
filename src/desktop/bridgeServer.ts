@@ -59,6 +59,9 @@ function getMimeType(filePath: string): string {
   if (ext === ".css") return "text/css; charset=utf-8";
   if (ext === ".svg") return "image/svg+xml";
   if (ext === ".png") return "image/png";
+  if (ext === ".gif") return "image/gif";
+  if (ext === ".webp") return "image/webp";
+  if (ext === ".jpg" || ext === ".jpeg") return "image/jpeg";
   if (ext === ".json") return "application/json; charset=utf-8";
   return "application/octet-stream";
 }

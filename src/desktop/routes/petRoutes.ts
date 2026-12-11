@@ -12,7 +12,7 @@ import {
 
 export interface DesktopPetConfig {
   enabled: boolean;
-  skinType: "sprite" | "custom";
+  skinType: "orange-cat" | "sprite" | "custom";
   skinPath?: string;
   skinName?: string;
   model?: string;
@@ -25,7 +25,7 @@ export interface DesktopPetConfig {
 
 const DEFAULT_PET_CONFIG: DesktopPetConfig = {
   enabled: false,
-  skinType: "sprite",
+  skinType: "orange-cat",
   hotkey: "Alt+Space",
   pomodoroMinutes: 25,
 };
@@ -56,7 +56,12 @@ export function loadPetConfig(): DesktopPetConfig {
     const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as Partial<DesktopPetConfig>;
     return {
       enabled: Boolean(parsed.enabled),
-      skinType: parsed.skinType === "custom" ? "custom" : "sprite",
+      skinType:
+        parsed.skinType === "custom"
+          ? "custom"
+          : parsed.skinType === "sprite"
+            ? "sprite"
+            : "orange-cat",
       skinPath: typeof parsed.skinPath === "string" && parsed.skinPath.trim() ? parsed.skinPath.trim() : undefined,
       skinName: typeof parsed.skinName === "string" && parsed.skinName.trim() ? parsed.skinName.trim() : undefined,
       model: typeof parsed.model === "string" && parsed.model.trim() ? parsed.model.trim() : undefined,
@@ -82,7 +87,9 @@ export function savePetConfig(patch: Partial<DesktopPetConfig>): DesktopPetConfi
   const next: DesktopPetConfig = {
     ...cur,
     ...(typeof patch.enabled === "boolean" ? { enabled: patch.enabled } : {}),
-    ...(patch.skinType === "sprite" || patch.skinType === "custom" ? { skinType: patch.skinType } : {}),
+    ...(patch.skinType === "orange-cat" || patch.skinType === "sprite" || patch.skinType === "custom"
+      ? { skinType: patch.skinType }
+      : {}),
     ...(patch.skinPath !== undefined ? { skinPath: patch.skinPath?.trim() || undefined } : {}),
     ...(patch.skinName !== undefined ? { skinName: patch.skinName?.trim() || undefined } : {}),
     ...(patch.model !== undefined ? { model: patch.model?.trim() || undefined } : {}),
