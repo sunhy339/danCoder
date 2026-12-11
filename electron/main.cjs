@@ -271,50 +271,102 @@ function registerIpcHandlers() {
     }
   });
 
-  ipcMain.handle("dancoder:clipboard-read", () => {
+  ipcMain.handle("dancoder:clipboard-read", async () => {
     try {
-      return clipboard.readText() || "";
+      const text = await clipboard.readText();
+      return typeof text === "string" ? text : "";
     } catch {
       return "";
     }
   });
 
-  ipcMain.handle("dancoder:clipboard-write", (_event, text) => {
+  ipcMain.handle("dancoder:clipboard-write", async (_event, text) => {
     try {
-      clipboard.writeText(typeof text === "string" ? text : String(text ?? ""));
+      await clipboard.writeText(typeof text === "string" ? text : String(text ?? ""));
       return true;
     } catch {
       return false;
     }
   });
 
-  ipcMain.handle("dancoder:clipboard-read-image", () => {
+  ipcMain.handle("dancoder:clipboard-read-image", async () => {
     try {
-      const img = clipboard.readImage();
-      if (!img || img.isEmpty()) return null;
-      const size = img.getSize();
-      return {
-        dataUrl: img.toDataURL(),
-        width: size.width,
-        height: size.height,
-      };
+      // Legacy Electron (< 45) sync API
+      if (typeof clipboard.readImage === "function") {
+        const img = clipboard.readImage();
+        if (img && !img.isEmpty()) {
+          const size = img.getSize();
+          return { dataUrl: img.toDataURL(), width: size.width, height: size.height };
+        }
+      }
+      // Electron 45+ async Web Clipboard API
+      if (typeof clipboard.read === "function") {
+        const imageMimes = ["image/png", "image/jpeg", "image/webp", "image/bmp"];
+        for (const mime of imageMimes) {
+          if (typeof clipboard.has === "function") {
+            const exists = await clipboard.has(mime).catch(() => false);
+            if (!exists) continue;
+          }
+          const items = await clipboard.read(mime).catch(() => []);
+          if (!Array.isArray(items) || items.length === 0) continue;
+          for (const item of items) {
+            if (item && typeof item.getType === "function") {
+              const matchedMime =
+                Array.isArray(item.types) && item.types.includes(mime)
+                  ? mime
+                  : Array.isArray(item.types)
+                    ? item.types.find((t) => t.startsWith("image/"))
+                    : mime;
+              if (!matchedMime) continue;
+              const blob = await item.getType(matchedMime);
+              const buf = Buffer.from(await blob.arrayBuffer());
+              if (buf.length === 0) continue;
+              const img = nativeImage.createFromBuffer(buf);
+              if (img && !img.isEmpty()) {
+                const size = img.getSize();
+                return {
+                  dataUrl:
+                    matchedMime === "image/png" || matchedMime === "image/jpeg" || matchedMime === "image/webp"
+                      ? `data:${matchedMime};base64,${buf.toString("base64")}`
+                      : img.toDataURL(),
+                  width: size.width,
+                  height: size.height,
+                };
+              }
+            }
+          }
+        }
+      }
+      return null;
     } catch {
       return null;
     }
   });
 
   // Ultra-lightweight clipboard preview (no PNG/base64 encoding) for real-time live polling
-  ipcMain.handle("dancoder:clipboard-preview", () => {
+  ipcMain.handle("dancoder:clipboard-preview", async () => {
     try {
-      const formats = clipboard.availableFormats();
-      if (formats.some((f) => f.startsWith("image/"))) {
-        const img = clipboard.readImage();
-        if (img && !img.isEmpty()) {
-          const size = img.getSize();
-          return { kind: "image", summary: `截屏图片 (${size.width}×${size.height})` };
+      // Legacy Electron (< 45)
+      if (typeof clipboard.availableFormats === "function" && typeof clipboard.readImage === "function") {
+        const formats = clipboard.availableFormats();
+        if (formats.some((f) => f.startsWith("image/"))) {
+          const img = clipboard.readImage();
+          if (img && !img.isEmpty()) {
+            const size = img.getSize();
+            return { kind: "image", summary: `截屏图片 (${size.width}×${size.height})` };
+          }
+        }
+      } else if (typeof clipboard.has === "function") {
+        // Electron 45+ async API — zero-encoding check
+        const imageMimes = ["image/png", "image/jpeg", "image/webp", "image/bmp"];
+        for (const mime of imageMimes) {
+          if (await clipboard.has(mime).catch(() => false)) {
+            return { kind: "image", summary: "截屏图片（就绪，点下方按钮直接识别）" };
+          }
         }
       }
-      const text = (clipboard.readText() || "").trim();
+      const rawText = await clipboard.readText();
+      const text = (typeof rawText === "string" ? rawText : "").trim();
       if (text) {
         const oneLine = text.replace(/\s+/g, " ");
         return { kind: "text", summary: oneLine.length > 42 ? `${oneLine.slice(0, 42)}…` : oneLine };
