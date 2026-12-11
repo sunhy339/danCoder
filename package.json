@@ -18,6 +18,8 @@
     "dist:win:portable": "npm run build && electron-builder --win portable",
     "dist:mac": "npm run build && electron-builder --mac",
     "typecheck": "tsc --noEmit && tsc -p web/tsconfig.json --noEmit",
+    "check:arch": "node scripts/check-arch.mjs",
+    "check": "npm run typecheck && npm run check:arch && npm test",
     "test": "vitest run",
     "eval": "tsx src/eval/evalRunner.ts",
     "eval:harness": "tsx src/eval/evalRunner.ts --suite=harness",

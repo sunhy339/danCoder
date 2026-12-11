@@ -1,1167 +1,79 @@
-import { execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { z } from "zod";
 import type { AcpAgentConfig, ImageAttachment, LLMProvider, ToolDefinition } from "../contracts/types.js";
-import { collectAssistantStep } from "../core/llmProvider.js";
 import { AcpClient, type AcpPromptResult, type AcpSessionUpdateEvent } from "./acpProtocol.js";
+import {
+  BUILTIN_ACP_WORKFLOWS,
+  DEFAULT_ACP_AGENTS,
+  NodeExecutorRegistry,
+  WorkflowStore,
+  budgetTextValue,
+  buildExternalAcpByokEnv,
+  buildPermissionPrefix,
+  classifyWorkflowError,
+  createAcpWorkflowTools,
+  extractWorkspaceImages,
+  formatPipelineReportMarkdown as formatPipelineReportMarkdownImpl,
+  formatStructuredValue,
+  generateWorkflowFromDescription as generateWorkflowFromDescriptionImpl,
+  getWorkspaceGitDelta,
+  getWorkspaceGitSnapshot,
+  isBlockedPrivateHost,
+  isCommandAvailable,
+  parsePipeShorthand,
+  renderNodePrompt,
+  runShellCommand,
+  sanitizeWorkflowId,
+  sleepAbortable,
+  validateWorkflowDag,
+  type AcpAgentStatus,
+  type AcpHarnessHooks,
+  type AcpNodePermissionMode,
+  type AcpNodeRunResult,
+  type AcpPipelineProgressEvent,
+  type AcpPipelineRunReport,
+  type AcpProviderCredentials,
+  type AcpStartInputField,
+  type AcpWorkflowDefinition,
+  type AcpWorkflowNode,
+  type AcpWorkflowNodeKind,
+  type LocalDanCoderRunner,
+  type LocalReviewRunner,
+  type LocalToolRunner,
+  type WorkflowErrorClassification,
+  type WorkflowNodeExecutor,
+  type WorkspaceGitSnapshot,
+} from "../workflow/index.js";
 
-export interface AcpAgentStatus extends AcpAgentConfig {
-  builtin: boolean;
-  available: boolean;
-  active: boolean;
-}
-
-export type AcpWorkflowNodeKind =
-  | "start"
-  | "agent"
-  | "shell"
-  | "approval"
-  | "condition"
-  | "loop"
-  | "merge"
-  | "end"
-  | "tool"
-  | "review"
-  | "iteration"
-  | "image_gen"
-  | "http"
-  | "subworkflow";
-
-export type AcpNodePermissionMode = "chat" | "readonly" | "workspace-write" | "auto";
-
-export interface AcpStartInputField {
-  key: string;
-  label: string;
-  type: "text" | "textarea" | "select" | "boolean" | "file";
-  defaultValue?: string;
-  options?: string[];
-  placeholder?: string;
-}
-
-export interface AcpWorkflowNode {
-  id: string;
-  name: string;
-  /** Node execution type (default: "agent"). */
-  kind?: AcpWorkflowNodeKind;
-  /** Target harness id: "dancoder" | "claude-code" | "codex" | "gemini" | "antigravity" | custom ACP id */
-  agent: string;
-  /** Optional fallback harness id automatically used when primary agent fails (e.g. unauthenticated or unavailable). */
-  fallbackAgent?: string;
-  promptTemplate: string;
-  dependsOn?: string[];
-  /** Optional branch port mapping from upstream condition nodes: { [upstreamId]: "true" | "false" }. */
-  dependsOnBranches?: Record<string, "true" | "false">;
-  continueOnError?: boolean;
-  timeoutMs?: number;
-  /** Automatic retries on failure (0..3). */
-  retries?: number;
-  /** Optional relative/absolute working directory override. */
-  cwd?: string;
-  /** Execution permission hint for agent nodes. */
-  permissionMode?: AcpNodePermissionMode;
-  /** Structured input schema when kind === "start". */
-  inputSchema?: AcpStartInputField[];
-  /** Shell command when kind === "shell". Supports {{goal}}, {{input.<key>}}, {{node.<id>.output}}. */
-  shellCommand?: string;
-  /** Human approval prompt when kind === "approval". */
-  approvalPrompt?: string;
-  /** Optional explicit context variable reference (e.g. "{{node.design.text}}" or "{{node.code.git_diff}}"). */
-  contextVariable?: string;
-  /** Optional explicit variable reference for condition evaluation (default: "{{prev_output}}"). */
-  conditionVariable?: string;
-  /** Condition pattern when kind === "condition". */
-  conditionPattern?: string;
-  /** Condition match mode when kind === "condition" (default: "contains"). */
-  conditionMode?:
-    | "contains"
-    | "not_contains"
-    | "regex"
-    | "non_empty"
-    | "equals"
-    | "not_equals"
-    | "gt"
-    | "lt"
-    | "is_true"
-    | "is_false";
-  /** Loop self-healing settings when kind === "loop". */
-  loopMaxIterations?: number;
-  loopVerifyCommand?: string;
-  loopStopPattern?: string;
-  /** Parallel merge strategy when kind === "merge". */
-  mergeStrategy?: "concat" | "first_success" | "json";
-  /** End node output action when kind === "end". */
-  outputFilePath?: string;
-  /** Deterministic tool / MCP call settings when kind === "tool". */
-  toolName?: string;
-  toolArgsJson?: string;
-  /** Adversarial code review settings when kind === "review". */
-  reviewRef?: string;
-  reviewStaged?: boolean;
-  /** Batch Map/Iteration settings when kind === "iteration". */
-  iterationSplit?: "lines" | "json_array" | "comma";
-  iterationConcurrency?: number;
-  iterationMaxItems?: number;
-  /** Image generation settings when kind === "image_gen". */
-  imageSize?: string;
-  imageOutputPath?: string;
-  /** Vision image attachment settings for kind === "agent" (default: enabled). */
-  visionEnabled?: boolean;
-  visionVariable?: string;
-  /** Bounded cross-node loopback settings when kind === "condition". */
-  loopbackTargetNodeId?: string;
-  loopbackBranch?: "true" | "false";
-  loopbackMaxRounds?: number;
-  /** Lightweight HTTP / Webhook request settings when kind === "http". */
-  httpMethod?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-  httpUrl?: string;
-  httpHeadersJson?: string;
-  httpBodyTemplate?: string;
-  httpAllowLocal?: boolean;
-  /** Sub-workflow template id when kind === "subworkflow". */
-  subWorkflowId?: string;
-  /** Optional provider name override when agent === "dancoder". */
-  provider?: string;
-  /** Optional model name override when agent === "dancoder". */
-  model?: string;
-  /** Optional persisted canvas coordinates for the visual DAG editor. */
-  position?: { x: number; y: number };
-}
-
-export interface AcpWorkflowDefinition {
-  id: string;
-  name: string;
-  description?: string;
-  nodes: AcpWorkflowNode[];
-  builtin?: boolean;
-}
-
-export interface AcpNodeRunResult {
-  nodeId: string;
-  name: string;
-  agent: string;
-  status: "done" | "error" | "skipped";
-  output: string;
-  /** Rendered input / prompt / command actually received by this node (truncated to 8KB for UI inspection). */
-  renderedInput?: string;
-  /** Real-time step-by-step progress log lines emitted while this node ran. */
-  progressLogs?: string[];
-  /** Typed structured output fields produced by this node (e.g. text, changed_files, git_diff, exit_code, passed). */
-  outputs?: Record<string, unknown>;
-  /** Optional workspace-relative file path written by an End node. */
-  outputFilePath?: string;
-  error?: string;
-  durationMs: number;
-  sessionId?: string;
-  /** Evaluated branch for kind === "condition" ("true" | "false"). */
-  branchResult?: "true" | "false";
-  /** Actual iterations executed for kind === "loop" or "iteration". */
-  iterations?: number;
-  /** True when output was reused from a pinned/cached value (Resume / Pin Data). */
-  pinned?: boolean;
-}
-
-export interface AcpPipelineRunReport {
-  runId: string;
-  workflowId?: string;
-  workflowName: string;
-  goal: string;
-  /** Snapshot of structured Start-node inputs used for this run (enables one-click reproduction). */
-  inputs?: Record<string, string>;
-  /** Final deliverable output (from the End node or the last completed node). */
-  finalOutput?: string;
-  createdAt: number;
-  durationMs: number;
-  ok: boolean;
-  /** True while intermediate waves are still executing (incremental checkpoint persisted to disk). */
-  inProgress?: boolean;
-  nodes: AcpNodeRunResult[];
-}
-
-export type AcpPipelineProgressEvent =
-  | { type: "pipeline_start"; runId: string; workflowId?: string; workflowName: string; totalNodes: number }
-  | { type: "node_start"; nodeId: string; name: string; agent: string }
-  | { type: "node_progress"; nodeId: string; message: string; iteration?: number; maxIterations?: number }
-  | { type: "node_waiting_approval"; runId: string; nodeId: string; name: string; prompt: string; upstreamPreview: string }
-  | { type: "node_done"; result: AcpNodeRunResult }
-  | { type: "node_error"; result: AcpNodeRunResult }
-  | { type: "node_skipped"; result: AcpNodeRunResult }
-  | { type: "pipeline_done"; report: AcpPipelineRunReport };
-
-export type LocalDanCoderRunner = (
-  prompt: string,
-  abortSignal?: AbortSignal,
-  opts?: {
-    provider?: string;
-    model?: string;
-    cwd?: string;
-    permissionMode?: AcpNodePermissionMode;
-    images?: ImageAttachment[];
-    onProgress?: (message: string) => void;
-  },
-) => Promise<{ text: string; sessionId?: string }>;
-
-export type LocalToolRunner = (
-  toolName: string,
-  args: Record<string, unknown>,
-  abortSignal?: AbortSignal,
-) => Promise<{ ok: boolean; output: string }>;
-
-export type LocalReviewRunner = (opts: {
-  ref?: string;
-  staged?: boolean;
-  abortSignal?: AbortSignal;
-}) => Promise<{ ok: boolean; markdown: string }>;
-
-export interface AcpProviderCredentials {
-  name: string;
-  apiKey: string;
-  baseUrl: string;
-  defaultModel?: string;
-  protocol?: string;
-}
-
-export interface AcpHarnessHooks {
-  runTool?: LocalToolRunner;
-  runReview?: LocalReviewRunner;
-  resolveProviderCredentials?: (providerName?: string) => AcpProviderCredentials | null;
-  onProgressBroadcast?: (ev: AcpPipelineProgressEvent) => void;
-}
-
-export const DEFAULT_ACP_AGENTS: AcpAgentConfig[] = [
-  {
-    id: "dancoder",
-    name: "DanCoder（内置 Harness）",
-    description: "本地内置 DanCoder Agent，零进程开销，完整复用本地工具、记忆与技能",
-    permissionPolicy: "auto-allow",
-  },
-  {
-    id: "claude-code",
-    name: "Claude Code (ACP)",
-    description: "Anthropic Claude Code 原生 Harness（通过 @zed-industries/claude-code-acp 桥接）",
-    command: "npx",
-    args: ["-y", "@zed-industries/claude-code-acp"],
-    permissionPolicy: "auto-allow",
-    timeoutMs: 180_000,
-  },
-  {
-    id: "codex",
-    name: "OpenAI Codex CLI (ACP)",
-    description: "OpenAI Codex CLI 原生 Harness（通过 @zed-industries/codex-acp 桥接）",
-    command: "npx",
-    args: ["-y", "@zed-industries/codex-acp"],
-    permissionPolicy: "auto-allow",
-    timeoutMs: 180_000,
-  },
-  {
-    id: "gemini",
-    name: "Gemini CLI (原生 ACP)",
-    description: "Google Gemini CLI 原生 ACP 模式（gemini --experimental-acp）",
-    command: "gemini",
-    args: ["--experimental-acp"],
-    permissionPolicy: "auto-allow",
-    timeoutMs: 180_000,
-  },
-  {
-    id: "antigravity",
-    name: "Antigravity (ACP)",
-    description: "Google Antigravity CLI / 自定义本地 ACP 适配器（可在 config.acpAgents 中自定义命令）",
-    command: "agy",
-    args: ["acp"],
-    permissionPolicy: "auto-allow",
-    timeoutMs: 180_000,
-  },
-];
-
-export const BUILTIN_ACP_WORKFLOWS: AcpWorkflowDefinition[] = [
-  {
-    id: "quick-start",
-    name: "极简入门（输入 → AI 处理 → 输出）",
-    description: "最简洁的 3 步流程：输入需求，由 AI 处理并直接输出结果，适合作为任意自定义流程的起点",
-    builtin: true,
-    nodes: [
-      {
-        id: "start",
-        name: "开始输入",
-        kind: "start",
-        agent: "dancoder",
-        promptTemplate: "",
-      },
-      {
-        id: "ai_step",
-        name: "AI 处理",
-        kind: "agent",
-        agent: "dancoder",
-        permissionMode: "workspace-write",
-        dependsOn: ["start"],
-        promptTemplate: "请完成以下任务并给出清晰简洁的结果：\n\n{{goal}}",
-      },
-      {
-        id: "end",
-        name: "结束输出",
-        kind: "end",
-        agent: "dancoder",
-        dependsOn: ["ai_step"],
-        promptTemplate: "{{node.ai_step.output}}",
-      },
-    ],
-  },
-  {
-    id: "self-healing-dev",
-    name: "自愈研发闭环（设计 → 写测修循环 → 条件分流 → 交付）",
-    description: "包含 Start 表单、Loop 自动写代码+跑测试+失败打回修复、IF/ELSE 双出口分流与 End 输出报告",
-    builtin: true,
-    nodes: [
-      {
-        id: "start",
-        name: "需求输入",
-        kind: "start",
-        agent: "dancoder",
-        promptTemplate: "",
-        inputSchema: [
-          { key: "scope", label: "改动范围/模块", type: "text", defaultValue: "src/", placeholder: "例如：src/auth" },
-          { key: "style", label: "代码风格要求", type: "select", defaultValue: "最小侵入式改动", options: ["最小侵入式改动", "彻底重构优化", "仅补全测试"] },
-        ],
-      },
-      {
-        id: "design",
-        name: "架构师出方案",
-        kind: "agent",
-        agent: "dancoder",
-        permissionMode: "readonly",
-        dependsOn: ["start"],
-        promptTemplate: "请针对目标在 `{{input.scope}}` 范围内按「{{input.style}}」策略输出简洁技术方案：\n\n{{goal}}",
-      },
-      {
-        id: "dev_loop",
-        name: "自愈编码与测试循环",
-        kind: "loop",
-        agent: "dancoder",
-        permissionMode: "workspace-write",
-        dependsOn: ["design"],
-        continueOnError: true,
-        loopMaxIterations: 3,
-        loopVerifyCommand: "npm test",
-        promptTemplate: "请基于方案完成编码实现。若为重试轮次（第 {{loop.iteration}} 轮），请优先修复以下测试报错：\n\n[上次验证报错]\n{{loop.last_error}}\n\n[原始目标]\n{{goal}}\n\n[技术方案]\n{{node.design.output}}",
-      },
-      {
-        id: "gate",
-        name: "结果分流 (IF / ELSE)",
-        kind: "condition",
-        agent: "dancoder",
-        dependsOn: ["dev_loop"],
-        promptTemplate: "",
-        conditionVariable: "{{node.dev_loop.passed}}",
-        conditionMode: "is_true",
-        conditionPattern: "",
-      },
-      {
-        id: "review_ok",
-        name: "通过 → 交付审查",
-        kind: "agent",
-        agent: "dancoder",
-        permissionMode: "readonly",
-        dependsOn: ["gate"],
-        dependsOnBranches: { gate: "true" },
-        contextVariable: "{{node.dev_loop.git_diff}}",
-        promptTemplate: "测试已通过，请结合上方代码 Diff 与循环总结做发布前复核并整理交付要点：\n\n{{node.dev_loop.text}}",
-      },
-      {
-        id: "fallback_diag",
-        name: "未通过 → 根因诊断",
-        kind: "agent",
-        agent: "dancoder",
-        permissionMode: "readonly",
-        dependsOn: ["gate"],
-        dependsOnBranches: { gate: "false" },
-        promptTemplate: "自愈循环未完全通过，请分析残余失败原因并给出人工介入建议：\n\n{{node.dev_loop.output}}",
-      },
-      {
-        id: "end",
-        name: "汇总交付",
-        kind: "end",
-        agent: "dancoder",
-        dependsOn: ["review_ok", "fallback_diag"],
-        promptTemplate: "# 研发流水线交付报告\n\n目标：{{goal}}\n\n{{prev_output}}",
-      },
-    ],
-  },
-  {
-    id: "parallel-review",
-    name: "并行双视角代码审查（Shell → 并行 → Merge → End）",
-    description: "采集 Git 变更后并行执行安全审查与架构审查，由 Merge 聚合后输出最终报告",
-    builtin: true,
-    nodes: [
-      {
-        id: "start",
-        name: "审查入口",
-        kind: "start",
-        agent: "dancoder",
-        promptTemplate: "",
-      },
-      {
-        id: "git_diff",
-        name: "采集 Git 变更",
-        kind: "shell",
-        agent: "dancoder",
-        dependsOn: ["start"],
-        promptTemplate: "",
-        shellCommand: "git status --short",
-        timeoutMs: 30_000,
-      },
-      {
-        id: "sec_review",
-        name: "安全与边界审查",
-        kind: "agent",
-        agent: "dancoder",
-        permissionMode: "readonly",
-        dependsOn: ["git_diff"],
-        promptTemplate: "请聚焦安全漏洞、权限越界与异常处理审查当前变更：\n\n[审查目标]\n{{goal}}\n\n[变更概览]\n{{node.git_diff.output}}",
-      },
-      {
-        id: "arch_review",
-        name: "逻辑与架构审查",
-        kind: "agent",
-        agent: "dancoder",
-        permissionMode: "readonly",
-        dependsOn: ["git_diff"],
-        promptTemplate: "请聚焦业务逻辑漏洞、状态一致性与性能审查当前变更：\n\n[审查目标]\n{{goal}}\n\n[变更概览]\n{{node.git_diff.output}}",
-      },
-      {
-        id: "merge_reviews",
-        name: "合并两路审查",
-        kind: "merge",
-        agent: "dancoder",
-        dependsOn: ["sec_review", "arch_review"],
-        mergeStrategy: "concat",
-        promptTemplate: "",
-      },
-      {
-        id: "end",
-        name: "生成审查结论",
-        kind: "end",
-        agent: "dancoder",
-        dependsOn: ["merge_reviews"],
-        promptTemplate: "# 并行双视角代码审查报告\n\n{{node.merge_reviews.output}}",
-      },
-    ],
-  },
-  {
-    id: "design-code-review",
-    name: "多 Harness 协同（Gemini → 人工确认 → Claude → 测试 → Codex）",
-    description: "跨 CLI Harness 经典流水线，含人工方案审批门控与 Shell 自动测试",
-    builtin: true,
-    nodes: [
-      {
-        id: "design",
-        name: "架构与方案设计",
-        kind: "agent",
-        agent: "gemini",
-        permissionMode: "readonly",
-        promptTemplate: "请针对以下目标调研当前代码库并输出简洁可执行的技术设计方案：\n\n{{goal}}",
-      },
-      {
-        id: "approve_plan",
-        name: "人工确认方案",
-        kind: "approval",
-        agent: "dancoder",
-        dependsOn: ["design"],
-        promptTemplate: "",
-        approvalPrompt: "请审阅上游技术设计方案，确认无误后点击「通过并继续」进入编码阶段。",
-      },
-      {
-        id: "implement",
-        name: "编码实现",
-        kind: "agent",
-        agent: "claude-code",
-        permissionMode: "workspace-write",
-        retries: 1,
-        dependsOn: ["approve_plan"],
-        promptTemplate: "请严格基于以下设计方案完成代码实现与单元测试：\n\n[原始目标]\n{{goal}}\n\n[设计方案]\n{{node.design.output}}",
-      },
-      {
-        id: "run_tests",
-        name: "自动测试门禁",
-        kind: "shell",
-        agent: "dancoder",
-        dependsOn: ["implement"],
-        promptTemplate: "",
-        shellCommand: "npm test",
-        timeoutMs: 120_000,
-      },
-      {
-        id: "review",
-        name: "对抗代码审查",
-        kind: "agent",
-        agent: "codex",
-        permissionMode: "readonly",
-        dependsOn: ["run_tests"],
-        promptTemplate: "请对当前实现进行严格的安全、边界条件与回归审查：\n\n[原始目标]\n{{goal}}\n\n[测试输出]\n{{node.run_tests.output}}",
-      },
-    ],
-  },
-  {
-    id: "ai-image-asset",
-    name: "AI 生图素材流水线（提示词润色 → 图片生成 → 下游交付）",
-    description: "纯推理扩写高质量画面提示词，调用生图节点产出图片文件，并将 image_path 与 markdown 传给下游使用",
-    builtin: true,
-    nodes: [
-      {
-        id: "start",
-        name: "素材需求",
-        kind: "start",
-        agent: "dancoder",
-        promptTemplate: "",
-        inputSchema: [
-          {
-            key: "style",
-            label: "美术风格",
-            type: "select",
-            defaultValue: "精致现代扁平插画",
-            options: ["精致现代扁平插画", "暗黑赛博朋克", "奇幻卡牌厚涂", "极简苹果产品摄影"],
-          },
-          { key: "save_path", label: "保存路径（可选）", type: "text", defaultValue: "", placeholder: "留空自动生成到 assets/" },
-        ],
-      },
-      {
-        id: "prompt_polish",
-        name: "提示词扩写",
-        kind: "agent",
-        agent: "dancoder",
-        permissionMode: "chat",
-        dependsOn: ["start"],
-        promptTemplate:
-          "请将以下视觉需求扩写成一段高质量、细节丰富的英文绘画提示词（仅输出最终英文提示词本身，不要解释）：\n\n主题：{{goal}}\n风格：{{input.style}}",
-      },
-      {
-        id: "gen_img",
-        name: "图片生成",
-        kind: "image_gen",
-        agent: "dancoder",
-        dependsOn: ["prompt_polish"],
-        imageSize: "1024x1024",
-        imageOutputPath: "{{input.save_path}}",
-        promptTemplate: "{{node.prompt_polish.text}}",
-      },
-      {
-        id: "end",
-        name: "图文交付",
-        kind: "end",
-        agent: "dancoder",
-        dependsOn: ["gen_img"],
-        promptTemplate:
-          "### 🎨 已生成图片素材\n\n{{node.gen_img.markdown}}\n\n- **工作区路径**：`{{node.gen_img.image_path}}`\n- **使用提示词**：`{{node.gen_img.prompt}}`",
-      },
-    ],
-  },
-];
-
-function sanitizeWorkflowId(raw: string): string {
-  return raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 60);
-}
-
-function isCommandAvailable(command: string): boolean {
-  if (!command) return false;
-  if (path.isAbsolute(command)) {
-    return fs.existsSync(command);
-  }
-  try {
-    const checker = process.platform === "win32" ? "where" : "which";
-    execFileSync(checker, [command], {
-      stdio: ["ignore", "ignore", "ignore"],
-      timeout: 1500,
-      windowsHide: true,
-    });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Validates DAG structure (unique IDs, valid dependency refs, acyclic via Kahn's algorithm).
- */
-export function validateWorkflowDag(nodes: readonly AcpWorkflowNode[]): { ok: boolean; error?: string } {
-  if (nodes.length === 0) {
-    return { ok: false, error: "Workflow must contain at least one node." };
-  }
-  const byId = new Map<string, AcpWorkflowNode>();
-  for (const n of nodes) {
-    if (!n.id?.trim()) return { ok: false, error: "Every workflow node must have a non-empty id." };
-    if (byId.has(n.id)) return { ok: false, error: `Duplicate workflow node id: "${n.id}".` };
-    byId.set(n.id, n);
-  }
-
-  const inDegree = new Map<string, number>();
-  const dependents = new Map<string, string[]>();
-  for (const n of nodes) {
-    inDegree.set(n.id, 0);
-    dependents.set(n.id, []);
-  }
-  for (const n of nodes) {
-    for (const dep of n.dependsOn ?? []) {
-      if (!byId.has(dep)) {
-        return { ok: false, error: `Node "${n.id}" depends on unknown node "${dep}".` };
-      }
-      if (dep === n.id) {
-        return { ok: false, error: `Node "${n.id}" cannot depend on itself.` };
-      }
-      inDegree.set(n.id, (inDegree.get(n.id) ?? 0) + 1);
-      dependents.get(dep)!.push(n.id);
-    }
-  }
-
-  const queue: string[] = [];
-  for (const [id, deg] of inDegree.entries()) {
-    if (deg === 0) queue.push(id);
-  }
-  let visited = 0;
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
-    visited += 1;
-    for (const next of dependents.get(cur) ?? []) {
-      const nextDeg = (inDegree.get(next) ?? 1) - 1;
-      inDegree.set(next, nextDeg);
-      if (nextDeg === 0) queue.push(next);
-    }
-  }
-  if (visited !== nodes.length) {
-    return { ok: false, error: "Workflow DAG contains a dependency cycle." };
-  }
-  // Validate bounded loopback edges on condition nodes: target must exist and be an upstream ancestor of the condition node
-  const isAncestor = (candidateAncestor: string, nodeId: string): boolean => {
-    const seen = new Set<string>();
-    const stack = [...(byId.get(nodeId)?.dependsOn ?? [])];
-    while (stack.length > 0) {
-      const cur = stack.pop()!;
-      if (cur === candidateAncestor) return true;
-      if (seen.has(cur)) continue;
-      seen.add(cur);
-      for (const p of byId.get(cur)?.dependsOn ?? []) stack.push(p);
-    }
-    return false;
-  };
-  for (const n of nodes) {
-    const target = n.loopbackTargetNodeId?.trim();
-    if (!target) continue;
-    if ((n.kind ?? "agent") !== "condition") {
-      return { ok: false, error: `Only condition nodes may declare loopbackTargetNodeId (node "${n.id}").` };
-    }
-    if (!byId.has(target)) {
-      return { ok: false, error: `Condition node "${n.id}" loopbackTargetNodeId "${target}" does not exist.` };
-    }
-    if (!isAncestor(target, n.id)) {
-      return {
-        ok: false,
-        error: `Condition node "${n.id}" loopbackTargetNodeId "${target}" must be an upstream ancestor of "${n.id}".`,
-      };
-    }
-  }
-  return { ok: true };
-}
-
-const IMAGE_EXT_MIME: Record<string, string> = {
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".webp": "image/webp",
-  ".gif": "image/gif",
+export {
+  BUILTIN_ACP_WORKFLOWS,
+  DEFAULT_ACP_AGENTS,
+  budgetTextValue,
+  buildExternalAcpByokEnv,
+  classifyWorkflowError,
+  extractWorkspaceImages,
+  parsePipeShorthand,
+  validateWorkflowDag,
 };
-
-export function extractWorkspaceImages(
-  sources: readonly string[],
-  workspaceRoot: string,
-  maxImages = 4,
-  maxBytesPerImage = 6 * 1024 * 1024,
-): { images: ImageAttachment[]; skipped: string[] } {
-  const candidates: string[] = [];
-  const mdRe = /!\[[^\]]*\]\(([^)\r\n]+?\.(?:png|jpe?g|webp|gif))\)/gi;
-  // Support Unicode/CJK filenames and paths (not ASCII-only)
-  const plainRe = /(?:^|[\s`"'(\[=：:,，;；])([^\s`"'()\[\]=：:,，;；]+?\.(?:png|jpe?g|webp|gif))(?=$|[\s`"')\]|,，;；])/gim;
-  for (const src of sources) {
-    if (!src) continue;
-    const trimmed = src.trim();
-    // Direct whole-line / single-entry path (preserves filenames with spaces & Unicode, e.g. from sys.files)
-    for (const line of trimmed.split(/\r?\n/)) {
-      const cleanLine = line.trim().replace(/^["'`]|["'`]$/g, "");
-      if (/\.(?:png|jpe?g|webp|gif)$/i.test(cleanLine) && !/^https?:\/\//i.test(cleanLine)) {
-        candidates.push(cleanLine);
-      }
-    }
-    for (const m of src.matchAll(mdRe)) {
-      if (m[1]) candidates.push(m[1].trim());
-    }
-    for (const m of src.matchAll(plainRe)) {
-      if (m[1]) candidates.push(m[1].trim());
-    }
-  }
-
-  const rootResolved = path.resolve(workspaceRoot);
-  const seen = new Set<string>();
-  const images: ImageAttachment[] = [];
-  const skipped: string[] = [];
-
-  for (const raw of candidates) {
-    if (/^https?:\/\//i.test(raw) || raw.startsWith("data:")) continue;
-    const cleaned = raw.replace(/^file:\/\/\/?/i, "").trim();
-    const abs = path.isAbsolute(cleaned) ? path.resolve(cleaned) : path.resolve(rootResolved, cleaned);
-    const rel = path.relative(rootResolved, abs);
-    if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) continue;
-    const normKey = abs.toLowerCase();
-    if (seen.has(normKey)) continue;
-    seen.add(normKey);
-    if (!fs.existsSync(abs)) continue;
-    const ext = path.extname(abs).toLowerCase();
-    const mimeType = IMAGE_EXT_MIME[ext];
-    if (!mimeType) continue;
-    try {
-      const stat = fs.statSync(abs);
-      if (!stat.isFile()) continue;
-      if (stat.size > maxBytesPerImage) {
-        skipped.push(`${rel.replace(/\\/g, "/")} (超过 6MB)`);
-        continue;
-      }
-      if (images.length >= maxImages) {
-        skipped.push(`${rel.replace(/\\/g, "/")} (超出 ${maxImages} 张上限)`);
-        continue;
-      }
-      const b64 = fs.readFileSync(abs).toString("base64");
-      images.push({
-        path: rel.replace(/\\/g, "/"),
-        mimeType,
-        dataUrl: `data:${mimeType};base64,${b64}`,
-      });
-    } catch {
-      // ignore unreadable file
-    }
-  }
-  return { images, skipped };
-}
-
-export function buildExternalAcpByokEnv(
-  agentId: string,
-  creds: { apiKey: string; baseUrl: string; model?: string; protocol?: string },
-): Record<string, string> {
-  const cleanUrl = (creds.baseUrl || "").trim().replace(/\/+$/, "");
-  const anthropicBase = cleanUrl.replace(/\/v1$/i, "");
-  const model = (creds.model || "").trim();
-  const key = (creds.apiKey || "").trim();
-  const env: Record<string, string> = {};
-  if (!key) return env;
-
-  if (agentId === "claude-code") {
-    env.ANTHROPIC_API_KEY = key;
-    if (anthropicBase) env.ANTHROPIC_BASE_URL = anthropicBase;
-    if (model) {
-      env.ANTHROPIC_MODEL = model;
-      env.ANTHROPIC_DEFAULT_OPUS_MODEL = model;
-      env.ANTHROPIC_DEFAULT_SONNET_MODEL = model;
-      env.ANTHROPIC_DEFAULT_HAIKU_MODEL = model;
-      env.ANTHROPIC_SMALL_FAST_MODEL = model;
-    }
-    env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1";
-    return env;
-  }
-  if (agentId === "codex") {
-    env.OPENAI_API_KEY = key;
-    if (cleanUrl) env.OPENAI_BASE_URL = cleanUrl;
-    if (model) env.CODEX_MODEL = model;
-    return env;
-  }
-  if (agentId === "gemini") {
-    env.GEMINI_API_KEY = key;
-    const geminiBase = cleanUrl.replace(/\/(?:v1beta|v1)$/i, "");
-    if (geminiBase && !/generativelanguage\.googleapis\.com/i.test(geminiBase)) {
-      env.GOOGLE_GEMINI_BASE_URL = geminiBase;
-    }
-    if (model) env.GEMINI_MODEL = model;
-    return env;
-  }
-  // Custom external ACP agent: expose standard keys cleanly
-  env.OPENAI_API_KEY = key;
-  if (cleanUrl) env.OPENAI_BASE_URL = cleanUrl;
-  env.ANTHROPIC_API_KEY = key;
-  if (anthropicBase) env.ANTHROPIC_BASE_URL = anthropicBase;
-  env.GEMINI_API_KEY = key;
-  if (model) env.DANCODER_ACP_MODEL = model;
-  return env;
-}
-
-function isBlockedPrivateHost(hostname: string): boolean {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (
-    !h ||
-    h === "localhost" ||
-    h === "::1" ||
-    h === "::" ||
-    h === "0.0.0.0" ||
-    h === "metadata.google.internal" ||
-    h === "metadata" ||
-    h.endsWith(".local") ||
-    h.endsWith(".internal")
-  ) {
-    return true;
-  }
-  // IPv6 private/link-local/ULA/IPv4-mapped ranges (e.g. ::ffff:127.0.0.1 / ::ffff:7f00:1 / fe80:: / fc00:: / fd00::)
-  if (h.includes(":")) {
-    if (h.startsWith("::ffff:") || h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd") || h === "::1" || h === "::") {
-      return true;
-    }
-  }
-  if (/^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h) || /^169\.254\./.test(h) || /^0\./.test(h)) return true;
-  const m172 = /^172\.(\d+)\./.exec(h);
-  if (m172) {
-    const second = Number(m172[1]);
-    if (second >= 16 && second <= 31) return true;
-  }
-  // CGNAT 100.64.0.0/10
-  const m100 = /^100\.(\d+)\./.exec(h);
-  if (m100) {
-    const second = Number(m100[1]);
-    if (second >= 64 && second <= 127) return true;
-  }
-  return false;
-}
-
-/**
- * Parses shorthand chain syntax:
- *   "gemini -> claude-code -> codex :: 实现登录限流"
- */
-export function parsePipeShorthand(raw: string): { agents: string[]; goal: string } | null {
-  const sepIdx = raw.indexOf("::");
-  if (sepIdx === -1) return null;
-  const chainPart = raw.slice(0, sepIdx).trim();
-  const goal = raw.slice(sepIdx + 2).trim();
-  if (!chainPart || !goal) return null;
-  const agents = chainPart
-    .split(/\s*->\s*/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (agents.length === 0) return null;
-  return { agents, goal };
-}
-
-function formatStructuredValue(val: unknown): string {
-  if (val === undefined || val === null) return "";
-  if (typeof val === "string") return val;
-  if (typeof val === "number" || typeof val === "boolean") return String(val);
-  if (Array.isArray(val)) {
-    return val.map((item) => (typeof item === "string" ? item : JSON.stringify(item))).join("\n");
-  }
-  try {
-    return JSON.stringify(val, null, 2);
-  } catch {
-    return String(val);
-  }
-}
-
-export interface WorkflowErrorClassification {
-  retryable: boolean;
-  category: "auth" | "config" | "timeout" | "rate_limit" | "network" | "unknown";
-  hint: string;
-}
-
-export function classifyWorkflowError(errMsg: string): WorkflowErrorClassification {
-  const m = String(errMsg || "");
-  if (
-    /authentication required|not logged in|please run \/login|api key is missing|not configured|unauthorized|invalid[_\s-]?api[_\s-]?key|\b401\b|\b403\b|未登录|鉴权失败|登录/i.test(
-      m,
-    )
-  ) {
-    return {
-      retryable: false,
-      category: "auth",
-      hint: "外部底座未登录或缺少凭证（非瞬时故障，已跳过无效重试；可在节点设置中配置备选底座 fallbackAgent）",
-    };
-  }
-  if (
-    /unknown acp agent|not found|enoent|未指定|越出工作区|未配置支持生图|invalid acp workflow|找不到子工作流|工具未注册|does not exist/i.test(
-      m,
-    )
-  ) {
-    return {
-      retryable: false,
-      category: "config",
-      hint: "节点配置或环境缺失（非瞬时故障，请修正节点配置或前置环境）",
-    };
-  }
-  if (/\b429\b|rate[_\s-]?limit|too many requests|quota exceeded/i.test(m)) {
-    return { retryable: true, category: "rate_limit", hint: "触发上游限流，将退避后重试" };
-  }
-  if (/timed?\s*out|etimedout|超时/i.test(m)) {
-    return { retryable: true, category: "timeout", hint: "执行超时，将退避后重试" };
-  }
-  if (/\b50[234]\b|econnreset|econnrefused|fetch failed|socket hang up|empty response|network/i.test(m)) {
-    return { retryable: true, category: "network", hint: "网络或上游服务瞬时抖动，将退避后重试" };
-  }
-  return { retryable: true, category: "unknown", hint: "遇到临时错误，将退避后重试" };
-}
-
-function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
-  if (ms <= 0) return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new Error("Pipeline aborted."));
-      return;
-    }
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(new Error("Pipeline aborted."));
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
-export function budgetTextValue(val: string, maxChars: number): string {
-  if (!maxChars || val.length <= maxChars) return val;
-  const headLen = Math.floor(maxChars * 0.65);
-  const tailLen = Math.floor(maxChars * 0.25);
-  const omitted = val.length - headLen - tailLen;
-  return `${val.slice(0, headLen)}\n\n...[上下文预算保护：内容过长已智能折叠中间 ${omitted} 字符，保留首尾要点；如需完整源码细节请按路径调用 read_file]...\n\n${val.slice(val.length - tailLen)}`;
-}
-
-interface WorkspaceGitSnapshot {
-  branch: string;
-  changedFiles: string[];
-  diff: string;
-  fileSignatures: Map<string, string>;
-}
-
-function getWorkspaceGitSnapshot(cwd: string): WorkspaceGitSnapshot {
-  try {
-    const branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
-      cwd,
-      encoding: "utf8",
-      timeout: 2500,
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    const statusRaw = execFileSync("git", ["status", "--porcelain"], {
-      cwd,
-      encoding: "utf8",
-      timeout: 2500,
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    const fileSignatures = new Map<string, string>();
-    const changedFiles: string[] = [];
-    for (const rawLine of statusRaw.split(/\r?\n/)) {
-      const line = rawLine.trimEnd();
-      if (!line.trim()) continue;
-      const statusCode = line.slice(0, 2);
-      const fileRel = line.replace(/^\s*[MADRCU?!]{1,2}\s+/, "").trim().replace(/^"|"$/g, "");
-      if (!fileRel) continue;
-      if (changedFiles.length < 60) changedFiles.push(fileRel);
-      let statSig = "";
-      try {
-        const st = fs.statSync(path.resolve(cwd, fileRel));
-        statSig = `${st.size}:${Math.trunc(st.mtimeMs)}`;
-      } catch {
-        statSig = "deleted";
-      }
-      fileSignatures.set(fileRel, `${statusCode}|${statSig}`);
-    }
-    let diff = "";
-    if (changedFiles.length > 0) {
-      const rawDiff = execFileSync("git", ["diff", "--no-color"], {
-        cwd,
-        encoding: "utf8",
-        timeout: 3000,
-        maxBuffer: 256 * 1024,
-        stdio: ["ignore", "pipe", "ignore"],
-      });
-      diff = rawDiff.length > 12_000 ? budgetTextValue(rawDiff, 12_000) : rawDiff;
-    }
-    return { branch, changedFiles, diff, fileSignatures };
-  } catch {
-    return { branch: "", changedFiles: [], diff: "", fileSignatures: new Map() };
-  }
-}
-
-function getWorkspaceGitDelta(cwd: string, preSnap?: WorkspaceGitSnapshot): { branch: string; changedFiles: string[]; diff: string } {
-  const postSnap = getWorkspaceGitSnapshot(cwd);
-  if (!preSnap) {
-    return { branch: postSnap.branch, changedFiles: postSnap.changedFiles, diff: postSnap.diff };
-  }
-  const deltaFiles: string[] = [];
-  for (const [file, sig] of postSnap.fileSignatures.entries()) {
-    if (preSnap.fileSignatures.get(file) !== sig) {
-      deltaFiles.push(file);
-    }
-  }
-  if (deltaFiles.length === 0) {
-    return { branch: postSnap.branch, changedFiles: [], diff: "" };
-  }
-  let diff = "";
-  try {
-    const rawDiff = execFileSync("git", ["diff", "--no-color", "--", ...deltaFiles.slice(0, 40)], {
-      cwd,
-      encoding: "utf8",
-      timeout: 3000,
-      maxBuffer: 256 * 1024,
-      stdio: ["ignore", "pipe", "ignore"],
-    });
-    diff = rawDiff.length > 12_000 ? budgetTextValue(rawDiff, 12_000) : rawDiff;
-  } catch {
-    diff = postSnap.diff;
-  }
-  return { branch: postSnap.branch, changedFiles: deltaFiles.slice(0, 60), diff };
-}
-
-function renderNodePrompt(
-  template: string,
-  goal: string,
-  outputsById: ReadonlyMap<string, string>,
-  directDeps: readonly string[],
-  extra?: {
-    inputs?: Readonly<Record<string, string>>;
-    structuredOutputsById?: ReadonlyMap<string, Record<string, unknown>>;
-    sysContext?: { workspace: string; branch: string; changedFiles: string[]; files?: string[]; chatSummary?: string };
-    contextValue?: string;
-    loopIteration?: number;
-    loopLastError?: string;
-    iterItem?: string;
-    iterIndex?: number;
-    maxVarChars?: number;
-  },
-): string {
-  const budget = (s: string): string => (extra?.maxVarChars ? budgetTextValue(s, extra.maxVarChars) : s);
-  const validDeps = directDeps.filter((id) => outputsById.has(id));
-  const prevOutput =
-    validDeps.length > 0
-      ? validDeps
-          .map((id) => {
-            const val = budget(outputsById.get(id) ?? "");
-            return validDeps.length > 1 ? `### [${id}]\n${val}` : val;
-          })
-          .join("\n\n")
-      : "";
-
-  let rendered = template
-    .replace(/\{\{\s*(?:goal|sys\.goal)\s*\}\}/g, goal)
-    .replace(/\{\{\s*sys\.workspace\s*\}\}/g, extra?.sysContext?.workspace ?? "")
-    .replace(/\{\{\s*sys\.branch\s*\}\}/g, extra?.sysContext?.branch ?? "")
-    .replace(/\{\{\s*sys\.changed_files\s*\}\}/g, (extra?.sysContext?.changedFiles ?? []).join("\n"))
-    .replace(/\{\{\s*sys\.files\s*\}\}/g, (extra?.sysContext?.files ?? []).join("\n"))
-    .replace(/\{\{\s*sys\.chat_summary\s*\}\}/g, budget(extra?.sysContext?.chatSummary ?? ""))
-    .replace(/\{\{\s*context\s*\}\}/g, budget(extra?.contextValue ?? ""))
-    .replace(/\{\{\s*prev_output\s*\}\}/g, prevOutput)
-    .replace(/\{\{\s*loop\.iteration\s*\}\}/g, String(extra?.loopIteration ?? 1))
-    .replace(/\{\{\s*loop\.last_error\s*\}\}/g, budget(extra?.loopLastError ?? ""))
-    .replace(/\{\{\s*iter\.item\s*\}\}/g, extra?.iterItem ?? "")
-    .replace(/\{\{\s*iter\.index\s*\}\}/g, String(extra?.iterIndex ?? 0));
-
-  rendered = rendered.replace(/\{\{\s*node\.([a-zA-Z0-9_-]+)\.([a-zA-Z0-9_-]+)\s*\}\}/g, (_m, id: string, field: string) => {
-    if (field === "output") return budget(outputsById.get(id) ?? "");
-    const bag = extra?.structuredOutputsById?.get(id);
-    if (bag && Object.prototype.hasOwnProperty.call(bag, field)) {
-      return budget(formatStructuredValue(bag[field]));
-    }
-    if (field === "text") return budget(outputsById.get(id) ?? "");
-    return "";
-  });
-
-  rendered = rendered.replace(/\{\{\s*input\.([a-zA-Z0-9_-]+)\s*\}\}/g, (_m, key: string) => {
-    return extra?.inputs?.[key] ?? "";
-  });
-
-  return rendered;
-}
-
-function runShellCommand(
-  command: string,
-  opts: { cwd: string; timeoutMs?: number; abortSignal?: AbortSignal },
-): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-  return new Promise((resolve, reject) => {
-    const isWin = process.platform === "win32";
-    const shell = isWin ? "powershell.exe" : "/bin/sh";
-    const args = isWin ? ["-NoProfile", "-Command", command] : ["-c", command];
-    const child = spawn(shell, args, {
-      cwd: opts.cwd,
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
-
-    const MAX_BUF = 64 * 1024;
-    let stdout = "";
-    let stderr = "";
-    let settled = false;
-
-    const finish = (fn: () => void) => {
-      if (settled) return;
-      settled = true;
-      if (timer) clearTimeout(timer);
-      opts.abortSignal?.removeEventListener("abort", onAbort);
-      fn();
-    };
-
-    const killTree = () => {
-      try {
-        if (isWin && child.pid) {
-          execFileSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore", timeout: 2000 });
-        } else {
-          child.kill("SIGKILL");
-        }
-      } catch {
-        try {
-          child.kill();
-        } catch {
-          // ignore
-        }
-      }
-    };
-
-    const onAbort = () => {
-      killTree();
-      finish(() => reject(new Error("Shell command aborted.")));
-    };
-
-    if (opts.abortSignal?.aborted) {
-      onAbort();
-      return;
-    }
-    opts.abortSignal?.addEventListener("abort", onAbort, { once: true });
-
-    const timeoutMs = Math.max(1000, opts.timeoutMs ?? 120_000);
-    const timer = setTimeout(() => {
-      killTree();
-      finish(() => reject(new Error(`Shell command timed out after ${Math.round(timeoutMs / 1000)}s.`)));
-    }, timeoutMs);
-
-    child.stdout?.on("data", (chunk: Buffer) => {
-      if (stdout.length < MAX_BUF) stdout += chunk.toString("utf8");
-    });
-    child.stderr?.on("data", (chunk: Buffer) => {
-      if (stderr.length < MAX_BUF) stderr += chunk.toString("utf8");
-    });
-    child.on("error", (err) => finish(() => reject(err)));
-    child.on("close", (code) => {
-      finish(() => resolve({ stdout: stdout.trim(), stderr: stderr.trim(), exitCode: code ?? 1 }));
-    });
-  });
-}
-
-function buildPermissionPrefix(mode?: AcpNodePermissionMode): string {
-  if (mode === "chat") {
-    return "[执行模式：纯推理（无工具），请直接基于输入与上下文给出结论，不要调用任何文件或终端工具。]\n\n";
-  }
-  if (mode === "readonly") {
-    return "[权限约束：本节点为只读分析模式，禁止修改文件或执行破坏性命令，仅输出分析与建议。]\n\n";
-  }
-  if (mode === "workspace-write") {
-    return "[权限约束：本节点允许在工作区内修改代码与运行测试，禁止越界操作工作区外文件。]\n\n";
-  }
-  return "";
-}
+export type {
+  AcpAgentStatus,
+  AcpHarnessHooks,
+  AcpNodePermissionMode,
+  AcpNodeRunResult,
+  AcpPipelineProgressEvent,
+  AcpPipelineRunReport,
+  AcpProviderCredentials,
+  AcpStartInputField,
+  AcpWorkflowDefinition,
+  AcpWorkflowNode,
+  AcpWorkflowNodeKind,
+  LocalDanCoderRunner,
+  LocalReviewRunner,
+  LocalToolRunner,
+  WorkflowErrorClassification,
+};
 
 /**
  * Manages built-in + custom ACP harnesses and executes multi-harness DAG node workflows.
@@ -1172,6 +84,8 @@ export class AcpHarnessManager {
   private readonly sessions = new Map<string, string>(); // agentId -> latest sessionId
   private readonly activeRunControllers = new Map<string, AbortController>();
   private readonly pendingApprovals = new Map<string, (decision: { approved: boolean; note?: string }) => void>();
+  private readonly store: WorkflowStore;
+  private readonly executorRegistry = new NodeExecutorRegistry();
 
   constructor(
     private readonly workspaceRoot: string,
@@ -1179,6 +93,7 @@ export class AcpHarnessManager {
     private readonly localRunner?: LocalDanCoderRunner,
     private readonly hooks?: AcpHarnessHooks,
   ) {
+    this.store = new WorkflowStore(workspaceRoot);
     for (const def of DEFAULT_ACP_AGENTS) {
       this.configs.set(def.id, { ...def });
     }
@@ -1186,6 +101,12 @@ export class AcpHarnessManager {
       if (!custom?.id?.trim()) continue;
       this.configs.set(custom.id.trim(), { ...custom, id: custom.id.trim() });
     }
+  }
+
+  /** Register a custom pluggable node executor (Strategy + Registry extension point). */
+  registerNodeExecutor(kind: AcpWorkflowNodeKind | string, executor: WorkflowNodeExecutor): this {
+    this.executorRegistry.register(kind, executor);
+    return this;
   }
 
   listAgents(): AcpAgentStatus[] {
@@ -1398,223 +319,33 @@ export class AcpHarnessManager {
   // Workflow Templates Persistence (.dancoder/workflows/*.json)
   // ============================================================
 
-  private getWorkflowsDir(): string {
-    return path.join(this.workspaceRoot, ".dancoder", "workflows");
-  }
-
-  private getRunsDir(): string {
-    return path.join(this.workspaceRoot, ".dancoder", "acp-runs");
-  }
-
   listWorkflows(): AcpWorkflowDefinition[] {
-    const map = new Map<string, AcpWorkflowDefinition>();
-    for (const wf of BUILTIN_ACP_WORKFLOWS) {
-      map.set(wf.id, wf);
-    }
-    const dir = this.getWorkflowsDir();
-    if (fs.existsSync(dir)) {
-      for (const f of fs.readdirSync(dir)) {
-        if (!f.endsWith(".json")) continue;
-        try {
-          const parsed = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")) as AcpWorkflowDefinition;
-          if (parsed?.id && Array.isArray(parsed.nodes)) {
-            map.set(parsed.id, { ...parsed, builtin: false });
-          }
-        } catch {
-          // ignore corrupt workflow file
-        }
-      }
-    }
-    return [...map.values()];
+    return this.store.listWorkflows();
   }
 
   saveWorkflow(def: AcpWorkflowDefinition): { ok: boolean; workflow?: AcpWorkflowDefinition; error?: string } {
-    const id = sanitizeWorkflowId(def.id || def.name);
-    if (!id) return { ok: false, error: "Workflow id/name must not be empty." };
-    const check = validateWorkflowDag(def.nodes);
-    if (!check.ok) return { ok: false, error: check.error };
-    const saved: AcpWorkflowDefinition = {
-      id,
-      name: def.name?.trim() || id,
-      description: def.description?.trim(),
-      nodes: def.nodes,
-      builtin: false,
-    };
-    const dir = this.getWorkflowsDir();
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify(saved, null, 2), "utf8");
-    return { ok: true, workflow: saved };
+    return this.store.saveWorkflow(def);
   }
 
   deleteWorkflow(workflowId: string): { ok: boolean; error?: string } {
-    const id = sanitizeWorkflowId(workflowId);
-    if (!id) return { ok: false, error: "Invalid workflow id." };
-    const file = path.join(this.getWorkflowsDir(), `${id}.json`);
-    if (!fs.existsSync(file)) {
-      return { ok: false, error: `Custom workflow "${id}" not found (built-in templates cannot be deleted).` };
-    }
-    try {
-      fs.unlinkSync(file);
-      return { ok: true };
-    } catch (err) {
-      return { ok: false, error: (err as Error).message };
-    }
+    return this.store.deleteWorkflow(workflowId);
   }
 
-  /**
-   * Uses an LLM to synthesize a validated multi-harness DAG workflow directly from
-   * a natural-language user description. Unknown agents automatically fall back to "dancoder".
-   */
   async generateWorkflowFromDescription(
     description: string,
     provider: LLMProvider,
     model: string,
     abortSignal?: AbortSignal,
   ): Promise<{ ok: boolean; workflow?: AcpWorkflowDefinition; error?: string }> {
-    const cleanDesc = description.trim();
-    if (!cleanDesc) {
-      return { ok: false, error: "请先输入你想要编排的工作流描述。" };
-    }
-
-    const agents = this.listAgents();
-    const knownAgentIds = new Set(agents.map((a) => a.id));
-    const agentCatalog = agents
-      .map((a) => `- "${a.id}": ${a.name} (${a.available ? "installed/available" : "configured"}) — ${a.description ?? ""}`)
-      .join("\n");
-
-    try {
-      const step = await collectAssistantStep(
-        provider.stream({
-          model,
-          reasoningEffort: "none",
-          stablePrefix: [
-            "You are a DAG Workflow Architect for DanCoder's multi-harness ACP orchestrator.",
-            "Convert the user's natural-language request into a clean, acyclic DAG workflow JSON.",
-            "Rules:",
-            "1. Choose each node's `agent` strictly from the available harness IDs listed below (prefer matching harnesses the user mentions; default to 'dancoder' when unspecified).",
-            "2. Use `dependsOn` to express execution order; independent tasks MUST share the same upstream dependency so they run in parallel.",
-            "3. Every `promptTemplate` should be concise, actionable Chinese (or match user language) and use `{{goal}}`, `{{prev_output}}`, or `{{node.<id>.output}}` to pass context.",
-            "4. Keep 2 to 8 nodes with short snake_case or kebab-case IDs.",
-            '5. Respond STRICTLY with valid JSON: {"id":"short-slug","name":"中文标题","description":"一句话说明","nodes":[{"id":"design","name":"架构设计","agent":"gemini","dependsOn":[],"promptTemplate":"..."}]}',
-          ].join("\n"),
-          messages: [
-            {
-              role: "user",
-              content: `Available Harnesses:\n${agentCatalog}\n\nUser Workflow Request:\n${cleanDesc}`,
-            },
-          ],
-          tools: [],
-          abortSignal,
-        }),
-        {},
-        abortSignal,
-      );
-
-      const raw = step.text.trim();
-      const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
-      const cand = fenced ? fenced[1].trim() : raw;
-      const b1 = cand.indexOf("{");
-      const b2 = cand.lastIndexOf("}");
-      if (b1 === -1 || b2 <= b1) {
-        return { ok: false, error: "模型未返回合法的 JSON 编排结构，请重试或补充描述。" };
-      }
-      const parsed = JSON.parse(cand.slice(b1, b2 + 1)) as Record<string, unknown>;
-      const rawNodes = Array.isArray(parsed.nodes) ? (parsed.nodes as Array<Record<string, unknown>>) : [];
-      if (rawNodes.length === 0) {
-        return { ok: false, error: "生成的编排图不包含任何节点。" };
-      }
-
-      const usedIds = new Set<string>();
-      const nodes: AcpWorkflowNode[] = [];
-      for (let i = 0; i < Math.min(rawNodes.length, 10); i++) {
-        const rn = rawNodes[i];
-        if (!rn || typeof rn !== "object") continue;
-        let id = sanitizeWorkflowId(String(rn.id ?? `node_${i + 1}`)) || `node_${i + 1}`;
-        while (usedIds.has(id)) id = `${id}_${i + 1}`;
-        usedIds.add(id);
-
-        const rawAgent = String(rn.agent ?? "dancoder").trim().toLowerCase();
-        const agent = knownAgentIds.has(rawAgent) ? rawAgent : "dancoder";
-        const name = String(rn.name ?? id).trim().slice(0, 60) || id;
-        const promptTemplate = String(rn.promptTemplate ?? "请完成节点任务：\n\n{{goal}}").trim();
-        const deps = Array.isArray(rn.dependsOn)
-          ? rn.dependsOn.map((d) => sanitizeWorkflowId(String(d ?? ""))).filter(Boolean)
-          : [];
-
-        nodes.push({
-          id,
-          name,
-          agent,
-          dependsOn: deps,
-          promptTemplate,
-          continueOnError: Boolean(rn.continueOnError),
-        });
-      }
-
-      // Drop dangling dependency references before DAG cycle check
-      for (const n of nodes) {
-        n.dependsOn = (n.dependsOn ?? []).filter((d) => usedIds.has(d) && d !== n.id);
-      }
-
-      const dagCheck = validateWorkflowDag(nodes);
-      if (!dagCheck.ok) {
-        return { ok: false, error: `生成的 DAG 存在依赖环路：${dagCheck.error}` };
-      }
-
-      const wfId = sanitizeWorkflowId(String(parsed.id ?? parsed.name ?? `ai-wf-${Date.now()}`)) || `ai-wf-${Date.now()}`;
-      const workflow: AcpWorkflowDefinition = {
-        id: wfId,
-        name: String(parsed.name ?? "AI 生成编排图").trim().slice(0, 60),
-        description: String(parsed.description ?? cleanDesc.slice(0, 120)).trim(),
-        nodes,
-        builtin: false,
-      };
-      return { ok: true, workflow };
-    } catch (err) {
-      return { ok: false, error: `AI 生成编排图失败：${(err as Error).message}` };
-    }
+    return generateWorkflowFromDescriptionImpl(description, this.listAgents(), provider, model, abortSignal);
   }
 
   private persistRunReport(report: AcpPipelineRunReport): void {
-    try {
-      const dir = this.getRunsDir();
-      fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(path.join(dir, `${report.runId}.json`), JSON.stringify(report, null, 2), "utf8");
-      const files = fs
-        .readdirSync(dir)
-        .filter((f) => f.endsWith(".json"))
-        .sort();
-      if (files.length > 30) {
-        for (const old of files.slice(0, files.length - 30)) {
-          try {
-            fs.unlinkSync(path.join(dir, old));
-          } catch {
-            // ignore
-          }
-        }
-      }
-    } catch {
-      // non-fatal
-    }
+    this.store.persistRunReport(report);
   }
 
   listRunHistory(limit = 25): AcpPipelineRunReport[] {
-    const dir = this.getRunsDir();
-    if (!fs.existsSync(dir)) return [];
-    const reports: AcpPipelineRunReport[] = [];
-    for (const f of fs.readdirSync(dir)) {
-      if (!f.endsWith(".json")) continue;
-      try {
-        const parsed = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")) as AcpPipelineRunReport;
-        if (parsed?.runId && Array.isArray(parsed.nodes)) {
-          reports.push(parsed);
-        }
-      } catch {
-        // ignore corrupt run file
-      }
-    }
-    reports.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
-    return reports.slice(0, Math.max(1, limit));
+    return this.store.listRunHistory(limit);
   }
 
   resolveApproval(runId: string, nodeId: string, approved: boolean, note?: string): boolean {
@@ -1691,6 +422,36 @@ export class AcpHarnessManager {
     const clipInput = (s: string): string => (s.length > 8000 ? `${s.slice(0, 8000)}\n...(输入已截断)` : s);
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
+        const customExecutor = this.executorRegistry.get(kind);
+        if (customExecutor) {
+          const customRes = await customExecutor({
+            runId: opts.runId ?? "",
+            node,
+            goal,
+            deps,
+            outputsById,
+            structuredOutputsById: opts.structuredOutputsById ?? new Map(),
+            inputs: opts.inputs,
+            sysContext: baseSysContext,
+            abortSignal: opts.abortSignal,
+            emitProgress,
+            setRenderedInput: (inp) => {
+              lastRenderedInput = clipInput(inp);
+            },
+          });
+          if (!customRes.renderedInput && lastRenderedInput) {
+            customRes.renderedInput = lastRenderedInput;
+          }
+          if (!customRes.progressLogs && progressLogs.length > 0) {
+            customRes.progressLogs = [...progressLogs];
+          }
+          opts.emit?.({
+            type: customRes.status === "error" ? "node_error" : "node_done",
+            result: customRes,
+          });
+          return customRes;
+        }
+
         if (kind === "start") {
           const entries = Object.entries(opts.inputs ?? {}).filter(([, v]) => String(v ?? "").trim() !== "");
           const filesList = baseSysContext.files ?? [];
@@ -3175,199 +1936,11 @@ export class AcpHarnessManager {
   }
 
   formatPipelineReportMarkdown(report: AcpPipelineRunReport): string {
-    const statusIcon = report.ok ? "✅ 全部节点完成" : "⚠️ 部分节点异常/跳过";
-    const changedSet = new Set<string>();
-    for (const n of report.nodes) {
-      const files = n.outputs?.changed_files;
-      if (Array.isArray(files)) {
-        for (const f of files) {
-          if (typeof f === "string" && f.trim()) changedSet.add(f.trim());
-        }
-      }
-    }
-    const endDone = [...report.nodes].reverse().find((n) => n.agent === "end" && n.status === "done");
-    const lastDone = [...report.nodes].reverse().find((n) => n.status === "done");
-    const finalBody = report.finalOutput || (endDone ?? lastDone)?.output || "";
-    const metaPayload = {
-      runId: report.runId,
-      workflowName: report.workflowName,
-      goal: report.goal,
-      ok: report.ok,
-      durationMs: report.durationMs,
-      changedFiles: Array.from(changedSet).slice(0, 40),
-      nodes: report.nodes.map((n) => ({
-        nodeId: n.nodeId,
-        name: n.name,
-        agent: n.agent,
-        status: n.status,
-        durationMs: n.durationMs,
-        error: n.error,
-        progressLogs: n.progressLogs?.slice(-12),
-        preview: (n.output || "").slice(0, 600),
-      })),
-    };
-    const safeJson = JSON.stringify(metaPayload).replace(/-->/g, "--\\>");
-    const lines: string[] = [
-      `<!-- DANCODER_WF_REPORT:${safeJson} -->`,
-      `### ACP 工作流交付：${report.workflowName}`,
-      `- **状态**：${statusIcon} · **总耗时**：${(report.durationMs / 1000).toFixed(1)}s · **节点**：${report.nodes.length} 步`,
-      "",
-      finalBody || "(无最终文本输出)",
-    ];
-    if (changedSet.size > 0) {
-      lines.push("", `**本次涉及文件 (${changedSet.size})**：${Array.from(changedSet).map((f) => `\`${f}\``).join("、")}`);
-    }
-    return lines.join("\n").trim();
+    return formatPipelineReportMarkdownImpl(report);
   }
 
   createTools(): ToolDefinition<any>[] {
-    const delegateTool: ToolDefinition<{
-      agent: string;
-      prompt: string;
-      reuse_session?: boolean;
-      timeout_ms?: number;
-    }> = {
-      name: "delegate_acp_agent",
-      description:
-        "Delegate a task to an external ACP-compliant coding agent harness (e.g. 'claude-code', 'codex', 'gemini', 'antigravity', or custom ACP agent configured in config.acpAgents).",
-      readOnly: false,
-      riskLevel: "moderate",
-      deferred: true,
-      schema: z.object({
-        agent: z.string().min(1),
-        prompt: z.string().min(1),
-        reuse_session: z.boolean().optional(),
-        timeout_ms: z.number().int().min(5000).max(300_000).optional(),
-      }),
-      jsonSchema: {
-        type: "object",
-        properties: {
-          agent: { type: "string", description: "Target ACP harness id (e.g. 'claude-code', 'codex', 'gemini', 'antigravity')" },
-          prompt: { type: "string", description: "Task prompt to send to the target ACP harness" },
-          reuse_session: { type: "boolean", description: "Reuse existing ACP session for this agent (default false)" },
-          timeout_ms: { type: "integer", description: "Optional timeout in ms (default 180000)" },
-        },
-        required: ["agent", "prompt"],
-      },
-      execute: async (args, ctx) => {
-        const res = await this.runAgent(args.agent, args.prompt, {
-          reuseSession: args.reuse_session,
-          timeoutMs: args.timeout_ms,
-          abortSignal: ctx.abortSignal,
-        });
-        const toolSummary =
-          res.toolEvents.length > 0 ? `\n[ACP 工具调用事件: ${res.toolEvents.length} 次]` : "";
-        return {
-          output: `[ACP:${args.agent} · ${res.stopReason} · ${res.durationMs}ms]${toolSummary}\n\n${res.text || "(无文本输出)"}`,
-        };
-      },
-    };
-
-    const savedListHint = this.listWorkflows()
-      .map((w) => `"${w.id}" (${w.name})`)
-      .join(", ");
-
-    const pipelineTool: ToolDefinition<{
-      workflow_id?: string;
-      workflow_name?: string;
-      goal: string;
-      inputs?: Record<string, string>;
-      nodes?: AcpWorkflowNode[];
-    }> = {
-      name: "run_acp_pipeline",
-      description: `Execute a saved or ad-hoc multi-harness DAG workflow (Workflow-as-a-Tool). Prefer passing workflow_id to invoke a saved template directly (available: ${savedListHint || "none"}), or supply custom nodes.`,
-      readOnly: false,
-      riskLevel: "moderate",
-      deferred: true,
-      schema: z.object({
-        workflow_id: z.string().optional(),
-        workflow_name: z.string().optional(),
-        goal: z.string().min(1),
-        inputs: z.record(z.string(), z.string()).optional(),
-        nodes: z
-          .array(
-            z.object({
-              id: z.string().min(1),
-              name: z.string().min(1),
-              agent: z.string().min(1),
-              promptTemplate: z.string().min(1),
-              dependsOn: z.array(z.string()).optional(),
-              continueOnError: z.boolean().optional(),
-              timeoutMs: z.number().int().min(5000).max(300_000).optional(),
-            }),
-          )
-          .min(1)
-          .max(12)
-          .optional(),
-      }),
-      jsonSchema: {
-        type: "object",
-        properties: {
-          workflow_id: {
-            type: "string",
-            description: `Saved workflow template ID or name to execute directly (e.g. ${savedListHint || "self-healing-dev"})`,
-          },
-          workflow_name: { type: "string", description: "Optional workflow name when using ad-hoc nodes" },
-          goal: { type: "string", description: "Overall workflow goal (injected as {{goal}})" },
-          inputs: { type: "object", description: "Optional key-value inputs for Start node form fields" },
-          nodes: {
-            type: "array",
-            description: "Optional custom DAG nodes if workflow_id is omitted",
-            items: {
-              type: "object",
-              properties: {
-                id: { type: "string" },
-                name: { type: "string" },
-                agent: { type: "string" },
-                promptTemplate: { type: "string" },
-                dependsOn: { type: "array", items: { type: "string" } },
-                continueOnError: { type: "boolean" },
-              },
-              required: ["id", "name", "agent", "promptTemplate"],
-            },
-          },
-        },
-        required: ["goal"],
-      },
-      execute: async (args, ctx) => {
-        let resolvedNodes = args.nodes;
-        let resolvedName = args.workflow_name;
-        let resolvedId = args.workflow_id;
-        if (args.workflow_id?.trim()) {
-          const matched = this.listWorkflows().find(
-            (w) => w.id === args.workflow_id!.trim() || w.name === args.workflow_id!.trim(),
-          );
-          if (!matched) {
-            return {
-              output: `找不到编排模板 "${args.workflow_id}"。可用模板：${this.listWorkflows()
-                .map((w) => w.id)
-                .join(", ")}`,
-              isError: true,
-            };
-          }
-          resolvedNodes = matched.nodes;
-          resolvedName = matched.name;
-          resolvedId = matched.id;
-        }
-        if (!resolvedNodes || resolvedNodes.length === 0) {
-          return { output: "请提供 workflow_id 或至少 1 个 nodes 节点。", isError: true };
-        }
-        const report = await this.runPipeline({
-          workflowId: resolvedId,
-          workflowName: resolvedName,
-          goal: args.goal,
-          inputs: args.inputs,
-          nodes: resolvedNodes,
-          abortSignal: ctx.abortSignal,
-        });
-        return {
-          output: this.formatPipelineReportMarkdown(report),
-          isError: !report.ok,
-        };
-      },
-    };
-
-    return [delegateTool, pipelineTool];
+    return createAcpWorkflowTools(this);
   }
 
   cancelActiveRuns(runId?: string): number {
