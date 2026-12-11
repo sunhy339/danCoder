@@ -1,0 +1,279 @@
+import type { DanCoderConfig, LLMProvider, SandboxBackend } from "../contracts/types.js";
+import type { AgentEventBus } from "../core/eventBus.js";
+import { collectAssistantStep } from "../core/llmProvider.js";
+import type { ToolPipeline } from "../tools/toolPipeline.js";
+import { AcpHarnessManager } from "../extensions/acpHarnessManager.js";
+import { formatAdversarialReviewMarkdown, type AdversarialReviewReport } from "../extensions/adversarialReview.js";
+
+export interface AcpHarnessFactoryHost {
+  getConfig: () => DanCoderConfig;
+  getProvider: () => LLMProvider;
+  getSessionId: () => string;
+  getToolPipeline: () => ToolPipeline;
+  getSandbox: () => SandboxBackend;
+  getEventBus: () => AgentEventBus;
+  buildProviderFromParams: (params: {
+    apiKey: string;
+    baseUrl: string;
+    protocol?: DanCoderConfig["protocol"];
+    apiVersion?: string;
+    proxyMode?: DanCoderConfig["proxyMode"];
+    proxyUrl?: string;
+  }) => LLMProvider;
+  runAdversarialReview: (opts?: {
+    mode?: "review" | "ultrareview";
+    target?: string;
+    staged?: boolean;
+  }) => Promise<AdversarialReviewReport>;
+}
+
+export function createAcpHarnessManagerForController(
+  workspaceRoot: string,
+  host: AcpHarnessFactoryHost,
+): AcpHarnessManager {
+  const initCfg = host.getConfig();
+  return new AcpHarnessManager(
+    workspaceRoot,
+    initCfg.acpAgents ?? [],
+    async (prompt, abortSignal, opts) => {
+      const cfg = host.getConfig();
+      let targetProvider: LLMProvider = host.getProvider();
+      let targetModel = opts?.model?.trim() || cfg.model;
+
+      const wantedProviderName = opts?.provider?.trim();
+      if (wantedProviderName) {
+        const matched = (cfg.providers ?? []).find((p) => p.name === wantedProviderName);
+        if (matched && matched.apiKey && matched.baseUrl) {
+          targetProvider = host.buildProviderFromParams({
+            apiKey: matched.apiKey,
+            baseUrl: matched.baseUrl,
+            protocol: matched.protocol,
+            apiVersion: matched.apiVersion,
+            proxyMode: matched.proxyMode ?? cfg.proxyMode,
+            proxyUrl: matched.proxyUrl ?? cfg.proxyUrl,
+          });
+          if (!opts?.model?.trim()) {
+            targetModel = matched.defaultModel || cfg.model;
+          }
+        }
+      }
+
+      const toolPipeline = host.getToolPipeline();
+      const isPureChat = opts?.permissionMode === "chat";
+      const isReadOnly = opts?.permissionMode === "readonly";
+      const allowedToolDefs = isPureChat
+        ? []
+        : toolPipeline.listTools().filter((t) => {
+            if (t.deferred) return false;
+            if (t.name.startsWith("run_acp_") || t.name === "delegate_subagent") return false;
+            return isReadOnly ? Boolean(t.readOnly) : true;
+          });
+      const toolSchemas = allowedToolDefs.map((t) => ({
+        name: t.name,
+        description: t.description,
+        parameters: t.jsonSchema ?? { type: "object", properties: {} },
+      }));
+
+      const messages: Array<{
+        role: "user" | "assistant" | "tool";
+        content: string;
+        images?: Array<{ path: string; mimeType: string; dataUrl: string }>;
+        toolCalls?: Array<{ id: string; name: string; arguments: Record<string, unknown> }>;
+        toolCallId?: string;
+      }> = [
+        {
+          role: "user",
+          content: !isPureChat && opts?.cwd ? `[工作目录] ${opts.cwd}\n\n${prompt}` : prompt,
+          images: opts?.images && opts.images.length > 0 ? opts.images : undefined,
+        },
+      ];
+
+      const maxSteps = isPureChat ? 1 : isReadOnly ? 8 : 14;
+      let lastText = "";
+      let hitStepLimitWithTools = false;
+      const stablePrefix = isPureChat
+        ? "You are DanCoder executing a PURE-REASONING node (no tools attached) inside a workflow. Answer directly, concisely, and accurately based solely on the provided prompt, attached images (if any), and context."
+        : isReadOnly
+          ? "You are DanCoder executing a READ-ONLY node inside a multi-harness ACP workflow. Use read-only tools to inspect real files before answering. Do not modify files."
+          : "You are DanCoder executing a WORKSPACE-WRITE node inside a multi-harness ACP workflow. Use file/edit/shell tools to actually implement and verify changes rather than only describing them.";
+
+      for (let stepIdx = 0; stepIdx < maxSteps; stepIdx += 1) {
+        if (abortSignal?.aborted) break;
+        opts?.onProgress?.(
+          isPureChat
+            ? `纯推理生成中 (${targetModel}${messages[0]?.images?.length ? ` · 含 ${messages[0].images.length} 张图` : ""})...`
+            : `第 ${stepIdx + 1}/${maxSteps} 步：模型思考中 (${targetModel})...`,
+        );
+        let step;
+        try {
+          step = await collectAssistantStep(
+            targetProvider.stream({
+              model: targetModel,
+              reasoningEffort: cfg.reasoningEffort,
+              stablePrefix,
+              messages,
+              tools: toolSchemas,
+              abortSignal,
+            }),
+            {},
+            abortSignal,
+          );
+        } catch (visionErr) {
+          const errMsg = (visionErr as Error).message || String(visionErr);
+          if (
+            stepIdx === 0 &&
+            messages[0]?.images?.length &&
+            /400|415|image|vision|multimodal|unsupported|not support/i.test(errMsg)
+          ) {
+            opts?.onProgress?.("当前模型不支持视觉图片输入，已自动降级为纯文本重试...");
+            delete messages[0].images;
+            step = await collectAssistantStep(
+              targetProvider.stream({
+                model: targetModel,
+                reasoningEffort: cfg.reasoningEffort,
+                stablePrefix,
+                messages,
+                tools: toolSchemas,
+                abortSignal,
+              }),
+              {},
+              abortSignal,
+            );
+          } else {
+            throw visionErr;
+          }
+        }
+        if (step.text.trim()) lastText = step.text.trim();
+        if (!step.toolCalls || step.toolCalls.length === 0) {
+          opts?.onProgress?.(`第 ${stepIdx + 1} 步：已生成节点结论`);
+          break;
+        }
+        const toolSummary = step.toolCalls
+          .map((tc) => {
+            const argVal =
+              (tc.arguments?.path as string) ||
+              (tc.arguments?.filePath as string) ||
+              (tc.arguments?.command as string) ||
+              (tc.arguments?.query as string) ||
+              (tc.arguments?.pattern as string) ||
+              "";
+            return argVal ? `${tc.name}(${String(argVal).slice(0, 32)})` : tc.name;
+          })
+          .join("、");
+        opts?.onProgress?.(`调用工具：${toolSummary}`);
+        messages.push({
+          role: "assistant",
+          content: step.text || "",
+          toolCalls: step.toolCalls,
+        });
+        const batch = await toolPipeline.executeBatch({
+          turnId: `wf_node_${Date.now()}_${stepIdx}`,
+          step: stepIdx + 1,
+          calls: step.toolCalls,
+          abortSignal,
+        });
+        const okCnt = batch.results.filter((r) => !r.isError).length;
+        opts?.onProgress?.(`工具完成：${okCnt}/${batch.results.length} 成功，继续推理...`);
+        for (const res of batch.results) {
+          messages.push({
+            role: "tool",
+            toolCallId: res.callId,
+            content: (res.content || "").slice(0, 6000),
+          });
+        }
+        if (stepIdx === maxSteps - 1) {
+          hitStepLimitWithTools = true;
+        }
+      }
+      if (hitStepLimitWithTools && !abortSignal?.aborted) {
+        opts?.onProgress?.("正在整理最终交付结论...");
+        messages.push({
+          role: "user",
+          content:
+            "工具调用已达到本节点步数上限。请不再调用任何工具，直接基于以上已收集的所有真实信息，输出完整、清晰、结构化的最终结论。",
+        });
+        const finalStep = await collectAssistantStep(
+          targetProvider.stream({
+            model: targetModel,
+            reasoningEffort: cfg.reasoningEffort,
+            stablePrefix:
+              "You are finalizing a workflow node. Synthesize all gathered tool results into a complete, actionable final answer without calling tools.",
+            messages,
+            tools: [],
+            abortSignal,
+          }),
+          {},
+          abortSignal,
+        );
+        if (finalStep.text.trim()) lastText = finalStep.text.trim();
+      }
+      return { text: lastText, sessionId: host.getSessionId() };
+    },
+    {
+      runTool: async (toolName, args, abortSignal) => {
+        const toolDef = host.getToolPipeline().listTools().find((t) => t.name === toolName);
+        if (!toolDef) {
+          return { ok: false, output: `Tool "${toolName}" is not registered.` };
+        }
+        const parsed = toolDef.schema.safeParse(args);
+        if (!parsed.success) {
+          return {
+            ok: false,
+            output: `Invalid arguments for "${toolName}": ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`,
+          };
+        }
+        try {
+          const res = await toolDef.execute(parsed.data, {
+            workspaceRoot: host.getConfig().workspaceRoot,
+            sessionId: host.getSessionId(),
+            sandbox: host.getSandbox(),
+            abortSignal,
+          });
+          return { ok: !res.isError, output: res.output };
+        } catch (err) {
+          return { ok: false, output: (err as Error).message || String(err) };
+        }
+      },
+      runReview: async (opts) => {
+        const report = await host.runAdversarialReview({
+          mode: "review",
+          target: opts.ref,
+          staged: opts.staged,
+        });
+        return { ok: true, markdown: formatAdversarialReviewMarkdown(report) };
+      },
+      resolveProviderCredentials: (providerName) => {
+        const cfg = host.getConfig();
+        const wanted = providerName?.trim();
+        if (wanted) {
+          const matched = (cfg.providers ?? []).find((p) => p.name === wanted);
+          if (matched && matched.apiKey && matched.baseUrl) {
+            return {
+              name: matched.name,
+              apiKey: matched.apiKey,
+              baseUrl: matched.baseUrl,
+              defaultModel: matched.defaultModel,
+              protocol: matched.protocol,
+            };
+          }
+        }
+        if (cfg.apiKey && cfg.baseUrl) {
+          return {
+            name: "default",
+            apiKey: cfg.apiKey,
+            baseUrl: cfg.baseUrl,
+            defaultModel: cfg.model,
+            protocol: cfg.protocol,
+          };
+        }
+        return null;
+      },
+      onProgressBroadcast: (ev) => {
+        host.getEventBus().emit({
+          type: "workflow_progress",
+          event: ev as unknown as Record<string, unknown>,
+        });
+      },
+    },
+  );
+}

@@ -43,11 +43,7 @@ import { KnowledgeTelemetryStore } from "../extensions/knowledgeTelemetry.js";
 import { ConnectorService } from "../extensions/connectorService.js";
 import { AutoMemoryExtractor } from "../extensions/autoMemoryExtractor.js";
 import { AutoDreamConsolidator } from "../extensions/autoDream.js";
-import {
-  AcpHarnessManager,
-  parsePipeShorthand,
-  type AcpWorkflowNode,
-} from "../extensions/acpHarnessManager.js";
+import { AcpHarnessManager } from "../extensions/acpHarnessManager.js";
 import { GoalRunner, parseGoalCommandArgs } from "../extensions/goalRunner.js";
 import { SessionLoopManager, parseLoopCommandArgs } from "../extensions/sessionLoopManager.js";
 import { computeUsageInsights, formatInsightsMarkdown } from "../extensions/insightsAnalyzer.js";
@@ -76,6 +72,9 @@ import { DiagnosticsEngine } from "../extensions/lspDiagnostics.js";
 import { BackgroundTaskManager } from "../extensions/backgroundTaskManager.js";
 import { RepoMapEngine } from "../extensions/repoMap.js";
 import { PersistentLspManager } from "../extensions/persistentLsp.js";
+import { createAcpHarnessManagerForController } from "./acpHarnessFactory.js";
+import { buildSessionTimeline } from "./sessionTimelineBuilder.js";
+import { executeAcpSlashCommand } from "./commands/index.js";
 import { resolveSafePath } from "../tools/sandbox.js";
 import {
   getProjectSessionsDir,
@@ -386,244 +385,16 @@ export class AgentController {
   }
 
   private createAcpHarnessManager(workspaceRoot: string): AcpHarnessManager {
-    return new AcpHarnessManager(
-      workspaceRoot,
-      this.config.acpAgents ?? [],
-      async (prompt, abortSignal, opts) => {
-        let targetProvider: LLMProvider = this.provider;
-        let targetModel = opts?.model?.trim() || this.config.model;
-
-        const wantedProviderName = opts?.provider?.trim();
-        if (wantedProviderName) {
-          const matched = (this.config.providers ?? []).find((p) => p.name === wantedProviderName);
-          if (matched && matched.apiKey && matched.baseUrl) {
-            targetProvider = this.buildProviderFromParams({
-              apiKey: matched.apiKey,
-              baseUrl: matched.baseUrl,
-              protocol: matched.protocol,
-              apiVersion: matched.apiVersion,
-              proxyMode: matched.proxyMode ?? this.config.proxyMode,
-              proxyUrl: matched.proxyUrl ?? this.config.proxyUrl,
-            });
-            if (!opts?.model?.trim()) {
-              targetModel = matched.defaultModel || this.config.model;
-            }
-          }
-        }
-
-        const isPureChat = opts?.permissionMode === "chat";
-        const isReadOnly = opts?.permissionMode === "readonly";
-        const allowedToolDefs = isPureChat
-          ? []
-          : this.toolPipeline.listTools().filter((t) => {
-              if (t.deferred) return false;
-              if (t.name.startsWith("run_acp_") || t.name === "delegate_subagent") return false;
-              return isReadOnly ? Boolean(t.readOnly) : true;
-            });
-        const toolSchemas = allowedToolDefs.map((t) => ({
-          name: t.name,
-          description: t.description,
-          parameters: t.jsonSchema ?? { type: "object", properties: {} },
-        }));
-
-        const messages: Array<{
-          role: "user" | "assistant" | "tool";
-          content: string;
-          images?: Array<{ path: string; mimeType: string; dataUrl: string }>;
-          toolCalls?: Array<{ id: string; name: string; arguments: Record<string, unknown> }>;
-          toolCallId?: string;
-        }> = [
-          {
-            role: "user",
-            content: !isPureChat && opts?.cwd ? `[工作目录] ${opts.cwd}\n\n${prompt}` : prompt,
-            images: opts?.images && opts.images.length > 0 ? opts.images : undefined,
-          },
-        ];
-
-        const maxSteps = isPureChat ? 1 : isReadOnly ? 8 : 14;
-        let lastText = "";
-        let hitStepLimitWithTools = false;
-        const stablePrefix = isPureChat
-          ? "You are DanCoder executing a PURE-REASONING node (no tools attached) inside a workflow. Answer directly, concisely, and accurately based solely on the provided prompt, attached images (if any), and context."
-          : isReadOnly
-            ? "You are DanCoder executing a READ-ONLY node inside a multi-harness ACP workflow. Use read-only tools to inspect real files before answering. Do not modify files."
-            : "You are DanCoder executing a WORKSPACE-WRITE node inside a multi-harness ACP workflow. Use file/edit/shell tools to actually implement and verify changes rather than only describing them.";
-        for (let stepIdx = 0; stepIdx < maxSteps; stepIdx += 1) {
-          if (abortSignal?.aborted) break;
-          opts?.onProgress?.(
-            isPureChat
-              ? `纯推理生成中 (${targetModel}${messages[0]?.images?.length ? ` · 含 ${messages[0].images.length} 张图` : ""})...`
-              : `第 ${stepIdx + 1}/${maxSteps} 步：模型思考中 (${targetModel})...`,
-          );
-          let step;
-          try {
-            step = await collectAssistantStep(
-              targetProvider.stream({
-                model: targetModel,
-                reasoningEffort: this.config.reasoningEffort,
-                stablePrefix,
-                messages,
-                tools: toolSchemas,
-                abortSignal,
-              }),
-              {},
-              abortSignal,
-            );
-          } catch (visionErr) {
-            const errMsg = (visionErr as Error).message || String(visionErr);
-            if (
-              stepIdx === 0 &&
-              messages[0]?.images?.length &&
-              /400|415|image|vision|multimodal|unsupported|not support/i.test(errMsg)
-            ) {
-              opts?.onProgress?.("当前模型不支持视觉图片输入，已自动降级为纯文本重试...");
-              delete messages[0].images;
-              step = await collectAssistantStep(
-                targetProvider.stream({
-                  model: targetModel,
-                  reasoningEffort: this.config.reasoningEffort,
-                  stablePrefix,
-                  messages,
-                  tools: toolSchemas,
-                  abortSignal,
-                }),
-                {},
-                abortSignal,
-              );
-            } else {
-              throw visionErr;
-            }
-          }
-          if (step.text.trim()) lastText = step.text.trim();
-          if (!step.toolCalls || step.toolCalls.length === 0) {
-            opts?.onProgress?.(`第 ${stepIdx + 1} 步：已生成节点结论`);
-            break;
-          }
-          const toolSummary = step.toolCalls
-            .map((tc) => {
-              const argVal =
-                (tc.arguments?.path as string) ||
-                (tc.arguments?.filePath as string) ||
-                (tc.arguments?.command as string) ||
-                (tc.arguments?.query as string) ||
-                (tc.arguments?.pattern as string) ||
-                "";
-              return argVal ? `${tc.name}(${String(argVal).slice(0, 32)})` : tc.name;
-            })
-            .join("、");
-          opts?.onProgress?.(`调用工具：${toolSummary}`);
-          messages.push({
-            role: "assistant",
-            content: step.text || "",
-            toolCalls: step.toolCalls,
-          });
-          const batch = await this.toolPipeline.executeBatch({
-            turnId: `wf_node_${Date.now()}_${stepIdx}`,
-            step: stepIdx + 1,
-            calls: step.toolCalls,
-            abortSignal,
-          });
-          const okCnt = batch.results.filter((r) => !r.isError).length;
-          opts?.onProgress?.(`工具完成：${okCnt}/${batch.results.length} 成功，继续推理...`);
-          for (const res of batch.results) {
-            messages.push({
-              role: "tool",
-              toolCallId: res.callId,
-              content: (res.content || "").slice(0, 6000),
-            });
-          }
-          if (stepIdx === maxSteps - 1) {
-            hitStepLimitWithTools = true;
-          }
-        }
-        if (hitStepLimitWithTools && !abortSignal?.aborted) {
-          opts?.onProgress?.("正在整理最终交付结论...");
-          messages.push({
-            role: "user",
-            content: "工具调用已达到本节点步数上限。请不再调用任何工具，直接基于以上已收集的所有真实信息，输出完整、清晰、结构化的最终结论。",
-          });
-          const finalStep = await collectAssistantStep(
-            targetProvider.stream({
-              model: targetModel,
-              reasoningEffort: this.config.reasoningEffort,
-              stablePrefix: "You are finalizing a workflow node. Synthesize all gathered tool results into a complete, actionable final answer without calling tools.",
-              messages,
-              tools: [],
-              abortSignal,
-            }),
-            {},
-            abortSignal,
-          );
-          if (finalStep.text.trim()) lastText = finalStep.text.trim();
-        }
-        return { text: lastText, sessionId: this.session.sessionId };
-      },
-      {
-        runTool: async (toolName, args, abortSignal) => {
-          const toolDef = this.toolPipeline.listTools().find((t) => t.name === toolName);
-          if (!toolDef) {
-            return { ok: false, output: `Tool "${toolName}" is not registered.` };
-          }
-          const parsed = toolDef.schema.safeParse(args);
-          if (!parsed.success) {
-            return {
-              ok: false,
-              output: `Invalid arguments for "${toolName}": ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`,
-            };
-          }
-          try {
-            const res = await toolDef.execute(parsed.data, {
-              workspaceRoot: this.config.workspaceRoot,
-              sessionId: this.session.sessionId,
-              sandbox: this.sandbox,
-              abortSignal,
-            });
-            return { ok: !res.isError, output: res.output };
-          } catch (err) {
-            return { ok: false, output: (err as Error).message || String(err) };
-          }
-        },
-        runReview: async (opts) => {
-          const report = await this.runAdversarialReview({
-            mode: "review",
-            target: opts.ref,
-            staged: opts.staged,
-          });
-          return { ok: true, markdown: formatAdversarialReviewMarkdown(report) };
-        },
-        resolveProviderCredentials: (providerName) => {
-          const wanted = providerName?.trim();
-          if (wanted) {
-            const matched = (this.config.providers ?? []).find((p) => p.name === wanted);
-            if (matched && matched.apiKey && matched.baseUrl) {
-              return {
-                name: matched.name,
-                apiKey: matched.apiKey,
-                baseUrl: matched.baseUrl,
-                defaultModel: matched.defaultModel,
-                protocol: matched.protocol,
-              };
-            }
-          }
-          if (this.config.apiKey && this.config.baseUrl) {
-            return {
-              name: "default",
-              apiKey: this.config.apiKey,
-              baseUrl: this.config.baseUrl,
-              defaultModel: this.config.model,
-              protocol: this.config.protocol,
-            };
-          }
-          return null;
-        },
-        onProgressBroadcast: (ev) => {
-          this.eventBus.emit({
-            type: "workflow_progress",
-            event: ev as unknown as Record<string, unknown>,
-          });
-        },
-      },
-    );
+    return createAcpHarnessManagerForController(workspaceRoot, {
+      getConfig: () => this.config,
+      getProvider: () => this.provider,
+      getSessionId: () => this.session.sessionId,
+      getToolPipeline: () => this.toolPipeline,
+      getSandbox: () => this.sandbox,
+      getEventBus: () => this.eventBus,
+      buildProviderFromParams: (params) => this.buildProviderFromParams(params),
+      runAdversarialReview: (opts) => this.runAdversarialReview(opts),
+    });
   }
 
   private buildProviderFromParams(params: {
@@ -1305,151 +1076,7 @@ export class AgentController {
   }
 
   getSessionTimeline(limit = 400): Array<Record<string, unknown>> {
-    const sanitizeUser = (raw: string): string => {
-      const mcpMatch = raw.match(
-        /^<mcp_directive\s+server="([^"]+)">[\s\S]*?<\/mcp_directive>\s*([\s\S]*)$/i,
-      );
-      if (mcpMatch) {
-        const serverName = mcpMatch[1].trim();
-        const tail = mcpMatch[2].trim();
-        const reqMatch = tail.match(/^User request:\s*([\s\S]*)$/i);
-        const userReq = reqMatch ? reqMatch[1].trim() : tail;
-        return userReq ? `/mcp:${serverName} ${userReq}` : `/mcp:${serverName}`;
-      }
-      const skillMatch = raw.match(
-        /^Follow the instructions of skill "\/?([^"]+)" below:\s*<skill\s+name="[^"]+">[\s\S]*?<\/skill>\s*([\s\S]*)$/i,
-      );
-      if (skillMatch) {
-        const skillName = skillMatch[1].trim();
-        const tail = skillMatch[2].trim();
-        const reqMatch = tail.match(/^User request:\s*([\s\S]*)$/i);
-        const userReq = reqMatch ? reqMatch[1].trim() : "";
-        return userReq ? `/${skillName} ${userReq}` : `/${skillName}`;
-      }
-      const steerMatch = raw.match(
-        /<system-reminder>\s*User sent mid-turn steering update\(s\):\s*([\s\S]*?)\s*<\/system-reminder>/i,
-      );
-      if (steerMatch) {
-        return steerMatch[1]
-          .split(/\r?\n/)
-          .map((ln) => ln.replace(/^\s*-\s+/, "").trim())
-          .filter(Boolean)
-          .join("\n");
-      }
-      return raw
-        .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "")
-        .replace(/<relevant-memories>[\s\S]*?<\/relevant-memories>/gi, "")
-        .replace(/<hook-context>[\s\S]*?<\/hook-context>/gi, "")
-        .replace(/<agent_team_directive>[\s\S]*?<\/agent_team_directive>/gi, "")
-        .replace(/<skill-activated\b[\s\S]*?<\/skill-activated>/gi, "")
-        .replace(/<mcp_directive\b[\s\S]*?<\/mcp_directive>/gi, "")
-        .replace(/<task-notification>[\s\S]*?<\/task-notification>/gi, "")
-        .trim();
-    };
-
-    const items: Array<Record<string, unknown>> = [];
-    const toolMap = new Map<string, Record<string, unknown>>();
-    let seq = 0;
-
-    for (const rec of this.session.getRecords()) {
-      if (rec.type === "notice") {
-        const rawNotice = rec.text.trim();
-        if (
-          !rec.isError &&
-          /^(Auto-saved durable memory|AutoDream|Persisted allow rule|Loaded \d+ plugin|Connected \d+ MCP|\[subagent:|Auto-verification sensor|Verification gate:|Repeat-failure|Doom[- ]loop|Context window overflowed|Queued steering|Injected & persisted|Switched |Resumed session:|Session not found:|Started (?:a )?new session|Cleared (?:current )?session)/i.test(
-            rawNotice,
-          )
-        ) {
-          continue;
-        }
-        const normalizedText = /^(Interrupt signal sent|Turn interrupted|Stopped after \d+ steps)/i.test(rawNotice)
-          ? "已停止"
-          : rec.text;
-        items.push({
-          id: `hist_${++seq}`,
-          kind: "notice",
-          text: normalizedText,
-          isError: Boolean(rec.isError),
-        });
-        continue;
-      }
-      if (rec.type !== "message") continue;
-      const m = rec.message;
-      const ts = rec.timestamp;
-      if (m.role === "user") {
-        const text = sanitizeUser(m.content || "");
-        const imgs = m.images?.map((img) => img.dataUrl).filter(Boolean);
-        if (!text && (!imgs || imgs.length === 0)) continue;
-        items.push({
-          id: `hist_${++seq}`,
-          kind: "user",
-          text,
-          timestamp: ts,
-          images: imgs && imgs.length > 0 ? imgs : undefined,
-          imagesCount: imgs?.length || 0,
-        });
-      } else if (m.role === "assistant") {
-        if (m.thinking && m.thinking.trim()) {
-          items.push({
-            id: `hist_${++seq}`,
-            kind: "thinking",
-            text: m.thinking.trim(),
-            streaming: false,
-          });
-        }
-        if (m.content && m.content.trim()) {
-          items.push({
-            id: `hist_${++seq}`,
-            kind: "assistant",
-            text: m.content,
-            timestamp: ts,
-          });
-        }
-        if (m.toolCalls && m.toolCalls.length > 0) {
-          for (const tc of m.toolCalls) {
-            let parsedArgs: Record<string, unknown> = {};
-            if (typeof tc.arguments === "string") {
-              try {
-                parsedArgs = JSON.parse(tc.arguments) as Record<string, unknown>;
-              } catch {
-                parsedArgs = {};
-              }
-            } else if (tc.arguments && typeof tc.arguments === "object") {
-              parsedArgs = tc.arguments as Record<string, unknown>;
-            }
-            const toolItem: Record<string, unknown> = {
-              id: `hist_${++seq}`,
-              kind: "tool",
-              callId: tc.id,
-              toolName: tc.name,
-              args: parsedArgs,
-              status: "ok",
-              output: "",
-            };
-            toolMap.set(tc.id, toolItem);
-            items.push(toolItem);
-          }
-        }
-      } else if (m.role === "tool" && m.toolCallId) {
-        const target = toolMap.get(m.toolCallId);
-        if (target) {
-          target.status = m.isError ? "error" : "ok";
-          target.output = m.content || "";
-          if (typeof m.durationMs === "number" && m.durationMs > 0) {
-            target.durationMs = m.durationMs;
-          }
-          if (m.diff) {
-            target.diff = m.diff;
-          } else {
-            const diffIdx = (m.content || "").indexOf("--- ");
-            if (diffIdx >= 0 && (m.content || "").includes("\n+++ ")) {
-              target.diff = (m.content || "").slice(diffIdx);
-            }
-          }
-        }
-      }
-    }
-    return items.slice(-limit);
+    return buildSessionTimeline(this.session.getRecords(), limit);
   }
 
   getQueueLength(): number {
@@ -2080,150 +1707,16 @@ export class AgentController {
           });
           return formatAdversarialReviewMarkdown(report);
         },
-        handleAcpCommand: async (arg: string) => {
-          const trimmed = arg.trim();
-          if (!trimmed || trimmed === "list") {
-            return this.acpHarness.formatStatusSummary();
-          }
-          if (trimmed === "workflows") {
-            const list = this.acpHarness.listWorkflows();
-            return [
-              "### 可用 ACP 多节点工作流（DAG）",
-              ...list.map(
-                (w) =>
-                  `- **${w.id}**（${w.name}） · ${w.nodes.map((n) => `${n.name}[${n.agent}]`).join(" → ")}${w.description ? `\n  - ${w.description}` : ""}`,
-              ),
-              "",
-              "运行模板：`/wf <id> <任务目标>`（或 `/acp workflow <id> <任务目标>`）",
-            ].join("\n");
-          }
-          if (trimmed.startsWith("workflow ")) {
-            const rest = trimmed.slice("workflow ".length).trim();
-            const spaceIdx = rest.indexOf(" ");
-            const wfId = spaceIdx > 0 ? rest.slice(0, spaceIdx).trim() : rest;
-            let goal = spaceIdx > 0 ? rest.slice(spaceIdx + 1).trim() : "";
-            const wf = this.acpHarness.listWorkflows().find((w) => w.id === wfId);
-            if (!wf || !goal) {
-              return "用法：`/wf <workflowId> <任务目标>`（可用 `/wf` 查看模板 ID）";
-            }
-            // Extract structured Chatflow session variables `[会话变量: k=v; ...]` (prefix or suffix) into inputs
-            const parsedInputs: Record<string, string> = {};
-            const varBlock = /\[会话变量:\s*([^\]]+)\]/.exec(goal);
-            if (varBlock) {
-              goal = `${goal.slice(0, varBlock.index)} ${goal.slice(varBlock.index + varBlock[0].length)}`.trim();
-              const rawPairs = varBlock[1].includes(";") || varBlock[1].includes("；")
-                ? varBlock[1].split(/[;；]/)
-                : varBlock[1].split(/[,，](?=\s*[a-zA-Z0-9_-]+\s*=)/);
-              for (const pair of rawPairs) {
-                const eq = pair.indexOf("=");
-                if (eq > 0) {
-                  const k = pair.slice(0, eq).trim();
-                  const v = pair.slice(eq + 1).trim();
-                  if (k) parsedInputs[k] = v;
-                }
-              }
-            }
-            const recentTurns = this.getRecentSessionMessages(6)
-              .map((m) => {
-                const label = m.role === "user" ? "用户" : "助手";
-                const text = String(m.content || "").replace(/<!--\s*DANCODER_WF_REPORT:[\s\S]*?-->/g, "").trim();
-                return text ? `${label}: ${text.length > 350 ? `${text.slice(0, 350)}...` : text}` : "";
-              })
-              .filter(Boolean)
-              .join("\n");
-            const report = await this.acpHarness.runPipeline({
-              workflowId: wf.id,
-              workflowName: wf.name,
-              goal,
-              inputs: Object.keys(parsedInputs).length > 0 ? parsedInputs : undefined,
-              chatSummary: recentTurns || undefined,
-              nodes: wf.nodes,
-              abortSignal: this.activeAbort?.signal,
-            });
-            return this.acpHarness.formatPipelineReportMarkdown(report);
-          }
-          if (trimmed.startsWith("pipe ")) {
-            const parsed = parsePipeShorthand(trimmed.slice("pipe ".length));
-            if (!parsed) {
-              return "用法：`/acp pipe gemini -> claude-code -> codex :: <任务目标>`";
-            }
-            const nodes: AcpWorkflowNode[] = parsed.agents.map((ag, idx) => ({
-              id: `step_${idx + 1}`,
-              name: `阶段 ${idx + 1}`,
-              agent: ag,
-              dependsOn: idx > 0 ? [`step_${idx}`] : [],
-              promptTemplate:
-                idx === 0
-                  ? `请完成以下目标的第 1 阶段工作：\n\n{{goal}}`
-                  : `请基于上游阶段的产出继续推进目标：\n\n[原始目标]\n{{goal}}\n\n[上游产出]\n{{prev_output}}`,
-            }));
-            const report = await this.acpHarness.runPipeline({
-              workflowName: parsed.agents.join(" → "),
-              goal: parsed.goal,
-              nodes,
-            });
-            return this.acpHarness.formatPipelineReportMarkdown(report);
-          }
-          if (trimmed.startsWith("run ")) {
-            const rest = trimmed.slice("run ".length).trim();
-            const spaceIdx = rest.indexOf(" ");
-            if (spaceIdx <= 0) {
-              return "用法：`/acp run <agentId> [--model <模型>] [--provider <供应商>] <任务提示>`";
-            }
-            const agentId = rest.slice(0, spaceIdx).trim();
-            let prompt = rest.slice(spaceIdx + 1).trim();
-            let explicitModel: string | undefined;
-            let explicitProvider: string | undefined;
-            while (prompt.startsWith("--")) {
-              const mModel = /^--model\s+(\S+)\s+([\s\S]+)$/.exec(prompt);
-              if (mModel) {
-                explicitModel = mModel[1].trim();
-                prompt = mModel[2].trim();
-                continue;
-              }
-              const mProv = /^--provider\s+(\S+)\s+([\s\S]+)$/.exec(prompt);
-              if (mProv) {
-                explicitProvider = mProv[1].trim();
-                prompt = mProv[2].trim();
-                continue;
-              }
-              break;
-            }
-            if (!prompt) {
-              return "用法：`/acp run <agentId> [--model <模型>] [--provider <供应商>] <任务提示>`";
-            }
-            const runOpts = {
-              provider: explicitProvider,
-              model: explicitModel,
-              abortSignal: this.activeAbort?.signal,
-            };
-            let res;
-            let usedByokModel = explicitModel || "";
-            try {
-              res = await this.acpHarness.runAgent(agentId, prompt, runOpts);
-            } catch (err) {
-              const errMsg = err instanceof Error ? err.message : String(err);
-              const canAutoByok =
-                !explicitModel &&
-                !explicitProvider &&
-                agentId !== "dancoder" &&
-                agentId !== "antigravity" &&
-                Boolean(this.config.apiKey && this.config.baseUrl && this.config.model) &&
-                /authentication required|not logged in|please run \/login|unauthorized|\b401\b|exited \(code=1\)/i.test(
-                  errMsg,
-                );
-              if (!canAutoByok) throw err;
-              usedByokModel = this.config.model;
-              res = await this.acpHarness.runAgent(agentId, prompt, {
-                model: this.config.model,
-                abortSignal: this.activeAbort?.signal,
-              });
-            }
-            const modelTag = usedByokModel ? ` · BYOK:${usedByokModel}` : "";
-            return `[ACP:${agentId}${modelTag} · ${res.stopReason} · ${(res.durationMs / 1000).toFixed(1)}s]\n\n${res.text || "(无文本输出)"}`;
-          }
-          return this.acpHarness.formatStatusSummary();
-        },
+        handleAcpCommand: async (arg: string) =>
+          executeAcpSlashCommand(
+            {
+              acpHarness: this.acpHarness,
+              config: this.config,
+              getRecentSessionMessages: (limit) => this.getRecentSessionMessages(limit),
+              getActiveAbortSignal: () => this.activeAbort?.signal,
+            },
+            arg,
+          ),
         handleGoalCommand: async (arg: string) => {
           const parsed = parseGoalCommandArgs(arg);
           if (parsed.subcommand === "help") {

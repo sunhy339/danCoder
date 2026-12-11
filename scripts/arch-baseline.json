@@ -1,10 +1,10 @@
 {
-  "src/input/agentController.ts": 3338,
-  "src/desktop/bridgeServer.ts": 2376,
+  "src/input/agentController.ts": 2831,
   "web/src/components/AcpWorkflowStudio.tsx": 2218,
   "web/src/components/ConnectorsMarketplace.tsx": 2054,
   "web/src/components/ChatArea.tsx": 2043,
   "src/ui/InkApp.tsx": 1778,
+  "src/desktop/bridgeServer.ts": 1711,
   "src/extensions/persistentLsp.ts": 1559,
   "src/desktop/mobileH5Template.ts": 1553,
   "web/src/App.tsx": 1548,
