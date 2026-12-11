@@ -142,7 +142,7 @@ describe("Block 7: Activity Model & Markdown Security Utilities", () => {
     expect(resolveWorkspaceImageSrc("javascript:alert(1)")).toBeNull();
     expect(resolveWorkspaceImageSrc("data:text/html,foo")).toBeNull();
     expect(resolveWorkspaceImageSrc("data:image/png;base64,AAA")).toBe("data:image/png;base64,AAA");
-    expect(resolveWorkspaceImageSrc("./assets/demo shot.png")).toBe("/workspace-preview/assets/demo%20shot.png");
+    expect(resolveWorkspaceImageSrc("./assets/demo shot.png")).toBe("/api/preview/assets/demo%20shot.png");
 
     expect(looksLikeMermaidDiagram("%% comment\nflowchart TD\n  A --> B")).toBe(true);
     expect(looksLikeMermaidDiagram("sequenceDiagram\n  A->>B: hi")).toBe(true);

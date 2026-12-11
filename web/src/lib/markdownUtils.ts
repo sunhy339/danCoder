@@ -44,7 +44,7 @@ export function resolveWorkspaceImageSrc(rawSrc?: string): string | null {
   if (/^\s*(?:javascript|vbscript):/i.test(trimmed)) return null;
   if (/^data:(?!image\/)/i.test(trimmed)) return null;
 
-  if (/^(?:https?:|data:image\/|blob:|\/workspace-preview\/)/i.test(trimmed)) {
+  if (/^(?:https?:|data:image\/|blob:|\/api\/preview\/|\/workspace-preview\/)/i.test(trimmed)) {
     return trimmed;
   }
 
@@ -55,7 +55,7 @@ export function resolveWorkspaceImageSrc(rawSrc?: string): string | null {
     .replace(/^\/+/, "");
   if (!cleaned) return null;
 
-  return `/workspace-preview/${cleaned
+  return `/api/preview/${cleaned
     .split("/")
     .map((seg) => encodeURIComponent(seg))
     .join("/")}`;

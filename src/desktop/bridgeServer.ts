@@ -752,9 +752,10 @@ export async function startDesktopBridgeServer(
         return;
       }
 
-      if (method === "GET" && pathname.startsWith("/api/preview")) {
+      if (method === "GET" && (pathname.startsWith("/api/preview") || pathname.startsWith("/workspace-preview"))) {
         try {
-          let rel = decodeURIComponent(pathname.slice("/api/preview".length)).replace(/^\/+/, "");
+          const prefix = pathname.startsWith("/api/preview") ? "/api/preview" : "/workspace-preview";
+          let rel = decodeURIComponent(pathname.slice(prefix.length)).replace(/^\/+/, "");
           if (!rel) rel = "index.html";
           let abs = resolveSafePath(controller.config.workspaceRoot, rel);
           if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) {
@@ -779,6 +780,8 @@ export async function startDesktopBridgeServer(
             ".jpeg": "image/jpeg",
             ".gif": "image/gif",
             ".webp": "image/webp",
+            ".avif": "image/avif",
+            ".bmp": "image/bmp",
             ".ico": "image/x-icon",
             ".txt": "text/plain; charset=utf-8",
           };

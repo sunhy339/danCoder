@@ -20,6 +20,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
+import { Dropdown } from "../Dropdown";
 import { isPlainEnter } from "../../lib/keyboard";
 import {
   useWorkflowLiveStore,
@@ -246,22 +247,26 @@ export const WorkflowSidePane: React.FC<{
     <div className="flex h-full flex-col bg-white">
       {/* Header */}
       <div className="flex items-center justify-between gap-2 border-b border-zinc-200/80 px-3 py-2">
-        <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <Workflow className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
-          <select
-            value={selectedWfId}
-            onChange={(e) => {
-              setSelectedWfId(e.target.value);
-              resetLive();
-            }}
-            className="min-w-0 max-w-[175px] truncate rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11.5px] font-medium text-zinc-800 outline-none"
-          >
-            {workflows.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.name}
-              </option>
-            ))}
-          </select>
+          <div className="min-w-0 flex-1">
+            <Dropdown
+              value={selectedWfId}
+              searchable={workflows.length > 6}
+              onChange={(wfId) => {
+                setSelectedWfId(wfId);
+                resetLive();
+              }}
+              maxWidthClass="max-w-[200px]"
+              triggerClassName="rounded-lg border-zinc-200 bg-zinc-50 px-2 py-1 text-[11.5px] font-medium text-zinc-800 hover:bg-zinc-100"
+              menuClassName="w-[300px]"
+              options={workflows.map((w) => ({
+                value: w.id,
+                label: w.name,
+                description: w.description?.slice(0, 50),
+              }))}
+            />
+          </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <button
