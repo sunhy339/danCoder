@@ -370,6 +370,7 @@ export interface DanCoderDesktopBridge {
   readClipboardText?: () => Promise<string>;
   writeClipboardText?: (text: string) => Promise<boolean>;
   readClipboardImage?: () => Promise<{ dataUrl: string; width: number; height: number } | null>;
+  readClipboardPreview?: () => Promise<{ kind: "text" | "image" | "empty"; summary: string }>;
   getPetEnabled?: () => Promise<boolean>;
   setPetEnabled?: (enabled: boolean) => Promise<boolean>;
   setPetExpanded?: (expanded: boolean, width?: number, height?: number) => Promise<boolean>;

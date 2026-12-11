@@ -36,6 +36,8 @@ const PET_COLLAPSED_H = 136;
 const PET_EXPANDED_W = 392;
 const PET_EXPANDED_H = 486;
 let petExpanded = false;
+let petTargetW = PET_COLLAPSED_W;
+let petTargetH = PET_COLLAPSED_H;
 let petAnchorRight = null;
 let petAnchorBottom = null;
 let petDragTimer = null;
@@ -89,6 +91,12 @@ function startPetDragLoop() {
   if (!petWindow || petWindow.isDestroyed()) return false;
   const startCursor = screen.getCursorScreenPoint();
   const startBounds = petWindow.getBounds();
+  const fixedW = petTargetW;
+  const fixedH = petTargetH;
+  let lastCursorX = startCursor.x;
+  let lastCursorY = startCursor.y;
+  let lastAppliedX = startBounds.x;
+  let lastAppliedY = startBounds.y;
   petDragMoved = false;
 
   petDragTimer = setInterval(() => {
@@ -97,6 +105,12 @@ function startPetDragLoop() {
       return;
     }
     const curCursor = screen.getCursorScreenPoint();
+    if (curCursor.x === lastCursorX && curCursor.y === lastCursorY) {
+      return;
+    }
+    lastCursorX = curCursor.x;
+    lastCursorY = curCursor.y;
+
     const dx = curCursor.x - startCursor.x;
     const dy = curCursor.y - startCursor.y;
     if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
@@ -106,13 +120,19 @@ function startPetDragLoop() {
     const target = clampRectToWorkArea(
       startBounds.x + dx,
       startBounds.y + dy,
-      startBounds.width,
-      startBounds.height,
+      fixedW,
+      fixedH,
     );
-    // Use setPosition (never setBounds) during drag to avoid Windows DPI resize jitter
-    petWindow.setPosition(target.x, target.y, false);
-    petAnchorRight = target.x + startBounds.width;
-    petAnchorBottom = target.y + startBounds.height;
+    if (target.x === lastAppliedX && target.y === lastAppliedY) {
+      return;
+    }
+    lastAppliedX = target.x;
+    lastAppliedY = target.y;
+    // Always pass fixed logical width/height to setBounds (never setPosition) to prevent
+    // Windows fractional-DPI (125%/150%) cumulative window growth & bottom-right drift.
+    petWindow.setBounds({ x: target.x, y: target.y, width: fixedW, height: fixedH }, false);
+    petAnchorRight = target.x + fixedW;
+    petAnchorBottom = target.y + fixedH;
   }, 16);
   return true;
 }
@@ -148,8 +168,10 @@ function createPetWindow() {
   const initY = typeof cfg.y === "number" ? cfg.y : primary.y + primary.height - PET_COLLAPSED_H - 28;
   const rect = clampRectToWorkArea(initX, initY, PET_COLLAPSED_W, PET_COLLAPSED_H);
   petExpanded = false;
-  petAnchorRight = rect.x + rect.width;
-  petAnchorBottom = rect.y + rect.height;
+  petTargetW = PET_COLLAPSED_W;
+  petTargetH = PET_COLLAPSED_H;
+  petAnchorRight = rect.x + PET_COLLAPSED_W;
+  petAnchorBottom = rect.y + PET_COLLAPSED_H;
 
   const win = new BrowserWindow({
     x: rect.x,
@@ -190,14 +212,16 @@ function setPetExpandedState(expanded, customW, customH) {
   if (!petWindow || petWindow.isDestroyed()) return false;
   const cur = petWindow.getBounds();
   if (!petExpanded && expanded) {
-    petAnchorRight = cur.x + cur.width;
-    petAnchorBottom = cur.y + cur.height;
+    petAnchorRight = cur.x + petTargetW;
+    petAnchorBottom = cur.y + petTargetH;
   }
   const targetW = expanded ? Math.min(480, Math.max(320, Number(customW) || PET_EXPANDED_W)) : PET_COLLAPSED_W;
   const targetH = expanded ? Math.min(620, Math.max(300, Number(customH) || PET_EXPANDED_H)) : PET_COLLAPSED_H;
-  const right = petAnchorRight ?? cur.x + cur.width;
-  const bottom = petAnchorBottom ?? cur.y + cur.height;
+  const right = petAnchorRight ?? cur.x + petTargetW;
+  const bottom = petAnchorBottom ?? cur.y + petTargetH;
   const nextRect = clampRectToWorkArea(right - targetW, bottom - targetH, targetW, targetH);
+  petTargetW = targetW;
+  petTargetH = targetH;
   petWindow.setBounds(nextRect, false);
   petExpanded = Boolean(expanded);
   if (expanded) {
@@ -487,6 +511,28 @@ function registerIpcHandlers() {
     }
   });
 
+  // Ultra-lightweight clipboard preview (no PNG/base64 encoding) for real-time live polling
+  ipcMain.handle("dancoder:clipboard-preview", () => {
+    try {
+      const formats = clipboard.availableFormats();
+      if (formats.some((f) => f.startsWith("image/"))) {
+        const img = clipboard.readImage();
+        if (img && !img.isEmpty()) {
+          const size = img.getSize();
+          return { kind: "image", summary: `截屏图片 (${size.width}×${size.height})` };
+        }
+      }
+      const text = (clipboard.readText() || "").trim();
+      if (text) {
+        const oneLine = text.replace(/\s+/g, " ");
+        return { kind: "text", summary: oneLine.length > 42 ? `${oneLine.slice(0, 42)}…` : oneLine };
+      }
+      return { kind: "empty", summary: "" };
+    } catch {
+      return { kind: "empty", summary: "" };
+    }
+  });
+
   ipcMain.handle("dancoder:pet-get-enabled", () => {
     return Boolean(readPetConfigSync().enabled);
   });
@@ -519,10 +565,10 @@ function registerIpcHandlers() {
   ipcMain.handle("dancoder:pet-move-by", (_event, dx, dy) => {
     if (!petWindow || petWindow.isDestroyed()) return false;
     const cur = petWindow.getBounds();
-    const next = clampRectToWorkArea(cur.x + dx, cur.y + dy, cur.width, cur.height);
-    petWindow.setPosition(next.x, next.y, false);
-    petAnchorRight = next.x + cur.width;
-    petAnchorBottom = next.y + cur.height;
+    const next = clampRectToWorkArea(cur.x + dx, cur.y + dy, petTargetW, petTargetH);
+    petWindow.setBounds({ x: next.x, y: next.y, width: petTargetW, height: petTargetH }, false);
+    petAnchorRight = next.x + petTargetW;
+    petAnchorBottom = next.y + petTargetH;
     return true;
   });
 

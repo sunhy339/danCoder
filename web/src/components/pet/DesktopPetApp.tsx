@@ -251,14 +251,6 @@ export const DesktopPetApp: React.FC = () => {
   const [workflows, setWorkflows] = useState<WorkflowSummary[]>([]);
   const [wfGoal, setWfGoal] = useState("");
 
-  // Drag tracking
-  const dragStateRef = useRef<{ active: boolean; moved: boolean; lastX: number; lastY: number }>({
-    active: false,
-    moved: false,
-    lastX: 0,
-    lastY: 0,
-  });
-
   // Make html/body transparent in pet mode
   useEffect(() => {
     document.documentElement.style.background = "transparent";
@@ -368,22 +360,35 @@ export const DesktopPetApp: React.FC = () => {
   );
 
   const refreshClipboardPreview = useCallback(async () => {
+    const applyNext = (next: { kind: "text" | "image" | "empty"; summary: string }) => {
+      setClipPreview((prev) =>
+        prev.kind === next.kind && prev.summary === next.summary ? prev : next,
+      );
+    };
     try {
-      // Check image FIRST: Windows screenshot tools often leave old text alongside the newly captured image
+      // Fast zero-encoding IPC preview (checks image formats first without PNG base64 encoding)
+      if (window.dancoderDesktop?.readClipboardPreview) {
+        const next = await window.dancoderDesktop.readClipboardPreview();
+        if (next) {
+          applyNext(next);
+          return;
+        }
+      }
+      // Fallback for older preload
       const img = await window.dancoderDesktop?.readClipboardImage?.();
       if (img?.dataUrl) {
-        setClipPreview({ kind: "image", summary: `截屏图片 (${img.width}×${img.height})` });
+        applyNext({ kind: "image", summary: `截屏图片 (${img.width}×${img.height})` });
         return;
       }
       const text = (await window.dancoderDesktop?.readClipboardText?.())?.trim() || "";
       if (text) {
         const oneLine = text.replace(/\s+/g, " ");
-        setClipPreview({ kind: "text", summary: oneLine.length > 42 ? `${oneLine.slice(0, 42)}…` : oneLine });
+        applyNext({ kind: "text", summary: oneLine.length > 42 ? `${oneLine.slice(0, 42)}…` : oneLine });
         return;
       }
-      setClipPreview({ kind: "empty", summary: "" });
+      applyNext({ kind: "empty", summary: "" });
     } catch {
-      setClipPreview({ kind: "empty", summary: "" });
+      applyNext({ kind: "empty", summary: "" });
     }
   }, []);
 
@@ -404,13 +409,20 @@ export const DesktopPetApp: React.FC = () => {
     [refreshClipboardPreview],
   );
 
-  // Refresh clipboard preview whenever pet window gains focus while expanded
+  // Live-sync clipboard preview while expanded on the quick tab (600ms lightweight polling + instant focus refresh)
   useEffect(() => {
-    if (!expanded) return;
+    if (!expanded || tab !== "quick") return;
+    void refreshClipboardPreview();
     const onFocus = () => void refreshClipboardPreview();
     window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [expanded, refreshClipboardPreview]);
+    const id = window.setInterval(() => {
+      void refreshClipboardPreview();
+    }, 600);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      window.clearInterval(id);
+    };
+  }, [expanded, tab, refreshClipboardPreview]);
 
   // Live elapsed timer while waiting for first token
   useEffect(() => {
@@ -431,12 +443,13 @@ export const DesktopPetApp: React.FC = () => {
       const nextTab = payload?.tab === "tools" || payload?.tab === "workflows" ? payload.tab : "quick";
       setExpanded(true);
       setTab(nextTab);
+      void refreshClipboardPreview();
       window.setTimeout(() => inputRef.current?.focus(), 60);
     });
     return () => {
       off?.();
     };
-  }, []);
+  }, [refreshClipboardPreview]);
 
   // Escape collapses expanded panel
   useEffect(() => {
@@ -764,9 +777,16 @@ export const DesktopPetApp: React.FC = () => {
   );
 
   // Smooth main-process cursor-tracked drag (immune to Windows DPI scaling & fast-move drop)
-  const onAvatarMouseDown = (e: React.MouseEvent) => {
+  const onAvatarPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     e.preventDefault();
+    const targetEl = e.currentTarget;
+    const pointerId = e.pointerId;
+    try {
+      targetEl.setPointerCapture(pointerId);
+    } catch {
+      // ignore if capture is unavailable
+    }
 
     if (window.dancoderDesktop?.startPetDrag && window.dancoderDesktop?.stopPetDrag) {
       let ended = false;
@@ -774,6 +794,15 @@ export const DesktopPetApp: React.FC = () => {
       const finish = async () => {
         if (ended) return;
         ended = true;
+        try {
+          if (targetEl.hasPointerCapture(pointerId)) {
+            targetEl.releasePointerCapture(pointerId);
+          }
+        } catch {
+          // ignore
+        }
+        window.removeEventListener("pointerup", onEnd);
+        window.removeEventListener("pointercancel", onEnd);
         window.removeEventListener("mouseup", onEnd);
         window.removeEventListener("blur", onEnd);
         const res = await window.dancoderDesktop?.stopPetDrag?.().catch(() => ({ moved: false }));
@@ -784,6 +813,8 @@ export const DesktopPetApp: React.FC = () => {
       const onEnd = () => {
         void finish();
       };
+      window.addEventListener("pointerup", onEnd);
+      window.addEventListener("pointercancel", onEnd);
       window.addEventListener("mouseup", onEnd);
       window.addEventListener("blur", onEnd);
       return;
@@ -1433,7 +1464,7 @@ export const DesktopPetApp: React.FC = () => {
 
       {/* Pet Avatar (Click to toggle, Drag to move, Drop file/image to process) */}
       <div
-        onMouseDown={onAvatarMouseDown}
+        onPointerDown={onAvatarPointerDown}
         title="点击展开/收起 · 按住拖动位置 · 拖入文件/图片秒处理 · Alt+Space 呼出"
         className="relative flex h-[106px] w-[106px] cursor-grab items-center justify-center active:cursor-grabbing"
       >

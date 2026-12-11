@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld("dancoderDesktop", {
   readClipboardText: () => ipcRenderer.invoke("dancoder:clipboard-read"),
   writeClipboardText: (text) => ipcRenderer.invoke("dancoder:clipboard-write", String(text ?? "")),
   readClipboardImage: () => ipcRenderer.invoke("dancoder:clipboard-read-image"),
+  readClipboardPreview: () => ipcRenderer.invoke("dancoder:clipboard-preview"),
   // Desktop Pet & Tray APIs
   getPetEnabled: () => ipcRenderer.invoke("dancoder:pet-get-enabled"),
   setPetEnabled: (enabled) => ipcRenderer.invoke("dancoder:pet-set-enabled", Boolean(enabled)),
