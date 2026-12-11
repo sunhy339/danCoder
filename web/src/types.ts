@@ -364,6 +364,21 @@ export interface DanCoderDesktopBridge {
   platform: string;
   pickFolder: () => Promise<string | null>;
   setTitleBarTheme: (dark: boolean) => Promise<void>;
+  setPreventSleep?: (enabled: boolean) => Promise<boolean>;
+  getAutoLaunch?: () => Promise<boolean>;
+  setAutoLaunch?: (enabled: boolean) => Promise<boolean>;
+  readClipboardText?: () => Promise<string>;
+  writeClipboardText?: (text: string) => Promise<boolean>;
+  readClipboardImage?: () => Promise<{ dataUrl: string; width: number; height: number } | null>;
+  getPetEnabled?: () => Promise<boolean>;
+  setPetEnabled?: (enabled: boolean) => Promise<boolean>;
+  setPetExpanded?: (expanded: boolean, width?: number, height?: number) => Promise<boolean>;
+  movePetBy?: (dx: number, dy: number) => Promise<boolean>;
+  savePetPosition?: () => Promise<boolean>;
+  pickPetSkin?: () => Promise<{ path: string; name: string } | null>;
+  showMainWindow?: () => Promise<boolean>;
+  quitApp?: () => Promise<boolean>;
+  onPetSummon?: (callback: (payload?: { tab?: string }) => void) => () => void;
 }
 
 declare global {

@@ -1061,6 +1061,8 @@ export const GeneralPreferencesCard: React.FC = () => {
   const [braveDraft, setBraveDraft] = useState("");
   const [searxngDraft, setSearxngDraft] = useState("");
   const [saving, setSaving] = useState(false);
+  const [petEnabled, setPetEnabled] = useState(false);
+  const [petSkinLabel, setPetSkinLabel] = useState("默认灵动小精灵");
 
   useEffect(() => {
     fetch("/api/general/config")
@@ -1073,6 +1075,17 @@ export const GeneralPreferencesCard: React.FC = () => {
           setBraveDraft(d.braveApiKey || "");
           setSearxngDraft(d.searxngUrl || "");
           applyGeneralPrefsToDom(d);
+        }
+      })
+      .catch(() => {});
+    fetch("/api/pet/config")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { config?: { enabled?: boolean; skinType?: string; skinName?: string } } | null) => {
+        if (d?.config) {
+          setPetEnabled(Boolean(d.config.enabled));
+          setPetSkinLabel(
+            d.config.skinType === "custom" ? d.config.skinName || "自定义皮肤" : "默认灵动小精灵",
+          );
         }
       })
       .catch(() => {});
@@ -1201,6 +1214,76 @@ export const GeneralPreferencesCard: React.FC = () => {
                 {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 <span>应用</span>
               </button>
+            </div>
+          </SettingsRow>
+        </SettingsGroup>
+      </SettingsSection>
+
+      <SettingsSection
+        title="桌面宠物（独立极速悬浮助手）"
+        description="开启后常驻桌面角落，支持 Alt+Space 极速快模型问答、剪贴板/拖放文件秒处理、番茄钟与快捷备忘；关闭主窗口后桌宠仍可独立留驻桌面"
+      >
+        <SettingsGroup>
+          <SettingsSwitchRow
+            title="启用桌面宠物悬浮窗"
+            description="关闭主窗口时自动最小化至系统托盘，桌宠继续在桌面运行（托盘右键可彻底退出）"
+            checked={petEnabled}
+            onChange={async (next) => {
+              setPetEnabled(next);
+              if (window.dancoderDesktop?.setPetEnabled) {
+                await window.dancoderDesktop.setPetEnabled(next);
+                toast.success(next ? "桌面宠物已启动（按 Alt+Space 随时呼出）" : "已关闭桌面宠物");
+              } else {
+                await fetch("/api/pet/config", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ enabled: next }),
+                });
+                toast.info("已保存配置；请在桌面客户端中启用透明悬浮桌宠");
+              }
+            }}
+          />
+          <SettingsRow
+            title="桌宠外观皮肤"
+            description={`当前：${petSkinLabel}（支持透明 PNG / 动态 GIF / WebP / SVG）`}
+          >
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!window.dancoderDesktop?.pickPetSkin) {
+                    toast.info("请在桌面端选择本地皮肤图片");
+                    return;
+                  }
+                  const picked = await window.dancoderDesktop.pickPetSkin();
+                  if (picked) {
+                    setPetSkinLabel(picked.name);
+                    toast.success(`已切换桌宠皮肤：${picked.name}`);
+                  }
+                }}
+                className="rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1.5 text-[12px] font-medium text-[var(--dc-text)] hover:bg-[var(--dc-hover)] cursor-pointer whitespace-nowrap"
+              >
+                选择皮肤图片
+              </button>
+              {petSkinLabel !== "默认灵动小精灵" && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await fetch("/api/pet/config", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ skinType: "sprite" }),
+                    });
+                    if (res.ok) {
+                      setPetSkinLabel("默认灵动小精灵");
+                      toast.success("已恢复默认灵动小精灵");
+                    }
+                  }}
+                  className="rounded-lg px-2.5 py-1.5 text-[12px] text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer whitespace-nowrap"
+                >
+                  恢复默认
+                </button>
+              )}
             </div>
           </SettingsRow>
         </SettingsGroup>

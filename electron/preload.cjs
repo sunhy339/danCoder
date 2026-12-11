@@ -12,4 +12,20 @@ contextBridge.exposeInMainWorld("dancoderDesktop", {
   setAutoLaunch: (enabled) => ipcRenderer.invoke("dancoder:set-auto-launch", Boolean(enabled)),
   readClipboardText: () => ipcRenderer.invoke("dancoder:clipboard-read"),
   writeClipboardText: (text) => ipcRenderer.invoke("dancoder:clipboard-write", String(text ?? "")),
+  readClipboardImage: () => ipcRenderer.invoke("dancoder:clipboard-read-image"),
+  // Desktop Pet & Tray APIs
+  getPetEnabled: () => ipcRenderer.invoke("dancoder:pet-get-enabled"),
+  setPetEnabled: (enabled) => ipcRenderer.invoke("dancoder:pet-set-enabled", Boolean(enabled)),
+  setPetExpanded: (expanded, width, height) =>
+    ipcRenderer.invoke("dancoder:pet-set-expanded", Boolean(expanded), width, height),
+  movePetBy: (dx, dy) => ipcRenderer.invoke("dancoder:pet-move-by", Number(dx) || 0, Number(dy) || 0),
+  savePetPosition: () => ipcRenderer.invoke("dancoder:pet-save-position"),
+  pickPetSkin: () => ipcRenderer.invoke("dancoder:pick-pet-skin"),
+  showMainWindow: () => ipcRenderer.invoke("dancoder:show-main-window"),
+  quitApp: () => ipcRenderer.invoke("dancoder:quit-app"),
+  onPetSummon: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on("dancoder:pet-summon", listener);
+    return () => ipcRenderer.removeListener("dancoder:pet-summon", listener);
+  },
 });

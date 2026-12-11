@@ -1,0 +1,1158 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Bell,
+  BookmarkPlus,
+  Check,
+  Clipboard,
+  Copy,
+  ExternalLink,
+  Image as ImageIcon,
+  Languages,
+  Loader2,
+  Pause,
+  Play,
+  Power,
+  RotateCcw,
+  Send,
+  Sparkles,
+  Square,
+  Timer,
+  Upload,
+  Wand2,
+  Workflow,
+  Wrench,
+  X,
+  Zap,
+} from "lucide-react";
+import { isPlainEnter } from "../../lib/keyboard";
+
+type PetMood = "idle" | "thinking" | "busy" | "happy" | "alert";
+type PetTab = "quick" | "tools" | "workflows";
+type QuickMode = "ask" | "translate" | "explain_error" | "summarize" | "polish" | "ocr";
+
+interface PetConfig {
+  enabled: boolean;
+  skinType: "sprite" | "custom";
+  skinPath?: string;
+  skinName?: string;
+  hotkey: string;
+  pomodoroMinutes: number;
+}
+
+interface QuickImage {
+  path: string;
+  mimeType: string;
+  dataUrl: string;
+}
+
+interface WorkflowSummary {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+function playSoftChime(): void {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const freqs = [659.25, 880];
+    freqs.forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(f, now + idx * 0.14);
+      gain.gain.setValueAtTime(0.001, now + idx * 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.14, now + idx * 0.14 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.35);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + idx * 0.14);
+      osc.stop(now + idx * 0.14 + 0.38);
+    });
+  } catch {
+    // ignore audio restrictions
+  }
+}
+
+function formatTimer(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+const SpriteAvatar: React.FC<{ mood: PetMood; blinking: boolean; dragOver: boolean }> = ({
+  mood,
+  blinking,
+  dragOver,
+}) => {
+  const glowColor =
+    dragOver
+      ? "#10b981"
+      : mood === "thinking"
+        ? "#6366f1"
+        : mood === "busy"
+          ? "#0ea5e9"
+          : mood === "alert"
+            ? "#f59e0b"
+            : mood === "happy"
+              ? "#22c55e"
+              : "#3b82f6";
+
+  return (
+    <svg
+      viewBox="0 0 100 100"
+      className={`h-[82px] w-[82px] select-none drop-shadow-[0_8px_16px_rgba(15,23,42,0.22)] transition-transform duration-200 ${
+        mood === "alert" ? "animate-bounce" : mood === "thinking" ? "scale-105" : "hover:scale-105"
+      }`}
+    >
+      <defs>
+        <linearGradient id="petBodyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#ffffff" />
+          <stop offset="65%" stopColor="#f1f5f9" />
+          <stop offset="100%" stopColor="#e2e8f0" />
+        </linearGradient>
+        <linearGradient id="petVisorGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#1e293b" />
+          <stop offset="100%" stopColor="#0f172a" />
+        </linearGradient>
+      </defs>
+
+      {/* Soft ambient aura */}
+      <circle cx="50" cy="54" r="38" fill={glowColor} opacity={dragOver ? 0.28 : 0.14} />
+
+      {/* Antenna */}
+      <line x1="50" y1="18" x2="50" y2="10" stroke="#94a3b8" strokeWidth="3" strokeLinecap="round" />
+      <circle cx="50" cy="8" r="4.5" fill={glowColor} />
+
+      {/* Ears */}
+      <rect x="13" y="42" width="8" height="18" rx="4" fill="#cbd5e1" />
+      <rect x="79" y="42" width="8" height="18" rx="4" fill="#cbd5e1" />
+
+      {/* Main rounded body */}
+      <rect
+        x="18"
+        y="18"
+        width="64"
+        height="64"
+        rx="26"
+        fill="url(#petBodyGrad)"
+        stroke={dragOver ? "#10b981" : "#cbd5e1"}
+        strokeWidth={dragOver ? "3" : "1.8"}
+      />
+
+      {/* Visor screen */}
+      <rect x="26" y="32" width="48" height="32" rx="14" fill="url(#petVisorGrad)" />
+
+      {/* Eyes */}
+      {mood === "happy" ? (
+        <>
+          <path d="M35 48 Q40 42 45 48" stroke="#34d399" strokeWidth="3.2" fill="none" strokeLinecap="round" />
+          <path d="M55 48 Q60 42 65 48" stroke="#34d399" strokeWidth="3.2" fill="none" strokeLinecap="round" />
+        </>
+      ) : mood === "thinking" ? (
+        <>
+          <circle cx="40" cy="47" r="4.2" fill="#818cf8" />
+          <circle cx="60" cy="47" r="4.2" fill="#38bdf8" />
+          <circle cx="41.5" cy="45.5" r="1.4" fill="#ffffff" />
+          <circle cx="61.5" cy="45.5" r="1.4" fill="#ffffff" />
+        </>
+      ) : blinking ? (
+        <>
+          <line x1="35" y1="47" x2="45" y2="47" stroke="#60a5fa" strokeWidth="3" strokeLinecap="round" />
+          <line x1="55" y1="47" x2="65" y2="47" stroke="#60a5fa" strokeWidth="3" strokeLinecap="round" />
+        </>
+      ) : (
+        <>
+          <ellipse cx="40" cy="47" rx="4.2" ry="5.2" fill="#60a5fa" />
+          <ellipse cx="60" cy="47" rx="4.2" ry="5.2" fill="#60a5fa" />
+          <circle cx="41.5" cy="45" r="1.5" fill="#ffffff" />
+          <circle cx="61.5" cy="45" r="1.5" fill="#ffffff" />
+        </>
+      )}
+
+      {/* Cheek blush */}
+      <circle cx="32" cy="54" r="2.3" fill="#f472b6" opacity="0.45" />
+      <circle cx="68" cy="54" r="2.3" fill="#f472b6" opacity="0.45" />
+
+      {/* Mouth */}
+      {mood === "alert" ? (
+        <circle cx="50" cy="56" r="2.8" fill="#fbbf24" />
+      ) : (
+        <path d="M45 55 Q50 59 55 55" stroke="#93c5fd" strokeWidth="2.2" fill="none" strokeLinecap="round" />
+      )}
+
+      {/* Little feet */}
+      <ellipse cx="38" cy="86" rx="7" ry="3.5" fill="#cbd5e1" />
+      <ellipse cx="62" cy="86" rx="7" ry="3.5" fill="#cbd5e1" />
+    </svg>
+  );
+};
+
+export const DesktopPetApp: React.FC = () => {
+  const [expanded, setExpanded] = useState(false);
+  const [tab, setTab] = useState<PetTab>("quick");
+  const [mood, setMood] = useState<PetMood>("idle");
+  const [blinking, setBlinking] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const [bubbleNotice, setBubbleNotice] = useState("");
+
+  // Config & skin
+  const [petConfig, setPetConfig] = useState<PetConfig>({
+    enabled: true,
+    skinType: "sprite",
+    hotkey: "Alt+Space",
+    pomodoroMinutes: 25,
+  });
+  const [skinVer, setSkinVer] = useState(0);
+  const [fastModelLabel, setFastModelLabel] = useState("");
+
+  // Quick L1 chat state
+  const [prompt, setPrompt] = useState("");
+  const [attachedImage, setAttachedImage] = useState<QuickImage | null>(null);
+  const [attachedFileRel, setAttachedFileRel] = useState<string>("");
+  const [answer, setAnswer] = useState("");
+  const [answerMeta, setAnswerMeta] = useState("");
+  const [streaming, setStreaming] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const quickAbortRef = useRef<AbortController | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  // L0 Pomodoro & Reminder
+  const [timerSec, setTimerSec] = useState(0);
+  const [timerRunning, setTimerRunning] = useState(false);
+  const [timerLabel, setTimerLabel] = useState("专注中");
+  const [customMinutes, setCustomMinutes] = useState("15");
+
+  // L0 Memo
+  const [memoText, setMemoText] = useState("");
+  const [memoSavedMsg, setMemoSavedMsg] = useState("");
+
+  // L2 Workflows
+  const [workflows, setWorkflows] = useState<WorkflowSummary[]>([]);
+  const [wfGoal, setWfGoal] = useState("");
+
+  // Drag tracking
+  const dragStateRef = useRef<{ active: boolean; moved: boolean; lastX: number; lastY: number }>({
+    active: false,
+    moved: false,
+    lastX: 0,
+    lastY: 0,
+  });
+
+  // Make html/body transparent in pet mode
+  useEffect(() => {
+    document.documentElement.style.background = "transparent";
+    document.body.style.background = "transparent";
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.documentElement.style.background = "";
+      document.body.style.background = "";
+      document.body.style.overflow = "";
+    };
+  }, []);
+
+  // Periodic natural blink
+  useEffect(() => {
+    let t1: number | undefined;
+    let t2: number | undefined;
+    const schedule = () => {
+      t1 = window.setTimeout(() => {
+        setBlinking(true);
+        t2 = window.setTimeout(() => {
+          setBlinking(false);
+          schedule();
+        }, 160);
+      }, 3200 + Math.random() * 2800);
+    };
+    schedule();
+    return () => {
+      if (t1) clearTimeout(t1);
+      if (t2) clearTimeout(t2);
+    };
+  }, []);
+
+  // Load pet config & workflows
+  const loadMeta = useCallback(async () => {
+    try {
+      const [cfgRes, wfRes] = await Promise.all([
+        fetch("/api/pet/config"),
+        fetch("/api/acp/workflows"),
+      ]);
+      if (cfgRes.ok) {
+        const data = (await cfgRes.json()) as {
+          ok?: boolean;
+          config?: PetConfig;
+          fastModel?: string;
+        };
+        if (data.config) setPetConfig(data.config);
+        if (data.fastModel) setFastModelLabel(data.fastModel);
+      }
+      if (wfRes.ok) {
+        const data = (await wfRes.json()) as { workflows?: WorkflowSummary[] };
+        if (Array.isArray(data.workflows)) setWorkflows(data.workflows);
+      }
+    } catch {
+      // ignore transient startup errors
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadMeta();
+  }, [loadMeta]);
+
+  // Listen to main Harness SSE status so pet reflects background work
+  useEffect(() => {
+    let es: EventSource | null = null;
+    try {
+      es = new EventSource("/api/events");
+      es.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data) as { type?: string; state?: string; message?: string };
+          if (msg.type === "agent_status") {
+            if (msg.state && msg.state !== "idle") {
+              setMood((prev) => (prev === "alert" ? prev : "busy"));
+            } else {
+              setMood((prev) => (prev === "busy" ? "happy" : prev));
+              window.setTimeout(() => setMood((p) => (p === "happy" ? "idle" : p)), 2200);
+            }
+          }
+        } catch {
+          // ignore non-json
+        }
+      };
+    } catch {
+      // ignore
+    }
+    return () => {
+      es?.close();
+    };
+  }, []);
+
+  const flashNotice = useCallback((text: string, ms = 2600) => {
+    setBubbleNotice(text);
+    window.setTimeout(() => {
+      setBubbleNotice((cur) => (cur === text ? "" : cur));
+    }, ms);
+  }, []);
+
+  const toggleExpanded = useCallback(
+    async (next: boolean, focusTab?: PetTab) => {
+      if (focusTab) setTab(focusTab);
+      setExpanded(next);
+      try {
+        await window.dancoderDesktop?.setPetExpanded?.(next, 392, 486);
+      } catch {
+        // ignore in browser preview
+      }
+      if (next) {
+        window.setTimeout(() => inputRef.current?.focus(), 70);
+      }
+    },
+    [],
+  );
+
+  // Global hotkey summon listener (Alt+Space)
+  useEffect(() => {
+    const off = window.dancoderDesktop?.onPetSummon?.((payload) => {
+      const nextTab = payload?.tab === "tools" || payload?.tab === "workflows" ? payload.tab : "quick";
+      setExpanded(true);
+      setTab(nextTab);
+      window.setTimeout(() => inputRef.current?.focus(), 60);
+    });
+    return () => {
+      off?.();
+    };
+  }, []);
+
+  // Escape collapses expanded panel
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && expanded) {
+        void toggleExpanded(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [expanded, toggleExpanded]);
+
+  // Pomodoro countdown tick
+  useEffect(() => {
+    if (!timerRunning || timerSec <= 0) return;
+    const id = window.setInterval(() => {
+      setTimerSec((prev) => {
+        if (prev <= 1) {
+          setTimerRunning(false);
+          setMood("alert");
+          playSoftChime();
+          flashNotice(`⏰ ${timerLabel}时间到！`, 8000);
+          window.setTimeout(() => setMood((m) => (m === "alert" ? "idle" : m)), 8000);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(id);
+  }, [timerRunning, timerSec, timerLabel, flashNotice]);
+
+  // L1 Fast-path streaming call
+  const runQuick = useCallback(
+    async (overridePrompt?: string, mode: QuickMode = "ask", overrideImage?: QuickImage | null) => {
+      const q = (overridePrompt !== undefined ? overridePrompt : prompt).trim();
+      const img = overrideImage !== undefined ? overrideImage : attachedImage;
+      if (!q && !img) return;
+
+      quickAbortRef.current?.abort();
+      const abort = new AbortController();
+      quickAbortRef.current = abort;
+      setStreaming(true);
+      setAnswer("");
+      setAnswerMeta("");
+      setMood("thinking");
+
+      const t0 = performance.now();
+      let firstTokenMs: number | null = null;
+
+      try {
+        const res = await fetch("/api/pet/quick", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            prompt: q,
+            mode,
+            images: img ? [img] : undefined,
+          }),
+          signal: abort.signal,
+        });
+        if (!res.ok || !res.body) {
+          const errText = await res.text().catch(() => `HTTP ${res.status}`);
+          throw new Error(errText || `HTTP ${res.status}`);
+        }
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = "";
+        let modelUsed = fastModelLabel;
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const frames = buf.split("\n\n");
+          buf = frames.pop() ?? "";
+          for (const frame of frames) {
+            let evType = "message";
+            let dataStr = "";
+            for (const line of frame.split(/\r?\n/)) {
+              if (line.startsWith("event:")) evType = line.slice(6).trim();
+              else if (line.startsWith("data:")) dataStr += line.slice(5).trim();
+            }
+            if (!dataStr) continue;
+            try {
+              const payload = JSON.parse(dataStr) as { text?: string; model?: string; durationMs?: number; message?: string };
+              if (evType === "meta" && payload.model) {
+                modelUsed = payload.model;
+                setFastModelLabel(payload.model);
+              } else if (evType === "delta" && payload.text) {
+                if (firstTokenMs === null) firstTokenMs = Math.round(performance.now() - t0);
+                setAnswer((prev) => prev + payload.text);
+              } else if (evType === "done") {
+                const totalS = ((payload.durationMs ?? performance.now() - t0) / 1000).toFixed(1);
+                const ttft = firstTokenMs !== null ? `首字 ${(firstTokenMs / 1000).toFixed(1)}s · ` : "";
+                setAnswerMeta(`${modelUsed || "快模型"} · ${ttft}共 ${totalS}s`);
+              } else if (evType === "error") {
+                setAnswer(`❌ ${payload.message || "请求失败"}`);
+              }
+            } catch {
+              // ignore malformed SSE chunk
+            }
+          }
+        }
+        setMood("happy");
+        window.setTimeout(() => setMood((m) => (m === "happy" ? "idle" : m)), 2000);
+      } catch (err) {
+        if (!abort.signal.aborted) {
+          setAnswer(`❌ ${err instanceof Error ? err.message : String(err)}`);
+          setMood("idle");
+        }
+      } finally {
+        setStreaming(false);
+      }
+    },
+    [prompt, attachedImage, fastModelLabel],
+  );
+
+  // Clipboard quick action
+  const runClipboardAction = useCallback(
+    async (mode: QuickMode) => {
+      const text = (await window.dancoderDesktop?.readClipboardText?.())?.trim() || "";
+      const imgData = await window.dancoderDesktop?.readClipboardImage?.();
+      if (!text && imgData?.dataUrl) {
+        const img: QuickImage = { path: "clipboard-screenshot.png", mimeType: "image/png", dataUrl: imgData.dataUrl };
+        setAttachedImage(img);
+        const autoPrompt = mode === "translate" ? "请翻译图片中的文字。" : "请提取并解析图片中的内容。";
+        setPrompt(autoPrompt);
+        void runQuick(autoPrompt, mode === "translate" ? "translate" : "ocr", img);
+        return;
+      }
+      if (!text) {
+        flashNotice("剪贴板里还没有文字或图片哦");
+        return;
+      }
+      setPrompt(text.length > 180 ? `${text.slice(0, 180)}...` : text);
+      void runQuick(text, mode, null);
+    },
+    [runQuick, flashNotice],
+  );
+
+  const attachClipboardImage = useCallback(async () => {
+    const imgData = await window.dancoderDesktop?.readClipboardImage?.();
+    if (!imgData?.dataUrl) {
+      flashNotice("剪贴板里没有截屏图片");
+      return;
+    }
+    setAttachedImage({ path: "clipboard-screenshot.png", mimeType: "image/png", dataUrl: imgData.dataUrl });
+    flashNotice("已读取剪贴板图片");
+  }, [flashNotice]);
+
+  // L0 Save Memo
+  const handleSaveMemo = useCallback(async () => {
+    const text = memoText.trim();
+    if (!text) return;
+    try {
+      const res = await fetch("/api/pet/memo", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (data.ok) {
+        setMemoText("");
+        setMemoSavedMsg("已写入全局记忆库 (pet-memos)");
+        setMood("happy");
+        window.setTimeout(() => {
+          setMemoSavedMsg("");
+          setMood((m) => (m === "happy" ? "idle" : m));
+        }, 2200);
+      } else {
+        setMemoSavedMsg(`失败：${data.error || "未知错误"}`);
+      }
+    } catch (err) {
+      setMemoSavedMsg(`失败：${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, [memoText]);
+
+  // L2 Dispatch to main Harness
+  const handleDispatchToMain = useCallback(
+    async (text: string, workflowId?: string, openMain = true) => {
+      const payloadText = attachedFileRel ? `${text}\n\n[附带文件: ${attachedFileRel}]` : text;
+      try {
+        const res = await fetch("/api/pet/dispatch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            text: payloadText,
+            workflowId,
+            images: attachedImage ? [attachedImage] : undefined,
+          }),
+        });
+        if (res.ok) {
+          setMood("busy");
+          flashNotice(workflowId ? `已派发工作流 ${workflowId}` : "已转交主窗口处理");
+          if (openMain) {
+            await window.dancoderDesktop?.showMainWindow?.();
+          }
+        }
+      } catch {
+        flashNotice("派发失败，请检查主服务");
+      }
+    },
+    [attachedFileRel, attachedImage, flashNotice],
+  );
+
+  // Drag & Drop files onto the pet
+  const handleDropFile = useCallback(
+    async (e: React.DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setDragOver(false);
+      const file = e.dataTransfer?.files?.[0];
+      if (!file) return;
+
+      await toggleExpanded(true, "quick");
+
+      const reader = new FileReader();
+      reader.onload = async () => {
+        const dataUrl = String(reader.result || "");
+        if (file.type.startsWith("image/")) {
+          const img: QuickImage = { path: file.name, mimeType: file.type, dataUrl };
+          setAttachedImage(img);
+          setPrompt(`请分析这张图片：${file.name}`);
+          flashNotice(`已拖入图片：${file.name}`);
+          return;
+        }
+        // Upload non-image file to workspace .dancoder/uploads/ for workflows
+        try {
+          const res = await fetch("/api/acp/upload", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              name: file.name,
+              mimeType: file.type || "application/octet-stream",
+              dataBase64: dataUrl,
+            }),
+          });
+          const data = (await res.json()) as { ok?: boolean; path?: string; error?: string };
+          if (data.ok && data.path) {
+            setAttachedFileRel(data.path);
+            setTab("workflows");
+            setWfGoal(`请处理拖入的文件：${data.path}`);
+            flashNotice(`已上传至工作区：${file.name}`);
+          } else {
+            flashNotice(data.error || "文件上传失败");
+          }
+        } catch {
+          flashNotice("文件上传失败");
+        }
+      };
+      reader.readAsDataURL(file);
+    },
+    [toggleExpanded, flashNotice],
+  );
+
+  // Pick custom skin
+  const handlePickSkin = useCallback(async () => {
+    if (window.dancoderDesktop?.pickPetSkin) {
+      const picked = await window.dancoderDesktop.pickPetSkin();
+      if (picked) {
+        setPetConfig((prev) => ({ ...prev, skinType: "custom", skinPath: picked.path, skinName: picked.name }));
+        setSkinVer((v) => v + 1);
+        flashNotice(`已换肤：${picked.name}`);
+      }
+      return;
+    }
+    flashNotice("请在桌面端选择本地皮肤图片");
+  }, [flashNotice]);
+
+  const handleResetSkin = useCallback(async () => {
+    const res = await fetch("/api/pet/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ skinType: "sprite" }),
+    });
+    if (res.ok) {
+      setPetConfig((prev) => ({ ...prev, skinType: "sprite" }));
+      flashNotice("已恢复默认小精灵");
+    }
+  }, [flashNotice]);
+
+  // Native window drag handlers on the pet avatar
+  const onAvatarMouseDown = (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    dragStateRef.current = { active: true, moved: false, lastX: e.screenX, lastY: e.screenY };
+
+    const onMove = (ev: MouseEvent) => {
+      if (!dragStateRef.current.active) return;
+      const dx = ev.screenX - dragStateRef.current.lastX;
+      const dy = ev.screenY - dragStateRef.current.lastY;
+      if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
+        dragStateRef.current.moved = true;
+      }
+      if (dragStateRef.current.moved) {
+        dragStateRef.current.lastX = ev.screenX;
+        dragStateRef.current.lastY = ev.screenY;
+        void window.dancoderDesktop?.movePetBy?.(dx, dy);
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      const wasMoved = dragStateRef.current.moved;
+      dragStateRef.current.active = false;
+      if (wasMoved) {
+        void window.dancoderDesktop?.savePetPosition?.();
+      } else {
+        void toggleExpanded(!expanded);
+      }
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  return (
+    <div
+      className="flex h-screen w-screen flex-col items-end justify-end select-none bg-transparent p-1.5"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragOver(true);
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={(e) => void handleDropFile(e)}
+    >
+      {/* Expanded Glass Panel */}
+      {expanded && (
+        <div className="mb-2 flex w-[376px] max-h-[364px] flex-col overflow-hidden rounded-2xl border border-zinc-200/90 bg-white/95 text-zinc-800 shadow-[0_16px_44px_rgba(15,23,42,0.22)] backdrop-blur-xl">
+          {/* Header */}
+          <div className="flex items-center justify-between border-b border-zinc-100 px-3 py-2">
+            <div className="flex items-center gap-1.5">
+              <span className="inline-flex h-5 w-5 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+                <Sparkles className="h-3 w-3" />
+              </span>
+              <span className="text-[12px] font-semibold text-zinc-900">DanCoder 桌面助手</span>
+              {fastModelLabel && (
+                <span className="max-w-[115px] truncate rounded-full bg-zinc-100 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-500">
+                  {fastModelLabel}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                title="打开 DanCoder 主窗口"
+                onClick={() => void window.dancoderDesktop?.showMainWindow?.()}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                title="收起 (Esc)"
+                onClick={() => void toggleExpanded(false)}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Tab Strip */}
+          <div className="flex items-center gap-1 border-b border-zinc-100 bg-zinc-50/70 px-2.5 py-1.5">
+            {(
+              [
+                { id: "quick", label: "极速问答", icon: Zap },
+                { id: "tools", label: "番茄钟 / 备忘", icon: Timer },
+                { id: "workflows", label: "工作流 / 换肤", icon: Workflow },
+              ] as const
+            ).map((t) => {
+              const Icon = t.icon;
+              const active = tab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setTab(t.id)}
+                  className={`inline-flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                    active
+                      ? "bg-white text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
+                      : "text-zinc-500 hover:text-zinc-800"
+                  }`}
+                >
+                  <Icon className="h-3 w-3" />
+                  <span>{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Tab 1: L1 Ultra-fast Quick Chat & Clipboard */}
+          {tab === "quick" && (
+            <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
+              {/* Clipboard 1-click pills */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={streaming}
+                  onClick={() => void runClipboardAction("translate")}
+                  className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[10.5px] text-zinc-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 cursor-pointer"
+                >
+                  <Languages className="h-3 w-3" />
+                  <span>剪贴板翻译</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={streaming}
+                  onClick={() => void runClipboardAction("explain_error")}
+                  className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[10.5px] text-zinc-700 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+                >
+                  <Wrench className="h-3 w-3" />
+                  <span>解释报错</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={streaming}
+                  onClick={() => void runClipboardAction("summarize")}
+                  className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[10.5px] text-zinc-700 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700 cursor-pointer"
+                >
+                  <Clipboard className="h-3 w-3" />
+                  <span>总结</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={streaming}
+                  onClick={() => void runClipboardAction("polish")}
+                  className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[10.5px] text-zinc-700 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-700 cursor-pointer"
+                >
+                  <Wand2 className="h-3 w-3" />
+                  <span>润色</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={streaming}
+                  onClick={() => void attachClipboardImage()}
+                  title="读取剪贴板截屏图片"
+                  className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[10.5px] text-zinc-700 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700 cursor-pointer"
+                >
+                  <ImageIcon className="h-3 w-3" />
+                  <span>截屏图</span>
+                </button>
+              </div>
+
+              {attachedImage && (
+                <div className="flex items-center justify-between rounded-xl border border-sky-200 bg-sky-50/60 px-2.5 py-1.5">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <img src={attachedImage.dataUrl} alt="" className="h-7 w-7 rounded object-cover" />
+                    <span className="truncate text-[11px] text-sky-900">{attachedImage.path}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAttachedImage(null)}
+                    className="rounded p-0.5 text-sky-600 hover:bg-sky-100 cursor-pointer"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
+
+              {/* Input Row */}
+              <div className="flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-2.5 py-1.5 focus-within:border-indigo-400">
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (isPlainEnter(e) && !streaming) {
+                      e.preventDefault();
+                      void runQuick();
+                    }
+                  }}
+                  placeholder="快速问一句，或拖入图片/文件..."
+                  className="min-w-0 flex-1 bg-transparent text-[12px] text-zinc-800 placeholder:text-zinc-400 outline-none"
+                />
+                {streaming ? (
+                  <button
+                    type="button"
+                    onClick={() => quickAbortRef.current?.abort()}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-rose-500 text-white hover:bg-rose-600 cursor-pointer"
+                    title="停止"
+                  >
+                    <Square className="h-3 w-3 fill-current" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!prompt.trim() && !attachedImage}
+                    onClick={() => void runQuick()}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-zinc-900 text-white hover:bg-zinc-700 disabled:opacity-40 cursor-pointer"
+                    title="发送 (Enter)"
+                  >
+                    <Send className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+
+              {/* Streaming Answer Area */}
+              {(answer || streaming) && (
+                <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-2.5">
+                  <div className="max-h-[155px] overflow-y-auto whitespace-pre-wrap break-words text-[12px] leading-relaxed text-zinc-800 select-text">
+                    {answer || (
+                      <span className="inline-flex items-center gap-1.5 text-zinc-400">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>极速思考中...</span>
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-2 flex items-center justify-between border-t border-zinc-200/70 pt-1.5">
+                    <span className="text-[10px] text-zinc-400">{answerMeta || "快模型通道"}</span>
+                    <div className="flex items-center gap-1.5">
+                      {answer && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (window.dancoderDesktop?.writeClipboardText) {
+                              await window.dancoderDesktop.writeClipboardText(answer);
+                            } else {
+                              await navigator.clipboard.writeText(answer);
+                            }
+                            setCopied(true);
+                            window.setTimeout(() => setCopied(false), 1500);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-1.5 py-0.5 text-[10px] text-zinc-600 hover:bg-zinc-100 cursor-pointer"
+                        >
+                          {copied ? <Check className="h-2.5 w-2.5 text-emerald-600" /> : <Copy className="h-2.5 w-2.5" />}
+                          <span>{copied ? "已复制" : "复制"}</span>
+                        </button>
+                      )}
+                      {prompt.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDispatchToMain(prompt.trim())}
+                          className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+                        >
+                          <ExternalLink className="h-2.5 w-2.5" />
+                          <span>转交主窗口</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Tab 2: L0 Pomodoro & Instant Memo */}
+          {tab === "tools" && (
+            <div className="space-y-3 overflow-y-auto p-3">
+              {/* Pomodoro card */}
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-2.5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-zinc-800">
+                    <Bell className="h-3.5 w-3.5 text-amber-500" />
+                    <span>番茄钟 / 倒计时提醒</span>
+                  </div>
+                  <span className="font-mono text-[15px] font-bold text-zinc-900">
+                    {formatTimer(timerSec)}
+                  </span>
+                </div>
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTimerLabel("专注番茄钟");
+                      setTimerSec(25 * 60);
+                      setTimerRunning(true);
+                    }}
+                    className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                  >
+                    25m 专注
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTimerLabel("短暂休息");
+                      setTimerSec(5 * 60);
+                      setTimerRunning(true);
+                    }}
+                    className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                  >
+                    5m 休息
+                  </button>
+                  <div className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-1.5 py-0.5">
+                    <input
+                      type="number"
+                      min={1}
+                      max={180}
+                      value={customMinutes}
+                      onChange={(e) => setCustomMinutes(e.target.value)}
+                      className="w-9 bg-transparent text-center font-mono text-[11px] outline-none"
+                    />
+                    <span className="text-[10.5px] text-zinc-400">分</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const mins = Math.min(180, Math.max(1, Number(customMinutes) || 15));
+                        setTimerLabel(`${mins}分钟提醒`);
+                        setTimerSec(mins * 60);
+                        setTimerRunning(true);
+                      }}
+                      className="rounded bg-zinc-900 px-1.5 py-0.5 text-[10px] text-white hover:bg-zinc-700 cursor-pointer"
+                    >
+                      开始
+                    </button>
+                  </div>
+                  {timerSec > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setTimerRunning((v) => !v)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                    >
+                      {timerRunning ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                      <span>{timerRunning ? "暂停" : "继续"}</span>
+                    </button>
+                  )}
+                  {timerSec > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTimerRunning(false);
+                        setTimerSec(0);
+                      }}
+                      className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700 cursor-pointer"
+                      title="重置"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Instant Memo -> Global Memory */}
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-2.5">
+                <div className="mb-1.5 flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-zinc-800">
+                    <BookmarkPlus className="h-3.5 w-3.5 text-emerald-600" />
+                    <span>快捷记备忘（直写 DanCoder 记忆库）</span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={memoText}
+                    onChange={(e) => setMemoText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (isPlainEnter(e)) {
+                        e.preventDefault();
+                        void handleSaveMemo();
+                      }
+                    }}
+                    placeholder="记一条灵感、待办或决策，回车秒存..."
+                    className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11.5px] outline-none focus:border-emerald-400"
+                  />
+                  <button
+                    type="button"
+                    disabled={!memoText.trim()}
+                    onClick={() => void handleSaveMemo()}
+                    className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-emerald-700 disabled:opacity-40 cursor-pointer"
+                  >
+                    存入
+                  </button>
+                </div>
+                {memoSavedMsg && <p className="mt-1.5 text-[10.5px] text-emerald-700">{memoSavedMsg}</p>}
+              </div>
+            </div>
+          )}
+
+          {/* Tab 3: L2 Workflows & Custom Skin */}
+          {tab === "workflows" && (
+            <div className="space-y-3 overflow-y-auto p-3">
+              {/* Quick Workflow Dispatch */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-zinc-700">一键派发给工作流（后台运行）</span>
+                  {attachedFileRel && (
+                    <span className="max-w-[160px] truncate rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] text-emerald-700">
+                      📎 {attachedFileRel}
+                    </span>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  value={wfGoal}
+                  onChange={(e) => setWfGoal(e.target.value)}
+                  placeholder="输入目标，然后点击下方工作流直接开跑..."
+                  className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11.5px] outline-none focus:border-indigo-400"
+                />
+                <div className="max-h-[110px] space-y-1 overflow-y-auto">
+                  {workflows.slice(0, 8).map((wf) => (
+                    <button
+                      key={wf.id}
+                      type="button"
+                      onClick={() => void handleDispatchToMain(wfGoal.trim() || "请执行此工作流", wf.id, true)}
+                      className="flex w-full items-center justify-between rounded-lg border border-zinc-200/80 bg-zinc-50/70 px-2.5 py-1.5 text-left hover:border-indigo-300 hover:bg-indigo-50/60 cursor-pointer"
+                    >
+                      <span className="truncate text-[11.5px] font-medium text-zinc-800">{wf.name}</span>
+                      <Play className="h-3 w-3 shrink-0 text-indigo-600" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Skin Switcher */}
+              <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-zinc-700">桌宠外观换肤（PNG / GIF / WebP / SVG）</span>
+                  {petConfig.skinType === "custom" && (
+                    <button
+                      type="button"
+                      onClick={() => void handleResetSkin()}
+                      className="text-[10.5px] text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                    >
+                      恢复默认
+                    </button>
+                  )}
+                </div>
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  <span className="truncate text-[11px] text-zinc-500">
+                    当前：{petConfig.skinType === "custom" ? petConfig.skinName || "自定义图片" : "默认灵动小精灵"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handlePickSkin()}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                  >
+                    <Upload className="h-3 w-3" />
+                    <span>选择皮肤</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* App Controls */}
+              <div className="flex items-center justify-between border-t border-zinc-100 pt-2">
+                <button
+                  type="button"
+                  onClick={() => void window.dancoderDesktop?.showMainWindow?.()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  <span>打开主窗口</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void window.dancoderDesktop?.quitApp?.()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
+                >
+                  <Power className="h-3 w-3" />
+                  <span>彻底退出</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Floating Mini Status / Timer Pill above Avatar */}
+      {!expanded && (bubbleNotice || timerSec > 0 || mood === "busy") && (
+        <div
+          onClick={() => void toggleExpanded(true, timerSec > 0 ? "tools" : "quick")}
+          className="mb-1 max-w-[120px] truncate rounded-full border border-zinc-200/90 bg-white/95 px-2.5 py-0.5 text-[10.5px] font-medium text-zinc-700 shadow-md cursor-pointer"
+        >
+          {bubbleNotice
+            ? bubbleNotice
+            : timerSec > 0
+              ? `🍅 ${formatTimer(timerSec)}`
+              : "⚡ 执行中..."}
+        </div>
+      )}
+
+      {/* Pet Avatar (Click to toggle, Drag to move, Drop file/image to process) */}
+      <div
+        onMouseDown={onAvatarMouseDown}
+        title="点击展开/收起 · 按住拖动位置 · 拖入文件/图片秒处理 · Alt+Space 呼出"
+        className="relative flex h-[92px] w-[92px] cursor-grab items-center justify-center active:cursor-grabbing"
+      >
+        {petConfig.skinType === "custom" && petConfig.skinPath ? (
+          <img
+            src={`/api/pet/skin?v=${skinVer}`}
+            alt="DanCoder Pet"
+            draggable={false}
+            className={`h-[84px] w-[84px] select-none rounded-2xl object-contain drop-shadow-[0_8px_16px_rgba(15,23,42,0.22)] transition-transform duration-200 ${
+              mood === "alert" ? "animate-bounce" : dragOver ? "scale-110 ring-2 ring-emerald-400" : "hover:scale-105"
+            }`}
+          />
+        ) : (
+          <SpriteAvatar mood={mood} blinking={blinking} dragOver={dragOver} />
+        )}
+      </div>
+    </div>
+  );
+};
