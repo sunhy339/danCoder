@@ -32,7 +32,7 @@ describe("Desktop Pet fast-path routes (L0 / L1 / L2)", () => {
     const dispatchedInputs: string[] = [];
 
     const fakeController = {
-      config: { model: "main-model", fastModel: "fast-flash-model" },
+      config: { model: "fast-flash-model", fastModel: "slow-legacy-fast" },
       memoryStore: {
         readTopic: () => "# 桌面备忘与灵感\n",
         writeTopic: (topic: string, _summary: string, body: string) => {

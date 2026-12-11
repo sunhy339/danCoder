@@ -15,6 +15,7 @@ export interface DesktopPetConfig {
   skinType: "sprite" | "custom";
   skinPath?: string;
   skinName?: string;
+  model?: string;
   hotkey: string;
   pomodoroMinutes: number;
   x?: number;
@@ -58,6 +59,7 @@ export function loadPetConfig(): DesktopPetConfig {
       skinType: parsed.skinType === "custom" ? "custom" : "sprite",
       skinPath: typeof parsed.skinPath === "string" && parsed.skinPath.trim() ? parsed.skinPath.trim() : undefined,
       skinName: typeof parsed.skinName === "string" && parsed.skinName.trim() ? parsed.skinName.trim() : undefined,
+      model: typeof parsed.model === "string" && parsed.model.trim() ? parsed.model.trim() : undefined,
       hotkey: typeof parsed.hotkey === "string" && parsed.hotkey.trim() ? parsed.hotkey.trim() : "Alt+Space",
       pomodoroMinutes:
         typeof parsed.pomodoroMinutes === "number" && Number.isFinite(parsed.pomodoroMinutes)
@@ -83,6 +85,7 @@ export function savePetConfig(patch: Partial<DesktopPetConfig>): DesktopPetConfi
     ...(patch.skinType === "sprite" || patch.skinType === "custom" ? { skinType: patch.skinType } : {}),
     ...(patch.skinPath !== undefined ? { skinPath: patch.skinPath?.trim() || undefined } : {}),
     ...(patch.skinName !== undefined ? { skinName: patch.skinName?.trim() || undefined } : {}),
+    ...(patch.model !== undefined ? { model: patch.model?.trim() || undefined } : {}),
     ...(typeof patch.hotkey === "string" && patch.hotkey.trim() ? { hotkey: patch.hotkey.trim() } : {}),
     ...(typeof patch.pomodoroMinutes === "number" && Number.isFinite(patch.pomodoroMinutes)
       ? { pomodoroMinutes: Math.min(120, Math.max(1, Math.round(patch.pomodoroMinutes))) }
@@ -123,11 +126,24 @@ export async function handlePetRoutes(ctx: RouteContext): Promise<boolean> {
 
   if (method === "GET" && pathname === "/api/pet/config") {
     const cfg = loadPetConfig();
+    const modelSet = new Set<string>();
+    if (controller.config.model) modelSet.add(controller.config.model);
+    if (controller.config.fastModel) modelSet.add(controller.config.fastModel);
+    if (cfg.model) modelSet.add(cfg.model);
+    for (const p of controller.config.providers ?? []) {
+      if (p.defaultModel) modelSet.add(p.defaultModel);
+      const extra = (p as unknown as { cachedModels?: string[]; models?: string[] });
+      for (const m of extra.cachedModels ?? extra.models ?? []) {
+        if (m) modelSet.add(m);
+      }
+    }
+    const effectiveModel = cfg.model || controller.config.model || controller.config.fastModel || "";
     sendJson(res, 200, {
       ok: true,
       config: cfg,
-      fastModel: controller.config.fastModel || controller.config.model,
+      fastModel: effectiveModel,
       defaultModel: controller.config.model,
+      availableModels: [...modelSet],
     });
     return true;
   }
@@ -290,8 +306,13 @@ export async function handlePetRoutes(ctx: RouteContext): Promise<boolean> {
       return true;
     }
 
+    const petCfg = loadPetConfig();
     const requestedModel = typeof body.model === "string" && body.model.trim() ? body.model.trim() : "";
-    const effectiveModel = requestedModel || controller.config.fastModel || controller.config.model;
+    const effectiveModel = requestedModel || petCfg.model || controller.config.model || controller.config.fastModel;
+    if (!effectiveModel) {
+      sendJson(res, 400, { ok: false, error: "尚未配置可用模型，请先在「设置 → 模型配置」中绑定模型" });
+      return true;
+    }
     const provider = controller.getProvider();
     const abortCtrl = new AbortController();
     res.on("close", () => {
@@ -333,6 +354,7 @@ export async function handlePetRoutes(ctx: RouteContext): Promise<boolean> {
 
     try {
       let fullText = "";
+      let lastThinkEmit = 0;
       for await (const chunk of provider.stream({
         model: effectiveModel,
         reasoningEffort: "low",
@@ -342,15 +364,32 @@ export async function handlePetRoutes(ctx: RouteContext): Promise<boolean> {
         abortSignal: abortCtrl.signal,
       })) {
         if (abortCtrl.signal.aborted) break;
+        if (chunk.type === "thinking_delta" && chunk.delta) {
+          const now = Date.now();
+          if (now - lastThinkEmit > 350) {
+            lastThinkEmit = now;
+            emit("thinking", { elapsedMs: now - startedAt });
+          }
+        }
         if (chunk.type === "text_delta" && chunk.delta) {
           fullText += chunk.delta;
           emit("delta", { text: chunk.delta });
         }
       }
-      emit("done", { text: fullText, durationMs: Date.now() - startedAt, model: effectiveModel });
+      if (!fullText.trim() && !abortCtrl.signal.aborted) {
+        emit("error", { message: `模型 ${effectiveModel} 返回了空响应，请尝试切换模型或重试` });
+      } else {
+        emit("done", { text: fullText, durationMs: Date.now() - startedAt, model: effectiveModel });
+      }
     } catch (err) {
       if (!abortCtrl.signal.aborted) {
-        emit("error", { message: err instanceof Error ? err.message : String(err) });
+        const rawErr = err instanceof Error ? err.message : String(err);
+        const hint = /401|403|unauthorized|api key/i.test(rawErr)
+          ? `模型鉴权失败，请检查 API Key（${rawErr.slice(0, 120)}）`
+          : /429|rate limit/i.test(rawErr)
+            ? `请求触发限流，请稍后再试或换一个模型`
+            : rawErr;
+        emit("error", { message: hint });
       }
     } finally {
       if (!res.writableEnded) res.end();

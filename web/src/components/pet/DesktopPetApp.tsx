@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AlertCircle,
   Bell,
   BookmarkPlus,
   Check,
@@ -12,6 +13,7 @@ import {
   Pause,
   Play,
   Power,
+  RefreshCw,
   RotateCcw,
   Send,
   Sparkles,
@@ -24,6 +26,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import { Dropdown } from "../Dropdown";
 import { isPlainEnter } from "../../lib/keyboard";
 
 type PetMood = "idle" | "thinking" | "busy" | "happy" | "alert";
@@ -207,6 +210,12 @@ export const DesktopPetApp: React.FC = () => {
   });
   const [skinVer, setSkinVer] = useState(0);
   const [fastModelLabel, setFastModelLabel] = useState("");
+  const [availableModels, setAvailableModels] = useState<string[]>([]);
+  const [panelAlert, setPanelAlert] = useState<{ kind: "info" | "warn" | "error" | "success"; text: string } | null>(null);
+  const [clipPreview, setClipPreview] = useState<{ kind: "text" | "image" | "empty"; summary: string }>({
+    kind: "empty",
+    summary: "",
+  });
 
   // Quick L1 chat state
   const [prompt, setPrompt] = useState("");
@@ -215,6 +224,7 @@ export const DesktopPetApp: React.FC = () => {
   const [answer, setAnswer] = useState("");
   const [answerMeta, setAnswerMeta] = useState("");
   const [streaming, setStreaming] = useState(false);
+  const [streamElapsedSec, setStreamElapsedSec] = useState(0);
   const [copied, setCopied] = useState(false);
   const quickAbortRef = useRef<AbortController | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -285,9 +295,11 @@ export const DesktopPetApp: React.FC = () => {
           ok?: boolean;
           config?: PetConfig;
           fastModel?: string;
+          availableModels?: string[];
         };
         if (data.config) setPetConfig(data.config);
         if (data.fastModel) setFastModelLabel(data.fastModel);
+        if (Array.isArray(data.availableModels)) setAvailableModels(data.availableModels);
       }
       if (wfRes.ok) {
         const data = (await wfRes.json()) as { workflows?: WorkflowSummary[] };
@@ -330,11 +342,35 @@ export const DesktopPetApp: React.FC = () => {
     };
   }, []);
 
-  const flashNotice = useCallback((text: string, ms = 2600) => {
-    setBubbleNotice(text);
-    window.setTimeout(() => {
-      setBubbleNotice((cur) => (cur === text ? "" : cur));
-    }, ms);
+  const flashNotice = useCallback(
+    (text: string, kind: "info" | "warn" | "error" | "success" = "info", ms = 3200) => {
+      setBubbleNotice(text);
+      setPanelAlert({ kind, text });
+      window.setTimeout(() => {
+        setBubbleNotice((cur) => (cur === text ? "" : cur));
+        setPanelAlert((cur) => (cur?.text === text ? null : cur));
+      }, ms);
+    },
+    [],
+  );
+
+  const refreshClipboardPreview = useCallback(async () => {
+    try {
+      const text = (await window.dancoderDesktop?.readClipboardText?.())?.trim() || "";
+      if (text) {
+        const oneLine = text.replace(/\s+/g, " ");
+        setClipPreview({ kind: "text", summary: oneLine.length > 42 ? `${oneLine.slice(0, 42)}…` : oneLine });
+        return;
+      }
+      const img = await window.dancoderDesktop?.readClipboardImage?.();
+      if (img?.dataUrl) {
+        setClipPreview({ kind: "image", summary: `截屏图片 (${img.width}×${img.height})` });
+        return;
+      }
+      setClipPreview({ kind: "empty", summary: "" });
+    } catch {
+      setClipPreview({ kind: "empty", summary: "" });
+    }
   }, []);
 
   const toggleExpanded = useCallback(
@@ -342,16 +378,38 @@ export const DesktopPetApp: React.FC = () => {
       if (focusTab) setTab(focusTab);
       setExpanded(next);
       try {
-        await window.dancoderDesktop?.setPetExpanded?.(next, 392, 486);
+        await window.dancoderDesktop?.setPetExpanded?.(next, 396, 500);
       } catch {
         // ignore in browser preview
       }
       if (next) {
+        void refreshClipboardPreview();
         window.setTimeout(() => inputRef.current?.focus(), 70);
       }
     },
-    [],
+    [refreshClipboardPreview],
   );
+
+  // Refresh clipboard preview whenever pet window gains focus while expanded
+  useEffect(() => {
+    if (!expanded) return;
+    const onFocus = () => void refreshClipboardPreview();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [expanded, refreshClipboardPreview]);
+
+  // Live elapsed timer while waiting for first token
+  useEffect(() => {
+    if (!streaming) {
+      setStreamElapsedSec(0);
+      return;
+    }
+    const started = performance.now();
+    const id = window.setInterval(() => {
+      setStreamElapsedSec(Number(((performance.now() - started) / 1000).toFixed(1)));
+    }, 100);
+    return () => window.clearInterval(id);
+  }, [streaming]);
 
   // Global hotkey summon listener (Alt+Space)
   useEffect(() => {
@@ -386,7 +444,7 @@ export const DesktopPetApp: React.FC = () => {
           setTimerRunning(false);
           setMood("alert");
           playSoftChime();
-          flashNotice(`⏰ ${timerLabel}时间到！`, 8000);
+          flashNotice(`⏰ ${timerLabel}时间到！`, "warn", 8000);
           window.setTimeout(() => setMood((m) => (m === "alert" ? "idle" : m)), 8000);
           return 0;
         }
@@ -406,6 +464,7 @@ export const DesktopPetApp: React.FC = () => {
       quickAbortRef.current?.abort();
       const abort = new AbortController();
       quickAbortRef.current = abort;
+      setPanelAlert(null);
       setStreaming(true);
       setAnswer("");
       setAnswerMeta("");
@@ -421,13 +480,21 @@ export const DesktopPetApp: React.FC = () => {
           body: JSON.stringify({
             prompt: q,
             mode,
+            model: fastModelLabel || undefined,
             images: img ? [img] : undefined,
           }),
           signal: abort.signal,
         });
         if (!res.ok || !res.body) {
-          const errText = await res.text().catch(() => `HTTP ${res.status}`);
-          throw new Error(errText || `HTTP ${res.status}`);
+          let errMsg = `HTTP ${res.status}`;
+          try {
+            const j = (await res.json()) as { error?: string };
+            if (j?.error) errMsg = j.error;
+          } catch {
+            const t = await res.text().catch(() => "");
+            if (t) errMsg = t;
+          }
+          throw new Error(errMsg);
         }
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
@@ -461,7 +528,9 @@ export const DesktopPetApp: React.FC = () => {
                 const ttft = firstTokenMs !== null ? `首字 ${(firstTokenMs / 1000).toFixed(1)}s · ` : "";
                 setAnswerMeta(`${modelUsed || "快模型"} · ${ttft}共 ${totalS}s`);
               } else if (evType === "error") {
-                setAnswer(`❌ ${payload.message || "请求失败"}`);
+                const msg = payload.message || "请求失败";
+                setAnswer(`❌ ${msg}`);
+                flashNotice(msg, "error", 5000);
               }
             } catch {
               // ignore malformed SSE chunk
@@ -472,19 +541,26 @@ export const DesktopPetApp: React.FC = () => {
         window.setTimeout(() => setMood((m) => (m === "happy" ? "idle" : m)), 2000);
       } catch (err) {
         if (!abort.signal.aborted) {
-          setAnswer(`❌ ${err instanceof Error ? err.message : String(err)}`);
+          const msg = err instanceof Error ? err.message : String(err);
+          setAnswer(`❌ ${msg}`);
+          flashNotice(msg, "error", 5000);
           setMood("idle");
         }
       } finally {
         setStreaming(false);
       }
     },
-    [prompt, attachedImage, fastModelLabel],
+    [prompt, attachedImage, fastModelLabel, flashNotice],
   );
 
-  // Clipboard quick action
+  // Clipboard or input quick action (prefers typed input if present, otherwise reads clipboard)
   const runClipboardAction = useCallback(
     async (mode: QuickMode) => {
+      const typed = prompt.trim();
+      if (typed || attachedImage) {
+        void runQuick(typed, mode, attachedImage);
+        return;
+      }
       const text = (await window.dancoderDesktop?.readClipboardText?.())?.trim() || "";
       const imgData = await window.dancoderDesktop?.readClipboardImage?.();
       if (!text && imgData?.dataUrl) {
@@ -496,23 +572,24 @@ export const DesktopPetApp: React.FC = () => {
         return;
       }
       if (!text) {
-        flashNotice("剪贴板里还没有文字或图片哦");
+        flashNotice("剪贴板为空：请先复制文字/截屏，或在下方输入内容", "warn", 3500);
+        inputRef.current?.focus();
         return;
       }
       setPrompt(text.length > 180 ? `${text.slice(0, 180)}...` : text);
       void runQuick(text, mode, null);
     },
-    [runQuick, flashNotice],
+    [prompt, attachedImage, runQuick, flashNotice],
   );
 
   const attachClipboardImage = useCallback(async () => {
     const imgData = await window.dancoderDesktop?.readClipboardImage?.();
     if (!imgData?.dataUrl) {
-      flashNotice("剪贴板里没有截屏图片");
+      flashNotice("剪贴板里没有截屏图片（先用 Win+Shift+S 截屏后再点）", "warn", 3500);
       return;
     }
     setAttachedImage({ path: "clipboard-screenshot.png", mimeType: "image/png", dataUrl: imgData.dataUrl });
-    flashNotice("已读取剪贴板图片");
+    flashNotice(`已读取截屏图 (${imgData.width}×${imgData.height})`, "success", 2400);
   }, [flashNotice]);
 
   // L0 Save Memo
@@ -558,13 +635,13 @@ export const DesktopPetApp: React.FC = () => {
         });
         if (res.ok) {
           setMood("busy");
-          flashNotice(workflowId ? `已派发工作流 ${workflowId}` : "已转交主窗口处理");
+          flashNotice(workflowId ? `已派发工作流 ${workflowId}` : "已转交主窗口处理", "success");
           if (openMain) {
             await window.dancoderDesktop?.showMainWindow?.();
           }
         }
       } catch {
-        flashNotice("派发失败，请检查主服务");
+        flashNotice("派发失败，请检查主服务", "error");
       }
     },
     [attachedFileRel, attachedImage, flashNotice],
@@ -607,12 +684,12 @@ export const DesktopPetApp: React.FC = () => {
             setAttachedFileRel(data.path);
             setTab("workflows");
             setWfGoal(`请处理拖入的文件：${data.path}`);
-            flashNotice(`已上传至工作区：${file.name}`);
+            flashNotice(`已上传至工作区：${file.name}`, "success");
           } else {
-            flashNotice(data.error || "文件上传失败");
+            flashNotice(data.error || "文件上传失败", "error");
           }
         } catch {
-          flashNotice("文件上传失败");
+          flashNotice("文件上传失败", "error");
         }
       };
       reader.readAsDataURL(file);
@@ -693,19 +770,32 @@ export const DesktopPetApp: React.FC = () => {
       {expanded && (
         <div className="mb-2 flex w-[376px] max-h-[364px] flex-col overflow-hidden rounded-2xl border border-zinc-200/90 bg-white/95 text-zinc-800 shadow-[0_16px_44px_rgba(15,23,42,0.22)] backdrop-blur-xl">
           {/* Header */}
-          <div className="flex items-center justify-between border-b border-zinc-100 px-3 py-2">
-            <div className="flex items-center gap-1.5">
-              <span className="inline-flex h-5 w-5 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
+          <div className="flex items-center justify-between gap-1.5 border-b border-zinc-100 px-3 py-2">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
                 <Sparkles className="h-3 w-3" />
               </span>
-              <span className="text-[12px] font-semibold text-zinc-900">DanCoder 桌面助手</span>
-              {fastModelLabel && (
-                <span className="max-w-[115px] truncate rounded-full bg-zinc-100 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-500">
-                  {fastModelLabel}
-                </span>
+              <span className="shrink-0 text-[12px] font-semibold text-zinc-900">桌面助手</span>
+              {availableModels.length > 0 && (
+                <Dropdown
+                  value={fastModelLabel}
+                  onChange={async (nextModel) => {
+                    setFastModelLabel(nextModel);
+                    await fetch("/api/pet/config", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ model: nextModel }),
+                    }).catch(() => {});
+                    flashNotice(`已切换桌宠模型：${nextModel}`, "success", 2000);
+                  }}
+                  maxWidthClass="max-w-[140px]"
+                  triggerClassName="rounded-full border-zinc-200/80 bg-zinc-50 px-2 py-0.5 font-mono text-[10px] text-zinc-600 hover:bg-zinc-100"
+                  menuClassName="w-[220px]"
+                  options={availableModels.map((m) => ({ value: m, label: m }))}
+                />
               )}
             </div>
-            <div className="flex items-center gap-1">
+            <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
                 title="打开 DanCoder 主窗口"
@@ -724,6 +814,33 @@ export const DesktopPetApp: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {/* Inline Visible Status / Error Banner */}
+          {panelAlert && (
+            <div
+              className={`flex items-center justify-between gap-2 border-b px-3 py-1.5 text-[11px] ${
+                panelAlert.kind === "error"
+                  ? "border-rose-200 bg-rose-50 text-rose-700"
+                  : panelAlert.kind === "warn"
+                    ? "border-amber-200 bg-amber-50 text-amber-800"
+                    : panelAlert.kind === "success"
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      : "border-indigo-200 bg-indigo-50 text-indigo-700"
+              }`}
+            >
+              <div className="flex min-w-0 items-center gap-1.5">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{panelAlert.text}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPanelAlert(null)}
+                className="shrink-0 rounded p-0.5 opacity-70 hover:opacity-100 cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
 
           {/* Tab Strip */}
           <div className="flex items-center gap-1 border-b border-zinc-100 bg-zinc-50/70 px-2.5 py-1.5">
@@ -757,42 +874,61 @@ export const DesktopPetApp: React.FC = () => {
           {/* Tab 1: L1 Ultra-fast Quick Chat & Clipboard */}
           {tab === "quick" && (
             <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
-              {/* Clipboard 1-click pills */}
-              <div className="flex flex-wrap items-center gap-1.5">
+              {/* Live Clipboard Preview Strip */}
+              <div className="flex items-center justify-between gap-1.5 rounded-lg border border-zinc-200/70 bg-zinc-50/80 px-2 py-1 text-[10.5px] text-zinc-500">
+                <span className="truncate">
+                  {clipPreview.kind === "text"
+                    ? `📋 剪贴板：${clipPreview.summary}`
+                    : clipPreview.kind === "image"
+                      ? `🖼️ 剪贴板：${clipPreview.summary}`
+                      : "📋 剪贴板暂无内容（复制文字/截屏后点下方按钮）"}
+                </span>
+                <button
+                  type="button"
+                  title="刷新剪贴板状态"
+                  onClick={() => void refreshClipboardPreview()}
+                  className="shrink-0 rounded p-0.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700 cursor-pointer"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                </button>
+              </div>
+
+              {/* Single-row compact 5 action pills */}
+              <div className="grid grid-cols-5 gap-1">
                 <button
                   type="button"
                   disabled={streaming}
                   onClick={() => void runClipboardAction("translate")}
-                  className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[10.5px] text-zinc-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white px-1.5 py-1 text-[10.5px] font-medium text-zinc-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 disabled:opacity-50 cursor-pointer"
                 >
-                  <Languages className="h-3 w-3" />
-                  <span>剪贴板翻译</span>
+                  <Languages className="h-3 w-3 shrink-0" />
+                  <span>翻译</span>
                 </button>
                 <button
                   type="button"
                   disabled={streaming}
                   onClick={() => void runClipboardAction("explain_error")}
-                  className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[10.5px] text-zinc-700 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white px-1.5 py-1 text-[10.5px] font-medium text-zinc-700 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 cursor-pointer"
                 >
-                  <Wrench className="h-3 w-3" />
-                  <span>解释报错</span>
+                  <Wrench className="h-3 w-3 shrink-0" />
+                  <span>排错</span>
                 </button>
                 <button
                   type="button"
                   disabled={streaming}
                   onClick={() => void runClipboardAction("summarize")}
-                  className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[10.5px] text-zinc-700 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white px-1.5 py-1 text-[10.5px] font-medium text-zinc-700 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700 disabled:opacity-50 cursor-pointer"
                 >
-                  <Clipboard className="h-3 w-3" />
+                  <Clipboard className="h-3 w-3 shrink-0" />
                   <span>总结</span>
                 </button>
                 <button
                   type="button"
                   disabled={streaming}
                   onClick={() => void runClipboardAction("polish")}
-                  className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[10.5px] text-zinc-700 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-700 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white px-1.5 py-1 text-[10.5px] font-medium text-zinc-700 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-700 disabled:opacity-50 cursor-pointer"
                 >
-                  <Wand2 className="h-3 w-3" />
+                  <Wand2 className="h-3 w-3 shrink-0" />
                   <span>润色</span>
                 </button>
                 <button
@@ -800,10 +936,10 @@ export const DesktopPetApp: React.FC = () => {
                   disabled={streaming}
                   onClick={() => void attachClipboardImage()}
                   title="读取剪贴板截屏图片"
-                  className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[10.5px] text-zinc-700 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white px-1.5 py-1 text-[10.5px] font-medium text-zinc-700 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700 disabled:opacity-50 cursor-pointer"
                 >
-                  <ImageIcon className="h-3 w-3" />
-                  <span>截屏图</span>
+                  <ImageIcon className="h-3 w-3 shrink-0" />
+                  <span>截屏</span>
                 </button>
               </div>
 
@@ -866,9 +1002,9 @@ export const DesktopPetApp: React.FC = () => {
                 <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-2.5">
                   <div className="max-h-[155px] overflow-y-auto whitespace-pre-wrap break-words text-[12px] leading-relaxed text-zinc-800 select-text">
                     {answer || (
-                      <span className="inline-flex items-center gap-1.5 text-zinc-400">
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        <span>极速思考中...</span>
+                      <span className="inline-flex items-center gap-1.5 text-zinc-500">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500" />
+                        <span>{fastModelLabel || "快模型"} 处理中 {streamElapsedSec.toFixed(1)}s...</span>
                       </span>
                     )}
                   </div>
