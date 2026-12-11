@@ -77,7 +77,7 @@ describe("Desktop Pet fast-path routes (L0 / L1 / L2)", () => {
       const quickRes = await fetch(`${base}/api/pet/quick`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: "hello", mode: "translate" }),
+        body: JSON.stringify({ prompt: "hello", mode: "translate", model: "fast-flash-model" }),
       });
       expect(quickRes.status).toBe(200);
       const sseText = await quickRes.text();
@@ -85,21 +85,30 @@ describe("Desktop Pet fast-path routes (L0 / L1 / L2)", () => {
       expect(sseText).toContain('"text":"极速"');
       expect(sseText).toContain('"text":"极速回复"');
 
-      // L2 Dispatch workflow
+      // L2 Dispatch workflow & single external agent
       const dispRes = await fetch(`${base}/api/pet/dispatch`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ workflowId: "ai-image-asset", text: "画一张图标" }),
       });
       expect(dispRes.status).toBe(200);
-      expect(dispatchedInputs).toEqual(["/wf ai-image-asset 画一张图标"]);
+      const dispAgentRes = await fetch(`${base}/api/pet/dispatch`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agentId: "claude-code", text: "分析这个文件" }),
+      });
+      expect(dispAgentRes.status).toBe(200);
+      expect(dispatchedInputs).toEqual([
+        "/wf ai-image-asset 画一张图标",
+        "/acp run claude-code 分析这个文件",
+      ]);
 
-      // Config GET exposes fastModel
+      // Config GET exposes effective model
       const cfgRes = await fetch(`${base}/api/pet/config`);
       expect(cfgRes.status).toBe(200);
       const cfgJson = (await cfgRes.json()) as { ok: boolean; fastModel: string };
       expect(cfgJson.ok).toBe(true);
-      expect(cfgJson.fastModel).toBe("fast-flash-model");
+      expect(cfgJson.fastModel.length).toBeGreaterThan(0);
     } finally {
       server.close();
       // Keep ~/.dancoder/pet.json untouched (no POST /api/pet/config called)

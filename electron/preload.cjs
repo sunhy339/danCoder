@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld("dancoderDesktop", {
   setPetEnabled: (enabled) => ipcRenderer.invoke("dancoder:pet-set-enabled", Boolean(enabled)),
   setPetExpanded: (expanded, width, height) =>
     ipcRenderer.invoke("dancoder:pet-set-expanded", Boolean(expanded), width, height),
+  startPetDrag: () => ipcRenderer.invoke("dancoder:pet-start-drag"),
+  stopPetDrag: () => ipcRenderer.invoke("dancoder:pet-stop-drag"),
   movePetBy: (dx, dy) => ipcRenderer.invoke("dancoder:pet-move-by", Number(dx) || 0, Number(dy) || 0),
   savePetPosition: () => ipcRenderer.invoke("dancoder:pet-save-position"),
   pickPetSkin: () => ipcRenderer.invoke("dancoder:pick-pet-skin"),

@@ -369,15 +369,16 @@ export const DesktopPetApp: React.FC = () => {
 
   const refreshClipboardPreview = useCallback(async () => {
     try {
+      // Check image FIRST: Windows screenshot tools often leave old text alongside the newly captured image
+      const img = await window.dancoderDesktop?.readClipboardImage?.();
+      if (img?.dataUrl) {
+        setClipPreview({ kind: "image", summary: `截屏图片 (${img.width}×${img.height})` });
+        return;
+      }
       const text = (await window.dancoderDesktop?.readClipboardText?.())?.trim() || "";
       if (text) {
         const oneLine = text.replace(/\s+/g, " ");
         setClipPreview({ kind: "text", summary: oneLine.length > 42 ? `${oneLine.slice(0, 42)}…` : oneLine });
-        return;
-      }
-      const img = await window.dancoderDesktop?.readClipboardImage?.();
-      if (img?.dataUrl) {
-        setClipPreview({ kind: "image", summary: `截屏图片 (${img.width}×${img.height})` });
         return;
       }
       setClipPreview({ kind: "empty", summary: "" });
@@ -566,7 +567,7 @@ export const DesktopPetApp: React.FC = () => {
     [prompt, attachedImage, fastModelLabel, flashNotice],
   );
 
-  // Clipboard or input quick action (prefers typed input if present, otherwise reads clipboard)
+  // Clipboard or input quick action (prefers typed input/attached image, otherwise checks clipboard image FIRST then text)
   const runClipboardAction = useCallback(
     async (mode: QuickMode) => {
       const typed = prompt.trim();
@@ -574,16 +575,23 @@ export const DesktopPetApp: React.FC = () => {
         void runQuick(typed, mode, attachedImage);
         return;
       }
-      const text = (await window.dancoderDesktop?.readClipboardText?.())?.trim() || "";
       const imgData = await window.dancoderDesktop?.readClipboardImage?.();
-      if (!text && imgData?.dataUrl) {
+      if (imgData?.dataUrl) {
         const img: QuickImage = { path: "clipboard-screenshot.png", mimeType: "image/png", dataUrl: imgData.dataUrl };
         setAttachedImage(img);
-        const autoPrompt = mode === "translate" ? "请翻译图片中的文字。" : "请提取并解析图片中的内容。";
+        const autoPrompt =
+          mode === "translate"
+            ? "请翻译图片中的文字。"
+            : mode === "explain_error"
+              ? "请识别图片中的报错信息并给出原因和修复方案。"
+              : mode === "summarize"
+                ? "请精炼总结这张图片的核心内容。"
+                : "请提取并解析图片中的内容。";
         setPrompt(autoPrompt);
-        void runQuick(autoPrompt, mode === "translate" ? "translate" : "ocr", img);
+        void runQuick(autoPrompt, mode === "translate" ? "translate" : mode === "explain_error" ? "explain_error" : "ocr", img);
         return;
       }
+      const text = (await window.dancoderDesktop?.readClipboardText?.())?.trim() || "";
       if (!text) {
         flashNotice("剪贴板为空：请先复制文字/截屏，或在下方输入内容", "warn", 3500);
         inputRef.current?.focus();
@@ -632,10 +640,13 @@ export const DesktopPetApp: React.FC = () => {
     }
   }, [memoText]);
 
-  // L2 Dispatch to main Harness
+  // L2 Dispatch to main Harness, single ACP Agent, or Workflow
   const handleDispatchToMain = useCallback(
-    async (text: string, workflowId?: string, openMain = true) => {
+    async (text: string, opts?: { workflowId?: string; agentId?: string; openMain?: boolean }) => {
       const payloadText = attachedFileRel ? `${text}\n\n[附带文件: ${attachedFileRel}]` : text;
+      const workflowId = opts?.workflowId;
+      const agentId = opts?.agentId;
+      const openMain = opts?.openMain ?? true;
       try {
         const res = await fetch("/api/pet/dispatch", {
           method: "POST",
@@ -643,12 +654,20 @@ export const DesktopPetApp: React.FC = () => {
           body: JSON.stringify({
             text: payloadText,
             workflowId,
+            agentId,
             images: attachedImage ? [attachedImage] : undefined,
           }),
         });
         if (res.ok) {
           setMood("busy");
-          flashNotice(workflowId ? `已派发工作流 ${workflowId}` : "已转交主窗口处理", "success");
+          flashNotice(
+            workflowId
+              ? `已派发工作流 ${workflowId}`
+              : agentId
+                ? `已交给 ${agentId} 执行`
+                : "已转交主窗口处理",
+            "success",
+          );
           if (openMain) {
             await window.dancoderDesktop?.showMainWindow?.();
           }
@@ -659,6 +678,11 @@ export const DesktopPetApp: React.FC = () => {
     },
     [attachedFileRel, attachedImage, flashNotice],
   );
+
+  const clearAttachedFile = useCallback(() => {
+    setAttachedFileRel("");
+    setWfGoal((prev) => (prev.startsWith("请处理拖入的文件：") ? "" : prev));
+  }, []);
 
   // Drag & Drop files onto the pet
   const handleDropFile = useCallback(
@@ -695,9 +719,9 @@ export const DesktopPetApp: React.FC = () => {
           const data = (await res.json()) as { ok?: boolean; path?: string; error?: string };
           if (data.ok && data.path) {
             setAttachedFileRel(data.path);
-            setTab("workflows");
             setWfGoal(`请处理拖入的文件：${data.path}`);
-            flashNotice(`已上传至工作区：${file.name}`, "success");
+            setPrompt((prev) => prev || `请分析处理这个文件：${file.name}`);
+            flashNotice(`已上传至工作区：${file.name}（可交给任意 Agent 或工作流）`, "success");
           } else {
             flashNotice(data.error || "文件上传失败", "error");
           }
@@ -739,37 +763,34 @@ export const DesktopPetApp: React.FC = () => {
     [flashNotice],
   );
 
-  // Native window drag handlers on the pet avatar
+  // Smooth main-process cursor-tracked drag (immune to Windows DPI scaling & fast-move drop)
   const onAvatarMouseDown = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
-    dragStateRef.current = { active: true, moved: false, lastX: e.screenX, lastY: e.screenY };
+    e.preventDefault();
 
-    const onMove = (ev: MouseEvent) => {
-      if (!dragStateRef.current.active) return;
-      const dx = ev.screenX - dragStateRef.current.lastX;
-      const dy = ev.screenY - dragStateRef.current.lastY;
-      if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
-        dragStateRef.current.moved = true;
-      }
-      if (dragStateRef.current.moved) {
-        dragStateRef.current.lastX = ev.screenX;
-        dragStateRef.current.lastY = ev.screenY;
-        void window.dancoderDesktop?.movePetBy?.(dx, dy);
-      }
-    };
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-      const wasMoved = dragStateRef.current.moved;
-      dragStateRef.current.active = false;
-      if (wasMoved) {
-        void window.dancoderDesktop?.savePetPosition?.();
-      } else {
-        void toggleExpanded(!expanded);
-      }
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    if (window.dancoderDesktop?.startPetDrag && window.dancoderDesktop?.stopPetDrag) {
+      let ended = false;
+      void window.dancoderDesktop.startPetDrag();
+      const finish = async () => {
+        if (ended) return;
+        ended = true;
+        window.removeEventListener("mouseup", onEnd);
+        window.removeEventListener("blur", onEnd);
+        const res = await window.dancoderDesktop?.stopPetDrag?.().catch(() => ({ moved: false }));
+        if (!res?.moved) {
+          void toggleExpanded(!expanded);
+        }
+      };
+      const onEnd = () => {
+        void finish();
+      };
+      window.addEventListener("mouseup", onEnd);
+      window.addEventListener("blur", onEnd);
+      return;
+    }
+
+    // Fallback for browser preview
+    void toggleExpanded(!expanded);
   };
 
   return (
@@ -864,7 +885,7 @@ export const DesktopPetApp: React.FC = () => {
               [
                 { id: "quick", label: "极速问答", icon: Zap },
                 { id: "tools", label: "番茄钟 / 备忘", icon: Timer },
-                { id: "workflows", label: "工作流 / 换肤", icon: Workflow },
+                { id: "workflows", label: "派发 / 换肤", icon: Workflow },
               ] as const
             ).map((t) => {
               const Icon = t.icon;
@@ -959,6 +980,31 @@ export const DesktopPetApp: React.FC = () => {
                 </button>
               </div>
 
+              {attachedFileRel && (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5">
+                  <span className="min-w-0 truncate font-mono text-[10.5px] text-emerald-800" title={attachedFileRel}>
+                    📎 {attachedFileRel}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => void handleDispatchToMain(prompt.trim() || `请分析处理文件：${attachedFileRel}`, { agentId: "dancoder" })}
+                      className="rounded-md bg-emerald-600 px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-emerald-700 cursor-pointer"
+                    >
+                      交给 Agent
+                    </button>
+                    <button
+                      type="button"
+                      title="移除已添加的文件"
+                      onClick={clearAttachedFile}
+                      className="rounded p-0.5 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {attachedImage && (
                 <div className="flex items-center justify-between rounded-xl border border-sky-200 bg-sky-50/60 px-2.5 py-1.5">
                   <div className="flex items-center gap-2 min-w-0">
@@ -982,6 +1028,28 @@ export const DesktopPetApp: React.FC = () => {
                   type="text"
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
+                  onPaste={(e) => {
+                    const items = e.clipboardData?.items;
+                    if (!items) return;
+                    for (const item of Array.from(items)) {
+                      if (item.type.startsWith("image/")) {
+                        e.preventDefault();
+                        const file = item.getAsFile();
+                        if (!file) return;
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          setAttachedImage({
+                            path: file.name || "pasted-screenshot.png",
+                            mimeType: file.type || "image/png",
+                            dataUrl: String(reader.result || ""),
+                          });
+                          flashNotice("已粘贴剪贴板截图", "success", 2000);
+                        };
+                        reader.readAsDataURL(file);
+                        return;
+                      }
+                    }
+                  }}
                   onKeyDown={(e) => {
                     if (isPlainEnter(e) && !streaming) {
                       e.preventDefault();
@@ -1184,16 +1252,24 @@ export const DesktopPetApp: React.FC = () => {
             </div>
           )}
 
-          {/* Tab 3: L2 Workflows & Custom Skin */}
+          {/* Tab 3: L2 Single Agent / Workflow Dispatch & Custom Skin */}
           {tab === "workflows" && (
-            <div className="space-y-3 overflow-y-auto p-3">
-              {/* Quick Workflow Dispatch */}
+            <div className="space-y-2.5 overflow-y-auto p-3">
+              {/* Target Input & Removable Attached File */}
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold text-zinc-700">一键派发给工作流（后台运行）</span>
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-[11px] font-semibold text-zinc-700">直接派发给单个 Agent 或工作流</span>
                   {attachedFileRel && (
-                    <span className="max-w-[160px] truncate rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] text-emerald-700">
-                      📎 {attachedFileRel}
+                    <span className="inline-flex max-w-[165px] items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] text-emerald-700">
+                      <span className="truncate" title={attachedFileRel}>📎 {attachedFileRel.split("/").pop()}</span>
+                      <button
+                        type="button"
+                        title="移除已添加的文件"
+                        onClick={clearAttachedFile}
+                        className="shrink-0 rounded hover:bg-emerald-200/70 cursor-pointer"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
                     </span>
                   )}
                 </div>
@@ -1201,19 +1277,52 @@ export const DesktopPetApp: React.FC = () => {
                   type="text"
                   value={wfGoal}
                   onChange={(e) => setWfGoal(e.target.value)}
-                  placeholder="输入目标，然后点击下方工作流直接开跑..."
+                  placeholder="输入任务要求，点下方任意 Agent 或工作流开跑..."
                   className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11.5px] outline-none focus:border-indigo-400"
                 />
-                <div className="max-h-[110px] space-y-1 overflow-y-auto">
+                {/* Single Agent 1-click pills */}
+                <div className="flex flex-wrap items-center gap-1">
+                  {(
+                    [
+                      { id: "dancoder", label: "DanCoder" },
+                      { id: "claude-code", label: "Claude Code" },
+                      { id: "codex", label: "Codex" },
+                      { id: "gemini", label: "Gemini" },
+                      { id: "antigravity", label: "Antigravity" },
+                    ] as const
+                  ).map((ag) => (
+                    <button
+                      key={ag.id}
+                      type="button"
+                      onClick={() =>
+                        void handleDispatchToMain(wfGoal.trim() || "请处理当前任务", {
+                          agentId: ag.id,
+                          openMain: true,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[10.5px] font-medium text-zinc-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 cursor-pointer"
+                    >
+                      <Play className="h-2.5 w-2.5 text-indigo-500" />
+                      <span>{ag.label}</span>
+                    </button>
+                  ))}
+                </div>
+                {/* Optional Workflows */}
+                <div className="max-h-[82px] space-y-1 overflow-y-auto pt-0.5">
                   {workflows.slice(0, 8).map((wf) => (
                     <button
                       key={wf.id}
                       type="button"
-                      onClick={() => void handleDispatchToMain(wfGoal.trim() || "请执行此工作流", wf.id, true)}
-                      className="flex w-full items-center justify-between rounded-lg border border-zinc-200/80 bg-zinc-50/70 px-2.5 py-1.5 text-left hover:border-indigo-300 hover:bg-indigo-50/60 cursor-pointer"
+                      onClick={() =>
+                        void handleDispatchToMain(wfGoal.trim() || "请执行此工作流", {
+                          workflowId: wf.id,
+                          openMain: true,
+                        })
+                      }
+                      className="flex w-full items-center justify-between rounded-lg border border-zinc-200/80 bg-zinc-50/70 px-2.5 py-1 text-left hover:border-indigo-300 hover:bg-indigo-50/60 cursor-pointer"
                     >
-                      <span className="truncate text-[11.5px] font-medium text-zinc-800">{wf.name}</span>
-                      <Play className="h-3 w-3 shrink-0 text-indigo-600" />
+                      <span className="truncate text-[11px] font-medium text-zinc-700">工作流：{wf.name}</span>
+                      <Play className="h-2.5 w-2.5 shrink-0 text-indigo-600" />
                     </button>
                   ))}
                 </div>

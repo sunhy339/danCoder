@@ -373,6 +373,8 @@ export interface DanCoderDesktopBridge {
   getPetEnabled?: () => Promise<boolean>;
   setPetEnabled?: (enabled: boolean) => Promise<boolean>;
   setPetExpanded?: (expanded: boolean, width?: number, height?: number) => Promise<boolean>;
+  startPetDrag?: () => Promise<boolean>;
+  stopPetDrag?: () => Promise<{ moved: boolean }>;
   movePetBy?: (dx: number, dy: number) => Promise<boolean>;
   savePetPosition?: () => Promise<boolean>;
   pickPetSkin?: () => Promise<{ path: string; name: string } | null>;

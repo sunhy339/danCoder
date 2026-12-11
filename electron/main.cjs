@@ -38,6 +38,8 @@ const PET_EXPANDED_H = 486;
 let petExpanded = false;
 let petAnchorRight = null;
 let petAnchorBottom = null;
+let petDragTimer = null;
+let petDragMoved = false;
 
 function getPetConfigFile() {
   return path.join(os.homedir(), ".dancoder", "pet.json");
@@ -66,6 +68,54 @@ function writePetConfigSync(patch) {
   }
 }
 
+function stopPetDragLoop(save = true) {
+  if (petDragTimer) {
+    clearInterval(petDragTimer);
+    petDragTimer = null;
+  }
+  const moved = petDragMoved;
+  petDragMoved = false;
+  if (moved && save && petWindow && !petWindow.isDestroyed()) {
+    const cur = petWindow.getBounds();
+    const collapsedX = (petAnchorRight ?? cur.x + cur.width) - PET_COLLAPSED_W;
+    const collapsedY = (petAnchorBottom ?? cur.y + cur.height) - PET_COLLAPSED_H;
+    writePetConfigSync({ x: Math.round(collapsedX), y: Math.round(collapsedY) });
+  }
+  return moved;
+}
+
+function startPetDragLoop() {
+  stopPetDragLoop(false);
+  if (!petWindow || petWindow.isDestroyed()) return false;
+  const startCursor = screen.getCursorScreenPoint();
+  const startBounds = petWindow.getBounds();
+  petDragMoved = false;
+
+  petDragTimer = setInterval(() => {
+    if (!petWindow || petWindow.isDestroyed()) {
+      stopPetDragLoop(false);
+      return;
+    }
+    const curCursor = screen.getCursorScreenPoint();
+    const dx = curCursor.x - startCursor.x;
+    const dy = curCursor.y - startCursor.y;
+    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
+      petDragMoved = true;
+    }
+    if (!petDragMoved) return;
+    const target = clampRectToWorkArea(
+      startBounds.x + dx,
+      startBounds.y + dy,
+      startBounds.width,
+      startBounds.height,
+    );
+    // Use setPosition (never setBounds) during drag to avoid Windows DPI resize jitter
+    petWindow.setPosition(target.x, target.y, false);
+    petAnchorRight = target.x + startBounds.width;
+    petAnchorBottom = target.y + startBounds.height;
+  }, 16);
+  return true;
+}
 function clampRectToWorkArea(x, y, width, height) {
   const display = screen.getDisplayNearestPoint({ x: Math.round(x + width / 2), y: Math.round(y + height / 2) });
   const wa = display.workArea;
@@ -123,6 +173,7 @@ function createPetWindow() {
 
   win.setAlwaysOnTop(true, "floating");
   win.on("closed", () => {
+    stopPetDragLoop(false);
     if (petWindow === win) {
       petWindow = null;
       petExpanded = false;
@@ -457,13 +508,21 @@ function registerIpcHandlers() {
     return setPetExpandedState(Boolean(expanded), w, h);
   });
 
+  ipcMain.handle("dancoder:pet-start-drag", () => {
+    return startPetDragLoop();
+  });
+
+  ipcMain.handle("dancoder:pet-stop-drag", () => {
+    return { moved: stopPetDragLoop(true) };
+  });
+
   ipcMain.handle("dancoder:pet-move-by", (_event, dx, dy) => {
     if (!petWindow || petWindow.isDestroyed()) return false;
     const cur = petWindow.getBounds();
     const next = clampRectToWorkArea(cur.x + dx, cur.y + dy, cur.width, cur.height);
-    petWindow.setBounds(next, false);
-    petAnchorRight = next.x + next.width;
-    petAnchorBottom = next.y + next.height;
+    petWindow.setPosition(next.x, next.y, false);
+    petAnchorRight = next.x + cur.width;
+    petAnchorBottom = next.y + cur.height;
     return true;
   });
 

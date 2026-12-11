@@ -263,16 +263,22 @@ export async function handlePetRoutes(ctx: RouteContext): Promise<boolean> {
     return true;
   }
 
-  // L2: Asynchronous dispatch to main Harness / Workflow (returns immediately)
+  // L2: Asynchronous dispatch to main Harness, single ACP Agent, or Workflow (returns immediately)
   if (method === "POST" && pathname === "/api/pet/dispatch") {
     try {
       const body = await readJsonBody(req);
       const rawText = String(body.text ?? "").trim();
       const workflowId = typeof body.workflowId === "string" ? body.workflowId.trim() : "";
+      const agentId = typeof body.agentId === "string" ? body.agentId.trim() : "";
       const images = validateImageAttachments(body.images);
-      const finalInput = workflowId ? `/wf ${workflowId} ${rawText || "请处理附加内容"}` : rawText;
+      let finalInput = rawText;
+      if (workflowId) {
+        finalInput = `/wf ${workflowId} ${rawText || "请处理附加内容"}`;
+      } else if (agentId && agentId !== "dancoder") {
+        finalInput = `/acp run ${agentId} ${rawText || "请处理附加内容"}`;
+      }
       if (!finalInput && (!images || images.length === 0)) {
-        sendJson(res, 400, { ok: false, error: "text or workflowId is required" });
+        sendJson(res, 400, { ok: false, error: "text, agentId or workflowId is required" });
         return true;
       }
       void controller.submitInput(finalInput || "请分析图片内容", images).catch(() => {
