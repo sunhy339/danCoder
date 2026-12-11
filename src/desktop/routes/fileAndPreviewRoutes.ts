@@ -1,0 +1,248 @@
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync, spawn } from "node:child_process";
+import { resolveSafePath } from "../../tools/sandbox.js";
+import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
+
+const IGNORED_TREE_DIRS = new Set(["node_modules", ".git", "dist", ".arch", ".dancoder", "build", ".next"]);
+
+const PREVIEW_MIME_MAP: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".htm": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".avif": "image/avif",
+  ".bmp": "image/bmp",
+  ".ico": "image/x-icon",
+  ".txt": "text/plain; charset=utf-8",
+};
+
+/**
+ * Handles workspace file tree, search, read/save, OS explorer reveal,
+ * git changes/diff, and static workspace preview routes.
+ */
+export async function handleFileAndPreviewRoutes(ctx: RouteContext): Promise<boolean> {
+  const { req, res, method, pathname, parsedUrl, controller } = ctx;
+
+  if (method === "GET" && pathname === "/api/files") {
+    const relDir = parsedUrl.searchParams.get("dir") ?? "";
+    const targetDir = relDir
+      ? resolveSafePath(controller.config.workspaceRoot, relDir)
+      : controller.config.workspaceRoot;
+    const entries = fs
+      .readdirSync(targetDir, { withFileTypes: true })
+      .filter((e) => !IGNORED_TREE_DIRS.has(e.name))
+      .sort((a, b) => (a.isDirectory() === b.isDirectory() ? a.name.localeCompare(b.name) : a.isDirectory() ? -1 : 1))
+      .slice(0, 200)
+      .map((e) => {
+        const full = path.join(targetDir, e.name);
+        const rel = path.relative(controller.config.workspaceRoot, full).replace(/\\/g, "/");
+        return { name: e.name, path: rel, isDir: e.isDirectory() };
+      });
+    sendJson(res, 200, { dir: relDir, entries });
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/search-files") {
+    const q = (parsedUrl.searchParams.get("q") ?? "").toLowerCase();
+    const matches: Array<{ path: string; isDir: boolean }> = [];
+    const walk = (dir: string) => {
+      if (matches.length >= 30) return;
+      let ents: fs.Dirent[];
+      try {
+        ents = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const e of ents) {
+        if (matches.length >= 30) break;
+        if (e.isDirectory() && IGNORED_TREE_DIRS.has(e.name)) continue;
+        const full = path.join(dir, e.name);
+        const rel = path.relative(controller.config.workspaceRoot, full).replace(/\\/g, "/");
+        const display = e.isDirectory() ? `${rel}/` : rel;
+        if (!q || display.toLowerCase().includes(q)) {
+          matches.push({ path: display, isDir: e.isDirectory() });
+        }
+        if (e.isDirectory()) walk(full);
+      }
+    };
+    walk(controller.config.workspaceRoot);
+    sendJson(res, 200, { items: matches });
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/file") {
+    const relPath = parsedUrl.searchParams.get("path") ?? "";
+    if (!relPath) {
+      sendJson(res, 400, { error: "path required" });
+      return true;
+    }
+    const abs = resolveSafePath(controller.config.workspaceRoot, relPath);
+    const content = fs.readFileSync(abs, "utf8").slice(0, 40_000);
+    sendJson(res, 200, { path: relPath, content });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/file/save") {
+    const body = await readJsonBody(req);
+    const rel = String(body.path ?? "").trim();
+    const content = typeof body.content === "string" ? body.content : null;
+    if (!rel || content === null) {
+      sendJson(res, 400, { error: "path and content are required" });
+      return true;
+    }
+    const root = path.resolve(controller.config.workspaceRoot);
+    const abs = path.resolve(root, rel);
+    if (abs !== root && !abs.startsWith(root + path.sep)) {
+      sendJson(res, 403, { error: "Path escapes workspace root" });
+      return true;
+    }
+    try {
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, content, "utf8");
+      sendJson(res, 200, { ok: true, path: rel, bytes: Buffer.byteLength(content, "utf8") });
+    } catch (err) {
+      sendJson(res, 500, { error: (err as Error).message });
+    }
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/open-explorer") {
+    const body = await readJsonBody(req).catch(() => ({}));
+    const requested =
+      typeof (body as Record<string, unknown>).path === "string"
+        ? String((body as Record<string, unknown>).path).trim()
+        : "";
+    const target =
+      requested && fs.existsSync(requested) ? path.resolve(requested) : controller.config.workspaceRoot;
+    try {
+      const isFile = fs.existsSync(target) && fs.statSync(target).isFile();
+      if (process.platform === "win32") {
+        spawn("explorer.exe", isFile ? [`/select,${target}`] : [target], {
+          detached: true,
+          stdio: "ignore",
+        }).unref();
+      } else if (process.platform === "darwin") {
+        spawn("open", isFile ? ["-R", target] : [target], { detached: true, stdio: "ignore" }).unref();
+      } else {
+        spawn("xdg-open", [isFile ? path.dirname(target) : target], {
+          detached: true,
+          stdio: "ignore",
+        }).unref();
+      }
+      sendJson(res, 200, { ok: true });
+    } catch (err) {
+      sendJson(res, 500, { error: (err as Error).message });
+    }
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/git-changes") {
+    try {
+      execFileSync("git", ["rev-parse", "--is-inside-work-tree"], {
+        cwd: controller.config.workspaceRoot,
+        encoding: "utf8",
+        timeout: 2000,
+      });
+      const out = execFileSync("git", ["status", "-s"], {
+        cwd: controller.config.workspaceRoot,
+        encoding: "utf8",
+        timeout: 4000,
+      });
+      const files = out
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((ln) => ({
+          status: ln.slice(0, 2).trim() || "M",
+          path: ln.slice(3).trim(),
+        }));
+      sendJson(res, 200, { isGitRepo: true, files });
+    } catch {
+      sendJson(res, 200, { isGitRepo: false, files: [] });
+    }
+    return true;
+  }
+
+  if (method === "GET" && (pathname.startsWith("/api/preview") || pathname.startsWith("/workspace-preview"))) {
+    try {
+      const prefix = pathname.startsWith("/api/preview") ? "/api/preview" : "/workspace-preview";
+      let rel = decodeURIComponent(pathname.slice(prefix.length)).replace(/^\/+/, "");
+      if (!rel) rel = "index.html";
+      let abs = resolveSafePath(controller.config.workspaceRoot, rel);
+      if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) {
+        abs = path.join(abs, "index.html");
+      }
+      if (!fs.existsSync(abs) || fs.statSync(abs).isDirectory()) {
+        res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end(`Preview file not found: ${rel}`);
+        return true;
+      }
+      const ext = path.extname(abs).toLowerCase();
+      res.writeHead(200, {
+        "Content-Type": PREVIEW_MIME_MAP[ext] ?? "application/octet-stream",
+        "Cache-Control": "no-store",
+      });
+      fs.createReadStream(abs).pipe(res);
+    } catch (err) {
+      res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end((err as Error).message);
+    }
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/git-diff") {
+    const relPath = parsedUrl.searchParams.get("path") ?? "";
+    let diff = "";
+    let synthetic = false;
+    try {
+      const args = relPath ? ["diff", "--", relPath] : ["diff"];
+      diff = execFileSync("git", args, {
+        cwd: controller.config.workspaceRoot,
+        encoding: "utf8",
+        timeout: 4000,
+        maxBuffer: 1024 * 1024,
+      });
+      if (!diff.trim() && relPath) {
+        diff = execFileSync("git", ["diff", "--cached", "--", relPath], {
+          cwd: controller.config.workspaceRoot,
+          encoding: "utf8",
+          timeout: 4000,
+          maxBuffer: 1024 * 1024,
+        });
+      }
+    } catch {
+      diff = "";
+    }
+    if (!diff.trim() && relPath) {
+      try {
+        const abs = resolveSafePath(controller.config.workspaceRoot, relPath);
+        if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+          const raw = fs.readFileSync(abs, "utf8").slice(0, 80_000);
+          const lines = raw.split(/\r?\n/);
+          const normalizedRel = relPath.replace(/\\/g, "/");
+          diff = [
+            `--- /dev/null`,
+            `+++ b/${normalizedRel}`,
+            `@@ -0,0 +1,${lines.length} @@`,
+            ...lines.map((l) => `+${l}`),
+          ].join("\n");
+          synthetic = true;
+        }
+      } catch {
+        // ignore
+      }
+    }
+    sendJson(res, 200, { path: relPath, diff, synthetic });
+    return true;
+  }
+
+  return false;
+}

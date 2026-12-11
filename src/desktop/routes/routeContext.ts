@@ -3,6 +3,8 @@ import type { AgentController } from "../../input/agentController.js";
 import type { PtyManager } from "../ptyManager.js";
 import type { WorkspaceRegistry } from "../workspaceRegistry.js";
 import type { ImBotManager } from "../imBotManager.js";
+import type { SchedulerEngine } from "../schedulerEngine.js";
+import type { MobileGateway } from "../mobileGateway.js";
 
 export interface RouteContext {
   req: http.IncomingMessage;
@@ -14,6 +16,8 @@ export interface RouteContext {
   workspaceRegistry: WorkspaceRegistry;
   ptyManager: PtyManager;
   imBotManager: ImBotManager;
+  schedulerEngine?: SchedulerEngine;
+  mobileGateway?: MobileGateway;
   sessionContextTokens: Map<string, number>;
   buildStateSnapshot: () => Record<string, unknown>;
   broadcast?: (ev: Record<string, unknown>) => void;
