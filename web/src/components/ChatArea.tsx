@@ -43,6 +43,7 @@ import { useWorkflowLiveStore } from "../stores/workflowLiveStore";
 import { WorkspaceBranchBar } from "./chat/WorkspaceBranchBar";
 import { TraceView } from "./TraceView";
 import { chatStore, useChatStore } from "../stores/chatStore";
+import { ComposerStatusStrips, MentionSlashPopover, MountedWorkflowStrip } from "../features/chat";
 
 interface ChatAreaProps {
   state: AppState;
@@ -957,285 +958,34 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             </div>
           )}
 
-          {/* Docked Active Goal Loop Strip */}
-          {activeGoal &&
-            (activeGoal.status === "running" ||
-              activeGoal.status === "verifying" ||
-              activeGoal.status === "reviewing" ||
-              activeGoal.status === "pausing") && (
-              <div className="mb-2 flex items-center justify-between gap-2.5 rounded-xl border border-indigo-200/80 bg-indigo-50/70 px-3 py-2 text-[12px] text-indigo-950">
-                <div className="flex min-w-0 items-center gap-2">
-                  <Target className="h-3.5 w-3.5 shrink-0 animate-pulse text-indigo-600" />
-                  <span className="truncate font-medium" title={activeGoal.goal}>
-                    {activeGoal.goal}
-                  </span>
-                  <span className="shrink-0 rounded-full bg-white/90 px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-700 tabular-nums">
-                    {activeGoal.status === "verifying"
-                      ? `命令验收中 · 第 ${activeGoal.iteration} 轮`
-                      : activeGoal.status === "reviewing"
-                        ? `独立终审中 · 第 ${activeGoal.iteration} 轮`
-                        : activeGoal.status === "pausing"
-                          ? `本轮后暂停 · 第 ${activeGoal.iteration} 轮`
-                          : `第 ${activeGoal.iteration} 轮 · 上限 ${activeGoal.maxIterations}`}
-                  </span>
-                  <span className="hidden shrink-0 font-mono text-[11px] text-indigo-600/80 tabular-nums sm:inline">
-                    ${activeGoal.costUsd.toFixed(4)}
-                    {activeGoal.budgetUsd ? ` / $${activeGoal.budgetUsd.toFixed(2)}` : ""}
-                  </span>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={activeGoal.status === "pausing"}
-                    onClick={() => onQuickCommand("/goal pause")}
-                    className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-white px-2 py-0.5 text-[11px] font-medium text-amber-700 hover:bg-amber-50 disabled:opacity-50 cursor-pointer"
-                    title="当前轮次与验收结束后优雅暂停并保存进度"
-                  >
-                    <Pause className="h-3 w-3" />
-                    <span>{activeGoal.status === "pausing" ? "等待暂停" : "暂停"}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onQuickCommand("/goal stop")}
-                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-medium text-rose-600 hover:bg-rose-50 cursor-pointer"
-                    title="立即中止长任务"
-                  >
-                    <Square className="h-3 w-3" />
-                    <span>停止</span>
-                  </button>
-                </div>
-              </div>
-            )}
-
-          {/* Docked Active /loop Recurring Timer Strip */}
-          {state.activeLoops && state.activeLoops.length > 0 && (
-            <div className="mb-2 flex items-center justify-between gap-2.5 rounded-xl border border-violet-200/80 bg-violet-50/60 px-3 py-1.5 text-[11.5px] text-violet-950">
-              <div className="flex min-w-0 items-center gap-2">
-                <Repeat className="h-3.5 w-3.5 shrink-0 text-violet-600" />
-                <span className="shrink-0 font-medium">
-                  {state.activeLoops.length} 个定时轮询运行中
-                </span>
-                <span className="truncate text-violet-700/80">
-                  每 {state.activeLoops[0].intervalLabel} · {state.activeLoops[0].command}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => onQuickCommand("/loop stop all")}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-violet-200 bg-white px-2 py-0.5 text-[11px] font-medium text-violet-700 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 cursor-pointer"
-              >
-                <Square className="h-2.5 w-2.5" />
-                <span>全部停止</span>
-              </button>
-            </div>
-          )}
-
-          {/* Docked Active Background Tasks & Subagents Strip */}
-          <BackgroundTasksStrip
-            backgroundTasks={state.backgroundTasks}
-            subagents={state.subagents}
+          <ComposerStatusStrips
+            activeGoal={activeGoal}
+            state={state}
+            pendingApprovals={pendingApprovals}
+            pendingQuestions={pendingQuestions}
+            pendingContinues={pendingContinues}
+            queuedSteers={queuedSteers}
+            onQuickCommand={onQuickCommand}
             onRefreshState={() => void refreshAuthoritativeState()}
+            onResolveApproval={onResolveApproval}
+            onResolveQuestion={onResolveQuestion}
+            onResolveContinue={onResolveContinue}
+            onSteerNow={onSteerNow}
+            onEditQueuedSteer={onEditQueuedSteer}
+            onRemoveQueuedSteer={onRemoveQueuedSteer}
           />
-
-          {/* Docked Pending Approval, Question & Continue Cards */}
-          {(pendingApprovals.length > 0 || pendingQuestions.length > 0 || pendingContinues.length > 0) && (
-            <div className="mb-3 space-y-2.5">
-              {pendingApprovals.map((item) => (
-                <ApprovalCard key={item.id} item={item} onResolve={onResolveApproval} />
-              ))}
-              {pendingQuestions.map((item) => (
-                <QuestionCard key={item.id} item={item} onResolve={onResolveQuestion} />
-              ))}
-              {pendingContinues.map((item) => (
-                <div
-                  key={item.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200/90 bg-amber-50/70 px-3.5 py-2.5 text-[12.5px] shadow-2xs"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="font-medium text-amber-950">
-                      已连续执行 {item.step} 步，是否继续？
-                    </div>
-                    <div className="mt-0.5 truncate text-[11.5px] text-amber-800/80" title={item.reason}>
-                      {item.reason}
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => onResolveContinue?.(item.continueId, true, 20)}
-                      className="rounded-lg bg-zinc-900 px-2.5 py-1 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
-                    >
-                      继续 +20 步
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onResolveContinue?.(item.continueId, true, 50)}
-                      className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-                    >
-                      +50 步
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onResolveContinue?.(item.continueId, false, 0)}
-                      className="rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[12px] text-rose-700 hover:bg-rose-50 cursor-pointer"
-                    >
-                      停止
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Dashed Queued Steering Pills */}
-          {queuedSteers.length > 0 && (
-            <div className="mb-2 space-y-1.5">
-              {queuedSteers.map((q) => (
-                <div
-                  key={q.id}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-dashed border-zinc-300 bg-[#FAFAFA] px-3.5 py-2 text-[13px]"
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <span className="shrink-0 text-[12px] text-zinc-400">已排队</span>
-                    {q.images && q.images.length > 0 && (
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-zinc-200/70 px-1.5 py-0.5 text-[11px] text-zinc-600">
-                        <ImageIcon className="h-3 w-3" /> {q.images.length}
-                      </span>
-                    )}
-                    <span className="truncate text-zinc-700">
-                      {q.text || (q.images && q.images.length > 0 ? `[${q.images.length} 张图片]` : "")}
-                    </span>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2 text-zinc-400">
-                    <button
-                      type="button"
-                      onClick={() => onSteerNow?.(q.id, q.text, q.images)}
-                      title="不中断当前步骤，在下一步无缝注入此引导"
-                      className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[12px] text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-900 cursor-pointer"
-                    >
-                      <CornerDownRight className="h-3.5 w-3.5" /> 引导
-                    </button>
-                    <button
-                      onClick={() => onEditQueuedSteer?.(q.id, q.text, q.images)}
-                      title="重新编辑"
-                      className="rounded p-1 hover:bg-zinc-200/70 hover:text-zinc-700 cursor-pointer"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      onClick={() => onRemoveQueuedSteer?.(q.id)}
-                      title="移除排队"
-                      className="rounded p-1 hover:bg-zinc-200/70 hover:text-rose-500 cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
 
           {/* Keyboard-First Popover for @files or /commands */}
           {activePopoverMode && (
-            <div
-              onMouseDown={(e) => e.preventDefault()}
-              className="absolute bottom-full left-0 right-0 z-40 mb-2 overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-xl"
-            >
-              <div ref={popoverListRef} className="max-h-72 overflow-y-auto p-1.5">
-                {activePopoverMode === "at"
-                  ? atEntries.map((entry, idx) => {
-                      const prevKind = idx > 0 ? atEntries[idx - 1]?.kind : null;
-                      const showHeader = entry.kind !== prevKind;
-                      const headerLabel =
-                        entry.kind === "skill" ? "技能" : entry.kind === "mcp" ? "MCP 服务" : "项目文件";
-                      return (
-                        <React.Fragment key={entry.key}>
-                          {showHeader && (
-                            <div
-                              className={`px-2.5 pb-1 text-[11px] font-medium text-zinc-400 ${
-                                idx > 0 ? "mt-1.5 border-t border-zinc-100 pt-2" : "pt-1"
-                              }`}
-                            >
-                              {headerLabel}
-                            </div>
-                          )}
-                          <button
-                            type="button"
-                            data-popover-idx={idx}
-                            onMouseEnter={() => setPopoverIdx(idx)}
-                            onClick={() => acceptPopoverItem(idx)}
-                            className={`flex w-full items-center justify-between gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] cursor-pointer transition-colors ${
-                              idx === popoverIdx
-                                ? "bg-zinc-100 text-zinc-900"
-                                : "text-zinc-700 hover:bg-zinc-50"
-                            }`}
-                          >
-                            {entry.kind === "skill" ? (
-                              <span className="inline-flex min-w-0 items-center gap-2">
-                                <Box className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                                <span className="shrink-0 font-medium text-zinc-900">{entry.name}</span>
-                                <span className="truncate text-[12px] text-zinc-400">{entry.desc}</span>
-                              </span>
-                            ) : entry.kind === "mcp" ? (
-                              <span className="inline-flex min-w-0 items-center gap-2">
-                                <Globe className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                                <span className="shrink-0 font-medium text-zinc-900">{entry.name}</span>
-                                <span className="truncate text-[12px] text-zinc-400">{entry.desc}</span>
-                              </span>
-                            ) : (
-                              <>
-                                <span className="inline-flex min-w-0 items-center gap-2 truncate font-mono">
-                                  {entry.isDir ? (
-                                    <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                                  ) : (
-                                    <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                                  )}
-                                  <span className="truncate text-zinc-800">{entry.path}</span>
-                                </span>
-                                <span className="shrink-0 text-[11px] text-zinc-400">
-                                  {entry.isDir ? "folder" : "file"}
-                                </span>
-                              </>
-                            )}
-                          </button>
-                        </React.Fragment>
-                      );
-                    })
-                  : slashMatches.map((h, idx) => (
-                      <button
-                        key={h.cmd}
-                        type="button"
-                        data-popover-idx={idx}
-                        onMouseEnter={() => setPopoverIdx(idx)}
-                        onClick={() => acceptPopoverItem(idx)}
-                        className={`flex w-full items-start gap-2.5 rounded-lg px-2.5 py-1.5 text-left cursor-pointer transition-colors ${
-                          idx === popoverIdx
-                            ? "bg-zinc-100 text-zinc-900"
-                            : "text-zinc-700 hover:bg-zinc-50"
-                        }`}
-                      >
-                        <span className="mt-0.5 shrink-0 text-zinc-400">
-                          {h.kind === "skill" ? (
-                            <Command className="h-3.5 w-3.5" />
-                          ) : h.kind === "mcp" ? (
-                            <Globe className="h-3.5 w-3.5" />
-                          ) : (
-                            <Sparkles className="h-3.5 w-3.5" />
-                          )}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="truncate text-[12.5px] font-medium text-zinc-900">{h.cmd}</div>
-                          <div className="truncate text-[11.5px] text-zinc-400">{h.desc}</div>
-                        </div>
-                      </button>
-                    ))}
-              </div>
-              <div className="flex items-center gap-3 border-t border-zinc-100 bg-[#FAFAFA] px-3 py-1.5 text-[11px] text-zinc-400">
-                <span>↑/↓ 导航</span>
-                <span>Enter / Tab 选择</span>
-                <span>Esc 关闭</span>
-              </div>
-            </div>
+            <MentionSlashPopover
+              activePopoverMode={activePopoverMode}
+              popoverListRef={popoverListRef}
+              atEntries={atEntries}
+              slashMatches={slashMatches}
+              popoverIdx={popoverIdx}
+              setPopoverIdx={setPopoverIdx}
+              acceptPopoverItem={acceptPopoverItem}
+            />
           )}
 
           {/* Composer Dock Card */}
@@ -1271,198 +1021,26 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               </div>
             )}
 
-            {/* In-chat Live Workflow Progress Card (shows real-time node steps while running) */}
-            {wfLiveRunning && (
-              <div className="mb-2 space-y-1.5 rounded-xl border border-blue-200 bg-blue-50/50 px-3 py-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-1.5 text-[12px] font-semibold text-blue-900">
-                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-600" />
-                    <span className="truncate">正在运行工作流：{wfLiveName || "ACP 编排"}</span>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {onOpenWorkflowPane && (
-                      <button
-                        type="button"
-                        onClick={onOpenWorkflowPane}
-                        className="rounded-md border border-blue-200 bg-white px-1.5 py-0.5 text-[10.5px] text-blue-700 hover:bg-blue-100 cursor-pointer"
-                      >
-                        详情
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void fetch("/api/acp/pipeline/cancel", {
-                          method: "POST",
-                          headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({}),
-                        }).catch(() => {});
-                      }}
-                      className="rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10.5px] font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
-                    >
-                      停止
-                    </button>
-                  </div>
-                </div>
-                <div className="space-y-1">
-                  {Object.entries(wfLiveStates).map(([nid, st]) => {
-                    const logs = wfLiveLogs[nid];
-                    const latest = logs?.[logs.length - 1] ?? wfLiveProgress[nid];
-                    return (
-                      <div key={nid} className="flex items-center justify-between gap-2 rounded-lg bg-white/90 px-2 py-1 text-[11px]">
-                        <span className="inline-flex min-w-0 items-center gap-1.5">
-                          <span>{st === "running" ? "🔄" : st === "done" ? "✅" : st === "error" ? "❌" : "⏳"}</span>
-                          <span className="shrink-0 font-mono font-medium text-zinc-800">{nid}</span>
-                          {latest && <span className="truncate text-zinc-500">{latest}</span>}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Mounted Standalone ACP Agent Strip */}
-            {mountedAcpAgent && (
-              <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-amber-200/90 bg-amber-50/50 px-3 py-1.5">
-                <div className="flex min-w-0 items-center gap-1.5 text-[12px] font-semibold text-amber-900">
-                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-                  <span className="truncate">单独 ACP 模式：{mountedAcpAgent.name}</span>
-                  <span className="shrink-0 font-mono text-[10px] font-normal text-amber-700">
-                    /acp run {mountedAcpAgent.id}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  title="退出 ACP 单步模式"
-                  onClick={() => setMountedAcpAgent(null)}
-                  className="rounded-md p-0.5 text-amber-500 hover:bg-amber-100 hover:text-amber-800 cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            )}
-
-            {/* Mounted Workflow Strip (zero-friction Chat <-> Workflow trigger with inline Start params) */}
-            {mountedWorkflow && (
-              <div className="mb-2 space-y-2 rounded-xl border border-indigo-200/90 bg-indigo-50/50 px-3 py-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-1.5 text-[12px] font-semibold text-indigo-900">
-                    <Workflow className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
-                    <span className="truncate">工作流模式：{mountedWorkflow.name}</span>
-                    <span className="shrink-0 rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10px] font-normal text-indigo-600">
-                      {mountedWorkflow.nodes.length} 节点
-                    </span>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    {onOpenWorkflowStudio && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenWorkflowStudio(mountedWorkflow.id)}
-                        className="rounded-md border border-indigo-200 bg-white px-1.5 py-0.5 text-[10.5px] text-indigo-700 hover:bg-indigo-100 cursor-pointer"
-                      >
-                        去画布编辑
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      title="退出工作流模式"
-                      onClick={() => {
-                        setMountedWorkflow(null);
-                        setMountedWfInputs({});
-                      }}
-                      className="rounded-md p-0.5 text-indigo-400 hover:bg-indigo-100 hover:text-indigo-700 cursor-pointer"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-                {mountedStartFields.length > 0 && (
-                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                    {mountedStartFields.map((f) => (
-                      <div key={f.key} className="flex items-center gap-1.5 rounded-lg border border-indigo-200/70 bg-white px-2 py-1">
-                        <span className="shrink-0 text-[10.5px] font-medium text-zinc-500">{f.label || f.key}:</span>
-                        {f.type === "select" && Array.isArray(f.options) && f.options.length > 0 ? (
-                          <div className="min-w-0 flex-1">
-                            <Dropdown
-                              value={mountedWfInputs[f.key] ?? f.defaultValue ?? f.options[0] ?? ""}
-                              onChange={(v) => setMountedWfInputs((prev) => ({ ...prev, [f.key]: v }))}
-                              direction="up"
-                              maxWidthClass="max-w-none"
-                              triggerClassName="border-0 bg-transparent px-1 py-0 text-[11px] font-normal text-zinc-800 hover:bg-indigo-50/60 rounded-md"
-                              menuClassName="w-[240px]"
-                              options={f.options.map((opt) => ({ value: opt, label: opt }))}
-                            />
-                          </div>
-                        ) : f.type === "file" ? (
-                          <div className="flex min-w-0 flex-1 items-center gap-1">
-                            <input
-                              type="text"
-                              value={mountedWfInputs[f.key] ?? ""}
-                              onChange={(e) => setMountedWfInputs((prev) => ({ ...prev, [f.key]: e.target.value }))}
-                              placeholder={f.placeholder || "上传或填路径..."}
-                              className="min-w-0 flex-1 bg-transparent font-mono text-[10.5px] text-zinc-800 placeholder:text-zinc-400 outline-none"
-                            />
-                            <label className="shrink-0 cursor-pointer rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 hover:bg-indigo-100">
-                              上传
-                              <input
-                                type="file"
-                                className="hidden"
-                                onChange={async (e) => {
-                                  const picked = e.target.files?.[0];
-                                  e.target.value = "";
-                                  if (!picked) return;
-                                  try {
-                                    const dataBase64 = await new Promise<string>((resolve, reject) => {
-                                      const reader = new FileReader();
-                                      reader.onload = () => resolve(String(reader.result ?? ""));
-                                      reader.onerror = () => reject(new Error("读取失败"));
-                                      reader.readAsDataURL(picked);
-                                    });
-                                    const res = await fetch("/api/acp/upload", {
-                                      method: "POST",
-                                      headers: { "Content-Type": "application/json" },
-                                      body: JSON.stringify({ name: picked.name, mimeType: picked.type, dataBase64 }),
-                                    });
-                                    const d = await res.json();
-                                    if (res.ok && d.ok && d.path) {
-                                      setMountedWfInputs((prev) => ({ ...prev, [f.key]: String(d.path) }));
-                                    } else {
-                                      reportError(d.error || `文件上传失败 (HTTP ${res.status})`);
-                                    }
-                                  } catch (err) {
-                                    reportError((err as Error).message || "文件上传失败");
-                                  }
-                                }}
-                              />
-                            </label>
-                          </div>
-                        ) : f.type === "boolean" ? (
-                          <label className="inline-flex items-center gap-1 text-[11px] text-zinc-700 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={(mountedWfInputs[f.key] ?? f.defaultValue ?? "") === "true"}
-                              onChange={(e) =>
-                                setMountedWfInputs((prev) => ({ ...prev, [f.key]: e.target.checked ? "true" : "false" }))
-                              }
-                            />
-                            <span>{(mountedWfInputs[f.key] ?? f.defaultValue ?? "") === "true" ? "是" : "否"}</span>
-                          </label>
-                        ) : (
-                          <input
-                            type="text"
-                            value={mountedWfInputs[f.key] ?? ""}
-                            onChange={(e) => setMountedWfInputs((prev) => ({ ...prev, [f.key]: e.target.value }))}
-                            placeholder={f.placeholder || (f.defaultValue ? `默认 ${f.defaultValue}` : "可选")}
-                            className="min-w-0 flex-1 bg-transparent text-[11px] text-zinc-800 placeholder:text-zinc-400 outline-none"
-                          />
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
+            <MountedWorkflowStrip
+              wfLiveRunning={wfLiveRunning}
+              wfLiveName={wfLiveName}
+              wfLiveStates={wfLiveStates}
+              wfLiveLogs={wfLiveLogs}
+              wfLiveProgress={wfLiveProgress}
+              onOpenWorkflowPane={onOpenWorkflowPane}
+              mountedAcpAgent={mountedAcpAgent}
+              onClearAcpAgent={() => setMountedAcpAgent(null)}
+              mountedWorkflow={mountedWorkflow}
+              mountedStartFields={mountedStartFields}
+              mountedWfInputs={mountedWfInputs}
+              setMountedWfInputs={setMountedWfInputs}
+              onOpenWorkflowStudio={onOpenWorkflowStudio}
+              onClearWorkflow={() => {
+                setMountedWorkflow(null);
+                setMountedWfInputs({});
+              }}
+              reportError={reportError}
+            />
 
             <ComposerInput
               ref={composerRef}

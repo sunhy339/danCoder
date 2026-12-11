@@ -1,205 +1,22 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import {
-  AlertCircle,
-  Bell,
-  BookmarkPlus,
-  Check,
-  Clipboard,
-  Copy,
-  ExternalLink,
-  Image as ImageIcon,
-  Languages,
-  Loader2,
-  Pause,
-  Play,
-  Power,
-  RefreshCw,
-  RotateCcw,
-  Send,
-  Sparkles,
-  Square,
-  Timer,
-  Upload,
-  Wand2,
-  Workflow,
-  Wrench,
-  X,
-  Zap,
-} from "lucide-react";
+import { AlertCircle, ExternalLink, Sparkles, Timer, Workflow, X, Zap } from "lucide-react";
 import { Dropdown } from "../Dropdown";
-import { isPlainEnter } from "../../lib/keyboard";
-
-type PetMood = "idle" | "thinking" | "busy" | "happy" | "alert";
-type PetTab = "quick" | "tools" | "workflows";
-type QuickMode = "ask" | "translate" | "explain_error" | "summarize" | "polish" | "ocr";
-
-interface PetConfig {
-  enabled: boolean;
-  skinType: "orange-cat" | "sprite" | "custom";
-  skinPath?: string;
-  skinName?: string;
-  hotkey: string;
-  pomodoroMinutes: number;
-}
-
-const CAT_MOOD_GIFS: Record<PetMood, string> = {
-  idle: "/pet-cat/idle.gif",
-  thinking: "/pet-cat/thinking.gif",
-  busy: "/pet-cat/busy.gif",
-  happy: "/pet-cat/happy.gif",
-  alert: "/pet-cat/alert.gif",
-};
-
-interface QuickImage {
-  path: string;
-  mimeType: string;
-  dataUrl: string;
-}
-
-interface WorkflowSummary {
-  id: string;
-  name: string;
-  description?: string;
-}
-
-function playSoftChime(): void {
-  try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-    const freqs = [659.25, 880];
-    freqs.forEach((f, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(f, now + idx * 0.14);
-      gain.gain.setValueAtTime(0.001, now + idx * 0.14);
-      gain.gain.exponentialRampToValueAtTime(0.14, now + idx * 0.14 + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.14 + 0.35);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + idx * 0.14);
-      osc.stop(now + idx * 0.14 + 0.38);
-    });
-  } catch {
-    // ignore audio restrictions
-  }
-}
-
-function formatTimer(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-}
-
-const SpriteAvatar: React.FC<{ mood: PetMood; blinking: boolean; dragOver: boolean }> = ({
-  mood,
-  blinking,
-  dragOver,
-}) => {
-  const glowColor =
-    dragOver
-      ? "#10b981"
-      : mood === "thinking"
-        ? "#6366f1"
-        : mood === "busy"
-          ? "#0ea5e9"
-          : mood === "alert"
-            ? "#f59e0b"
-            : mood === "happy"
-              ? "#22c55e"
-              : "#3b82f6";
-
-  return (
-    <svg
-      viewBox="0 0 100 100"
-      className={`h-[82px] w-[82px] select-none drop-shadow-[0_8px_16px_rgba(15,23,42,0.22)] transition-transform duration-200 ${
-        mood === "alert" ? "animate-bounce" : mood === "thinking" ? "scale-105" : "hover:scale-105"
-      }`}
-    >
-      <defs>
-        <linearGradient id="petBodyGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#ffffff" />
-          <stop offset="65%" stopColor="#f1f5f9" />
-          <stop offset="100%" stopColor="#e2e8f0" />
-        </linearGradient>
-        <linearGradient id="petVisorGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#1e293b" />
-          <stop offset="100%" stopColor="#0f172a" />
-        </linearGradient>
-      </defs>
-
-      {/* Soft ambient aura */}
-      <circle cx="50" cy="54" r="38" fill={glowColor} opacity={dragOver ? 0.28 : 0.14} />
-
-      {/* Antenna */}
-      <line x1="50" y1="18" x2="50" y2="10" stroke="#94a3b8" strokeWidth="3" strokeLinecap="round" />
-      <circle cx="50" cy="8" r="4.5" fill={glowColor} />
-
-      {/* Ears */}
-      <rect x="13" y="42" width="8" height="18" rx="4" fill="#cbd5e1" />
-      <rect x="79" y="42" width="8" height="18" rx="4" fill="#cbd5e1" />
-
-      {/* Main rounded body */}
-      <rect
-        x="18"
-        y="18"
-        width="64"
-        height="64"
-        rx="26"
-        fill="url(#petBodyGrad)"
-        stroke={dragOver ? "#10b981" : "#cbd5e1"}
-        strokeWidth={dragOver ? "3" : "1.8"}
-      />
-
-      {/* Visor screen */}
-      <rect x="26" y="32" width="48" height="32" rx="14" fill="url(#petVisorGrad)" />
-
-      {/* Eyes */}
-      {mood === "happy" ? (
-        <>
-          <path d="M35 48 Q40 42 45 48" stroke="#34d399" strokeWidth="3.2" fill="none" strokeLinecap="round" />
-          <path d="M55 48 Q60 42 65 48" stroke="#34d399" strokeWidth="3.2" fill="none" strokeLinecap="round" />
-        </>
-      ) : mood === "thinking" ? (
-        <>
-          <circle cx="40" cy="47" r="4.2" fill="#818cf8" />
-          <circle cx="60" cy="47" r="4.2" fill="#38bdf8" />
-          <circle cx="41.5" cy="45.5" r="1.4" fill="#ffffff" />
-          <circle cx="61.5" cy="45.5" r="1.4" fill="#ffffff" />
-        </>
-      ) : blinking ? (
-        <>
-          <line x1="35" y1="47" x2="45" y2="47" stroke="#60a5fa" strokeWidth="3" strokeLinecap="round" />
-          <line x1="55" y1="47" x2="65" y2="47" stroke="#60a5fa" strokeWidth="3" strokeLinecap="round" />
-        </>
-      ) : (
-        <>
-          <ellipse cx="40" cy="47" rx="4.2" ry="5.2" fill="#60a5fa" />
-          <ellipse cx="60" cy="47" rx="4.2" ry="5.2" fill="#60a5fa" />
-          <circle cx="41.5" cy="45" r="1.5" fill="#ffffff" />
-          <circle cx="61.5" cy="45" r="1.5" fill="#ffffff" />
-        </>
-      )}
-
-      {/* Cheek blush */}
-      <circle cx="32" cy="54" r="2.3" fill="#f472b6" opacity="0.45" />
-      <circle cx="68" cy="54" r="2.3" fill="#f472b6" opacity="0.45" />
-
-      {/* Mouth */}
-      {mood === "alert" ? (
-        <circle cx="50" cy="56" r="2.8" fill="#fbbf24" />
-      ) : (
-        <path d="M45 55 Q50 59 55 55" stroke="#93c5fd" strokeWidth="2.2" fill="none" strokeLinecap="round" />
-      )}
-
-      {/* Little feet */}
-      <ellipse cx="38" cy="86" rx="7" ry="3.5" fill="#cbd5e1" />
-      <ellipse cx="62" cy="86" rx="7" ry="3.5" fill="#cbd5e1" />
-    </svg>
-  );
-};
+import {
+  CAT_MOOD_GIFS,
+  PetDispatchTab,
+  PetQuickTab,
+  PetToolsTab,
+  SpriteAvatar,
+  formatTimer,
+  playSoftChime,
+  type ClipPreviewState,
+  type PetConfig,
+  type PetMood,
+  type PetTab,
+  type QuickImage,
+  type QuickMode,
+  type WorkflowSummary,
+} from "../../features/pet";
 
 export const DesktopPetApp: React.FC = () => {
   const [expanded, setExpanded] = useState(false);
@@ -220,7 +37,7 @@ export const DesktopPetApp: React.FC = () => {
   const [fastModelLabel, setFastModelLabel] = useState("");
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [panelAlert, setPanelAlert] = useState<{ kind: "info" | "warn" | "error" | "success"; text: string } | null>(null);
-  const [clipPreview, setClipPreview] = useState<{ kind: "text" | "image" | "empty"; summary: string }>({
+  const [clipPreview, setClipPreview] = useState<ClipPreviewState>({
     kind: "empty",
     summary: "",
   });
@@ -941,509 +758,79 @@ export const DesktopPetApp: React.FC = () => {
 
           {/* Tab 1: L1 Ultra-fast Quick Chat & Clipboard */}
           {tab === "quick" && (
-            <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
-              {/* Live Clipboard Preview Strip */}
-              <div className="flex items-center justify-between gap-1.5 rounded-lg border border-zinc-200/70 bg-zinc-50/80 px-2 py-1 text-[10.5px] text-zinc-500">
-                <span className="truncate">
-                  {clipPreview.kind === "text"
-                    ? `📋 剪贴板：${clipPreview.summary}`
-                    : clipPreview.kind === "image"
-                      ? `🖼️ 剪贴板：${clipPreview.summary}`
-                      : "📋 剪贴板暂无内容（复制文字/截屏后点下方按钮）"}
-                </span>
-                <button
-                  type="button"
-                  title="刷新剪贴板状态"
-                  onClick={() => void refreshClipboardPreview()}
-                  className="shrink-0 rounded p-0.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700 cursor-pointer"
-                >
-                  <RefreshCw className="h-3 w-3" />
-                </button>
-              </div>
-
-              {/* Single-row compact 5 action pills */}
-              <div className="grid grid-cols-5 gap-1">
-                <button
-                  type="button"
-                  disabled={streaming}
-                  onClick={() => void runClipboardAction("translate")}
-                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white px-1.5 py-1 text-[10.5px] font-medium text-zinc-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 disabled:opacity-50 cursor-pointer"
-                >
-                  <Languages className="h-3 w-3 shrink-0" />
-                  <span>翻译</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={streaming}
-                  onClick={() => void runClipboardAction("explain_error")}
-                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white px-1.5 py-1 text-[10.5px] font-medium text-zinc-700 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 cursor-pointer"
-                >
-                  <Wrench className="h-3 w-3 shrink-0" />
-                  <span>排错</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={streaming}
-                  onClick={() => void runClipboardAction("summarize")}
-                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white px-1.5 py-1 text-[10.5px] font-medium text-zinc-700 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700 disabled:opacity-50 cursor-pointer"
-                >
-                  <Clipboard className="h-3 w-3 shrink-0" />
-                  <span>总结</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={streaming}
-                  onClick={() => void runClipboardAction("polish")}
-                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white px-1.5 py-1 text-[10.5px] font-medium text-zinc-700 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-700 disabled:opacity-50 cursor-pointer"
-                >
-                  <Wand2 className="h-3 w-3 shrink-0" />
-                  <span>润色</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={streaming}
-                  onClick={() => void attachClipboardImage()}
-                  title="读取剪贴板截屏图片"
-                  className="inline-flex items-center justify-center gap-1 rounded-lg border border-zinc-200 bg-white px-1.5 py-1 text-[10.5px] font-medium text-zinc-700 hover:border-sky-300 hover:bg-sky-50 hover:text-sky-700 disabled:opacity-50 cursor-pointer"
-                >
-                  <ImageIcon className="h-3 w-3 shrink-0" />
-                  <span>截屏</span>
-                </button>
-              </div>
-
-              {attachedFileRel && (
-                <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5">
-                  <span className="min-w-0 truncate font-mono text-[10.5px] text-emerald-800" title={attachedFileRel}>
-                    📎 {attachedFileRel}
-                  </span>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => void handleDispatchToMain(prompt.trim() || `请分析处理文件：${attachedFileRel}`, { agentId: "dancoder" })}
-                      className="rounded-md bg-emerald-600 px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-emerald-700 cursor-pointer"
-                    >
-                      交给 Agent
-                    </button>
-                    <button
-                      type="button"
-                      title="移除已添加的文件"
-                      onClick={clearAttachedFile}
-                      className="rounded p-0.5 text-emerald-700 hover:bg-emerald-100 cursor-pointer"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {attachedImage && (
-                <div className="flex items-center justify-between rounded-xl border border-sky-200 bg-sky-50/60 px-2.5 py-1.5">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <img src={attachedImage.dataUrl} alt="" className="h-7 w-7 rounded object-cover" />
-                    <span className="truncate text-[11px] text-sky-900">{attachedImage.path}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setAttachedImage(null)}
-                    className="rounded p-0.5 text-sky-600 hover:bg-sky-100 cursor-pointer"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </div>
-              )}
-
-              {/* Input Row */}
-              <div className="flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-2.5 py-1.5 focus-within:border-indigo-400">
-                <input
-                  ref={inputRef}
-                  type="text"
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                  onPaste={(e) => {
-                    const items = e.clipboardData?.items;
-                    if (!items) return;
-                    for (const item of Array.from(items)) {
-                      if (item.type.startsWith("image/")) {
-                        e.preventDefault();
-                        const file = item.getAsFile();
-                        if (!file) return;
-                        const reader = new FileReader();
-                        reader.onload = () => {
-                          setAttachedImage({
-                            path: file.name || "pasted-screenshot.png",
-                            mimeType: file.type || "image/png",
-                            dataUrl: String(reader.result || ""),
-                          });
-                          flashNotice("已粘贴剪贴板截图", "success", 2000);
-                        };
-                        reader.readAsDataURL(file);
-                        return;
-                      }
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    if (isPlainEnter(e) && !streaming) {
-                      e.preventDefault();
-                      void runQuick();
-                    }
-                  }}
-                  placeholder="快速问一句，或拖入图片/文件..."
-                  className="min-w-0 flex-1 bg-transparent text-[12px] text-zinc-800 placeholder:text-zinc-400 outline-none"
-                />
-                {streaming ? (
-                  <button
-                    type="button"
-                    onClick={() => quickAbortRef.current?.abort()}
-                    className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-rose-500 text-white hover:bg-rose-600 cursor-pointer"
-                    title="停止"
-                  >
-                    <Square className="h-3 w-3 fill-current" />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={!prompt.trim() && !attachedImage}
-                    onClick={() => void runQuick()}
-                    className="inline-flex h-6 w-6 items-center justify-center rounded-lg bg-zinc-900 text-white hover:bg-zinc-700 disabled:opacity-40 cursor-pointer"
-                    title="发送 (Enter)"
-                  >
-                    <Send className="h-3 w-3" />
-                  </button>
-                )}
-              </div>
-
-              {/* Streaming Answer Area */}
-              {(answer || streaming) && (
-                <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-2.5">
-                  <div className="max-h-[155px] overflow-y-auto whitespace-pre-wrap break-words text-[12px] leading-relaxed text-zinc-800 select-text">
-                    {answer || (
-                      <span className="inline-flex items-center gap-1.5 text-zinc-500">
-                        <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-500" />
-                        <span>{fastModelLabel || "快模型"} 处理中 {streamElapsedSec.toFixed(1)}s...</span>
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-2 flex items-center justify-between border-t border-zinc-200/70 pt-1.5">
-                    <span className="text-[10px] text-zinc-400">{answerMeta || "快模型通道"}</span>
-                    <div className="flex items-center gap-1.5">
-                      {answer && (
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            if (window.dancoderDesktop?.writeClipboardText) {
-                              await window.dancoderDesktop.writeClipboardText(answer);
-                            } else {
-                              await navigator.clipboard.writeText(answer);
-                            }
-                            setCopied(true);
-                            window.setTimeout(() => setCopied(false), 1500);
-                          }}
-                          className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-1.5 py-0.5 text-[10px] text-zinc-600 hover:bg-zinc-100 cursor-pointer"
-                        >
-                          {copied ? <Check className="h-2.5 w-2.5 text-emerald-600" /> : <Copy className="h-2.5 w-2.5" />}
-                          <span>{copied ? "已复制" : "复制"}</span>
-                        </button>
-                      )}
-                      {prompt.trim() && (
-                        <button
-                          type="button"
-                          onClick={() => void handleDispatchToMain(prompt.trim())}
-                          className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
-                        >
-                          <ExternalLink className="h-2.5 w-2.5" />
-                          <span>转交主窗口</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
+            <PetQuickTab
+              clipPreview={clipPreview}
+              refreshClipboardPreview={refreshClipboardPreview}
+              streaming={streaming}
+              runClipboardAction={runClipboardAction}
+              attachClipboardImage={attachClipboardImage}
+              attachedFileRel={attachedFileRel}
+              clearAttachedFile={clearAttachedFile}
+              attachedImage={attachedImage}
+              setAttachedImage={setAttachedImage}
+              prompt={prompt}
+              setPrompt={setPrompt}
+              inputRef={inputRef}
+              runQuick={runQuick}
+              abortQuick={() => quickAbortRef.current?.abort()}
+              answer={answer}
+              answerMeta={answerMeta}
+              fastModelLabel={fastModelLabel}
+              streamElapsedSec={streamElapsedSec}
+              copied={copied}
+              onCopyAnswer={async () => {
+                if (window.dancoderDesktop?.writeClipboardText) {
+                  await window.dancoderDesktop.writeClipboardText(answer);
+                } else {
+                  await navigator.clipboard.writeText(answer);
+                }
+                setCopied(true);
+                window.setTimeout(() => setCopied(false), 1500);
+              }}
+              onDispatchToMain={handleDispatchToMain}
+              flashNotice={flashNotice}
+            />
           )}
 
           {/* Tab 2: L0 Pomodoro & Instant Memo */}
           {tab === "tools" && (
-            <div className="space-y-3 overflow-y-auto p-3">
-              {/* Pomodoro card */}
-              <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-zinc-800">
-                    <Bell className="h-3.5 w-3.5 text-amber-500" />
-                    <span>番茄钟 / 倒计时提醒</span>
-                  </div>
-                  <span className="font-mono text-[15px] font-bold text-zinc-900">
-                    {formatTimer(timerSec)}
-                  </span>
-                </div>
-                <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTimerLabel("专注番茄钟");
-                      setTimerSec(25 * 60);
-                      setTimerRunning(true);
-                    }}
-                    className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 cursor-pointer"
-                  >
-                    25m 专注
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTimerLabel("短暂休息");
-                      setTimerSec(5 * 60);
-                      setTimerRunning(true);
-                    }}
-                    className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 cursor-pointer"
-                  >
-                    5m 休息
-                  </button>
-                  <div className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-1.5 py-0.5">
-                    <input
-                      type="number"
-                      min={1}
-                      max={180}
-                      value={customMinutes}
-                      onChange={(e) => setCustomMinutes(e.target.value)}
-                      className="w-9 bg-transparent text-center font-mono text-[11px] outline-none"
-                    />
-                    <span className="text-[10.5px] text-zinc-400">分</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const mins = Math.min(180, Math.max(1, Number(customMinutes) || 15));
-                        setTimerLabel(`${mins}分钟提醒`);
-                        setTimerSec(mins * 60);
-                        setTimerRunning(true);
-                      }}
-                      className="rounded bg-zinc-900 px-1.5 py-0.5 text-[10px] text-white hover:bg-zinc-700 cursor-pointer"
-                    >
-                      开始
-                    </button>
-                  </div>
-                  {timerSec > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setTimerRunning((v) => !v)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] text-zinc-700 hover:bg-zinc-100 cursor-pointer"
-                    >
-                      {timerRunning ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-                      <span>{timerRunning ? "暂停" : "继续"}</span>
-                    </button>
-                  )}
-                  {timerSec > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTimerRunning(false);
-                        setTimerSec(0);
-                      }}
-                      className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700 cursor-pointer"
-                      title="重置"
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Instant Memo -> Global Memory */}
-              <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-2.5">
-                <div className="mb-1.5 flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-[11.5px] font-semibold text-zinc-800">
-                    <BookmarkPlus className="h-3.5 w-3.5 text-emerald-600" />
-                    <span>快捷记备忘（直写 DanCoder 记忆库）</span>
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="text"
-                    value={memoText}
-                    onChange={(e) => setMemoText(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (isPlainEnter(e)) {
-                        e.preventDefault();
-                        void handleSaveMemo();
-                      }
-                    }}
-                    placeholder="记一条灵感、待办或决策，回车秒存..."
-                    className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11.5px] outline-none focus:border-emerald-400"
-                  />
-                  <button
-                    type="button"
-                    disabled={!memoText.trim()}
-                    onClick={() => void handleSaveMemo()}
-                    className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-emerald-700 disabled:opacity-40 cursor-pointer"
-                  >
-                    存入
-                  </button>
-                </div>
-                {memoSavedMsg && <p className="mt-1.5 text-[10.5px] text-emerald-700">{memoSavedMsg}</p>}
-              </div>
-            </div>
+            <PetToolsTab
+              timerSec={timerSec}
+              timerRunning={timerRunning}
+              customMinutes={customMinutes}
+              setCustomMinutes={setCustomMinutes}
+              onStartTimer={(label, sec) => {
+                setTimerLabel(label);
+                setTimerSec(sec);
+                setTimerRunning(true);
+              }}
+              onToggleTimerRunning={() => setTimerRunning((v) => !v)}
+              onResetTimer={() => {
+                setTimerRunning(false);
+                setTimerSec(0);
+              }}
+              memoText={memoText}
+              setMemoText={setMemoText}
+              memoSavedMsg={memoSavedMsg}
+              onSaveMemo={handleSaveMemo}
+            />
           )}
 
           {/* Tab 3: L2 Single Agent / Workflow Dispatch & Custom Skin */}
           {tab === "workflows" && (
-            <div className="space-y-2.5 overflow-y-auto p-3">
-              {/* Target Input & Removable Attached File */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-1.5">
-                  <span className="text-[11px] font-semibold text-zinc-700">直接派发给单个 Agent 或工作流</span>
-                  {attachedFileRel && (
-                    <span className="inline-flex max-w-[165px] items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] text-emerald-700">
-                      <span className="truncate" title={attachedFileRel}>📎 {attachedFileRel.split("/").pop()}</span>
-                      <button
-                        type="button"
-                        title="移除已添加的文件"
-                        onClick={clearAttachedFile}
-                        className="shrink-0 rounded hover:bg-emerald-200/70 cursor-pointer"
-                      >
-                        <X className="h-2.5 w-2.5" />
-                      </button>
-                    </span>
-                  )}
-                </div>
-                <input
-                  type="text"
-                  value={wfGoal}
-                  onChange={(e) => setWfGoal(e.target.value)}
-                  placeholder="输入任务要求，点下方任意 Agent 或工作流开跑..."
-                  className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[11.5px] outline-none focus:border-indigo-400"
-                />
-                {/* Single Agent 1-click pills */}
-                <div className="flex flex-wrap items-center gap-1">
-                  {(
-                    [
-                      { id: "dancoder", label: "DanCoder" },
-                      { id: "claude-code", label: "Claude Code" },
-                      { id: "codex", label: "Codex" },
-                      { id: "gemini", label: "Gemini" },
-                      { id: "antigravity", label: "Antigravity" },
-                    ] as const
-                  ).map((ag) => (
-                    <button
-                      key={ag.id}
-                      type="button"
-                      onClick={() =>
-                        void handleDispatchToMain(wfGoal.trim() || "请处理当前任务", {
-                          agentId: ag.id,
-                          openMain: true,
-                        })
-                      }
-                      className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[10.5px] font-medium text-zinc-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 cursor-pointer"
-                    >
-                      <Play className="h-2.5 w-2.5 text-indigo-500" />
-                      <span>{ag.label}</span>
-                    </button>
-                  ))}
-                </div>
-                {/* Optional Workflows */}
-                <div className="max-h-[82px] space-y-1 overflow-y-auto pt-0.5">
-                  {workflows.slice(0, 8).map((wf) => (
-                    <button
-                      key={wf.id}
-                      type="button"
-                      onClick={() =>
-                        void handleDispatchToMain(wfGoal.trim() || "请执行此工作流", {
-                          workflowId: wf.id,
-                          openMain: true,
-                        })
-                      }
-                      className="flex w-full items-center justify-between rounded-lg border border-zinc-200/80 bg-zinc-50/70 px-2.5 py-1 text-left hover:border-indigo-300 hover:bg-indigo-50/60 cursor-pointer"
-                    >
-                      <span className="truncate text-[11px] font-medium text-zinc-700">工作流：{wf.name}</span>
-                      <Play className="h-2.5 w-2.5 shrink-0 text-indigo-600" />
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Skin Switcher */}
-              <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 p-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold text-zinc-700">桌宠外观与多状态皮肤</span>
-                  <button
-                    type="button"
-                    onClick={() => void handlePickSkin()}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[10.5px] font-medium text-zinc-700 hover:bg-zinc-100 cursor-pointer"
-                  >
-                    <Upload className="h-2.5 w-2.5" />
-                    <span>自定义图片</span>
-                  </button>
-                </div>
-                <div className="mt-2 grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => void handleSelectSkinPreset("orange-cat")}
-                    className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium cursor-pointer ${
-                      petConfig.skinType === "orange-cat"
-                        ? "border-amber-400 bg-amber-50 text-amber-900"
-                        : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100"
-                    }`}
-                  >
-                    🐱 橘猫动态 (5态)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleSelectSkinPreset("sprite")}
-                    className={`rounded-lg border px-2 py-1.5 text-[11px] font-medium cursor-pointer ${
-                      petConfig.skinType === "sprite"
-                        ? "border-indigo-400 bg-indigo-50 text-indigo-900"
-                        : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100"
-                    }`}
-                  >
-                    🤖 极简小精灵
-                  </button>
-                </div>
-                {petConfig.skinType === "orange-cat" && (
-                  <div className="mt-2 flex items-center justify-between gap-1">
-                    {(
-                      [
-                        { id: "idle", label: "揣手" },
-                        { id: "thinking", label: "思考" },
-                        { id: "busy", label: "敲代码" },
-                        { id: "happy", label: "开心" },
-                        { id: "alert", label: "摇铃" },
-                      ] as const
-                    ).map((m) => (
-                      <button
-                        key={m.id}
-                        type="button"
-                        onClick={() => setMood(m.id)}
-                        className={`flex-1 rounded-md border px-1 py-0.5 text-[10px] cursor-pointer ${
-                          mood === m.id
-                            ? "border-amber-400 bg-amber-100/80 font-semibold text-amber-900"
-                            : "border-zinc-200 bg-white text-zinc-500 hover:bg-zinc-100"
-                        }`}
-                      >
-                        {m.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* App Controls */}
-              <div className="flex items-center justify-between border-t border-zinc-100 pt-2">
-                <button
-                  type="button"
-                  onClick={() => void window.dancoderDesktop?.showMainWindow?.()}
-                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-                >
-                  <ExternalLink className="h-3 w-3" />
-                  <span>打开主窗口</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void window.dancoderDesktop?.quitApp?.()}
-                  className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
-                >
-                  <Power className="h-3 w-3" />
-                  <span>彻底退出</span>
-                </button>
-              </div>
-            </div>
+            <PetDispatchTab
+              attachedFileRel={attachedFileRel}
+              clearAttachedFile={clearAttachedFile}
+              wfGoal={wfGoal}
+              setWfGoal={setWfGoal}
+              workflows={workflows}
+              onDispatchToMain={handleDispatchToMain}
+              petConfig={petConfig}
+              mood={mood}
+              setMood={setMood}
+              onPickSkin={handlePickSkin}
+              onSelectSkinPreset={handleSelectSkinPreset}
+            />
           )}
         </div>
       )}

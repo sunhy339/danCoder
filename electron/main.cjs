@@ -15,15 +15,18 @@ const {
   ipcMain,
   nativeImage,
   powerSaveBlocker,
-  screen,
   shell,
 } = require("electron");
+const {
+  readPetConfigSync,
+  writePetConfigSync,
+  createPetWindowController,
+} = require("./petWindow.cjs");
 
 // Ensure local bridge HTTP/SSE/WebSocket traffic always bypasses system proxies (e.g. Clash/V2Ray)
 app.commandLine.appendSwitch("proxy-bypass-list", "<-loopback>;127.0.0.1;localhost;[::1]");
 
 let mainWindow = null;
-let petWindow = null;
 let tray = null;
 let bridgeHandle = null;
 let controller = null;
@@ -31,118 +34,12 @@ let shuttingDown = false;
 let isQuitting = false;
 let sleepBlockerId = null;
 
-const PET_COLLAPSED_W = 128;
-const PET_COLLAPSED_H = 136;
-const PET_EXPANDED_W = 392;
-const PET_EXPANDED_H = 486;
-let petExpanded = false;
-let petTargetW = PET_COLLAPSED_W;
-let petTargetH = PET_COLLAPSED_H;
-let petAnchorRight = null;
-let petAnchorBottom = null;
-let petDragTimer = null;
-let petDragMoved = false;
-
-function getPetConfigFile() {
-  return path.join(os.homedir(), ".dancoder", "pet.json");
-}
-
-function readPetConfigSync() {
-  try {
-    const file = getPetConfigFile();
-    if (!fs.existsSync(file)) return { enabled: false, hotkey: "Alt+Space" };
-    return JSON.parse(fs.readFileSync(file, "utf8")) || { enabled: false, hotkey: "Alt+Space" };
-  } catch {
-    return { enabled: false, hotkey: "Alt+Space" };
-  }
-}
-
-function writePetConfigSync(patch) {
-  try {
-    const file = getPetConfigFile();
-    const cur = readPetConfigSync();
-    const next = { ...cur, ...patch };
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(next, null, 2), "utf8");
-    return next;
-  } catch {
-    return readPetConfigSync();
-  }
-}
-
-function stopPetDragLoop(save = true) {
-  if (petDragTimer) {
-    clearInterval(petDragTimer);
-    petDragTimer = null;
-  }
-  const moved = petDragMoved;
-  petDragMoved = false;
-  if (moved && save && petWindow && !petWindow.isDestroyed()) {
-    const cur = petWindow.getBounds();
-    const collapsedX = (petAnchorRight ?? cur.x + cur.width) - PET_COLLAPSED_W;
-    const collapsedY = (petAnchorBottom ?? cur.y + cur.height) - PET_COLLAPSED_H;
-    writePetConfigSync({ x: Math.round(collapsedX), y: Math.round(collapsedY) });
-  }
-  return moved;
-}
-
-function startPetDragLoop() {
-  stopPetDragLoop(false);
-  if (!petWindow || petWindow.isDestroyed()) return false;
-  const startCursor = screen.getCursorScreenPoint();
-  const startBounds = petWindow.getBounds();
-  const fixedW = petTargetW;
-  const fixedH = petTargetH;
-  let lastCursorX = startCursor.x;
-  let lastCursorY = startCursor.y;
-  let lastAppliedX = startBounds.x;
-  let lastAppliedY = startBounds.y;
-  petDragMoved = false;
-
-  petDragTimer = setInterval(() => {
-    if (!petWindow || petWindow.isDestroyed()) {
-      stopPetDragLoop(false);
-      return;
-    }
-    const curCursor = screen.getCursorScreenPoint();
-    if (curCursor.x === lastCursorX && curCursor.y === lastCursorY) {
-      return;
-    }
-    lastCursorX = curCursor.x;
-    lastCursorY = curCursor.y;
-
-    const dx = curCursor.x - startCursor.x;
-    const dy = curCursor.y - startCursor.y;
-    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) {
-      petDragMoved = true;
-    }
-    if (!petDragMoved) return;
-    const target = clampRectToWorkArea(
-      startBounds.x + dx,
-      startBounds.y + dy,
-      fixedW,
-      fixedH,
-    );
-    if (target.x === lastAppliedX && target.y === lastAppliedY) {
-      return;
-    }
-    lastAppliedX = target.x;
-    lastAppliedY = target.y;
-    // Always pass fixed logical width/height to setBounds (never setPosition) to prevent
-    // Windows fractional-DPI (125%/150%) cumulative window growth & bottom-right drift.
-    petWindow.setBounds({ x: target.x, y: target.y, width: fixedW, height: fixedH }, false);
-    petAnchorRight = target.x + fixedW;
-    petAnchorBottom = target.y + fixedH;
-  }, 16);
-  return true;
-}
-function clampRectToWorkArea(x, y, width, height) {
-  const display = screen.getDisplayNearestPoint({ x: Math.round(x + width / 2), y: Math.round(y + height / 2) });
-  const wa = display.workArea;
-  const cx = Math.max(wa.x, Math.min(wa.x + wa.width - width, Math.round(x)));
-  const cy = Math.max(wa.y, Math.min(wa.y + wa.height - height, Math.round(y)));
-  return { x: cx, y: cy, width, height };
-}
+const petController = createPetWindowController({
+  getBridgeUrl: () => bridgeHandle?.url || null,
+  getMainWindow: () => mainWindow,
+  ensureTray: () => ensureTray(),
+  updateTrayMenu: () => updateTrayMenu(),
+});
 
 function showOrCreateMainWindow() {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -156,95 +53,14 @@ function showOrCreateMainWindow() {
   }
 }
 
-function createPetWindow() {
-  if (!bridgeHandle) return null;
-  if (petWindow && !petWindow.isDestroyed()) {
-    petWindow.show();
-    return petWindow;
-  }
-  const cfg = readPetConfigSync();
-  const primary = screen.getPrimaryDisplay().workArea;
-  const initX = typeof cfg.x === "number" ? cfg.x : primary.x + primary.width - PET_COLLAPSED_W - 28;
-  const initY = typeof cfg.y === "number" ? cfg.y : primary.y + primary.height - PET_COLLAPSED_H - 28;
-  const rect = clampRectToWorkArea(initX, initY, PET_COLLAPSED_W, PET_COLLAPSED_H);
-  petExpanded = false;
-  petTargetW = PET_COLLAPSED_W;
-  petTargetH = PET_COLLAPSED_H;
-  petAnchorRight = rect.x + PET_COLLAPSED_W;
-  petAnchorBottom = rect.y + PET_COLLAPSED_H;
-
-  const win = new BrowserWindow({
-    x: rect.x,
-    y: rect.y,
-    width: rect.width,
-    height: rect.height,
-    transparent: true,
-    frame: false,
-    alwaysOnTop: true,
-    skipTaskbar: true,
-    resizable: false,
-    hasShadow: false,
-    backgroundColor: "#00000000",
-    title: "DanCoder Pet",
-    webPreferences: {
-      preload: path.join(__dirname, "preload.cjs"),
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
-  });
-
-  win.setAlwaysOnTop(true, "floating");
-  win.on("closed", () => {
-    stopPetDragLoop(false);
-    if (petWindow === win) {
-      petWindow = null;
-      petExpanded = false;
-    }
-  });
-
-  const petUrl = `${bridgeHandle.url}/?mode=pet`;
-  void win.loadURL(petUrl);
-  petWindow = win;
-  return win;
-}
-
-function setPetExpandedState(expanded, customW, customH) {
-  if (!petWindow || petWindow.isDestroyed()) return false;
-  const cur = petWindow.getBounds();
-  if (!petExpanded && expanded) {
-    petAnchorRight = cur.x + petTargetW;
-    petAnchorBottom = cur.y + petTargetH;
-  }
-  const targetW = expanded ? Math.min(480, Math.max(320, Number(customW) || PET_EXPANDED_W)) : PET_COLLAPSED_W;
-  const targetH = expanded ? Math.min(620, Math.max(300, Number(customH) || PET_EXPANDED_H)) : PET_COLLAPSED_H;
-  const right = petAnchorRight ?? cur.x + petTargetW;
-  const bottom = petAnchorBottom ?? cur.y + petTargetH;
-  const nextRect = clampRectToWorkArea(right - targetW, bottom - targetH, targetW, targetH);
-  petTargetW = targetW;
-  petTargetH = targetH;
-  petWindow.setBounds(nextRect, false);
-  petExpanded = Boolean(expanded);
-  if (expanded) {
-    petWindow.show();
-    petWindow.focus();
-  }
-  return true;
-}
-
 function updateTrayMenu() {
   if (!tray) return;
-  const petAlive = Boolean(petWindow && !petWindow.isDestroyed());
+  const petAlive = petController.isAlive();
   const menu = Menu.buildFromTemplate([
     { label: "打开 DanCoder 主窗口", click: () => showOrCreateMainWindow() },
     {
       label: "极速微问答 (Alt+Space)",
-      click: () => {
-        const win = createPetWindow();
-        if (win) {
-          setPetExpandedState(true);
-          win.webContents.send("dancoder:pet-summon", { tab: "quick" });
-        }
-      },
+      click: () => petController.summon("quick"),
     },
     { type: "separator" },
     {
@@ -252,10 +68,10 @@ function updateTrayMenu() {
       click: () => {
         if (petAlive) {
           writePetConfigSync({ enabled: false });
-          petWindow?.close();
+          petController.closeWindow();
         } else {
           writePetConfigSync({ enabled: true });
-          createPetWindow();
+          petController.createWindow();
         }
         updateTrayMenu();
       },
@@ -288,30 +104,6 @@ function ensureTray() {
     updateTrayMenu();
   } catch {
     // ignore tray creation failure on headless setups
-  }
-}
-
-function registerPetHotkey() {
-  try {
-    globalShortcut.unregisterAll();
-    const cfg = readPetConfigSync();
-    const accelerator = cfg.hotkey || "Alt+Space";
-    globalShortcut.register(accelerator, () => {
-      const win = createPetWindow();
-      if (!win) return;
-      if (petExpanded && win.isFocused()) {
-        setPetExpandedState(false);
-        return;
-      }
-      setPetExpandedState(true);
-      setTimeout(() => {
-        if (petWindow && !petWindow.isDestroyed()) {
-          petWindow.webContents.send("dancoder:pet-summon", { tab: "quick" });
-        }
-      }, 60);
-    });
-  } catch {
-    // ignore shortcut collision with other apps
   }
 }
 
@@ -404,7 +196,7 @@ function createMainWindow(url) {
 
   win.on("close", (e) => {
     const petCfg = readPetConfigSync();
-    const petRunning = Boolean(petWindow && !petWindow.isDestroyed());
+    const petRunning = petController.isAlive();
     if (!isQuitting && (petCfg.enabled || petRunning)) {
       e.preventDefault();
       win.hide();
@@ -533,70 +325,7 @@ function registerIpcHandlers() {
     }
   });
 
-  ipcMain.handle("dancoder:pet-get-enabled", () => {
-    return Boolean(readPetConfigSync().enabled);
-  });
-
-  ipcMain.handle("dancoder:pet-set-enabled", (_event, enabled) => {
-    const next = Boolean(enabled);
-    writePetConfigSync({ enabled: next });
-    if (next) {
-      ensureTray();
-      createPetWindow();
-    } else if (petWindow && !petWindow.isDestroyed()) {
-      petWindow.close();
-    }
-    updateTrayMenu();
-    return next;
-  });
-
-  ipcMain.handle("dancoder:pet-set-expanded", (_event, expanded, w, h) => {
-    return setPetExpandedState(Boolean(expanded), w, h);
-  });
-
-  ipcMain.handle("dancoder:pet-start-drag", () => {
-    return startPetDragLoop();
-  });
-
-  ipcMain.handle("dancoder:pet-stop-drag", () => {
-    return { moved: stopPetDragLoop(true) };
-  });
-
-  ipcMain.handle("dancoder:pet-move-by", (_event, dx, dy) => {
-    if (!petWindow || petWindow.isDestroyed()) return false;
-    const cur = petWindow.getBounds();
-    const next = clampRectToWorkArea(cur.x + dx, cur.y + dy, petTargetW, petTargetH);
-    petWindow.setBounds({ x: next.x, y: next.y, width: petTargetW, height: petTargetH }, false);
-    petAnchorRight = next.x + petTargetW;
-    petAnchorBottom = next.y + petTargetH;
-    return true;
-  });
-
-  ipcMain.handle("dancoder:pet-save-position", () => {
-    if (!petWindow || petWindow.isDestroyed()) return false;
-    const cur = petWindow.getBounds();
-    const collapsedX = (petAnchorRight ?? cur.x + cur.width) - PET_COLLAPSED_W;
-    const collapsedY = (petAnchorBottom ?? cur.y + cur.height) - PET_COLLAPSED_H;
-    writePetConfigSync({ x: Math.round(collapsedX), y: Math.round(collapsedY) });
-    return true;
-  });
-
-  ipcMain.handle("dancoder:pick-pet-skin", async () => {
-    const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : petWindow ?? undefined;
-    const res = await dialog.showOpenDialog(parent, {
-      title: "选择桌面宠物皮肤图片（PNG / GIF / WebP / SVG）",
-      properties: ["openFile"],
-      filters: [{ name: "图片与动图", extensions: ["png", "jpg", "jpeg", "gif", "webp", "svg"] }],
-    });
-    if (res.canceled || !res.filePaths || res.filePaths.length === 0) return null;
-    const picked = res.filePaths[0];
-    writePetConfigSync({
-      skinType: "custom",
-      skinPath: picked,
-      skinName: path.basename(picked),
-    });
-    return { path: picked, name: path.basename(picked) };
-  });
+  petController.registerIpcHandlers();
 
   ipcMain.handle("dancoder:show-main-window", () => {
     showOrCreateMainWindow();
@@ -616,9 +345,9 @@ app.whenReady().then(async () => {
     const bridge = await startLocalBridge();
     mainWindow = createMainWindow(bridge.url);
     ensureTray();
-    registerPetHotkey();
+    petController.registerHotkey();
     if (readPetConfigSync().enabled) {
-      createPetWindow();
+      petController.createWindow();
       updateTrayMenu();
     }
 
