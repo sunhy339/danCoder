@@ -367,14 +367,20 @@ export class AgentController {
     this.reactLoop.setCumulativeUsage(this.session.getCumulativeUsage());
   }
 
-  listAvailableToolsForWorkflow(): Array<{ name: string; description: string; isMcp: boolean }> {
+  listAvailableToolsForWorkflow(): Array<{
+    name: string;
+    description: string;
+    isMcp: boolean;
+    parameters?: Record<string, unknown>;
+  }> {
     return this.toolPipeline
       .listTools()
       .filter((t) => t.name !== "ask_user_question" && t.name !== "run_acp_pipeline")
       .map((t) => ({
         name: t.name,
-        description: (t.description || "").split("\n")[0]?.slice(0, 100) || t.name,
+        description: (t.description || "").split("\n")[0]?.slice(0, 120) || t.name,
         isMcp: t.name.startsWith("mcp__"),
+        parameters: t.jsonSchema as unknown as Record<string, unknown>,
       }))
       .sort((a, b) => Number(b.isMcp) - Number(a.isMcp) || a.name.localeCompare(b.name));
   }

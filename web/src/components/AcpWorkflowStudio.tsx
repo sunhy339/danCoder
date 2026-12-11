@@ -81,6 +81,11 @@ import {
 } from "../lib/workflowPresets";
 import { Dropdown, type DropdownOption } from "./Dropdown";
 import { MarkdownView } from "./MarkdownView";
+import {
+  buildDefaultToolArgsJson,
+  ToolArgsFormEditor,
+  type ToolOptionWithSchema,
+} from "./ui/ToolArgsFormEditor";
 import { VariablePromptEditor } from "./ui/VariablePromptEditor";
 import { VariableSelector } from "./ui/VariableSelector";
 
@@ -101,11 +106,22 @@ interface AcpModelOption {
   model: string;
 }
 
-interface AcpToolOption {
-  name: string;
-  description: string;
-  isMcp: boolean;
-}
+type AcpToolOption = ToolOptionWithSchema;
+
+const IMAGE_SIZE_PRESETS: Array<{ value: string; label: string }> = [
+  { value: "1024x1024", label: "1024x1024（方图 1:1）" },
+  { value: "2048x2048", label: "2048x2048（高清方图 1:1）" },
+  { value: "1536x1024", label: "1536x1024（横版 3:2）" },
+  { value: "1024x1536", label: "1024x1536（竖版 2:3）" },
+  { value: "1792x1024", label: "1792x1024（宽屏 16:9）" },
+  { value: "1024x1792", label: "1024x1792（竖屏 9:16）" },
+  { value: "1920x1080", label: "1920x1080（全高清 16:9）" },
+  { value: "1080x1920", label: "1080x1920（手机海报 9:16）" },
+  { value: "1280x960", label: "1280x960（标准横图 4:3）" },
+  { value: "960x1280", label: "960x1280（标准竖图 3:4）" },
+  { value: "512x512", label: "512x512（小图标 1:1）" },
+];
+const IMAGE_SIZE_PRESET_SET = new Set(IMAGE_SIZE_PRESETS.map((p) => p.value));
 
 interface AcpStartInputField {
   key: string;
@@ -3731,7 +3747,15 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                         <Dropdown
                           value={selectedNode.toolName ?? ""}
                           searchable={availableTools.length > 6}
-                          onChange={(v) => handleUpdateNode(selectedNode.id, { toolName: v })}
+                          onChange={(v) => {
+                            const nextTool = availableTools.find((t) => t.name === v);
+                            const nextPatch: Partial<AcpWorkflowNode> = { toolName: v };
+                            const curJson = (selectedNode.toolArgsJson ?? "").trim();
+                            if (nextTool && (!curJson || curJson === "{}" || selectedNode.toolName !== v)) {
+                              nextPatch.toolArgsJson = buildDefaultToolArgsJson(nextTool);
+                            }
+                            handleUpdateNode(selectedNode.id, nextPatch);
+                          }}
                           maxWidthClass="max-w-none"
                           triggerClassName="rounded-xl border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12px] font-normal"
                           menuClassName="w-[300px]"
@@ -3745,16 +3769,12 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                           ]}
                         />
                       </div>
-                      <div className="space-y-1">
-                        <label className="text-[11px] font-medium text-zinc-500">工具 JSON 参数（支持 {`{{goal}}`} / {`{{prev_output}}`}）</label>
-                        <textarea
-                          rows={5}
-                          spellCheck={false}
-                          value={selectedNode.toolArgsJson ?? "{}"}
-                          onChange={(e) => handleUpdateNode(selectedNode.id, { toolArgsJson: e.target.value })}
-                          className="w-full rounded-xl border border-zinc-200 bg-zinc-50 p-2.5 font-mono text-[11.5px] outline-none"
-                        />
-                      </div>
+                      <ToolArgsFormEditor
+                        tool={availableTools.find((t) => t.name === selectedNode.toolName)}
+                        valueJson={selectedNode.toolArgsJson ?? "{}"}
+                        onChangeJson={(next) => handleUpdateNode(selectedNode.id, { toolArgsJson: next })}
+                        variables={availableVars}
+                      />
                     </div>
                   )}
 
@@ -3863,35 +3883,97 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                       <div className="rounded-xl border border-pink-200 bg-pink-50/50 p-2.5 text-[11px] text-pink-900">
                         调用「设置 → 模型配置」中已开启的图片生成接口；生成的图片路径 <code className="font-mono">image_path</code> 与预览 <code className="font-mono">markdown</code> 可直接被下游节点引用。
                       </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-medium text-zinc-500">图片尺寸</label>
-                          <Dropdown
-                            value={selectedNode.imageSize ?? "1024x1024"}
-                            onChange={(v) => handleUpdateNode(selectedNode.id, { imageSize: v })}
-                            maxWidthClass="max-w-none"
-                            triggerClassName="rounded-xl border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[11.5px] font-normal"
-                            menuClassName="w-[210px]"
-                            options={[
-                              { value: "1024x1024", label: "1024x1024（方图）" },
-                              { value: "1536x1024", label: "1536x1024（横版 3:2）" },
-                              { value: "1024x1536", label: "1024x1536（竖版 2:3）" },
-                              { value: "1792x1024", label: "1792x1024（宽屏 16:9）" },
-                            ]}
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-medium text-zinc-500">保存路径（可选）</label>
-                          <input
-                            type="text"
-                            spellCheck={false}
-                            value={selectedNode.imageOutputPath ?? ""}
-                            onChange={(e) => handleUpdateNode(selectedNode.id, { imageOutputPath: e.target.value })}
-                            placeholder="留空自动保存到 assets/"
-                            className="w-full rounded-xl border border-zinc-200 px-2.5 py-1.5 font-mono text-[11.5px] outline-none"
-                          />
-                        </div>
-                      </div>
+                      {(() => {
+                        const curSize = (selectedNode.imageSize ?? "1024x1024").trim() || "1024x1024";
+                        const isCustomSize = !IMAGE_SIZE_PRESET_SET.has(curSize);
+                        const dimMatch = /^(\d+)\s*[xX×*]\s*(\d+)$/.exec(curSize);
+                        const customW = dimMatch ? dimMatch[1] : "";
+                        const customH = dimMatch ? dimMatch[2] : "";
+                        return (
+                          <div className="space-y-2">
+                            <div className="grid grid-cols-2 gap-2">
+                              <div className="space-y-1">
+                                <label className="text-[11px] font-medium text-zinc-500">图片尺寸</label>
+                                <Dropdown
+                                  value={isCustomSize ? "__custom__" : curSize}
+                                  onChange={(v) => {
+                                    if (v === "__custom__") {
+                                      handleUpdateNode(selectedNode.id, {
+                                        imageSize: isCustomSize ? curSize : "1200x800",
+                                      });
+                                    } else {
+                                      handleUpdateNode(selectedNode.id, { imageSize: v });
+                                    }
+                                  }}
+                                  maxWidthClass="max-w-none"
+                                  triggerClassName="rounded-xl border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[11.5px] font-normal"
+                                  menuClassName="w-[235px]"
+                                  options={[
+                                    ...IMAGE_SIZE_PRESETS,
+                                    { value: "__custom__", label: "自定义尺寸（宽 × 高 / 变量）..." },
+                                  ]}
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                <label className="text-[11px] font-medium text-zinc-500">保存路径（可选）</label>
+                                <input
+                                  type="text"
+                                  spellCheck={false}
+                                  value={selectedNode.imageOutputPath ?? ""}
+                                  onChange={(e) => handleUpdateNode(selectedNode.id, { imageOutputPath: e.target.value })}
+                                  placeholder="留空自动保存到 assets/"
+                                  className="w-full rounded-xl border border-zinc-200 px-2.5 py-1.5 font-mono text-[11.5px] outline-none"
+                                />
+                              </div>
+                            </div>
+                            {isCustomSize && (
+                              <div className="space-y-1.5 rounded-xl border border-pink-200/70 bg-pink-50/30 p-2">
+                                <div className="flex items-center justify-between text-[10.5px] text-zinc-600">
+                                  <span className="font-medium">自定义像素尺寸（或填比例 / 上游变量）</span>
+                                  <span className="font-mono text-[10px] text-pink-700">{curSize}</span>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <input
+                                    type="number"
+                                    min={128}
+                                    max={4096}
+                                    value={customW}
+                                    placeholder="宽(如1200)"
+                                    onChange={(e) => {
+                                      const w = e.target.value.trim();
+                                      const h = customH || "800";
+                                      if (w) handleUpdateNode(selectedNode.id, { imageSize: `${w}x${h}` });
+                                    }}
+                                    className="w-24 rounded-lg border border-zinc-200 bg-white px-2 py-1 font-mono text-[11.5px] outline-none focus:border-pink-400"
+                                  />
+                                  <span className="text-[11px] text-zinc-400">×</span>
+                                  <input
+                                    type="number"
+                                    min={128}
+                                    max={4096}
+                                    value={customH}
+                                    placeholder="高(如800)"
+                                    onChange={(e) => {
+                                      const h = e.target.value.trim();
+                                      const w = customW || "1200";
+                                      if (h) handleUpdateNode(selectedNode.id, { imageSize: `${w}x${h}` });
+                                    }}
+                                    className="w-24 rounded-lg border border-zinc-200 bg-white px-2 py-1 font-mono text-[11.5px] outline-none focus:border-pink-400"
+                                  />
+                                  <input
+                                    type="text"
+                                    spellCheck={false}
+                                    value={curSize}
+                                    onChange={(e) => handleUpdateNode(selectedNode.id, { imageSize: e.target.value })}
+                                    placeholder="或 {{input.size}}"
+                                    className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 font-mono text-[11px] outline-none focus:border-pink-400"
+                                  />
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                       <div className="space-y-1">
                         <label className="text-[11px] font-medium text-zinc-500">画面提示词（按 / 可引用上游扩写结果）</label>
                         <VariablePromptEditor
@@ -3986,6 +4068,23 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                         <div className="mt-2 space-y-1.5 border-l-2 border-zinc-100 pl-2.5">
                           {(NODE_OUTPUT_SCHEMA[selectedKind] ?? []).map((field) => {
                             const refTok = `{{node.${selectedNode.id}.${field.key}}}`;
+                            const usedByDownstream = draft.nodes.filter((other) => {
+                              if (other.id === selectedNode.id) return false;
+                              const blob = [
+                                other.promptTemplate,
+                                other.shellCommand,
+                                other.toolArgsJson,
+                                other.conditionVariable,
+                                other.contextVariable,
+                                other.httpUrl,
+                                other.httpBodyTemplate,
+                                other.imageSize,
+                                other.imageOutputPath,
+                              ]
+                                .filter(Boolean)
+                                .join("\n");
+                              return blob.includes(refTok);
+                            });
                             return (
                               <button
                                 key={field.key}
@@ -3996,9 +4095,16 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                                 }}
                                 className="block w-full rounded-lg px-2 py-1 text-left transition-colors hover:bg-blue-50/70 cursor-pointer"
                               >
-                                <div className="flex items-center gap-2">
-                                  <span className="font-mono text-[11.5px] font-semibold text-zinc-800">{field.key}</span>
-                                  <span className="font-mono text-[10px] text-zinc-400">{field.type}</span>
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span className="font-mono text-[11.5px] font-semibold text-zinc-800">{field.key}</span>
+                                    <span className="font-mono text-[10px] text-zinc-400">{field.type}</span>
+                                  </div>
+                                  {usedByDownstream.length > 0 && (
+                                    <span className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[9.5px] font-medium text-emerald-700">
+                                      已接 {usedByDownstream.length} 个下游 →
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="text-[10.5px] text-zinc-500">{field.desc}</div>
                               </button>

@@ -2045,7 +2045,9 @@ export class AcpHarnessManager {
           const renderedOutPath = node.imageOutputPath?.trim()
             ? renderNodePrompt(node.imageOutputPath.trim(), goal, outputsById, deps, renderExtra).trim()
             : undefined;
-          const size = node.imageSize?.trim() || "1024x1024";
+          const size = node.imageSize?.trim()
+            ? renderNodePrompt(node.imageSize.trim(), goal, outputsById, deps, renderExtra).trim() || "1024x1024"
+            : "1024x1024";
           lastRenderedInput = clipInput(
             `提示词：${renderedPrompt}\n尺寸：${size}${renderedOutPath ? `\n保存路径：${renderedOutPath}` : ""}`,
           );

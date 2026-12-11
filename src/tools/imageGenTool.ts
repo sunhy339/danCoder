@@ -26,6 +26,38 @@ export function sanitizeImageOutputPath(workspaceRoot: string, rawPath?: string)
   return { abs, rel };
 }
 
+function mapSizeToGeminiAspectRatio(size?: string): string | undefined {
+  const s = (size ?? "").trim();
+  if (!s) return undefined;
+  if (/^\d+:\d+$/.test(s)) return s;
+  const m = /^(\d+)\s*[xX×*]\s*(\d+)$/.exec(s);
+  if (!m) return undefined;
+  const w = Number(m[1]);
+  const h = Number(m[2]);
+  if (!w || !h) return undefined;
+  const r = w / h;
+  const candidates: Array<{ label: string; ratio: number }> = [
+    { label: "1:1", ratio: 1 },
+    { label: "3:2", ratio: 3 / 2 },
+    { label: "2:3", ratio: 2 / 3 },
+    { label: "4:3", ratio: 4 / 3 },
+    { label: "3:4", ratio: 3 / 4 },
+    { label: "16:9", ratio: 16 / 9 },
+    { label: "9:16", ratio: 9 / 16 },
+    { label: "21:9", ratio: 21 / 9 },
+  ];
+  let best = candidates[0]!;
+  let bestDiff = Math.abs(r - best.ratio);
+  for (const c of candidates.slice(1)) {
+    const diff = Math.abs(r - c.ratio);
+    if (diff < bestDiff) {
+      best = c;
+      bestDiff = diff;
+    }
+  }
+  return best.label;
+}
+
 /**
  * Native image generation tool.
  * Reuses the active provider's baseUrl + apiKey (never leaks credentials into skills)
@@ -131,7 +163,12 @@ export function createImageGenTool(getConfig: () => DanCoderConfig): ToolDefinit
               },
               body: JSON.stringify({
                 contents: [{ role: "user", parts: [{ text: args.prompt }] }],
-                generationConfig: { responseModalities: ["TEXT", "IMAGE"] },
+                generationConfig: {
+                  responseModalities: ["TEXT", "IMAGE"],
+                  ...(mapSizeToGeminiAspectRatio(args.size)
+                    ? { imageConfig: { aspectRatio: mapSizeToGeminiAspectRatio(args.size) } }
+                    : {}),
+                },
               }),
               signal: reqSignal,
             },

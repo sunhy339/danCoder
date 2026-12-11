@@ -120,6 +120,8 @@ export const NODE_OUTPUT_SCHEMA: Record<WorkflowNodeKind, OutputFieldSpec[]> = {
     { key: "stderr", type: "String", desc: "标准错误输出" },
     { key: "passed", type: "Boolean", desc: "退出码是否为 0" },
     { key: "text", type: "String", desc: "完整命令与输出日志" },
+    { key: "isSuccess", type: "Boolean", desc: "命令是否成功执行" },
+    { key: "errorBody", type: "String", desc: "失败时的错误输出" },
   ],
   condition: [
     { key: "matched", type: "Boolean", desc: "条件是否命中" },
@@ -137,13 +139,17 @@ export const NODE_OUTPUT_SCHEMA: Record<WorkflowNodeKind, OutputFieldSpec[]> = {
   ],
   tool: [
     { key: "output", type: "String", desc: "工具 / MCP 返回的原始结果" },
+    { key: "text", type: "String", desc: "同 output，便于下游直接引用" },
     { key: "ok", type: "Boolean", desc: "工具调用是否成功" },
+    { key: "isSuccess", type: "Boolean", desc: "工具调用是否成功（标准布尔字段）" },
     { key: "errorBody", type: "String", desc: "调用失败时的错误信息" },
   ],
   review: [
     { key: "report", type: "String", desc: "多视角对抗审查 Markdown 报告" },
+    { key: "text", type: "String", desc: "同 report，便于下游直接引用" },
     { key: "passed", type: "Boolean", desc: "是否未发现阻断级缺陷" },
     { key: "issue_count", type: "Number", desc: "发现的问题数量" },
+    { key: "isSuccess", type: "Boolean", desc: "审查是否成功执行" },
   ],
   iteration: [
     { key: "text", type: "String", desc: "全部条目并发处理后的汇总结果" },
@@ -160,6 +166,7 @@ export const NODE_OUTPUT_SCHEMA: Record<WorkflowNodeKind, OutputFieldSpec[]> = {
   http: [
     { key: "status_code", type: "Number", desc: "HTTP 响应状态码（如 200）" },
     { key: "body", type: "String", desc: "HTTP 响应正文（最多保留 16K 字符）" },
+    { key: "text", type: "String", desc: "同 body，便于下游直接引用" },
     { key: "isSuccess", type: "Boolean", desc: "请求是否返回 2xx 成功状态" },
     { key: "errorBody", type: "String", desc: "请求失败时的错误详情" },
   ],
