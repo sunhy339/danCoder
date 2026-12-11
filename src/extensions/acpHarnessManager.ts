@@ -277,6 +277,38 @@ export const DEFAULT_ACP_AGENTS: AcpAgentConfig[] = [
 
 export const BUILTIN_ACP_WORKFLOWS: AcpWorkflowDefinition[] = [
   {
+    id: "quick-start",
+    name: "极简入门（输入 → AI 处理 → 输出）",
+    description: "最简洁的 3 步流程：输入需求，由 AI 处理并直接输出结果，适合作为任意自定义流程的起点",
+    builtin: true,
+    nodes: [
+      {
+        id: "start",
+        name: "开始输入",
+        kind: "start",
+        agent: "dancoder",
+        promptTemplate: "",
+      },
+      {
+        id: "ai_step",
+        name: "AI 处理",
+        kind: "agent",
+        agent: "dancoder",
+        permissionMode: "workspace-write",
+        dependsOn: ["start"],
+        promptTemplate: "请完成以下任务并给出清晰简洁的结果：\n\n{{goal}}",
+      },
+      {
+        id: "end",
+        name: "结束输出",
+        kind: "end",
+        agent: "dancoder",
+        dependsOn: ["ai_step"],
+        promptTemplate: "{{node.ai_step.output}}",
+      },
+    ],
+  },
+  {
     id: "self-healing-dev",
     name: "自愈研发闭环（设计 → 写测修循环 → 条件分流 → 交付）",
     description: "包含 Start 表单、Loop 自动写代码+跑测试+失败打回修复、IF/ELSE 双出口分流与 End 输出报告",

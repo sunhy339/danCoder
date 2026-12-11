@@ -39,6 +39,7 @@ import {
   GitFork,
   GitMerge,
   Globe,
+  HelpCircle,
   History,
   Image as ImageIcon,
   Layers,
@@ -381,7 +382,7 @@ function getKindMeta(kind: WorkflowNodeKind): {
   switch (kind) {
     case "start":
       return {
-        label: "开始 / 入参",
+        label: "开始输入",
         headerBg: "bg-emerald-50/75 border-b border-emerald-100",
         iconBg: "bg-emerald-600 text-white",
         minimap: "#10b981",
@@ -389,7 +390,7 @@ function getKindMeta(kind: WorkflowNodeKind): {
       };
     case "loop":
       return {
-        label: "自愈循环 Loop",
+        label: "循环修复",
         headerBg: "bg-violet-50/75 border-b border-violet-100",
         iconBg: "bg-violet-600 text-white",
         minimap: "#7c3aed",
@@ -397,7 +398,7 @@ function getKindMeta(kind: WorkflowNodeKind): {
       };
     case "shell":
       return {
-        label: "Shell 命令",
+        label: "执行命令",
         headerBg: "bg-slate-50 border-b border-slate-100",
         iconBg: "bg-slate-800 text-white",
         minimap: "#334155",
@@ -405,7 +406,7 @@ function getKindMeta(kind: WorkflowNodeKind): {
       };
     case "approval":
       return {
-        label: "人工审批",
+        label: "人工确认",
         headerBg: "bg-amber-50/70 border-b border-amber-100",
         iconBg: "bg-amber-500 text-white",
         minimap: "#f59e0b",
@@ -413,7 +414,7 @@ function getKindMeta(kind: WorkflowNodeKind): {
       };
     case "condition":
       return {
-        label: "IF / ELSE 分支",
+        label: "条件判断",
         headerBg: "bg-cyan-50/70 border-b border-cyan-100",
         iconBg: "bg-cyan-600 text-white",
         minimap: "#0891b2",
@@ -421,7 +422,7 @@ function getKindMeta(kind: WorkflowNodeKind): {
       };
     case "merge":
       return {
-        label: "并行合并 Merge",
+        label: "合并结果",
         headerBg: "bg-teal-50/70 border-b border-teal-100",
         iconBg: "bg-teal-600 text-white",
         minimap: "#0d9488",
@@ -429,7 +430,7 @@ function getKindMeta(kind: WorkflowNodeKind): {
       };
     case "end":
       return {
-        label: "结束 / 交付",
+        label: "结束输出",
         headerBg: "bg-rose-50/60 border-b border-rose-100",
         iconBg: "bg-rose-600 text-white",
         minimap: "#e11d48",
@@ -437,7 +438,7 @@ function getKindMeta(kind: WorkflowNodeKind): {
       };
     case "tool":
       return {
-        label: "MCP / 工具节点",
+        label: "调用工具",
         headerBg: "bg-sky-50/75 border-b border-sky-100",
         iconBg: "bg-sky-600 text-white",
         minimap: "#0284c7",
@@ -445,7 +446,7 @@ function getKindMeta(kind: WorkflowNodeKind): {
       };
     case "review":
       return {
-        label: "对抗代码审查",
+        label: "代码审查",
         headerBg: "bg-orange-50/75 border-b border-orange-100",
         iconBg: "bg-orange-600 text-white",
         minimap: "#ea580c",
@@ -453,7 +454,7 @@ function getKindMeta(kind: WorkflowNodeKind): {
       };
     case "iteration":
       return {
-        label: "批量迭代 Map",
+        label: "批量处理",
         headerBg: "bg-fuchsia-50/70 border-b border-fuchsia-100",
         iconBg: "bg-fuchsia-600 text-white",
         minimap: "#c026d3",
@@ -461,7 +462,7 @@ function getKindMeta(kind: WorkflowNodeKind): {
       };
     case "image_gen":
       return {
-        label: "图片生成",
+        label: "生成图片",
         headerBg: "bg-pink-50/75 border-b border-pink-100",
         iconBg: "bg-pink-600 text-white",
         minimap: "#db2777",
@@ -469,7 +470,7 @@ function getKindMeta(kind: WorkflowNodeKind): {
       };
     case "http":
       return {
-        label: "HTTP / Webhook",
+        label: "发送请求",
         headerBg: "bg-sky-50/75 border-b border-sky-100",
         iconBg: "bg-sky-600 text-white",
         minimap: "#0284c7",
@@ -477,7 +478,7 @@ function getKindMeta(kind: WorkflowNodeKind): {
       };
     default:
       return {
-        label: "AI Agent",
+        label: "AI 处理",
         headerBg: "bg-indigo-50/50 border-b border-indigo-100/70",
         iconBg: "bg-indigo-600 text-white",
         minimap: "#6366f1",
@@ -493,26 +494,33 @@ const PERMISSION_LABEL: Record<NodePermissionMode, string> = {
   auto: "自动",
 };
 
-const NODE_KIND_MENU: Array<{
+type NodeMenuItem = {
   kind: WorkflowNodeKind;
   label: string;
   desc: string;
   Icon: React.FC<{ className?: string }>;
-}> = [
-  { kind: "agent", label: "AI Agent", desc: "纯推理 / 读代码 / 改代码", Icon: Bot },
-  { kind: "image_gen", label: "图片生成", desc: "文生图并输出路径给下游", Icon: ImageIcon },
-  { kind: "loop", label: "自愈循环 Loop", desc: "写代码→跑测试→失败自动修", Icon: Repeat },
-  { kind: "iteration", label: "批量迭代 Map", desc: "拆分列表并发逐项处理", Icon: Layers },
-  { kind: "condition", label: "IF / ELSE 分支", desc: "绿口(通过) / 红口(未通过)", Icon: GitBranch },
-  { kind: "tool", label: "MCP / 工具节点", desc: "确定性调用连接器与内置工具", Icon: Wrench },
-  { kind: "review", label: "对抗代码审查", desc: "多视角自动审查 Git 变更", Icon: SearchCheck },
-  { kind: "shell", label: "Shell 命令", desc: "零 LLM 跑构建/测试/Git", Icon: Terminal },
-  { kind: "http", label: "HTTP / Webhook", desc: "推送通知或调外部接口", Icon: Globe },
-  { kind: "approval", label: "人工审批门控", desc: "暂停等待人工确认", Icon: ShieldCheck },
-  { kind: "merge", label: "并行合并 Merge", desc: "汇总多路并行产出", Icon: GitMerge },
-  { kind: "start", label: "开始 / 入参", desc: "定义结构化启动表单", Icon: PlayCircle },
-  { kind: "end", label: "结束 / 交付", desc: "汇总输出并可写入文件", Icon: Flag },
+};
+
+const CORE_NODE_MENU: NodeMenuItem[] = [
+  { kind: "agent", label: "AI 处理", desc: "写方案、写代码或分析内容", Icon: Bot },
+  { kind: "image_gen", label: "生成图片", desc: "按提示词生图并传给下游", Icon: ImageIcon },
+  { kind: "condition", label: "条件判断", desc: "按结果分流通过 / 未通过", Icon: GitBranch },
+  { kind: "start", label: "开始输入", desc: "设置启动时的输入表单", Icon: PlayCircle },
+  { kind: "end", label: "结束输出", desc: "汇总最终结果或保存文件", Icon: Flag },
 ];
+
+const ADVANCED_NODE_MENU: NodeMenuItem[] = [
+  { kind: "loop", label: "循环修复", desc: "写代码→跑测试→报错自动修", Icon: Repeat },
+  { kind: "shell", label: "执行命令", desc: "跑构建、测试或 Git 命令", Icon: Terminal },
+  { kind: "tool", label: "调用工具", desc: "调用 MCP 或内置工具", Icon: Wrench },
+  { kind: "http", label: "发送请求", desc: "调外部接口或发群通知", Icon: Globe },
+  { kind: "iteration", label: "批量处理", desc: "拆分列表并发逐条处理", Icon: Layers },
+  { kind: "merge", label: "合并结果", desc: "等待多条分支完成后汇总", Icon: GitMerge },
+  { kind: "review", label: "代码审查", desc: "自动多视角检查代码改动", Icon: SearchCheck },
+  { kind: "approval", label: "人工确认", desc: "暂停等待你确认后再继续", Icon: ShieldCheck },
+];
+
+const NODE_KIND_MENU: NodeMenuItem[] = [...CORE_NODE_MENU, ...ADVANCED_NODE_MENU];
 
 const DeletableEdge = memo<EdgeProps<Edge<DeletableEdgeData>>>(
   ({
@@ -1027,6 +1035,8 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
   const [inspectorTab, setInspectorTab] = useState<"settings" | "last_run">("settings");
   const [showOutputSchema, setShowOutputSchema] = useState(true);
   const [showAdvancedSection, setShowAdvancedSection] = useState(false);
+  const [showNodeHelp, setShowNodeHelp] = useState(false);
+  const [showAdvancedNodes, setShowAdvancedNodes] = useState(false);
   const [nextStepMenuOpen, setNextStepMenuOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
 
@@ -1034,7 +1044,6 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
   const [aiPrompt, setAiPrompt] = useState("");
   const [generating, setGenerating] = useState(false);
   const [addDockMenuOpen, setAddDockMenuOpen] = useState(false);
-  const [formInputsOpen, setFormInputsOpen] = useState(false);
   const [formInputs, setFormInputs] = useState<Record<string, string>>({});
   const [attachedFiles, setAttachedFiles] = useState<string[]>([]);
   const [uploadingFile, setUploadingFile] = useState(false);
@@ -1956,7 +1965,10 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
     const effectiveGoal = (overrideParams?.goal ?? goal).trim();
     const effectiveInputs = overrideParams?.inputs ?? formInputs;
     if (!effectiveGoal || running) {
-      if (!effectiveGoal) toast.error("请先在底部输入本次流水线的任务目标");
+      if (!effectiveGoal) {
+        setPreviewOpen(true);
+        toast.error("请先在右侧「试运行」中输入本次任务目标");
+      }
       return;
     }
     if (overrideParams?.goal !== undefined) setGoal(overrideParams.goal);
@@ -1965,7 +1977,6 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
     const ac = new AbortController();
     runAbortRef.current = ac;
     setRunning(true);
-    setFormInputsOpen(false);
     setResultDrawerOpen(false);
     resetRunVisuals();
 
@@ -2247,16 +2258,17 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
           <button
             type="button"
             onClick={() => {
+              setSelectedNodeId(null);
               setPreviewOpen((v) => !v);
             }}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[12px] font-medium cursor-pointer ${
+            className={`inline-flex items-center gap-1 rounded-lg px-3 py-1 text-[12px] font-medium cursor-pointer transition-colors ${
               previewOpen
-                ? "border-blue-300 bg-blue-50 text-blue-700"
-                : "border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50"
+                ? "border border-emerald-300 bg-emerald-50 text-emerald-700"
+                : "bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs"
             }`}
           >
-            <Play className="h-3.5 w-3.5 text-blue-600" />
-            <span>预览</span>
+            {running ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5 fill-current" />}
+            <span>{running ? "运行中..." : "试运行"}</span>
           </button>
           {lastRunReport && (
             <button
@@ -2627,97 +2639,6 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
             </div>
           )}
 
-          {/* Start Node Structured Form Inputs Popover */}
-          {formInputsOpen && startFields.length > 0 && (
-            <div className="absolute bottom-20 left-1/2 z-30 w-[520px] max-w-[92%] -translate-x-1/2 rounded-2xl border border-emerald-200 bg-white p-4 shadow-2xl">
-              <div className="mb-3 flex items-center justify-between">
-                <span className="text-[12.5px] font-semibold text-zinc-900">开始节点 · 结构化表单参数</span>
-                <button
-                  type="button"
-                  onClick={() => setFormInputsOpen(false)}
-                  className="rounded p-1 text-zinc-400 hover:bg-zinc-100 cursor-pointer"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              <div className="space-y-2.5">
-                {startFields.map((f) => (
-                  <div key={f.key} className="space-y-1">
-                    <label className="text-[11px] font-medium text-zinc-600">
-                      {f.label} <span className="font-mono text-zinc-400">({`{{input.${f.key}}}`})</span>
-                    </label>
-                    {f.type === "select" && Array.isArray(f.options) && f.options.length > 0 ? (
-                      <Dropdown
-                        value={formInputs[f.key] ?? f.defaultValue ?? ""}
-                        onChange={(v) => setFormInputs((prev) => ({ ...prev, [f.key]: v }))}
-                        maxWidthClass="max-w-none"
-                        triggerClassName="rounded-lg border-zinc-200 bg-white px-2.5 py-1.5 text-[12px] font-normal"
-                        menuClassName="w-[260px]"
-                        options={f.options.map((o) => ({ value: o, label: o }))}
-                      />
-                    ) : f.type === "file" ? (
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          type="text"
-                          value={formInputs[f.key] ?? ""}
-                          onChange={(e) => setFormInputs((prev) => ({ ...prev, [f.key]: e.target.value }))}
-                          placeholder={f.placeholder || "上传本地文件或输入工作区路径..."}
-                          className="min-w-0 flex-1 rounded-lg border border-zinc-200 px-2.5 py-1.5 font-mono text-[11.5px] outline-none"
-                        />
-                        <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100">
-                          <Upload className="h-3 w-3" />
-                          <span>{uploadingFile ? "上传中..." : "上传"}</span>
-                          <input
-                            type="file"
-                            className="hidden"
-                            disabled={uploadingFile}
-                            onChange={async (e) => {
-                              const picked = e.target.files?.[0];
-                              e.target.value = "";
-                              if (!picked) return;
-                              const savedPath = await uploadWorkflowFile(picked);
-                              if (savedPath) {
-                                setFormInputs((prev) => ({ ...prev, [f.key]: savedPath }));
-                              }
-                            }}
-                          />
-                        </label>
-                      </div>
-                    ) : f.type === "boolean" ? (
-                      <label className="inline-flex items-center gap-2 rounded-lg border border-zinc-200 px-2.5 py-1.5 text-[12px] text-zinc-700 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={(formInputs[f.key] ?? f.defaultValue ?? "") === "true"}
-                          onChange={(e) =>
-                            setFormInputs((prev) => ({ ...prev, [f.key]: e.target.checked ? "true" : "false" }))
-                          }
-                          className="h-3.5 w-3.5 accent-emerald-600"
-                        />
-                        <span>{(formInputs[f.key] ?? f.defaultValue ?? "") === "true" ? "是 (true)" : "否 (false)"}</span>
-                      </label>
-                    ) : f.type === "textarea" ? (
-                      <textarea
-                        rows={2}
-                        value={formInputs[f.key] ?? ""}
-                        onChange={(e) => setFormInputs((prev) => ({ ...prev, [f.key]: e.target.value }))}
-                        placeholder={f.placeholder}
-                        className="w-full rounded-lg border border-zinc-200 px-2.5 py-1.5 text-[12px] outline-none"
-                      />
-                    ) : (
-                      <input
-                        type="text"
-                        value={formInputs[f.key] ?? ""}
-                        onChange={(e) => setFormInputs((prev) => ({ ...prev, [f.key]: e.target.value }))}
-                        placeholder={f.placeholder}
-                        className="w-full rounded-lg border border-zinc-200 px-2.5 py-1.5 text-[12px] outline-none"
-                      />
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
           <ReactFlow
             nodes={rfNodes}
             edges={flowEdges}
@@ -2760,60 +2681,72 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
             />
           </ReactFlow>
 
-          {/* Bottom Centered Floating Dock */}
-          <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex flex-col items-center gap-1.5 px-4">
-            {attachedFiles.length > 0 && (
-              <div className="pointer-events-auto flex w-full max-w-[880px] flex-wrap items-center gap-1.5 rounded-xl border border-emerald-200/80 bg-white/95 px-3 py-1.5 shadow-sm backdrop-blur-md">
-                <span className="text-[10.5px] font-medium text-emerald-700">已附带文件 ({`{{sys.files}}`})：</span>
-                {attachedFiles.map((fp) => (
-                  <span
-                    key={fp}
-                    className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 font-mono text-[10.5px] text-zinc-700"
-                  >
-                    <FileText className="h-3 w-3 text-emerald-600" />
-                    <span className="max-w-[200px] truncate" title={fp}>
-                      {fp.split("/").pop() || fp}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setAttachedFiles((prev) => prev.filter((x) => x !== fp))}
-                      className="rounded p-0.5 text-zinc-400 hover:text-rose-600 cursor-pointer"
-                    >
-                      <X className="h-2.5 w-2.5" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
-            <div className="pointer-events-auto flex w-full max-w-[880px] items-center gap-2 rounded-2xl border border-zinc-200/90 bg-white/95 p-2 shadow-xl backdrop-blur-md">
+          {/* Bottom Compact Canvas Toolbar (Canvas editing only; running is unified in right "试运行" drawer) */}
+          <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center px-4">
+            <div className="pointer-events-auto flex items-center gap-1.5 rounded-2xl border border-zinc-200/90 bg-white/95 px-2.5 py-1.5 shadow-lg backdrop-blur-md">
               <div className="relative">
                 <button
                   type="button"
                   onClick={() => setAddDockMenuOpen((v) => !v)}
-                  className="inline-flex items-center gap-1 rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  <span>节点</span>
+                  <span>添加节点</span>
                 </button>
                 {addDockMenuOpen && (
-                  <div className="absolute bottom-11 left-0 z-30 grid w-[340px] grid-cols-2 gap-1 rounded-2xl border border-zinc-200 bg-white p-2 shadow-2xl">
-                    {NODE_KIND_MENU.map((opt) => (
+                  <div className="absolute bottom-11 left-0 z-30 w-[332px] rounded-2xl border border-zinc-200 bg-white p-2.5 shadow-2xl">
+                    <div className="mb-1.5 px-1 text-[10.5px] font-semibold text-zinc-400">常用节点</div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {CORE_NODE_MENU.map((opt) => (
+                        <button
+                          key={opt.kind}
+                          type="button"
+                          onClick={() => {
+                            setAddDockMenuOpen(false);
+                            handleCreateNode(opt.kind, selectedNode?.id);
+                          }}
+                          className="flex items-start gap-2 rounded-xl px-2.5 py-2 text-left hover:bg-zinc-100 cursor-pointer"
+                        >
+                          <opt.Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-700" />
+                          <div className="min-w-0">
+                            <div className="truncate text-[11.5px] font-medium text-zinc-900">{opt.label}</div>
+                            <div className="truncate text-[10px] text-zinc-400">{opt.desc}</div>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="mt-2 border-t border-zinc-100 pt-1.5">
                       <button
-                        key={opt.kind}
                         type="button"
-                        onClick={() => {
-                          setAddDockMenuOpen(false);
-                          handleCreateNode(opt.kind, selectedNode?.id);
-                        }}
-                        className="flex items-start gap-2 rounded-xl px-2.5 py-2 text-left hover:bg-zinc-100 cursor-pointer"
+                        onClick={() => setShowAdvancedNodes((v) => !v)}
+                        className="flex w-full items-center justify-between rounded-lg px-1.5 py-1 text-[11px] font-medium text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800 cursor-pointer"
                       >
-                        <opt.Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-600" />
-                        <div className="min-w-0">
-                          <div className="truncate text-[11.5px] font-medium text-zinc-800">{opt.label}</div>
-                          <div className="truncate text-[10px] text-zinc-400">{opt.desc}</div>
-                        </div>
+                        <span>更多进阶节点 ({ADVANCED_NODE_MENU.length})</span>
+                        {showAdvancedNodes ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                       </button>
-                    ))}
+                      {showAdvancedNodes && (
+                        <div className="mt-1 grid grid-cols-2 gap-1">
+                          {ADVANCED_NODE_MENU.map((opt) => (
+                            <button
+                              key={opt.kind}
+                              type="button"
+                              onClick={() => {
+                                setAddDockMenuOpen(false);
+                                handleCreateNode(opt.kind, selectedNode?.id);
+                              }}
+                              className="flex items-start gap-2 rounded-xl px-2.5 py-2 text-left hover:bg-zinc-100 cursor-pointer"
+                            >
+                              <opt.Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                              <div className="min-w-0">
+                                <div className="truncate text-[11.5px] font-medium text-zinc-800">{opt.label}</div>
+                                <div className="truncate text-[10px] text-zinc-400">{opt.desc}</div>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>
@@ -2824,101 +2757,18 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                 className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-[12px] font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
               >
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>AI 生成</span>
+                <span>AI 生成流程</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleAutoArrange}
-                title="按拓扑波次一键整理布局"
+                title="一键对齐整理画布布局"
                 className="inline-flex items-center gap-1 rounded-xl border border-zinc-200 bg-white px-2.5 py-1.5 text-[12px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
               >
                 <LayoutGrid className="h-3.5 w-3.5" />
-                <span>整理</span>
+                <span>自动整理</span>
               </button>
-
-              {startFields.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setFormInputsOpen((v) => !v)}
-                  className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[12px] font-medium cursor-pointer ${
-                    formInputsOpen
-                      ? "border-emerald-300 bg-emerald-50 text-emerald-700"
-                      : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
-                  }`}
-                >
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
-                  <span>参数 ({startFields.length})</span>
-                </button>
-              )}
-
-              <input
-                ref={dockFileInputRef}
-                type="file"
-                multiple
-                className="hidden"
-                onChange={async (e) => {
-                  const list = Array.from(e.target.files ?? []);
-                  e.target.value = "";
-                  for (const file of list) {
-                    const savedPath = await uploadWorkflowFile(file);
-                    if (savedPath) {
-                      setAttachedFiles((prev) => (prev.includes(savedPath) ? prev : [...prev, savedPath]));
-                    }
-                  }
-                }}
-              />
-              <button
-                type="button"
-                disabled={uploadingFile}
-                onClick={() => dockFileInputRef.current?.click()}
-                title="从电脑任意位置上传文件作为工作流输入（自动存入工作区并注入 {{sys.files}}）"
-                className={`inline-flex shrink-0 items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[12px] font-medium cursor-pointer ${
-                  attachedFiles.length > 0
-                    ? "border-emerald-300 bg-emerald-50 text-emerald-700"
-                    : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
-                }`}
-              >
-                <Upload className="h-3.5 w-3.5" />
-                <span>{uploadingFile ? "上传中..." : attachedFiles.length > 0 ? `文件 (${attachedFiles.length})` : "传文件"}</span>
-              </button>
-
-              <div className="h-5 w-px bg-zinc-200" />
-
-              <input
-                type="text"
-                value={goal}
-                onChange={(e) => setGoal(e.target.value)}
-                onKeyDown={(e) => {
-                  if (isPlainEnter(e)) {
-                    e.preventDefault();
-                    void handleRunPipeline();
-                  }
-                }}
-                placeholder="输入本次流水线的任务目标（{{goal}}），回车直接运行..."
-                className="min-w-0 flex-1 bg-transparent px-1.5 text-[12.5px] text-zinc-800 placeholder:text-zinc-400 outline-none"
-              />
-
-              {running ? (
-                <button
-                  type="button"
-                  onClick={handleStopPipeline}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-rose-700 cursor-pointer"
-                >
-                  <Square className="h-3.5 w-3.5 fill-current" />
-                  <span>停止</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => void handleRunPipeline()}
-                  disabled={!goal.trim()}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-1.5 text-[12px] font-medium text-white hover:bg-emerald-700 disabled:opacity-45 cursor-pointer"
-                >
-                  <Play className="h-3.5 w-3.5 fill-current" />
-                  <span>运行</span>
-                </button>
-              )}
             </div>
           </div>
         </div>
@@ -2932,6 +2782,18 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                 <div className="font-mono text-[10.5px] text-zinc-400">{getKindMeta(selectedKind).label}</div>
               </div>
               <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  title="查看节点说明"
+                  onClick={() => setShowNodeHelp((v) => !v)}
+                  className={`rounded-lg p-1 cursor-pointer ${
+                    showNodeHelp
+                      ? "bg-blue-50 text-blue-600"
+                      : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
+                  }`}
+                >
+                  <HelpCircle className="h-4 w-4" />
+                </button>
                 <button
                   type="button"
                   disabled={Boolean(testingNodeId)}
@@ -2980,93 +2842,66 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
             <div className="flex-1 space-y-4 overflow-y-auto p-4">
               {inspectorTab === "settings" && (
                 <>
-                  {/* Dify-style 3-line Data Contract Card (explains what this node does & how data flows) */}
-                  <div className="space-y-1.5 rounded-xl border border-zinc-200/90 bg-zinc-50/80 p-2.5 text-[11px] leading-relaxed">
-                    <div className="flex items-start gap-1.5">
-                      <span className="shrink-0 rounded bg-zinc-200/80 px-1.5 py-0.2 text-[10px] font-semibold text-zinc-700">
-                        作用
-                      </span>
-                      <span className="text-zinc-600">{NODE_CONTRACT_GUIDE[selectedKind].what}</span>
-                    </div>
-                    <div className="flex items-start gap-1.5">
-                      <span className="shrink-0 rounded bg-blue-100 px-1.5 py-0.2 text-[10px] font-semibold text-blue-700">
-                        输入
-                      </span>
-                      <span className="text-zinc-600">{NODE_CONTRACT_GUIDE[selectedKind].input}</span>
-                    </div>
-                    <div className="flex items-start gap-1.5">
-                      <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.2 text-[10px] font-semibold text-emerald-700">
-                        输出
-                      </span>
-                      <span className="text-zinc-600">{NODE_CONTRACT_GUIDE[selectedKind].output}</span>
-                    </div>
-                    {downstreamNodes.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1 border-t border-zinc-200/70 pt-1.5">
-                        <span className="text-[10px] font-medium text-emerald-700">流向下游：</span>
-                        {downstreamNodes.map((dn) => (
-                          <button
-                            key={dn.id}
-                            type="button"
-                            onClick={() => setSelectedNodeId(dn.id)}
-                            className="inline-flex items-center gap-0.5 rounded-md border border-emerald-200 bg-white px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 hover:bg-emerald-50 cursor-pointer"
-                          >
-                            <ArrowRight className="h-2.5 w-2.5" />
-                            <span>{dn.name}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* n8n-style Upstream Input Data Preview (so user never guesses what upstream produced) */}
-                  {(selectedNode.dependsOn?.length ?? 0) > 0 && (
-                    <div className="space-y-1.5 rounded-xl border border-indigo-100 bg-indigo-50/40 p-2.5">
-                      <div className="flex items-center justify-between text-[11px] font-semibold text-indigo-900">
-                        <span>上游输入数据预览（点击一键引用）</span>
-                        <span className="font-mono text-[10px] text-indigo-500">
-                          {selectedNode.dependsOn!.length} 个上游
+                  {/* Optional On-Demand Help Card (toggled by ? button in header) */}
+                  {showNodeHelp && (
+                    <div className="space-y-1.5 rounded-xl border border-blue-100 bg-blue-50/50 p-2.5 text-[11px] leading-relaxed text-zinc-600">
+                      <div>
+                        <span className="mr-1.5 rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold text-zinc-700">
+                          说明
                         </span>
+                        {NODE_CONTRACT_GUIDE[selectedKind].what}
                       </div>
-                      <div className="space-y-1.5">
-                        {selectedNode.dependsOn!.map((depId) => {
-                          const depNode = draft.nodes.find((n) => n.id === depId);
-                          const depRes = liveResults[depId];
-                          const preview =
-                            depRes?.output?.trim() ||
-                            (depNode?.kind === "start" && depNode.inputSchema?.length
-                              ? `表单字段：${depNode.inputSchema.map((f) => f.label || f.key).join(" / ")}`
-                              : "尚未运行（可点上游节点「试跑」预览真实数据）");
-                          return (
-                            <div
-                              key={depId}
-                              className="rounded-lg border border-indigo-100/90 bg-white px-2.5 py-1.5"
+                      <div>
+                        <span className="mr-1.5 rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
+                          输入
+                        </span>
+                        {NODE_CONTRACT_GUIDE[selectedKind].input}
+                      </div>
+                      <div>
+                        <span className="mr-1.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                          输出
+                        </span>
+                        {NODE_CONTRACT_GUIDE[selectedKind].output}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Compact 1-line Upstream / Downstream Flow Chips */}
+                  {((selectedNode.dependsOn?.length ?? 0) > 0 || downstreamNodes.length > 0) && (
+                    <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-100 bg-zinc-50/70 px-2.5 py-1.5 text-[10.5px]">
+                      {(selectedNode.dependsOn?.length ?? 0) > 0 && (
+                        <>
+                          <span className="text-zinc-400">来自</span>
+                          {selectedNode.dependsOn!.map((depId) => {
+                            const depNode = draft.nodes.find((n) => n.id === depId);
+                            return (
+                              <button
+                                key={depId}
+                                type="button"
+                                onClick={() => setSelectedNodeId(depId)}
+                                className="rounded-md border border-zinc-200 bg-white px-1.5 py-0.5 font-medium text-zinc-700 hover:border-indigo-300 hover:text-indigo-700 cursor-pointer"
+                              >
+                                {depNode?.name ?? depId}
+                              </button>
+                            );
+                          })}
+                        </>
+                      )}
+                      {downstreamNodes.length > 0 && (
+                        <>
+                          <span className="text-zinc-400">→ 流向</span>
+                          {downstreamNodes.map((dn) => (
+                            <button
+                              key={dn.id}
+                              type="button"
+                              onClick={() => setSelectedNodeId(dn.id)}
+                              className="rounded-md border border-emerald-200 bg-emerald-50/60 px-1.5 py-0.5 font-medium text-emerald-700 hover:bg-emerald-100 cursor-pointer"
                             >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="truncate text-[11px] font-semibold text-zinc-800">
-                                  {depNode?.name ?? depId}
-                                </span>
-                                {(selectedKind === "agent" || selectedKind === "loop" || selectedKind === "end" || selectedKind === "iteration") && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const tok = `{{node.${depId}.output}}`;
-                                      const cur = selectedNode.promptTemplate || "";
-                                      handleUpdateNode(selectedNode.id, {
-                                        promptTemplate: cur ? `${cur}\n${tok}` : tok,
-                                      });
-                                      toast.success(`已插入「${depNode?.name ?? depId} · 输出」`);
-                                    }}
-                                    className="shrink-0 rounded-md border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
-                                  >
-                                    + 引用输出
-                                  </button>
-                                )}
-                              </div>
-                              <p className="mt-1 line-clamp-2 font-mono text-[10px] text-zinc-500">{preview}</p>
-                            </div>
-                          );
-                        })}
-                      </div>
+                              {dn.name}
+                            </button>
+                          ))}
+                        </>
+                      )}
                     </div>
                   )}
 
@@ -3423,7 +3258,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                       {selectedKind === "loop" && (
                         <div className="space-y-2.5 rounded-xl border border-violet-200 bg-violet-50/40 p-3">
                           <div className="flex items-center justify-between gap-2">
-                            <label className="text-[11px] font-semibold text-violet-900">最大循环轮数（防失控熔断）</label>
+                            <label className="text-[11px] font-semibold text-violet-900">最大重试轮数</label>
                             <input
                               type="number"
                               min={1}
@@ -3437,85 +3272,45 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                               className="w-16 rounded-lg border border-violet-200 bg-white px-2 py-1 text-center font-mono text-[12px]"
                             />
                           </div>
-                          <div className="space-y-1">
-                            <label className="text-[11px] font-medium text-violet-900">每轮验证命令（退出码 0 即跳出循环）</label>
+                          <div className="space-y-1.5">
+                            <label className="text-[11px] font-medium text-violet-900">
+                              每轮验收命令（通过即结束，报错自动交给下一轮修）
+                            </label>
                             <div className="flex flex-wrap gap-1">
-                              {hints.scripts.slice(0, 6).map((sc) => (
-                                <button
-                                  key={sc.command}
-                                  type="button"
-                                  onClick={() => handleUpdateNode(selectedNode.id, { loopVerifyCommand: sc.command })}
-                                  className="rounded-md border border-violet-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-violet-700 hover:bg-violet-100 cursor-pointer"
-                                >
-                                  {sc.command}
-                                </button>
-                              ))}
+                              {(() => {
+                                const verifyHints = hints.scripts
+                                  .map((sc) => sc.command)
+                                  .filter((cmd) => !/^git\s+(status|diff|log)/i.test(cmd));
+                                const defaults = ["npm run build", "npm test", "mvn test", "pytest"];
+                                const merged = Array.from(new Set([...verifyHints, ...defaults])).slice(0, 5);
+                                return merged.map((cmd) => (
+                                  <button
+                                    key={cmd}
+                                    type="button"
+                                    onClick={() => handleUpdateNode(selectedNode.id, { loopVerifyCommand: cmd })}
+                                    className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] cursor-pointer ${
+                                      selectedNode.loopVerifyCommand === cmd
+                                        ? "border-violet-600 bg-violet-600 text-white"
+                                        : "border-violet-200 bg-white text-violet-700 hover:bg-violet-100"
+                                    }`}
+                                  >
+                                    {cmd}
+                                  </button>
+                                ));
+                              })()}
                             </div>
                             <input
                               type="text"
                               value={selectedNode.loopVerifyCommand ?? ""}
                               onChange={(e) => handleUpdateNode(selectedNode.id, { loopVerifyCommand: e.target.value })}
-                              placeholder="例如：npm test 或 npm run build"
+                              placeholder="留空则不做命令验收；例如 npm test / mvn test"
                               className="w-full rounded-lg border border-violet-200 bg-white px-2.5 py-1.5 font-mono text-[11.5px] outline-none"
                             />
                           </div>
                         </div>
                       )}
 
-                      {/* Capability / File Access Mode right on main Settings (chat vs readonly vs write vs auto) */}
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between">
-                          <label className="text-[11px] font-medium text-zinc-600">节点能力级别（按需挂载文件读写工具）</label>
-                        </div>
-                        <div className="grid grid-cols-4 gap-1">
-                          {(
-                            [
-                              { id: "chat", label: "纯推理", hint: "0工具·极速" },
-                              { id: "readonly", label: "只读代码", hint: "可查文件" },
-                              { id: "workspace-write", label: "可写代码", hint: "可改/测" },
-                              { id: "auto", label: "全自动", hint: "免审批" },
-                            ] as const
-                          ).map((m) => (
-                            <button
-                              key={m.id}
-                              type="button"
-                              onClick={() => handleUpdateNode(selectedNode.id, { permissionMode: m.id })}
-                              className={`rounded-xl border px-1.5 py-1.5 text-center transition-colors cursor-pointer ${
-                                (selectedNode.permissionMode ?? "workspace-write") === m.id
-                                  ? "border-zinc-900 bg-zinc-900 text-white"
-                                  : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
-                              }`}
-                            >
-                              <div className="text-[11px] font-semibold leading-tight">{m.label}</div>
-                              <div
-                                className={`mt-0.5 text-[9px] leading-tight ${
-                                  (selectedNode.permissionMode ?? "workspace-write") === m.id
-                                    ? "text-zinc-300"
-                                    : "text-zinc-400"
-                                }`}
-                              >
-                                {m.hint}
-                              </div>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* Dify-style Explicit Context Variable Picker */}
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between">
-                          <label className="text-[11px] font-medium text-zinc-600">上下文变量（可选）</label>
-                          <span className="text-[10px] text-zinc-400">自动以 &lt;context&gt; 注入或通过 {`{{context}}`} 引用</span>
-                        </div>
-                        <VariableSelector
-                          value={selectedNode.contextVariable}
-                          onChange={(next) => handleUpdateNode(selectedNode.id, { contextVariable: next || undefined })}
-                          variables={availableVars}
-                          placeholder="选择上游输出作为本节点上下文（如 git_diff / text）"
-                        />
-                      </div>
-
-                      {/* Rich Chinese Pill Variable Prompt Editor */}
+                      {/* Rich Chinese Pill Variable Prompt Editor (Single unified way to reference upstream) */}
                       <VariablePromptEditor
                         value={selectedNode.promptTemplate}
                         onChange={(next) => handleUpdateNode(selectedNode.id, { promptTemplate: next })}
@@ -4115,131 +3910,162 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                     </div>
                   )}
 
-                  {/* Dify/Coze-style Retry & Exception Handling inline at bottom of Settings */}
-                  {selectedKind !== "start" && selectedKind !== "end" && (
-                    <div className="space-y-2.5 border-t border-zinc-100 pt-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <div>
-                          <div className="text-[11.5px] font-semibold text-zinc-800">失败时重试</div>
-                          <div className="text-[10px] text-zinc-400">节点超时或报错时自动重试（0-3 次）</div>
-                        </div>
-                        <input
-                          type="number"
-                          min={0}
-                          max={3}
-                          value={selectedNode.retries ?? 0}
-                          onChange={(e) =>
-                            handleUpdateNode(selectedNode.id, {
-                              retries: Math.min(3, Math.max(0, Number(e.target.value) || 0)),
-                            })
-                          }
-                          className="w-16 rounded-lg border border-zinc-200 px-2 py-1 text-center font-mono text-[12px] outline-none"
-                        />
-                      </div>
-                      {selectedKind === "agent" && (
-                        <div className="flex items-center justify-between gap-2">
-                          <div>
-                            <div className="text-[11.5px] font-semibold text-zinc-800">视觉读图 (Vision)</div>
-                            <div className="text-[10px] text-zinc-400">自动将引用/上传的本地图片以视觉附件发给模型（不兼容模型自动降级）</div>
-                          </div>
-                          <input
-                            type="checkbox"
-                            checked={selectedNode.visionEnabled !== false}
-                            onChange={(e) =>
-                              handleUpdateNode(selectedNode.id, { visionEnabled: e.target.checked })
-                            }
-                            className="h-4 w-4 accent-indigo-600 cursor-pointer"
-                          />
-                        </div>
-                      )}
-                      {selectedKind === "agent" && (
-                        <div className="flex items-center justify-between gap-2">
-                          <div>
-                            <div className="text-[11.5px] font-semibold text-zinc-800">备选降级底座</div>
-                            <div className="text-[10px] text-zinc-400">主底座未登录或失败时自动切换兜底</div>
-                          </div>
-                          <Dropdown
-                            value={selectedNode.fallbackAgent ?? ""}
-                            onChange={(v) =>
-                              handleUpdateNode(selectedNode.id, { fallbackAgent: v || undefined })
-                            }
-                            align="right"
-                            maxWidthClass="max-w-[160px]"
-                            triggerClassName="rounded-lg border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] text-zinc-700 font-normal"
-                            menuClassName="w-[220px]"
-                            options={[
-                              { value: "", label: "不降级" },
-                              ...agents
-                                .filter((a) => a.id !== selectedNode.agent)
-                                .map((a) => ({ value: a.id, label: a.name })),
-                            ]}
-                          />
-                        </div>
-                      )}
-                      <div className="flex items-center justify-between gap-2">
-                        <div>
-                          <div className="text-[11.5px] font-semibold text-zinc-800">异常处理</div>
-                          <div className="text-[10px] text-zinc-400">
-                            {selectedNode.continueOnError ? "输出 errorBody 并继续下游（可接 IF/ELSE）" : "中止后续并保留上游缓存断点"}
-                          </div>
-                        </div>
-                        <Dropdown
-                          value={selectedNode.continueOnError ? "continue" : "stop"}
-                          onChange={(v) =>
-                            handleUpdateNode(selectedNode.id, { continueOnError: v === "continue" })
-                          }
-                          align="right"
-                          maxWidthClass="max-w-[160px]"
-                          triggerClassName="rounded-lg border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] text-zinc-700 font-normal"
-                          menuClassName="w-[190px]"
-                          options={[
-                            { value: "stop", label: "中止（默认）" },
-                            { value: "continue", label: "继续并透传报错" },
-                          ]}
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Collapsible Advanced Runtime Options */}
+                  {/* Collapsible Advanced Settings (all secondary options tucked cleanly away) */}
                   <div className="border-t border-zinc-100 pt-3">
                     <button
                       type="button"
                       onClick={() => setShowAdvancedSection((v) => !v)}
-                      className="flex w-full items-center justify-between text-left text-[11.5px] font-semibold text-zinc-600 hover:text-zinc-900 cursor-pointer"
+                      className="flex w-full items-center justify-between gap-2 text-left text-[11.5px] font-semibold text-zinc-600 hover:text-zinc-900 cursor-pointer"
                     >
                       <span className="inline-flex items-center gap-1">
-                        <span>高级设置（权限 / 目录 / 超时 / 依赖）</span>
+                        <span>高级设置</span>
                         {showAdvancedSection ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                      </span>
+                      <span className="truncate text-[10px] font-normal text-zinc-400">
+                        {(selectedKind === "agent" || selectedKind === "loop")
+                          ? `${PERMISSION_LABEL[selectedNode.permissionMode ?? "workspace-write"]} · `
+                          : ""}
+                        {selectedNode.continueOnError ? "失败继续" : "失败中止"}
+                        {(selectedNode.retries ?? 0) > 0 ? ` · 重试${selectedNode.retries}次` : ""}
                       </span>
                     </button>
                     {showAdvancedSection && (
-                      <div className="mt-3 space-y-3.5">
+                      <div className="mt-3 space-y-3.5 rounded-xl border border-zinc-100 bg-zinc-50/50 p-3">
                         {(selectedKind === "agent" || selectedKind === "loop") && (
                           <div className="space-y-1.5">
-                            <label className="text-[11px] font-medium text-zinc-500">执行权限级别</label>
-                            <div className="grid grid-cols-3 gap-1.5">
+                            <label className="text-[11px] font-medium text-zinc-600">文件读写权限</label>
+                            <div className="grid grid-cols-4 gap-1">
                               {(
                                 [
-                                  { id: "readonly", label: "只读分析" },
-                                  { id: "workspace-write", label: "工作区可写" },
-                                  { id: "auto", label: "全自动" },
+                                  { id: "chat", label: "纯推理", hint: "不读文件" },
+                                  { id: "readonly", label: "只读", hint: "仅查代码" },
+                                  { id: "workspace-write", label: "可写", hint: "改代码" },
+                                  { id: "auto", label: "全自动", hint: "免确认" },
                                 ] as const
                               ).map((m) => (
                                 <button
                                   key={m.id}
                                   type="button"
                                   onClick={() => handleUpdateNode(selectedNode.id, { permissionMode: m.id })}
-                                  className={`rounded-xl border py-1.5 text-[11.5px] font-medium cursor-pointer ${
+                                  className={`rounded-lg border px-1 py-1.5 text-center transition-colors cursor-pointer ${
                                     (selectedNode.permissionMode ?? "workspace-write") === m.id
                                       ? "border-zinc-900 bg-zinc-900 text-white"
                                       : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
                                   }`}
                                 >
-                                  {m.label}
+                                  <div className="text-[11px] font-semibold leading-tight">{m.label}</div>
+                                  <div
+                                    className={`mt-0.5 text-[9px] leading-tight ${
+                                      (selectedNode.permissionMode ?? "workspace-write") === m.id
+                                        ? "text-zinc-300"
+                                        : "text-zinc-400"
+                                    }`}
+                                  >
+                                    {m.hint}
+                                  </div>
                                 </button>
                               ))}
                             </div>
+                          </div>
+                        )}
+
+                        {selectedKind !== "start" && selectedKind !== "end" && (
+                          <>
+                            <div className="flex items-center justify-between gap-2">
+                              <div>
+                                <div className="text-[11px] font-medium text-zinc-700">失败时自动重试</div>
+                                <div className="text-[10px] text-zinc-400">超时或出错时重试（0-3 次）</div>
+                              </div>
+                              <input
+                                type="number"
+                                min={0}
+                                max={3}
+                                value={selectedNode.retries ?? 0}
+                                onChange={(e) =>
+                                  handleUpdateNode(selectedNode.id, {
+                                    retries: Math.min(3, Math.max(0, Number(e.target.value) || 0)),
+                                  })
+                                }
+                                className="w-16 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-center font-mono text-[12px] outline-none"
+                              />
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2">
+                              <div>
+                                <div className="text-[11px] font-medium text-zinc-700">出错后怎么处理</div>
+                                <div className="text-[10px] text-zinc-400">
+                                  {selectedNode.continueOnError ? "把报错传给下游继续跑" : "停在这里（可断点续跑）"}
+                                </div>
+                              </div>
+                              <Dropdown
+                                value={selectedNode.continueOnError ? "continue" : "stop"}
+                                onChange={(v) =>
+                                  handleUpdateNode(selectedNode.id, { continueOnError: v === "continue" })
+                                }
+                                align="right"
+                                maxWidthClass="max-w-[150px]"
+                                triggerClassName="rounded-lg border-zinc-200 bg-white px-2.5 py-1 text-[11px] text-zinc-700 font-normal"
+                                menuClassName="w-[180px]"
+                                options={[
+                                  { value: "stop", label: "中止（默认）" },
+                                  { value: "continue", label: "继续并传报错" },
+                                ]}
+                              />
+                            </div>
+                          </>
+                        )}
+
+                        {selectedKind === "agent" && (
+                          <>
+                            <div className="flex items-center justify-between gap-2">
+                              <div>
+                                <div className="text-[11px] font-medium text-zinc-700">视觉读图</div>
+                                <div className="text-[10px] text-zinc-400">自动把引用的本地图片发给模型看</div>
+                              </div>
+                              <input
+                                type="checkbox"
+                                checked={selectedNode.visionEnabled !== false}
+                                onChange={(e) =>
+                                  handleUpdateNode(selectedNode.id, { visionEnabled: e.target.checked })
+                                }
+                                className="h-4 w-4 accent-indigo-600 cursor-pointer"
+                              />
+                            </div>
+
+                            <div className="flex items-center justify-between gap-2">
+                              <div>
+                                <div className="text-[11px] font-medium text-zinc-700">备用兜底底座</div>
+                                <div className="text-[10px] text-zinc-400">主底座失败时自动切换</div>
+                              </div>
+                              <Dropdown
+                                value={selectedNode.fallbackAgent ?? ""}
+                                onChange={(v) =>
+                                  handleUpdateNode(selectedNode.id, { fallbackAgent: v || undefined })
+                                }
+                                align="right"
+                                maxWidthClass="max-w-[150px]"
+                                triggerClassName="rounded-lg border-zinc-200 bg-white px-2.5 py-1 text-[11px] text-zinc-700 font-normal"
+                                menuClassName="w-[200px]"
+                                options={[
+                                  { value: "", label: "不启用" },
+                                  ...agents
+                                    .filter((a) => a.id !== selectedNode.agent)
+                                    .map((a) => ({ value: a.id, label: a.name })),
+                                ]}
+                              />
+                            </div>
+                          </>
+                        )}
+
+                        {(selectedKind === "agent" || selectedKind === "loop") && selectedNode.contextVariable && (
+                          <div className="space-y-1">
+                            <label className="text-[11px] font-medium text-zinc-600">额外上下文变量（旧配置兼容）</label>
+                            <VariableSelector
+                              value={selectedNode.contextVariable}
+                              onChange={(next) => handleUpdateNode(selectedNode.id, { contextVariable: next || undefined })}
+                              variables={availableVars}
+                              placeholder="清空后直接在上方任务指令中引用即可"
+                            />
                           </div>
                         )}
 
@@ -4698,7 +4524,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                   <Play className="h-3.5 w-3.5 fill-current" />
                 </span>
                 <div>
-                  <div className="text-[13px] font-semibold text-zinc-900">预览运行</div>
+                  <div className="text-[13px] font-semibold text-zinc-900">试运行</div>
                   <div className="text-[10.5px] text-zinc-400">{draft.name}</div>
                 </div>
               </div>
@@ -4725,19 +4551,78 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
             </div>
 
             {startFields.length > 0 && (
-              <div className="space-y-2 border-b border-zinc-100 bg-zinc-50/70 px-4 py-3">
-                <div className="text-[11px] font-semibold text-zinc-700">输入参数（开始节点表单）</div>
-                <div className="space-y-1.5">
+              <div className="max-h-[210px] space-y-2 overflow-y-auto border-b border-zinc-100 bg-zinc-50/70 px-4 py-3">
+                <div className="text-[11px] font-semibold text-zinc-700">启动参数</div>
+                <div className="space-y-2">
                   {startFields.map((f) => (
                     <div key={f.key} className="space-y-0.5">
-                      <label className="text-[10.5px] font-medium text-zinc-500">{f.label || f.key}</label>
-                      <input
-                        type="text"
-                        value={formInputs[f.key] ?? ""}
-                        onChange={(e) => setFormInputs((prev) => ({ ...prev, [f.key]: e.target.value }))}
-                        placeholder={f.defaultValue ? `默认：${f.defaultValue}` : `填写 ${f.label || f.key}...`}
-                        className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] outline-none focus:border-blue-400"
-                      />
+                      <label className="text-[10.5px] font-medium text-zinc-600">{f.label || f.key}</label>
+                      {f.type === "select" && Array.isArray(f.options) && f.options.length > 0 ? (
+                        <Dropdown
+                          value={formInputs[f.key] ?? f.defaultValue ?? ""}
+                          onChange={(v) => setFormInputs((prev) => ({ ...prev, [f.key]: v }))}
+                          maxWidthClass="max-w-none"
+                          triggerClassName="rounded-lg border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] font-normal"
+                          menuClassName="w-[240px]"
+                          options={f.options.map((o) => ({ value: o, label: o }))}
+                        />
+                      ) : f.type === "file" ? (
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={formInputs[f.key] ?? ""}
+                            onChange={(e) => setFormInputs((prev) => ({ ...prev, [f.key]: e.target.value }))}
+                            placeholder={f.placeholder || "上传或输入路径..."}
+                            className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 font-mono text-[11px] outline-none"
+                          />
+                          <label className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10.5px] font-medium text-emerald-700 hover:bg-emerald-100">
+                            <Upload className="h-3 w-3" />
+                            <span>上传</span>
+                            <input
+                              type="file"
+                              className="hidden"
+                              disabled={uploadingFile}
+                              onChange={async (e) => {
+                                const picked = e.target.files?.[0];
+                                e.target.value = "";
+                                if (!picked) return;
+                                const savedPath = await uploadWorkflowFile(picked);
+                                if (savedPath) {
+                                  setFormInputs((prev) => ({ ...prev, [f.key]: savedPath }));
+                                }
+                              }}
+                            />
+                          </label>
+                        </div>
+                      ) : f.type === "boolean" ? (
+                        <label className="inline-flex items-center gap-2 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] text-zinc-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={(formInputs[f.key] ?? f.defaultValue ?? "") === "true"}
+                            onChange={(e) =>
+                              setFormInputs((prev) => ({ ...prev, [f.key]: e.target.checked ? "true" : "false" }))
+                            }
+                            className="h-3.5 w-3.5 accent-emerald-600"
+                          />
+                          <span>{(formInputs[f.key] ?? f.defaultValue ?? "") === "true" ? "是" : "否"}</span>
+                        </label>
+                      ) : f.type === "textarea" ? (
+                        <textarea
+                          rows={2}
+                          value={formInputs[f.key] ?? ""}
+                          onChange={(e) => setFormInputs((prev) => ({ ...prev, [f.key]: e.target.value }))}
+                          placeholder={f.placeholder || `填写 ${f.label || f.key}...`}
+                          className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] outline-none focus:border-blue-400"
+                        />
+                      ) : (
+                        <input
+                          type="text"
+                          value={formInputs[f.key] ?? ""}
+                          onChange={(e) => setFormInputs((prev) => ({ ...prev, [f.key]: e.target.value }))}
+                          placeholder={f.defaultValue ? `默认：${f.defaultValue}` : `填写 ${f.label || f.key}...`}
+                          className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] outline-none focus:border-blue-400"
+                        />
+                      )}
                     </div>
                   ))}
                 </div>
@@ -4867,8 +4752,59 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
               )}
             </div>
 
-            <div className="border-t border-zinc-200 bg-zinc-50/70 p-3">
-              <div className="flex items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-1.5 focus-within:border-blue-400">
+            <div className="space-y-2 border-t border-zinc-200 bg-zinc-50/70 p-3">
+              {attachedFiles.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1">
+                  {attachedFiles.map((fp) => (
+                    <span
+                      key={fp}
+                      className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[10px] text-emerald-700"
+                    >
+                      <FileText className="h-2.5 w-2.5" />
+                      <span className="max-w-[160px] truncate" title={fp}>
+                        {fp.split("/").pop() || fp}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setAttachedFiles((prev) => prev.filter((x) => x !== fp))}
+                        className="rounded p-0.5 text-emerald-500 hover:text-rose-600 cursor-pointer"
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <input
+                ref={dockFileInputRef}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={async (e) => {
+                  const list = Array.from(e.target.files ?? []);
+                  e.target.value = "";
+                  for (const file of list) {
+                    const savedPath = await uploadWorkflowFile(file);
+                    if (savedPath) {
+                      setAttachedFiles((prev) => (prev.includes(savedPath) ? prev : [...prev, savedPath]));
+                    }
+                  }
+                }}
+              />
+              <div className="flex items-center gap-1.5 rounded-xl border border-zinc-200 bg-white px-2.5 py-1.5 focus-within:border-emerald-400">
+                <button
+                  type="button"
+                  disabled={uploadingFile}
+                  onClick={() => dockFileInputRef.current?.click()}
+                  title="上传本地文件作为输入附件"
+                  className={`shrink-0 rounded-lg p-1 cursor-pointer ${
+                    attachedFiles.length > 0
+                      ? "bg-emerald-50 text-emerald-600"
+                      : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
+                  }`}
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                </button>
                 <input
                   type="text"
                   value={goal}
@@ -4879,7 +4815,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                       void handleRunPipeline();
                     }
                   }}
-                  placeholder="输入任务目标，回车运行工作流..."
+                  placeholder="输入任务目标，回车运行..."
                   className="min-w-0 flex-1 bg-transparent text-[12px] text-zinc-800 placeholder:text-zinc-400 outline-none"
                 />
                 {running ? (
@@ -4896,7 +4832,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                     type="button"
                     disabled={!goal.trim()}
                     onClick={() => void handleRunPipeline()}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-blue-700 disabled:opacity-45 cursor-pointer"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 text-[11.5px] font-medium text-white hover:bg-emerald-700 disabled:opacity-45 cursor-pointer"
                   >
                     <Play className="h-3 w-3 fill-current" />
                     <span>运行</span>
