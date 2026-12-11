@@ -124,7 +124,7 @@ export class AcpClient {
     return () => this.updateListeners.delete(listener);
   }
 
-  async connect(timeoutMs = 45_000): Promise<void> {
+  async connect(timeoutMs = 60_000): Promise<void> {
     if (this.isAlive()) return;
     if (!this.config.command) {
       throw new Error(`ACP agent "${this.config.id}" has no command configured.`);

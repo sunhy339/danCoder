@@ -745,8 +745,9 @@ export function buildExternalAcpByokEnv(
   }
   if (agentId === "gemini") {
     env.GEMINI_API_KEY = key;
-    if (cleanUrl && !/generativelanguage\.googleapis\.com/i.test(cleanUrl)) {
-      env.GOOGLE_GEMINI_BASE_URL = cleanUrl;
+    const geminiBase = cleanUrl.replace(/\/(?:v1beta|v1)$/i, "");
+    if (geminiBase && !/generativelanguage\.googleapis\.com/i.test(geminiBase)) {
+      env.GOOGLE_GEMINI_BASE_URL = geminiBase;
     }
     if (model) env.GEMINI_MODEL = model;
     return env;
@@ -1210,11 +1211,13 @@ export class AcpHarnessManager {
           .update(`${creds.apiKey}|${creds.baseUrl}|${effectiveModel}`)
           .digest("hex")
           .slice(0, 10);
-        // Claude Code reads ~/.claude/settings.json `env` which overrides process.env models.
-        // Point BYOK sessions to an isolated CLAUDE_CONFIG_DIR so the user's selected model always wins.
+        // External harnesses read their own global config (~/.claude/settings.json, ~/.codex/config.toml)
+        // which can override process.env model/baseUrl. Point BYOK sessions to an isolated config dir
+        // under ~/.dancoder/acp-byok/ (avoiding OS temp dir, which Codex refuses for helper binaries).
+        const byokRoot = path.join(os.homedir(), ".dancoder", "acp-byok");
         if (agentId === "claude-code") {
           try {
-            const byokConfigDir = path.join(os.tmpdir(), "dancoder-acp-byok", `claude-${credHash}`);
+            const byokConfigDir = path.join(byokRoot, `claude-${credHash}`);
             fs.mkdirSync(byokConfigDir, { recursive: true, mode: 0o700 });
             fs.writeFileSync(
               path.join(byokConfigDir, "settings.json"),
@@ -1231,7 +1234,36 @@ export class AcpHarnessManager {
             );
             byokEnv.CLAUDE_CONFIG_DIR = byokConfigDir;
           } catch {
-            // fallback to env-only injection if temp dir is not writable
+            // fallback to env-only injection if dir is not writable
+          }
+        } else if (agentId === "codex") {
+          try {
+            const codexHome = path.join(byokRoot, `codex-${credHash}`);
+            fs.mkdirSync(codexHome, { recursive: true, mode: 0o700 });
+            fs.writeFileSync(
+              path.join(codexHome, "auth.json"),
+              JSON.stringify({ OPENAI_API_KEY: creds.apiKey.trim() }, null, 2),
+              { encoding: "utf8", mode: 0o600 },
+            );
+            const cleanBase = creds.baseUrl.trim().replace(/\/+$/, "");
+            const tomlLines = [
+              `model_provider = "dancoder_byok"`,
+              ...(effectiveModel ? [`model = ${JSON.stringify(effectiveModel)}`] : []),
+              `sandbox_mode = "workspace-write"`,
+              ``,
+              `[model_providers.dancoder_byok]`,
+              `name = "DanCoder BYOK"`,
+              ...(cleanBase ? [`base_url = ${JSON.stringify(cleanBase)}`] : []),
+              `env_key = "OPENAI_API_KEY"`,
+              `wire_api = "responses"`,
+            ];
+            fs.writeFileSync(path.join(codexHome, "config.toml"), tomlLines.join("\n") + "\n", {
+              encoding: "utf8",
+              mode: 0o600,
+            });
+            byokEnv.CODEX_HOME = codexHome;
+          } catch {
+            // fallback to env-only injection if dir is not writable
           }
         }
         effectiveCfg = {

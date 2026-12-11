@@ -566,11 +566,11 @@ describe("AcpHarnessManager typed I/O outputs, variable resolution & condition r
 
       const gemEnv = buildExternalAcpByokEnv("gemini", {
         apiKey: "sk-test-gm",
-        baseUrl: "https://relay.example.com/gemini",
+        baseUrl: "https://relay.example.com/v1/",
         model: "gemini-2.5-pro",
       });
       expect(gemEnv.GEMINI_API_KEY).toBe("sk-test-gm");
-      expect(gemEnv.GOOGLE_GEMINI_BASE_URL).toBe("https://relay.example.com/gemini");
+      expect(gemEnv.GOOGLE_GEMINI_BASE_URL).toBe("https://relay.example.com");
       expect(gemEnv.GEMINI_MODEL).toBe("gemini-2.5-pro");
     } finally {
       if (server) server.close();
