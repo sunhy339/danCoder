@@ -74,7 +74,11 @@ import { RepoMapEngine } from "../extensions/repoMap.js";
 import { PersistentLspManager } from "../extensions/persistentLsp.js";
 import { createAcpHarnessManagerForController } from "./acpHarnessFactory.js";
 import { buildSessionTimeline } from "./sessionTimelineBuilder.js";
-import { executeAcpSlashCommand } from "./commands/index.js";
+import {
+  executeAcpSlashCommand,
+  executeGoalSlashCommand,
+  executeInitSlashCommand,
+} from "./commands/index.js";
 import { resolveSafePath } from "../tools/sandbox.js";
 import {
   getProjectSessionsDir,
@@ -1717,271 +1721,49 @@ export class AgentController {
             },
             arg,
           ),
-        handleGoalCommand: async (arg: string) => {
-          const parsed = parseGoalCommandArgs(arg);
-          if (parsed.subcommand === "help") {
-            return this.goalRunner.formatStatusMarkdown(null);
-          }
-          if (parsed.subcommand === "status") {
-            const activeId = this.goalRunner.getActiveGoalId();
-            const rec = activeId ? this.goalRunner.loadRecord(activeId) : this.goalRunner.getLatestRecord();
-            return this.goalRunner.formatStatusMarkdown(rec);
-          }
-          if (parsed.subcommand === "list") {
-            const list = this.goalRunner.listRecords(12);
-            if (list.length === 0) return this.goalRunner.formatStatusMarkdown(null);
-            const icons: Record<string, string> = {
-              running: "🟢",
-              paused: "🟡",
-              completed: "✅",
-              failed: "❌",
-              stopped: "⏹️",
-            };
-            return [
-              "### 🎯 历史 Goal 长任务列表",
-              ...list.map(
-                (r) =>
-                  `- ${icons[r.status] ?? "•"} **${r.id}**（${r.iteration}/${r.maxIterations} 轮 · $${r.totalCostUsd.toFixed(4)}）· ${r.goal.slice(0, 80)}`,
-              ),
-              "",
-              "恢复执行：`/goal resume <id>` · 查看详情：`/goal status`",
-            ].join("\n");
-          }
-          if (parsed.subcommand === "pause") {
-            const ok = this.goalRunner.requestPause();
-            if (ok) {
-              const snap = this.goalRunner.getActiveSnapshot();
-              if (snap) this.eventBus.emit({ type: "goal_progress", ...snap });
-              return "已请求优雅暂停：当前轮次与验收完成后会自动保存进度并暂停（随时可 `/goal resume` 继续）。";
-            }
-            return "当前没有正在运行的 `/goal` 长任务。";
-          }
-          if (parsed.subcommand === "stop") {
-            return this.goalRunner.requestStop()
-              ? "已发送立即停止信号，正在中止当前 `/goal` 长任务。"
-              : "当前没有正在运行的 `/goal` 长任务。";
-          }
-
-          let targetRecord =
-            parsed.subcommand === "resume"
-              ? parsed.targetId
-                ? this.goalRunner.loadRecord(parsed.targetId)
-                : this.goalRunner.getLatestRecord()
-              : null;
-
-          if (parsed.subcommand === "resume") {
-            if (!targetRecord) {
-              return "未找到可恢复的历史 Goal，请先运行 `/goal <目标>` 启动一个新任务。";
-            }
-            if (targetRecord.status === "completed") {
-              return `Goal \`${targetRecord.id}\` 已完成，无需恢复。`;
-            }
-            if (targetRecord.iteration >= targetRecord.maxIterations) {
-              targetRecord.maxIterations += 5;
-              this.goalRunner.saveRecord(targetRecord);
-            }
-          } else {
-            if (!parsed.goalText) {
-              return this.goalRunner.formatStatusMarkdown(this.goalRunner.getLatestRecord());
-            }
-            targetRecord = this.goalRunner.createRecord(parsed);
-          }
-
-          const finalRec = await this.goalRunner.runGoal(targetRecord, {
-            workspaceRoot: this.config.workspaceRoot,
-            runTurn: async (prompt, signal, iteration) => {
-              const sid = this.session.sessionId;
-              this.draftSessions.delete(sid);
-              this.clearPromptSuggestion(sid);
-              this.running = true;
-              this.activeTurnSessionId = sid;
-              this.activeAbort = new AbortController();
-              this.checkpointManager.beginTurn(
-                `[Goal #${iteration}] ${targetRecord!.goal.slice(0, 80)}`,
-                this.session.getRecordCount(),
-              );
-              const onAbort = () => this.activeAbort?.abort();
-              signal.addEventListener("abort", onAbort, { once: true });
-              try {
-                const res = await this.reactLoop.runTurn(this.session, prompt, this.activeAbort.signal);
-                return { finalText: res.finalText, aborted: res.aborted };
-              } finally {
-                signal.removeEventListener("abort", onAbort);
-                this.activeAbort = null;
-                this.running = false;
-                this.activeTurnSessionId = null;
-              }
-            },
-            runVerifyShell: async (cmd) => {
-              const res = await this.sandbox.exec(cmd, {
-                cwd: this.config.workspaceRoot,
-                timeoutMs: Math.max(this.config.toolTimeoutMs, 120_000),
-              });
-              const out = [res.stdout.trimEnd(), res.stderr.trimEnd()].filter(Boolean).join("\n");
-              return { exitCode: res.exitCode, output: out || "(no output)" };
-            },
-            runIndependentVerifier: async (goalText, latestSummary, verifyOutput, signal) => {
-              let gitStat = "";
-              try {
-                const gRes = await this.sandbox.exec("git status --short && git diff --stat", {
-                  cwd: this.config.workspaceRoot,
-                  timeoutMs: 8000,
-                });
-                if (gRes.exitCode === 0) {
-                  gitStat = gRes.stdout.trim().slice(0, 1500);
-                }
-              } catch {
-                // non-git workspace is fine
-              }
-              const step = await collectAssistantStep(
-                this.provider.stream({
-                  model: this.config.fastModel || this.config.model,
-                  reasoningEffort: "low",
-                  stablePrefix:
-                    "你是严格的独立代码验收官。对照用户的原始目标、Agent 的执行摘要、改动文件与验证输出，判断是否真的已完整达成目标。只输出 JSON：{\"passed\":true|false,\"feedback\":\"若通过写简短结论；若不通过列出具体遗漏项与必须补齐的动作\"}。",
-                  messages: [
-                    {
-                      role: "user",
-                      content: [
-                        `原始目标：${goalText}`,
-                        `执行者声称已完成的摘要：\n${latestSummary}`,
-                        gitStat ? `工作区 Git 改动概览：\n${gitStat}` : "工作区无 Git 改动概览",
-                        verifyOutput ? `确定性验证命令输出：\n${verifyOutput.slice(-800)}` : "",
-                      ]
-                        .filter(Boolean)
-                        .join("\n\n"),
-                    },
-                  ],
-                  tools: [],
-                  abortSignal: signal,
-                }),
-                {},
-                signal,
-              );
-              const rawText = (step.text || "").trim();
-              const jsonMatch = /\{[\s\S]*\}/.exec(rawText);
-              if (jsonMatch) {
+        handleGoalCommand: async (arg: string) =>
+          executeGoalSlashCommand(
+            {
+              config: this.config,
+              goalRunner: this.goalRunner,
+              eventBus: this.eventBus,
+              sandbox: this.sandbox,
+              provider: this.provider,
+              contextManager: this.contextManager,
+              session: this.session,
+              toolPipeline: this.toolPipeline,
+              fileStateTracker: this.fileStateTracker,
+              runGoalTurn: async (prompt, signal, iteration, goalPreview) => {
+                const sid = this.session.sessionId;
+                this.draftSessions.delete(sid);
+                this.clearPromptSuggestion(sid);
+                this.running = true;
+                this.activeTurnSessionId = sid;
+                this.activeAbort = new AbortController();
+                this.checkpointManager.beginTurn(
+                  `[Goal #${iteration}] ${goalPreview}`,
+                  this.session.getRecordCount(),
+                );
+                const onAbort = () => this.activeAbort?.abort();
+                signal.addEventListener("abort", onAbort, { once: true });
                 try {
-                  const obj = JSON.parse(jsonMatch[0]) as { passed?: boolean; feedback?: string };
-                  return {
-                    passed: obj.passed !== false,
-                    feedback: String(obj.feedback ?? "").trim() || (obj.passed === false ? "独立验收未通过" : "验收通过"),
-                  };
-                } catch {
-                  // fallback
+                  const res = await this.reactLoop.runTurn(this.session, prompt, this.activeAbort.signal);
+                  return { finalText: res.finalText, aborted: res.aborted };
+                } finally {
+                  signal.removeEventListener("abort", onAbort);
+                  this.activeAbort = null;
+                  this.running = false;
+                  this.activeTurnSessionId = null;
                 }
-              }
-              return { passed: !/\bFAIL\b|未通过|遗漏/i.test(rawText), feedback: rawText || "验收通过" };
+              },
+              buildDurableProgressAnchor: () => this.buildDurableProgressAnchor(),
+              getCumulativeUsage: () => this.reactLoop.getCumulativeUsage(),
             },
-            getContextRatio: () => {
-              const built = this.contextManager.buildPayload(
-                this.session,
-                this.toolPipeline.getToolSchemas(),
-              );
-              const maxTokens = getEffectiveMaxContextTokens(this.config);
-              return maxTokens > 0 ? built.estimatedTokens / maxTokens : 0;
-            },
-            compactContext: async (focus) => {
-              await this.contextManager.compact(
-                this.session,
-                this.provider,
-                focus,
-                undefined,
-                this.buildDurableProgressAnchor(),
-                this.fileStateTracker.getRecentFilePaths(5),
-              );
-            },
-            getCurrentCostUsd: () => estimateUsageCostUsd(this.config.model, this.reactLoop.getCumulativeUsage()),
-            onProgress: (ev) => {
-              this.eventBus.emit({ type: "goal_progress", ...ev });
-            },
-          });
-
-          return this.goalRunner.formatStatusMarkdown(finalRec);
-        },
+            arg,
+          ),
         handleBtwCommand: async (arg: string) => this.askSideQuestion(arg),
-        handleInitCommand: async (arg: string) => {
-          const ws = this.config.workspaceRoot;
-          const entries = fs.existsSync(ws)
-            ? fs
-                .readdirSync(ws, { withFileTypes: true })
-                .filter((e) => !e.name.startsWith(".") && e.name !== "node_modules" && e.name !== "dist")
-                .slice(0, 35)
-                .map((e) => (e.isDirectory() ? `${e.name}/` : e.name))
-            : [];
-          const pkgSummaries: string[] = [];
-          const scanPkg = (relPkg: string) => {
-            const p = path.join(ws, relPkg);
-            if (!fs.existsSync(p)) return;
-            try {
-              const pkg = JSON.parse(fs.readFileSync(p, "utf8")) as {
-                name?: string;
-                scripts?: Record<string, string>;
-              };
-              const scripts = Object.entries(pkg.scripts ?? {})
-                .slice(0, 12)
-                .map(([k, v]) => `${k}="${v}"`)
-                .join(", ");
-              pkgSummaries.push(`${relPkg} (${pkg.name ?? "?"}): ${scripts || "no scripts"}`);
-            } catch {
-              // ignore
-            }
-          };
-          scanPkg("package.json");
-          for (const sub of ["web", "frontend", "client", "server", "api", "app"]) {
-            scanPkg(path.join(sub, "package.json"));
-          }
-          const packagesDir = path.join(ws, "packages");
-          if (fs.existsSync(packagesDir)) {
-            for (const ent of fs.readdirSync(packagesDir, { withFileTypes: true }).slice(0, 8)) {
-              if (ent.isDirectory()) scanPkg(path.join("packages", ent.name, "package.json"));
-            }
-          }
-          const toolchains = [
-            "tsconfig.json",
-            "vitest.config.ts",
-            "jest.config.js",
-            "eslint.config.js",
-            ".eslintrc.json",
-            ".prettierrc",
-            "pyproject.toml",
-            "Cargo.toml",
-            "go.mod",
-            "Makefile",
-          ].filter((f) => fs.existsSync(path.join(ws, f)));
-          const existingDocs = ["DANCODER.md", "AGENTS.md", "CLAUDE.md"].filter((f) =>
-            fs.existsSync(path.join(ws, f)),
-          );
-          let recentCommits = "";
-          try {
-            const g = await this.sandbox.exec("git log -n 5 --oneline", { cwd: ws, timeoutMs: 5000 });
-            if (g.exitCode === 0) recentCommits = g.stdout.trim();
-          } catch {
-            // ignore non-git
-          }
-          const scanHint = [
-            `工作区目录：${ws}`,
-            `顶层结构：${entries.join(", ") || "(空目录)"}`,
-            pkgSummaries.length > 0 ? `检测到的包与脚本：\n${pkgSummaries.map((s) => `  - ${s}`).join("\n")}` : "未检测到 package.json",
-            toolchains.length > 0 ? `工具链配置：${toolchains.join(", ")}` : "",
-            existingDocs.length > 0 ? `已有说明文件：${existingDocs.join(", ")}` : "尚无项目说明文件",
-            recentCommits ? `最近提交风格：\n${recentCommits}` : "",
-          ]
-            .filter(Boolean)
-            .join("\n");
-          return {
-            output: `已深度扫描工作区（含子包、工具链与提交规范），正在生成/更新 \`DANCODER.md\`...`,
-            expandedPrompt: [
-              "请为当前项目生成（或增量更新）一份精炼、高信息密度的 `DANCODER.md`（放在工作区根目录），供后续 Coding Agent 快速上手。",
-              "必须包含：1) 项目概述与核心架构目录（含子包职责）；2) 准确的构建、运行、测试、Lint 命令；3) 关键代码规范、工具链约束、提交风格与禁止踩坑点。",
-              arg ? `用户补充要求：${arg}` : "",
-              `已自动扫描到的环境事实：\n${scanHint}`,
-              "请先抽查核心配置文件确认事实，再写入 `DANCODER.md`。",
-            ]
-              .filter(Boolean)
-              .join("\n\n"),
-          };
-        },
+        handleInitCommand: async (arg: string) =>
+          executeInitSlashCommand(this.config.workspaceRoot, this.sandbox, arg),
         handleBranchCommand: (arg: string) => {
           const parentId = this.session.sessionId;
           const forked = this.session.fork(arg.trim() || undefined);

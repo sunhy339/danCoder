@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { CalendarClock, PanelLeft, PanelRight, Settings, Smartphone, Store, Terminal, Workflow, X } from "lucide-react";
 import { Toaster } from "sonner";
@@ -8,7 +8,7 @@ import { chatStore, useChatStore } from "./stores/chatStore";
 import { useUIStore } from "./stores/uiStore";
 import { useWorkbenchStore } from "./stores/workbenchStore";
 import { useWorkflowLiveStore } from "./stores/workflowLiveStore";
-import { EventStreamClient } from "./api/eventStream";
+import { useAppSse, useDecisionActions, useWorkspaceAndSessionActions } from "./features/app";
 import { Sidebar, type MainView } from "./components/Sidebar";
 import { ChatArea } from "./components/ChatArea";
 import { Inspector, type OpenWorkbenchTab } from "./components/Inspector";
@@ -43,7 +43,7 @@ export const App: React.FC = () => {
   const [models, setModels] = useState<string[]>([]);
   const [shellError, setShellError] = useState<string | null>(null);
 
-  const notifyUserIfEnabled = (title: string, body: string, onlyWhenHidden = false) => {
+  const notifyUserIfEnabled = useCallback((title: string, body: string, onlyWhenHidden = false) => {
     try {
       const soundOn = localStorage.getItem("dc_sound_notify") === "1";
       const desktopOn = localStorage.getItem("dc_desktop_notify") !== "0";
@@ -54,7 +54,7 @@ export const App: React.FC = () => {
     } catch {
       // ignore
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetch("/api/general/config")
@@ -135,11 +135,6 @@ export const App: React.FC = () => {
   const openSingletonTabStore = useWorkbenchStore((s) => s.openSingletonTab);
   const closeWorkbenchTabStore = useWorkbenchStore((s) => s.closeTab);
   const [activeSubagentId, setActiveSubagentId] = useState<string | null>(null);
-  const [folderModalOpen, setFolderModalOpen] = useState(false);
-  const [folderModalPath, setFolderModalPath] = useState("");
-  const [folderModalParent, setFolderModalParent] = useState<string | null>(null);
-  const [folderModalDirs, setFolderModalDirs] = useState<Array<{ name: string; path: string }>>([]);
-  const [folderModalLoading, setFolderModalLoading] = useState(false);
 
   const openWorkbenchSingleton = (
     kind: "files" | "review" | "browser" | "side_chat" | "terminal" | "workflow",
@@ -154,18 +149,51 @@ export const App: React.FC = () => {
     void window.dancoderDesktop?.setTitleBarTheme?.(false);
   }, []);
 
-  const refreshState = async (forceHydrate = false) => {
-    const res = await fetch("/api/state");
-    const data = (await res.json()) as AppState;
-    chatStore.applyAuthoritativeState(data, { forceHydrate });
-    void fetch("/api/models")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { models?: string[] } | null) => {
-        if (Array.isArray(d?.models)) setModels(d.models);
-      })
-      .catch(() => {});
-    return data;
-  };
+  const { refreshState } = useAppSse({
+    setModels,
+    setWorkspaces,
+    notifyUserIfEnabled,
+  });
+
+  const {
+    folderModalOpen,
+    setFolderModalOpen,
+    folderModalPath,
+    setFolderModalPath,
+    folderModalParent,
+    folderModalDirs,
+    folderModalLoading,
+    refreshWorkspaces,
+    loadFolderModalDirs,
+    addAndSwitchWorkspace,
+    handleAddWorkspace,
+    handleSwitchWorkspace,
+    handlePinWorkspace,
+    handleCreateWorkspace,
+    handleRemoveWorkspace,
+    handleNewSession,
+    handleResumeSession,
+    handleRenameSession,
+    handleDeleteSession,
+    handleCloseSessionTab,
+  } = useWorkspaceAndSessionActions({
+    state,
+    activeView,
+    openSessionTabs,
+    openCenterTabs,
+    setActiveView,
+    setActiveSubagentId,
+    setWorkspaces,
+    setShellError,
+  });
+
+  const {
+    handleResolveApproval,
+    handleResolveQuestion,
+    handleResolvePlan,
+    handleResolveContinue,
+    handleMarkAllRead,
+  } = useDecisionActions(refreshState);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -190,53 +218,6 @@ export const App: React.FC = () => {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  useEffect(() => {
-    void refreshState(true);
-    void fetch("/api/models")
-      .then((r) => r.json())
-      .then((d: { models?: string[] }) => {
-        if (d.models) setModels(d.models);
-      })
-      .catch(() => {});
-    void fetch("/api/schedules")
-      .then((r) => r.json())
-      .then((d: { notifications?: AppNotification[] }) => {
-        if (Array.isArray(d.notifications)) setNotifications(d.notifications);
-      })
-      .catch(() => {});
-    void fetch("/api/workspaces")
-      .then((r) => r.json())
-      .then((d: { workspaces?: WorkspaceEntry[] }) => {
-        if (Array.isArray(d.workspaces)) setWorkspaces(d.workspaces);
-      })
-      .catch(() => {});
-
-    const streamClient = new EventStreamClient({
-      url: "/api/events",
-      onStatusChange: (st) => chatStore.setConnectionStatus(st),
-      onReconnect: () => {
-        void refreshState(false);
-      },
-      onEvent: (ev) => {
-        if (ev.type === "workflow_progress" && ev.event && typeof ev.event === "object") {
-          const wfEv = ev.event as Record<string, unknown>;
-          useWorkflowLiveStore.getState().applyProgressEvent(wfEv);
-          if (wfEv.type === "pipeline_start" && useUIStore.getState().activeView === "chat") {
-            useUIStore.getState().setShowRight(true);
-            useWorkbenchStore.getState().openSingletonTab("workflow", "节点编排");
-          }
-          return;
-        }
-        chatStore.applyServerEvent(ev, {
-          onRefreshState: () => void refreshState(false),
-          onNotify: notifyUserIfEnabled,
-        });
-      },
-    });
-    streamClient.start();
-    return () => streamClient.stop();
-  }, []);
-
   const handleQuickCommand = async (command: string) => {
     const res = await fetch("/api/action", {
       method: "POST",
@@ -257,137 +238,6 @@ export const App: React.FC = () => {
         if (last && last.kind === "notice" && last.text === data.output) return prev;
         return [...prev, { id: nextId(), kind: "notice", text: data.output! }];
       });
-    }
-  };
-
-  const refreshWorkspaces = async () => {
-    try {
-      const res = await fetch("/api/workspaces");
-      if (res.ok) {
-        const d = (await res.json()) as { workspaces?: WorkspaceEntry[] };
-        if (Array.isArray(d.workspaces)) setWorkspaces(d.workspaces);
-      }
-    } catch {
-      // ignore transient errors
-    }
-  };
-
-  const handleNewSession = async (workspacePath?: string) => {
-    if (
-      workspacePath &&
-      state?.workspaceRoot &&
-      workspacePath.replace(/\\/g, "/").toLowerCase() !== state.workspaceRoot.replace(/\\/g, "/").toLowerCase()
-    ) {
-      await handleSwitchWorkspace(workspacePath);
-    }
-    const res = await fetch("/api/action", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ command: "/clear" }),
-    });
-    const data = (await res.json()) as { state?: AppState };
-    setTimeline([]);
-    setActiveView("chat");
-    setActiveSubagentId(null);
-    chatStore.resetStreamCursors();
-    if (data.state) {
-      chatStore.applyAuthoritativeState(data.state, { forceHydrate: true });
-      setSessionTimeline(data.state.sessionId, []);
-    }
-    void refreshWorkspaces();
-  };
-
-  const handleResumeSession = async (id: string, workspacePath?: string) => {
-    const sameWorkspace =
-      !workspacePath ||
-      (state?.workspaceRoot &&
-        workspacePath.replace(/\\/g, "/").toLowerCase() === state.workspaceRoot.replace(/\\/g, "/").toLowerCase());
-    if (state && state.sessionId === id && sameWorkspace) {
-      if (activeView !== "chat") setActiveView("chat");
-      return;
-    }
-    try {
-      const res = await fetch("/api/sessions/resume", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId: id, workspacePath }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; state?: AppState };
-      setActiveView("chat");
-      setActiveSubagentId(null);
-      chatStore.resetStreamCursors();
-      if (res.ok && data.state) {
-        chatStore.applyAuthoritativeState(data.state, { forceHydrate: true });
-        void refreshWorkspaces();
-      } else {
-        // Session no longer exists on disk (e.g. unpersisted empty draft) — clean stale tab silently
-        setOpenSessionTabs((prev) => prev.filter((t) => t.sessionId !== id));
-        if (data.state) {
-          chatStore.applyAuthoritativeState(data.state);
-        }
-        void refreshWorkspaces();
-      }
-    } catch {
-      setShellError("切换会话失败，请确认 DanCoder 桌面端服务正在运行");
-    }
-  };
-
-  const handleRenameSession = async (sessionId: string, title: string) => {
-    try {
-      const res = await fetch("/api/sessions/rename", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId, title }),
-      });
-      const data = (await res.json()) as { ok?: boolean; state?: AppState };
-      if (res.ok && data.state) {
-        chatStore.applyAuthoritativeState(data.state);
-        setOpenSessionTabs((prev) =>
-          prev.map((t) => (t.sessionId === sessionId ? { ...t, title } : t)),
-        );
-        void refreshWorkspaces();
-      }
-    } catch {
-      setShellError("重命名会话失败");
-    }
-  };
-
-  const handleDeleteSession = async (sessionId: string) => {
-    try {
-      const res = await fetch("/api/sessions", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId }),
-      });
-      const data = (await res.json()) as { ok?: boolean; state?: AppState };
-      if (res.ok && data.state) {
-        chatStore.applyAuthoritativeState(data.state);
-        setOpenSessionTabs((prev) => prev.filter((t) => t.sessionId !== sessionId));
-        if (state?.sessionId === sessionId) {
-          await handleNewSession();
-        } else {
-          void refreshWorkspaces();
-        }
-      }
-    } catch {
-      setShellError("删除会话失败");
-    }
-  };
-
-  const handleCloseSessionTab = async (sessionId: string) => {
-    const remaining = openSessionTabs.filter((t) => t.sessionId !== sessionId);
-    if (remaining.length === 0 && openCenterTabs.length === 0) {
-      return;
-    }
-    setOpenSessionTabs(remaining);
-    if (state?.sessionId === sessionId) {
-      if (remaining.length > 0) {
-        await handleResumeSession(remaining[remaining.length - 1].sessionId);
-      } else if (openCenterTabs.length > 0) {
-        setActiveView(openCenterTabs[openCenterTabs.length - 1]);
-      } else {
-        await handleNewSession();
-      }
     }
   };
 
@@ -715,231 +565,6 @@ export const App: React.FC = () => {
     closeWorkbenchTabStore(id);
     if (useWorkbenchStore.getState().openTabs.length === 0) {
       setShowRight(false);
-    }
-  };
-
-  const handleResolveApproval = async (callId: string, decision: string, reason?: string) => {
-    setTimeline((prev) =>
-      prev.filter((it) => !(it.kind === "approval" && it.request.callId === callId)),
-    );
-    await fetch("/api/approval", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ callId, decision, reason }),
-    });
-  };
-
-  const handleResolveQuestion = async (
-    id: string,
-    selected: string[],
-    customText?: string,
-    cancelled?: boolean,
-  ) => {
-    setTimeline((prev) =>
-      prev.map((it) =>
-        it.kind === "question" && it.questionId === id
-          ? { ...it, resolved: cancelled ? "已取消" : [...selected, customText].filter(Boolean).join(", ") }
-          : it,
-      ),
-    );
-    await fetch("/api/question", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, selected, customText, cancelled }),
-    });
-  };
-
-  const handleResolvePlan = async (id: string, decision: string) => {
-    setTimeline((prev) =>
-      prev.map((it) => (it.kind === "plan_approval" && it.planId === id ? { ...it, resolved: decision } : it)),
-    );
-    await fetch("/api/plan-approval", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, decision }),
-    });
-    void refreshState();
-  };
-
-  const handleResolveContinue = async (id: string, continueRunning: boolean, extraSteps = 20) => {
-    setTimeline((prev) =>
-      prev.map((it) =>
-        it.kind === "continue" && it.continueId === id
-          ? { ...it, resolved: continueRunning ? `继续 +${extraSteps} 步` : "已停止" }
-          : it,
-      ),
-    );
-    await fetch("/api/continue", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, continueRunning, extraSteps }),
-    });
-  };
-
-  const handleMarkAllRead = async () => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-    try {
-      await fetch("/api/notifications/read-all", { method: "POST" });
-    } catch {
-      // ignore
-    }
-  };
-
-  const applySwitchedWorkspaceState = (nextState: AppState, nextWorkspaces?: WorkspaceEntry[]) => {
-    chatStore.resetStreamCursors();
-    chatStore.setQueuedSteers([]);
-    chatStore.applyAuthoritativeState(nextState, { forceHydrate: true, replaceTabs: true });
-    if (nextWorkspaces) setWorkspaces(nextWorkspaces);
-    setActiveView("chat");
-  };
-
-  const loadFolderModalDirs = async (targetPath?: string) => {
-    setFolderModalLoading(true);
-    try {
-      const q = targetPath ? `?path=${encodeURIComponent(targetPath)}` : "";
-      const res = await fetch(`/api/fs/dirs${q}`);
-      const data = (await res.json()) as {
-        current?: string;
-        parent?: string | null;
-        entries?: Array<{ name: string; path: string }>;
-        error?: string;
-      };
-      if (res.ok && data.current) {
-        setFolderModalPath(data.current);
-        setFolderModalParent(data.parent ?? null);
-        setFolderModalDirs(data.entries ?? []);
-      }
-    } finally {
-      setFolderModalLoading(false);
-    }
-  };
-
-  const addAndSwitchWorkspace = async (trimmed: string) => {
-    try {
-      const res = await fetch("/api/workspaces/add", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: trimmed, switchTo: true }),
-      });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
-        state?: AppState;
-        workspaces?: WorkspaceEntry[];
-        workspace?: WorkspaceEntry;
-      };
-      if (!res.ok || !data.ok) {
-        setShellError(data.error || "添加项目文件夹失败");
-        return;
-      }
-      if (data.state) {
-        applySwitchedWorkspaceState(data.state, data.workspaces);
-      } else if (data.workspaces) {
-        setWorkspaces(data.workspaces);
-      }
-      setFolderModalOpen(false);
-    } catch (err) {
-      setShellError(`添加项目失败：${(err as Error).message}`);
-    }
-  };
-
-  const handleAddWorkspace = async () => {
-    if (window.dancoderDesktop?.pickFolder) {
-      const picked = await window.dancoderDesktop.pickFolder();
-      if (picked?.trim()) await addAndSwitchWorkspace(picked.trim());
-      return;
-    }
-    try {
-      const res = await fetch("/api/workspaces/pick-folder", { method: "POST" });
-      const data = (await res.json()) as { ok?: boolean; path?: string | null; cancelled?: boolean; unsupported?: boolean };
-      if (res.ok && data.ok) {
-        if (data.path?.trim()) await addAndSwitchWorkspace(data.path.trim());
-        return;
-      }
-    } catch {
-      // fall through to in-app folder modal
-    }
-    setFolderModalOpen(true);
-    void loadFolderModalDirs();
-  };
-
-  const handleSwitchWorkspace = async (dirPath: string) => {
-    try {
-      const res = await fetch("/api/workspaces/switch", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: dirPath }),
-      });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
-        state?: AppState;
-        workspaces?: WorkspaceEntry[];
-      };
-      if (!res.ok || !data.ok || !data.state) {
-        setShellError(data.error || "切换项目失败");
-        return;
-      }
-      applySwitchedWorkspaceState(data.state, data.workspaces);
-    } catch (err) {
-      setShellError(`切换项目失败：${(err as Error).message}`);
-    }
-  };
-
-  const handlePinWorkspace = async (dirPath: string) => {
-    try {
-      const res = await fetch("/api/workspaces/pin", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: dirPath }),
-      });
-      const data = (await res.json()) as { ok?: boolean; workspaces?: WorkspaceEntry[] };
-      if (res.ok && data.workspaces) {
-        setWorkspaces(data.workspaces);
-      }
-    } catch {
-      setShellError("置顶操作失败");
-    }
-  };
-
-  const handleCreateWorkspace = async (name: string) => {
-    const trimmed = name.trim();
-    if (!trimmed) return;
-    try {
-      const res = await fetch("/api/workspaces/create", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: trimmed }),
-      });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        error?: string;
-        state?: AppState;
-        workspaces?: WorkspaceEntry[];
-      };
-      if (!res.ok || !data.ok || !data.state) {
-        setShellError(data.error || "新建文件夹失败");
-        return;
-      }
-      applySwitchedWorkspaceState(data.state, data.workspaces);
-    } catch (err) {
-      setShellError(`新建文件夹失败：${(err as Error).message}`);
-    }
-  };
-
-  const handleRemoveWorkspace = async (dirPath: string) => {
-    try {
-      const res = await fetch("/api/workspaces", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: dirPath }),
-      });
-      const data = (await res.json()) as { ok?: boolean; workspaces?: WorkspaceEntry[] };
-      if (res.ok && data.workspaces) {
-        setWorkspaces(data.workspaces);
-      }
-    } catch {
-      setShellError("移除项目失败");
     }
   };
 
