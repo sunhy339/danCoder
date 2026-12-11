@@ -3,28 +3,19 @@ import {
   Activity,
   AlertCircle,
   ArrowUp,
-  Box,
-  Command,
   CornerDownRight,
   Download,
   FileCode2,
   Folder,
   Globe,
-  Image as ImageIcon,
   Loader2,
   MessageCircleQuestion,
   MessageSquare,
   Monitor,
   Paperclip,
-  Pause,
-  Pencil,
   Plus,
-  Repeat,
   Search,
-  Sparkles,
   Square,
-  Target,
-  Trash2,
   Users,
   Wand2,
   Workflow,
@@ -34,9 +25,7 @@ import type { AppState, ImageChip, TimelineItem, WorkspaceEntry } from "../types
 import { Dropdown, type DropdownOption } from "./Dropdown";
 import { ZoomableImage } from "./ui/ZoomableImage";
 import { ContextRing, EFFORT_OPTIONS, PermissionModePopover, SLASH_HINTS, fmtK } from "./chat/ComposerControls";
-import { ApprovalCard, QuestionCard } from "./chat/ChatCards";
 import { ComposerInput, type ComposerChipKind, type ComposerInputHandle } from "./chat/ComposerInput";
-import { BackgroundTasksStrip } from "./chat/BackgroundTasksStrip";
 import { MessageStream } from "./chat/MessageStream";
 import { WelcomeFooterPills } from "./chat/WelcomeEmptyState";
 import { useWorkflowLiveStore } from "../stores/workflowLiveStore";

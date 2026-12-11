@@ -9,7 +9,7 @@ import { useUIStore } from "./stores/uiStore";
 import { useWorkbenchStore } from "./stores/workbenchStore";
 import { useWorkflowLiveStore } from "./stores/workflowLiveStore";
 import { useAppSse, useDecisionActions, useWorkspaceAndSessionActions } from "./features/app";
-import { Sidebar, type MainView } from "./components/Sidebar";
+import { Sidebar } from "./components/Sidebar";
 import { ChatArea } from "./components/ChatArea";
 import { Inspector, type OpenWorkbenchTab } from "./components/Inspector";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -66,11 +66,6 @@ export const App: React.FC = () => {
   }, []);
   const timeline = state ? (timelinesBySession[state.sessionId] ?? []) : [];
 
-  const setSessionTimeline = (
-    sid: string,
-    updater: TimelineItem[] | ((prev: TimelineItem[]) => TimelineItem[]),
-  ) => chatStore.setSessionTimeline(sid, updater);
-
   const setTimeline = (updater: TimelineItem[] | ((prev: TimelineItem[]) => TimelineItem[])) =>
     chatStore.setActiveTimeline(updater);
 
@@ -83,12 +78,6 @@ export const App: React.FC = () => {
   const setNotifications = (
     updater: AppNotification[] | ((prev: AppNotification[]) => AppNotification[]),
   ) => chatStore.setNotifications(updater);
-
-  const setOpenSessionTabs = (
-    updater:
-      | Array<{ sessionId: string; title: string }>
-      | ((prev: Array<{ sessionId: string; title: string }>) => Array<{ sessionId: string; title: string }>),
-  ) => chatStore.setOpenSessionTabs(updater);
 
   const nextId = () => chatStore.nextId();
   const [input, setInput] = useState("");

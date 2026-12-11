@@ -1,94 +1,47 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   BackgroundVariant,
-  BaseEdge,
   Controls,
-  EdgeLabelRenderer,
-  getBezierPath,
-  Handle,
   MarkerType,
   MiniMap,
-  Position,
   ReactFlow,
   ReactFlowProvider,
   useNodesState,
   useReactFlow,
   type Connection,
   type Edge,
-  type EdgeProps,
   type Node,
-  type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import {
-  ArrowRight,
-  Bot,
   Check,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Circle,
-  Copy,
   Download,
   FastForward,
   FileText,
-  Flag,
-  FolderOpen,
-  GitBranch,
-  GitFork,
-  GitMerge,
-  Globe,
   HelpCircle,
   History,
-  Image as ImageIcon,
-  Layers,
   LayoutGrid,
   Loader2,
-  MessageSquare,
-  Pin,
-  PinOff,
   Play,
-  PlayCircle,
   Plus,
-  Repeat,
   RotateCcw,
   Save,
-  SearchCheck,
-  ShieldAlert,
   ShieldCheck,
-  SkipForward,
-  SlidersHorizontal,
   Sparkles,
-  Square,
-  Terminal,
   Trash2,
   Upload,
   Workflow,
-  Wrench,
   X,
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { computeDagLayout, wouldCreateDagCycle } from "../lib/dagLayout";
 import { isPlainEnter, useEscapeKey } from "../lib/keyboard";
-import {
-  AGENT_ROLE_PRESETS,
-  buildAvailableVariables,
-  NODE_OUTPUT_SCHEMA,
-  SYSTEM_OUTPUT_SCHEMA,
-  type NodePermissionMode,
-  type WorkflowNodeKind,
-} from "../lib/workflowPresets";
+import { buildAvailableVariables, type WorkflowNodeKind } from "../lib/workflowPresets";
 import { Dropdown, type DropdownOption } from "./Dropdown";
-import { MarkdownView } from "./MarkdownView";
-import {
-  buildDefaultToolArgsJson,
-  ToolArgsFormEditor,
-  type ToolOptionWithSchema,
-} from "./ui/ToolArgsFormEditor";
-import { VariablePromptEditor } from "./ui/VariablePromptEditor";
-import { VariableSelector } from "./ui/VariableSelector";
 
 import {
   AcpRichNode,
@@ -188,7 +141,6 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
   const [formInputs, setFormInputs] = useState<Record<string, string>>({});
   const [attachedFiles, setAttachedFiles] = useState<string[]>([]);
   const [uploadingFile, setUploadingFile] = useState(false);
-  const dockFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const uploadWorkflowFile = useCallback(async (file: File): Promise<string | null> => {
     if (file.size > 15 * 1024 * 1024) {

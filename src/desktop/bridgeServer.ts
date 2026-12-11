@@ -9,23 +9,12 @@ import type {
   AgentEvent,
   ApprovalDecision,
   ContinueDecision,
-  ImageAttachment,
   PlanApprovalDecision,
   UserQuestionAnswer,
 } from "../contracts/types.js";
 import type { AgentController } from "../input/agentController.js";
-import { estimateUsageCostUsd } from "../core/costEstimator.js";
 import { getEffectiveMaxContextTokens } from "../core/contextManager.js";
 import { detectModelFamily } from "../core/promptAdapter.js";
-import {
-  getProjectSessionsDir,
-  removeProjectAllowRule,
-  removeProjectDenyRule,
-  saveProjectAllowRule,
-  saveProjectDenyRule,
-} from "../input/configLoader.js";
-import { resolveSafePath } from "../tools/sandbox.js";
-import { SessionStore } from "../core/sessionStore.js";
 import { renderDesktopHtml } from "./desktopHtml.js";
 import { PtyManager } from "./ptyManager.js";
 import { SchedulerEngine } from "./schedulerEngine.js";
@@ -41,8 +30,6 @@ import { handleAcpWorkflowRoutes } from "./routes/acpWorkflowRoutes.js";
 import { handleSessionAndSettingsRoutes } from "./routes/sessionAndSettingsRoutes.js";
 import { handleFileAndPreviewRoutes } from "./routes/fileAndPreviewRoutes.js";
 import { handleOpsAndMobileRoutes } from "./routes/opsAndMobileRoutes.js";
-
-const IGNORED_TREE_DIRS = new Set(["node_modules", ".git", "dist", ".arch", ".dancoder", "build", ".next"]);
 
 function getStaticUiDir(): string | null {
   const here = path.dirname(fileURLToPath(import.meta.url));

@@ -1,29 +1,23 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  BookOpen,
   Check,
   Download,
-  ExternalLink,
   Globe,
   Info,
   Loader2,
   Package,
-  Plug,
   Plus,
-  Puzzle,
   RefreshCw,
   Search,
   ShieldCheck,
   Sparkles,
   Star,
-  Trash2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { AppState } from "../types";
 import { SkillDetailView, type SkillDetailPayload } from "./SkillDetailView";
 import { SelfEvolutionPanel } from "./SelfEvolutionPanel";
-import { PluginBundleSection } from "./PluginBundleSection";
 import { HostedConnectorsView } from "./HostedConnectorsView";
 import { useEscapeKey } from "../lib/keyboard";
 import { InstalledHubTab, MarketplaceModals, type McpModalState } from "../features/connectors";
@@ -35,8 +29,6 @@ import {
   SKILL_PRESETS,
   fmtInstalls,
   type ClawHubSkillCard,
-  type ConnectorEnvField,
-  type ConnectorPreset,
   type McpServerEntry,
   type RemoteMcpItem,
   type RemoteSkillItem,

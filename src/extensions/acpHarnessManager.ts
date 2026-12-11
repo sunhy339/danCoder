@@ -16,17 +16,14 @@ import {
   createAcpWorkflowTools,
   extractWorkspaceImages,
   formatPipelineReportMarkdown as formatPipelineReportMarkdownImpl,
-  formatStructuredValue,
   generateWorkflowFromDescription as generateWorkflowFromDescriptionImpl,
   getWorkspaceGitDelta,
   getWorkspaceGitSnapshot,
-  isBlockedPrivateHost,
   isCommandAvailable,
   parsePipeShorthand,
   registerBuiltinExecutors,
   renderNodePrompt,
   runShellCommand,
-  sanitizeWorkflowId,
   sleepAbortable,
   validateWorkflowDag,
   type AcpAgentStatus,
@@ -45,7 +42,6 @@ import {
   type LocalToolRunner,
   type WorkflowErrorClassification,
   type WorkflowNodeExecutor,
-  type WorkspaceGitSnapshot,
 } from "../workflow/index.js";
 
 export {

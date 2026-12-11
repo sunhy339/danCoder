@@ -1,7 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import { z } from "zod";
 import type {
   DanCoderConfig,
@@ -44,7 +43,7 @@ import { ConnectorService } from "../extensions/connectorService.js";
 import { AutoMemoryExtractor } from "../extensions/autoMemoryExtractor.js";
 import { AutoDreamConsolidator } from "../extensions/autoDream.js";
 import { AcpHarnessManager } from "../extensions/acpHarnessManager.js";
-import { GoalRunner, parseGoalCommandArgs } from "../extensions/goalRunner.js";
+import { GoalRunner } from "../extensions/goalRunner.js";
 import { SessionLoopManager, parseLoopCommandArgs } from "../extensions/sessionLoopManager.js";
 import { computeUsageInsights, formatInsightsMarkdown } from "../extensions/insightsAnalyzer.js";
 import {
@@ -82,9 +81,7 @@ import {
 import { resolveSafePath } from "../tools/sandbox.js";
 import {
   getProjectSessionsDir,
-  removeProjectAllowRule,
   saveProjectAllowRule,
-  saveProjectSettings,
   saveUserProviderProfile,
   saveUserSettings,
 } from "./configLoader.js";
