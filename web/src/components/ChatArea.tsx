@@ -1383,17 +1383,17 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       <div key={f.key} className="flex items-center gap-1.5 rounded-lg border border-indigo-200/70 bg-white px-2 py-1">
                         <span className="shrink-0 text-[10.5px] font-medium text-zinc-500">{f.label || f.key}:</span>
                         {f.type === "select" && Array.isArray(f.options) && f.options.length > 0 ? (
-                          <select
-                            value={mountedWfInputs[f.key] ?? f.defaultValue ?? f.options[0] ?? ""}
-                            onChange={(e) => setMountedWfInputs((prev) => ({ ...prev, [f.key]: e.target.value }))}
-                            className="min-w-0 flex-1 bg-transparent text-[11px] text-zinc-800 outline-none"
-                          >
-                            {f.options.map((opt) => (
-                              <option key={opt} value={opt}>
-                                {opt}
-                              </option>
-                            ))}
-                          </select>
+                          <div className="min-w-0 flex-1">
+                            <Dropdown
+                              value={mountedWfInputs[f.key] ?? f.defaultValue ?? f.options[0] ?? ""}
+                              onChange={(v) => setMountedWfInputs((prev) => ({ ...prev, [f.key]: v }))}
+                              direction="up"
+                              maxWidthClass="max-w-none"
+                              triggerClassName="border-0 bg-transparent px-1 py-0 text-[11px] font-normal text-zinc-800 hover:bg-indigo-50/60 rounded-md"
+                              menuClassName="w-[240px]"
+                              options={f.options.map((opt) => ({ value: opt, label: opt }))}
+                            />
+                          </div>
                         ) : f.type === "file" ? (
                           <div className="flex min-w-0 flex-1 items-center gap-1">
                             <input

@@ -210,14 +210,17 @@ export const MemorySettingsSection: React.FC = () => {
 
       {creating && (
         <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-zinc-200 bg-[#FAFAFA] p-4">
-          <select
+          <Dropdown
             value={newScope}
-            onChange={(e) => setNewScope(e.target.value as "project" | "global")}
-            className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[12.5px] text-zinc-800 outline-none"
-          >
-            <option value="project">当前项目</option>
-            <option value="global">全局记忆</option>
-          </select>
+            onChange={(v) => setNewScope(v as "project" | "global")}
+            maxWidthClass="max-w-[140px]"
+            triggerClassName="w-auto rounded-lg border-zinc-200 bg-white px-2.5 py-1.5 text-[12.5px] text-zinc-800 font-normal"
+            menuClassName="w-[150px]"
+            options={[
+              { value: "project", label: "当前项目" },
+              { value: "global", label: "全局记忆" },
+            ]}
+          />
           <input
             value={newName}
             onChange={(e) => setNewName(e.target.value)}

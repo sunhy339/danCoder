@@ -2631,17 +2631,14 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                       {f.label} <span className="font-mono text-zinc-400">({`{{input.${f.key}}}`})</span>
                     </label>
                     {f.type === "select" && Array.isArray(f.options) && f.options.length > 0 ? (
-                      <select
+                      <Dropdown
                         value={formInputs[f.key] ?? f.defaultValue ?? ""}
-                        onChange={(e) => setFormInputs((prev) => ({ ...prev, [f.key]: e.target.value }))}
-                        className="w-full rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-[12px] outline-none"
-                      >
-                        {f.options.map((o) => (
-                          <option key={o} value={o}>
-                            {o}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={(v) => setFormInputs((prev) => ({ ...prev, [f.key]: v }))}
+                        maxWidthClass="max-w-none"
+                        triggerClassName="rounded-lg border-zinc-200 bg-white px-2.5 py-1.5 text-[12px] font-normal"
+                        menuClassName="w-[260px]"
+                        options={f.options.map((o) => ({ value: o, label: o }))}
+                      />
                     ) : f.type === "file" ? (
                       <div className="flex items-center gap-1.5">
                         <input
@@ -3205,11 +3202,11 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                             <div className="grid grid-cols-2 gap-1.5">
                               <div className="space-y-1">
                                 <span className="block text-[10px] font-medium text-zinc-500">字段类型</span>
-                                <select
+                                <Dropdown
                                   value={f.type || "text"}
-                                  onChange={(e) => {
+                                  onChange={(v) => {
                                     const list = [...(selectedNode.inputSchema ?? [])];
-                                    const nextType = e.target.value as AcpStartInputField["type"];
+                                    const nextType = v as AcpStartInputField["type"];
                                     list[idx] = {
                                       ...f,
                                       type: nextType,
@@ -3217,14 +3214,17 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                                     };
                                     handleUpdateNode(selectedNode.id, { inputSchema: list });
                                   }}
-                                  className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] outline-none"
-                                >
-                                  <option value="text">单行文本</option>
-                                  <option value="textarea">多行文本</option>
-                                  <option value="select">下拉选项</option>
-                                  <option value="boolean">开关 (是/否)</option>
-                                  <option value="file">文件上传 (File)</option>
-                                </select>
+                                  maxWidthClass="max-w-none"
+                                  triggerClassName="rounded-lg border-zinc-200 bg-white px-2 py-1 text-[11px] font-normal"
+                                  menuClassName="w-[180px]"
+                                  options={[
+                                    { value: "text", label: "单行文本" },
+                                    { value: "textarea", label: "多行文本" },
+                                    { value: "select", label: "下拉选项" },
+                                    { value: "boolean", label: "开关 (是/否)" },
+                                    { value: "file", label: "文件上传 (File)" },
+                                  ]}
+                                />
                               </div>
                               <div className="space-y-1">
                                 <span className="block text-[10px] font-medium text-zinc-500">默认值（可选）</span>
@@ -3329,24 +3329,25 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                       <div className="grid grid-cols-1 gap-2.5">
                         <div className="space-y-1">
                           <label className="text-[11px] font-medium text-zinc-500">执行引擎（Harness）</label>
-                          <select
+                          <Dropdown
                             value={selectedNode.agent}
-                            onChange={(e) => {
-                              const nextAgent = e.target.value;
+                            onChange={(nextAgent) => {
                               handleUpdateNode(selectedNode.id, {
                                 agent: nextAgent,
                                 ...(nextAgent === "antigravity" ? { provider: undefined, model: undefined } : {}),
                                 ...(selectedNode.fallbackAgent === nextAgent ? { fallbackAgent: undefined } : {}),
                               });
                             }}
-                            className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
-                          >
-                            {agents.map((a) => (
-                              <option key={a.id} value={a.id}>
-                                {a.name} ({a.available ? "可用" : "未检测到命令"})
-                              </option>
-                            ))}
-                          </select>
+                            maxWidthClass="max-w-none"
+                            triggerClassName="rounded-xl border-zinc-200 bg-white px-3 py-1.5 text-[12px] text-zinc-800 font-normal"
+                            menuClassName="w-[290px]"
+                            options={agents.map((a) => ({
+                              value: a.id,
+                              label: a.name,
+                              description: a.available ? "已就绪" : "未检测到命令",
+                              dotClass: a.available ? "bg-emerald-500" : "bg-zinc-300",
+                            }))}
+                          />
                         </div>
 
                         {selectedNode.agent !== "antigravity" && (
@@ -3356,14 +3357,14 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                                 ? "独立模型选择（可按节点分厂商）"
                                 : "绑定模型驱动（留空走本机登录态，选定则免 /login 注入 Key）"}
                             </label>
-                            <select
+                            <Dropdown
                               value={
                                 selectedNode.provider && selectedNode.model
                                   ? `${selectedNode.provider}::${selectedNode.model}`
                                   : ""
                               }
-                              onChange={(e) => {
-                                const raw = e.target.value;
+                              searchable={availableModels.length > 6}
+                              onChange={(raw) => {
                                 if (!raw) {
                                   handleUpdateNode(selectedNode.id, { provider: undefined, model: undefined });
                                   return;
@@ -3376,19 +3377,23 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                                   });
                                 }
                               }}
-                              className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
-                            >
-                              <option value="">
-                                {selectedNode.agent === "dancoder"
-                                  ? `跟随默认模型${defaultModel ? ` (${defaultModel})` : ""}`
-                                  : `使用 ${selectedNode.agent} 本机登录态（默认）`}
-                              </option>
-                              {availableModels.map((m) => (
-                                <option key={`${m.providerId}::${m.model}`} value={`${m.providerId}::${m.model}`}>
-                                  [{m.providerName}] {m.model}
-                                </option>
-                              ))}
-                            </select>
+                              maxWidthClass="max-w-none"
+                              triggerClassName="rounded-xl border-zinc-200 bg-white px-3 py-1.5 text-[12px] text-zinc-800 font-normal"
+                              menuClassName="w-[300px]"
+                              options={[
+                                {
+                                  value: "",
+                                  label:
+                                    selectedNode.agent === "dancoder"
+                                      ? `跟随默认模型${defaultModel ? ` (${defaultModel})` : ""}`
+                                      : `使用 ${selectedNode.agent} 本机登录态（默认）`,
+                                },
+                                ...availableModels.map((m) => ({
+                                  value: `${m.providerId}::${m.model}`,
+                                  label: `[${m.providerName}] ${m.model}`,
+                                })),
+                              ]}
+                            />
                             {selectedNode.agent !== "dancoder" && selectedNode.provider && selectedNode.model && (
                               <p className="text-[10px] text-emerald-700">
                                 将自动注入 [{selectedNode.provider}] 的 API Key 与 BaseURL，使用 {selectedNode.model} 驱动 {selectedNode.agent}（不修改全局环境）。
@@ -3552,26 +3557,29 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                       </div>
                       <div className="space-y-1">
                         <label className="text-[11px] font-medium text-zinc-500">判断条件</label>
-                        <select
+                        <Dropdown
                           value={selectedNode.conditionMode ?? "contains"}
-                          onChange={(e) =>
+                          onChange={(v) =>
                             handleUpdateNode(selectedNode.id, {
-                              conditionMode: e.target.value as NonNullable<AcpWorkflowNode["conditionMode"]>,
+                              conditionMode: v as NonNullable<AcpWorkflowNode["conditionMode"]>,
                             })
                           }
-                          className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-[12px] outline-none"
-                        >
-                          <option value="equals">等于（如 exit_code == 0）</option>
-                          <option value="not_equals">不等于</option>
-                          <option value="gt">数值大于 (&gt;)</option>
-                          <option value="lt">数值小于 (&lt;)</option>
-                          <option value="is_true">布尔值为真 (true / PASS)</option>
-                          <option value="is_false">布尔值为假 (false / 0 / 空)</option>
-                          <option value="contains">文本包含关键词</option>
-                          <option value="not_contains">文本不包含关键词</option>
-                          <option value="non_empty">文本非空</option>
-                          <option value="regex">匹配正则表达式</option>
-                        </select>
+                          maxWidthClass="max-w-none"
+                          triggerClassName="rounded-xl border-zinc-200 bg-white px-3 py-1.5 text-[12px] font-normal"
+                          menuClassName="w-[270px]"
+                          options={[
+                            { value: "equals", label: "等于（如 exit_code == 0）" },
+                            { value: "not_equals", label: "不等于" },
+                            { value: "gt", label: "数值大于 (>)" },
+                            { value: "lt", label: "数值小于 (<)" },
+                            { value: "is_true", label: "布尔值为真 (true / PASS)" },
+                            { value: "is_false", label: "布尔值为假 (false / 0 / 空)" },
+                            { value: "contains", label: "文本包含关键词" },
+                            { value: "not_contains", label: "文本不包含关键词" },
+                            { value: "non_empty", label: "文本非空" },
+                            { value: "regex", label: "匹配正则表达式" },
+                          ]}
+                        />
                       </div>
                       {selectedNode.conditionMode !== "non_empty" &&
                         selectedNode.conditionMode !== "is_true" &&
@@ -3595,39 +3603,44 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                           </div>
                         </div>
                         <div className="grid grid-cols-3 gap-1.5">
-                          <select
-                            value={selectedNode.loopbackTargetNodeId ?? ""}
-                            onChange={(e) =>
-                              handleUpdateNode(selectedNode.id, {
-                                loopbackTargetNodeId: e.target.value || undefined,
-                                loopbackBranch: "false",
-                              })
-                            }
-                            className="col-span-2 rounded-lg border border-orange-200 bg-white px-2 py-1 text-[11px] text-zinc-700 outline-none"
-                          >
-                            <option value="">不打回（仅走下方分支）</option>
-                            {draft.nodes
-                              .filter((n) => n.id !== selectedNode.id && n.kind !== "start" && n.kind !== "end")
-                              .map((n) => (
-                                <option key={n.id} value={n.id}>
-                                  回到：{n.name}
-                                </option>
-                              ))}
-                          </select>
-                          <select
-                            value={selectedNode.loopbackMaxRounds ?? 2}
+                          <div className="col-span-2">
+                            <Dropdown
+                              value={selectedNode.loopbackTargetNodeId ?? ""}
+                              onChange={(v) =>
+                                handleUpdateNode(selectedNode.id, {
+                                  loopbackTargetNodeId: v || undefined,
+                                  loopbackBranch: "false",
+                                })
+                              }
+                              maxWidthClass="max-w-none"
+                              triggerClassName="rounded-lg border-orange-200 bg-white px-2 py-1 text-[11px] text-zinc-700 font-normal"
+                              menuClassName="w-[240px]"
+                              options={[
+                                { value: "", label: "不打回（仅走下方分支）" },
+                                ...draft.nodes
+                                  .filter((n) => n.id !== selectedNode.id && n.kind !== "start" && n.kind !== "end")
+                                  .map((n) => ({ value: n.id, label: `回到：${n.name}` })),
+                              ]}
+                            />
+                          </div>
+                          <Dropdown
+                            value={String(selectedNode.loopbackMaxRounds ?? 2)}
                             disabled={!selectedNode.loopbackTargetNodeId}
-                            onChange={(e) =>
+                            onChange={(v) =>
                               handleUpdateNode(selectedNode.id, {
-                                loopbackMaxRounds: Math.min(3, Math.max(1, Number(e.target.value) || 2)),
+                                loopbackMaxRounds: Math.min(3, Math.max(1, Number(v) || 2)),
                               })
                             }
-                            className="rounded-lg border border-orange-200 bg-white px-2 py-1 text-[11px] text-zinc-700 outline-none disabled:opacity-50"
-                          >
-                            <option value={1}>最多 1 轮</option>
-                            <option value={2}>最多 2 轮</option>
-                            <option value={3}>最多 3 轮</option>
-                          </select>
+                            align="right"
+                            maxWidthClass="max-w-none"
+                            triggerClassName="rounded-lg border-orange-200 bg-white px-2 py-1 text-[11px] text-zinc-700 font-normal"
+                            menuClassName="w-[130px]"
+                            options={[
+                              { value: "1", label: "最多 1 轮" },
+                              { value: "2", label: "最多 2 轮" },
+                              { value: "3", label: "最多 3 轮" },
+                            ]}
+                          />
                         </div>
                       </div>
                     </div>
@@ -3651,19 +3664,22 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                   {selectedKind === "merge" && (
                     <div className="space-y-1.5">
                       <label className="text-[11px] font-medium text-zinc-500">并行分支收敛策略</label>
-                      <select
+                      <Dropdown
                         value={selectedNode.mergeStrategy ?? "concat"}
-                        onChange={(e) =>
+                        onChange={(v) =>
                           handleUpdateNode(selectedNode.id, {
-                            mergeStrategy: e.target.value as NonNullable<AcpWorkflowNode["mergeStrategy"]>,
+                            mergeStrategy: v as NonNullable<AcpWorkflowNode["mergeStrategy"]>,
                           })
                         }
-                        className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 text-[12px] outline-none"
-                      >
-                        <option value="concat">按分节拼接全部已完成上游（推荐）</option>
-                        <option value="first_success">取第一个成功分支的输出</option>
-                        <option value="json">合并为结构化 JSON 对象</option>
-                      </select>
+                        maxWidthClass="max-w-none"
+                        triggerClassName="rounded-xl border-zinc-200 bg-white px-3 py-1.5 text-[12px] font-normal"
+                        menuClassName="w-[280px]"
+                        options={[
+                          { value: "concat", label: "按分节拼接全部已完成上游（推荐）" },
+                          { value: "first_success", label: "取第一个成功分支的输出" },
+                          { value: "json", label: "合并为结构化 JSON 对象" },
+                        ]}
+                      />
                     </div>
                   )}
 
@@ -3712,19 +3728,22 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                     <div className="space-y-3">
                       <div className="space-y-1">
                         <label className="text-[11px] font-medium text-zinc-500">选择要调用的 MCP 连接器或内置工具</label>
-                        <select
+                        <Dropdown
                           value={selectedNode.toolName ?? ""}
-                          onChange={(e) => handleUpdateNode(selectedNode.id, { toolName: e.target.value })}
-                          className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12px] outline-none"
-                        >
-                          <option value="">-- 请选择工具 --</option>
-                          {availableTools.map((t) => (
-                            <option key={t.name} value={t.name}>
-                              {t.isMcp ? "[MCP] " : ""}
-                              {t.name} — {t.description.slice(0, 40)}
-                            </option>
-                          ))}
-                        </select>
+                          searchable={availableTools.length > 6}
+                          onChange={(v) => handleUpdateNode(selectedNode.id, { toolName: v })}
+                          maxWidthClass="max-w-none"
+                          triggerClassName="rounded-xl border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12px] font-normal"
+                          menuClassName="w-[300px]"
+                          options={[
+                            { value: "", label: "-- 请选择工具 --" },
+                            ...availableTools.map((t) => ({
+                              value: t.name,
+                              label: `${t.isMcp ? "[MCP] " : ""}${t.name}`,
+                              description: t.description.slice(0, 60),
+                            })),
+                          ]}
+                        />
                       </div>
                       <div className="space-y-1">
                         <label className="text-[11px] font-medium text-zinc-500">工具 JSON 参数（支持 {`{{goal}}`} / {`{{prev_output}}`}）</label>
@@ -3775,21 +3794,24 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                       <div className="grid grid-cols-4 gap-2">
                         <div className="space-y-1">
                           <label className="text-[11px] font-medium text-zinc-500">方法</label>
-                          <select
+                          <Dropdown
                             value={selectedNode.httpMethod ?? "POST"}
-                            onChange={(e) =>
+                            onChange={(v) =>
                               handleUpdateNode(selectedNode.id, {
-                                httpMethod: e.target.value as NonNullable<AcpWorkflowNode["httpMethod"]>,
+                                httpMethod: v as NonNullable<AcpWorkflowNode["httpMethod"]>,
                               })
                             }
-                            className="w-full rounded-xl border border-zinc-200 bg-white px-2 py-1.5 text-[12px] outline-none"
-                          >
-                            <option value="POST">POST</option>
-                            <option value="GET">GET</option>
-                            <option value="PUT">PUT</option>
-                            <option value="PATCH">PATCH</option>
-                            <option value="DELETE">DELETE</option>
-                          </select>
+                            maxWidthClass="max-w-none"
+                            triggerClassName="rounded-xl border-zinc-200 bg-white px-2 py-1.5 text-[12px] font-normal"
+                            menuClassName="w-[120px]"
+                            options={[
+                              { value: "POST", label: "POST" },
+                              { value: "GET", label: "GET" },
+                              { value: "PUT", label: "PUT" },
+                              { value: "PATCH", label: "PATCH" },
+                              { value: "DELETE", label: "DELETE" },
+                            ]}
+                          />
                         </div>
                         <div className="col-span-3 space-y-1">
                           <label className="text-[11px] font-medium text-zinc-500">请求 URL</label>
@@ -3844,16 +3866,19 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                       <div className="grid grid-cols-2 gap-2">
                         <div className="space-y-1">
                           <label className="text-[11px] font-medium text-zinc-500">图片尺寸</label>
-                          <select
+                          <Dropdown
                             value={selectedNode.imageSize ?? "1024x1024"}
-                            onChange={(e) => handleUpdateNode(selectedNode.id, { imageSize: e.target.value })}
-                            className="w-full rounded-xl border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[11.5px] outline-none"
-                          >
-                            <option value="1024x1024">1024x1024（方图）</option>
-                            <option value="1536x1024">1536x1024（横版 3:2）</option>
-                            <option value="1024x1536">1024x1536（竖版 2:3）</option>
-                            <option value="1792x1024">1792x1024（宽屏 16:9）</option>
-                          </select>
+                            onChange={(v) => handleUpdateNode(selectedNode.id, { imageSize: v })}
+                            maxWidthClass="max-w-none"
+                            triggerClassName="rounded-xl border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-[11.5px] font-normal"
+                            menuClassName="w-[210px]"
+                            options={[
+                              { value: "1024x1024", label: "1024x1024（方图）" },
+                              { value: "1536x1024", label: "1536x1024（横版 3:2）" },
+                              { value: "1024x1536", label: "1024x1536（竖版 2:3）" },
+                              { value: "1792x1024", label: "1792x1024（宽屏 16:9）" },
+                            ]}
+                          />
                         </div>
                         <div className="space-y-1">
                           <label className="text-[11px] font-medium text-zinc-500">保存路径（可选）</label>
@@ -3886,19 +3911,22 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                       <div className="grid grid-cols-3 gap-2">
                         <div className="space-y-1">
                           <label className="text-[10.5px] font-medium text-zinc-500">拆分方式</label>
-                          <select
+                          <Dropdown
                             value={selectedNode.iterationSplit ?? "lines"}
-                            onChange={(e) =>
+                            onChange={(v) =>
                               handleUpdateNode(selectedNode.id, {
-                                iterationSplit: e.target.value as "lines" | "json_array" | "comma",
+                                iterationSplit: v as "lines" | "json_array" | "comma",
                               })
                             }
-                            className="w-full rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11.5px] outline-none"
-                          >
-                            <option value="lines">按行拆分</option>
-                            <option value="comma">按逗号拆分</option>
-                            <option value="json_array">JSON 数组</option>
-                          </select>
+                            maxWidthClass="max-w-none"
+                            triggerClassName="rounded-lg border-zinc-200 bg-white px-2 py-1 text-[11.5px] font-normal"
+                            menuClassName="w-[150px]"
+                            options={[
+                              { value: "lines", label: "按行拆分" },
+                              { value: "comma", label: "按逗号拆分" },
+                              { value: "json_array", label: "JSON 数组" },
+                            ]}
+                          />
                         </div>
                         <div className="space-y-1">
                           <label className="text-[10.5px] font-medium text-zinc-500">并发数 (1-5)</label>
@@ -4024,22 +4052,22 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                             <div className="text-[11.5px] font-semibold text-zinc-800">备选降级底座</div>
                             <div className="text-[10px] text-zinc-400">主底座未登录或失败时自动切换兜底</div>
                           </div>
-                          <select
+                          <Dropdown
                             value={selectedNode.fallbackAgent ?? ""}
-                            onChange={(e) =>
-                              handleUpdateNode(selectedNode.id, { fallbackAgent: e.target.value || undefined })
+                            onChange={(v) =>
+                              handleUpdateNode(selectedNode.id, { fallbackAgent: v || undefined })
                             }
-                            className="max-w-[150px] rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] text-zinc-700 outline-none"
-                          >
-                            <option value="">不降级</option>
-                            {agents
-                              .filter((a) => a.id !== selectedNode.agent)
-                              .map((a) => (
-                                <option key={a.id} value={a.id}>
-                                  {a.name}
-                                </option>
-                              ))}
-                          </select>
+                            align="right"
+                            maxWidthClass="max-w-[160px]"
+                            triggerClassName="rounded-lg border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] text-zinc-700 font-normal"
+                            menuClassName="w-[220px]"
+                            options={[
+                              { value: "", label: "不降级" },
+                              ...agents
+                                .filter((a) => a.id !== selectedNode.agent)
+                                .map((a) => ({ value: a.id, label: a.name })),
+                            ]}
+                          />
                         </div>
                       )}
                       <div className="flex items-center justify-between gap-2">
@@ -4049,16 +4077,20 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                             {selectedNode.continueOnError ? "输出 errorBody 并继续下游（可接 IF/ELSE）" : "中止后续并保留上游缓存断点"}
                           </div>
                         </div>
-                        <select
+                        <Dropdown
                           value={selectedNode.continueOnError ? "continue" : "stop"}
-                          onChange={(e) =>
-                            handleUpdateNode(selectedNode.id, { continueOnError: e.target.value === "continue" })
+                          onChange={(v) =>
+                            handleUpdateNode(selectedNode.id, { continueOnError: v === "continue" })
                           }
-                          className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] text-zinc-700 outline-none"
-                        >
-                          <option value="stop">中止（默认）</option>
-                          <option value="continue">继续并透传报错</option>
-                        </select>
+                          align="right"
+                          maxWidthClass="max-w-[160px]"
+                          triggerClassName="rounded-lg border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] text-zinc-700 font-normal"
+                          menuClassName="w-[190px]"
+                          options={[
+                            { value: "stop", label: "中止（默认）" },
+                            { value: "continue", label: "继续并透传报错" },
+                          ]}
+                        />
                       </div>
                     </div>
                   )}
@@ -4130,9 +4162,12 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                             spellCheck={false}
                             value={selectedNode.cwd ?? ""}
                             onChange={(e) => handleUpdateNode(selectedNode.id, { cwd: e.target.value })}
-                            placeholder={hints.workspaceRoot ? `默认跟随：${hints.workspaceRoot}` : "留空默认跟随当前工作区"}
+                            placeholder={hints.workspaceRoot ? `动态跟随当前项目（当前：${hints.workspaceRoot}）` : "留空动态跟随当前打开的项目根目录"}
                             className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[11.5px] text-zinc-800 outline-none focus:border-zinc-400"
                           />
+                          <p className="text-[10px] leading-relaxed text-zinc-400">
+                            留空或填相对路径（如 <code className="font-mono">./CardGame</code>）会动态跟随当前打开的工作区，切换项目自动生效；仅填绝对路径时才固定目录。
+                          </p>
                           {hints.dirs.length > 1 && (
                             <div className="flex flex-wrap gap-1">
                               <button

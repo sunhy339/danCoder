@@ -511,25 +511,26 @@ export const SchedulesView: React.FC<SchedulesViewProps> = ({
                     执行指令 (Prompt / 工作流) <span className="text-rose-500">*</span>
                   </label>
                   {workflowOptions.length > 0 && (
-                    <select
+                    <Dropdown
                       value=""
-                      onChange={(e) => {
-                        const wfId = e.target.value;
+                      placeholder="+ 绑定工作流模板..."
+                      align="right"
+                      onChange={(wfId) => {
                         if (!wfId) return;
                         const wf = workflowOptions.find((w) => w.id === wfId);
                         if (!name.trim() && wf) setName(`wf-${wf.id}`);
                         if (!description.trim() && wf?.description) setDescription(wf.description.slice(0, 80));
                         setPrompt(`/wf ${wfId} ${prompt.replace(/^\/wf\s+\S+\s*/i, "").trim() || "执行定时巡检并输出报告"}`);
                       }}
-                      className="max-w-[220px] rounded-lg border border-indigo-200 bg-indigo-50/70 px-2 py-0.5 text-[11px] font-medium text-indigo-700 outline-none cursor-pointer"
-                    >
-                      <option value="">+ 绑定工作流模板...</option>
-                      {workflowOptions.map((w) => (
-                        <option key={w.id} value={w.id}>
-                          {w.name}
-                        </option>
-                      ))}
-                    </select>
+                      maxWidthClass="max-w-[220px]"
+                      triggerClassName="w-auto rounded-lg border-indigo-200 bg-indigo-50/70 px-2.5 py-1 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100/70"
+                      menuClassName="w-[260px]"
+                      options={workflowOptions.map((w) => ({
+                        value: w.id,
+                        label: w.name,
+                        description: w.description?.slice(0, 50),
+                      }))}
+                    />
                   )}
                 </div>
                 <div className="rounded-xl border border-zinc-200 bg-white focus-within:border-zinc-400">

@@ -20,6 +20,10 @@ interface DropdownProps {
   pill?: boolean;
   ghost?: boolean;
   maxWidthClass?: string;
+  triggerClassName?: string;
+  menuClassName?: string;
+  placeholder?: string;
+  disabled?: boolean;
   triggerPrefix?: React.ReactNode;
 }
 
@@ -37,12 +41,17 @@ export const Dropdown: React.FC<DropdownProps> = ({
   pill = false,
   ghost = false,
   maxWidthClass = "max-w-[200px]",
+  triggerClassName,
+  menuClassName,
+  placeholder,
+  disabled = false,
   triggerPrefix,
 }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
 
-  const active = options.find((o) => o.value === value) ?? { value, label: value };
+  const active = options.find((o) => o.value === value) ?? { value, label: value || placeholder || "" };
+  const isPlaceholder = !options.some((o) => o.value === value) && !value && Boolean(placeholder);
   const filtered = options.filter(
     (o) =>
       !query.trim() ||
@@ -61,20 +70,24 @@ export const Dropdown: React.FC<DropdownProps> = ({
       <PopoverTrigger asChild>
         <button
           type="button"
+          disabled={disabled}
           className={cn(
-            "inline-flex items-center gap-1.5 text-[12px] font-medium cursor-pointer outline-none",
+            "inline-flex items-center gap-1.5 text-[12px] font-medium cursor-pointer outline-none disabled:opacity-50 disabled:cursor-not-allowed",
             ghost
               ? "rounded-full px-2 py-1 text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
               : pill
                 ? "rounded-full border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-2.5 py-1 text-[var(--dc-text)] hover:bg-[var(--dc-hover)]"
                 : "w-full justify-between rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2.5 py-1.5 text-[var(--dc-text)] hover:bg-[var(--dc-hover)]",
             maxWidthClass,
+            triggerClassName,
           )}
         >
           <span className="inline-flex min-w-0 items-center gap-1.5">
             {active.dotClass && <span className={`h-2 w-2 shrink-0 rounded-full ${active.dotClass}`} />}
             {triggerPrefix}
-            <span className="truncate">{active.label}</span>
+            <span className={cn("truncate", isPlaceholder && "text-[var(--dc-muted)] font-normal")}>
+              {active.label}
+            </span>
           </span>
           <ChevronDown
             className={cn(
@@ -88,7 +101,7 @@ export const Dropdown: React.FC<DropdownProps> = ({
       <PopoverContent
         side={direction === "up" ? "top" : "bottom"}
         align={align === "right" ? "end" : "start"}
-        className="w-[228px] overflow-hidden p-0"
+        className={cn("w-[228px] overflow-hidden p-0", menuClassName)}
       >
         {searchable && (
           <div className="flex items-center gap-1.5 border-b border-[var(--dc-border)] px-3 py-2">

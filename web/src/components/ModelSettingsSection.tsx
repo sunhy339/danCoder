@@ -993,17 +993,20 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
                 <div className="space-y-3 border-t border-zinc-200/80 pt-3">
                   <div>
                     <label className="mb-1 block text-[11.5px] font-medium text-zinc-700">图片 API 协议</label>
-                    <select
+                    <Dropdown
                       value={provImageProto}
-                      onChange={(e) =>
-                        setProvImageProto(e.target.value as "openai-images" | "gemini" | "openai-chat")
+                      onChange={(v) =>
+                        setProvImageProto(v as "openai-images" | "gemini" | "openai-chat")
                       }
-                      className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
-                    >
-                      <option value="openai-images">OpenAI 兼容 Images (/images/generations)</option>
-                      <option value="gemini">Google Gemini 原生生图 (:generateContent)</option>
-                      <option value="openai-chat">Chat Completions 多模态中转 (/chat/completions)</option>
-                    </select>
+                      maxWidthClass="max-w-none"
+                      triggerClassName="rounded-lg border-zinc-200 bg-white px-3 py-1.5 text-[12px] text-zinc-800 font-normal"
+                      menuClassName="w-[340px]"
+                      options={[
+                        { value: "openai-images", label: "OpenAI 兼容 Images (/images/generations)" },
+                        { value: "gemini", label: "Google Gemini 原生生图 (:generateContent)" },
+                        { value: "openai-chat", label: "Chat Completions 多模态中转 (/chat/completions)" },
+                      ]}
+                    />
                     <p className="mt-1 text-[11px] text-zinc-400">
                       选择服务商支持的图片 API 格式；使用中转站时以中转站对外提供的格式为准。
                     </p>
