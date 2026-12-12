@@ -16,6 +16,17 @@ it('refreshes cached previews when optional titles appear or disappear externall
     const manual = path.join(dir, 'title.txt');
     const auto = path.join(dir, 'auto-title.txt');
     expect(preview()).toBe('original');
+    const reads = vi.spyOn(fs, 'readFileSync');
+    try {
+      SessionStore.setAutoTitle(root, 'session', 'generated');
+      expect(preview()).toBe('generated');
+      SessionStore.renameSession(root, 'session', 'renamed');
+      expect(preview()).toBe('renamed');
+      expect(reads.mock.calls.some(([file]) => file === path.join(dir, 'session.jsonl'))).toBe(false);
+    } finally {
+      reads.mockRestore();
+    }
+    fs.unlinkSync(manual);
     fs.writeFileSync(auto, 'automatic');
     expect(preview()).toBe('automatic');
     fs.writeFileSync(manual, 'custom');

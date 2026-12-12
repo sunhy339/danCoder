@@ -26,6 +26,8 @@ interface SessionSummaryCacheEntry {
   titleSize: number;
   autoTitleMtimeMs: number;
   autoTitleSize: number;
+  titleDirty?: boolean;
+  messagePreview: string;
   info: SessionSummaryInfo;
 }
 
@@ -33,7 +35,7 @@ const SESSION_SUMMARY_CACHE_MAX = 500;
 const sessionSummaryCache = new Map<string, SessionSummaryCacheEntry>();
 
 function setSessionSummaryCache(key: string, entry: SessionSummaryCacheEntry): void {
-  if (sessionSummaryCache.size >= SESSION_SUMMARY_CACHE_MAX) {
+  if (sessionSummaryCache.size >= SESSION_SUMMARY_CACHE_MAX && !sessionSummaryCache.has(key)) {
     const oldestKey = sessionSummaryCache.keys().next().value;
     if (oldestKey !== undefined) sessionSummaryCache.delete(oldestKey);
   }
@@ -305,10 +307,10 @@ export class SessionStore {
       const autoTitleSize = autoStat?.size ?? -1;
 
       const cached = sessionSummaryCache.get(jsonlPath);
+      const history = cached && cached.jsonlMtimeMs === jsonlStat.mtimeMs && cached.jsonlSize === jsonlStat.size
+        ? cached : undefined;
       if (
-        cached &&
-        cached.jsonlMtimeMs === jsonlStat.mtimeMs &&
-        cached.jsonlSize === jsonlStat.size &&
+        history && cached && !cached.titleDirty &&
         cached.titleMtimeMs === titleMtimeMs &&
         cached.titleSize === titleSize &&
         cached.autoTitleMtimeMs === autoTitleMtimeMs &&
@@ -321,10 +323,10 @@ export class SessionStore {
       }
 
       try {
-        const lines = fs.readFileSync(jsonlPath, "utf8").split(/\r?\n/).filter(Boolean);
-        let createdAt = 0;
-        let messageCount = 0;
-        let preview = "";
+        const lines = history ? [] : fs.readFileSync(jsonlPath, "utf8").split(/\r?\n/).filter(Boolean);
+        let createdAt = history?.info.createdAt ?? 0;
+        let messageCount = history?.info.messageCount ?? 0;
+        let preview = history?.messagePreview ?? "";
         for (const l of lines) {
           let rec: SessionRecord;
           try {
@@ -394,6 +396,7 @@ export class SessionStore {
           titleSize,
           autoTitleMtimeMs,
           autoTitleSize,
+          messagePreview: preview,
           info,
         });
         if (!includeEmpty && messageCount === 0) continue;
@@ -413,7 +416,8 @@ export class SessionStore {
     const root = path.resolve(sessionsRoot);
     if (!dir.startsWith(root + path.sep) || !fs.existsSync(dir)) return false;
     fs.writeFileSync(path.join(dir, "title.txt"), cleanTitle, "utf8");
-    sessionSummaryCache.delete(path.join(dir, "session.jsonl"));
+    const cached = sessionSummaryCache.get(path.join(dir, "session.jsonl"));
+    if (cached) cached.titleDirty = true;
     return true;
   }
 
@@ -458,7 +462,8 @@ export class SessionStore {
     if (!dir.startsWith(root + path.sep) || !fs.existsSync(dir)) return false;
     if (SessionStore.hasManualTitle(sessionsRoot, cleanId)) return false;
     fs.writeFileSync(path.join(dir, "auto-title.txt"), cleanTitle, "utf8");
-    sessionSummaryCache.delete(path.join(dir, "session.jsonl"));
+    const cached = sessionSummaryCache.get(path.join(dir, "session.jsonl"));
+    if (cached) cached.titleDirty = true;
     return true;
   }
 
