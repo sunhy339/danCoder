@@ -124,6 +124,27 @@ describe("Block 6: Frontend ChatStore & Authoritative State Sync", () => {
     expect(before.timelinesBySession[sessionId]![0]).toMatchObject({ output: "old" });
   });
 
+  it("finishes parallel tools independently and keeps refreshes for unknown calls", () => {
+    const store = new ChatStore();
+    const sessionId = "sess_a";
+    for (const callId of ["a", "b"]) {
+      store.applyServerEvent({ type: "tool_start", sessionId, callId, toolName: "test" });
+    }
+    let refreshes = 0;
+    const end = (callId: string) => store.applyServerEvent(
+      { type: "tool_end", sessionId, callId, isError: true, durationMs: 42, summary: "failed" },
+      { onRefreshState: () => { refreshes++; } },
+    );
+    const before = store.getSnapshot();
+    end("unknown");
+    expect(store.getSnapshot()).toBe(before);
+    end("a");
+    const items = store.getSnapshot().timelinesBySession[sessionId]!;
+    expect(items[0]).toMatchObject({ status: "error", output: "failed", durationMs: 42 });
+    expect(items[1]).toBe(before.timelinesBySession[sessionId]![1]);
+    expect(refreshes).toBe(2);
+  });
+
   it("publishes speed and timeline together once per delta", () => {
     const store = new ChatStore();
     const snapshots: ReturnType<typeof store.getSnapshot>[] = [];

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { appendStreamText } from "./streamText";
+import { appendStreamText, updateTool } from "./streamText";
 import type { AppNotification, AppState, TimelineItem } from "../types";
 
 export type ConnectionStatus = "connecting" | "connected" | "reconnecting";
@@ -588,41 +588,28 @@ export class ChatStore {
       }
       case "tool_output_delta": {
         const MAX_STREAM_OUT = 65_536;
-        updateTarget((prev) => {
-          for (let i = prev.length - 1; i >= 0; i--) {
-            const it = prev[i]!;
-            if (it.kind !== "tool" || it.callId !== ev.callId) continue;
-            const combined = it.output + String(ev.chunk ?? "");
-            const output = combined.length > MAX_STREAM_OUT
-              ? `...[earlier output truncated]\n${combined.slice(-MAX_STREAM_OUT)}` : combined;
-            const next = prev.slice();
-            next[i] = { ...it, output };
-            return next;
-          }
-          return prev;
-        });
+        updateTarget((prev) => updateTool(prev, ev.callId, (it) => {
+          const combined = it.output + String(ev.chunk ?? "");
+          const output = combined.length > MAX_STREAM_OUT
+            ? `...[earlier output truncated]\n${combined.slice(-MAX_STREAM_OUT)}` : combined;
+          return { ...it, output };
+        }));
         break;
       }
       case "tool_end": {
         const endNow = Date.now();
-        updateTarget((prev) =>
-          prev.map((it) =>
-            it.kind === "tool" && it.callId === ev.callId
-              ? {
-                  ...it,
-                  status: ev.isError ? "error" : "ok",
-                  output: ev.output || ev.summary || "",
-                  diff: ev.diff,
-                  durationMs:
-                    typeof ev.durationMs === "number" && ev.durationMs > 0
-                      ? ev.durationMs
-                      : (it as { startedAt?: number }).startedAt
-                        ? Math.max(1, endNow - ((it as { startedAt?: number }).startedAt ?? endNow))
-                        : it.durationMs,
-                }
-              : it,
-          ),
-        );
+        updateTarget((prev) => updateTool(prev, ev.callId, (it) => {
+          const { startedAt } = it as { startedAt?: number };
+          return {
+            ...it,
+            status: ev.isError ? "error" : "ok",
+            output: ev.output || ev.summary || "",
+            diff: ev.diff,
+            durationMs: typeof ev.durationMs === "number" && ev.durationMs > 0
+              ? ev.durationMs
+              : startedAt ? Math.max(1, endNow - startedAt) : it.durationMs,
+          };
+        }));
         callbacks?.onRefreshState?.();
         break;
       }
