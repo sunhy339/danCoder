@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { SubagentQueue } from "./subagentQueue.js";
 import { execFileSync } from "node:child_process";
 import { z } from "zod";
 import type {
@@ -131,6 +132,9 @@ function runGitSync(args: string[], cwd: string): { ok: boolean; out: string } {
  */
 export class SubagentRunner {
   private agents = new Map<string, SubagentRecord>();
+  private runningCount = () => [...this.agents.values()].filter(a => a.status === "running").length;
+  private limit = () => Math.max(1, Math.min(16, this.deps.config.maxConcurrentSubagents ?? 4));
+  private queue = new SubagentQueue(() => this.runningCount() < this.limit());
   readonly teamHub = new TeamCollaborationHub();
 
   constructor(private readonly deps: SubagentDependencies) {}
@@ -491,8 +495,7 @@ export class SubagentRunner {
         };
       }
     }
-    const maxConcurrent = Math.max(1, Math.min(16, this.deps.config.maxConcurrentSubagents ?? 4));
-    const runningCount = [...this.agents.values()].filter((a) => a.status === "running").length;
+    const maxConcurrent = this.limit(), runningCount = this.runningCount();
     if (runningCount >= maxConcurrent) {
       return {
         ok: false,
@@ -525,6 +528,7 @@ export class SubagentRunner {
         return rec.lastOutput;
       } finally {
         rec.activePromise = null;
+        queueMicrotask(() => this.queue.drain());
         options?.abortSignal?.removeEventListener("abort", onAbort);
         this.persistIndex();
       }
@@ -539,6 +543,7 @@ export class SubagentRunner {
   }
 
   abortAll(): void {
+    this.queue.cancelAll();
     for (const rec of this.agents.values()) {
       if (rec.status === "running") {
         rec.abortController.abort();
@@ -793,7 +798,7 @@ export class SubagentRunner {
           max_steps: { type: "integer", description: "Max ReAct steps (default 10, max 20)" },
           background: {
             type: "boolean",
-            description: "If true, runs asynchronously in background and returns agent_id immediately",
+            description: "If true, returns agent_id once a slot opens and execution starts. Requests wait up to 60s when busy.",
           },
           use_worktree: {
             type: "boolean",
@@ -802,15 +807,8 @@ export class SubagentRunner {
         },
         required: ["role", "task"],
       },
-      execute: async (args, ctx) => {
-        const maxConcurrent = Math.max(1, Math.min(16, this.deps.config.maxConcurrentSubagents ?? 4));
-        const runningCount = [...this.agents.values()].filter((a) => a.status === "running").length;
-        if (runningCount >= maxConcurrent) {
-          return {
-            output: `Subagent concurrency limit reached (${runningCount}/${maxConcurrent} running). Call check_subagent(wait=true) to collect finished subagents before spawning more.`,
-            isError: true,
-          };
-        }
+      execute: (args, ctx) => this.queue.run(ctx.abortSignal, async () => {
+        const runningCount = this.runningCount();
         const matchedRole = listAllAgentRoles(this.deps.config.workspaceRoot).find(
           (r) =>
             r.id.toLowerCase() === args.role.trim().toLowerCase() ||
@@ -1058,6 +1056,7 @@ export class SubagentRunner {
             return record.lastOutput;
           } finally {
             record.activePromise = null;
+            queueMicrotask(() => this.queue.drain());
             if (!args.background) {
               ctx.abortSignal?.removeEventListener("abort", onParentAbort);
             } else if (!record.notified && this.deps.onBackgroundComplete) {
@@ -1102,7 +1101,7 @@ export class SubagentRunner {
 
         const report = await promise;
         return { output: report, isError: record.status === "error" };
-      },
+      }),
     };
 
     const checkTool: ToolDefinition<{ agent_id: string; wait?: boolean }> = {
