@@ -103,6 +103,19 @@ describe("Block 6: Frontend ChatStore & Authoritative State Sync", () => {
     expect(store.getSnapshot().agentStatus.state).toBe("thinking");
   });
 
+  it("updates the active stream behind newer items without mutating the old snapshot", () => {
+    const store = new ChatStore();
+    const event = { type: "text_delta", sessionId: "sess_a", delta: "A" };
+    store.applyServerEvent(event);
+    store.setSessionTimeline("sess_a", items => [...items, { id: "later", kind: "user", text: "next", timestamp: 1 }]);
+    const before = store.getSnapshot().timelinesBySession.sess_a!;
+    store.applyServerEvent({ ...event, delta: "B" });
+    const after = store.getSnapshot().timelinesBySession.sess_a!;
+    expect(before[0]).toMatchObject({ text: "A" });
+    expect(after[0]).toMatchObject({ text: "AB" });
+    expect(after[1]).toBe(before[1]);
+  });
+
   it("reduces streaming deltas, tool events, and routes events strictly by sessionId", () => {
     const store = new ChatStore();
     store.applyAuthoritativeState(makeAppState({ timeline: [] }));

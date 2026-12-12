@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { appendStreamText } from "./streamText";
 import type { AppNotification, AppState, TimelineItem } from "../types";
 
 export type ConnectionStatus = "connecting" | "connected" | "reconnecting";
@@ -511,9 +512,7 @@ export class ChatStore {
             { id, kind: "thinking", text: delta, streaming: true, startedAt: Date.now() },
           ]);
         } else {
-          updateTarget((prev) =>
-            prev.map((it) => (it.id === curId && it.kind === "thinking" ? { ...it, text: it.text + delta } : it)),
-          );
+          updateTarget((prev) => appendStreamText(prev, curId, "thinking", delta));
         }
         break;
       }
@@ -540,9 +539,7 @@ export class ChatStore {
           cur.activeStepStreamIds.add(id);
           updateTarget((prev) => [...prev, { id, kind: "assistant", text: delta, timestamp: Date.now() }]);
         } else {
-          updateTarget((prev) =>
-            prev.map((it) => (it.id === curId && it.kind === "assistant" ? { ...it, text: it.text + delta } : it)),
-          );
+          updateTarget((prev) => appendStreamText(prev, curId, "assistant", delta));
         }
         break;
       }
