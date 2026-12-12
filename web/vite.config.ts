@@ -20,9 +20,7 @@ export default defineConfig({
           if (id.includes("@xterm")) {
             return "vendor-xterm";
           }
-          if (id.includes("mermaid") || id.includes("cytoscape") || id.includes("d3-") || id.includes("dagre") || id.includes("elkjs")) {
-            return "vendor-mermaid";
-          }
+          // Let Mermaid's dynamic imports split renderers by diagram type.
           if (
             id.includes("react-markdown") ||
             id.includes("remark-") ||
