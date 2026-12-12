@@ -4,6 +4,28 @@ import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { SessionStore } from '../sessionStore.js';
 
+it('forks a multi-block history without sharing messages or changing parent metadata', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-fork-'));
+  try {
+    const parent = new SessionStore(root, root, 'test');
+    const content = '中文'.repeat(30000);
+    parent.appendMessage({ role: 'user', content });
+    parent.appendMessage({ role: 'assistant', content });
+    const branch = parent.fork('alternative');
+    expect(branch.sessionId).not.toBe(parent.sessionId);
+    expect(branch.getRecords()[0]).toMatchObject({ sessionId: branch.sessionId });
+    expect(parent.getRecords()[0]).toMatchObject({ sessionId: parent.sessionId });
+    expect(branch.getAllMessages()).toEqual(parent.getAllMessages());
+    expect(branch.getAllMessages()[0]).not.toBe(parent.getAllMessages()[0]);
+    branch.appendMessage({ role: 'user', content: 'new' });
+    const reload = (id: string) => new SessionStore(root, root, 'test', id);
+    expect(reload(branch.sessionId).getRecords().at(-1)).toMatchObject({ step: 3 });
+    expect(reload(parent.sessionId).getAllMessages()).toHaveLength(2);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it('preserves memory and disk on a failed rewind and retries across blocks', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-rewind-'));
   try {
