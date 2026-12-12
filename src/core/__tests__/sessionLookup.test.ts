@@ -4,6 +4,31 @@ import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { SessionStore } from '../sessionStore.js';
 
+it('refreshes cached previews when optional titles appear or disappear externally', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-titles-'));
+  try {
+    const dir = path.join(root, 'session');
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'session.jsonl'), JSON.stringify({
+      type: 'message', message: { role: 'user', content: 'original' },
+    }));
+    const preview = () => SessionStore.listSessions(root)[0]?.preview;
+    const manual = path.join(dir, 'title.txt');
+    const auto = path.join(dir, 'auto-title.txt');
+    expect(preview()).toBe('original');
+    fs.writeFileSync(auto, 'automatic');
+    expect(preview()).toBe('automatic');
+    fs.writeFileSync(manual, 'custom');
+    expect(preview()).toBe('custom');
+    fs.unlinkSync(manual);
+    expect(preview()).toBe('automatic');
+    fs.unlinkSync(auto);
+    expect(preview()).toBe('original');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it('locates an exact persisted session without listing or reading history', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-lookup-'));
   try {

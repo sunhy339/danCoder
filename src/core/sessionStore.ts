@@ -3,6 +3,14 @@ import path from "node:path";
 import crypto from "node:crypto";
 import type { ChatMessage, SessionRecord, TokenUsage } from "../contracts/types.js";
 
+function optionalTitleStat(file: string): fs.Stats | undefined {
+  try {
+    return fs.statSync(file, { throwIfNoEntry: false });
+  } catch {
+    return undefined;
+  }
+}
+
 export interface SessionSummaryInfo {
   sessionId: string;
   filePath: string;
@@ -288,26 +296,13 @@ export class SessionStore {
       }
 
       const titlePath = path.join(sessionDir, "title.txt");
-      let titleMtimeMs = -1;
-      let titleSize = -1;
-      try {
-        const titleStat = fs.statSync(titlePath);
-        titleMtimeMs = titleStat.mtimeMs;
-        titleSize = titleStat.size;
-      } catch {
-        // title.txt does not exist
-      }
-
       const autoTitlePath = path.join(sessionDir, "auto-title.txt");
-      let autoTitleMtimeMs = -1;
-      let autoTitleSize = -1;
-      try {
-        const autoStat = fs.statSync(autoTitlePath);
-        autoTitleMtimeMs = autoStat.mtimeMs;
-        autoTitleSize = autoStat.size;
-      } catch {
-        // auto-title.txt does not exist
-      }
+      const titleStat = optionalTitleStat(titlePath);
+      const autoStat = optionalTitleStat(autoTitlePath);
+      const titleMtimeMs = titleStat?.mtimeMs ?? -1;
+      const titleSize = titleStat?.size ?? -1;
+      const autoTitleMtimeMs = autoStat?.mtimeMs ?? -1;
+      const autoTitleSize = autoStat?.size ?? -1;
 
       const cached = sessionSummaryCache.get(jsonlPath);
       if (
