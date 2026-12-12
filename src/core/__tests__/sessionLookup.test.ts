@@ -4,6 +4,31 @@ import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { SessionStore } from '../sessionStore.js';
 
+it('keeps usage snapshots independent across append, reload and rewind', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-usage-'));
+  try {
+    const store = new SessionStore(root, root, 'test');
+    const usage = { promptTokens: 3, completionTokens: 2, totalTokens: 5, cachedTokens: 1 };
+    store.appendMessage({ role: 'assistant', content: 'a' }, usage);
+    const checkpoint = store.getRecordCount();
+    store.getCumulativeUsage().totalTokens = 999;
+    store.appendNotice('ignored');
+    store.appendMessage({ role: 'assistant', content: 'b' }, usage);
+    const total = { promptTokens: 6, completionTokens: 4, totalTokens: 10, cachedTokens: 2 };
+    expect(store.getCumulativeUsage()).toEqual(total);
+    const restored = new SessionStore(root, root, 'test', store.sessionId);
+    expect(restored.getCumulativeUsage()).toEqual(total);
+    restored.truncateToRecordCount(checkpoint);
+    expect(restored.getCumulativeUsage()).toEqual(usage);
+    restored.appendToolResults([{ role: 'tool', content: 'result' }]);
+    restored.appendSummaryAnchor('summary');
+    expect(restored.getRecords().at(-1)).toMatchObject({ compactedUpToIndex: 2 });
+    expect(restored.getCumulativeUsage()).toEqual(usage);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it('uses only the newest summary and restores the previous one after rewind', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-anchor-'));
   try {

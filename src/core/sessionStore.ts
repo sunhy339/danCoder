@@ -52,6 +52,8 @@ export class SessionStore {
   readonly outputsDir: string;
   private records: SessionRecord[] = [];
   private stepCounter = 0;
+  private messageCount = 0;
+  private usage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0 };
   private persisted = false;
 
   constructor(
@@ -107,9 +109,7 @@ export class SessionStore {
       try {
         const parsed = JSON.parse(trimmed) as SessionRecord;
         this.records.push(parsed);
-        if (parsed.type === "message" && parsed.step > this.stepCounter) {
-          this.stepCounter = parsed.step;
-        }
+        this.trackMessage(parsed);
       } catch {
         // Skip corrupted trailing line from an unclean crash
       }
@@ -122,16 +122,15 @@ export class SessionStore {
     this.ensurePersisted();
     fs.appendFileSync(this.jsonlPath, lines, "utf8");
     this.records.push(...records);
+    for (const record of records) this.trackMessage(record);
   }
 
   appendMessage(message: ChatMessage, usage?: TokenUsage): void {
     this.appendRecord(this.messageRecord(message, this.stepCounter + 1, usage));
-    this.stepCounter++;
   }
 
   appendToolResults(messages: readonly ChatMessage[]): void {
     this.appendRecord(...messages.map((message, i) => this.messageRecord(message, this.stepCounter + i + 1)));
-    this.stepCounter += messages.length;
   }
 
   private messageRecord(message: ChatMessage, step: number, usage?: TokenUsage): SessionRecord {
@@ -140,8 +139,7 @@ export class SessionStore {
   }
 
   appendSummaryAnchor(summary: string): void {
-    let msgCount = 0;
-    for (const record of this.records) if (record.type === "message") msgCount++;
+    const msgCount = this.messageCount;
     this.appendRecord({
       type: "summary_anchor",
       summary,
@@ -176,11 +174,9 @@ export class SessionStore {
     const safeCount = Math.max(1, Math.min(count, this.records.length));
     this.records = this.records.slice(0, safeCount);
     this.stepCounter = 0;
-    for (const rec of this.records) {
-      if (rec.type === "message" && rec.step > this.stepCounter) {
-        this.stepCounter = rec.step;
-      }
-    }
+    this.messageCount = 0;
+    this.usage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0 };
+    for (const rec of this.records) this.trackMessage(rec);
     if (this.persisted) {
       const content = this.records.map((r) => JSON.stringify(r)).join("\n") + "\n";
       const tmpPath = `${this.jsonlPath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
@@ -197,22 +193,19 @@ export class SessionStore {
     return out;
   }
 
+  private trackMessage(record: SessionRecord): void {
+    if (record.type !== "message") return;
+    this.messageCount++;
+    if (record.step > this.stepCounter) this.stepCounter = record.step;
+    if (!record.usage) return;
+    this.usage.promptTokens += record.usage.promptTokens ?? 0;
+    this.usage.completionTokens += record.usage.completionTokens ?? 0;
+    this.usage.totalTokens += record.usage.totalTokens ?? 0;
+    this.usage.cachedTokens += record.usage.cachedTokens ?? 0;
+  }
+
   getCumulativeUsage(): TokenUsage {
-    const total: TokenUsage = {
-      promptTokens: 0,
-      completionTokens: 0,
-      totalTokens: 0,
-      cachedTokens: 0,
-    };
-    for (const rec of this.records) {
-      if (rec.type === "message" && rec.usage) {
-        total.promptTokens += rec.usage.promptTokens ?? 0;
-        total.completionTokens += rec.usage.completionTokens ?? 0;
-        total.totalTokens += rec.usage.totalTokens ?? 0;
-        total.cachedTokens = (total.cachedTokens ?? 0) + (rec.usage.cachedTokens ?? 0);
-      }
-    }
-    return total;
+    return { ...this.usage };
   }
 
   /**
