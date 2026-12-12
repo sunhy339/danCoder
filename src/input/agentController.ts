@@ -1026,8 +1026,7 @@ export class AgentController {
     if (!targetId) return false;
 
     const draftHit = this.draftSessions.get(targetId);
-    const all = draftHit ? [] : SessionStore.listSessions(this.config.sessionsDir, true);
-    if (!draftHit && !all.some((s) => s.sessionId === targetId)) return false;
+    if (!draftHit && !SessionStore.hasSession(this.config.sessionsDir, targetId)) return false;
 
     this.rememberDraftSession(this.session);
     this.approvedContainerSubprojects.clear();

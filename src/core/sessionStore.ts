@@ -255,6 +255,22 @@ export class SessionStore {
     return reloaded;
   }
 
+  static hasSession(sessionsRoot: string, sessionId: string): boolean {
+    if (!sessionId || sessionId === "." || sessionId === ".." || /[\\/:\0]/.test(sessionId)) return false;
+    const dir = path.join(sessionsRoot, sessionId);
+    const file = path.join(dir, "session.jsonl");
+    try {
+      if (!fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return false;
+      // Match the exact directory entry even on case-insensitive filesystems.
+      if (path.basename(fs.realpathSync.native(dir)) !== sessionId) return false;
+      if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return false;
+      fs.accessSync(file, fs.constants.R_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   static listSessions(sessionsRoot: string, includeEmpty = false): SessionSummaryInfo[] {
     if (!fs.existsSync(sessionsRoot)) return [];
     const entries = fs.readdirSync(sessionsRoot, { withFileTypes: true });

@@ -148,12 +148,12 @@ export async function handleSessionAndSettingsRoutes(ctx: RouteContext): Promise
     sessionId: string,
   ): { sessionsDir: string; workspaceRoot: string } | null => {
     const curDir = controller.config.sessionsDir;
-    if (SessionStore.listSessions(curDir, true).some((s) => s.sessionId === sessionId)) {
+    if (SessionStore.hasSession(curDir, sessionId)) {
       return { sessionsDir: curDir, workspaceRoot: controller.config.workspaceRoot };
     }
     for (const ws of workspaceRegistry.list()) {
       const dir = getProjectSessionsDir(ws.path);
-      if (SessionStore.listSessions(dir, true).some((s) => s.sessionId === sessionId)) {
+      if (SessionStore.hasSession(dir, sessionId)) {
         return { sessionsDir: dir, workspaceRoot: ws.path };
       }
     }
@@ -182,7 +182,7 @@ export async function handleSessionAndSettingsRoutes(ctx: RouteContext): Promise
     if (!ok && !workspacePath) {
       for (const ws of workspaceRegistry.list()) {
         const sessionsDir = getProjectSessionsDir(ws.path);
-        const found = SessionStore.listSessions(sessionsDir, true).some((s) => s.sessionId === sessionId);
+        const found = SessionStore.hasSession(sessionsDir, sessionId);
         if (found) {
           controller.switchWorkspace(ws.path);
           ptyManager.setCwd(ws.path);
