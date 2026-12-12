@@ -4,6 +4,30 @@ import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { SessionStore } from '../sessionStore.js';
 
+it('appends a tool batch once, preserves order after reload and does not advance on failure', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-batch-'));
+  try {
+    const session = new SessionStore(root, root, 'test');
+    session.appendToolResults([]);
+    expect(session.isPersisted()).toBe(false);
+    session.appendMessage({ role: 'user', content: 'start' });
+    const batch = ['a', 'b'].map(toolCallId => ({ role: 'tool' as const, toolCallId, content: 'x\ny' }));
+    const append = vi.spyOn(fs, 'appendFileSync');
+    session.appendToolResults(batch);
+    expect(append).toHaveBeenCalledTimes(1);
+    append.mockImplementationOnce(() => { throw new Error('write failed'); });
+    expect(() => session.appendToolResults(batch)).toThrow('write failed');
+    expect(session.getAllMessages()).toHaveLength(3);
+    session.appendMessage({ role: 'user', content: 'next' });
+    const restored = new SessionStore(root, root, 'test', session.sessionId);
+    expect(restored.getAllMessages().slice(1, 3)).toMatchObject(batch);
+    expect(restored.getRecords().flatMap(r => r.type === 'message' ? [r.step] : [])).toEqual([1, 2, 3, 4]);
+  } finally {
+    vi.restoreAllMocks();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it('refreshes cached previews when optional titles appear or disappear externally', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-titles-'));
   try {

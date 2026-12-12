@@ -1112,18 +1112,13 @@ export class ReActLoop {
         const callById = new Map(stepResult.toolCalls.map((tc) => [tc.id, tc]));
         const hoistedImages: ImageAttachment[] = [];
         const hoistedImageSources: string[] = [];
+        session.appendToolResults(resultsToPersist.map(res => ({
+          role: "tool", toolCallId: res.callId, toolName: res.toolName,
+          content: res.content, isError: res.isError, truncatedRef: res.truncatedRef,
+          durationMs: res.durationMs, diff: res.diff,
+        })));
         for (const res of resultsToPersist) {
           answeredIds.add(res.callId);
-          session.appendMessage({
-            role: "tool",
-            toolCallId: res.callId,
-            toolName: res.toolName,
-            content: res.content,
-            isError: res.isError,
-            truncatedRef: res.truncatedRef,
-            durationMs: res.durationMs,
-            diff: res.diff,
-          });
           if (res.images && res.images.length > 0 && hoistedImages.length < 4) {
             for (const img of res.images) {
               if (hoistedImages.length >= 4) break;

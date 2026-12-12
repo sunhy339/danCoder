@@ -116,21 +116,27 @@ export class SessionStore {
     }
   }
 
-  private appendRecord(record: SessionRecord): void {
+  private appendRecord(...records: SessionRecord[]): void {
+    if (!records.length) return;
+    const lines = records.map(record => JSON.stringify(record)).join("\n") + "\n";
     this.ensurePersisted();
-    this.records.push(record);
-    fs.appendFileSync(this.jsonlPath, JSON.stringify(record) + "\n", "utf8");
+    fs.appendFileSync(this.jsonlPath, lines, "utf8");
+    this.records.push(...records);
   }
 
   appendMessage(message: ChatMessage, usage?: TokenUsage): void {
-    this.stepCounter += 1;
-    this.appendRecord({
-      type: "message",
-      step: this.stepCounter,
-      message: { ...message, timestamp: message.timestamp ?? Date.now() },
-      usage,
-      timestamp: Date.now(),
-    });
+    this.appendRecord(this.messageRecord(message, this.stepCounter + 1, usage));
+    this.stepCounter++;
+  }
+
+  appendToolResults(messages: readonly ChatMessage[]): void {
+    this.appendRecord(...messages.map((message, i) => this.messageRecord(message, this.stepCounter + i + 1)));
+    this.stepCounter += messages.length;
+  }
+
+  private messageRecord(message: ChatMessage, step: number, usage?: TokenUsage): SessionRecord {
+    const timestamp = Date.now();
+    return { type: "message", step, message: { ...message, timestamp: message.timestamp ?? timestamp }, usage, timestamp };
   }
 
   appendSummaryAnchor(summary: string): void {
