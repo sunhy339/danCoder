@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { sessionLines } from "./sessionLines.js";
 import type { ChatMessage, SessionRecord, TokenUsage } from "../contracts/types.js";
 
 function optionalTitleStat(file: string): fs.Stats | undefined {
@@ -102,8 +103,7 @@ export class SessionStore {
   }
 
   private loadExisting(): void {
-    const raw = fs.readFileSync(this.jsonlPath, "utf8");
-    for (const line of raw.split(/\r?\n/)) {
+    for (const line of sessionLines(this.jsonlPath)) {
       const trimmed = line.trim();
       if (!trimmed) continue;
       try {
@@ -313,11 +313,12 @@ export class SessionStore {
       }
 
       try {
-        const lines = history ? [] : fs.readFileSync(jsonlPath, "utf8").split(/\r?\n/).filter(Boolean);
+        const lines = history ? [] : sessionLines(jsonlPath, jsonlStat.size);
         let createdAt = history?.info.createdAt ?? 0;
         let messageCount = history?.info.messageCount ?? 0;
         let preview = history?.messagePreview ?? "";
         for (const l of lines) {
+          if (!l || l === "\r") continue;
           let rec: SessionRecord;
           try {
             rec = JSON.parse(l) as SessionRecord;

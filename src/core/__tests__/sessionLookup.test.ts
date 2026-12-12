@@ -4,6 +4,23 @@ import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { SessionStore } from '../sessionStore.js';
 
+it('reads split UTF-8, CRLF, damaged lines and an unterminated final message in large logs', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-lines-'));
+  try {
+    const dir = path.join(root, 'session');
+    fs.mkdirSync(dir);
+    const line = (content: string) => JSON.stringify({ type: 'message', message: { role: 'user', content } });
+    const prefix = line('').indexOf('"content":"') + '"content":"'.length;
+    const text = 'a'.repeat(256 * 1024 - prefix - 1) + '中文';
+    fs.writeFileSync(path.join(dir, 'session.jsonl'), [line(text), '', '{broken', line('last')].join('\r\n'));
+    const store = new SessionStore(root, root, 'test', 'session');
+    expect(store.getAllMessages().map(m => m.content)).toEqual([text, 'last']);
+    expect(SessionStore.listSessions(root)[0]?.messageCount).toBe(2);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it('keeps usage snapshots independent across append, reload and rewind', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-usage-'));
   try {
