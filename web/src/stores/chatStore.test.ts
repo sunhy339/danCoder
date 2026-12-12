@@ -103,6 +103,27 @@ describe("Block 6: Frontend ChatStore & Authoritative State Sync", () => {
     expect(store.getSnapshot().agentStatus.state).toBe("thinking");
   });
 
+  it("isolates interleaved tool logs, keeps the newest output and ignores unknown calls", () => {
+    const store = new ChatStore();
+    const sessionId = "sess_a";
+    for (const callId of ["a", "b"]) {
+      store.applyServerEvent({ type: "tool_start", sessionId, callId, toolName: "test" });
+    }
+    const push = (callId: string, chunk: string) =>
+      store.applyServerEvent({ type: "tool_output_delta", sessionId, callId, chunk });
+    push("a", "old");
+    push("b", "other");
+    const before = store.getSnapshot();
+    push("missing", "ignored");
+    expect(store.getSnapshot()).toBe(before);
+    const tail = "x".repeat(65_536);
+    push("a", tail);
+    const after = store.getSnapshot().timelinesBySession[sessionId]!;
+    expect(after[0]).toMatchObject({ output: `...[earlier output truncated]\n${tail}` });
+    expect(after[1]).toBe(before.timelinesBySession[sessionId]![1]);
+    expect(before.timelinesBySession[sessionId]![0]).toMatchObject({ output: "old" });
+  });
+
   it("publishes speed and timeline together once per delta", () => {
     const store = new ChatStore();
     const snapshots: ReturnType<typeof store.getSnapshot>[] = [];

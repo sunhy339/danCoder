@@ -588,17 +588,19 @@ export class ChatStore {
       }
       case "tool_output_delta": {
         const MAX_STREAM_OUT = 65_536;
-        updateTarget((prev) =>
-          prev.map((it) => {
-            if (it.kind !== "tool" || it.callId !== ev.callId) return it;
+        updateTarget((prev) => {
+          for (let i = prev.length - 1; i >= 0; i--) {
+            const it = prev[i]!;
+            if (it.kind !== "tool" || it.callId !== ev.callId) continue;
             const combined = it.output + String(ev.chunk ?? "");
-            const bounded =
-              combined.length > MAX_STREAM_OUT
-                ? `...[earlier output truncated]\n${combined.slice(-MAX_STREAM_OUT)}`
-                : combined;
-            return { ...it, output: bounded };
-          }),
-        );
+            const output = combined.length > MAX_STREAM_OUT
+              ? `...[earlier output truncated]\n${combined.slice(-MAX_STREAM_OUT)}` : combined;
+            const next = prev.slice();
+            next[i] = { ...it, output };
+            return next;
+          }
+          return prev;
+        });
         break;
       }
       case "tool_end": {
