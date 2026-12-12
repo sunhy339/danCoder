@@ -16,9 +16,9 @@ export interface UseAppSseParams {
 
 export function useAppSse({ setModels, setWorkspaces, notifyUserIfEnabled }: UseAppSseParams) {
   const refreshState = useCallback(
-    async (forceHydrate = false, scope: 'state' | 'all' = 'all') => {
-      const stateRequest = fetch("/api/state");
-      if (scope === 'all') void fetch("/api/models")
+    async (forceHydrate = false, scope: 'state' | 'all' = 'all', signal?: AbortSignal) => {
+      const stateRequest = fetch("/api/state", { signal });
+      if (scope === 'all') void fetch("/api/models", { signal })
         .then((r) => (r.ok ? r.json() : null))
         .then((d: { models?: string[] } | null) => {
           if (Array.isArray(d?.models)) setModels(d.models);
@@ -26,7 +26,7 @@ export function useAppSse({ setModels, setWorkspaces, notifyUserIfEnabled }: Use
         .catch(() => {});
       const res = await stateRequest;
       const data = (await res.json()) as AppState;
-      chatStore.applyAuthoritativeState(data, { forceHydrate });
+      if (!signal?.aborted) chatStore.applyAuthoritativeState(data, { forceHydrate });
       return data;
     },
     [setModels],
@@ -47,7 +47,7 @@ export function useAppSse({ setModels, setWorkspaces, notifyUserIfEnabled }: Use
       })
       .catch(() => {});
 
-    const refresh = stateRefresh((scope) => void refreshState(false, scope));
+    const refresh = stateRefresh((scope, signal) => refreshState(false, scope, signal));
     const batch = textBatch((ev) => chatStore.applyServerEvent(ev, {
       onRefreshState: ev.type === "tool_end" ? refresh.afterTool : refresh.now,
       onNotify: notifyUserIfEnabled,

@@ -1,18 +1,41 @@
-export function stateRefresh(refresh: (scope: 'state' | 'all') => void) {
+export function stateRefresh(refresh: (scope: 'state' | 'all', signal?: AbortSignal) => Promise<unknown>) {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let active: AbortController | undefined;
+  let pending = false;
   function cancel() {
     clearTimeout(timer);
     timer = undefined;
+    pending = false;
+    active?.abort();
+    active = undefined;
+  }
+  async function run(scope: 'state' | 'all') {
+    const request = new AbortController();
+    active = request;
+    try {
+      await refresh(scope, request.signal);
+    } catch (error) {
+      if (!request.signal.aborted) console.warn('State refresh failed', error);
+    } finally {
+      if (active === request) {
+        active = undefined;
+        if (pending) {
+          pending = false;
+          void run('state');
+        }
+      }
+    }
   }
   function now() {
     cancel();
-    refresh('all');
+    void run('all');
   }
   function afterTool() {
-    // Keep the first deadline so continuous completions cannot starve the UI.
+    if (pending) return;
     timer ??= setTimeout(() => {
       timer = undefined;
-      refresh('state');
+      if (active) pending = true;
+      else void run('state');
     }, 50);
   }
   return { afterTool, now, cancel };
