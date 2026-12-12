@@ -1,4 +1,4 @@
-export function stateRefresh(refresh: () => void) {
+export function stateRefresh(refresh: (scope: 'state' | 'all') => void) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   function cancel() {
     clearTimeout(timer);
@@ -6,11 +6,14 @@ export function stateRefresh(refresh: () => void) {
   }
   function now() {
     cancel();
-    refresh();
+    refresh('all');
   }
   function afterTool() {
     // Keep the first deadline so continuous completions cannot starve the UI.
-    timer ??= setTimeout(now, 50);
+    timer ??= setTimeout(() => {
+      timer = undefined;
+      refresh('state');
+    }, 50);
   }
   return { afterTool, now, cancel };
 }

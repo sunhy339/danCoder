@@ -16,9 +16,9 @@ export interface UseAppSseParams {
 
 export function useAppSse({ setModels, setWorkspaces, notifyUserIfEnabled }: UseAppSseParams) {
   const refreshState = useCallback(
-    async (forceHydrate = false) => {
+    async (forceHydrate = false, scope: 'state' | 'all' = 'all') => {
       const stateRequest = fetch("/api/state");
-      void fetch("/api/models")
+      if (scope === 'all') void fetch("/api/models")
         .then((r) => (r.ok ? r.json() : null))
         .then((d: { models?: string[] } | null) => {
           if (Array.isArray(d?.models)) setModels(d.models);
@@ -47,7 +47,7 @@ export function useAppSse({ setModels, setWorkspaces, notifyUserIfEnabled }: Use
       })
       .catch(() => {});
 
-    const refresh = stateRefresh(() => void refreshState(false));
+    const refresh = stateRefresh((scope) => void refreshState(false, scope));
     const batch = textBatch((ev) => chatStore.applyServerEvent(ev, {
       onRefreshState: ev.type === "tool_end" ? refresh.afterTool : refresh.now,
       onNotify: notifyUserIfEnabled,

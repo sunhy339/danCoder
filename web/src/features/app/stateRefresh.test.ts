@@ -14,7 +14,9 @@ it('coalesces ten tool completions without extending the first deadline', () => 
   expect(refresh).toHaveBeenCalledTimes(1);
   queue.afterTool();
   vi.advanceTimersByTime(50);
-  expect(refresh).toHaveBeenCalledTimes(2);
+  expect(refresh.mock.calls).toEqual([['state'], ['state']]);
+  queue.now();
+  expect(refresh).toHaveBeenLastCalledWith('all');
 });
 
 it('immediate sync supersedes pending work and cleanup cancels later requests', () => {
