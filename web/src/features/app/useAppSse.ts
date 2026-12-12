@@ -17,15 +17,16 @@ export interface UseAppSseParams {
 export function useAppSse({ setModels, setWorkspaces, notifyUserIfEnabled }: UseAppSseParams) {
   const refreshState = useCallback(
     async (forceHydrate = false) => {
-      const res = await fetch("/api/state");
-      const data = (await res.json()) as AppState;
-      chatStore.applyAuthoritativeState(data, { forceHydrate });
+      const stateRequest = fetch("/api/state");
       void fetch("/api/models")
         .then((r) => (r.ok ? r.json() : null))
         .then((d: { models?: string[] } | null) => {
           if (Array.isArray(d?.models)) setModels(d.models);
         })
         .catch(() => {});
+      const res = await stateRequest;
+      const data = (await res.json()) as AppState;
+      chatStore.applyAuthoritativeState(data, { forceHydrate });
       return data;
     },
     [setModels],
@@ -33,12 +34,6 @@ export function useAppSse({ setModels, setWorkspaces, notifyUserIfEnabled }: Use
 
   useEffect(() => {
     void refreshState(true);
-    void fetch("/api/models")
-      .then((r) => r.json())
-      .then((d: { models?: string[] }) => {
-        if (d.models) setModels(d.models);
-      })
-      .catch(() => {});
     void fetch("/api/schedules")
       .then((r) => r.json())
       .then((d: { notifications?: AppNotification[] }) => {
@@ -83,7 +78,7 @@ export function useAppSse({ setModels, setWorkspaces, notifyUserIfEnabled }: Use
       batch.flush();
       refresh.cancel();
     };
-  }, [notifyUserIfEnabled, refreshState, setModels, setWorkspaces]);
+  }, [notifyUserIfEnabled, refreshState, setWorkspaces]);
 
   return { refreshState };
 }
