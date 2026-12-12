@@ -1,5 +1,5 @@
 import React, { memo, useEffect, useId, useMemo, useRef, useState } from "react";
-import ReactMarkdown from "react-markdown";
+import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import rehypeHighlight from "rehype-highlight";
@@ -238,8 +238,9 @@ function useThrottledStreamingContent(content: string, streaming: boolean, inter
   const [rendered, setRendered] = useState(content);
   const lastUpdateRef = useRef<number>(0);
   const timerRef = useRef<number | null>(null);
-
+  const latest = useRef(content);
   useEffect(() => {
+    latest.current = content;
     if (!streaming) {
       if (timerRef.current !== null) {
         window.clearTimeout(timerRef.current);
@@ -263,7 +264,7 @@ function useThrottledStreamingContent(content: string, streaming: boolean, inter
       timerRef.current = window.setTimeout(() => {
         timerRef.current = null;
         lastUpdateRef.current = Date.now();
-        setRendered(content);
+        setRendered(latest.current);
       }, intervalMs - elapsed);
     }
   }, [content, streaming, intervalMs]);
@@ -279,7 +280,7 @@ function useThrottledStreamingContent(content: string, streaming: boolean, inter
 
   return streaming ? rendered : content;
 }
-
+const ReactMarkdown = memo(Markdown);
 export const MarkdownView: React.FC<{ content: string; streaming?: boolean }> = memo(({ content, streaming = false }) => {
   const displayContent = useThrottledStreamingContent(content, streaming);
   const components = useMemo(
@@ -436,14 +437,8 @@ export const JsonCodeCard: React.FC<{
       return String(data ?? "");
     }
   }, [data]);
-  const lineCount = formatted ? formatted.split(/\r?\n/).length : 0;
-  const highlighted = useMemo(() => {
-    try {
-      return hljs.highlight(formatted, { language: "json", ignoreIllegals: true }).value;
-    } catch {
-      return null;
-    }
-  }, [formatted]);
+  const lineCount = useMemo(() => formatted ? formatted.split(/\r?\n/).length : 0, [formatted]);
+  const highlighted = useMemo(() => open ? highlightCodeLine(formatted, "json") : null, [formatted, open]);
 
   return (
     <div className="overflow-hidden rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)]">
