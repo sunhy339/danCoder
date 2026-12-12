@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import { SseWriter } from "./sseWriter.js";
 import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -76,7 +77,7 @@ export async function startDesktopBridgeServer(
   const host = options.host ?? "127.0.0.1";
   const desiredPort = options.port ?? 3847;
 
-  const sseClients = new Set<http.ServerResponse>();
+  const sseClients = new Set<SseWriter>();
   const streamEpoch = crypto.randomBytes(8).toString("hex");
   const MAX_RING_FRAMES = 2000;
   const MAX_RING_BYTES = 2 * 1024 * 1024;
@@ -147,13 +148,8 @@ export async function startDesktopBridgeServer(
   };
 
   const sseHeartbeatTimer = setInterval(() => {
-    for (const res of sseClients) {
-      try {
-        res.write(`: heartbeat ${Date.now()}\n\n`);
-      } catch {
-        sseClients.delete(res);
-      }
-    }
+    const heartbeat = `: heartbeat ${Date.now()}\n\n`;
+    for (const writer of sseClients) writer.write(heartbeat);
   }, 20_000);
   sseHeartbeatTimer.unref?.();
 
@@ -175,13 +171,7 @@ export async function startDesktopBridgeServer(
       const evicted = eventRing.shift()!;
       eventRingBytes -= evicted.bytes;
     }
-    for (const res of sseClients) {
-      try {
-        res.write(line);
-      } catch {
-        sseClients.delete(res);
-      }
-    }
+    for (const writer of sseClients) writer.write(line, bytes);
   };
 
   const sanitizeDisplayMessage = (raw: string): string => {
@@ -675,7 +665,9 @@ export async function startDesktopBridgeServer(
           "Cache-Control": "no-cache",
           Connection: "keep-alive",
         });
-        res.write(`: connected\n\n`);
+        const writer = new SseWriter(res, () => sseClients.delete(writer));
+        sseClients.add(writer);
+        writer.write(`: connected\n\n`);
 
         const afterParam =
           parsedUrl.searchParams.get("after") ??
@@ -692,7 +684,7 @@ export async function startDesktopBridgeServer(
         if (canResume) {
           const missed = eventRing.filter((f) => f.seq > parsedAfter!);
           // Keep stream_resumed._seq at parsedAfter so client lastSeq only advances as each missed frame actually arrives
-          res.write(
+          writer.write(
             `id: ${parsedAfter}\ndata: ${JSON.stringify({
               type: "stream_resumed",
               _epoch: streamEpoch,
@@ -701,10 +693,10 @@ export async function startDesktopBridgeServer(
             })}\n\n`,
           );
           for (const frame of missed) {
-            res.write(frame.line);
+            writer.write(frame.line, frame.bytes);
           }
         } else {
-          res.write(
+          writer.write(
             `id: ${eventSeq}\ndata: ${JSON.stringify({
               type: "sync_state",
               _epoch: streamEpoch,
@@ -713,8 +705,6 @@ export async function startDesktopBridgeServer(
             })}\n\n`,
           );
         }
-        sseClients.add(res);
-        req.on("close", () => sseClients.delete(res));
         return;
       }
 
