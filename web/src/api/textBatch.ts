@@ -12,14 +12,18 @@ export function textBatch(deliver: (event: Event) => void) {
   }
   function push(event: Event) {
     const isText = event.type === 'text_delta' || event.type === 'thinking_delta';
-    if (!isText || !event.sessionId || typeof event.delta !== 'string') {
+    const isTool = event.type === 'tool_output_delta' && !!event.callId;
+    const field = isTool ? 'chunk' : 'delta';
+    if ((!isText && !isTool) || !event.sessionId || typeof event[field] !== 'string') {
       flush();
       deliver(event);
       return;
     }
-    if (pending && (pending.type !== event.type || pending.sessionId !== event.sessionId || pending.messageId !== event.messageId)) flush();
+    if (pending && (pending.type !== event.type || pending.sessionId !== event.sessionId ||
+        pending.messageId !== event.messageId || pending.callId !== event.callId)) flush();
     if (!pending) timer = setTimeout(flush, 16);
-    pending = { ...event, delta: (pending?.delta ?? '') + event.delta };
+    pending = { ...event, [field]: (pending?.[field] ?? '') + event[field] };
+    if (isTool && pending[field].length >= 65_536) flush();
   }
   return { push, flush };
 }
