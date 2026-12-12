@@ -4,6 +4,27 @@ import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { SessionStore } from '../sessionStore.js';
 
+it('uses only the newest summary and restores the previous one after rewind', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-anchor-'));
+  try {
+    const store = new SessionStore(root, root, 'test');
+    store.appendMessage({ role: 'user', content: 'old' });
+    store.appendSummaryAnchor('first');
+    store.appendNotice('notice');
+    store.appendMessage({ role: 'user', content: 'middle' });
+    const checkpoint = store.getRecordCount();
+    store.appendSummaryAnchor('second');
+    expect(store.getRecords().at(-1)).toMatchObject({ compactedUpToIndex: 2 });
+    store.appendMessage({ role: 'user', content: 'new' });
+    const restored = new SessionStore(root, root, 'test', store.sessionId);
+    expect(restored.getActiveViewMessages().map(m => m.content)).toEqual([expect.stringContaining('second'), 'new']);
+    restored.truncateToRecordCount(checkpoint);
+    expect(restored.getActiveViewMessages().map(m => m.content)).toEqual([expect.stringContaining('first'), 'middle']);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it('reuses all 500 cached summaries when a sequential scan exceeds capacity', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-scan-'));
   try {

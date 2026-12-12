@@ -140,7 +140,8 @@ export class SessionStore {
   }
 
   appendSummaryAnchor(summary: string): void {
-    const msgCount = this.getAllMessages().length;
+    let msgCount = 0;
+    for (const record of this.records) if (record.type === "message") msgCount++;
     this.appendRecord({
       type: "summary_anchor",
       summary,
@@ -218,31 +219,19 @@ export class SessionStore {
    * Non-destructive view: starts from the latest summary_anchor (if any) + subsequent messages.
    */
   getActiveViewMessages(): ChatMessage[] {
-    let lastAnchorIdx = -1;
-    let lastAnchorSummary = "";
-    for (let i = 0; i < this.records.length; i++) {
+    const active: ChatMessage[] = [];
+    for (let i = this.records.length - 1; i >= 0; i--) {
       const rec = this.records[i];
       if (rec.type === "summary_anchor") {
-        lastAnchorIdx = i;
-        lastAnchorSummary = rec.summary;
+        active.push({
+          role: "user",
+          content: `[Session Summary Anchor — Earlier Conversation Compacted]\n${rec.summary}`,
+        });
+        break;
       }
+      if (rec.type === "message") active.push(rec.message);
     }
-
-    const active: ChatMessage[] = [];
-    if (lastAnchorIdx >= 0) {
-      active.push({
-        role: "user",
-        content: `[Session Summary Anchor — Earlier Conversation Compacted]\n${lastAnchorSummary}`,
-      });
-    }
-
-    for (let i = lastAnchorIdx + 1; i < this.records.length; i++) {
-      const rec = this.records[i];
-      if (rec.type === "message") {
-        active.push(rec.message);
-      }
-    }
-    return active;
+    return active.reverse();
   }
 
   /**
