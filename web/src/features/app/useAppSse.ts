@@ -1,5 +1,6 @@
 import { useCallback, useEffect } from "react";
 import type { AppNotification, AppState, WorkspaceEntry } from "../../types";
+import { textBatch } from "../../api/textBatch";
 import { EventStreamClient } from "../../api/eventStream";
 import { chatStore } from "../../stores/chatStore";
 import { useUIStore } from "../../stores/uiStore";
@@ -50,9 +51,16 @@ export function useAppSse({ setModels, setWorkspaces, notifyUserIfEnabled }: Use
       })
       .catch(() => {});
 
+    const batch = textBatch((ev) => chatStore.applyServerEvent(ev, {
+      onRefreshState: () => void refreshState(false),
+      onNotify: notifyUserIfEnabled,
+    }));
     const streamClient = new EventStreamClient({
       url: "/api/events",
-      onStatusChange: (st) => chatStore.setConnectionStatus(st),
+      onStatusChange: (st) => {
+        batch.flush();
+        chatStore.setConnectionStatus(st);
+      },
       onReconnect: () => {
         void refreshState(false);
       },
@@ -66,14 +74,14 @@ export function useAppSse({ setModels, setWorkspaces, notifyUserIfEnabled }: Use
           }
           return;
         }
-        chatStore.applyServerEvent(ev, {
-          onRefreshState: () => void refreshState(false),
-          onNotify: notifyUserIfEnabled,
-        });
+        batch.push(ev);
       },
     });
     streamClient.start();
-    return () => streamClient.stop();
+    return () => {
+      streamClient.stop();
+      batch.flush();
+    };
   }, [notifyUserIfEnabled, refreshState, setModels, setWorkspaces]);
 
   return { refreshState };
