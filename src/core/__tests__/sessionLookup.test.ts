@@ -49,19 +49,22 @@ it('reuses an unchanged title across log updates and reloads an edited title', (
   }
 });
 
-it('updates warm summaries after local writes but rescans external edits', () => {
+it.each([100_000, 300_000])('updates warm summaries and detects external edits at %i bytes', (size) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-summary-'));
   try {
     const store = new SessionStore(root, root, 'test');
     store.appendMessage({ role: 'user', content: 'original' });
-    store.appendMessage({ role: 'assistant', content: 'x'.repeat(300000) });
+    store.appendMessage({ role: 'assistant', content: 'x'.repeat(size) });
     const first = SessionStore.listSessions(root)[0]!;
     const read = vi.spyOn(fs, 'readSync');
+    const whole = vi.spyOn(fs, 'readFileSync');
     store.appendNotice('notice');
     store.appendToolResults([{ role: 'tool', content: '中文' }, { role: 'tool', content: 'ok' }]);
     expect(SessionStore.listSessions(root)[0]).toMatchObject({ preview: 'original', messageCount: 4 });
     expect(first.messageCount).toBe(2);
     expect(read).not.toHaveBeenCalled();
+    expect(whole.mock.calls.some(([file]) => file === store.jsonlPath)).toBe(false);
+    whole.mockRestore();
     read.mockRestore();
     fs.writeFileSync(store.jsonlPath, JSON.stringify({ type: 'message', message: { role: 'user', content: 'external' } }) + '\n');
     store.appendMessage({ role: 'assistant', content: 'reply' });

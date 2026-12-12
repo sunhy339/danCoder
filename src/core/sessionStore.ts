@@ -117,7 +117,7 @@ export class SessionStore {
     const lines = batch.map(record => JSON.stringify(record)).join("\n") + "\n";
     if (this.persisted) {
       const cached = sessionSummaryCache.get(this.jsonlPath);
-      const before = cached?.terminated && cached.messagePreview && cached.jsonlSize >= 256 * 1024
+      const before = cached?.terminated && cached.messagePreview && cached.jsonlSize >= 64 * 1024
         ? optionalFileStat(this.jsonlPath) : undefined;
       fs.appendFileSync(this.jsonlPath, lines, "utf8");
       if (cached && before && before.mtimeMs === cached.jsonlMtimeMs && before.size === cached.jsonlSize) {
