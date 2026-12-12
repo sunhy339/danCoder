@@ -29,6 +29,7 @@ interface SessionSummaryCacheEntry {
   autoTitleSize: number;
   titleDirty?: boolean;
   resolvedTitle: string;
+  manualTitle: boolean;
   terminated: boolean;
   messagePreview: string;
   info: SessionSummaryInfo;
@@ -295,20 +296,20 @@ export class SessionStore {
       const titlePath = path.join(sessionDir, "title.txt");
       const autoTitlePath = path.join(sessionDir, "auto-title.txt");
       const titleStat = optionalFileStat(titlePath);
-      const autoStat = optionalFileStat(autoTitlePath);
+      const cached = scanCache.get(jsonlPath);
       const titleMtimeMs = titleStat?.mtimeMs ?? -1;
       const titleSize = titleStat?.size ?? -1;
+      const manualUnchanged = cached && !cached.titleDirty && cached.titleMtimeMs === titleMtimeMs && cached.titleSize === titleSize;
+      const skipAuto = manualUnchanged && cached.manualTitle;
+      const autoStat = skipAuto ? undefined : optionalFileStat(autoTitlePath);
       const autoTitleMtimeMs = autoStat?.mtimeMs ?? -1;
       const autoTitleSize = autoStat?.size ?? -1;
 
-      const cached = scanCache.get(jsonlPath);
       const history = cached && cached.jsonlMtimeMs === jsonlStat.mtimeMs && cached.jsonlSize === jsonlStat.size
         ? cached : undefined;
-      const titlesUnchanged = cached && !cached.titleDirty &&
-        cached.titleMtimeMs === titleMtimeMs &&
-        cached.titleSize === titleSize &&
-        cached.autoTitleMtimeMs === autoTitleMtimeMs &&
-        cached.autoTitleSize === autoTitleSize;
+      const titlesUnchanged = manualUnchanged && (skipAuto || (
+        cached.autoTitleMtimeMs === autoTitleMtimeMs && cached.autoTitleSize === autoTitleSize
+      ));
       if (history && titlesUnchanged) {
         if (includeEmpty || cached.info.messageCount > 0) {
           list.push(cached.info);
@@ -364,13 +365,17 @@ export class SessionStore {
           }
         }
         let resolvedTitle = titlesUnchanged ? cached.resolvedTitle : "";
+        let manualTitle = skipAuto ?? false;
         let titleDirty = false;
         if (!titlesUnchanged) {
           for (const file of [titleStat && titlePath, autoStat && autoTitlePath]) {
             if (!file) continue;
             try {
               resolvedTitle = fs.readFileSync(file, "utf8").trim();
-              if (resolvedTitle) break;
+              if (resolvedTitle) {
+                manualTitle = file === titlePath;
+                break;
+              }
             } catch {
               titleDirty = true;
             }
@@ -385,6 +390,7 @@ export class SessionStore {
         };
         setSessionSummaryCache(jsonlPath, {
           titleDirty,
+          manualTitle,
           resolvedTitle,
           jsonlMtimeMs: jsonlStat.mtimeMs,
           jsonlSize: jsonlStat.size,

@@ -4,6 +4,30 @@ import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { SessionStore } from '../sessionStore.js';
 
+it('skips masked automatic titles until the manual title is cleared', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-manual-'));
+  try {
+    const store = new SessionStore(root, root, 'test');
+    store.appendMessage({ role: 'user', content: 'original' });
+    SessionStore.renameSession(root, store.sessionId, 'manual');
+    const preview = () => SessionStore.listSessions(root)[0]?.preview;
+    expect(preview()).toBe('manual');
+    const auto = path.join(store.sessionDir, 'auto-title.txt');
+    fs.writeFileSync(auto, 'new automatic title');
+    const stats = vi.spyOn(fs, 'statSync');
+    expect(preview()).toBe('manual');
+    expect(stats.mock.calls.some(([file]) => file === auto)).toBe(false);
+    stats.mockRestore();
+    fs.writeFileSync(path.join(store.sessionDir, 'title.txt'), '  ');
+    expect(preview()).toBe('new automatic title');
+    fs.writeFileSync(auto, 'updated');
+    expect(preview()).toBe('updated');
+  } finally {
+    vi.restoreAllMocks();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it('reuses an unchanged title across log updates and reloads an edited title', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-title-cache-'));
   try {
