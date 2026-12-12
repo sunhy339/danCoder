@@ -103,6 +103,20 @@ describe("Block 6: Frontend ChatStore & Authoritative State Sync", () => {
     expect(store.getSnapshot().agentStatus.state).toBe("thinking");
   });
 
+  it("publishes speed and timeline together once per delta", () => {
+    const store = new ChatStore();
+    const snapshots: ReturnType<typeof store.getSnapshot>[] = [];
+    store.subscribe(() => snapshots.push(store.getSnapshot()));
+    for (const type of ["thinking_delta", "thinking_delta", "text_delta", "text_delta"]) {
+      store.applyServerEvent({ type, sessionId: "sess_a", delta: "x" });
+    }
+    expect(snapshots).toHaveLength(4);
+    expect(snapshots[0]?.tokensPerSec).toBeGreaterThan(0);
+    expect(snapshots[2]?.timelinesBySession.sess_a).toMatchObject([
+      { kind: "thinking", text: "xx", streaming: false }, { kind: "assistant", text: "x" },
+    ]);
+  });
+
   it("updates the active stream behind newer items without mutating the old snapshot", () => {
     const store = new ChatStore();
     const event = { type: "text_delta", sessionId: "sess_a", delta: "A" };

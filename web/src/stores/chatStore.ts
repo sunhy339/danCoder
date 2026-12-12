@@ -477,9 +477,7 @@ export class ChatStore {
       this.streamMetrics.lastDeltaAt = nowTs;
       this.streamMetrics.chars += delta.length;
       const elapsedS = Math.max(0.25, (nowTs - this.streamMetrics.startedAt) / 1000);
-      this.setSnapshot({
-        tokensPerSec: Math.max(1, Math.round(this.streamMetrics.chars / 3.5 / elapsedS)),
-      });
+      return Math.max(1, Math.round(this.streamMetrics.chars / 3.5 / elapsedS));
     };
 
     switch (ev.type) {
@@ -498,49 +496,43 @@ export class ChatStore {
         }
         break;
       }
-      case "thinking_delta": {
-        const delta = String(ev.delta ?? "");
-        bumpTokensPerSec(delta);
-        const cur = this.getCursors(evSid);
-        const curId = cur.activeThinkingId;
-        if (!curId) {
-          const id = this.nextId();
-          cur.activeThinkingId = id;
-          cur.activeStepStreamIds.add(id);
-          updateTarget((prev) => [
-            ...prev,
-            { id, kind: "thinking", text: delta, streaming: true, startedAt: Date.now() },
-          ]);
-        } else {
-          updateTarget((prev) => appendStreamText(prev, curId, "thinking", delta));
-        }
-        break;
-      }
+      case "thinking_delta":
       case "text_delta": {
         const delta = String(ev.delta ?? "");
-        bumpTokensPerSec(delta);
+        const tokensPerSec = bumpTokensPerSec(delta);
+        if (!evSid) {
+          this.setSnapshot({ tokensPerSec });
+          break;
+        }
         const cur = this.getCursors(evSid);
-        if (cur.activeThinkingId) {
+        const thinking = ev.type === "thinking_delta";
+        const now = Date.now();
+        let items = this.snapshot.timelinesBySession[evSid] ?? [];
+        if (!thinking && cur.activeThinkingId) {
           const tid = cur.activeThinkingId;
           cur.activeThinkingId = null;
-          const now = Date.now();
-          updateTarget((prev) =>
-            prev.map((it) =>
-              it.id === tid && it.kind === "thinking"
-                ? { ...it, streaming: false, durationMs: it.startedAt ? now - it.startedAt : it.durationMs }
-                : it,
-            ),
+          items = items.map((it) =>
+            it.id === tid && it.kind === "thinking"
+              ? { ...it, streaming: false, durationMs: it.startedAt ? now - it.startedAt : it.durationMs }
+              : it,
           );
         }
-        const curId = cur.activeAssistantId;
-        if (!curId) {
-          const id = this.nextId();
-          cur.activeAssistantId = id;
-          cur.activeStepStreamIds.add(id);
-          updateTarget((prev) => [...prev, { id, kind: "assistant", text: delta, timestamp: Date.now() }]);
+        const cursor = thinking ? "activeThinkingId" : "activeAssistantId";
+        const curId = cur[cursor];
+        if (curId) {
+          items = appendStreamText(items, curId, thinking ? "thinking" : "assistant", delta);
         } else {
-          updateTarget((prev) => appendStreamText(prev, curId, "assistant", delta));
+          const id = this.nextId();
+          cur[cursor] = id;
+          cur.activeStepStreamIds.add(id);
+          items = [...items, thinking
+            ? { id, kind: "thinking", text: delta, streaming: true, startedAt: now }
+            : { id, kind: "assistant", text: delta, timestamp: now }];
         }
+        this.setSnapshot({
+          tokensPerSec,
+          timelinesBySession: this.pruneTimelines({ ...this.snapshot.timelinesBySession, [evSid]: items }, evSid),
+        });
         break;
       }
       case "stream_reset": {
