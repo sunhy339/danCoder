@@ -4,6 +4,28 @@ import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { SessionStore } from '../sessionStore.js';
 
+it('preserves memory and disk on a failed rewind and retries across blocks', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-rewind-'));
+  try {
+    const store = new SessionStore(root, root, 'test');
+    const content = '中文'.repeat(30000);
+    for (let i = 0; i < 3; i++) store.appendMessage({ role: 'user', content: content + i });
+    const reload = () => new SessionStore(root, root, 'test', store.sessionId).getAllMessages();
+    const before = reload();
+    const rename = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw new Error('busy'); });
+    expect(() => store.truncateToRecordCount(3)).toThrow('busy');
+    rename.mockRestore();
+    expect(store.getAllMessages()).toEqual(before);
+    expect(reload()).toEqual(before);
+    expect(fs.readdirSync(store.sessionDir).filter(name => name.endsWith('.tmp'))).toEqual([]);
+    store.truncateToRecordCount(3);
+    expect(reload()).toEqual(before.slice(0, 2));
+  } finally {
+    vi.restoreAllMocks();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it('reads split UTF-8, CRLF, damaged lines and an unterminated final message in large logs', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-lines-'));
   try {

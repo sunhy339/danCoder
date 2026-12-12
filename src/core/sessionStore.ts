@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { sessionLines } from "./sessionLines.js";
+import { replaceSessionLines, sessionLines } from "./sessionLines.js";
 import type { ChatMessage, SessionRecord, TokenUsage } from "../contracts/types.js";
 
 function optionalTitleStat(file: string): fs.Stats | undefined {
@@ -172,17 +172,17 @@ export class SessionStore {
    */
   truncateToRecordCount(count: number): void {
     const safeCount = Math.max(1, Math.min(count, this.records.length));
-    this.records = this.records.slice(0, safeCount);
+    const retained = this.records.slice(0, safeCount);
+    if (this.persisted) {
+      const tmpPath = `${this.jsonlPath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+      replaceSessionLines(this.jsonlPath, tmpPath, retained);
+      sessionSummaryCache.delete(this.jsonlPath);
+    }
+    this.records = retained;
     this.stepCounter = 0;
     this.messageCount = 0;
     this.usage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0 };
-    for (const rec of this.records) this.trackMessage(rec);
-    if (this.persisted) {
-      const content = this.records.map((r) => JSON.stringify(r)).join("\n") + "\n";
-      const tmpPath = `${this.jsonlPath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-      fs.writeFileSync(tmpPath, content, "utf8");
-      fs.renameSync(tmpPath, this.jsonlPath);
-    }
+    for (const rec of retained) this.trackMessage(rec);
   }
 
   getAllMessages(): ChatMessage[] {

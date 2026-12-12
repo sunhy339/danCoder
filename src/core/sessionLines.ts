@@ -3,6 +3,34 @@ import { StringDecoder } from "node:string_decoder";
 
 const CHUNK = 256 * 1024;
 
+export function replaceSessionLines(file: string, temp: string, records: readonly unknown[]): void {
+  const fd = fs.openSync(temp, "wx");
+  try {
+    try {
+      let block = "";
+      let bytes = 0;
+      for (const record of records) {
+        const line = JSON.stringify(record) + "\n";
+        const size = Buffer.byteLength(line);
+        if (block && bytes + size > CHUNK) {
+          fs.writeFileSync(fd, block);
+          block = "";
+          bytes = 0;
+        }
+        block += line;
+        bytes += size;
+      }
+      if (block) fs.writeFileSync(fd, block);
+    } finally {
+      fs.closeSync(fd);
+    }
+    fs.renameSync(temp, file);
+  } catch (error) {
+    fs.rmSync(temp, { force: true });
+    throw error;
+  }
+}
+
 export function* sessionLines(file: string, size = fs.statSync(file).size): Generator<string> {
   if (size <= CHUNK) {
     yield* fs.readFileSync(file, "utf8").split(/\r?\n/);
