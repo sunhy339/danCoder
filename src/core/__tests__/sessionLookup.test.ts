@@ -4,6 +4,27 @@ import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { SessionStore } from '../sessionStore.js';
 
+it('reuses an unchanged title across log updates and reloads an edited title', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-title-cache-'));
+  try {
+    const store = new SessionStore(root, root, 'test');
+    store.appendMessage({ role: 'user', content: 'original' });
+    SessionStore.renameSession(root, store.sessionId, 'first');
+    SessionStore.listSessions(root);
+    const title = path.join(store.sessionDir, 'title.txt');
+    const reads = vi.spyOn(fs, 'readFileSync');
+    store.appendMessage({ role: 'assistant', content: 'answer' });
+    expect(SessionStore.listSessions(root)[0]).toMatchObject({ preview: 'first', messageCount: 2 });
+    expect(reads.mock.calls.filter(([file]) => file === title)).toHaveLength(0);
+    fs.writeFileSync(title, 'external');
+    expect(SessionStore.listSessions(root)[0]?.preview).toBe('external');
+    expect(reads.mock.calls.filter(([file]) => file === title)).toHaveLength(1);
+  } finally {
+    vi.restoreAllMocks();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it('updates warm summaries after local writes but rescans external edits', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-summary-'));
   try {

@@ -28,6 +28,7 @@ interface SessionSummaryCacheEntry {
   autoTitleMtimeMs: number;
   autoTitleSize: number;
   titleDirty?: boolean;
+  resolvedTitle: string;
   terminated: boolean;
   messagePreview: string;
   info: SessionSummaryInfo;
@@ -303,13 +304,12 @@ export class SessionStore {
       const cached = scanCache.get(jsonlPath);
       const history = cached && cached.jsonlMtimeMs === jsonlStat.mtimeMs && cached.jsonlSize === jsonlStat.size
         ? cached : undefined;
-      if (
-        history && cached && !cached.titleDirty &&
+      const titlesUnchanged = cached && !cached.titleDirty &&
         cached.titleMtimeMs === titleMtimeMs &&
         cached.titleSize === titleSize &&
         cached.autoTitleMtimeMs === autoTitleMtimeMs &&
-        cached.autoTitleSize === autoTitleSize
-      ) {
+        cached.autoTitleSize === autoTitleSize;
+      if (history && titlesUnchanged) {
         if (includeEmpty || cached.info.messageCount > 0) {
           list.push(cached.info);
         }
@@ -363,20 +363,17 @@ export class SessionStore {
             }
           }
         }
-        let customTitle = "";
-        if (titleMtimeMs >= 0) {
-          try {
-            customTitle = fs.readFileSync(titlePath, "utf8").trim();
-          } catch {
-            // ignore
-          }
-        }
-        let autoTitle = "";
-        if (!customTitle && autoTitleMtimeMs >= 0) {
-          try {
-            autoTitle = fs.readFileSync(autoTitlePath, "utf8").trim();
-          } catch {
-            // ignore
+        let resolvedTitle = titlesUnchanged ? cached.resolvedTitle : "";
+        let titleDirty = false;
+        if (!titlesUnchanged) {
+          for (const file of [titleStat && titlePath, autoStat && autoTitlePath]) {
+            if (!file) continue;
+            try {
+              resolvedTitle = fs.readFileSync(file, "utf8").trim();
+              if (resolvedTitle) break;
+            } catch {
+              titleDirty = true;
+            }
           }
         }
         const info: SessionSummaryInfo = {
@@ -384,9 +381,11 @@ export class SessionStore {
           filePath: jsonlPath,
           createdAt,
           messageCount,
-          preview: customTitle || autoTitle || preview || "(empty session)",
+          preview: resolvedTitle || preview || "(empty session)",
         };
         setSessionSummaryCache(jsonlPath, {
+          titleDirty,
+          resolvedTitle,
           jsonlMtimeMs: jsonlStat.mtimeMs,
           jsonlSize: jsonlStat.size,
           titleMtimeMs,
