@@ -51,7 +51,8 @@ export function* sessionLines(file: string, size = fs.statSync(file).size): Gene
       yield* lines;
     }
     tail += decoder.end();
-    if (tail) yield tail;
+    // Match split() for small files: an empty final item means a terminating newline.
+    yield tail;
   } finally {
     fs.closeSync(fd);
   }

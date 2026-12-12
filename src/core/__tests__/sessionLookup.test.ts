@@ -4,6 +4,29 @@ import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { SessionStore } from '../sessionStore.js';
 
+it('updates warm summaries after local writes but rescans external edits', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-summary-'));
+  try {
+    const store = new SessionStore(root, root, 'test');
+    store.appendMessage({ role: 'user', content: 'original' });
+    store.appendMessage({ role: 'assistant', content: 'x'.repeat(300000) });
+    const first = SessionStore.listSessions(root)[0]!;
+    const read = vi.spyOn(fs, 'readSync');
+    store.appendNotice('notice');
+    store.appendToolResults([{ role: 'tool', content: '中文' }, { role: 'tool', content: 'ok' }]);
+    expect(SessionStore.listSessions(root)[0]).toMatchObject({ preview: 'original', messageCount: 4 });
+    expect(first.messageCount).toBe(2);
+    expect(read).not.toHaveBeenCalled();
+    read.mockRestore();
+    fs.writeFileSync(store.jsonlPath, JSON.stringify({ type: 'message', message: { role: 'user', content: 'external' } }) + '\n');
+    store.appendMessage({ role: 'assistant', content: 'reply' });
+    expect(SessionStore.listSessions(root)[0]).toMatchObject({ preview: 'external', messageCount: 2 });
+  } finally {
+    vi.restoreAllMocks();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it('writes metadata and first message together and can retry a failed first write', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-first-'));
   try {

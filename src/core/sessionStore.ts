@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import { replaceSessionLines, sessionLines } from "./sessionLines.js";
 import type { ChatMessage, SessionRecord, TokenUsage } from "../contracts/types.js";
 
-function optionalTitleStat(file: string): fs.Stats | undefined {
+function optionalFileStat(file: string): fs.Stats | undefined {
   try {
     return fs.statSync(file, { throwIfNoEntry: false });
   } catch {
@@ -28,6 +28,7 @@ interface SessionSummaryCacheEntry {
   autoTitleMtimeMs: number;
   autoTitleSize: number;
   titleDirty?: boolean;
+  terminated: boolean;
   messagePreview: string;
   info: SessionSummaryInfo;
 }
@@ -113,7 +114,19 @@ export class SessionStore {
     const batch = this.persisted ? records : [...this.records, ...records];
     const lines = batch.map(record => JSON.stringify(record)).join("\n") + "\n";
     if (this.persisted) {
+      const cached = sessionSummaryCache.get(this.jsonlPath);
+      const before = cached?.terminated && cached.messagePreview && cached.jsonlSize >= 256 * 1024
+        ? optionalFileStat(this.jsonlPath) : undefined;
       fs.appendFileSync(this.jsonlPath, lines, "utf8");
+      if (cached && before && before.mtimeMs === cached.jsonlMtimeMs && before.size === cached.jsonlSize) {
+        const after = optionalFileStat(this.jsonlPath);
+        if (after && after.ino === before.ino && after.size === before.size + Buffer.byteLength(lines)) {
+          const added = records.reduce((n, r) => n + Number(r.type === "message"), 0);
+          cached.info = { ...cached.info, messageCount: cached.info.messageCount + added };
+          cached.jsonlSize = after.size;
+          cached.jsonlMtimeMs = after.mtimeMs;
+        }
+      }
     } else {
       fs.mkdirSync(this.outputsDir, { recursive: true });
       fs.writeFileSync(this.jsonlPath, lines, "utf8");
@@ -280,8 +293,8 @@ export class SessionStore {
 
       const titlePath = path.join(sessionDir, "title.txt");
       const autoTitlePath = path.join(sessionDir, "auto-title.txt");
-      const titleStat = optionalTitleStat(titlePath);
-      const autoStat = optionalTitleStat(autoTitlePath);
+      const titleStat = optionalFileStat(titlePath);
+      const autoStat = optionalFileStat(autoTitlePath);
       const titleMtimeMs = titleStat?.mtimeMs ?? -1;
       const titleSize = titleStat?.size ?? -1;
       const autoTitleMtimeMs = autoStat?.mtimeMs ?? -1;
@@ -308,7 +321,9 @@ export class SessionStore {
         let createdAt = history?.info.createdAt ?? 0;
         let messageCount = history?.info.messageCount ?? 0;
         let preview = history?.messagePreview ?? "";
+        let terminated = history?.terminated ?? false;
         for (const l of lines) {
+          terminated = l === "";
           if (!l || l === "\r") continue;
           let rec: SessionRecord;
           try {
@@ -378,6 +393,7 @@ export class SessionStore {
           titleSize,
           autoTitleMtimeMs,
           autoTitleSize,
+          terminated,
           messagePreview: preview,
           info,
         });
