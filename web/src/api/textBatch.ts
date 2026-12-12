@@ -11,12 +11,13 @@ export function textBatch(deliver: (event: Event) => void) {
     deliver(event);
   }
   function push(event: Event) {
-    if (event.type !== 'text_delta' || !event.sessionId || typeof event.delta !== 'string') {
+    const isText = event.type === 'text_delta' || event.type === 'thinking_delta';
+    if (!isText || !event.sessionId || typeof event.delta !== 'string') {
       flush();
       deliver(event);
       return;
     }
-    if (pending && (pending.sessionId !== event.sessionId || pending.messageId !== event.messageId)) flush();
+    if (pending && (pending.type !== event.type || pending.sessionId !== event.sessionId || pending.messageId !== event.messageId)) flush();
     if (!pending) timer = setTimeout(flush, 16);
     pending = { ...event, delta: (pending?.delta ?? '') + event.delta };
   }

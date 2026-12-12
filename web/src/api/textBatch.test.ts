@@ -15,6 +15,21 @@ it('combines a burst without resetting the delivery deadline', () => {
   expect(deliver.mock.calls[0][0].delta).toBe('0123456789101112131415');
 });
 
+it('flushes accumulated thinking before the answer and preserves the final sequence', () => {
+  vi.useFakeTimers();
+  const deliver = vi.fn();
+  const batch = textBatch(deliver);
+  const thinking = { type: 'thinking_delta', sessionId: 'a', messageId: 'm', delta: 'x' };
+  for (let i = 1; i <= 16; i++) batch.push({ ...thinking, _seq: i });
+  const answer = { ...thinking, type: 'text_delta', delta: 'answer', _seq: 17 };
+  batch.push(answer);
+  expect(deliver).toHaveBeenCalledTimes(1);
+  expect(deliver).toHaveBeenCalledWith({ ...thinking, delta: 'x'.repeat(16), _seq: 16 });
+  vi.advanceTimersByTime(16);
+  expect(deliver).toHaveBeenCalledTimes(2);
+  expect(deliver).toHaveBeenLastCalledWith(answer);
+});
+
 it('preserves session, message, cancellation and cleanup boundaries', () => {
   vi.useFakeTimers();
   const deliver = vi.fn();
