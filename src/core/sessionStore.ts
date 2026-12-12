@@ -291,6 +291,8 @@ export class SessionStore {
     if (!fs.existsSync(sessionsRoot)) return [];
     const entries = fs.readdirSync(sessionsRoot, { withFileTypes: true });
     const list: SessionSummaryInfo[] = [];
+    // A miss must not evict the next hit during an oversized sequential scan.
+    const scanCache = entries.length > SESSION_SUMMARY_CACHE_MAX ? new Map(sessionSummaryCache) : sessionSummaryCache;
 
     for (const ent of entries) {
       if (!ent.isDirectory()) continue;
@@ -312,7 +314,7 @@ export class SessionStore {
       const autoTitleMtimeMs = autoStat?.mtimeMs ?? -1;
       const autoTitleSize = autoStat?.size ?? -1;
 
-      const cached = sessionSummaryCache.get(jsonlPath);
+      const cached = scanCache.get(jsonlPath);
       const history = cached && cached.jsonlMtimeMs === jsonlStat.mtimeMs && cached.jsonlSize === jsonlStat.size
         ? cached : undefined;
       if (

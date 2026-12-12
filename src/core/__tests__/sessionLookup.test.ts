@@ -4,6 +4,27 @@ import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { SessionStore } from '../sessionStore.js';
 
+it('reuses all 500 cached summaries when a sequential scan exceeds capacity', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-scan-'));
+  try {
+    for (let i = 0; i < 501; i++) {
+      const dir = path.join(root, String(i));
+      fs.mkdirSync(dir);
+      fs.writeFileSync(path.join(dir, 'session.jsonl'), JSON.stringify({ type: 'meta', createdAt: i }));
+    }
+    const first = SessionStore.listSessions(root, true);
+    expect(first).toHaveLength(501);
+    const read = vi.spyOn(fs, 'readFileSync');
+    const second = SessionStore.listSessions(root, true);
+    const reads = read.mock.calls.filter(([file]) => String(file).endsWith('session.jsonl')).length;
+    expect(second).toEqual(first);
+    expect(reads).toBe(1);
+  } finally {
+    vi.restoreAllMocks();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it('appends a tool batch once, preserves order after reload and does not advance on failure', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-batch-'));
   try {
