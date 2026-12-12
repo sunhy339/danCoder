@@ -84,14 +84,6 @@ export class SessionStore {
     }
   }
 
-  private ensurePersisted(): void {
-    if (this.persisted) return;
-    fs.mkdirSync(this.outputsDir, { recursive: true });
-    const initial = this.records.map((r) => JSON.stringify(r)).join("\n") + "\n";
-    fs.writeFileSync(this.jsonlPath, initial, "utf8");
-    this.persisted = true;
-  }
-
   isPersisted(): boolean {
     return this.persisted;
   }
@@ -118,9 +110,15 @@ export class SessionStore {
 
   private appendRecord(...records: SessionRecord[]): void {
     if (!records.length) return;
-    const lines = records.map(record => JSON.stringify(record)).join("\n") + "\n";
-    this.ensurePersisted();
-    fs.appendFileSync(this.jsonlPath, lines, "utf8");
+    const batch = this.persisted ? records : [...this.records, ...records];
+    const lines = batch.map(record => JSON.stringify(record)).join("\n") + "\n";
+    if (this.persisted) {
+      fs.appendFileSync(this.jsonlPath, lines, "utf8");
+    } else {
+      fs.mkdirSync(this.outputsDir, { recursive: true });
+      fs.writeFileSync(this.jsonlPath, lines, "utf8");
+      this.persisted = true;
+    }
     this.records.push(...records);
     for (const record of records) this.trackMessage(record);
   }

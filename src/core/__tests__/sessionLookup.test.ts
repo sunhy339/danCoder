@@ -4,6 +4,30 @@ import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { SessionStore } from '../sessionStore.js';
 
+it('writes metadata and first message together and can retry a failed first write', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-first-'));
+  try {
+    const store = new SessionStore(root, root, 'test');
+    const write = vi.spyOn(fs, 'writeFileSync');
+    const append = vi.spyOn(fs, 'appendFileSync');
+    write.mockImplementationOnce(() => { throw new Error('full'); });
+    const send = () => store.appendMessage({ role: 'user', content: 'hello' });
+    expect(send).toThrow('full');
+    expect(store.isPersisted()).toBe(false);
+    expect(store.getRecordCount()).toBe(1);
+    write.mockClear();
+    send();
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(append).not.toHaveBeenCalled();
+    expect(store.isPersisted()).toBe(true);
+    const restored = new SessionStore(root, root, 'test', store.sessionId);
+    expect(restored.getRecords()).toMatchObject([{ type: 'meta' }, { type: 'message', step: 1, message: { content: 'hello' } }]);
+  } finally {
+    vi.restoreAllMocks();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it('forks a multi-block history without sharing messages or changing parent metadata', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-fork-'));
   try {
