@@ -20,7 +20,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { DiffView, JsonCodeCard } from "./MarkdownView";
-import hljs from "highlight.js";
+import { hljs } from "../lib/hljsCore";
 import {
   buildGroupSummary,
   computeToolErrorSeverity,
