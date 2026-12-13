@@ -68,8 +68,77 @@ it('preserves session, message, cancellation and cleanup boundaries', () => {
     { type: 'text_delta', sessionId: 'a', delta: 'd' },
   ];
   events.forEach(batch.push);
-  expect(deliver).toHaveBeenCalledTimes(4);
+  expect(deliver.mock.calls.map(([event]) => event)).toEqual(events.slice(1, 4));
   batch.flush();
+  expect(deliver).toHaveBeenLastCalledWith({ ...events[0], delta: 'ad' });
   vi.runAllTimers();
-  expect(deliver.mock.calls.map(([event]) => event)).toEqual(events);
+  expect(deliver).toHaveBeenCalledTimes(4);
+});
+
+it('combines four interleaved 100 Hz sessions and keeps each final sequence', () => {
+  vi.useFakeTimers();
+  const deliver = vi.fn();
+  const batch = textBatch(deliver);
+  const sessions = ['a', 'b', 'c', 'd'];
+  for (let tick = 0; tick < 100; tick++) {
+    sessions.forEach((sessionId, i) => batch.push({
+      type: 'text_delta', sessionId, delta: `${sessionId}${tick};`, _seq: tick * 4 + i + 1,
+    }));
+    vi.advanceTimersByTime(10);
+  }
+  expect(deliver).toHaveBeenCalledTimes(200);
+  sessions.forEach((id, i) => {
+    const events = deliver.mock.calls.map(([ev]) => ev).filter(ev => ev.sessionId === id);
+    expect(events).toEqual(Array.from({ length: 50 }, (_, j) => ({
+      type: 'text_delta', sessionId: id, delta: `${id}${2 * j};${id}${2 * j + 1};`, _seq: 8 * j + i + 5,
+    })));
+  });
+});
+
+it('keeps independent deadlines across tool output and thinking', () => {
+  vi.useFakeTimers();
+  const deliver = vi.fn();
+  const batch = textBatch(deliver);
+  const log = { type: 'tool_output_delta', sessionId: 'a', callId: '1', chunk: 'x' };
+  const thought = { type: 'thinking_delta', sessionId: 'b', delta: 'y' };
+  batch.push(log);
+  vi.advanceTimersByTime(8);
+  batch.push(thought);
+  batch.push(log);
+  vi.advanceTimersByTime(8);
+  expect(deliver.mock.calls).toEqual([[{ ...log, chunk: 'xx' }]]);
+  batch.push(thought);
+  vi.advanceTimersByTime(8);
+  expect(deliver).toHaveBeenLastCalledWith({ ...thought, delta: 'yy' });
+});
+
+it.each(['stream_reset', 'turn_end', 'tool_start', 'tool_end'])('isolates the %s barrier', type => {
+  vi.useFakeTimers();
+  const deliver = vi.fn();
+  const batch = textBatch(deliver);
+  const a = { type: 'text_delta', sessionId: 'a', delta: 'x' };
+  const b = { ...a, sessionId: 'b' };
+  const barrier = { type, sessionId: 'a' };
+  [a, b, barrier, a, b].forEach(batch.push);
+  expect(deliver.mock.calls).toEqual([[a], [barrier]]);
+  batch.flush();
+  expect(deliver.mock.calls).toEqual([[a], [barrier], [{ ...b, delta: 'xx' }], [a]]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each([
+  { type: 'sync_state', sessionId: 'a' },
+  { type: 'state_snapshot', sessionId: 'a' },
+  { type: 'state_sync', sessionId: 'a' },
+  { type: 'turn_end' },
+  { type: 'text_delta', sessionId: 42, delta: 'fallback' },
+])('drains every session before $type with sessionId $sessionId', barrier => {
+  vi.useFakeTimers();
+  const deliver = vi.fn();
+  const batch = textBatch(deliver);
+  const a = { type: 'text_delta', sessionId: 'a', delta: 'x' };
+  const b = { ...a, sessionId: 'b' };
+  [a, b, barrier].forEach(batch.push);
+  expect(deliver.mock.calls).toEqual([[a], [b], [barrier]]);
+  expect(vi.getTimerCount()).toBe(0);
 });
