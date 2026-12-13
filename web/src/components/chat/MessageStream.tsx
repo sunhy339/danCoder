@@ -19,6 +19,7 @@ import { ZoomableImage } from "../ui/ZoomableImage";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { DiffView, MarkdownView } from "../MarkdownView";
 import { ActivityGroup } from "../ActivityGroup";
+import { DeferredOutput } from "./DeferredOutput";
 import { ApprovalCard, QuestionCard, TurnChangedFilesCard, UserMessageContent } from "./ChatCards";
 import { SlashCommandCard } from "./SlashCommandCard";
 import { TimelineItemBoundary } from "./TimelineItemBoundary";
@@ -38,6 +39,8 @@ import {
   sessionHeightStore,
   VIRTUALIZATION_THRESHOLD,
 } from "../../lib/virtualHeightCache";
+
+const useScrollLayout = typeof window === "undefined" ? useEffect : React.useLayoutEffect;
 
 function formatMsgTime(ts?: number): string {
   if (!ts || !Number.isFinite(ts)) return "";
@@ -135,7 +138,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
 
   const scrollBoxRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const userMsgRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const pendingJump = useRef<string | null>(null);
   const itemNodeRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const scrollRafRef = useRef<number | null>(null);
   const measureRafRef = useRef<number | null>(null);
@@ -243,8 +246,8 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
 
   // Reset scroll/virtualization anchors cleanly whenever active sessionId changes
   useEffect(() => {
-    userMsgRefs.current = {};
-    itemNodeRefs.current = {};
+    pendingJump.current = null;
+    setExpandedCompactIds({});
     setActiveTurnId(null);
     setSearchOpen(false);
     setSearchQuery("");
@@ -253,13 +256,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
     setHighlightedItemId(null);
     setIsNearBottom(true);
     setScrollTop(0);
-    const rafId = requestAnimationFrame(() => {
-      const el = scrollBoxRef.current;
-      if (!el) return;
-      el.scrollTop = el.scrollHeight;
-      setScrollTop(el.scrollTop);
-    });
-    return () => cancelAnimationFrame(rafId);
+    // The follow-bottom layout effect handles both initial mount and session changes.
   }, [sessionId]);
 
   const layout = useMemo(
@@ -267,18 +264,22 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
     [useVirtual, groupedTimeline, heightMap, measureTick],
   );
 
+  useScrollLayout(() => {
+    const id = pendingJump.current;
+    const el = scrollBoxRef.current;
+    if (!id || !el) return;
+    const node = itemNodeRefs.current[id];
+    if (!node) return;
+    pendingJump.current = null;
+    node.scrollIntoView({ block: node.offsetHeight > el.clientHeight ? "start" : "center" });
+    // Let the scroll/measurement frame synchronize actual offsets together.
+  });
   const jumpToEntry = useCallback(
     (entryIdx: number, itemId: string) => {
       setIsNearBottom(false);
-      const node = itemNodeRefs.current[itemId] ?? userMsgRefs.current[itemId];
-      if (node) {
-        node.scrollIntoView({ behavior: "smooth", block: "center" });
-      } else if (layout && scrollBoxRef.current) {
-        scrollBoxRef.current.scrollTo({
-          top: Math.max(0, (layout.offsets[entryIdx] ?? 0) - 24),
-          behavior: "smooth",
-        });
-      }
+      pendingJump.current = itemId;
+      if (layout) setScrollTop(layout.offsets[entryIdx]);
+      setExpandedCompactIds(prev => ({ ...prev, [itemId]: true }));
       setHighlightedItemId(itemId);
       if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
       highlightTimerRef.current = window.setTimeout(() => {
@@ -291,8 +292,11 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
 
   const virtualWin = useMemo(() => {
     if (!useVirtual || !layout) return null;
-    return computeVirtualWindow(layout.offsets, scrollTop, viewportHeight, DEFAULT_OVERSCAN_PX, isNearBottom || busy);
-  }, [useVirtual, layout, scrollTop, viewportHeight, isNearBottom, busy]);
+    // pinTail extends the end only. Start at the estimated bottom on first paint,
+    // and never force the tail into a history window while generation continues.
+    const top = isNearBottom ? Math.max(0, layout.totalHeight - viewportHeight) : scrollTop;
+    return computeVirtualWindow(layout.offsets, top, viewportHeight, DEFAULT_OVERSCAN_PX);
+  }, [useVirtual, layout, scrollTop, viewportHeight, isNearBottom]);
 
   const handleMeasureRow = useCallback(
     (entryId: string, measuredHeight: number) => {
@@ -302,6 +306,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
       if (measureRafRef.current === null) {
         measureRafRef.current = requestAnimationFrame(() => {
           measureRafRef.current = null;
+          if (scrollBoxRef.current) setScrollTop(scrollBoxRef.current.scrollTop);
           setMeasureTick((t) => t + 1);
         });
       }
@@ -310,11 +315,11 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
   );
 
   // Smart auto-scroll: follow new tokens only while user stays near bottom
-  useEffect(() => {
+  useScrollLayout(() => {
     const el = scrollBoxRef.current;
     if (!el || !isNearBottom) return;
     el.scrollTop = el.scrollHeight;
-  }, [timeline, isNearBottom, measureTick]);
+  }, [sessionId, timeline, isNearBottom, layout]);
 
   const renderEntry = (entry: GroupedTimelineEntry, entryIdx: number): React.ReactNode => {
     if (entry.kind === "activity_group") {
@@ -339,7 +344,6 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
         <TimelineItemBoundary key={item.id} itemId={item.id}>
           <div
             ref={(el) => {
-              userMsgRefs.current[item.id] = el;
               itemNodeRefs.current[item.id] = el;
             }}
             className={`group flex flex-col items-end gap-1 rounded-2xl transition-shadow duration-300 ${
@@ -423,7 +427,9 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
               isHighlighted ? "ring-2 ring-[var(--dc-brand)]/60 ring-offset-4 ring-offset-[var(--dc-bg)]" : ""
             }`}
           >
-            <MarkdownView content={item.text} streaming={isActivelyStreaming} />
+            <DeferredOutput text={item.text}>
+              <MarkdownView content={item.text} streaming={isActivelyStreaming} />
+            </DeferredOutput>
             {isFinalAssistantInTurn && !isActivelyStreaming ? (
               <div className="mt-1.5 flex items-center gap-2">
                 {item.timestamp ? (
@@ -585,7 +591,9 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
               itemNodeRefs.current[item.id] = el;
             }}
           >
-            <DiffView diff={item.text} />
+            <DeferredOutput text={item.text} diff>
+              <DiffView diff={item.text} maxLines={Infinity} />
+            </DeferredOutput>
           </div>
         </TimelineItemBoundary>
       );
@@ -771,7 +779,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                 current = u.id;
               }
             } else {
-              const node = userMsgRefs.current[u.id];
+              const node = itemNodeRefs.current[u.id];
               if (node && node.offsetTop <= el.scrollTop + 140) {
                 current = u.id;
               }
@@ -785,13 +793,13 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
             : "flex-1 overflow-y-auto px-8 pt-6 pb-10"
         }
       >
-        <div className="mx-auto max-w-[780px] space-y-6">
+        <div className={useVirtual ? "mx-auto max-w-[780px] space-y-5" : "mx-auto max-w-[780px] space-y-6"}>
           {timeline.length === 0 ? (
             <WelcomeHero wsName={wsName} />
           ) : useVirtual && virtualWin ? (
             <>
               {virtualWin.topSpacerPx > 0 && (
-                <div style={{ height: `${virtualWin.topSpacerPx}px` }} aria-hidden="true" />
+                <div style={{ height: `${virtualWin.topSpacerPx - DEFAULT_ROW_GAP_PX}px` }} aria-hidden="true" />
               )}
               {groupedTimeline
                 .slice(virtualWin.startIndex, virtualWin.endIndex + 1)
@@ -974,7 +982,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                   </div>
                 </div>
                 <div className="max-h-72 overflow-y-auto p-1.5 space-y-0.5">
-                  {userTurns
+                  {outlineOpen && userTurns
                     .map((u, idx) => ({ u, idx }))
                     .filter(
                       ({ u }) =>
@@ -1024,18 +1032,8 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
               <button
                 key={u.id}
                 onClick={() => {
-                  const node = userMsgRefs.current[u.id];
-                  if (node) {
-                    node.scrollIntoView({ behavior: "smooth", block: "start" });
-                  } else if (layout && scrollBoxRef.current) {
-                    const eIdx = entryIndexByUserId.get(u.id);
-                    if (eIdx !== undefined) {
-                      scrollBoxRef.current.scrollTo({
-                        top: Math.max(0, layout.offsets[eIdx] - 12),
-                        behavior: "smooth",
-                      });
-                    }
-                  }
+                  const eIdx = entryIndexByUserId.get(u.id);
+                  if (eIdx !== undefined) jumpToEntry(eIdx, u.id);
                   setActiveTurnId(u.id);
                 }}
                 title={`#${idx + 1} ${preview}`}

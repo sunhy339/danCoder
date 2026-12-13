@@ -1,4 +1,5 @@
 import React, { memo, useEffect, useMemo, useState } from "react";
+import { DeferredOutput } from "./chat/DeferredOutput";
 import {
   BookmarkCheck,
   Bot,
@@ -630,7 +631,9 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
                 {isRowOpen && (
                   <div className="mt-1 mb-2 ml-2">
                     {item.diff ? (
-                      <DiffView diff={item.diff} filePath={info.filePath} />
+                      <DeferredOutput text={item.diff} diff>
+                        <DiffView diff={item.diff} filePath={info.filePath} maxLines={Infinity} />
+                      </DeferredOutput>
                     ) : info.category === "plan" && Array.isArray(item.args?.steps) ? (
                       <div className="rounded-xl border border-zinc-200/80 bg-[#FAFAFA] px-3.5 py-2.5 space-y-1.5">
                         {(item.args.steps as Array<{ id?: string; title?: string; status?: string }>).map((st, sIdx) => (
@@ -654,11 +657,8 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
                       </div>
                     ) : info.category === "shell" ? (
                       <ShellToolCard
-                        command={
-                          (typeof item.args?.command === "string" && item.args.command) ||
-                          (typeof item.args?.cmd === "string" && item.args.cmd) ||
-                          ""
-                        }
+                        command={(typeof item.args?.command === "string" && item.args.command) ||
+                          (typeof item.args?.cmd === "string" && item.args.cmd) || ""}
                         output={item.output || ""}
                         isError={item.status === "error"}
                         severity={severity}
