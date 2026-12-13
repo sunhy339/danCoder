@@ -1073,8 +1073,8 @@ export class AgentController {
     return out.slice(-limit);
   }
 
-  getSessionTimeline(limit = 400): Array<Record<string, unknown>> {
-    return buildSessionTimeline(this.session.getRecords(), limit);
+  getSessionTimeline(limit = 400, end?: number): Array<Record<string, unknown>> {
+    return buildSessionTimeline(this.session.getRecords(), limit, end);
   }
 
   getQueueLength(): number {

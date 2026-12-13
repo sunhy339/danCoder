@@ -42,6 +42,13 @@ function sanitizeTimelineUserText(raw: string): string {
     .trim();
 }
 
+// SessionStore appends in place and replaces the array on rewind or reload.
+const projections = new WeakMap<readonly SessionRecord[], {
+  count: number;
+  items: Array<Record<string, unknown>>;
+  toolMap: Map<string, Record<string, unknown>>;
+}>();
+
 /**
  * Projects raw persisted session records into a clean chronological UI timeline
  * (user messages, thinking blocks, assistant replies, merged tool cards, and notices).
@@ -49,12 +56,18 @@ function sanitizeTimelineUserText(raw: string): string {
 export function buildSessionTimeline(
   records: readonly SessionRecord[],
   limit = 400,
+  end?: number,
 ): Array<Record<string, unknown>> {
-  const items: Array<Record<string, unknown>> = [];
-  const toolMap = new Map<string, Record<string, unknown>>();
-  let seq = 0;
+  let view = projections.get(records);
+  if (!view || records.length < view.count) {
+    view = { count: 0, items: [], toolMap: new Map() };
+    projections.set(records, view);
+  }
+  const { items, toolMap } = view;
+  let seq = items.length;
 
-  for (const rec of records) {
+  for (; view.count < records.length; view.count++) {
+    const rec = records[view.count];
     if (rec.type === "notice") {
       const rawNotice = rec.text.trim();
       if (
@@ -152,5 +165,7 @@ export function buildSessionTimeline(
       }
     }
   }
-  return limit >= items.length ? items : items.slice(-limit);
+  const stop = end ?? items.length;
+  if (stop > items.length) return [];
+  return items.slice(Math.max(0, stop - limit), stop).map(item => ({ ...item }));
 }

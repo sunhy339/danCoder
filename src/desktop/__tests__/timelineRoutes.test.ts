@@ -16,7 +16,7 @@ async function request(query: string) {
   const parsedUrl = new URL(`http://localhost${pathname}?${query}`);
   const res = { writeHead: vi.fn(), end: vi.fn() };
   const controller = { config: { workspaceRoot: "root" }, getSessionId: () => "a",
-    getSessionTimeline: (limit: number) => buildSessionTimeline(records, limit) };
+    getSessionTimeline: (limit: number, end?: number) => buildSessionTimeline(records, limit, end) };
   await handleSessionAndSettingsRoutes({ pathname, parsedUrl, res, controller, method: "GET" } as unknown as RouteContext);
   return { status: res.writeHead.mock.calls[0][0], body: JSON.parse(res.end.mock.calls[0][0]) };
 }
@@ -33,6 +33,18 @@ describe("timeline history", () => {
     expect(last.body.items).toMatchObject([{ id: "hist_1", text: "Hello" }]);
     expect(last.body.nextBefore).toBeNull();
     expect(JSON.stringify(records[0])).toContain("hidden");
+  });
+
+  it('merges late results without changing prior snapshots and resets on rewind', () => {
+    const active = records.slice(0, -1);
+    const initial = buildSessionTimeline(active, Infinity);
+    active.push(records.at(-1)!);
+    const updated = buildSessionTimeline(active, Infinity);
+    expect(initial[1].output).toBe('');
+    expect(updated[1].output).toBe(output);
+    expect(updated).toEqual(buildSessionTimeline([...active], Infinity));
+    const rewound = active.slice(0, 2);
+    expect(buildSessionTimeline(rewound)).toEqual(initial.slice(0, 2));
   });
 
   it("rejects invalid cursors, excessive limits and stale scope", async () => {

@@ -46,15 +46,14 @@ export async function handleSessionAndSettingsRoutes(ctx: RouteContext): Promise
       return true;
     }
     // Page after projection: a tool result can follow its card across a page boundary.
-    const timeline = controller.getSessionTimeline(Infinity);
-    const end = Number(before.slice(5)) - 1;
-    if (timeline[end]?.id !== before) {
+    const page = controller.getSessionTimeline(limit + 1, Number(before.slice(5)));
+    if (page.pop()?.id !== before) {
       sendJson(res, 409, { error: "Stale timeline cursor" });
       return true;
     }
-    const start = Math.max(0, end - limit);
-    sendJson(res, 200, { sessionId, workspaceRoot, before, items: timeline.slice(start, end),
-      nextBefore: start > 0 ? timeline[start].id : null });
+    const first = page[0]?.id;
+    sendJson(res, 200, { sessionId, workspaceRoot, before, items: page,
+      nextBefore: first && first !== 'hist_1' ? first : null });
     return true;
   }
 
