@@ -1,4 +1,3 @@
-import path from "node:path";
 import { z } from "zod";
 import type {
   DanCoderConfig,
@@ -32,48 +31,12 @@ import {
   tryRepairMalformedJson,
 } from "./toolCallAdapter.js";
 
-export const DEFAULT_MAX_TOOL_CONCURRENCY = 10;
+import {
+  getMaxToolConcurrency, normalizeCanonicalEditPath, runScheduled, runWithConcurrencyLimit, WriteReservation,
+} from "./toolScheduling.js";
+export { DEFAULT_MAX_TOOL_CONCURRENCY, getMaxToolConcurrency, runWithConcurrencyLimit } from "./toolScheduling.js";
 
-export function getMaxToolConcurrency(): number {
-  const raw = Number.parseInt(process.env.DANCODER_MAX_TOOL_CONCURRENCY || "", 10);
-  if (Number.isFinite(raw) && raw >= 1 && raw <= 64) {
-    return raw;
-  }
-  return DEFAULT_MAX_TOOL_CONCURRENCY;
-}
-
-/**
- * Bounded concurrency pool: runs at most `limit` async tasks simultaneously while preserving
- * input order in the returned array.
- */
-export async function runWithConcurrencyLimit<T, R>(
-  items: readonly T[],
-  limit: number,
-  worker: (item: T, index: number) => Promise<R>,
-): Promise<R[]> {
-  if (items.length === 0) return [];
-  const cap = Math.max(1, Math.min(limit, items.length));
-  const results = new Array<R>(items.length);
-  let nextIdx = 0;
-
-  const runWorker = async () => {
-    while (true) {
-      const idx = nextIdx++;
-      if (idx >= items.length) break;
-      results[idx] = await worker(items[idx], idx);
-    }
-  };
-
-  await Promise.all(Array.from({ length: cap }, () => runWorker()));
-  return results;
-}
-
-function normalizeCanonicalEditPath(rawPath: string, workspaceRoot?: string): string {
-  const trimmed = rawPath.trim();
-  if (!trimmed) return "";
-  const resolved = path.resolve(workspaceRoot || process.cwd(), trimmed);
-  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
-}
+type SingleOptions = { isDiscarded?: () => boolean; onUserRejected?: () => void };
 
 const SEQUENTIAL_SAFE_TOOLS = new Set([
   "ask_user_question",
@@ -443,12 +406,12 @@ export class ToolPipeline implements ToolPipelineExecutor {
     let rawOutput = "";
     let isError = false;
     try {
-      const outcome = await tool.execute(finalArgs, {
+      const outcome = await runScheduled(tool.name, abortSignal, () => tool.execute(finalArgs, {
         workspaceRoot: this.config.workspaceRoot,
         sessionId: this.getSessionId(),
         abortSignal,
         sandbox: this.sandbox,
-      });
+      }));
       rawOutput = outcome.output;
       isError = Boolean(outcome.isError);
     } catch (err) {
@@ -731,7 +694,21 @@ export class ToolPipeline implements ToolPipelineExecutor {
   private async executeSingle(
     call: ToolCall,
     abortSignal?: AbortSignal,
-    opts?: { isDiscarded?: () => boolean; onUserRejected?: () => void },
+    opts?: SingleOptions,
+  ): Promise<ToolResult> {
+    const scope: { write?: WriteReservation } = {};
+    try {
+      return await this.runSingle(call, scope, abortSignal, opts);
+    } finally {
+      scope.write?.release();
+    }
+  }
+
+  private async runSingle(
+    call: ToolCall,
+    scope: { write?: WriteReservation },
+    abortSignal?: AbortSignal,
+    opts?: SingleOptions,
   ): Promise<ToolResult> {
     const startMs = Date.now();
     const isSuppressed = () => Boolean(opts?.isDiscarded?.());
@@ -829,6 +806,10 @@ export class ToolPipeline implements ToolPipelineExecutor {
       });
     }
 
+    if (tool.name === "write_file" || tool.name === "edit_file") {
+      scope.write = new WriteReservation(this.config.workspaceRoot, abortSignal);
+      scope.write.setPath(parsed.data.path);
+    }
     // 3. PreToolUse Hook (dual-track, crash-safe)
     let finalArgs = parsed.data;
     let hookPermission: { decision: "allow" | "ask"; reason?: string } | undefined;
@@ -873,6 +854,14 @@ export class ToolPipeline implements ToolPipelineExecutor {
       // PreToolUse hook errors must not crash tool execution
     }
 
+    if (scope.write) {
+      scope.write.setPath(finalArgs.path);
+      await scope.write.wait();
+    }
+    if (abortSignal?.aborted) {
+      return emitAndReturn({ callId: call.id, toolName: tool.name, isError: true,
+        content: "Cancelled: tool execution aborted before approval.", durationMs: 0 });
+    }
     // 4. Permission Gate (enforces invariant: static deny / catastrophic / plan mode NEVER bypassed by hook allow)
     const decision = await this.permissionGate.authorize(
       call,
@@ -895,33 +884,35 @@ export class ToolPipeline implements ToolPipelineExecutor {
     }
 
     // 5. Execute inside tool_pipeline_core (measure execution duration excluding user approval wait time)
-    const execStartMs = Date.now();
+    let execStartMs: number | undefined;
     let rawOutput = "";
     let isError = false;
     let diff: string | undefined;
     let resultImages: ImageAttachment[] | undefined;
     try {
-      const outcome = await tool.execute(finalArgs, {
-        workspaceRoot: this.config.workspaceRoot,
-        sessionId: this.getSessionId(),
-        abortSignal,
-        sandbox: this.sandbox,
-        onOutput: (chunk) => {
-          if (!isSuppressed()) {
-            this.eventBus.emit({
-              type: "tool_output_delta",
-              callId: call.id,
-              toolName: tool.name,
-              chunk,
-            });
-          }
-        },
+      const outcome = await runScheduled(tool.name, abortSignal, () => {
+        execStartMs = Date.now();
+        return tool.execute(finalArgs, {
+          workspaceRoot: this.config.workspaceRoot,
+          sessionId: this.getSessionId(),
+          abortSignal,
+          sandbox: this.sandbox,
+          onOutput: (chunk) => {
+            if (!isSuppressed()) {
+              this.eventBus.emit({ type: "tool_output_delta", callId: call.id, toolName: tool.name, chunk });
+            }
+          },
+        });
       });
       rawOutput = outcome.output;
       isError = Boolean(outcome.isError);
       diff = outcome.diff;
       resultImages = outcome.images && outcome.images.length > 0 ? outcome.images : undefined;
     } catch (err) {
+      if (execStartMs === undefined && abortSignal?.aborted) {
+        return emitAndReturn({ callId: call.id, toolName: tool.name, isError: true,
+          content: "Cancelled: tool execution aborted while queued.", durationMs: 0 });
+      }
       rawOutput = `Tool execution threw an error: ${(err as Error).message}`;
       isError = true;
     }
@@ -985,7 +976,7 @@ export class ToolPipeline implements ToolPipelineExecutor {
       truncatedRef: guarded.truncatedRef,
       diff,
       images: resultImages,
-      durationMs: Date.now() - execStartMs,
+      durationMs: execStartMs === undefined ? 0 : Date.now() - execStartMs,
     });
   }
 }
