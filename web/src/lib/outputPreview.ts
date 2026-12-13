@@ -1,3 +1,10 @@
+// Bound both highlighted markup and the number of React rows.
+export function numberedCodeLines(text: string) {
+  if (text.length > 65_536 || !/^(?:File:\s+|[^\S\r\n]*\d+:\s)/i.test(text)) return null;
+  const lines = text.split(/\r?\n/, 401);
+  return lines.length > 1 && lines.length <= 400 ? lines : null;
+}
+
 // Count trailing blank lines too, matching the cards' original split semantics.
 export function outputPreview(text: string, limit: number, normalizeCRLF = false) {
   let end = text.length;

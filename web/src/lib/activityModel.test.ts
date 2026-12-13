@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { outputPreview } from "./outputPreview";
+import { numberedCodeLines, outputPreview } from "./outputPreview";
 import {
   buildGroupSummary,
   countOutputLines,
@@ -28,6 +28,16 @@ function makeTool(overrides: Partial<ToolItem> & Pick<ToolItem, "id" | "callId" 
     ...overrides,
   };
 }
+
+it("bounds numbered code highlighting while keeping the preview eligible", () => {
+  const text = Array.from({ length: 400 }, (_, i) => `${i}: code`).join("\r\n");
+  expect(numberedCodeLines(text)).toHaveLength(400);
+  expect(numberedCodeLines(text + "\n400: end")).toBeNull();
+  const large = `File: a.ts\n${text}\n${"x".repeat(65536)}`;
+  expect(numberedCodeLines(outputPreview(large, 14, true).preview)).toHaveLength(14);
+  expect(numberedCodeLines(`File: a.ts\n${"x".repeat(65536)}`)).toBeNull();
+  expect(numberedCodeLines("plain\ntext")).toBeNull();
+});
 
 it("preserves collapsed card lines and hidden counts including blank lines", () => {
   for (const limit of [10, 14]) {

@@ -1,5 +1,5 @@
 import React, { memo, useEffect, useMemo, useState } from "react";
-import { outputPreview } from "../lib/outputPreview";
+import { numberedCodeLines, outputPreview } from "../lib/outputPreview";
 import { ToolDetail } from './chat/ToolDetail';
 import { DeferredOutput } from "./chat/DeferredOutput";
 import {
@@ -179,11 +179,9 @@ const GenericToolCard: React.FC<{
   const [expanded, setExpanded] = useState(false);
   const { preview, hiddenCount } = useMemo(() => outputPreview(output || "", 14, true), [output]);
   const isLong = hiddenCount > 0;
-  const lines = useMemo(() => (expanded ? output || "" : preview).split(/\r?\n/), [expanded, output, preview]);
+  const visible = expanded ? output || "" : preview;
   const lang = !isError ? inferHljsLang(filePath) : undefined;
-  const isNumberedFileOutput = Boolean(
-    lang && lines.length > 1 && (/^File:\s+/i.test(lines[0]) || /^\s*\d+:\s/.test(lines[0])),
-  );
+  const lines = useMemo(() => lang ? numberedCodeLines(visible) : null, [lang, visible]);
 
   const nonPathArgKeys = Object.keys(args).filter(
     (k) => !["path", "file_path", "filePath", "target_file"].includes(k),
@@ -232,7 +230,7 @@ const GenericToolCard: React.FC<{
             <span>{copied ? "已复制" : "复制"}</span>
           </button>
         </div>
-        {isNumberedFileOutput ? (
+        {lines ? (
           <div className="max-h-72 overflow-auto py-2 font-mono text-[12px] leading-[1.6]">
             {lines.map((line, idx) => {
               if (idx === 0 && /^File:\s+/i.test(line)) {
@@ -275,7 +273,7 @@ const GenericToolCard: React.FC<{
           </div>
         ) : (
           <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-[12px] leading-relaxed text-zinc-700">
-            {lines.join("\n") || "(无输出)"}
+            {visible || "(无输出)"}
           </pre>
         )}
         {isLong && (
