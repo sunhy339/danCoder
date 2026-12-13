@@ -1,4 +1,5 @@
 import React, { memo, useEffect, useMemo, useState } from "react";
+import { ToolDetail } from './chat/ToolDetail';
 import { DeferredOutput } from "./chat/DeferredOutput";
 import {
   BookmarkCheck,
@@ -534,10 +535,9 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
               );
             }
 
-            // Tool item with distinguished error severity (none | recovered | blocking)
             const info = describeTool(item);
             const severity = computeToolErrorSeverity(items, itemIdx);
-            const diffStats = countDiffLines(item.diff);
+            const diffStats = item.diffStats ?? countDiffLines(item.diff);
             const isAwaitingApproval =
               item.status === "running" && Boolean(pendingApprovalCallIds?.has(item.callId));
             const dur = isAwaitingApproval
@@ -630,7 +630,7 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
 
                 {isRowOpen && (
                   <div className="mt-1 mb-2 ml-2">
-                    {item.diff ? (
+                    <ToolDetail item={item} key={item.detailUrl}>{item => item.diff ? (
                       <DeferredOutput text={item.diff} diff>
                         <DiffView diff={item.diff} filePath={info.filePath} maxLines={Infinity} />
                       </DeferredOutput>
@@ -700,7 +700,7 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
                         args={item.args || {}}
                         filePath={info.filePath}
                       />
-                    )}
+                    )}</ToolDetail>
                   </div>
                 )}
               </div>

@@ -686,7 +686,7 @@ export function extractTurnChangedFiles(timeline: readonly TimelineItem[]): Chan
       (typeof args.filePath === "string" && args.filePath) ||
       "";
     if (!rawPath) continue;
-    const stats = countDiffLines(item.diff) ?? { added: 0, removed: 0 };
+    const stats = item.diffStats ?? countDiffLines(item.diff) ?? { added: 0, removed: 0 };
     const prev = map.get(rawPath) || { added: 0, removed: 0 };
     map.set(rawPath, { added: prev.added + stats.added, removed: prev.removed + stats.removed });
   }

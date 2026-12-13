@@ -273,6 +273,8 @@ export type TimelineItem =
       status: "running" | "ok" | "error";
       output: string;
       diff?: string;
+      detailUrl?: string;
+      diffStats?: { added: number; removed: number };
       durationMs?: number;
     }
   | { id: string; kind: "notice"; text: string; isError?: boolean }

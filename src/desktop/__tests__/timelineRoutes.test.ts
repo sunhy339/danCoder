@@ -11,12 +11,11 @@ const records: Parameters<typeof buildSessionTimeline>[0] = [
   { step: 1, type: "message", timestamp: 500, message: { role: "tool", toolCallId: "c", content: output } },
 ];
 
-async function request(query: string) {
-  const pathname = "/api/sessions/timeline";
+async function request(query: string, pathname = '/api/sessions/timeline', history = records) {
   const parsedUrl = new URL(`http://localhost${pathname}?${query}`);
   const res = { writeHead: vi.fn(), end: vi.fn() };
   const controller = { config: { workspaceRoot: "root" }, getSessionId: () => "a",
-    getSessionTimeline: (limit: number, end?: number) => buildSessionTimeline(records, limit, end) };
+    getSessionTimeline: (limit: number, end?: number) => buildSessionTimeline(history, limit, end) };
   await handleSessionAndSettingsRoutes({ pathname, parsedUrl, res, controller, method: "GET" } as unknown as RouteContext);
   return { status: res.writeHead.mock.calls[0][0], body: JSON.parse(res.end.mock.calls[0][0]) };
 }
@@ -33,6 +32,22 @@ describe("timeline history", () => {
     expect(last.body.items).toMatchObject([{ id: "hist_1", text: "Hello" }]);
     expect(last.body.nextBefore).toBeNull();
     expect(JSON.stringify(records[0])).toContain("hidden");
+  });
+
+  it('defers large output and rejects stale requests', async () => {
+    const content = '中文'.repeat(100000);
+    const diff = '+added\n-removed';
+    const history = [...records.slice(0, -1), { type: 'message' as const, timestamp: 501, step: 2,
+      message: { role: 'tool' as const, toolCallId: 'c', content, diff } }];
+    const page = await request('sessionId=a&workspaceRoot=root&before=hist_3&limit=1', '/api/sessions/timeline', history);
+    const card = page.body.items[0];
+    expect(card.output).toBe(content.slice(0, 512));
+    expect(card.diff).toBeUndefined();
+    expect(Buffer.byteLength(JSON.stringify(card))).toBeLessThan(2500);
+    const [route, query] = card.detailUrl.split('?');
+    expect((await request(query, route, history)).body).toEqual({ output: content, diff });
+    expect((await request(query, route, records)).status).toBe(409);
+    expect((await request(query.replace('sessionId=a', 'sessionId=b'), route, history)).status).toBe(409);
   });
 
   it('merges late results without changing prior snapshots and resets on rewind', () => {

@@ -30,6 +30,7 @@ import { handleGitAndWorkspaceRoutes } from "./routes/gitAndWorkspaceRoutes.js";
 import { handleStudioExtrasRoutes } from "./routes/studioExtrasRoutes.js";
 import { handlePetRoutes } from "./routes/petRoutes.js";
 import { handleAcpWorkflowRoutes } from "./routes/acpWorkflowRoutes.js";
+import { compactTimeline } from './routes/timelineOutput.js';
 import { handleSessionAndSettingsRoutes } from "./routes/sessionAndSettingsRoutes.js";
 import { handleFileAndPreviewRoutes } from "./routes/fileAndPreviewRoutes.js";
 import { handleOpsAndMobileRoutes } from "./routes/opsAndMobileRoutes.js";
@@ -322,7 +323,7 @@ export async function startDesktopBridgeServer(
       checkpoints: controller.checkpointManager.listCheckpoints(),
       sessions,
       recentMessages,
-      timeline: controller.getSessionTimeline(400),
+      timeline: compactTimeline(controller.getSessionTimeline(400), controller),
       plugins: controller.pluginLoader.getLoadedPlugins(),
       skills: (() => {
         try {

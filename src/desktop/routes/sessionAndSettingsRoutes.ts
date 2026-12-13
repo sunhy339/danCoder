@@ -9,6 +9,7 @@ import {
   saveProjectAllowRule,
   saveProjectDenyRule,
 } from "../../input/configLoader.js";
+import { compactTimeline, sendToolOutput } from './timelineOutput.js';
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 
 /**
@@ -30,6 +31,10 @@ export async function handleSessionAndSettingsRoutes(ctx: RouteContext): Promise
     broadcast,
   } = ctx;
 
+  if (method === 'GET' && pathname === '/api/sessions/tool-output') {
+    sendToolOutput(ctx);
+    return true;
+  }
   if (method === "GET" && pathname === "/api/sessions/timeline") {
     const params = parsedUrl.searchParams;
     const sessionId = params.get("sessionId");
@@ -52,7 +57,7 @@ export async function handleSessionAndSettingsRoutes(ctx: RouteContext): Promise
       return true;
     }
     const first = page[0]?.id;
-    sendJson(res, 200, { sessionId, workspaceRoot, before, items: page,
+    sendJson(res, 200, { sessionId, workspaceRoot, before, items: compactTimeline(page, controller),
       nextBefore: first && first !== 'hist_1' ? first : null });
     return true;
   }

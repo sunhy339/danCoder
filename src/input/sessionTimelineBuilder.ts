@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { SessionRecord } from "../contracts/types.js";
 
 function sanitizeTimelineUserText(raw: string): string {
@@ -161,6 +162,17 @@ export function buildSessionTimeline(
           if (diffIdx >= 0 && (m.content || "").includes("\n+++ ")) {
             target.diff = (m.content || "").slice(diffIdx);
           }
+        }
+        const diff = typeof target.diff === 'string' ? target.diff : '';
+        const output = m.content || '';
+        if (output.length + diff.length > 65536) {
+          target.outputVersion = createHash('sha256').update(`${output.length}:`).update(output).update(diff).digest('hex');
+          const added = diff.match(/^\+(?!\+\+)/gm)?.length ?? 0;
+          const removed = diff.match(/^-(?!--)/gm)?.length ?? 0;
+          target.diffStats = added || removed ? { added, removed } : undefined;
+        } else {
+          delete target.outputVersion;
+          delete target.diffStats;
         }
       }
     }
