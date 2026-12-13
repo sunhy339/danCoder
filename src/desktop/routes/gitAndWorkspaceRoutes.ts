@@ -1,3 +1,4 @@
+import { windowsEditorBins } from './windowsEditorBins.js';
 import fs from "node:fs";
 import path from "node:path";
 import { execFile, execFileSync, spawn } from "node:child_process";
@@ -46,9 +47,11 @@ async function detectInstalledOpenTargets() {
 }
 async function scanOpenTargets() {
   const detected: DetectedOpenTarget[] = [];
+  const installed = process.platform === "win32"
+    ? await windowsEditorBins(IDE_TARGET_REGISTRY.flatMap(entry => entry.winBins)) : undefined;
   for (const entry of IDE_TARGET_REGISTRY) {
     const bins = process.platform === "win32" ? entry.winBins : entry.posixBins;
-    if (await firstInstalled(bins)) {
+    if (installed ? bins.some(bin => installed.has(bin)) : await firstInstalled(bins)) {
       detected.push({ id: entry.id, label: entry.label, kind: "ide" });
     }
   }
