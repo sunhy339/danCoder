@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildGroupSummary,
+  countOutputLines,
   computeToolErrorSeverity,
   describeTool,
   extractTurnChangedFiles,
@@ -26,6 +27,17 @@ function makeTool(overrides: Partial<ToolItem> & Pick<ToolItem, "id" | "callId" 
     ...overrides,
   };
 }
+
+it("counts complete output without treating a preview as the total", () => {
+  expect(countOutputLines(" \r\n ")).toBe(0);
+  expect(countOutputLines("\nA\r\n\r\nB\n")).toBe(3);
+  expect(countOutputLines("line\n".repeat(100000))).toBe(100000);
+  for (const toolName of ["read_file", "list_dir", "grep", "run_shell", "read_task_output"]) {
+    const item = makeTool({ id: "t", callId: "c", toolName, output: "a\nb" });
+    expect(describeTool(item).metaRight).toMatch(/^2 /);
+    expect(describeTool({ ...item, detailUrl: "/detail" }).metaRight).toBeUndefined();
+  }
+});
 
 describe("Block 7: Activity Model & Markdown Security Utilities", () => {
   it("groups consecutive thinking/tool items into activity groups without merging chat turns", () => {

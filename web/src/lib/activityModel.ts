@@ -49,10 +49,10 @@ export function countDiffLines(diff?: string): { added: number; removed: number 
 }
 
 export function countOutputLines(output?: string): number {
-  if (!output) return 0;
-  const trimmed = output.trim();
-  if (!trimmed) return 0;
-  return trimmed.split("\n").length;
+  const text = output?.trim() ?? "";
+  let lines = text ? 1 : 0;
+  for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) lines++;
+  return lines;
 }
 
 export function formatSubagentRoleLabel(role?: string): string {
@@ -169,7 +169,7 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
     "";
   const file = baseName(rawPath);
   const lowerName = item.toolName.toLowerCase();
-
+  const fullOutput = item.detailUrl ? undefined : item.output;
   if (lowerName === "memory_write") {
     const topic = typeof args.topic === "string" ? args.topic.trim() : "";
     const memType = typeof args.type === "string" ? args.type.trim() : "";
@@ -375,7 +375,7 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
     }
     if (lowerName.includes("read_task_output")) {
       const tid = typeof args.task_id === "string" ? args.task_id : "";
-      const lines = countOutputLines(item.output);
+      const lines = countOutputLines(fullOutput);
       return {
         category: cat,
         label: tid ? `查看后台输出 · ${tid}` : "查看后台输出",
@@ -392,7 +392,7 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
       item.toolName;
     const cwd = typeof args.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : "";
     const shortCmd = cmd.trim().replace(/\s+/g, " ");
-    const { cleanOutput } = parseShellOutput(item.output || "", item.status === "error");
+    const { cleanOutput } = parseShellOutput(fullOutput || "", item.status === "error");
     const lines = countOutputLines(cleanOutput);
 
     let shellLabel: string;
@@ -432,7 +432,7 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
     }
     if (lowerName.includes("list")) {
       const dir = (typeof args.dir === "string" && args.dir) || rawPath || ".";
-      const count = countOutputLines(item.output);
+      const count = countOutputLines(fullOutput);
       return { category: cat, label: `浏览目录 ${dir}`, metaRight: count > 0 ? `${count} 项` : undefined };
     }
     let readMeta: string | undefined;
@@ -441,7 +441,7 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
       const count = Math.max(1, Number(rangeMatch[2]) - Number(rangeMatch[1]) + 1);
       readMeta = `${count} 行`;
     } else {
-      const lines = countOutputLines(item.output);
+      const lines = countOutputLines(fullOutput);
       if (lines > 0) readMeta = `${lines} 行`;
     }
     return { category: cat, label: file ? `读取 ${file}` : `读取文件`, filePath: rawPath || undefined, metaRight: readMeta };
@@ -452,7 +452,7 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
       (typeof args.query === "string" && args.query) ||
       (typeof args.glob === "string" && args.glob) ||
       "";
-    const hits = countOutputLines(item.output);
+    const hits = countOutputLines(fullOutput);
     return {
       category: cat,
       label: q ? `搜索 ${q.slice(0, 48)}` : `检索代码`,
