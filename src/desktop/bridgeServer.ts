@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { SessionStore } from "../core/sessionStore.js";
 import fs from "node:fs";
 import http from "node:http";
 import { SseWriter } from "./sseWriter.js";
@@ -1104,6 +1105,7 @@ export async function startDesktopBridgeServer(
       }
       sseClients.clear();
       await new Promise<void>((resolve) => server.close(() => resolve()));
+      await SessionStore.flushAll();
     },
   };
 }

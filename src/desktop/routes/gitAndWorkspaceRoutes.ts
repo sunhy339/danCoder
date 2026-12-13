@@ -255,6 +255,7 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
         const workspace = workspaceRegistry.add(absPath);
         const shouldSwitch = Boolean(body.switchTo);
         if (shouldSwitch) {
+          await SessionStore.flushAll();
           controller.switchWorkspace(absPath);
           ptyManager.setCwd(absPath);
           sessionContextTokens.delete(controller.getSessionId());
@@ -290,6 +291,7 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
         try {
           fs.mkdirSync(absPath, { recursive: true });
           const entry = workspaceRegistry.add(absPath);
+          await SessionStore.flushAll();
           controller.switchWorkspace(absPath);
           ptyManager.setCwd(absPath);
           sessionContextTokens.delete(controller.getSessionId());
@@ -317,6 +319,7 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
           sendJson(res, 400, { error: `Directory does not exist: ${absPath}` });
           return true;
         }
+        await SessionStore.flushAll();
         controller.switchWorkspace(absPath);
         ptyManager.setCwd(absPath);
         sessionContextTokens.delete(controller.getSessionId());

@@ -168,6 +168,7 @@ export async function handleSessionAndSettingsRoutes(ctx: RouteContext): Promise
       sendJson(res, 400, { error: "sessionId is required" });
       return true;
     }
+    await SessionStore.flushAll();
     if (workspacePath) {
       const absTarget = path.resolve(workspacePath);
       const absCurrent = path.resolve(controller.config.workspaceRoot);
@@ -225,8 +226,9 @@ export async function handleSessionAndSettingsRoutes(ctx: RouteContext): Promise
       sendJson(res, 400, { error: "sessionId is required" });
       return true;
     }
+    await SessionStore.flushAll();
     const loc = resolveSessionLocation(sessionId);
-    const ok = loc ? SessionStore.deleteSession(loc.sessionsDir, sessionId) : false;
+    const ok = loc ? await SessionStore.deleteSessionAsync(loc.sessionsDir, sessionId) : false;
     if (!ok) {
       sendJson(res, 404, { error: "Session not found" });
       return true;

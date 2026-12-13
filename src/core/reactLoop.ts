@@ -16,6 +16,7 @@ import {
   type ContextManager,
 } from "./contextManager.js";
 import type { SessionStore } from "./sessionStore.js";
+import { SessionWriteError } from "./sessionWrites.js";
 import {
   collectAssistantStep,
   ContextLengthExceededError,
@@ -261,7 +262,7 @@ export class ReActLoop {
     this.eventBus.emit({ type: "turn_start", turnId, userText });
 
     if (!options?.skipAppendUserMessage) {
-      session.appendMessage({
+      await session.appendMessageAsync({
         role: "user",
         content: userText,
         images: images && images.length > 0 ? images : undefined,
@@ -376,7 +377,7 @@ export class ReActLoop {
           // Allow newly injected steer images to be sent even if earlier images triggered media_strip
           stripImagesForTurn = false;
         }
-        session.appendMessage({
+        await session.appendMessageAsync({
           role: "user",
           content: formatDrainedSteerNotes(steerNotes.length > 0 ? steerNotes : ["See attached image(s)."]),
           images: boundedImages.length > 0 ? boundedImages : undefined,
@@ -399,7 +400,7 @@ export class ReActLoop {
             turnsSinceLastTaskOp >= TASK_REMINDER_TURN_INTERVAL &&
             turnsSinceLastReminder >= TASK_REMINDER_TURN_INTERVAL
           ) {
-            session.appendMessage({
+            await session.appendMessageAsync({
               role: "user",
               content: `<system-reminder>\n${TASK_REMINDER_MARKER} You have run ${turnsSinceLastTaskOp} steps without updating the task list. Keep it accurate using task_update (mark completed/in_progress/deleted) or task_create (add newly discovered subtasks/bugs/follow-ups).\n${planStatus.snapshot}\n</system-reminder>`,
             });
@@ -436,7 +437,7 @@ export class ReActLoop {
           if (breakerCheck.reason === "rapid_refill_thrashing") {
             const msg =
               "自动压缩触发保护熔断：压缩后上下文窗口仍迅速回满，已停止继续请求以避免无效 413 报错。建议关闭多余 MCP 工具、切换更大上下文窗口或执行 /clear。";
-            session.appendNotice(msg, true);
+            await session.appendNoticeAsync(msg, true);
             this.eventBus.emit({ type: "system_notice", level: "error", message: msg });
             this.eventBus.emit({ type: "error", message: msg, recoverable: true });
             break;
@@ -499,7 +500,8 @@ export class ReActLoop {
               level: "info",
               message: `上下文自动压缩完成：${beforeTokens.toLocaleString()} → ${built.estimatedTokens.toLocaleString()} tokens（释放约 ${savedPct}% 窗口）。`,
             });
-          } catch {
+          } catch (error) {
+            if (error instanceof SessionWriteError) throw error;
             if (abortSignal.aborted) {
               aborted = true;
               break;
@@ -644,7 +646,7 @@ export class ReActLoop {
             continue;
           }
           const errMsg = err instanceof Error ? err.message : String(err);
-          if (errMsg) session.appendNotice(errMsg, true);
+          if (errMsg) await session.appendNoticeAsync(errMsg, true);
           throw err;
         }
 
@@ -670,7 +672,7 @@ export class ReActLoop {
 
         // 3. ACT: Persist AssistantMessage to JSONL
         if (stepResult.text || stepResult.toolCalls.length > 0) {
-          session.appendMessage(
+          await session.appendMessageAsync(
             {
               role: "assistant",
               content: stepResult.text,
@@ -686,20 +688,20 @@ export class ReActLoop {
           activeStreamExec = undefined;
           // Consistency repair: synthesize tool_results for any emitted tool_calls
           if (stepResult.toolCalls.length > 0) {
-            this.persistSyntheticAbortedResults(session, stepResult.toolCalls);
+            await this.persistSyntheticAbortedResults(session, stepResult.toolCalls);
           }
           aborted = true;
           finalText = stepResult.text;
           if (!finalText.trim() && !stepResult.thinking.trim() && !abortSignal.aborted) {
             const emptyMsg = "上游模型返回了空响应（0 token），可能是中转站分组不可用、限流或连接中断，请检查渠道后重试。";
-            session.appendNotice(emptyMsg, true);
+            await session.appendNoticeAsync(emptyMsg, true);
             this.eventBus.emit({
               type: "error",
               message: emptyMsg,
               recoverable: true,
             });
           } else if (abortSignal.aborted) {
-            session.appendNotice("已停止", false);
+            await session.appendNoticeAsync("已停止", false);
           }
           break;
         }
@@ -715,7 +717,7 @@ export class ReActLoop {
           ) {
             maxOutputTokensRecoveryCount += 1;
             transitions.push("max_output_tokens_recovery");
-            session.appendMessage({
+            await session.appendMessageAsync({
               role: "user",
               content:
                 "<system-reminder>Output token limit reached mid-response. Continue directly from where you were cut off—no apology, no recap. Break any remaining file edits or tool calls into smaller steps.</system-reminder>",
@@ -761,7 +763,7 @@ export class ReActLoop {
             }
             finalText = "";
             const emptyMsg = "上游模型返回了空响应（0 token），可能是中转站分组不可用、限流或连接中断，请检查渠道后重试。";
-            session.appendNotice(emptyMsg, true);
+            await session.appendNoticeAsync(emptyMsg, true);
             this.eventBus.emit({
               type: "error",
               message: emptyMsg,
@@ -791,7 +793,7 @@ export class ReActLoop {
                 } else if (sensor.ran && !sensor.passed) {
                   verificationNudged = true;
                   transitions.push("verification_gate");
-                  session.appendMessage({
+                  await session.appendMessageAsync({
                     role: "user",
                     content: `<system-reminder>Auto-verification sensor FAILED (${sensor.command}):\n${(sensor.output ?? "").slice(0, 1500)}\nFix the failure above and re-verify before giving your final answer.</system-reminder>`,
                   });
@@ -802,14 +804,15 @@ export class ReActLoop {
                   });
                   continue;
                 }
-              } catch {
+              } catch (error) {
+                if (error instanceof SessionWriteError) throw error;
                 // Fall back to verbal verification gate below
               }
             }
             if (!verifiedAfterEdit) {
               verificationNudged = true;
               transitions.push("verification_gate");
-              session.appendMessage({
+              await session.appendMessageAsync({
                 role: "user",
                 content:
                   "<system-reminder>Verification Gate: You modified code file(s) in this turn without running a build, typecheck, lint, or test command afterward. Please run a quick verification command (or confirm if no runnable check exists in this workspace) before giving your final answer.</system-reminder>",
@@ -845,7 +848,7 @@ export class ReActLoop {
               } else {
                 planCompletionNudged = true;
                 transitions.push("plan_completion_gate");
-                session.appendMessage({
+                await session.appendMessageAsync({
                   role: "user",
                   content: `<system-reminder>Plan Completion Gate: You are about to finish while ${planStatus.incompleteCount} task(s) in your plan are still incomplete:\n${planStatus.incompleteSummary}\nIf you meant to pause for user confirmation or report a blocker, state the question/blocker clearly. Otherwise, continue implementing and mark finished tasks via task_update(status="done") or remove obsolete items with task_update(status="deleted").</system-reminder>`,
                 });
@@ -885,7 +888,7 @@ export class ReActLoop {
               if (!verdict.passed && verdict.blockingIssues.length > 0) {
                 transitions.push("independent_verifier_gate");
                 const issueList = verdict.blockingIssues.map((iss) => `- ${iss}`).join("\n");
-                session.appendMessage({
+                await session.appendMessageAsync({
                   role: "user",
                   content: `<system-reminder>Independent Verifier Gate FAILED (${verdict.summary}):\n${issueList}\nFix all blocking issues above and re-verify before giving your final answer.</system-reminder>`,
                 });
@@ -901,7 +904,8 @@ export class ReActLoop {
                 level: "info",
                 message: `独立验收通过：${verdict.summary}`,
               });
-            } catch {
+            } catch (error) {
+              if (error instanceof SessionWriteError) throw error;
               // Verifier errors must never crash or stall a completed turn
             }
           }
@@ -945,7 +949,7 @@ export class ReActLoop {
                 stopHookActive = true;
                 maxOutputTokensRecoveryCount = 0;
                 transitions.push("stop_hook_blocking");
-                session.appendMessage({
+                await session.appendMessageAsync({
                   role: "user",
                   content: `<system-reminder>Stop Hook Blocked Completion:\n${blockReason}\nAddress the issue above before finishing.</system-reminder>`,
                 });
@@ -957,6 +961,7 @@ export class ReActLoop {
                 continue;
               }
             } catch (hookErr) {
+              if (hookErr instanceof SessionWriteError) throw hookErr;
               const msg = hookErr instanceof Error ? hookErr.message : String(hookErr);
               this.eventBus.emit({
                 type: "system_notice",
@@ -981,7 +986,7 @@ export class ReActLoop {
             });
             if (budgetDecision.action === "continue") {
               transitions.push("token_budget_continuation");
-              session.appendMessage({
+              await session.appendMessageAsync({
                 role: "user",
                 content: `<system-reminder>${budgetDecision.nudgeMessage}</system-reminder>`,
               });
@@ -1112,7 +1117,7 @@ export class ReActLoop {
         const callById = new Map(stepResult.toolCalls.map((tc) => [tc.id, tc]));
         const hoistedImages: ImageAttachment[] = [];
         const hoistedImageSources: string[] = [];
-        session.appendToolResults(resultsToPersist.map(res => ({
+        await session.appendToolResultsAsync(resultsToPersist.map(res => ({
           role: "tool", toolCallId: res.callId, toolName: res.toolName,
           content: res.content, isError: res.isError, truncatedRef: res.truncatedRef,
           durationMs: res.durationMs, diff: res.diff,
@@ -1163,12 +1168,12 @@ export class ReActLoop {
         // Safety net: if aborted mid-batch, ensure every tool_call has a matching tool_result
         const missingCalls = stepResult.toolCalls.filter((tc) => !answeredIds.has(tc.id));
         if (missingCalls.length > 0) {
-          this.persistSyntheticAbortedResults(session, missingCalls);
+          await this.persistSyntheticAbortedResults(session, missingCalls);
         }
 
         // Multimodal tool image hoisting: strictly AFTER all role="tool" results so provider tool-pair invariants stay valid
         if (hoistedImages.length > 0 && !abortSignal.aborted) {
-          session.appendMessage({
+          await session.appendMessageAsync({
             role: "user",
             content: `<tool-image-attachment>\nAttached ${hoistedImages.length} image(s) produced by tool call(s): ${hoistedImageSources.join(", ")}. Inspect the image(s) directly before answering.\n</tool-image-attachment>`,
             images: hoistedImages,
@@ -1201,7 +1206,7 @@ export class ReActLoop {
           if (!doomLoopWarned) {
             doomLoopWarned = true;
             transitions.push("doom_loop_reflect");
-            session.appendMessage({
+            await session.appendMessageAsync({
               role: "user",
               content: oscillatingFail
                 ? "<system-reminder>The same tool has failed 4 consecutive steps with slightly varying arguments. Stop guessing, re-read the relevant files or command error output carefully, and switch strategy or ask the user for clarification.</system-reminder>"
@@ -1258,16 +1263,14 @@ export class ReActLoop {
     };
   }
 
-  private persistSyntheticAbortedResults(session: SessionStore, calls: ToolCall[]): void {
-    for (const tc of calls) {
-      session.appendMessage({
-        role: "tool",
-        toolCallId: tc.id,
-        toolName: tc.name,
-        content: "Interrupted by user before tool execution completed.",
-        isError: true,
-      });
-    }
+  private persistSyntheticAbortedResults(session: SessionStore, calls: ToolCall[]): Promise<void> {
+    return session.appendToolResultsAsync(calls.map(tc => ({
+      role: "tool" as const,
+      toolCallId: tc.id,
+      toolName: tc.name,
+      content: "Interrupted by user before tool execution completed.",
+      isError: true,
+    })));
   }
 
   private computeBatchSignature(calls: ToolCall[], results: ToolResultBatch): string {

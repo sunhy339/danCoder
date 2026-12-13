@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { SessionWriter, assertIdle, drain, enqueue } from "./sessionWrites.js";
 import { sessionIndex } from './sessionIndex.js';
 import { replaceSessionLines, sessionLines } from "./sessionLines.js";
 import type { ChatMessage, SessionRecord, TokenUsage } from "../contracts/types.js";
@@ -51,6 +52,7 @@ function setSessionSummaryCache(key: string, entry: SessionSummaryCacheEntry): v
  * Append-only JSONL session persistence supporting /resume and immutable history.
  */
 export class SessionStore {
+  static onListChange?: (root: string) => void;
   readonly sessionId: string;
   readonly sessionDir: string;
   readonly jsonlPath: string;
@@ -71,10 +73,12 @@ export class SessionStore {
     this.sessionDir = path.join(this.sessionsRoot, this.sessionId);
     this.jsonlPath = path.join(this.sessionDir, "session.jsonl");
     this.outputsDir = path.join(this.sessionDir, "outputs");
+    this.writer = new SessionWriter(this.jsonlPath);
 
     if (existingSessionId && fs.existsSync(this.jsonlPath)) {
       this.persisted = true;
-      this.loadExisting();
+      const size = fs.statSync(this.jsonlPath).size;
+      if (this.loadExisting(sessionLines(this.jsonlPath, size))) this.writer.reset(size);
     } else {
       // Lazy persistence: keep meta in memory until the first real message/anchor is written
       const meta: SessionRecord = {
@@ -98,8 +102,10 @@ export class SessionStore {
     return `${ts}_${rand}`;
   }
 
-  private loadExisting(): void {
-    for (const line of sessionLines(this.jsonlPath)) {
+  private loadExisting(lines: Iterable<string>): boolean {
+    let terminated = false;
+    for (const line of lines) {
+      terminated = line === "";
       const trimmed = line.trim();
       if (!trimmed) continue;
       try {
@@ -110,33 +116,63 @@ export class SessionStore {
         // Skip corrupted trailing line from an unclean crash
       }
     }
+    return terminated;
   }
 
   private appendRecord(...records: SessionRecord[]): void {
-    if (!records.length) return;
+    if (records.length) this.commit(records, this.writer.sync(this.serialize(records), this.outputsDir, this.persisted));
+  }
+
+  private readonly writer: SessionWriter;
+  flush(): Promise<void> { return drain(this.jsonlPath); }
+  static flushAll(): Promise<void> { return drain(); }
+
+  private serialize(records: SessionRecord[]): string {
     const batch = this.persisted ? records : [...this.records, ...records];
-    const lines = batch.map(record => JSON.stringify(record)).join("\n") + "\n";
-    if (this.persisted) {
-      const cached = sessionSummaryCache.get(this.jsonlPath);
-      const before = cached?.terminated && cached.messagePreview && cached.jsonlSize >= 64 * 1024
-        ? optionalFileStat(this.jsonlPath) : undefined;
-      fs.appendFileSync(this.jsonlPath, lines, "utf8");
-      if (cached && before && before.mtimeMs === cached.jsonlMtimeMs && before.size === cached.jsonlSize) {
-        const after = optionalFileStat(this.jsonlPath);
-        if (after && after.ino === before.ino && after.size === before.size + Buffer.byteLength(lines)) {
-          const added = records.reduce((n, r) => n + Number(r.type === "message"), 0);
-          cached.info = { ...cached.info, messageCount: cached.info.messageCount + added };
-          cached.jsonlSize = after.size;
-          cached.jsonlMtimeMs = after.mtimeMs;
-        }
-      }
-    } else {
-      fs.mkdirSync(this.outputsDir, { recursive: true });
-      fs.writeFileSync(this.jsonlPath, lines, "utf8");
-      this.persisted = true;
+    return batch.map(record => JSON.stringify(record)).join("\n") + "\n";
+  }
+
+  private commit(records: SessionRecord[], { before, after }: { before?: fs.Stats; after?: fs.Stats }): void {
+    const cached = sessionSummaryCache.get(this.jsonlPath);
+    if (cached?.terminated && cached.messagePreview && before && after && after.ino === before.ino &&
+        before.mtimeMs === cached.jsonlMtimeMs && before.size === cached.jsonlSize) {
+      const added = records.reduce((n, r) => n + Number(r.type === "message"), 0);
+      cached.info = { ...cached.info, messageCount: cached.info.messageCount + added };
+      cached.jsonlSize = after.size;
+      cached.jsonlMtimeMs = after.mtimeMs;
     }
+    this.persisted = true;
+    SessionStore.onListChange?.(this.sessionsRoot);
     this.records.push(...records);
     for (const record of records) this.trackMessage(record);
+  }
+
+  private appendAsync(create: () => SessionRecord[]): Promise<void> {
+    return enqueue(this.jsonlPath, async () => {
+      let records: SessionRecord[] = [];
+      const stats = await this.writer.write(this.outputsDir, this.persisted, text => {
+        this.resetRecords([]);
+        this.loadExisting(text.split("\n"));
+        this.persisted = true;
+      }, () => this.serialize(records = create()));
+      this.commit(records, stats);
+    });
+  }
+
+  appendMessageAsync(message: ChatMessage, usage?: TokenUsage): Promise<void> {
+    return this.appendAsync(() => [this.messageRecord(message, this.stepCounter + 1, usage)]);
+  }
+
+  appendToolResultsAsync(messages: readonly ChatMessage[]): Promise<void> {
+    return messages.length ? this.appendAsync(() => messages.map((m, i) => this.messageRecord(m, this.stepCounter + i + 1))) : Promise.resolve();
+  }
+
+  appendSummaryAnchorAsync(summary: string): Promise<void> {
+    return this.appendAsync(() => [{ type: "summary_anchor", summary, compactedUpToIndex: this.messageCount, timestamp: Date.now() }]);
+  }
+
+  appendNoticeAsync(text: string, isError = false): Promise<void> {
+    return text.trim() ? this.appendAsync(() => [{ type: "notice", text: text.trim(), isError, timestamp: Date.now() }]) : Promise.resolve();
   }
 
   appendMessage(message: ChatMessage, usage?: TokenUsage): void {
@@ -184,7 +220,25 @@ export class SessionStore {
   /**
    * Truncates session.jsonl cleanly to the first `count` records (used by /rewind).
    */
+  truncateToRecordCountAsync(count: number): Promise<void> {
+    return enqueue(this.jsonlPath, () => this.truncate(count));
+  }
+
   truncateToRecordCount(count: number): void {
+    assertIdle(this.jsonlPath);
+    this.truncate(count);
+  }
+
+  private refreshForSnapshot(): void {
+    const size = this.writer.changedSize();
+    if (size === undefined) return;
+    const current = new SessionStore(this.sessionsRoot, this.workspaceRoot, this.model, this.sessionId);
+    this.resetRecords(current.records);
+    this.persisted = current.persisted;
+  }
+
+  private truncate(count: number): void {
+    this.refreshForSnapshot();
     const safeCount = Math.max(1, Math.min(count, this.records.length));
     const retained = this.records.slice(0, safeCount);
     if (this.persisted) {
@@ -192,6 +246,12 @@ export class SessionStore {
       replaceSessionLines(this.jsonlPath, tmpPath, retained);
       sessionSummaryCache.delete(this.jsonlPath);
     }
+    SessionStore.onListChange?.(this.sessionsRoot);
+    this.writer.reset();
+    this.resetRecords(retained);
+  }
+
+  private resetRecords(retained: SessionRecord[]): void {
     this.records = retained;
     this.stepCounter = 0;
     this.messageCount = 0;
@@ -245,7 +305,17 @@ export class SessionStore {
    * Fork the current session into a brand-new sibling session preserving all history.
    * Used by /branch so users can explore alternative paths without losing the original track.
    */
+  forkAsync(branchTitle?: string): Promise<SessionStore> {
+    return enqueue(this.jsonlPath, () => this.createFork(branchTitle));
+  }
+
   fork(branchTitle?: string): SessionStore {
+    assertIdle(this.jsonlPath);
+    return this.createFork(branchTitle);
+  }
+
+  private createFork(branchTitle?: string): SessionStore {
+    this.refreshForSnapshot();
     const forked = new SessionStore(this.sessionsRoot, this.workspaceRoot, this.model);
     const now = Date.now();
     // Reloading the written branch below already gives it independent message objects.
@@ -257,6 +327,7 @@ export class SessionStore {
     const reloaded = new SessionStore(this.sessionsRoot, this.workspaceRoot, this.model, forked.sessionId);
     const label = branchTitle?.trim() || `分支 · ${this.sessionId.slice(-6)}`;
     fs.writeFileSync(path.join(reloaded.sessionDir, "title.txt"), label, "utf8");
+    SessionStore.onListChange?.(this.sessionsRoot);
     return reloaded;
   }
 
@@ -429,6 +500,7 @@ export class SessionStore {
     fs.writeFileSync(path.join(dir, "title.txt"), cleanTitle, "utf8");
     const cached = sessionSummaryCache.get(path.join(dir, "session.jsonl"));
     if (cached) cached.titleDirty = true;
+    SessionStore.onListChange?.(root);
     return true;
   }
 
@@ -475,10 +547,20 @@ export class SessionStore {
     fs.writeFileSync(path.join(dir, "auto-title.txt"), cleanTitle, "utf8");
     const cached = sessionSummaryCache.get(path.join(dir, "session.jsonl"));
     if (cached) cached.titleDirty = true;
+    SessionStore.onListChange?.(root);
     return true;
   }
 
+  static deleteSessionAsync(root: string, id: string): Promise<boolean> {
+    return enqueue(path.join(root, path.basename(id.trim()), "session.jsonl"), () => this.removeSession(root, id));
+  }
+
   static deleteSession(sessionsRoot: string, sessionId: string): boolean {
+    assertIdle(path.join(sessionsRoot, path.basename(sessionId.trim()), "session.jsonl"));
+    return this.removeSession(sessionsRoot, sessionId);
+  }
+
+  private static removeSession(sessionsRoot: string, sessionId: string): boolean {
     const cleanId = path.basename(sessionId.trim());
     if (!cleanId) return false;
     const dir = path.resolve(sessionsRoot, cleanId);
@@ -486,6 +568,7 @@ export class SessionStore {
     if (!dir.startsWith(root + path.sep) || !fs.existsSync(dir)) return false;
     fs.rmSync(dir, { recursive: true, force: true });
     sessionSummaryCache.delete(path.join(dir, "session.jsonl"));
+    SessionStore.onListChange?.(root);
     return true;
   }
 

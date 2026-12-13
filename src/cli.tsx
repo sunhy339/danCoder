@@ -165,14 +165,7 @@ async function main() {
   let disposed = false;
   const controller = new AgentController(config, {
     resumeSessionId: resolvedResumeId,
-    onExit: () => {
-      if (!disposed) {
-        disposed = true;
-        controller.dispose();
-      }
-      inkInstance?.unmount();
-      process.exit(0);
-    },
+    onExit: () => cleanupAndExit(0),
   });
 
   const cleanupAndExit = (code = 0) => {
@@ -181,14 +174,15 @@ async function main() {
       controller.dispose();
     }
     inkInstance?.unmount();
-    process.exit(code);
+    void exitAfterWrites(code);
   };
 
   process.on("SIGTERM", () => cleanupAndExit(0));
 
   if (cli.acpMode) {
     const server = new AcpServer(process.stdin, process.stdout, {
-      createSession: (cwd) => {
+      createSession: async (cwd) => {
+        await SessionStore.flushAll();
         if (cwd && cwd !== controller.config.workspaceRoot) {
           try {
             controller.switchWorkspace(cwd);
@@ -290,9 +284,20 @@ async function main() {
     disposed = true;
     controller.dispose();
   }
+  await SessionStore.flushAll();
+}
+
+async function exitAfterWrites(code: number): Promise<never> {
+  try {
+    await SessionStore.flushAll();
+  } catch (error) {
+    console.error("Session persistence failed:", error);
+    code = 1;
+  }
+  process.exit(code);
 }
 
 main().catch((err) => {
   process.stderr.write(`Fatal error: ${(err as Error).message}\n`);
-  process.exit(1);
+  return exitAfterWrites(1);
 });

@@ -1054,9 +1054,7 @@ export class AgentController {
     return true;
   }
 
-  listSavedSessions() {
-    return SessionStore.listSessions(this.config.sessionsDir, false);
-  }
+  listSavedSessions() { return SessionStore.listSessions(this.config.sessionsDir, false); }
 
   getRecentSessionMessages(
     limit = 10,
@@ -1476,6 +1474,7 @@ export class AgentController {
 
     // 2. Slash commands (/...)
     if (trimmed.startsWith("/")) {
+      if (/^\/(clear|resume|branch|fork|undo|rewind|handoff|exit|quit|new)(?:\s|$)/i.test(trimmed)) await this.session.flush();
       const res = await handleSlashCommand(trimmed, {
         workspaceRoot: this.config.workspaceRoot,
         sessionsDir: this.config.sessionsDir,
@@ -1887,12 +1886,8 @@ export class AgentController {
           fs.writeFileSync(filePath, doc, "utf8");
 
           const oldSessionId = this.session.sessionId;
-          const fresh = new SessionStore(
-            this.config.sessionsDir,
-            this.config.workspaceRoot,
-            this.config.model,
-          );
-          fresh.appendMessage({
+          const fresh = new SessionStore(this.config.sessionsDir, this.config.workspaceRoot, this.config.model);
+          await fresh.appendMessageAsync({
             role: "user",
             content: `[Handoff Context from session ${oldSessionId}]\n\n${doc}`,
           });
@@ -2494,6 +2489,7 @@ export class AgentController {
     if (this.running) {
       return { ok: false, error: "当前仍有任务在运行中，请等待完成或先停止后再重试。" };
     }
+    await this.session.flush();
     const records = this.session.getRecords();
     let newCount = records.length;
 

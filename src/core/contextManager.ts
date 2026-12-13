@@ -894,7 +894,7 @@ export class ContextManager {
     if (isAutoCompact) {
       finalSummary = `${finalSummary}\n\nAuto-compaction completed mid-turn: resume directly from where you left off without greeting, recapping the summary, or asking the user whether to continue.`;
     }
-    session.appendSummaryAnchor(finalSummary);
+    await session.appendSummaryAnchorAsync(finalSummary);
     this.frozenMaskStates.delete(session.sessionId);
     return finalSummary;
   }
