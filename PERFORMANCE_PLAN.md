@@ -67,6 +67,13 @@ Windows 11、Node 24.24.0。先执行 `npm run build`，依次执行 `node scrip
 - `node --expose-gc scripts/stress-session-store.mjs 24 300 512`：24 轮进程终止恢复 12288 条已确认消息，零丢失、重复、乱序。五分钟 GC 后堆 6.45→5.37 MiB，RSS 101.74→162.86 MiB 后趋稳，不能推断断电恢复或小时级内存表现。
 - 构建后执行 `node scripts/bench-desktop.cjs`：Electron 45.6.1，本地模拟 HTTP/SSE，两个会话各 500 条。首次导航至目标可见 368 ms（一次）；首尾跳转、切换各 10 次，DOM 可见 P95 分别 20.4、61.1 ms。每 25 ms 推送一段，200 段依次可见，P50/P95/最大 56/91/116 ms。未测真实模型、GPU 呈现或进程冷启。
 
+## 会话长测与 Windows 解包验收（dev 至 2c8241e）
+
+- `node --expose-gc scripts/stress-session-store.mjs 64 480 1024`：64 轮异常退出后恢复 65536 条已确认消息，无丢失、重复或乱序。连续 480 秒共 46363 次循环（含预热），GC 后堆变化 -0.13 MiB，抽样对象残留 0，首尾活跃资源类型及数量相同。仅覆盖会话存储，不代表整个桌面应用。
+
+- 使用本地 Electron 45.6.1 和 `electron-builder --win --dir --publish never` 输出到临时目录。主入口、前端首页和会话 Worker 均存在；按路径检查未发现 `.env*`、`.dancoder`、`session.jsonl`、`.key` 或 `.pem` 文件。
+- 将包内 `DanCoder.exe` 作为 Node 运行，分项验证：禁止主线程同步回退后 Worker 仍能读出合成会话；通过 `node-pty` 执行 `cmd /d /c echo dan-test` 收到预期输出且退出码为 0。首次合并测试未自然结束，已停止，原因未确定；未验证安装器、签名或完整桌面交互。
+
 ## 发布条件
 
 每项附同负载前后对比、回归用例和回退步骤。出现消息丢失、顺序错误、跨会话污染或无法恢复历史时停止合入。按仓库要求执行架构检查、类型检查、构建和 Vitest。离线通过后可用 Luna 做少量端到端冒烟测试，单独记录模型首包和限流，不把网络波动计入本地性能门槛。仅使用合成数据，凭据由运行环境注入，不进入日志、报告和仓库。
