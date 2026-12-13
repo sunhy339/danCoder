@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { PlanTracker } from "../planTracker.js";
 import { CheckpointManager } from "../checkpointManager.js";
 import { BackgroundTaskManager } from "../backgroundTaskManager.js";
@@ -314,9 +314,17 @@ describe("Block 1: Living Task System & Plan Guards", () => {
         : "echo 'hello-bg'; sleep 10",
       "bg-test",
     );
-    await new Promise((r) => setTimeout(r, 600));
-    expect(bgMgr.stopTask(rec.id)).toBe(true);
-    await new Promise((r) => setTimeout(r, 600));
+    try {
+      await vi.waitFor(() => {
+        expect(bgMgr.getTaskOutput(rec.id)?.output).toContain("hello-bg");
+      }, { timeout: 5000 });
+      expect(bgMgr.getTaskOutput(rec.id)?.status).toBe("running");
+    } finally {
+      expect(bgMgr.stopTask(rec.id)).toBe(true);
+    }
+    await vi.waitFor(() => {
+      expect(bgMgr.getTaskOutput(rec.id)?.status).toBe("exited");
+    }, { timeout: 3000 });
     expect(bgMgr.getTaskOutput(rec.id)?.output).toContain("hello-bg");
   });
 });
