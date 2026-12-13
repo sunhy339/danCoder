@@ -177,18 +177,18 @@ export const Inspector: React.FC<InspectorProps> = ({
   const loadGitChanges = async () => {
     try {
       const res = await fetch("/api/git-changes");
+      if (!res.ok) return;
       const data = (await res.json()) as { isGitRepo?: boolean; files?: GitChange[] };
       setIsGitRepo(data.isGitRepo !== false);
       setGitChanges(data.files ?? []);
-    } catch {
-      // ignore
-    }
+    } catch { /* ignore */ }
   };
 
   const loadReviewDiffs = async () => {
     setReviewLoading(true);
     try {
       const res = await fetch("/api/git-changes");
+      if (!res.ok) return;
       const data = (await res.json()) as { isGitRepo?: boolean; files?: GitChange[] };
       setIsGitRepo(data.isGitRepo !== false);
       const list = data.files ?? [];

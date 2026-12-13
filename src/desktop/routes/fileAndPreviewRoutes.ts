@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import { resolveSafePath } from "../../tools/sandbox.js";
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 
@@ -146,17 +147,15 @@ export async function handleFileAndPreviewRoutes(ctx: RouteContext): Promise<boo
   }
 
   if (method === "GET" && pathname === "/api/git-changes") {
+    const cwd = controller.config.workspaceRoot;
     try {
-      execFileSync("git", ["rev-parse", "--is-inside-work-tree"], {
-        cwd: controller.config.workspaceRoot,
-        encoding: "utf8",
-        timeout: 2000,
+      const { stdout: out } = await promisify(execFile)("git", ["status", "-s"], {
+        cwd, encoding: "utf8", timeout: 4000, windowsHide: true,
       });
-      const out = execFileSync("git", ["status", "-s"], {
-        cwd: controller.config.workspaceRoot,
-        encoding: "utf8",
-        timeout: 4000,
-      });
+      if (cwd !== controller.config.workspaceRoot) {
+        sendJson(res, 409, { error: "Active workspace changed" });
+        return true;
+      }
       const files = out
         .split(/\r?\n/)
         .filter(Boolean)
@@ -166,7 +165,8 @@ export async function handleFileAndPreviewRoutes(ctx: RouteContext): Promise<boo
         }));
       sendJson(res, 200, { isGitRepo: true, files });
     } catch {
-      sendJson(res, 200, { isGitRepo: false, files: [] });
+      if (cwd !== controller.config.workspaceRoot) sendJson(res, 409, { error: "Active workspace changed" });
+      else sendJson(res, 200, { isGitRepo: false, files: [] });
     }
     return true;
   }

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -160,6 +161,22 @@ describe("AgentController.switchWorkspace & Bridge /api/workspaces", () => {
       expect(delRes.status).toBe(200);
       const delJson = (await delRes.json()) as { workspaces: Array<{ name: string }> };
       expect(delJson.workspaces.some((w) => w.name === "proj-two")).toBe(false);
+    } finally {
+      await bridge.close();
+      controller.dispose();
+    }
+  });
+
+  it("refreshes Git changes when a workspace becomes a repository", async () => {
+    const root = makeTmpDir("dan-status-");
+    const controller = new AgentController(loadConfig({ workspaceRoot: root }));
+    const bridge = await startDesktopBridgeServer(controller, { port: 0, workspacesFilePath: path.join(root, 'workspaces.json') });
+    const changes = async () => (await fetch(`${bridge.url}/api/git-changes`)).json();
+    try {
+      expect(await changes()).toEqual({ isGitRepo: false, files: [] });
+      execFileSync('git', ['init', '-q'], { cwd: root });
+      fs.writeFileSync(path.join(root, 'sample.txt'), 'sample');
+      expect(await changes()).toMatchObject({ isGitRepo: true, files: expect.arrayContaining([{ status: '??', path: 'sample.txt' }]) });
     } finally {
       await bridge.close();
       controller.dispose();
