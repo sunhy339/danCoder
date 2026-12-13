@@ -5,6 +5,30 @@ import { it, expect, vi } from 'vitest';
 import { SessionStore } from '../sessionStore.js';
 import { listForDisplay, closeListing } from '../sessionListing.js';
 
+it('ignores tool output events but refreshes on history and unknown changes', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-output-'));
+  try {
+    const watch = vi.spyOn(fs, 'watch');
+    const scan = vi.spyOn(SessionStore, 'listSessions');
+    await listForDisplay(root);
+    const watcher = watch.mock.results[0].value as fs.FSWatcher;
+    for (const name of ['abc/outputs', 'abc/outputs/task.log', 'abc\\outputs\\nested\\file']) {
+      watcher.emit('change', 'change', name);
+      await listForDisplay(root);
+    }
+    expect(scan).toHaveBeenCalledTimes(1);
+    for (const name of ['abc/session.jsonl', 'abc/title.txt', 'abc/auto-title.txt', 'abc', null]) {
+      watcher.emit('change', 'rename', name);
+      await listForDisplay(root);
+    }
+    expect(scan).toHaveBeenCalledTimes(6);
+  } finally {
+    closeListing(root);
+    vi.restoreAllMocks();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it('shares UI scans, isolates results and invalidates on writes and external edits', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-watch-'));
   try {

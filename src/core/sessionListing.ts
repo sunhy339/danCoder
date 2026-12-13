@@ -57,7 +57,9 @@ export async function listForDisplay(directory: string, limit?: number): Promise
   if (!entry) {
     try {
       const watcher = fs.watch(root, { recursive: true, persistent: false }, (_, name) => {
-        if (!name?.startsWith('.summaries-v1.json')) invalidateListing(root);
+        // Tool logs are not part of the summary. Keep unknown events conservative.
+        if (name && (/^[^\\/]+[\\/]outputs(?:[\\/]|$)/i.test(name) || /^\.summaries-v1\.json(?:\.[^.]+\.tmp)?$/.test(name))) return;
+        invalidateListing(root);
       });
       watcher.on('error', () => closeListing(root));
       if (roots.size >= 16) closeListing(roots.keys().next().value!);
