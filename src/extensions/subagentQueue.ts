@@ -1,49 +1,90 @@
 type Result = { output: string; isError?: boolean };
-type Waiter = { start: () => void; cancel: (reason: string) => void };
+type Options = { source?: string; nested?: boolean; ready?: () => boolean };
+type Waiter = { ready: () => boolean; start: () => void; cancel: (reason: string) => void };
+const cancelled = 'Subagent request cancelled.';
+const error = (output: string): Result => ({ isError: true, output });
 
 export class SubagentQueue {
-  private readonly waiting = new Set<Waiter>();
+  private readonly sources = new Map<string, Set<Waiter>>();
+  private lastSource?: string;
+  private waiting = 0;
+  private draining = false;
 
   constructor(private readonly available: () => boolean) {}
 
-  run(signal: AbortSignal | undefined, start: () => Promise<Result>): Promise<Result> {
-    const error = (output: string) => ({ isError: true, output });
-    if (signal?.aborted) return Promise.resolve(error('Subagent request cancelled.'));
-    if (!this.waiting.size && this.available()) return start();
-    if (this.waiting.size >= 32) return Promise.resolve(error('Subagent queue full (32 waiting).'));
-    return new Promise((resolve, reject) => {
-      const abort = () => waiter.cancel('Subagent request cancelled.');
+  async run(signal: AbortSignal | undefined, start: () => Promise<Result>, options: Options = {}): Promise<Result> {
+    const { source = 'default', ready = () => true, nested } = options;
+    if (signal?.aborted) return error(cancelled);
+    if (!this.waiting && this.available() && ready()) {
+      this.lastSource = source;
+      return start();
+    }
+    // A caller holding a slot must never queue behind work that needs that slot.
+    if (nested) return error('Nested subagent cannot wait for a slot or another active turn.');
+    if (this.waiting >= 32) return error('Subagent queue full (32 waiting).');
+    return new Promise<Result>((resolve, reject) => {
+      const lane = this.sources.get(source) ?? new Set<Waiter>();
+      const abort = () => waiter.cancel(cancelled);
       const timer = setTimeout(() => waiter.cancel('Subagent queue timeout after 60s.'), 60_000);
       const cleanup = () => {
-        this.waiting.delete(waiter);
+        lane.delete(waiter);
+        if (!lane.size) this.sources.delete(source);
+        this.waiting--;
         clearTimeout(timer);
         signal?.removeEventListener('abort', abort);
       };
       const waiter: Waiter = {
+        ready,
         start: () => {
           cleanup();
-          start().then(resolve, reject);
+          try { resolve(start()); } catch (err) { reject(err); }
         },
         cancel: reason => {
           cleanup();
           resolve(error(reason));
         },
       };
-      this.waiting.add(waiter);
+      lane.add(waiter);
+      this.sources.set(source, lane);
+      this.waiting++;
       signal?.addEventListener('abort', abort, { once: true });
       this.drain();
     });
   }
 
-  // The runner registers a running record synchronously, before its first await.
+  // Start registers a running record synchronously. Only terminal cleanup frees it.
   drain(): void {
-    for (const waiter of this.waiting) {
-      if (!this.available()) break;
-      waiter.start();
+    if (this.draining) return;
+    this.draining = true;
+    try {
+      while (this.waiting && this.available()) {
+        if (this.lastSource !== undefined) {
+          const previous = this.sources.get(this.lastSource);
+          if (previous) {
+            this.sources.delete(this.lastSource);
+            this.sources.set(this.lastSource, previous);
+          }
+        }
+        let next: Waiter | undefined;
+        for (const [source, lane] of this.sources) {
+          // A mailbox waiting for its previous turn doesn't block unrelated work.
+          next = [...lane].find(job => job.ready());
+          if (next) {
+            this.lastSource = source;
+            break;
+          }
+        }
+        if (!next) break;
+        next.start();
+      }
+    } finally {
+      this.draining = false;
     }
   }
 
   cancelAll(): void {
-    for (const waiter of this.waiting) waiter.cancel('Subagent request cancelled.');
+    for (const lane of this.sources.values()) {
+      for (const waiter of lane) waiter.cancel(cancelled);
+    }
   }
 }

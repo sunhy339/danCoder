@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -94,19 +95,20 @@ function extractFallbackAssistantText(session: SessionStore): string {
   return "";
 }
 
-async function waitWithAbort(promise: Promise<unknown>, abortSignal?: AbortSignal): Promise<"settled" | "aborted"> {
-  if (abortSignal?.aborted) return "aborted";
-  if (!abortSignal) {
-    await promise;
-    return "settled";
-  }
-  return new Promise<"settled" | "aborted">((resolve) => {
-    const onAbort = () => resolve("aborted");
-    abortSignal.addEventListener("abort", onAbort, { once: true });
-    void promise.finally(() => {
-      abortSignal.removeEventListener("abort", onAbort);
-      resolve("settled");
-    });
+type WaitOutcome = "settled" | "aborted" | "timeout";
+async function waitWithAbort(promise: Promise<unknown>, signal?: AbortSignal): Promise<WaitOutcome> {
+  if (signal?.aborted) return "aborted";
+  return new Promise<WaitOutcome>(resolve => {
+    const finish = (result: WaitOutcome) => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+      resolve(result);
+    };
+    const abort = () => finish("aborted");
+    const timer = setTimeout(() => finish("timeout"), 60_000);
+    signal?.addEventListener("abort", abort, { once: true });
+    const settled = () => finish("settled");
+    void promise.then(settled, settled);
   });
 }
 
@@ -465,10 +467,19 @@ export class SubagentRunner {
     };
   }
 
+  private readonly turn = new AsyncLocalStorage<SubagentRecord>();
+  private readonly pendingFollowUps = new Set<string>();
+
+  private isNested(source?: string): boolean {
+    return this.turn.getStore()?.status === "running" || [...this.agents.values()].some(
+      r => r.status === "running" && r.session.sessionId === source,
+    );
+  }
+
   async sendFollowUp(
     agentId: string,
     message: string,
-    options?: { background?: boolean; abortSignal?: AbortSignal },
+    options?: { background?: boolean; abortSignal?: AbortSignal; source?: string },
   ): Promise<{ ok: boolean; output: string; isError?: boolean }> {
     const rec = this.agents.get(agentId);
     if (!rec) {
@@ -482,28 +493,23 @@ export class SubagentRunner {
       }
       return { ok: false, isError: true, output: `Subagent "${agentId}" not found.` };
     }
-    if (rec.activePromise) {
-      if (options?.background) {
-        return { ok: false, isError: true, output: "该子代理仍在运行中，请等待当前回合完成后再追问。" };
-      }
-      const waited = await waitWithAbort(rec.activePromise, options?.abortSignal);
-      if (waited === "aborted") {
-        return {
-          ok: false,
-          isError: true,
-          output: `Aborted while waiting for subagent "${agentId}" to finish its previous turn.`,
-        };
-      }
+    const ready = () => !rec.activePromise && rec.status !== "running";
+    if (this.pendingFollowUps.has(agentId) || (options?.background && !ready())) {
+      return { ok: false, isError: true, output: "该子代理仍在运行或已有追问，请等待当前回合完成后再追问。" };
     }
-    const maxConcurrent = this.limit(), runningCount = this.runningCount();
-    if (runningCount >= maxConcurrent) {
-      return {
-        ok: false,
-        isError: true,
-        output: `Subagent concurrency limit reached (${runningCount}/${maxConcurrent} running). Wait for an active subagent to finish before sending a follow-up.`,
-      };
+    this.pendingFollowUps.add(agentId);
+    try {
+      const source = options?.source ?? path.basename(this.deps.getParentSessionDir());
+      const result = await this.queue.run(options?.abortSignal, () => this.startFollowUp(rec, message, options),
+        { source, nested: this.isNested(source), ready });
+      return { ...result, ok: !result.isError };
+    } finally {
+      this.pendingFollowUps.delete(agentId);
     }
+  }
 
+  private async startFollowUp(rec: SubagentRecord, message: string, options?: { background?: boolean; abortSignal?: AbortSignal }) {
+    const agentId = rec.id;
     rec.status = "running";
     const ac = new AbortController();
     rec.abortController = ac;
@@ -511,7 +517,7 @@ export class SubagentRunner {
     options?.abortSignal?.addEventListener("abort", onAbort, { once: true });
 
     let followUpIsError = false;
-    const followUpPromise = (async (): Promise<string> => {
+    const followUpPromise = this.turn.run(rec, () => Promise.resolve().then(async () => {
       try {
         const res = await rec.loop.runTurn(rec.session, message, ac.signal);
         rec.tokens += res.usage.totalTokens;
@@ -532,7 +538,7 @@ export class SubagentRunner {
         options?.abortSignal?.removeEventListener("abort", onAbort);
         this.persistIndex();
       }
-    })();
+    }));
     rec.activePromise = followUpPromise;
 
     if (options?.background) {
@@ -613,24 +619,7 @@ export class SubagentRunner {
     branchName?: string;
     worktreeMerged?: boolean;
   }> {
-    const map = new Map<
-      string,
-      {
-        id: string;
-        sessionId?: string;
-        role: string;
-        task: string;
-        status: string;
-        startedAt: number;
-        finishedAt?: number;
-        tokens: number;
-        readOnly: boolean;
-        traceCount: number;
-        lastStep?: string;
-        branchName?: string;
-        worktreeMerged?: boolean;
-      }
-    >();
+    const map = new Map<string, ReturnType<SubagentRunner["listSummaries"]>[number]>();
     for (const item of this.loadPersistedSummaries()) {
       if (item && typeof item.id === "string") {
         // Any persisted "running" entry from a dead process is marked done/stopped
@@ -991,18 +980,18 @@ export class SubagentRunner {
         this.agents.set(agentId, record);
         this.persistIndex();
 
-        this.deps.parentEventBus.emit({
-          type: "system_notice",
-          level: "info",
-          message: `[subagent:${args.role} #${agentId}] started (${readOnly ? "read-only" : "read-write"}${args.background ? ", background" : ""}${branchName ? `, wt:${branchName}` : ""})...`,
-        });
-
         const runWork = async (): Promise<string> => {
           const onParentAbort = () => ac.abort();
-          if (!args.background) {
-            ctx.abortSignal?.addEventListener("abort", onParentAbort, { once: true });
-          }
           try {
+            if (!args.background) {
+              if (ctx.abortSignal?.aborted) ac.abort();
+              else ctx.abortSignal?.addEventListener("abort", onParentAbort, { once: true });
+            }
+            this.deps.parentEventBus.emit({
+              type: "system_notice",
+              level: "info",
+              message: `[subagent:${args.role} #${agentId}] started (${readOnly ? "read-only" : "read-write"}${args.background ? ", background" : ""}${branchName ? `, wt:${branchName}` : ""})...`,
+            });
             const startHookNotes = await this.deps.hookEngine.runSimpleEvent(
               "SubagentStart",
               {
@@ -1090,7 +1079,7 @@ export class SubagentRunner {
           }
         };
 
-        const promise = runWork();
+        const promise = this.turn.run(record, () => Promise.resolve().then(runWork));
         record.activePromise = promise;
 
         if (args.background) {
@@ -1101,7 +1090,7 @@ export class SubagentRunner {
 
         const report = await promise;
         return { output: report, isError: record.status === "error" };
-      }),
+      }, { source: ctx.sessionId, nested: this.isNested(ctx.sessionId) }),
     };
 
     const checkTool: ToolDefinition<{ agent_id: string; wait?: boolean }> = {
@@ -1161,6 +1150,7 @@ export class SubagentRunner {
           return { output: `Subagent "${args.agent_id}" not found.`, isError: true };
         }
         if (args.wait && rec.activePromise) {
+          if (this.isNested(ctx.sessionId)) return { isError: true, output: "Nested subagent cannot wait; check again with wait=false." };
           let lastTraceLen = rec.trace.length;
           ctx.onOutput?.(`正在等待子 Agent「${rec.role}」(#${rec.id}) 完成...\n`);
           const heartbeat = setInterval(() => {
@@ -1176,6 +1166,7 @@ export class SubagentRunner {
           }, 4000);
           try {
             const outcome = await waitWithAbort(rec.activePromise, ctx.abortSignal);
+            if (outcome === "timeout") return { isError: true, output: `Wait timeout after 60s.\n${this.getSummary(args.agent_id)}` };
             if (outcome === "aborted") {
               return {
                 output: `Wait interrupted by parent abort signal. Current subagent snapshot:\n${this.getSummary(args.agent_id)}`,
@@ -1210,6 +1201,7 @@ export class SubagentRunner {
       execute: async (args, ctx) => {
         const res = await this.sendFollowUp(args.agent_id, args.message, {
           background: false,
+          source: ctx.sessionId,
           abortSignal: ctx.abortSignal,
         });
         return { output: res.output, isError: res.isError };
