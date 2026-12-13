@@ -1,4 +1,5 @@
 import React, { memo, useEffect, useMemo, useState } from "react";
+import { outputPreview } from "../lib/outputPreview";
 import { ToolDetail } from './chat/ToolDetail';
 import { DeferredOutput } from "./chat/DeferredOutput";
 import {
@@ -90,12 +91,10 @@ const ShellToolCard: React.FC<{
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  const { cleanOutput, exitCode, note } = parseShellOutput(output, isError);
-  const lines = cleanOutput ? cleanOutput.split("\n") : [];
-  const COLLAPSE_LIMIT = 10;
-  const isLong = lines.length > COLLAPSE_LIMIT;
-  const visibleOutput = isLong && !expanded ? lines.slice(0, COLLAPSE_LIMIT).join("\n") : cleanOutput;
-  const hiddenCount = lines.length - COLLAPSE_LIMIT;
+  const { cleanOutput, exitCode, note } = useMemo(() => parseShellOutput(output, isError), [output, isError]);
+  const { preview, hiddenCount } = useMemo(() => outputPreview(cleanOutput, 10), [cleanOutput]);
+  const isLong = hiddenCount > 0;
+  const visibleOutput = expanded ? cleanOutput : preview;
   const shellLabel = detectShellLabel(command);
 
   const badgeTone = !isError
@@ -178,9 +177,9 @@ const GenericToolCard: React.FC<{
 }> = ({ output, isError, severity, args, filePath }) => {
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const lines = (output || "").split(/\r?\n/);
-  const isLong = lines.length > 14;
-  const visibleLines = isLong && !expanded ? lines.slice(0, 14) : lines;
+  const { preview, hiddenCount } = useMemo(() => outputPreview(output || "", 14, true), [output]);
+  const isLong = hiddenCount > 0;
+  const lines = useMemo(() => (expanded ? output || "" : preview).split(/\r?\n/), [expanded, output, preview]);
   const lang = !isError ? inferHljsLang(filePath) : undefined;
   const isNumberedFileOutput = Boolean(
     lang && lines.length > 1 && (/^File:\s+/i.test(lines[0]) || /^\s*\d+:\s/.test(lines[0])),
@@ -235,7 +234,7 @@ const GenericToolCard: React.FC<{
         </div>
         {isNumberedFileOutput ? (
           <div className="max-h-72 overflow-auto py-2 font-mono text-[12px] leading-[1.6]">
-            {visibleLines.map((line, idx) => {
+            {lines.map((line, idx) => {
               if (idx === 0 && /^File:\s+/i.test(line)) {
                 return (
                   <div key={idx} className="px-3 pb-1 text-[11px] text-zinc-400">
@@ -276,7 +275,7 @@ const GenericToolCard: React.FC<{
           </div>
         ) : (
           <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-[12px] leading-relaxed text-zinc-700">
-            {visibleLines.join("\n") || "(无输出)"}
+            {lines.join("\n") || "(无输出)"}
           </pre>
         )}
         {isLong && (
@@ -285,7 +284,7 @@ const GenericToolCard: React.FC<{
             onClick={() => setExpanded((v) => !v)}
             className="w-full border-t border-[var(--dc-border)] bg-[var(--dc-surface-2)] py-1.5 text-center text-[11.5px] font-medium text-zinc-500 hover:text-zinc-900 cursor-pointer"
           >
-            {expanded ? "收起输出" : `展开其余 ${lines.length - 14} 行`}
+            {expanded ? "收起输出" : `展开其余 ${hiddenCount} 行`}
           </button>
         )}
       </div>

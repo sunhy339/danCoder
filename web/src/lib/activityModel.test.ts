@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { outputPreview } from "./outputPreview";
 import {
   buildGroupSummary,
   countOutputLines,
@@ -27,6 +28,18 @@ function makeTool(overrides: Partial<ToolItem> & Pick<ToolItem, "id" | "callId" 
     ...overrides,
   };
 }
+
+it("preserves collapsed card lines and hidden counts including blank lines", () => {
+  for (const limit of [10, 14]) {
+    for (const text of ["", "\n".repeat(limit - 1), "x\r\n".repeat(limit), "a\r\nb\n".repeat(50000)]) {
+      const file = limit === 14;
+      const lines = text.split(file ? /\r?\n/ : /\n/);
+      const { preview, hiddenCount } = outputPreview(text, limit, file);
+      expect(file ? preview.replace(/\r\n/g, "\n") : preview).toBe(lines.slice(0, limit).join("\n"));
+      expect(hiddenCount).toBe(Math.max(0, lines.length - limit));
+    }
+  }
+});
 
 it("counts complete output without treating a preview as the total", () => {
   expect(countOutputLines(" \r\n ")).toBe(0);
