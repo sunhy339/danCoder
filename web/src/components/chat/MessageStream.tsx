@@ -217,24 +217,21 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [timeline.length, searchOpen]);
 
-  const searchMatches = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return [] as Array<{ entryIdx: number; itemId: string }>;
-    const hits: Array<{ entryIdx: number; itemId: string }> = [];
-    for (let i = 0; i < groupedTimeline.length; i++) {
-      const entry = groupedTimeline[i];
-      if (entry.kind === "single") {
-        const it = entry.item;
-        if (
-          (it.kind === "user" || it.kind === "assistant" || it.kind === "notice") &&
-          it.text.toLowerCase().includes(q)
-        ) {
-          hits.push({ entryIdx: i, itemId: it.id });
-        }
+  const query = searchQuery.trim().toLowerCase();
+  const searching = searchOpen && query.length > 0;
+  const searchRows = useMemo(() => {
+    const rows: Array<{ entryIdx: number; itemId: string; text: string }> = [];
+    if (!searching) return rows;
+    groupedTimeline.forEach((entry, entryIdx) => {
+      if (entry.kind !== "single") return;
+      const it = entry.item;
+      if (it.kind === "user" || it.kind === "assistant" || it.kind === "notice") {
+        rows.push({ entryIdx, itemId: it.id, text: it.text.toLowerCase() });
       }
-    }
-    return hits;
-  }, [groupedTimeline, searchQuery]);
+    });
+    return rows;
+  }, [groupedTimeline, searching]);
+  const searchMatches = useMemo(() => searchRows.filter(row => row.text.includes(query)), [searchRows, query]);
 
   useEffect(() => {
     if (searchMatches.length === 0) {
