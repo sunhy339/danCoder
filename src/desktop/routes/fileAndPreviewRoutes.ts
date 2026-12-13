@@ -223,9 +223,22 @@ export async function handleFileAndPreviewRoutes(ctx: RouteContext): Promise<boo
     }
     if (!diff.trim() && relPath) {
       try {
-        const abs = resolveSafePath(controller.config.workspaceRoot, relPath);
-        if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
-          const raw = fs.readFileSync(abs, "utf8").slice(0, 80_000);
+        const cwd = controller.config.workspaceRoot;
+        const abs = resolveSafePath(cwd, relPath);
+        if ((await fs.promises.stat(abs)).isFile()) {
+          // UTF-8 needs at most three bytes per UTF-16 code unit, plus a boundary byte.
+          const limit = 80_000;
+          let raw = "";
+          const stream = fs.createReadStream(abs, { encoding: "utf8", end: limit * 3 });
+          for await (const chunk of stream) {
+            raw += chunk;
+            if (raw.length >= limit) break;
+          }
+          raw = raw.slice(0, limit);
+          if (cwd !== controller.config.workspaceRoot) {
+            sendJson(res, 409, { error: "Active workspace changed" });
+            return true;
+          }
           const lines = raw.split(/\r?\n/);
           const normalizedRel = relPath.replace(/\\/g, "/");
           diff = [

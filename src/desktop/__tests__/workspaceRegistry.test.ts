@@ -177,6 +177,11 @@ describe("AgentController.switchWorkspace & Bridge /api/workspaces", () => {
       execFileSync('git', ['init', '-q'], { cwd: root });
       fs.writeFileSync(path.join(root, 'sample.txt'), 'sample');
       expect(await changes()).toMatchObject({ isGitRepo: true, files: expect.arrayContaining([{ status: '??', path: 'sample.txt' }]) });
+      const prefix = '中'.repeat(80_000);
+      fs.writeFileSync(path.join(root, 'sample.txt'), prefix + 'tail'.repeat(250_000));
+      const preview = await (await fetch(`${bridge.url}/api/git-diff?path=sample.txt`)).json();
+      expect(preview.synthetic).toBe(true);
+      expect(preview.diff.split('\n').at(-1)).toBe('+' + prefix);
     } finally {
       await bridge.close();
       controller.dispose();
