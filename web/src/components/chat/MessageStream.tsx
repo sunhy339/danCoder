@@ -1022,7 +1022,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
       )}
 
       {/* Right-Edge Conversation Turn Scrubber (works seamlessly with virtualized offscreen turns) */}
-      {userTurns.length >= 2 && (
+      {useMemo(() => userTurns.length >= 2 && (
         <div className="pointer-events-auto absolute right-2.5 top-1/2 z-20 -translate-y-1/2 flex flex-col items-end gap-1.5 py-2">
           {userTurns.map((u, idx) => {
             const isCur = activeTurnId ? activeTurnId === u.id : idx === userTurns.length - 1;
@@ -1053,7 +1053,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
             );
           })}
         </div>
-      )}
+      ), [userTurns, activeTurnId, entryIndexByUserId, jumpToEntry])}
 
       {/* Floating Jump-to-Latest Pill */}
       {!isNearBottom && (
