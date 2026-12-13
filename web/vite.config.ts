@@ -20,13 +20,13 @@ export default defineConfig({
           if (id.includes("@xterm")) {
             return "vendor-xterm";
           }
+          if (id.includes("highlight.js")) return "vendor-highlight";
           // Let Mermaid's dynamic imports split renderers by diagram type.
           if (
             id.includes("react-markdown") ||
             id.includes("remark-") ||
             id.includes("rehype-") ||
             id.includes("katex") ||
-            id.includes("highlight.js") ||
             id.includes("lowlight") ||
             id.includes("micromark") ||
             id.includes("mdast") ||

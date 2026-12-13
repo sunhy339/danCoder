@@ -1,10 +1,6 @@
+/// <reference types="vite/client" />
 import React, { memo, useEffect, useId, useMemo, useRef, useState } from "react";
-import Markdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import rehypeHighlight from "rehype-highlight";
-import rehypeKatex from "rehype-katex";
-import { hljs, HLJS_LANGUAGES } from "../lib/hljsCore";
+import { hljs } from "../lib/hljsCore";
 import { Check, Code2, Copy, Eye, FileCode2, GitBranch, Loader2, WrapText } from "lucide-react";
 import {
   looksLikeMermaidDiagram,
@@ -224,15 +220,10 @@ const PreBlock: React.FC<{ children?: React.ReactNode; streaming?: boolean }> = 
   );
 };
 
-const REMARK_PLUGINS = [remarkGfm, remarkMath];
-const KATEX_OPTS = { strict: false, throwOnError: false };
-const REHYPE_PLUGINS_FINAL = [
-  [rehypeKatex, KATEX_OPTS] as any,
-  [rehypeHighlight, { languages: HLJS_LANGUAGES, detect: true, ignoreMissing: true }] as any,
-];
-// Skip syntax highlighting while streaming to avoid re-tokenizing partial code fences on every chunk;
-// full syntax highlighting applies immediately once streaming ends.
-const REHYPE_PLUGINS_STREAMING = [[rehypeKatex, KATEX_OPTS] as any];
+// Static rendering cannot resume a suspended component after returning HTML.
+const MarkdownRenderer = import.meta.env.SSR
+  ? (await import("./MarkdownRenderer")).default
+  : React.lazy(() => import("./MarkdownRenderer"));
 
 function useThrottledStreamingContent(content: string, streaming: boolean, intervalMs = 60): string {
   const [rendered, setRendered] = useState(content);
@@ -280,7 +271,6 @@ function useThrottledStreamingContent(content: string, streaming: boolean, inter
 
   return streaming ? rendered : content;
 }
-const ReactMarkdown = memo(Markdown);
 export const MarkdownView: React.FC<{ content: string; streaming?: boolean }> = memo(({ content, streaming = false }) => {
   const displayContent = useThrottledStreamingContent(content, streaming);
   const components = useMemo(
@@ -368,13 +358,9 @@ export const MarkdownView: React.FC<{ content: string; streaming?: boolean }> = 
 
   return (
     <div className="dc-md dc-markdown min-w-0 max-w-none break-words [overflow-wrap:anywhere] text-[var(--dc-text)]">
-      <ReactMarkdown
-        remarkPlugins={REMARK_PLUGINS}
-        rehypePlugins={streaming ? REHYPE_PLUGINS_STREAMING : REHYPE_PLUGINS_FINAL}
-        components={components}
-      >
-        {displayContent}
-      </ReactMarkdown>
+      <React.Suspense fallback={<div className="whitespace-pre-wrap">{displayContent}</div>}>
+        <MarkdownRenderer streaming={streaming} components={components}>{displayContent}</MarkdownRenderer>
+      </React.Suspense>
     </div>
   );
 });
