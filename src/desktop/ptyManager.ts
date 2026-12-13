@@ -217,6 +217,11 @@ class NodePtyAdapter implements TerminalAdapter {
     });
     this.exitDisp = this.pty.onExit(({ exitCode }) => {
       this._alive = false;
+      // node-pty leaves the ConPTY output worker alive on normal shell exit. Never kill an exited PID.
+      if (process.platform === "win32") {
+        const terminal = this.pty as IPtyLike & { _agent?: { _conoutSocketWorker?: { dispose?(): void } } };
+        try { terminal._agent?._conoutSocketWorker?.dispose?.(); } catch { /* already closed */ }
+      }
       for (const cb of this.exitListeners) cb(exitCode ?? 0);
     });
   }
@@ -255,16 +260,8 @@ class NodePtyAdapter implements TerminalAdapter {
   kill(): void {
     if (!this._alive) return;
     this._alive = false;
-    try {
-      this.dataDisp.dispose();
-    } catch {
-      // ignore
-    }
-    try {
-      this.exitDisp.dispose();
-    } catch {
-      // ignore
-    }
+    try { this.dataDisp.dispose(); } catch { /* already closed */ }
+    try { this.exitDisp.dispose(); } catch { /* already closed */ }
     try {
       this.pty.kill();
     } catch {
