@@ -12,7 +12,7 @@ import {
   fetchWithProviderRetry,
   readChunkWithIdleTimeout,
 } from "./llmProvider.js";
-import { proxyFetch } from "./proxyFetch.js";
+import { closeProviderReader, providerFetch } from "./providerFetch.js";
 
 export interface GeminiNativeProviderOptions {
   apiKey: string;
@@ -139,7 +139,7 @@ export class GeminiNativeProvider implements LLMProvider {
 
   async listModels(): Promise<string[]> {
     const base = (this.options.baseUrl || "https://generativelanguage.googleapis.com/v1beta").replace(/\/+$/, "");
-    const res = await proxyFetch(
+    const res = await providerFetch(
       `${base}/models`,
       {
         method: "GET",
@@ -296,7 +296,7 @@ export class GeminiNativeProvider implements LLMProvider {
       }
       yield { type: "done", finishReason };
     } finally {
-      reader.releaseLock();
+      closeProviderReader(reader);
     }
   }
 }

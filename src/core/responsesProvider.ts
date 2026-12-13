@@ -11,7 +11,7 @@ import {
   fetchWithProviderRetry,
   readChunkWithIdleTimeout,
 } from "./llmProvider.js";
-import { proxyFetch } from "./proxyFetch.js";
+import { closeProviderReader, providerFetch } from "./providerFetch.js";
 
 export interface OpenAIResponsesProviderOptions {
   apiKey: string;
@@ -105,7 +105,7 @@ export class OpenAIResponsesProvider implements LLMProvider {
 
   async listModels(): Promise<string[]> {
     const base = this.options.baseUrl.replace(/\/+$/, "").replace(/\/responses$/, "");
-    const res = await proxyFetch(
+    const res = await providerFetch(
       `${base}/models`,
       {
         method: "GET",
@@ -332,7 +332,7 @@ export class OpenAIResponsesProvider implements LLMProvider {
       }
       yield { type: "done", finishReason: "stop" };
     } finally {
-      reader.releaseLock();
+      closeProviderReader(reader);
     }
   }
 }

@@ -11,7 +11,7 @@ import {
   fetchWithProviderRetry,
   readChunkWithIdleTimeout,
 } from "./llmProvider.js";
-import { proxyFetch } from "./proxyFetch.js";
+import { closeProviderReader, providerFetch } from "./providerFetch.js";
 
 interface AnthropicMessage {
   role: "user" | "assistant";
@@ -299,7 +299,7 @@ export class AnthropicNativeProvider implements LLMProvider {
       };
       yield { type: "done", finishReason };
     } finally {
-      reader.releaseLock();
+      closeProviderReader(reader);
     }
   }
 
@@ -333,7 +333,7 @@ export class AnthropicNativeProvider implements LLMProvider {
     try {
       const base = (this.options.baseUrl ?? "https://api.anthropic.com").replace(/\/+$/, "");
       const endpoint = base.endsWith("/v1") ? `${base}/models` : `${base}/v1/models`;
-      const res = await proxyFetch(
+      const res = await providerFetch(
         endpoint,
         {
           headers: {
@@ -344,7 +344,10 @@ export class AnthropicNativeProvider implements LLMProvider {
         },
         { proxyMode: this.options.proxyMode, proxyUrl: this.options.proxyUrl },
       );
-      if (!res.ok) return fallback;
+      if (!res.ok) {
+        void res.body?.cancel().catch(() => {});
+        return fallback;
+      }
       const json = (await res.json()) as { data?: Array<{ id?: string }> };
       const ids = (json.data ?? [])
         .map((m) => m.id)

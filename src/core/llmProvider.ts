@@ -8,7 +8,7 @@ import type {
   TokenUsage,
   ToolCall,
 } from "../contracts/types.js";
-import { proxyFetch } from "./proxyFetch.js";
+import { closeProviderReader, providerFetch } from "./providerFetch.js";
 
 const MIN_LEARNED_CONTEXT_TOKENS = 4_000;
 const MAX_LEARNED_CONTEXT_TOKENS = 2_000_000;
@@ -130,7 +130,7 @@ export async function fetchWithProviderRetry(params: {
     }
     let retryAfterMs: number | null = null;
     try {
-      const res = await proxyFetch(
+      const res = await providerFetch(
         params.endpoint,
         {
           method: "POST",
@@ -468,13 +468,13 @@ export class OpenAICompatProvider implements LLMProvider {
       }
       yield { type: "done", finishReason };
     } finally {
-      reader.releaseLock();
+      closeProviderReader(reader);
     }
   }
 
   async listModels(): Promise<string[]> {
     const endpoint = `${this.options.baseUrl.replace(/\/+$/, "")}/models`;
-    const res = await proxyFetch(
+    const res = await providerFetch(
       endpoint,
       {
         method: "GET",
