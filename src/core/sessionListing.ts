@@ -13,8 +13,9 @@ if (workerData?.danSessionList === true && parentPort) {
 type List = SessionSummaryInfo[];
 let worker: Worker | undefined;
 let tail = Promise.resolve();
-function scan(root: string): Promise<List> {
+function scan(root: string, entry?: Entry): Promise<List> {
   const result = tail.then(() => new Promise<List>((resolve, reject) => {
+    if (entry) entry.expires = performance.now() + 30_000;
     if (!import.meta.url.endsWith('.js')) return resolve(SessionStore.listSessions(root));
     const w = worker ??= new Worker(new URL(import.meta.url), { workerData: { danSessionList: true } });
     w.ref();
@@ -42,7 +43,8 @@ const roots = new Map<string, Entry>();
 SessionStore.onListChange = invalidateListing;
 export function invalidateListing(root: string) {
   const entry = roots.get(path.resolve(root));
-  if (entry) entry.rows = undefined;
+  // A queued scan hasn't read anything yet, so it already covers this change.
+  if (entry && entry.expires !== Infinity) entry.rows = undefined;
 }
 export function closeListing(root: string) {
   const key = path.resolve(root);
@@ -67,8 +69,8 @@ export async function listForDisplay(directory: string, limit?: number): Promise
     } catch { return (await scan(root)).slice(0, limit); }
   }
   if (!entry.rows || entry.expires <= performance.now()) {
-    entry.expires = performance.now() + 30_000;
-    entry.rows = scan(root);
+    entry.expires = Infinity; // Start the TTL at dispatch, not while queued.
+    entry.rows = scan(root, entry);
   }
   const pending = entry.rows;
   try {

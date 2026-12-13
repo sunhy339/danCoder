@@ -5,6 +5,28 @@ import { it, expect, vi } from 'vitest';
 import { SessionStore } from '../sessionStore.js';
 import { listForDisplay, closeListing } from '../sessionListing.js';
 
+it('coalesces writes before dispatch but refreshes after dispatch', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-burst-'));
+  try {
+    const store = new SessionStore(root, root, 'test');
+    const scan = vi.spyOn(SessionStore, 'listSessions');
+    const burst = () => Array.from({ length: 20 }, () => {
+      store.appendMessage({ role: 'user', content: 'test' });
+      return listForDisplay(root);
+    });
+    const first = burst();
+    await Promise.resolve();
+    const second = burst();
+    const results = await Promise.all([...first, ...second]);
+    expect(scan).toHaveBeenCalledTimes(2);
+    expect(results.slice(20).every(rows => rows[0].messageCount === 40)).toBe(true);
+  } finally {
+    closeListing(root);
+    vi.restoreAllMocks();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it('ignores tool output events but refreshes on history and unknown changes', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-output-'));
   try {
