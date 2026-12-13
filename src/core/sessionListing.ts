@@ -56,7 +56,11 @@ export function closeListing(root: string) {
 export async function listForDisplay(directory: string, limit?: number): Promise<List> {
   const root = path.resolve(directory);
   let entry = roots.get(root);
-  if (!entry) {
+  if (entry) {
+    // Keep the least recently displayed workspace first for eviction.
+    roots.delete(root);
+    roots.set(root, entry);
+  } else {
     try {
       const watcher = fs.watch(root, { recursive: true, persistent: false }, (_, name) => {
         // Tool logs are not part of the summary. Keep unknown events conservative.

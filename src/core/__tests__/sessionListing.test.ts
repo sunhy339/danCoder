@@ -5,6 +5,26 @@ import { it, expect, vi } from 'vitest';
 import { SessionStore } from '../sessionStore.js';
 import { listForDisplay, closeListing } from '../sessionListing.js';
 
+it('keeps a frequently accessed workspace watched when the cache fills', async () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-lru-'));
+  const dirs = Array.from({ length: 17 }, (_, i) => path.join(base, String(i)));
+  try {
+    const scan = vi.spyOn(SessionStore, 'listSessions').mockReturnValue([]);
+    for (const dir of dirs) {
+      fs.mkdirSync(dir);
+      await listForDisplay(dir);
+      await listForDisplay(dirs[0]);
+    }
+    expect(scan).toHaveBeenCalledTimes(17);
+    await listForDisplay(dirs[1]);
+    expect(scan).toHaveBeenCalledTimes(18);
+  } finally {
+    dirs.forEach(closeListing);
+    vi.restoreAllMocks();
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
 it('coalesces writes before dispatch but refreshes after dispatch', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-burst-'));
   try {
