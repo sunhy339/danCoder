@@ -106,7 +106,7 @@ describe("AgentController.switchWorkspace & Bridge /api/workspaces", () => {
     });
 
     try {
-      // GET /api/workspaces includes current workspace
+      // Active directory and explicitly registered projects are independent.
       const listRes = await fetch(`${bridge.url}/api/workspaces`);
       expect(listRes.status).toBe(200);
       const listJson = (await listRes.json()) as {
@@ -114,7 +114,12 @@ describe("AgentController.switchWorkspace & Bridge /api/workspaces", () => {
         workspaces: Array<{ path: string; name: string; pinned?: boolean }>;
       };
       expect(listJson.active).toBe(path.resolve(ws2));
-      expect(listJson.workspaces.some((w) => w.name === "proj-two")).toBe(true);
+      expect(listJson.workspaces).toEqual([]);
+      const opened = await fetch(`${bridge.url}/api/workspaces/add`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: ws2 }),
+      });
+      expect(opened.status).toBe(200);
+      expect((await opened.json()).workspaces).toContainEqual(expect.objectContaining({ name: 'proj-two' }));
 
       // POST /api/workspaces/add adds ws1
       const addRes = await fetch(`${bridge.url}/api/workspaces/add`, {

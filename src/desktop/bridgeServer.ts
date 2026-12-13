@@ -508,7 +508,7 @@ export async function startDesktopBridgeServer(
 
   // Multi-workspace registry (shared by Electron, --app, and --web modes)
   const workspaceRegistry = new WorkspaceRegistry({ filePath: options.workspacesFilePath });
-  workspaceRegistry.add(controller.config.workspaceRoot, { touch: false });
+  // The launch directory is not a recent project until explicitly opened or used for chat.
 
   // Multi-channel IM Bot & Webhook notification manager
   const imBotManager = new ImBotManager({
