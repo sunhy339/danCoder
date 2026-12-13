@@ -1,9 +1,14 @@
 import fs from "node:fs";
 import path from "node:path";
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { resolveSafePath } from "../../tools/sandbox.js";
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
+
+const runFile = promisify(execFile);
+// A review can request 20 diffs at once. Transfer each released slot to the oldest waiter.
+const diffWaiters: Array<() => void> = [];
+let activeDiffs = 0;
 
 const IGNORED_TREE_DIRS = new Set(["node_modules", ".git", "dist", ".arch", ".dancoder", "build", ".next"]);
 
@@ -200,30 +205,39 @@ export async function handleFileAndPreviewRoutes(ctx: RouteContext): Promise<boo
 
   if (method === "GET" && pathname === "/api/git-diff") {
     const relPath = parsedUrl.searchParams.get("path") ?? "";
+    const cwd = controller.config.workspaceRoot;
     let diff = "";
     let synthetic = false;
+    if (diffWaiters.length >= 40) {
+      sendJson(res, 503, { error: "Git diff queue full" });
+      return true;
+    }
+    if (activeDiffs < 3) activeDiffs++;
+    else await new Promise<void>(resolve => diffWaiters.push(resolve));
     try {
-      const args = relPath ? ["diff", "--", relPath] : ["diff"];
-      diff = execFileSync("git", args, {
-        cwd: controller.config.workspaceRoot,
-        encoding: "utf8",
-        timeout: 4000,
-        maxBuffer: 1024 * 1024,
-      });
-      if (!diff.trim() && relPath) {
-        diff = execFileSync("git", ["diff", "--cached", "--", relPath], {
-          cwd: controller.config.workspaceRoot,
-          encoding: "utf8",
-          timeout: 4000,
-          maxBuffer: 1024 * 1024,
-        });
+      if (res.destroyed) return true;
+      if (cwd === controller.config.workspaceRoot) {
+        const options = { cwd, timeout: 4000, maxBuffer: 1024 * 1024, windowsHide: true };
+        const args = relPath ? ["diff", "--", relPath] : ["diff"];
+        diff = (await runFile("git", args, options)).stdout;
+        if (!diff.trim() && relPath && !res.destroyed && cwd === controller.config.workspaceRoot) {
+          diff = (await runFile("git", ["diff", "--cached", "--", relPath], options)).stdout;
+        }
       }
     } catch {
       diff = "";
+    } finally {
+      const next = diffWaiters.shift();
+      if (next) next();
+      else activeDiffs--;
+    }
+    if (res.destroyed) return true;
+    if (cwd !== controller.config.workspaceRoot) {
+      sendJson(res, 409, { error: "Active workspace changed" });
+      return true;
     }
     if (!diff.trim() && relPath) {
       try {
-        const cwd = controller.config.workspaceRoot;
         const abs = resolveSafePath(cwd, relPath);
         if ((await fs.promises.stat(abs)).isFile()) {
           // UTF-8 needs at most three bytes per UTF-16 code unit, plus a boundary byte.

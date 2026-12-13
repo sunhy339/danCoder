@@ -182,6 +182,18 @@ describe("AgentController.switchWorkspace & Bridge /api/workspaces", () => {
       const preview = await (await fetch(`${bridge.url}/api/git-diff?path=sample.txt`)).json();
       expect(preview.synthetic).toBe(true);
       expect(preview.diff.split('\n').at(-1)).toBe('+' + prefix);
+      const file = path.join(root, 'sample.txt');
+      fs.writeFileSync(file, 'staged\n');
+      execFileSync('git', ['add', '--', 'sample.txt'], { cwd: root });
+      const diff = async () => (await fetch(`${bridge.url}/api/git-diff?path=sample.txt`)).json();
+      expect(await diff()).toMatchObject({ synthetic: false, diff: expect.stringContaining('+staged') });
+      fs.writeFileSync(file, 'working\n');
+      const results = await Promise.all(Array.from({ length: 6 }, diff));
+      for (const result of results) {
+        expect(result.synthetic).toBe(false);
+        expect(result.diff).toContain('-staged');
+        expect(result.diff).toContain('+working');
+      }
     } finally {
       await bridge.close();
       controller.dispose();
