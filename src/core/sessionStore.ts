@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { sessionIndex } from './sessionIndex.js';
 import { replaceSessionLines, sessionLines } from "./sessionLines.js";
 import type { ChatMessage, SessionRecord, TokenUsage } from "../contracts/types.js";
 
@@ -282,6 +283,9 @@ export class SessionStore {
     // A miss must not evict the next hit during an oversized sequential scan.
     const scanCache = entries.length > SESSION_SUMMARY_CACHE_MAX ? new Map(sessionSummaryCache) : sessionSummaryCache;
 
+    const index = entries.length >= 32 && entries.some(ent => ent.isDirectory() &&
+      !scanCache.has(path.join(sessionsRoot, ent.name, 'session.jsonl')))
+      ? sessionIndex(sessionsRoot) : undefined;
     for (const ent of entries) {
       if (!ent.isDirectory()) continue;
       const sessionDir = path.join(sessionsRoot, ent.name);
@@ -305,12 +309,14 @@ export class SessionStore {
       const autoTitleMtimeMs = autoStat?.mtimeMs ?? -1;
       const autoTitleSize = autoStat?.size ?? -1;
 
+      const disk = index?.get(ent.name, jsonlStat);
       const history = cached && cached.jsonlMtimeMs === jsonlStat.mtimeMs && cached.jsonlSize === jsonlStat.size
-        ? cached : undefined;
+        ? cached : disk;
+      if (history && !disk) index?.put(ent.name, jsonlStat, history.info.createdAt, history.info.messageCount, history.messagePreview, history.terminated);
       const titlesUnchanged = manualUnchanged && (skipAuto || (
         cached.autoTitleMtimeMs === autoTitleMtimeMs && cached.autoTitleSize === autoTitleSize
       ));
-      if (history && titlesUnchanged) {
+      if (history === cached && titlesUnchanged) {
         if (includeEmpty || cached.info.messageCount > 0) {
           list.push(cached.info);
         }
@@ -364,6 +370,7 @@ export class SessionStore {
             }
           }
         }
+        if (!history) index?.put(ent.name, jsonlStat, createdAt, messageCount, preview, terminated);
         let resolvedTitle = titlesUnchanged ? cached.resolvedTitle : "";
         let manualTitle = skipAuto ?? false;
         let titleDirty = false;
@@ -408,6 +415,7 @@ export class SessionStore {
         // Ignore unreadable session dir
       }
     }
+    index?.save();
     return list.sort((a, b) => b.createdAt - a.createdAt);
   }
 

@@ -220,7 +220,11 @@ it('reuses all 500 cached summaries when a sequential scan exceeds capacity', ()
     const second = SessionStore.listSessions(root, true);
     const reads = read.mock.calls.filter(([file]) => String(file).endsWith('session.jsonl')).length;
     expect(second).toEqual(first);
-    expect(reads).toBe(1);
+    expect(reads).toBe(0);
+    fs.writeFileSync(path.join(root, '.summaries-v1.json'), 'broken');
+    read.mockClear();
+    expect(SessionStore.listSessions(root, true)).toEqual(first);
+    expect(read.mock.calls.filter(([file]) => String(file).endsWith('session.jsonl'))).toHaveLength(1);
   } finally {
     vi.restoreAllMocks();
     fs.rmSync(root, { recursive: true, force: true });

@@ -27,6 +27,8 @@ function run(count, messages) {
       fs.writeFileSync(path.join(dir, 'session.jsonl'), history);
     }
     const cold = [], hot = [], appended = [], renamed = [];
+    const build = Number(execFileSync(process.execPath, [fileURLToPath(import.meta.url), '--cold', root, String(count)], { encoding: 'utf8' }));
+    console.log(`${count}x${messages} first (no index) ${build.toFixed(2)} ms`);
     for (let i = 0; i < rounds; i++) {
       cold.push(Number(execFileSync(process.execPath, [fileURLToPath(import.meta.url), '--cold', root, String(count)], { encoding: 'utf8' })));
     }
