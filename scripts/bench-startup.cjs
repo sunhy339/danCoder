@@ -24,9 +24,11 @@ async function measure() {
     }, null, { timeout: 15000 });
     const readyMs = Math.round(performance.now() - start);
     const metrics = await page.evaluate(async () => {
-      const js = performance.getEntriesByType('resource').filter(r => r.name.endsWith('.js'));
+      const resources = performance.getEntriesByType('resource');
+      const js = resources.filter(r => r.name.endsWith('.js'));
+      const slow = resources.filter(r => r.duration > 50).map(r => [new URL(r.name).pathname, Math.round(r.startTime), Math.round(r.duration)]);
       const state = await fetch('/api/state');
-      return { state: state.status, scripts: js.length, bytes: js.reduce((n, r) => n + r.decodedBodySize, 0),
+      return { slow, domMs: Math.round(performance.getEntriesByType('navigation')[0].domContentLoadedEventEnd), state: state.status, scripts: js.length, bytes: js.reduce((n, r) => n + r.decodedBodySize, 0),
         largest: js.sort((a,b) => b.decodedBodySize - a.decodedBodySize).slice(0, 5).map(r => r.name.split('/').pop()) };
     });
     assert.equal(metrics.state, 200);

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { listForDisplay } from '../../core/sessionListing.js';
 import { SessionStore } from "../../core/sessionStore.js";
 import { getProjectSessionsDir } from "../../input/configLoader.js";
@@ -29,28 +29,26 @@ const IDE_TARGET_REGISTRY: Array<{
 
 let cachedOpenTargets: { expiresAt: number; targets: DetectedOpenTarget[] } | null = null;
 
-function hasCliBinary(bin: string): boolean {
-  try {
-    execFileSync(process.platform === "win32" ? "where" : "which", [bin], {
-      stdio: "ignore",
-      timeout: 1500,
-      windowsHide: true,
+let pendingTargets: Promise<DetectedOpenTarget[]> | undefined;
+async function firstInstalled(bins: readonly string[]) {
+  for (const bin of bins) {
+    const found = await new Promise<boolean>(resolve => {
+      execFile(process.platform === "win32" ? "where" : "which", [bin],
+        { timeout: 1500, windowsHide: true }, error => resolve(!error));
     });
-    return true;
-  } catch {
-    return false;
+    if (found) return bin;
   }
 }
 
-function detectInstalledOpenTargets(): DetectedOpenTarget[] {
-  const now = Date.now();
-  if (cachedOpenTargets && cachedOpenTargets.expiresAt > now) {
-    return cachedOpenTargets.targets;
-  }
+async function detectInstalledOpenTargets() {
+  if (cachedOpenTargets && cachedOpenTargets.expiresAt > Date.now()) return cachedOpenTargets.targets;
+  return pendingTargets ??= scanOpenTargets().finally(() => { pendingTargets = undefined; });
+}
+async function scanOpenTargets() {
   const detected: DetectedOpenTarget[] = [];
   for (const entry of IDE_TARGET_REGISTRY) {
     const bins = process.platform === "win32" ? entry.winBins : entry.posixBins;
-    if (bins.some((b) => hasCliBinary(b))) {
+    if (await firstInstalled(bins)) {
       detected.push({ id: entry.id, label: entry.label, kind: "ide" });
     }
   }
@@ -64,7 +62,7 @@ function detectInstalledOpenTargets(): DetectedOpenTarget[] {
     label: process.platform === "win32" ? "系统终端 (PowerShell)" : "系统终端",
     kind: "terminal",
   });
-  cachedOpenTargets = { expiresAt: now + 60_000, targets: detected };
+  cachedOpenTargets = { expiresAt: Date.now() + 60_000, targets: detected };
   return detected;
 }
 
@@ -443,7 +441,7 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
       if (method === "GET" && pathname === "/api/open-in-editor/targets") {
         sendJson(res, 200, {
           platform: process.platform,
-          targets: detectInstalledOpenTargets(),
+          targets: await detectInstalledOpenTargets(),
         });
         return true;
       }
@@ -510,7 +508,7 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
               return true;
             }
             const bins = process.platform === "win32" ? ideSpec.winBins : ideSpec.posixBins;
-            const chosen = bins.find((b) => hasCliBinary(b)) ?? bins[0]!;
+            const chosen = (await firstInstalled(bins)) ?? bins[0]!;
             const useCmdShim = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(chosen);
             spawn(
               useCmdShim ? "cmd.exe" : chosen,
