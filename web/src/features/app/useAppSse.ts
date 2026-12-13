@@ -72,8 +72,24 @@ export function useAppSse({ setModels, setWorkspaces, notifyUserIfEnabled }: Use
         batch.push(ev);
       },
     });
+    let previous: ReturnType<typeof chatStore.getSnapshot> | undefined;
+    const updateSubscription = () => {
+      const next = chatStore.getSnapshot();
+      if (previous?.openSessionTabs === next.openSessionTabs &&
+          previous.appState?.sessionId === next.appState?.sessionId &&
+          previous.appState?.runningSessionId === next.appState?.runningSessionId) return;
+      previous = next;
+      streamClient.setSessionIds([
+        next.appState?.sessionId ?? "",
+        next.appState?.runningSessionId ?? "",
+        ...next.openSessionTabs.map(tab => tab.sessionId),
+      ]);
+    };
+    updateSubscription();
+    const unsubscribe = chatStore.subscribe(updateSubscription);
     streamClient.start();
     return () => {
+      unsubscribe();
       streamClient.stop();
       batch.flush();
       refresh.cancel();

@@ -3,7 +3,7 @@ import { listForDisplay } from '../core/sessionListing.js';
 import { SessionStore } from "../core/sessionStore.js";
 import fs from "node:fs";
 import http from "node:http";
-import { SseWriter } from "./sseWriter.js";
+import { SseRoutes } from "./routes/sseRoutes.js";
 import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -79,13 +79,7 @@ export async function startDesktopBridgeServer(
   const host = options.host ?? "127.0.0.1";
   const desiredPort = options.port ?? 3847;
 
-  const sseClients = new Set<SseWriter>();
-  const streamEpoch = crypto.randomBytes(8).toString("hex");
-  const MAX_RING_FRAMES = 2000;
-  const MAX_RING_BYTES = 2 * 1024 * 1024;
-  let eventSeq = 0;
-  let eventRingBytes = 0;
-  const eventRing: Array<{ seq: number; line: string; bytes: number }> = [];
+  const sse = new SseRoutes();
 
   const recentChatMessageIds = new Map<string, number>();
   const CHAT_DEDUP_TTL_MS = 5 * 60 * 1000;
@@ -149,31 +143,14 @@ export async function startDesktopBridgeServer(
     }
   };
 
-  const sseHeartbeatTimer = setInterval(() => {
-    const heartbeat = `: heartbeat ${Date.now()}\n\n`;
-    for (const writer of sseClients) writer.write(heartbeat);
-  }, 20_000);
+  const sseHeartbeatTimer = setInterval(() => sse.heartbeat(), 20_000);
   sseHeartbeatTimer.unref?.();
 
   controller.setInteractiveSuggestionsEnabled(true);
   const sessionContextTokens = new Map<string, number>();
 
   const broadcast = (payload: Record<string, unknown>) => {
-    const targetSid = controller.getRunningSessionId() ?? controller.getSessionId();
-    eventSeq += 1;
-    const seq = eventSeq;
-    const enriched = payload.sessionId
-      ? { ...payload, _seq: seq, _epoch: streamEpoch }
-      : { ...payload, sessionId: targetSid, _seq: seq, _epoch: streamEpoch };
-    const line = `id: ${seq}\ndata: ${JSON.stringify(enriched)}\n\n`;
-    const bytes = Buffer.byteLength(line, "utf8");
-    eventRing.push({ seq, line, bytes });
-    eventRingBytes += bytes;
-    while (eventRing.length > 1 && (eventRing.length > MAX_RING_FRAMES || eventRingBytes > MAX_RING_BYTES)) {
-      const evicted = eventRing.shift()!;
-      eventRingBytes -= evicted.bytes;
-    }
-    for (const writer of sseClients) writer.write(line, bytes);
+    sse.broadcast(payload, controller.getRunningSessionId() ?? controller.getSessionId());
   };
 
   const sanitizeDisplayMessage = (raw: string): string => {
@@ -662,51 +639,7 @@ export async function startDesktopBridgeServer(
       if (await handleOpsAndMobileRoutes(routeCtx)) return;
 
       if (method === "GET" && pathname === "/api/events") {
-        res.writeHead(200, {
-          "Content-Type": "text/event-stream; charset=utf-8",
-          "Cache-Control": "no-cache",
-          Connection: "keep-alive",
-        });
-        const writer = new SseWriter(res, () => sseClients.delete(writer));
-        sseClients.add(writer);
-        writer.write(`: connected\n\n`);
-
-        const afterParam =
-          parsedUrl.searchParams.get("after") ??
-          (typeof req.headers["last-event-id"] === "string" ? req.headers["last-event-id"] : null);
-        const epochParam = parsedUrl.searchParams.get("epoch");
-        const parsedAfter = afterParam !== null && /^\d+$/.test(afterParam) ? Number(afterParam) : null;
-        const epochMatches = !epochParam || epochParam === streamEpoch;
-        const canResume =
-          parsedAfter !== null &&
-          epochMatches &&
-          parsedAfter <= eventSeq &&
-          (parsedAfter === eventSeq || (eventRing.length > 0 && parsedAfter >= eventRing[0]!.seq - 1));
-
-        if (canResume) {
-          const missed = eventRing.filter((f) => f.seq > parsedAfter!);
-          // Keep stream_resumed._seq at parsedAfter so client lastSeq only advances as each missed frame actually arrives
-          writer.write(
-            `id: ${parsedAfter}\ndata: ${JSON.stringify({
-              type: "stream_resumed",
-              _epoch: streamEpoch,
-              _seq: parsedAfter,
-              replayed: missed.length,
-            })}\n\n`,
-          );
-          for (const frame of missed) {
-            writer.write(frame.line, frame.bytes);
-          }
-        } else {
-          writer.write(
-            `id: ${eventSeq}\ndata: ${JSON.stringify({
-              type: "sync_state",
-              _epoch: streamEpoch,
-              _seq: eventSeq,
-              state: buildStateSnapshot(),
-            })}\n\n`,
-          );
-        }
+        sse.connect(req, res, parsedUrl.searchParams, buildStateSnapshot);
         return;
       }
 
@@ -1099,14 +1032,7 @@ export async function startDesktopBridgeServer(
       }
       clearInterval(sseHeartbeatTimer);
       wss.close();
-      for (const res of sseClients) {
-        try {
-          res.end();
-        } catch {
-          // ignore
-        }
-      }
-      sseClients.clear();
+      sse.close();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await SessionStore.flushAll();
     },
