@@ -20,6 +20,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { DiffView, MarkdownView } from "../MarkdownView";
 import { ActivityGroup } from "../ActivityGroup";
 import { DeferredOutput } from "./DeferredOutput";
+import { HistoryButton } from "./HistoryButton";
 import { ApprovalCard, QuestionCard, TurnChangedFilesCard, UserMessageContent } from "./ChatCards";
 import { SlashCommandCard } from "./SlashCommandCard";
 import { TimelineItemBoundary } from "./TimelineItemBoundary";
@@ -793,6 +794,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
             : "flex-1 overflow-y-auto px-8 pt-6 pb-10"
         }
       >
+        <HistoryButton key={sessionId} sid={sessionId} box={scrollBoxRef} syncTop={setScrollTop} />
         <div className={useVirtual ? "mx-auto max-w-[780px] space-y-5" : "mx-auto max-w-[780px] space-y-6"}>
           {timeline.length === 0 ? (
             <WelcomeHero wsName={wsName} />

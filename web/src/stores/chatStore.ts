@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { TimelineHistory } from "./timelineHistory";
 import { appendStreamText, updateTool } from "./streamText";
 import type { AppNotification, AppState, TimelineItem } from "../types";
 
@@ -80,9 +81,13 @@ function isNoisyInternalNotice(msg: string, isError = false): boolean {
   return NOISY_INTERNAL_NOTICE_PATTERNS.some((re) => re.test(trimmed));
 }
 
+function visibleHistoryItem(it: TimelineItem) {
+  return it.kind !== "notice" || !isNoisyInternalNotice(it.text, it.isError);
+}
+
 function hydrateBaseTimeline(s: AppState, nextId: () => string): TimelineItem[] {
   if (s.timeline && s.timeline.length > 0) {
-    return s.timeline.filter((it) => it.kind !== "notice" || !isNoisyInternalNotice(it.text, it.isError));
+    return s.timeline.filter(visibleHistoryItem);
   }
   return (s.recentMessages ?? []).map((m) =>
     m.role === "user"
@@ -238,6 +243,7 @@ export class ChatStore {
     connectionStatus: "connecting",
   };
 
+  readonly history = new TimelineHistory(this, visibleHistoryItem);
   private listeners = new Set<() => void>();
   private idSeq = 0;
   private cursorsBySession = new Map<string, SessionStreamCursors>();
@@ -350,6 +356,7 @@ export class ChatStore {
         count += 1;
       } else {
         this.cursorsBySession.delete(k);
+        this.history.forget(k);
       }
     }
     return next;
@@ -391,9 +398,11 @@ export class ChatStore {
     let nextTimelines = this.snapshot.timelinesBySession;
     const shouldHydrate =
       Boolean(options?.forceHydrate) ||
+      this.snapshot.appState?.workspaceRoot !== nextState.workspaceRoot ||
       existing.length === 0 ||
       (!isThisSessionRunning && (nextState.timeline?.length ?? 0) > existing.length);
 
+    this.history.reset(nextState, shouldHydrate);
     if (shouldHydrate) {
       const base = hydrateBaseTimeline(nextState, this.nextId);
       const merged = mergeAuthoritativePendingItems(base, nextState, sid, this.nextId);

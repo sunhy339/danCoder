@@ -152,5 +152,5 @@ export function buildSessionTimeline(
       }
     }
   }
-  return items.slice(-limit);
+  return limit >= items.length ? items : items.slice(-limit);
 }

@@ -30,6 +30,34 @@ export async function handleSessionAndSettingsRoutes(ctx: RouteContext): Promise
     broadcast,
   } = ctx;
 
+  if (method === "GET" && pathname === "/api/sessions/timeline") {
+    const params = parsedUrl.searchParams;
+    const sessionId = params.get("sessionId");
+    const before = params.get("before");
+    const limit = Number(params.get("limit") ?? 80);
+    if (!sessionId || !before || !/^hist_[1-9]\d*$/.test(before) ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      sendJson(res, 400, { error: "Expected sessionId, hist_N cursor and limit 1..100" });
+      return true;
+    }
+    const workspaceRoot = controller.config.workspaceRoot;
+    if (sessionId !== controller.getSessionId() || params.get("workspaceRoot") !== workspaceRoot) {
+      sendJson(res, 409, { error: "Active session changed" });
+      return true;
+    }
+    // Page after projection: a tool result can follow its card across a page boundary.
+    const timeline = controller.getSessionTimeline(Infinity);
+    const end = Number(before.slice(5)) - 1;
+    if (timeline[end]?.id !== before) {
+      sendJson(res, 409, { error: "Stale timeline cursor" });
+      return true;
+    }
+    const start = Math.max(0, end - limit);
+    sendJson(res, 200, { sessionId, workspaceRoot, before, items: timeline.slice(start, end),
+      nextBefore: start > 0 ? timeline[start].id : null });
+    return true;
+  }
+
   if (pathname === "/api/permissions") {
     const buildPermissionsPayload = () => {
       const rules = controller.permissionGate.getStaticRules();

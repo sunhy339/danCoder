@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatStore } from "./chatStore";
 import type { AppState } from "../types";
 
@@ -37,6 +37,39 @@ function makeAppState(overrides?: Partial<AppState>): AppState {
     ...overrides,
   };
 }
+
+describe("timeline history", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+  const state = makeAppState({ timeline: [{ id: "hist_2", kind: "assistant", text: "latest" }] });
+  const page = { sessionId: state.sessionId, workspaceRoot: state.workspaceRoot, before: "hist_2",
+    nextBefore: null, items: [{ id: "hist_1", kind: "user", text: "first" }] };
+
+  it("coalesces clicks and preserves live appends", async () => {
+    const store = new ChatStore();
+    store.applyAuthoritativeState(state);
+    const fetchPage = vi.fn().mockResolvedValue(Response.json(page));
+    vi.stubGlobal("fetch", fetchPage);
+    const load = () => store.history.load(state.sessionId, "hist_2");
+    const pending = [load(), load()];
+    store.setActiveTimeline(items => [...items, { id: "live", kind: "assistant", text: "delta" }]);
+    await Promise.all(pending);
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot().timelinesBySession.sess_a.map(item => item.id)).toEqual(["hist_1", "hist_2", "live"]);
+    expect(store.history.before(state.sessionId)).toBeUndefined();
+  });
+
+  it.each([{ sessionId: "b" }, { workspaceRoot: "other" }])("ignores late pages after switching away and back: %o", async patch => {
+    const store = new ChatStore();
+    store.applyAuthoritativeState(state);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(page)));
+    const pending = store.history.load(state.sessionId, "hist_2");
+    store.applyAuthoritativeState({ ...state, ...patch });
+    store.applyAuthoritativeState(state);
+    await pending;
+    expect(store.getSnapshot().timelinesBySession.sess_a).toEqual(state.timeline);
+    expect(store.history.before(state.sessionId)).toBe("hist_2");
+  });
+});
 
 describe("Block 6: Frontend ChatStore & Authoritative State Sync", () => {
   it("hydrates resumed session timelines cleanly and never leaves empty timeline on resume", () => {
