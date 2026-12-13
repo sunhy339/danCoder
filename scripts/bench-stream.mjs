@@ -8,7 +8,7 @@ import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { SseWriter } from '../dist/desktop/sseWriter.js';
-import { SessionStore } from '../dist/core/sessionStore.js';
+import { listForDisplay, closeListing } from '../dist/core/sessionListing.js';
 import { textBatch } from '../web/src/api/textBatch.ts';
 
 const seconds = Number(process.argv[2] ?? 60);
@@ -55,9 +55,11 @@ function client(sessions) {
     text[id] += event.delta;
     commits++;
     const end = now();
-    while (received.length && received[0].seq <= event._seq) {
-      const item = received.shift();
-      if (item.id !== id) errors++;
+    // Wire sequence is global; independent UI queues commit per session.
+    const items = received.filter(item => item.id === id && item.seq <= event._seq);
+    if (items.at(-1)?.seq !== event._seq || items.map(item => item.delta).join('') !== event.delta) errors++;
+    for (const item of items) {
+      received.splice(received.indexOf(item), 1);
       latency.push(end - item.time);
       if (id === active) foreground.push(end - item.time);
     }
@@ -70,7 +72,7 @@ function client(sessions) {
       const event = JSON.parse(line.slice(line.indexOf('data: ') + 6));
       if (event._seq !== last + 1) errors++;
       last = event._seq;
-      received.push({ seq: last, id: Number(event.sessionId), time });
+      received.push({ seq: last, id: Number(event.sessionId), time, delta: event.delta });
       batch.push(event);
     });
     writer = new SseWriter(sink, () => { connected = false; });
@@ -152,7 +154,7 @@ async function run(root, sessions, count) {
       }
       if (tick % 500 === 50) {
         const t = now();
-        const list = SessionStore.listSessions(root);
+        const list = await listForDisplay(root);
         listMs.push(now() - t);
         if (list.length !== 500) errors++;
       }
@@ -189,7 +191,7 @@ if (process.argv[3] === '--case') {
       fs.writeFileSync(path.join(dir, 'session.jsonl'), history);
     }
     await run(root, Number(process.argv[4]), Number(process.argv[5]));
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally { closeListing(root); fs.rmSync(root, { recursive: true, force: true }); }
 } else {
   const read = p => fs.readFileSync(new URL('../' + p, import.meta.url));
   let head = 'unknown';
@@ -197,7 +199,7 @@ if (process.argv[3] === '--case') {
     const ref = read('.git/HEAD').toString().trim();
     head = ref.startsWith('ref: ') ? read('.git/' + ref.slice(5)).toString().trim() : ref;
   } catch { /* packed refs or worktree */ }
-  const files = ['dist/desktop/sseWriter.js', 'dist/core/sessionStore.js', 'web/src/api/textBatch.ts'];
+  const files = ['dist/desktop/sseWriter.js', 'dist/core/sessionStore.js', 'dist/core/sessionListing.js', 'web/src/api/textBatch.ts'];
   console.log(JSON.stringify({ head, node: process.version, platform: os.platform(), release: os.release(),
     cpu: os.cpus()[0].model, seconds, rate: 100, mode: 'dist + native TS; mock commits; client 0 paused 10-13/25-47s',
     sha256: Object.fromEntries(files.map(p => [p, createHash('sha256').update(read(p)).digest('hex')])) }));

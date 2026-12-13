@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { listForDisplay } from '../core/sessionListing.js';
 import { SessionStore } from "../core/sessionStore.js";
 import fs from "node:fs";
 import http from "node:http";
@@ -220,7 +221,7 @@ export async function startDesktopBridgeServer(
 
   let cachedGitBranch = { root: "", branch: "", at: 0 };
 
-  const buildStateSnapshot = () => {
+  const buildStateSnapshot = (sessions = controller.listSavedSessions()) => {
     const usage = controller.getCumulativeUsage();
     const cached = usage.cachedTokens ?? 0;
     const cacheHitRate =
@@ -342,7 +343,7 @@ export async function startDesktopBridgeServer(
       plan: controller.planTracker.getPlan(),
       promptSuggestion: controller.getPromptSuggestion(),
       checkpoints: controller.checkpointManager.listCheckpoints(),
-      sessions: controller.listSavedSessions(),
+      sessions,
       recentMessages,
       timeline: controller.getSessionTimeline(400),
       plugins: controller.pluginLoader.getLoadedPlugins(),
@@ -710,7 +711,9 @@ export async function startDesktopBridgeServer(
       }
 
       if (method === "GET" && pathname === "/api/state") {
-        sendJson(res, 200, buildStateSnapshot());
+        const root = controller.config.sessionsDir;
+        const rows = await listForDisplay(root);
+        sendJson(res, 200, buildStateSnapshot(root === controller.config.sessionsDir ? rows : undefined));
         return;
       }
 

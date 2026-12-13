@@ -1,0 +1,31 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { it, expect, vi } from 'vitest';
+import { SessionStore } from '../sessionStore.js';
+import { listForDisplay, closeListing } from '../sessionListing.js';
+
+it('shares UI scans, isolates results and invalidates on writes and external edits', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-watch-'));
+  try {
+    const store = new SessionStore(root, root, 'test');
+    store.appendMessage({ role: 'user', content: 'first' });
+    const scan = vi.spyOn(SessionStore, 'listSessions');
+    const [a, b] = await Promise.all([listForDisplay(root), listForDisplay(root)]);
+    expect(scan).toHaveBeenCalledTimes(1);
+    a[0].preview = 'modified';
+    expect(b[0].preview).toBe('first');
+    store.appendMessage({ role: 'assistant', content: 'second' });
+    expect((await listForDisplay(root))[0].messageCount).toBe(2);
+    SessionStore.renameSession(root, store.sessionId, 'manual');
+    expect((await listForDisplay(root))[0].preview).toBe('manual');
+    fs.unlinkSync(path.join(store.sessionDir, 'title.txt'));
+    await vi.waitFor(async () => expect((await listForDisplay(root))[0].preview).toBe('first'));
+    SessionStore.deleteSession(root, store.sessionId);
+    expect(await listForDisplay(root)).toEqual([]);
+  } finally {
+    closeListing(root);
+    vi.restoreAllMocks();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
