@@ -2,23 +2,32 @@ import { proxyFetch } from "./proxyFetch.js";
 
 // One FIFO across provider instances, including model discovery and retries.
 export const PROVIDER_CONCURRENCY = 4;
+export const PROVIDER_QUEUE_LIMIT = 32;
+const WAIT_MS = 60_000;
+const IDLE_MS = 120_000;
+export class ProviderLimitError extends Error {}
 let active = 0;
 const waiting = new Set<() => void>();
 
 function acquire(signal?: AbortSignal | null): Promise<void> {
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted();
-    const admit = () => {
-      waiting.delete(admit);
-      signal?.removeEventListener("abort", abort);
+    if (active < PROVIDER_CONCURRENCY) {
       active++;
-      resolve();
-    };
-    const abort = () => {
+      return resolve();
+    }
+    if (waiting.size >= PROVIDER_QUEUE_LIMIT) return reject(new ProviderLimitError('模型请求队列已满，请稍后重试'));
+    const cleanup = () => {
+      clearTimeout(timer);
       waiting.delete(admit);
-      reject(signal?.reason);
+      signal?.removeEventListener('abort', abort);
     };
-    if (active < PROVIDER_CONCURRENCY) return admit();
+    const admit = () => { cleanup(); active++; resolve(); };
+    const abort = () => { cleanup(); reject(signal?.reason); };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new ProviderLimitError('模型请求排队超过 60 秒，请稍后重试'));
+    }, WAIT_MS);
     waiting.add(admit);
     signal?.addEventListener("abort", abort, { once: true });
   });
@@ -31,14 +40,19 @@ export function closeProviderReader(reader: ReadableStreamDefaultReader<Uint8Arr
 }
 
 export async function providerFetch(...args: Parameters<typeof proxyFetch>): Promise<Response> {
-  const signal = args[1]?.signal;
-  await acquire(signal);
+  const caller = args[1]?.signal;
+  await acquire(caller);
+  const deadline = new AbortController();
+  const signal = caller ? AbortSignal.any([caller, deadline.signal]) : deadline.signal;
+  const timer = setTimeout(() => deadline.abort(new ProviderLimitError('模型连续 120 秒无响应')), IDLE_MS);
+  timer.unref?.();
   let released = false;
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let output: ReadableStreamDefaultController<Uint8Array> | undefined;
   const release = () => {
     if (released) return;
     released = true;
+    clearTimeout(timer);
     signal?.removeEventListener("abort", abort);
     active--;
     waiting.values().next().value?.();
@@ -52,7 +66,7 @@ export async function providerFetch(...args: Parameters<typeof proxyFetch>): Pro
   try {
     signal?.throwIfAborted();
     signal?.addEventListener("abort", abort, { once: true });
-    const response = await proxyFetch(...args);
+    const response = await proxyFetch(args[0], { ...args[1], signal }, args[2]);
     if (signal?.aborted) {
       void response.body?.cancel().catch(() => {});
       signal.throwIfAborted();
@@ -70,7 +84,10 @@ export async function providerFetch(...args: Parameters<typeof proxyFetch>): Pro
         try {
           const chunk = await source.read();
           if (released) return;
-          if (!chunk.done) return controller.enqueue(chunk.value);
+          if (!chunk.done) {
+            if (chunk.value.byteLength) timer.refresh();
+            return controller.enqueue(chunk.value);
+          }
           controller.close();
         } catch (error) {
           if (released) return;

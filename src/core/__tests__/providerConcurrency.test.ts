@@ -96,6 +96,38 @@ it("releases during retry backoff and requeues the next attempt behind active bo
   }
 });
 
+it('bounds waiters, expires the queue and releases stalled streams', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    http.mockImplementation(async () => new Response(new ReadableStream()));
+    const held = await Promise.all(Array.from({ length: 4 }, () => providerFetch('held')));
+    const queued = Promise.allSettled(Array.from({ length: 32 }, () => providerFetch('waiting')));
+    await expect(providerFetch('overflow')).rejects.toThrow('队列已满');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect((await queued).every(r => r.status === 'rejected' && r.reason.message.includes('排队'))).toBe(true);
+    expect(http).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(60_000);
+    for (const res of held) await expect(res.text()).rejects.toThrow('无响应');
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { vi.useRealTimers(); }
+});
+
+it('renews the idle deadline when bytes arrive', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    http.mockResolvedValueOnce(new Response(new ReadableStream({ start(c) { body = c; } })));
+    const reader = (await providerFetch('active')).body!.getReader();
+    for (let i = 0; i < 3; i++) {
+      await vi.advanceTimersByTimeAsync(90_000);
+      body.enqueue(new Uint8Array([i]));
+      expect((await reader.read()).value?.[0]).toBe(i);
+    }
+    await reader.cancel();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { vi.useRealTimers(); }
+});
+
 it("recovers all slots after fetch failures, empty bodies, read failures and fallback", async () => {
   http.mockRejectedValueOnce(new Error("offline"))
     .mockResolvedValueOnce(new Response(null, { status: 204 }))

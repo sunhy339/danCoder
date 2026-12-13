@@ -8,7 +8,7 @@ import type {
   TokenUsage,
   ToolCall,
 } from "../contracts/types.js";
-import { closeProviderReader, providerFetch } from "./providerFetch.js";
+import { closeProviderReader, providerFetch, ProviderLimitError } from "./providerFetch.js";
 
 const MIN_LEARNED_CONTEXT_TOKENS = 4_000;
 const MAX_LEARNED_CONTEXT_TOKENS = 2_000_000;
@@ -155,7 +155,7 @@ export async function fetchWithProviderRetry(params: {
       retryAfterMs = parseRetryAfterMs(res.headers.get("retry-after"));
     } catch (err) {
       if (params.abortSignal?.aborted) throw err;
-      if (err instanceof ContextLengthExceededError || err instanceof ProviderHTTPError) {
+      if (err instanceof ProviderLimitError || err instanceof ContextLengthExceededError || err instanceof ProviderHTTPError) {
         throw err;
       }
       if (attempt === maxRetries) {
