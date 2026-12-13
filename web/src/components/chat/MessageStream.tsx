@@ -34,7 +34,7 @@ import {
 } from "../../lib/activityModel";
 import {
   buildLayoutOffsets,
-  computeVirtualWindow,
+  activeTurnAt, computeVirtualWindow,
   DEFAULT_OVERSCAN_PX,
   DEFAULT_ROW_GAP_PX,
   sessionHeightStore,
@@ -773,13 +773,10 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
           }
 
           let current: string | null = null;
-          for (const u of userTurns) {
-            if (useVirtual && layout) {
-              const eIdx = entryIndexByUserId.get(u.id);
-              if (eIdx !== undefined && layout.offsets[eIdx] <= el.scrollTop + 140) {
-                current = u.id;
-              }
-            } else {
+          if (useVirtual && layout) {
+            current = activeTurnAt(userTurns, entryIndexByUserId, layout.offsets, el.scrollTop + 140);
+          } else {
+            for (const u of userTurns) {
               const node = itemNodeRefs.current[u.id];
               if (node && node.offsetTop <= el.scrollTop + 140) {
                 current = u.id;

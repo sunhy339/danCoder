@@ -166,6 +166,17 @@ export function buildLayoutOffsets(
   return { offsets, heights, totalHeight: y };
 }
 
+// User turns follow the same order as the layout, even with grouped tools between them.
+export function activeTurnAt(turns: readonly { id: string }[], indices: ReadonlyMap<string, number>, offsets: readonly number[], y: number) {
+  let lo = 0, hi = turns.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (offsets[indices.get(turns[mid].id)!] <= y) lo = mid + 1;
+    else hi = mid;
+  }
+  return turns[lo - 1]?.id ?? null;
+}
+
 export interface VirtualWindow {
   startIndex: number;
   endIndex: number; // inclusive

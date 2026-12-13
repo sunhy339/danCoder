@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  activeTurnAt,
   buildLayoutOffsets,
   computeVirtualWindow,
   DisclosureMemory,
@@ -7,6 +8,15 @@ import {
   SessionHeightStore,
 } from "./virtualHeightCache";
 import type { GroupedTimelineEntry } from "./activityModel";
+
+it("tracks the last user turn at or above the scroll marker across grouped entries", () => {
+  const turns = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  const indices = new Map([["a", 1], ["b", 3], ["c", 4]]);
+  const offsets = [0, 100, 220, 400, 560, 800];
+  expect(activeTurnAt([], indices, offsets, 0)).toBeNull();
+  expect([99, 100, 399, 400, 559, 560, 900].map(y => activeTurnAt(turns, indices, offsets, y)))
+    .toEqual([null, "a", "a", "b", "b", "c", "c"]);
+});
 
 function makeSyntheticEntries(count: number): GroupedTimelineEntry[] {
   const out: GroupedTimelineEntry[] = [];
