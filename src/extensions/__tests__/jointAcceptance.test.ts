@@ -29,19 +29,28 @@ describe("Stage 6: Multi-Agent Joint Acceptance Suite (Temp Git Repo)", () => {
     const createdWorktrees: string[] = [];
     try {
       const observedCwds = new Map<string, string>();
+      let activeConcurrent = 0;
+      let maxConcurrent = 0;
       const mgr = new AcpHarnessManager(repoDir, undefined, async (prompt, _signal, runOpts) => {
         const cwd = runOpts?.cwd ?? repoDir;
-        if (prompt.includes("TASK_DEV_A")) {
-          observedCwds.set("dev_a", cwd);
-          fs.writeFileSync(path.join(cwd, "app.ts"), "export const version = 'dev_a';\n", "utf8");
-          return { text: "DEV_A_DONE" };
+        activeConcurrent += 1;
+        maxConcurrent = Math.max(maxConcurrent, activeConcurrent);
+        await new Promise((r) => setTimeout(r, 80));
+        try {
+          if (prompt.includes("TASK_DEV_A")) {
+            observedCwds.set("dev_a", cwd);
+            fs.writeFileSync(path.join(cwd, "app.ts"), "export const version = 'dev_a';\n", "utf8");
+            return { text: "DEV_A_DONE" };
+          }
+          if (prompt.includes("TASK_DEV_B")) {
+            observedCwds.set("dev_b", cwd);
+            fs.writeFileSync(path.join(cwd, "app.ts"), "export const version = 'dev_b';\n", "utf8");
+            return { text: "DEV_B_DONE" };
+          }
+          return { text: "OK" };
+        } finally {
+          activeConcurrent -= 1;
         }
-        if (prompt.includes("TASK_DEV_B")) {
-          observedCwds.set("dev_b", cwd);
-          fs.writeFileSync(path.join(cwd, "app.ts"), "export const version = 'dev_b';\n", "utf8");
-          return { text: "DEV_B_DONE" };
-        }
-        return { text: "OK" };
       });
 
       const report = await mgr.runPipeline({
@@ -78,6 +87,7 @@ describe("Stage 6: Multi-Agent Joint Acceptance Suite (Temp Git Repo)", () => {
       });
 
       expect(report.ok).toBe(true);
+      expect(maxConcurrent).toBe(2); // isolated worktree siblings MUST run in true parallel, not serialized!
       const resA = report.nodes.find((n) => n.nodeId === "dev_a");
       const resB = report.nodes.find((n) => n.nodeId === "dev_b");
       expect(resA?.worktreePath).toBeTruthy();

@@ -1,7 +1,13 @@
-import type { DanCoderConfig, LLMProvider, SandboxBackend } from "../contracts/types.js";
+import path from "node:path";
+import type { DanCoderConfig, LLMProvider, PermissionMode, SandboxBackend } from "../contracts/types.js";
 import type { AgentEventBus } from "../core/eventBus.js";
 import { collectAssistantStep } from "../core/llmProvider.js";
-import type { ToolPipeline } from "../tools/toolPipeline.js";
+import { createBuiltinTools } from "../tools/builtinTools.js";
+import { FileStateTracker } from "../tools/fileStateTracker.js";
+import { HookEngine } from "../tools/hookEngine.js";
+import { PermissionGate } from "../tools/permissionGate.js";
+import { createSandboxBackend } from "../tools/sandbox.js";
+import { ToolPipeline } from "../tools/toolPipeline.js";
 import { AcpHarnessManager } from "../extensions/acpHarnessManager.js";
 import { formatAdversarialReviewMarkdown, type AdversarialReviewReport } from "../extensions/adversarialReview.js";
 
@@ -58,9 +64,39 @@ export function createAcpHarnessManagerForController(
         }
       }
 
-      const toolPipeline = host.getToolPipeline();
       const isPureChat = opts?.permissionMode === "chat";
       const isReadOnly = opts?.permissionMode === "readonly";
+      const effectiveCwd = opts?.cwd?.trim() ? path.resolve(opts.cwd.trim()) : path.resolve(workspaceRoot);
+      const needsScopedPipeline =
+        !isPureChat &&
+        (effectiveCwd.toLowerCase() !== path.resolve(workspaceRoot).toLowerCase() ||
+          opts?.permissionMode === "auto" ||
+          opts?.permissionMode === "workspace-write");
+      let toolPipeline = host.getToolPipeline();
+      if (needsScopedPipeline) {
+        const scopedPermMode: PermissionMode =
+          opts?.permissionMode === "auto"
+            ? "bypass"
+            : opts?.permissionMode === "workspace-write"
+              ? "auto-edit"
+              : isReadOnly
+                ? "plan"
+                : cfg.permissionMode;
+        const scopedCfg: DanCoderConfig = { ...cfg, workspaceRoot: effectiveCwd, permissionMode: scopedPermMode };
+        const scopedSandbox = createSandboxBackend(scopedCfg);
+        const scopedGate = new PermissionGate(scopedPermMode, host.getEventBus(), cfg.permissions);
+        const scopedTools = createBuiltinTools({ fileStateTracker: new FileStateTracker() });
+        toolPipeline = new ToolPipeline(
+          scopedCfg,
+          scopedTools,
+          new HookEngine(effectiveCwd),
+          scopedGate,
+          scopedSandbox,
+          host.getEventBus(),
+          () => cfg.sessionsDir,
+          () => host.getSessionId(),
+        );
+      }
       const allowedToolDefs = isPureChat
         ? []
         : toolPipeline.listTools().filter((t) => {

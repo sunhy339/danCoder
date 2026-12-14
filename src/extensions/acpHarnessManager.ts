@@ -1204,7 +1204,7 @@ export class AcpHarnessManager {
       const cwdChains = new Map<string, Promise<unknown>>();
       const cwdWriteCount = new Map<string, number>();
       for (const n of ready) {
-        if (isWriteCapableNode(n) && !(effectivePinnedOutputs && Object.prototype.hasOwnProperty.call(effectivePinnedOutputs, n.id))) {
+        if (isWriteCapableNode(n) && !n.isolateWorktree && !(effectivePinnedOutputs && Object.prototype.hasOwnProperty.call(effectivePinnedOutputs, n.id))) {
           const dirKey = path.resolve(this.resolveNodeCwd(n.cwd)).toLowerCase();
           cwdWriteCount.set(dirKey, (cwdWriteCount.get(dirKey) ?? 0) + 1);
         }
@@ -1323,7 +1323,7 @@ export class AcpHarnessManager {
       const waveResults = await Promise.all(
         ready.map(async (node): Promise<AcpNodeRunResult> => {
           const isPinned = Boolean(effectivePinnedOutputs && Object.prototype.hasOwnProperty.call(effectivePinnedOutputs, node.id));
-          if (!isPinned && isWriteCapableNode(node)) {
+          if (!isPinned && isWriteCapableNode(node) && !node.isolateWorktree) {
             const dirKey = path.resolve(this.resolveNodeCwd(node.cwd)).toLowerCase();
             if ((cwdWriteCount.get(dirKey) ?? 0) > 1) {
               const prevChain = cwdChains.get(dirKey) ?? Promise.resolve();
