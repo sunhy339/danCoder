@@ -12,6 +12,8 @@ import {
 import { compactTimeline, sendToolOutput } from './timelineOutput.js';
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 
+const resumes = new WeakMap<RouteContext['controller'], AbortController>();
+
 /**
  * Handles permissions, provider key/model listing, sessions lifecycle & export,
  * subagent worktree/followup, background task cleanup, and telemetry/evolve history routes.
@@ -211,7 +213,19 @@ export async function handleSessionAndSettingsRoutes(ctx: RouteContext): Promise
         workspaceRegistry.add(absTarget, { touch: false });
       }
     }
-    let ok = controller.resumeSessionById(sessionId);
+    resumes.get(controller)?.abort();
+    const request = new AbortController();
+    resumes.set(controller, request);
+    const previous = controller.getSessionId();
+    const { sessionsDir, workspaceRoot, model } = controller.config;
+    const loaded = previous !== sessionId && !/^(last|latest)$/i.test(sessionId)
+      ? await SessionStore.prepareLarge(sessionsDir, workspaceRoot, model, sessionId, request.signal) : undefined;
+    if (res.destroyed) return true;
+    if (request.signal.aborted || previous !== controller.getSessionId() || sessionsDir !== controller.config.sessionsDir) {
+      sendJson(res, 409, { error: 'Session changed during resume' });
+      return true;
+    }
+    let ok = controller.resumeSessionById(sessionId, loaded);
     if (!ok && !workspacePath) {
       for (const ws of workspaceRegistry.list()) {
         const sessionsDir = getProjectSessionsDir(ws.path);

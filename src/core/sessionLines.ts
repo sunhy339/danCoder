@@ -31,6 +31,19 @@ export function replaceSessionLines(file: string, temp: string, records: readonl
   }
 }
 
+export async function* sessionLineBatches(file: string, size: number, signal: AbortSignal) {
+  const stream = fs.createReadStream(file, { encoding: 'utf8', end: size - 1, highWaterMark: CHUNK });
+  let tail = '';
+  for await (const chunk of stream) {
+    if (signal.aborted) return;
+    const lines: string[] = chunk.split('\n');
+    lines[0] = tail + lines[0];
+    tail = lines.pop()!;
+    yield lines;
+  }
+  yield [tail];
+}
+
 export function* sessionLines(file: string, size = fs.statSync(file).size): Generator<string> {
   if (size <= CHUNK) {
     yield* fs.readFileSync(file, "utf8").split(/\r?\n/);

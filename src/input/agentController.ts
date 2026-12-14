@@ -1015,7 +1015,7 @@ export class AgentController {
    * Also restores unpersisted empty draft sessions kept in memory so switching tabs before sending never drops them.
    * Does not emit chat-stream system_notice banners.
    */
-  resumeSessionById(id: string): boolean {
+  resumeSessionById(id: string, loaded?: SessionStore): boolean {
     const trimmed = id.trim();
     if (!trimmed) return false;
     if (trimmed === this.session.sessionId) return true;
@@ -1030,14 +1030,8 @@ export class AgentController {
 
     this.rememberDraftSession(this.session);
     this.approvedContainerSubprojects.clear();
-    this.session =
-      draftHit ??
-      new SessionStore(
-        this.config.sessionsDir,
-        this.config.workspaceRoot,
-        this.config.model,
-        targetId,
-      );
+    this.session = draftHit ?? (loaded?.sessionId === targetId && loaded.jsonlPath === path.join(this.config.sessionsDir, targetId, 'session.jsonl')
+      ? loaded : new SessionStore(this.config.sessionsDir, this.config.workspaceRoot, this.config.model, targetId));
     this.planTracker.switchSessionDir(this.session.sessionDir);
     this.checkpointManager.switchSessionDir(this.session.sessionDir);
     this.reactLoop.setCumulativeUsage(this.session.getCumulativeUsage());

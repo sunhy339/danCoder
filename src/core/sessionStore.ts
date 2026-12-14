@@ -3,7 +3,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { SessionWriter, assertIdle, drain, enqueue } from "./sessionWrites.js";
 import { sessionIndex } from './sessionIndex.js';
-import { replaceSessionLines, sessionLines } from "./sessionLines.js";
+import { replaceSessionLines, sessionLineBatches, sessionLines } from "./sessionLines.js";
 import type { ChatMessage, SessionRecord, TokenUsage } from "../contracts/types.js";
 
 function optionalFileStat(file: string): fs.Stats | undefined {
@@ -51,6 +51,7 @@ function setSessionSummaryCache(key: string, entry: SessionSummaryCacheEntry): v
 /**
  * Append-only JSONL session persistence supporting /resume and immutable history.
  */
+const deferredLoad = Symbol('deferredLoad');
 export class SessionStore {
   static onListChange?: (root: string) => void;
   readonly sessionId: string;
@@ -68,6 +69,7 @@ export class SessionStore {
     private readonly workspaceRoot: string,
     private readonly model: string,
     existingSessionId?: string,
+    mode?: typeof deferredLoad,
   ) {
     this.sessionId = existingSessionId ?? this.generateId();
     this.sessionDir = path.join(this.sessionsRoot, this.sessionId);
@@ -75,6 +77,7 @@ export class SessionStore {
     this.outputsDir = path.join(this.sessionDir, "outputs");
     this.writer = new SessionWriter(this.jsonlPath);
 
+    if (mode === deferredLoad) return;
     if (existingSessionId && fs.existsSync(this.jsonlPath)) {
       this.persisted = true;
       const size = fs.statSync(this.jsonlPath).size;
@@ -90,6 +93,21 @@ export class SessionStore {
       };
       this.records.push(meta);
     }
+  }
+
+  static async prepareLarge(root: string, workspace: string, model: string, id: string, signal: AbortSignal) {
+    if (!SessionStore.hasSession(root, id)) return;
+    const store = new SessionStore(root, workspace, model, id, deferredLoad);
+    const before = optionalFileStat(store.jsonlPath);
+    if (!before || before.size < 1024 * 1024) return;
+    let terminated = false;
+    for await (const lines of sessionLineBatches(store.jsonlPath, before.size, signal)) terminated = store.loadExisting(lines);
+    if (signal.aborted) return;
+    const after = optionalFileStat(store.jsonlPath);
+    if (!after || after.ino !== before.ino || after.size !== before.size || after.mtimeMs !== before.mtimeMs) return;
+    if (terminated) store.writer.reset(before.size);
+    store.persisted = true;
+    return store;
   }
 
   isPersisted(): boolean {

@@ -9,6 +9,21 @@ let store: SessionStore;
 const user = (content: string) => ({ role: 'user' as const, content });
 const reload = () => new SessionStore(root, root, 'test', store.sessionId);
 
+it('loads large sessions across UTF-8 boundaries and rejects stale reads', async () => {
+  store.appendMessage(user('中'.repeat(400000)));
+  store.appendMessage(user('last'));
+  const ac = new AbortController();
+  const read = () => SessionStore.prepareLarge(root, root, 'test', store.sessionId, ac.signal);
+  const loaded = await read();
+  expect(loaded?.getRecords()).toEqual(reload().getRecords());
+  const changed = read();
+  store.appendMessage(user('new'));
+  expect(await changed).toBeUndefined();
+  const cancelled = read();
+  ac.abort();
+  expect(await cancelled).toBeUndefined();
+});
+
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-writes-'));
   store = new SessionStore(root, root, 'test');
