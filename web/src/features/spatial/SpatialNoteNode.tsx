@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import { StickyNote, Trash2 } from "lucide-react";
 import type { SpatialAgentNodeData } from "./types";
@@ -12,6 +12,17 @@ export const SpatialNoteNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ da
   const { window: win, downstreamCount, onUpdateWindow, onDeleteWindow } = data;
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(win.title);
+  const [noteDraft, setNoteDraft] = useState(win.noteContent ?? "");
+  const isComposingRef = useRef(false);
+  const isFocusedRef = useRef(false);
+
+  // Sync external noteContent updates (e.g. template load / reset) only when not actively composing/typing
+  useEffect(() => {
+    const incoming = win.noteContent ?? "";
+    if (!isComposingRef.current && !isFocusedRef.current && incoming !== noteDraft) {
+      setNoteDraft(incoming);
+    }
+  }, [win.noteContent]);
 
   const commitTitle = () => {
     setEditingTitle(false);
@@ -43,6 +54,7 @@ export const SpatialNoteNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ da
               onChange={(e) => setTitleDraft(e.target.value)}
               onBlur={commitTitle}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === "Enter") commitTitle();
                 if (e.key === "Escape") {
                   setTitleDraft(win.title);
@@ -86,8 +98,35 @@ export const SpatialNoteNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ da
       </div>
 
       <textarea
-        value={win.noteContent ?? ""}
-        onChange={(e) => onUpdateWindow(win.id, { noteContent: e.target.value, lastOutput: e.target.value })}
+        value={noteDraft}
+        onFocus={() => {
+          isFocusedRef.current = true;
+        }}
+        onBlur={(e) => {
+          isFocusedRef.current = false;
+          isComposingRef.current = false;
+          const val = e.currentTarget.value;
+          if (val !== (win.noteContent ?? "")) {
+            onUpdateWindow(win.id, { noteContent: val, lastOutput: val });
+          }
+        }}
+        onCompositionStart={() => {
+          isComposingRef.current = true;
+        }}
+        onCompositionEnd={(e) => {
+          isComposingRef.current = false;
+          const val = e.currentTarget.value;
+          setNoteDraft(val);
+          onUpdateWindow(win.id, { noteContent: val, lastOutput: val });
+        }}
+        onChange={(e) => {
+          const val = e.target.value;
+          setNoteDraft(val);
+          const nativeComposing = Boolean((e.nativeEvent as { isComposing?: boolean } | null)?.isComposing);
+          if (!isComposingRef.current && !nativeComposing) {
+            onUpdateWindow(win.id, { noteContent: val, lastOutput: val });
+          }
+        }}
         placeholder="写下需求 PRD、接口规范或报错日志；从右侧拖线连到 Agent 窗口即可自动共享..."
         className="nodrag nopan nowheel min-h-0 flex-1 resize-none bg-transparent p-3 text-[12px] leading-relaxed text-zinc-800 outline-none placeholder:text-amber-900/35"
       />
