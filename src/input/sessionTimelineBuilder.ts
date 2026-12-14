@@ -155,6 +155,7 @@ export function buildSessionTimeline(
         if (typeof m.durationMs === "number" && m.durationMs > 0) {
           target.durationMs = m.durationMs;
         }
+        delete target.diff;
         if (m.diff) {
           target.diff = m.diff;
         } else {
@@ -163,21 +164,25 @@ export function buildSessionTimeline(
             target.diff = (m.content || "").slice(diffIdx);
           }
         }
-        const diff = typeof target.diff === 'string' ? target.diff : '';
-        const output = m.content || '';
-        if (output.length + diff.length > 65536) {
-          target.outputVersion = createHash('sha256').update(`${output.length}:`).update(output).update(diff).digest('hex');
-          const added = diff.match(/^\+(?!\+\+)/gm)?.length ?? 0;
-          const removed = diff.match(/^-(?!--)/gm)?.length ?? 0;
-          target.diffStats = added || removed ? { added, removed } : undefined;
-        } else {
-          delete target.outputVersion;
-          delete target.diffStats;
-        }
+        // A late result invalidates metadata already computed for an earlier page.
+        delete target.outputVersion;
+        delete target.diffStats;
       }
     }
   }
   const stop = end ?? items.length;
   if (stop > items.length) return [];
-  return items.slice(Math.max(0, stop - limit), stop).map(item => ({ ...item }));
+  return items.slice(Math.max(0, stop - limit), stop).map(item => {
+    if (item.kind === 'tool' && !item.outputVersion) {
+      const diff = typeof item.diff === 'string' ? item.diff : '';
+      const output = typeof item.output === 'string' ? item.output : '';
+      if (output.length + diff.length > 65536) {
+        item.outputVersion = createHash('sha256').update(`${output.length}:`).update(output).update(diff).digest('hex');
+        const added = diff.match(/^\+(?!\+\+)/gm)?.length ?? 0;
+        const removed = diff.match(/^-(?!--)/gm)?.length ?? 0;
+        item.diffStats = added || removed ? { added, removed } : undefined;
+      }
+    }
+    return { ...item };
+  });
 }

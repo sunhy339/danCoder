@@ -50,6 +50,24 @@ describe("timeline history", () => {
     expect((await request(query.replace('sessionId=a', 'sessionId=b'), route, history)).status).toBe(409);
   });
 
+  it('refreshes paged tool metadata after a replacement result', () => {
+    const history = [...records];
+    const replace = (content: string, diff: string) => history.push({ type: 'message', timestamp: 502, step: 2,
+      message: { role: 'tool', toolCallId: 'c', content, diff } });
+    replace('a'.repeat(70000), '+added');
+    expect(buildSessionTimeline(history)[0].id).toBe('hist_3');
+    const card = () => buildSessionTimeline(history, 1, 2)[0];
+    const old = card();
+    expect(old.diffStats).toEqual({ added: 1, removed: 0 });
+    replace('b'.repeat(70000), '-removed');
+    expect(card().outputVersion).not.toBe(old.outputVersion);
+    expect(card().diffStats).toEqual({ added: 0, removed: 1 });
+    replace('short', '');
+    expect(card()).not.toHaveProperty('diff');
+    expect(card()).not.toHaveProperty('outputVersion');
+    expect(card()).not.toHaveProperty('diffStats');
+  });
+
   it('merges late results without changing prior snapshots and resets on rewind', () => {
     const active = records.slice(0, -1);
     const initial = buildSessionTimeline(active, Infinity);
