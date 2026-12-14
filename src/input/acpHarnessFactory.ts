@@ -5,6 +5,7 @@ import { collectAssistantStep } from "../core/llmProvider.js";
 import { createBuiltinTools } from "../tools/builtinTools.js";
 import { FileStateTracker } from "../tools/fileStateTracker.js";
 import { HookEngine } from "../tools/hookEngine.js";
+import { createImageGenTool } from "../tools/imageGenTool.js";
 import { PermissionGate } from "../tools/permissionGate.js";
 import { createSandboxBackend } from "../tools/sandbox.js";
 import { ToolPipeline } from "../tools/toolPipeline.js";
@@ -85,7 +86,10 @@ export function createAcpHarnessManagerForController(
         const scopedCfg: DanCoderConfig = { ...cfg, workspaceRoot: effectiveCwd, permissionMode: scopedPermMode };
         const scopedSandbox = createSandboxBackend(scopedCfg);
         const scopedGate = new PermissionGate(scopedPermMode, host.getEventBus(), cfg.permissions);
-        const scopedTools = createBuiltinTools({ fileStateTracker: new FileStateTracker() });
+        const scopedTools = [
+          ...createBuiltinTools({ fileStateTracker: new FileStateTracker() }),
+          createImageGenTool(() => scopedCfg),
+        ];
         toolPipeline = new ToolPipeline(
           scopedCfg,
           scopedTools,
