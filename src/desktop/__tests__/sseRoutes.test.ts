@@ -12,9 +12,9 @@ it("filters concurrent live and replay streams identically on loopback without r
   await once(server, "listening");
   const addr = server.address();
   if (!addr || typeof addr === "string") throw new Error("Missing loopback port");
-  const connect = async (query: string, headers = {}) => {
+  const connect = async (query: string, headers = {}, signal = AbortSignal.timeout(4000)) => {
     const res = await fetch(`http://127.0.0.1:${addr.port}/api/events?${query}`, {
-      headers, signal: AbortSignal.timeout(4000),
+      headers, signal,
     });
     const reader = res.body!.getReader();
     const decoder = new TextDecoder();
@@ -68,8 +68,22 @@ it("filters concurrent live and replay streams identically on loopback without r
     for (const query of ["after=11&epoch=stale", "after=12", "after=-1"]) {
       expect(await (await connect(query))()).toMatchObject({ type: "sync_state", _seq: 11 });
     }
+    const ac = new AbortController();
+    const interrupted = await connect(`${filter}&after=11`, {}, AbortSignal.any([ac.signal, AbortSignal.timeout(4000)]));
+    const cursor = await interrupted();
+    expect(cursor).toMatchObject({ type: "stream_resumed", _seq: 11 });
+    const pending = interrupted();
+    ac.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    for (const sessionId of ["a", "b", "c"]) routes.broadcast({ type: "text_delta", sessionId }, "a");
+    const recovered = await connect(`${filter}&epoch=${cursor._epoch}`, { "Last-Event-ID": String(cursor._seq) });
+    expect(await recovered()).toMatchObject({ type: "stream_resumed", replayed: 2 });
+    expect(await recovered()).toMatchObject({ sessionId: "a", _seq: 12 });
+    expect(await recovered()).toMatchObject({ sessionId: "c", _seq: 14 });
+    routes.broadcast({ type: "text_delta" }, "a");
+    expect(await recovered()).toMatchObject({ sessionId: "a", _seq: 15 });
     for (let i = 0; i < 2001; i++) routes.broadcast({ type: "text_delta" }, "b");
-    expect(await (await connect("after=11"))()).toMatchObject({ type: "sync_state", _seq: 2012 });
+    expect(await (await connect("after=15"))()).toMatchObject({ type: "sync_state", _seq: 2016 });
   } finally {
     routes.close();
     server.closeAllConnections();
