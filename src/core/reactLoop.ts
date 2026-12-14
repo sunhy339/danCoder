@@ -25,6 +25,7 @@ import {
   isRetryableStreamError,
 } from "./llmProvider.js";
 import { runEmergencyCompactOrTruncate, sleepWithAbort } from "./reactRecovery.js";
+import { recordUsageEntry } from "./usageLedger.js";
 
 import type { StreamingToolRunner } from "../tools/streamingToolExecutor.js";
 import { enforceBatchToolResultBudget } from "../tools/outputGuard.js";
@@ -520,6 +521,8 @@ export class ReActLoop {
           this.emitStatus("tool_running", step, built.estimatedTokens, activeModelOverride);
         });
       let streamedAnyToUI = false;
+      const stepStartMs = Date.now();
+      let firstTokenAt: number | undefined;
       let stepResult;
       try {
         try {
@@ -527,11 +530,11 @@ export class ReActLoop {
             this.provider.stream(built.payload),
             {
               onThinking: (delta) => {
-                if (delta) streamedAnyToUI = true;
+                if (delta) { streamedAnyToUI = true; if (firstTokenAt === undefined) firstTokenAt = Date.now(); }
                 this.eventBus.emit({ type: "thinking_delta", delta });
               },
               onText: (delta) => {
-                if (delta) streamedAnyToUI = true;
+                if (delta) { streamedAnyToUI = true; if (firstTokenAt === undefined) firstTokenAt = Date.now(); }
                 this.eventBus.emit({ type: "text_delta", delta });
               },
               onToolCallReady: (call) => {
@@ -659,6 +662,9 @@ export class ReActLoop {
         }
 
         this.accumulateUsage(stepResult.usage);
+        if (stepResult.usage.totalTokens > 0) {
+          recordUsageEntry({ source: "chat", provider: this.provider.name || this.config.protocol || "default", model: activeModelOverride || this.config.model, promptTokens: stepResult.usage.promptTokens, completionTokens: stepResult.usage.completionTokens, cachedTokens: stepResult.usage.cachedTokens ?? 0, totalTokens: stepResult.usage.totalTokens, ttftMs: firstTokenAt !== undefined ? firstTokenAt - stepStartMs : undefined, durationMs: Date.now() - stepStartMs, ok: !stepResult.aborted, sessionId: session.sessionId, workspace: this.config.workspaceRoot });
+        }
         turnCompletionTokens += stepResult.usage.completionTokens ?? 0;
         if (stepResult.usage.promptTokens > 0) {
           this.contextManager.calibrateFromUsage(built.estimatedTokens, stepResult.usage.promptTokens);

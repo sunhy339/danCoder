@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { ExternalLink, Loader2, RefreshCw } from "lucide-react";
 import type { AppState } from "../../types";
 import { SettingsPageHeader } from "../../components/settings/SettingsPrimitives";
+import { ObservabilityPanel } from "../observability/ObservabilityPanel";
 
 interface UsageHistoryData {
   totalTokens: number;
@@ -115,6 +116,8 @@ export const UsageHistorySection: React.FC<{ state: AppState }> = ({ state }) =>
           ))}
         </div>
       </div>
+
+      <ObservabilityPanel />
     </>
   );
 };

@@ -3,6 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AcpAgentConfig, ImageAttachment, LLMProvider, ToolDefinition } from "../contracts/types.js";
+import { estimateUsageCostUsd } from "../core/costEstimator.js";
+import { recordUsageEntry } from "../core/usageLedger.js";
 import { AcpClient, AcpTimeoutError, type AcpPromptResult, type AcpSessionUpdateEvent } from "./acpProtocol.js";
 import {
   BUILTIN_ACP_WORKFLOWS,
@@ -804,6 +806,10 @@ export class AcpHarnessManager {
         });
         const gitSnap = isPureChat ? { branch: "", changedFiles: [], diff: "" } : getWorkspaceGitDelta(cwd, preSnap);
         const durationMs = Date.now() - nodeStart;
+        const nodeCostUsd = res.usage ? Number(estimateUsageCostUsd(res.model || node.model || "unknown", res.usage).toFixed(6)) : undefined;
+        if (res.usage && res.usage.totalTokens > 0) {
+          recordUsageEntry({ source: "workflow", provider: res.provider || node.provider || node.agent, model: res.model || node.model || node.agent, promptTokens: res.usage.promptTokens, completionTokens: res.usage.completionTokens, cachedTokens: res.usage.cachedTokens ?? 0, totalTokens: res.usage.totalTokens, costUsd: nodeCostUsd, ttftMs: res.ttftMs, durationMs, steps: res.steps, toolCalls: res.toolCalls, toolErrors: res.toolErrors, ok: true, runId: opts.runId, nodeId: node.id, nodeName: node.name, workspace: this.workspaceRoot });
+        }
         const doneRes: AcpNodeRunResult = enrichAgentNodeResult({
           nodeId: node.id,
           name: node.name,
@@ -817,6 +823,14 @@ export class AcpHarnessManager {
             : { text: res.text, changed_files: gitSnap.changedFiles, git_diff: gitSnap.diff, duration_ms: durationMs, isSuccess: true, errorBody: "" },
           durationMs,
           sessionId: res.sessionId,
+          usage: res.usage,
+          costUsd: nodeCostUsd,
+          steps: res.steps,
+          toolCalls: res.toolCalls,
+          toolErrors: res.toolErrors,
+          model: res.model,
+          provider: res.provider,
+          ttftMs: res.ttftMs,
         }, preparedCwd);
         opts.emit?.({ type: "node_done", result: doneRes });
         return doneRes;
@@ -1396,6 +1410,8 @@ export class AcpHarnessManager {
 
     const endDone = [...orderedResults].reverse().find((r) => r.agent === "end" && r.status === "done");
     const lastDone = [...orderedResults].reverse().find((r) => r.status === "done");
+    const totalUsage = orderedResults.reduce((acc, n) => ({ promptTokens: acc.promptTokens + (n.usage?.promptTokens ?? 0), completionTokens: acc.completionTokens + (n.usage?.completionTokens ?? 0), totalTokens: acc.totalTokens + (n.usage?.totalTokens ?? 0), cachedTokens: acc.cachedTokens + (n.usage?.cachedTokens ?? 0) }), { promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0 });
+    const totalCostUsd = Number(orderedResults.reduce((sum, n) => sum + (n.costUsd ?? 0), 0).toFixed(6));
     const report: AcpPipelineRunReport = {
       runId,
       workflowId: opts.workflowId,
@@ -1407,6 +1423,7 @@ export class AcpHarnessManager {
       durationMs: Date.now() - startMs,
       ok: !orderedResults.some((r) => r.status === "error") && !runAbort.signal.aborted,
       inProgress: false,
+      ...(totalUsage.totalTokens > 0 ? { totalUsage, totalCostUsd } : {}),
       nodes: orderedResults,
     };
 

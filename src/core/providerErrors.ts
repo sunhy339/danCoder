@@ -57,29 +57,23 @@ export function isMaxOutputTokensFinish(finishReason?: string): boolean {
 }
 
 /**
- * Returns true for transient mid-stream stalls, network drops, and retryable HTTP errors
- * where re-attempting the same LLM step after a brief backoff is safe.
+ * Returns true for transient mid-stream stalls and network drops where
+ * re-attempting the same LLM step after a brief backoff is safe.
+ * Note: HTTP 429/5xx are already retried by `fetchWithProviderRetry` at the transport
+ * layer, so by the time a `ProviderHTTPError` reaches `ReActLoop`, it should go
+ * straight to `fallbackModel` rather than retrying the primary model again.
  */
 export function isRetryableStreamError(err: unknown): boolean {
   if (err instanceof ContextLengthExceededError) return false;
+  if (err instanceof ProviderHTTPError) return false;
   if (err instanceof ProviderLimitError) {
     return /timeout|无响应|超时/i.test(err.message);
-  }
-  if (err instanceof ProviderHTTPError) {
-    return (
-      err.status === 429 ||
-      err.status === 500 ||
-      err.status === 502 ||
-      err.status === 503 ||
-      err.status === 504 ||
-      err.status === 529
-    );
   }
   const msg = err instanceof Error ? err.message : String(err ?? "");
   if (/^aborted$/i.test(msg.trim()) || (err instanceof Error && err.name === "AbortError")) {
     return false;
   }
-  return /(idle timeout|stream idle|无响应|ECONNRESET|ETIMEDOUT|ECONNREFUSED|EPIPE|socket hang up|premature close|terminated|fetch failed|network error|overloaded|503|529|502|504|429)/i.test(
+  return /(idle timeout|stream idle|无响应|ECONNRESET|ETIMEDOUT|ECONNREFUSED|EPIPE|socket hang up|premature close|terminated|fetch failed|network error)/i.test(
     msg,
   );
 }

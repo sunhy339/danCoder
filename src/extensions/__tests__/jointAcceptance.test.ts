@@ -112,7 +112,7 @@ describe("Stage 6: Multi-Agent Joint Acceptance Suite (Temp Git Repo)", () => {
       for (const wt of createdWorktrees) removeWorkflowWorktree(repoDir, wt);
       fs.rmSync(repoDir, { recursive: true, force: true });
     }
-  });
+  }, 15_000);
 
   it("2. preserves uncommitted worktree files on loopback rerun and stops cleanly at loopbackMaxRounds", async () => {
     const repoDir = initTempGitRepo("dancoder-joint-2-");

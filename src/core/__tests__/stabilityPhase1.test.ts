@@ -19,9 +19,9 @@ describe("Phase 1 Stability & Fault Tolerance", () => {
   it("classifies transient stream stalls, 429/5xx, and timeouts as retryable & fallback-eligible", () => {
     expect(isRetryableStreamError(new Error("LLM stream idle timeout after 90s without data"))).toBe(true);
     expect(isRetryableStreamError(new ProviderLimitError("模型连续 120 秒无响应，已自动释放请求槽位"))).toBe(true);
-    expect(isRetryableStreamError(new ProviderHTTPError(429, "rate limited"))).toBe(true);
-    expect(isRetryableStreamError(new ProviderHTTPError(504, "gateway timeout"))).toBe(true);
     expect(isRetryableStreamError(new Error("socket hang up"))).toBe(true);
+    // HTTP errors are already retried by fetchWithProviderRetry; ReActLoop sends them straight to fallbackModel
+    expect(isRetryableStreamError(new ProviderHTTPError(503, "unavailable"))).toBe(false);
     expect(isRetryableStreamError(new ContextLengthExceededError("too many tokens"))).toBe(false);
     expect(isRetryableStreamError(new Error("Aborted"))).toBe(false);
 

@@ -6,6 +6,8 @@ import {
   saveSpatialWorkspaceDiskState,
 } from "../../workflow/index.js";
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
+import { estimateUsageCostUsd } from "../../core/costEstimator.js";
+import { recordUsageEntry } from "../../core/usageLedger.js";
 
 /**
  * Handles Spatial Agent Workspace execution (/api/spatial/run):
@@ -91,6 +93,31 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
       });
       const diffSnap = inspectWorktreeDiff(effectiveCwd);
       const contract = extractNodeContractResult(result.text);
+      const durationMs = Date.now() - startedAt;
+      const costUsd = result.usage
+        ? Number(estimateUsageCostUsd(result.model || model || "unknown", result.usage).toFixed(6))
+        : undefined;
+      if (result.usage && result.usage.totalTokens > 0) {
+        recordUsageEntry({
+          source: "spatial",
+          provider: result.provider || provider || agent,
+          model: result.model || model || agent,
+          promptTokens: result.usage.promptTokens,
+          completionTokens: result.usage.completionTokens,
+          cachedTokens: result.usage.cachedTokens ?? 0,
+          totalTokens: result.usage.totalTokens,
+          costUsd,
+          ttftMs: result.ttftMs,
+          durationMs,
+          steps: result.steps,
+          toolCalls: result.toolCalls,
+          toolErrors: result.toolErrors,
+          ok: true,
+          runId,
+          nodeId: windowId,
+          workspace: workspaceRoot,
+        });
+      }
       sendJson(res, 200, {
         ok: true,
         runId,
@@ -103,7 +130,14 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
         diffStat: diffSnap.diffStat,
         contractOutcome: contract?.outcome,
         stuckReason: contract?.stuckReason,
-        durationMs: Date.now() - startedAt,
+        usage: result.usage,
+        costUsd,
+        steps: result.steps,
+        toolCalls: result.toolCalls,
+        toolErrors: result.toolErrors,
+        model: result.model,
+        ttftMs: result.ttftMs,
+        durationMs,
       });
     } catch (err) {
       sendJson(res, 500, {

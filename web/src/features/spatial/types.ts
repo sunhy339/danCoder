@@ -56,6 +56,10 @@ export interface SpatialWindowState {
   lastTriggeredSignature?: string;
   /** P1-6: Default prompt used when auto-triggered via dependency convergence. */
   autoRunPrompt?: string;
+  /** Phase 3: Latest run token usage, estimated USD cost, and TTFT telemetry. */
+  lastUsage?: { promptTokens: number; completionTokens: number; totalTokens: number; cachedTokens?: number };
+  lastCostUsd?: number;
+  lastTtftMs?: number;
   position: { x: number; y: number };
 }
 

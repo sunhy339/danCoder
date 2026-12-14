@@ -263,6 +263,17 @@ export const SpatialAgentNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ d
                 {win.worktreeBranch}
               </span>
             )}
+            {win.lastUsage && win.lastUsage.totalTokens > 0 && (
+              <span
+                title={`Prompt: ${win.lastUsage.promptTokens} · Completion: ${win.lastUsage.completionTokens} · Cached: ${win.lastUsage.cachedTokens ?? 0}${typeof win.lastTtftMs === "number" ? ` · TTFT: ${win.lastTtftMs}ms` : ""}`}
+                className="rounded bg-blue-50 px-1.5 py-0 font-mono text-[9.5px] text-blue-700"
+              >
+                {win.lastUsage.totalTokens >= 1000
+                  ? `${(win.lastUsage.totalTokens / 1000).toFixed(1)}k tok`
+                  : `${win.lastUsage.totalTokens} tok`}
+                {typeof win.lastCostUsd === "number" ? ` · $${win.lastCostUsd.toFixed(4)}` : ""}
+              </span>
+            )}
           </div>
         </div>
       )}

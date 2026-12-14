@@ -50,8 +50,8 @@ describe("Phase 2 Speed & Caching Optimizations", () => {
     expect(tracker.matchUnchangedReadPreStat("/tmp/demo.ts", 1, undefined, 1700000009999)).toBeNull();
   });
 
-  it("raises provider concurrency ceiling and caches command availability checks", () => {
-    expect(PROVIDER_CONCURRENCY).toBeGreaterThanOrEqual(8);
+  it("caches command availability checks consistently", () => {
+    expect(PROVIDER_CONCURRENCY).toBeGreaterThanOrEqual(4);
     expect(isCommandAvailable("nonexistent-command-xyz-99999")).toBe(false);
     expect(isCommandAvailable("nonexistent-command-xyz-99999")).toBe(false);
   });

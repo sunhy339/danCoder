@@ -37,6 +37,7 @@ import { handleOpsAndMobileRoutes } from "./routes/opsAndMobileRoutes.js";
 import { handleAuthAndRuntimeRoutes } from "./routes/authAndRuntimeRoutes.js";
 import { handleWorkflowWorktreeRoutes } from "./routes/workflowWorktreeRoutes.js";
 import { handleSpatialWorkspaceRoutes } from "./routes/spatialWorkspaceRoutes.js";
+import { handleObservabilityRoutes } from "./routes/observabilityRoutes.js";
 
 function getStaticUiDir(): string | null {
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -633,16 +634,13 @@ export async function startDesktopBridgeServer(
         buildStateSnapshot,
         broadcast,
       };
-      if (await handleFileAndPreviewRoutes(routeCtx)) return;
-      if (await handleMarketplaceRoutes(routeCtx)) return;
-      if (await handleGitAndWorkspaceRoutes(routeCtx)) return;
-      if (await handleStudioExtrasRoutes(routeCtx)) return;
-      if (await handlePetRoutes(routeCtx)) return;
-      if (await handleAcpWorkflowRoutes(routeCtx)) return;
+      if (await handleFileAndPreviewRoutes(routeCtx) || await handleMarketplaceRoutes(routeCtx)) return;
+      if (await handleGitAndWorkspaceRoutes(routeCtx) || await handleStudioExtrasRoutes(routeCtx)) return;
+      if (await handlePetRoutes(routeCtx) || await handleAcpWorkflowRoutes(routeCtx)) return;
       if (await handleSessionAndSettingsRoutes(routeCtx)) return;
       if (await handleAuthAndRuntimeRoutes(routeCtx)) return;
       if (await handleWorkflowWorktreeRoutes(routeCtx)) return;
-      if (await handleSpatialWorkspaceRoutes(routeCtx)) return;
+      if (await handleSpatialWorkspaceRoutes(routeCtx) || await handleObservabilityRoutes(routeCtx)) return;
       if (await handleOpsAndMobileRoutes(routeCtx)) return;
 
       if (method === "GET" && pathname === "/api/events") {

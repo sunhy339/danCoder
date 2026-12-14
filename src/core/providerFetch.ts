@@ -1,8 +1,8 @@
 import { proxyFetch } from "./proxyFetch.js";
 
 // One FIFO across provider instances, including model discovery and retries.
-export const PROVIDER_CONCURRENCY = 8;
-export const PROVIDER_QUEUE_LIMIT = 48;
+export const PROVIDER_CONCURRENCY = 4;
+export const PROVIDER_QUEUE_LIMIT = 32;
 const WAIT_MS = 60_000;
 const IDLE_MS = 120_000;
 export class ProviderLimitError extends Error {}

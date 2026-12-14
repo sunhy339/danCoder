@@ -185,6 +185,9 @@ export function useSpatialRunner({ windowsRef, edgesRef, setWindows, onWarning }
               worktreePath: json.worktreePath ?? w.worktreePath,
               worktreeBranch: json.worktreeBranch ?? w.worktreeBranch,
               changedFilesCount: typeof json.changedFilesCount === "number" ? json.changedFilesCount : w.changedFilesCount,
+              lastUsage: json.usage ?? w.lastUsage,
+              lastCostUsd: typeof json.costUsd === "number" ? json.costUsd : w.lastCostUsd,
+              lastTtftMs: typeof json.ttftMs === "number" ? json.ttftMs : w.lastTtftMs,
               messages: [
                 ...w.messages,
                 { id: `m_${Date.now()}_a`, role: "assistant" as const, content: output, at: Date.now(), durationMs: json.durationMs },

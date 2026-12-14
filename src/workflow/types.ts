@@ -163,6 +163,20 @@ export interface AcpNodeRunResult {
   /** Hydra-style machine routing outcome ("completed" | "stuck" | "error"). */
   contractOutcome?: "completed" | "stuck" | "error";
   stuckReason?: "needs_clarification" | "needs_credentials" | "needs_context" | "blocked_technical";
+  /** Per-node LLM token & latency telemetry. */
+  usage?: {
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens: number;
+    cachedTokens?: number;
+  };
+  costUsd?: number;
+  steps?: number;
+  toolCalls?: number;
+  toolErrors?: number;
+  model?: string;
+  provider?: string;
+  ttftMs?: number;
 }
 
 export interface AcpPipelineRunReport {
@@ -179,6 +193,14 @@ export interface AcpPipelineRunReport {
   ok: boolean;
   /** True while intermediate waves are still executing (incremental checkpoint persisted to disk). */
   inProgress?: boolean;
+  /** Aggregated token usage & estimated USD cost across all nodes in this pipeline run. */
+  totalUsage?: {
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens: number;
+    cachedTokens: number;
+  };
+  totalCostUsd?: number;
   nodes: AcpNodeRunResult[];
 }
 
