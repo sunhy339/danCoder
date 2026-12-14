@@ -35,6 +35,7 @@ describe("Workflow Git Worktree Isolation & Hydra Result Contract", () => {
 
     // Simulate agent modifying code inside its isolated worktree
     fs.writeFileSync(path.join(wt!.worktreePath, "app.txt"), "hello\nworld from codex\n", "utf8");
+    expect(createWorkflowWorktree(repo, "run_001", "agent_codex")).toEqual(wt);
     const snap = inspectWorktreeDiff(wt!.worktreePath);
     expect(snap.branch).toBe("dancoder-wf/run_001-agent_codex");
     expect(snap.changedFiles.some((f) => f.path === "app.txt")).toBe(true);

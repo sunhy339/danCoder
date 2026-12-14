@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -46,7 +47,8 @@ export function isGitRepository(dir: string): boolean {
 }
 
 function sanitizeSegment(raw: string): string {
-  return raw.replace(/[^a-zA-Z0-9_-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 36) || "node";
+  const slug = raw.replace(/[^a-zA-Z0-9_-]/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 36);
+  return slug && slug === raw ? slug : `${slug.slice(0, 22)}_${createHash('sha256').update(raw).digest('hex').slice(0, 12)}`;
 }
 
 /**
@@ -66,16 +68,14 @@ export function createWorkflowWorktree(
   fs.mkdirSync(path.dirname(worktreePath), { recursive: true });
 
   if (fs.existsSync(worktreePath)) {
-    try {
-      runGit(repoRoot, ["worktree", "remove", "--force", worktreePath]);
-    } catch {
-      fs.rmSync(worktreePath, { recursive: true, force: true });
+    const common = (cwd: string) => fs.realpathSync(path.resolve(cwd, runGit(cwd, ["rev-parse", "--git-common-dir"])));
+    if (fs.lstatSync(worktreePath).isSymbolicLink() ||
+        !fs.statSync(path.join(worktreePath, '.git'), { throwIfNoEntry: false })?.isFile() ||
+        common(worktreePath) !== common(repoRoot) ||
+        runGit(worktreePath, ['branch', '--show-current']) !== branch) {
+      throw new Error(`无法复用已有工作树，已保留原目录：${worktreePath}`);
     }
-  }
-  try {
-    runGit(repoRoot, ["branch", "-D", branch]);
-  } catch {
-    // branch does not exist yet
+    return { worktreePath, branch, repoRoot };
   }
 
   runGit(repoRoot, ["worktree", "add", "-b", branch, worktreePath, "HEAD"], 25_000);
