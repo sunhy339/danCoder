@@ -62,7 +62,7 @@ export const SpatialAgentNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ d
   return (
     <div
       data-selected={selected ? "true" : "false"}
-      className="dc-pane-card relative flex h-[410px] w-[470px] flex-col overflow-hidden"
+      className="dc-pane-card relative flex h-[410px] w-[500px] flex-col overflow-hidden"
     >
       {/* Left/Right Handoff Handles */}
       <Handle
@@ -110,7 +110,7 @@ export const SpatialAgentNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ d
           )}
 
           {!isTerminalOnly && (
-            <div className="nodrag nopan w-[112px]" onMouseDown={(e) => e.stopPropagation()}>
+            <div className="nodrag nopan w-[132px]" onMouseDown={(e) => e.stopPropagation()}>
               <Dropdown
                 value={win.agent}
                 options={agentOptions}

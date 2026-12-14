@@ -15,8 +15,10 @@ import {
   type Node,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { GitFork, LayoutGrid, Plus, Sparkles, Terminal, Workflow } from "lucide-react";
 import { SpatialAgentNode } from "./SpatialAgentNode";
+import { SpatialNoteNode } from "./SpatialNoteNode";
+import { SpatialToolbar } from "./SpatialToolbar";
+import { SPATIAL_TEMPLATES } from "./spatialTemplates";
 import type { SpatialAgentNodeData, SpatialWindowState } from "./types";
 
 const STORAGE_KEY = "dancoder:spatial-workspace:v1";
@@ -90,7 +92,7 @@ function loadScene(): PersistedScene {
   return createInitialScene();
 }
 
-const nodeTypes = { spatialAgent: SpatialAgentNode };
+const nodeTypes = { spatialAgent: SpatialAgentNode, spatialNote: SpatialNoteNode };
 
 interface SpatialWorkspaceInnerProps {
   onSwitchClassic: () => void;
@@ -101,8 +103,6 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
   const [windows, setWindows] = useState<SpatialWindowState[]>(initial.windows);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initial.edges);
   const [agentOptions, setAgentOptions] = useState(DEFAULT_AGENT_OPTIONS);
-  const [racePrompt, setRacePrompt] = useState("");
-  const [raceDialogOpen, setRaceDialogOpen] = useState(false);
   const { fitView } = useReactFlow();
 
   const windowsRef = useRef(windows);
@@ -147,8 +147,8 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
     const upstreamIds = edgesRef.current.filter((e) => e.target === id).map((e) => e.source);
     const upstreamParts = upstreamIds
       .map((uid) => windowsRef.current.find((w) => w.id === uid))
-      .filter((u): u is SpatialWindowState => Boolean(u?.lastOutput))
-      .map((u) => `### 来自上游窗口「${u.title}」(${u.agent})\n${u.lastOutput}`);
+      .filter((u): u is SpatialWindowState => Boolean(u && (u.lastOutput || u.noteContent)))
+      .map((u) => `### 来自上游「${u.title}」(${u.kind === "note" ? "需求便签" : u.agent})\n${u.kind === "note" ? u.noteContent : u.lastOutput}`);
     const upstreamContext = explicitUpstream ?? upstreamParts.join("\n\n");
 
     const userMsg = {
@@ -269,7 +269,7 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
     [runPromptInWindow],
   );
 
-  const handleAddWindow = (kind: "agent" | "terminal") => {
+  const handleAddWindow = (kind: "agent" | "terminal" | "note") => {
     const count = windowsRef.current.length;
     const col = count % 3;
     const row = Math.floor(count / 3);
@@ -277,15 +277,79 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
     const next: SpatialWindowState = {
       id,
       kind,
-      title: kind === "terminal" ? `终端 ${count + 1}` : `Agent 窗口 ${count + 1}`,
-      agent: kind === "terminal" ? "shell" : "dancoder",
+      title: kind === "terminal" ? `终端 ${count + 1}` : kind === "note" ? `需求便签 ${count + 1}` : `Agent 窗口 ${count + 1}`,
+      agent: kind === "terminal" ? "shell" : kind === "note" ? "note" : "dancoder",
       isolateWorktree: kind === "agent",
       status: "idle",
       activeTab: kind === "terminal" ? "terminal" : "chat",
       messages: [],
-      position: { x: 60 + col * 520, y: 80 + row * 460 },
+      noteContent: kind === "note" ? "" : undefined,
+      position: { x: 60 + col * 540, y: 80 + row * 460 },
     };
     setWindows((prev) => [...prev, next]);
+  };
+
+  const handleApplyTemplate = (templateId: string) => {
+    const tpl = SPATIAL_TEMPLATES.find((t) => t.id === templateId);
+    if (!tpl) return;
+    const built = tpl.build();
+    setWindows(built.windows);
+    setEdges(built.edges);
+    setTimeout(() => fitView({ padding: 0.16, duration: 280 }), 60);
+  };
+
+  const handleLeadDecompose = async (goal: string) => {
+    const res = await fetch("/api/spatial/decompose", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ goal, availableAgents: agentOptions.map((a) => a.value) }),
+    });
+    const json = await res.json();
+    const tasks: Array<{ title: string; agent: string; prompt: string; isolateWorktree?: boolean }> =
+      Array.isArray(json.tasks) ? json.tasks : [];
+    if (tasks.length === 0) return;
+
+    const stamp = Date.now().toString(36);
+    const noteId = `lead_prd_${stamp}`;
+    const noteWin: SpatialWindowState = {
+      id: noteId,
+      kind: "note",
+      title: "Lead 总需求",
+      agent: "note",
+      isolateWorktree: false,
+      status: "idle",
+      activeTab: "chat",
+      messages: [],
+      noteContent: goal,
+      lastOutput: goal,
+      position: { x: 40, y: 180 },
+    };
+    const childWins: SpatialWindowState[] = tasks.map((t, idx) => ({
+      id: `lead_w_${stamp}_${idx}`,
+      kind: "agent",
+      title: t.title,
+      agent: t.agent,
+      isolateWorktree: t.isolateWorktree !== false,
+      status: "idle",
+      activeTab: "chat",
+      messages: [],
+      position: { x: 450 + Math.floor(idx / 2) * 550, y: 40 + (idx % 2) * 460 },
+    }));
+    const newEdges: Edge[] = childWins.map((cw) => ({
+      id: `e_${noteId}_${cw.id}`,
+      source: noteId,
+      target: cw.id,
+      style: { stroke: "#71717a", strokeWidth: 1.8 },
+    }));
+
+    setWindows([noteWin, ...childWins]);
+    setEdges(newEdges);
+    setTimeout(() => {
+      fitView({ padding: 0.16, duration: 300 });
+      childWins.forEach((cw, idx) => {
+        void runPromptInWindow(cw.id, tasks[idx].prompt, `### 总需求\n${goal}`);
+      });
+    }, 90);
   };
 
   const handleSpawnRaceSibling = useCallback((sourceId: string) => {
@@ -310,8 +374,7 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
     ]);
   }, []);
 
-  const handleLaunchPairRace = () => {
-    const prompt = racePrompt.trim();
+  const handleLaunchPairRace = (prompt: string) => {
     if (!prompt) return;
     const idA = `race_a_${Date.now().toString(36)}`;
     const idB = `race_b_${(Date.now() + 1).toString(36)}`;
@@ -336,11 +399,9 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
       status: "idle",
       activeTab: "chat",
       messages: [],
-      position: { x: 580, y: baseY },
+      position: { x: 600, y: baseY },
     };
     setWindows((prev) => [...prev, winA, winB]);
-    setRaceDialogOpen(false);
-    setRacePrompt("");
     setTimeout(() => {
       void runPromptInWindow(idA, prompt);
       void runPromptInWindow(idB, prompt);
@@ -385,7 +446,7 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
         const downstreamCount = edges.filter((e) => e.source === win.id).length;
         return {
           id: win.id,
-          type: "spatialAgent",
+          type: win.kind === "note" ? "spatialNote" : "spatialAgent",
           position: win.position,
           dragHandle: ".dc-pane-header",
           data: {
@@ -420,96 +481,14 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
 
   return (
     <div className="relative flex h-full w-full flex-col bg-[var(--dc-canvas-bg)]">
-      {/* Top Floating Quiet Toolbar */}
-      <div className="pointer-events-none absolute left-4 right-4 top-3 z-20 flex flex-wrap items-center justify-between gap-2">
-        <div
-          className="pointer-events-auto flex items-center gap-1.5 rounded-xl bg-[var(--dc-pane-surface)]/95 px-2.5 py-1.5 backdrop-blur-sm"
-          style={{ boxShadow: "var(--dc-elev-floating)" }}
-        >
-          <span className="inline-flex items-center gap-1.5 px-1.5 text-[12.5px] font-semibold text-zinc-900">
-            <Sparkles className="h-3.5 w-3.5 text-zinc-700" />
-            Agent 空间工作台
-          </span>
-          <span className="h-4 w-px bg-zinc-200" />
-          <button
-            type="button"
-            onClick={() => handleAddWindow("agent")}
-            className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5" /> Agent 窗口
-          </button>
-          <button
-            type="button"
-            onClick={() => handleAddWindow("terminal")}
-            className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-          >
-            <Terminal className="h-3.5 w-3.5" /> 终端窗口
-          </button>
-          <button
-            type="button"
-            onClick={() => setRaceDialogOpen((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-          >
-            <GitFork className="h-3.5 w-3.5" /> 并行赛马
-          </button>
-          <button
-            type="button"
-            onClick={handleTidyLayout}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] text-zinc-600 hover:bg-zinc-100 cursor-pointer"
-            title="自动整齐排列所有窗口"
-          >
-            <LayoutGrid className="h-3.5 w-3.5" /> 整理
-          </button>
-        </div>
-
-        <button
-          type="button"
-          onClick={onSwitchClassic}
-          className="pointer-events-auto inline-flex items-center gap-1.5 rounded-xl bg-[var(--dc-pane-surface)]/95 px-3 py-1.5 text-[11.5px] font-medium text-zinc-600 hover:text-zinc-900 cursor-pointer"
-          style={{ boxShadow: "var(--dc-elev-card)" }}
-        >
-          <Workflow className="h-3.5 w-3.5" /> 经典 DAG 流水线
-        </button>
-      </div>
-
-      {/* Quick Parallel Racing Prompt Popover */}
-      {raceDialogOpen && (
-        <div
-          className="absolute left-4 top-16 z-30 w-[440px] max-w-[calc(100%-2rem)] rounded-2xl bg-[var(--dc-pane-surface)] p-3.5"
-          style={{ boxShadow: "var(--dc-elev-floating)" }}
-        >
-          <div className="mb-1.5 text-[12.5px] font-semibold text-zinc-900">
-            多 Agent 并行赛马（自动独立 Git Worktree 隔离）
-          </div>
-          <p className="mb-2.5 text-[11.5px] text-zinc-500">
-            同一份需求同时发给 2 个不同底座并行实现，跑完直接并排对比 Diff，一键合并胜出分支。
-          </p>
-          <textarea
-            rows={3}
-            value={racePrompt}
-            onChange={(e) => setRacePrompt(e.target.value)}
-            placeholder="例如：给登录接口增加速率限制并补齐单元测试..."
-            className="w-full resize-none rounded-lg border border-zinc-200 bg-zinc-50/70 p-2 text-[12px] text-zinc-800 outline-none focus:border-zinc-400 focus:bg-white"
-          />
-          <div className="mt-2 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setRaceDialogOpen(false)}
-              className="rounded-lg px-2.5 py-1 text-[11.5px] text-zinc-500 hover:bg-zinc-100 cursor-pointer"
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              onClick={handleLaunchPairRace}
-              disabled={!racePrompt.trim()}
-              className="rounded-lg bg-zinc-900 px-3 py-1 text-[11.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
-            >
-              同时开跑
-            </button>
-          </div>
-        </div>
-      )}
+      <SpatialToolbar
+        onAddWindow={handleAddWindow}
+        onApplyTemplate={handleApplyTemplate}
+        onLaunchPairRace={handleLaunchPairRace}
+        onLeadDecompose={handleLeadDecompose}
+        onTidyLayout={handleTidyLayout}
+        onSwitchClassic={onSwitchClassic}
+      />
 
       {/* Infinite Spatial Canvas */}
       <div className="min-h-0 flex-1">

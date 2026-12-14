@@ -1,4 +1,4 @@
-export type SpatialWindowKind = "agent" | "terminal";
+export type SpatialWindowKind = "agent" | "terminal" | "note";
 export type SpatialWindowTab = "chat" | "terminal" | "diff";
 export type SpatialRunStatus = "idle" | "running" | "done" | "stuck" | "error";
 
@@ -23,6 +23,8 @@ export interface SpatialWindowState {
   stuckReason?: string;
   activeTab: SpatialWindowTab;
   messages: SpatialMessage[];
+  /** Shared PRD / context body when kind === "note". */
+  noteContent?: string;
   lastOutput?: string;
   errorText?: string;
   position: { x: number; y: number };
