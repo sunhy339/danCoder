@@ -23,7 +23,7 @@ const ConnectorsView = lazy(() => import("./components/StudioViews").then((m) =>
 const SettingsView = lazy(() => import("./components/StudioViews").then((m) => ({ default: m.SettingsView })));
 const SchedulesView = lazy(() => import("./components/SchedulesView").then((m) => ({ default: m.SchedulesView })));
 const MobileConnectView = lazy(() => import("./components/MobileConnectView").then((m) => ({ default: m.MobileConnectView })));
-const AcpWorkflowStudio = lazy(() => import("./components/AcpWorkflowStudio").then((m) => ({ default: m.AcpWorkflowStudio })));
+const AcpWorkflowStudio = lazy(() => import("./features/spatial/WorkflowHubView").then((m) => ({ default: m.WorkflowHubView })));
 const TerminalDrawer = lazy(() => import("./components/TerminalDrawer").then((m) => ({ default: m.TerminalDrawer })));
 
 export const App: React.FC = () => {
