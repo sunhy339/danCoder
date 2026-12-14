@@ -19,7 +19,7 @@ export function prepareAgentExecutionCwd(
   node: AcpWorkflowNode,
   emitProgress?: (message: string) => void,
 ): PreparedAgentCwd {
-  if (!node.isolateWorktree || node.permissionMode === "chat") {
+  if (!node.isolateWorktree) {
     return { effectiveCwd: baseCwd };
   }
   try {
@@ -32,10 +32,12 @@ export function prepareAgentExecutionCwd(
         worktreeBranch: wt.branch,
       };
     }
+    throw new Error('当前目录不是 Git 工作区');
   } catch (err) {
-    emitProgress?.(`Worktree 隔离创建失败，回退至当前目录：${(err as Error).message}`);
+    const message = `Worktree 隔离失败，已停止执行：${(err as Error).message}`;
+    emitProgress?.(message);
+    throw new Error(message);
   }
-  return { effectiveCwd: baseCwd };
 }
 
 /**

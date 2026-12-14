@@ -55,6 +55,15 @@ describe("Workflow Git Worktree Isolation & Hydra Result Contract", () => {
     expect(fs.existsSync(wt!.worktreePath)).toBe(false);
   });
 
+  it("refuses to run isolated nodes in a shared non-Git folder", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dan-no-git-'));
+    try {
+      const node = { id: 'a', name: 'a', agent: 'codex', promptTemplate: 'test', isolateWorktree: true };
+      expect(() => prepareAgentExecutionCwd(dir, dir, 'test', node)).toThrow(/隔离/);
+      expect(prepareAgentExecutionCwd(dir, dir, 'test', { ...node, isolateWorktree: false }).effectiveCwd).toBe(dir);
+    } finally { fs.rmdirSync(dir); }
+  });
+
   it("parses Hydra-style structured result.json and fenced JSON blocks with stuck_reason", () => {
     const direct = parseContractResultObject({
       outcome: "stuck",

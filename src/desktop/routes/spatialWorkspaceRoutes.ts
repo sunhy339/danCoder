@@ -33,19 +33,17 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
     let worktreeBranch = existingWorktreeBranch || undefined;
 
     if (isolateWorktree) {
-      if (worktreePath) {
-        effectiveCwd = worktreePath;
-      } else {
-        try {
-          const wt = createWorkflowWorktree(workspaceRoot, "spatial", windowId);
-          if (wt) {
-            worktreePath = wt.worktreePath;
-            worktreeBranch = wt.branch;
-            effectiveCwd = wt.worktreePath;
-          }
-        } catch {
-          // Non-git workspace falls back to workspaceRoot
+      try {
+        const wt = createWorkflowWorktree(workspaceRoot, "spatial", windowId);
+        if (!wt) throw new Error("当前目录不是 Git 工作区");
+        if ((worktreePath && worktreePath !== wt.worktreePath) || (worktreeBranch && worktreeBranch !== wt.branch)) {
+          throw new Error("工作树与当前项目或窗口不匹配");
         }
+        effectiveCwd = worktreePath = wt.worktreePath;
+        worktreeBranch = wt.branch;
+      } catch (err) {
+        sendJson(res, 409, { ok: false, error: `无法隔离，已停止执行：${(err as Error).message}` });
+        return true;
       }
     }
 
