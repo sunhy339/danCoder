@@ -279,6 +279,17 @@ export const SpatialAgentNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ d
               onUpdateWindow(win.id, { activeTab: "chat" });
               onRunPrompt(win.id, `请根据以下行级代码批注直接修复代码：\n\n${note}`);
             }}
+            onWorktreeResolved={(action) => {
+              if (action === "discarded") {
+                onUpdateWindow(win.id, {
+                  worktreePath: undefined,
+                  worktreeBranch: undefined,
+                  changedFilesCount: 0,
+                });
+              } else {
+                onUpdateWindow(win.id, { changedFilesCount: 0 });
+              }
+            }}
           />
         ) : (
           <div className="flex h-full flex-col">

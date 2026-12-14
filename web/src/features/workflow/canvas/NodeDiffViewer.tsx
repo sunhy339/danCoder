@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Check, GitBranch, GitMerge, Loader2, MessageSquarePlus, RefreshCw, Send } from "lucide-react";
+import { Check, GitBranch, GitMerge, Loader2, MessageSquarePlus, RefreshCw, Send, Trash2 } from "lucide-react";
 
 interface FileChange {
   status: string;
@@ -21,16 +21,19 @@ interface NodeDiffViewerProps {
   worktreePath?: string;
   worktreeBranch?: string;
   onSendAnnotation?: (annotationText: string) => void;
+  onWorktreeResolved?: (action: "merged" | "discarded") => void;
 }
 
 export const NodeDiffViewer: React.FC<NodeDiffViewerProps> = ({
   worktreePath,
   worktreeBranch,
   onSendAnnotation,
+  onWorktreeResolved,
 }) => {
   const [data, setData] = useState<DiffSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [merging, setMerging] = useState(false);
+  const [cleaning, setCleaning] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [annotatingLine, setAnnotatingLine] = useState<{ idx: number; content: string } | null>(null);
   const [noteDraft, setNoteDraft] = useState("");
@@ -67,10 +70,41 @@ export const NodeDiffViewer: React.FC<NodeDiffViewerProps> = ({
       });
       const json = await res.json();
       setNotice(json.message || (json.ok ? "合并成功" : "合并失败"));
+      if (json.ok) {
+        onWorktreeResolved?.("merged");
+        void loadDiff();
+      }
     } catch (err) {
       setNotice((err as Error).message || "合并失败");
     } finally {
       setMerging(false);
+    }
+  };
+
+  const handleDiscardWorktree = async () => {
+    const wtPath = worktreePath || data?.worktreePath;
+    const branch = worktreeBranch || data?.branch;
+    if (!wtPath) return;
+    setCleaning(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/workflow/worktree/cleanup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ worktreePath: wtPath, branch }),
+      });
+      const json = await res.json();
+      if (json.ok) {
+        setNotice("已丢弃改动并清理独立 Worktree");
+        setData(null);
+        onWorktreeResolved?.("discarded");
+      } else {
+        setNotice(json.error || json.message || "清理失败");
+      }
+    } catch (err) {
+      setNotice((err as Error).message || "清理失败");
+    } finally {
+      setCleaning(false);
     }
   };
 
@@ -107,15 +141,27 @@ export const NodeDiffViewer: React.FC<NodeDiffViewerProps> = ({
         </div>
         <div className="flex items-center gap-1.5">
           {canMerge && (
-            <button
-              type="button"
-              onClick={() => void handleMerge()}
-              disabled={merging}
-              className="inline-flex items-center gap-1 rounded-md bg-zinc-900 px-2 py-0.5 text-[10.5px] font-medium text-white hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
-            >
-              {merging ? <Loader2 className="h-3 w-3 animate-spin" /> : <GitMerge className="h-3 w-3" />}
-              合并胜出分支
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => void handleMerge()}
+                disabled={merging || cleaning}
+                className="inline-flex items-center gap-1 rounded-md bg-zinc-900 px-2 py-0.5 text-[10.5px] font-medium text-white hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
+              >
+                {merging ? <Loader2 className="h-3 w-3 animate-spin" /> : <GitMerge className="h-3 w-3" />}
+                合并胜出分支
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleDiscardWorktree()}
+                disabled={merging || cleaning}
+                title="放弃此分支改动并删除独立 Worktree 目录"
+                className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10.5px] font-medium text-rose-700 hover:bg-rose-100 cursor-pointer disabled:opacity-50"
+              >
+                {cleaning ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}
+                丢弃并清理
+              </button>
+            </>
           )}
           <button
             type="button"
