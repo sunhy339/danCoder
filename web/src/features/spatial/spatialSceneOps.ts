@@ -160,6 +160,52 @@ export function createSpatialWindow(kind: "agent" | "terminal" | "note", count: 
   };
 }
 
+/**
+ * Finds all entry Agent windows on the canvas (those with no upstream Agent dependency)
+ * so a single click on "Run Canvas" launches the whole graph cleanly in parallel.
+ */
+export function findCanvasEntryRunTargets(
+  windows: readonly SpatialWindowState[],
+  edges: readonly Edge[],
+): Array<{ windowId: string; prompt: string }> {
+  const byId = new Map(windows.map((w) => [w.id, w]));
+  const targets: Array<{ windowId: string; prompt: string }> = [];
+  for (const win of windows) {
+    if (win.kind !== "agent" || win.status === "running") continue;
+    const incoming = edges.filter((e) => e.target === win.id);
+    const hasAgentUpstream = incoming.some((e) => byId.get(e.source)?.kind === "agent");
+    if (hasAgentUpstream) continue;
+    const prompt =
+      win.autoRunPrompt?.trim() ||
+      `请基于上游需求与当前项目上下文，完成「${win.title}」的设计、代码实现与自测验证。`;
+    targets.push({ windowId: win.id, prompt });
+  }
+  return targets;
+}
+
+/**
+ * Finds all direct downstream Agent windows connected to a PRD Note card
+ * so clicking "Dispatch to Downstream" on the Note kicks them off in parallel.
+ */
+export function findNoteDispatchTargets(
+  noteId: string,
+  windows: readonly SpatialWindowState[],
+  edges: readonly Edge[],
+): Array<{ windowId: string; prompt: string }> {
+  const byId = new Map(windows.map((w) => [w.id, w]));
+  const targets: Array<{ windowId: string; prompt: string }> = [];
+  for (const e of edges) {
+    if (e.source !== noteId) continue;
+    const target = byId.get(e.target);
+    if (!target || target.kind !== "agent" || target.status === "running") continue;
+    const prompt =
+      target.autoRunPrompt?.trim() ||
+      `请基于上游需求便签，完成「${target.title}」的设计、代码实现与验证。`;
+    targets.push({ windowId: target.id, prompt });
+  }
+  return targets;
+}
+
 export function createPairRaceWindows(existingWindows: SpatialWindowState[]): [SpatialWindowState, SpatialWindowState] {
   const baseY = existingWindows.length > 0 ? Math.max(...existingWindows.map((w) => w.position.y)) + 450 : 80;
   const now = Date.now();

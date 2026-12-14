@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
-import { StickyNote, Trash2 } from "lucide-react";
+import { Play, StickyNote, Trash2 } from "lucide-react";
 import type { SpatialAgentNodeData } from "./types";
 
 /**
@@ -9,7 +9,7 @@ import type { SpatialAgentNodeData } from "./types";
  * inside CSS-transformed React Flow nodes never resets or duplicates syllables.
  */
 export const SpatialNoteNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ data, selected }) => {
-  const { window: win, downstreamCount, onUpdateWindow, onDeleteWindow } = data;
+  const { window: win, downstreamCount, onUpdateWindow, onHandoffToDownstream, onDeleteWindow } = data;
   const [editingTitle, setEditingTitle] = useState(false);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -162,6 +162,32 @@ export const SpatialNoteNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ da
           placeholder="写下需求 PRD、接口规范或报错日志；从右侧拖线连到 Agent 窗口即可自动共享..."
           className="nodrag nopan nowheel min-h-0 flex-1 resize-none bg-transparent p-3 text-[12px] leading-relaxed text-zinc-800 outline-none placeholder:text-amber-900/35"
         />
+
+        <div
+          className="nodrag nopan flex items-center justify-between border-t border-amber-200/70 bg-[#fbf6e4]/90 px-2.5 py-1.5"
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          {downstreamCount > 0 ? (
+            <>
+              <span className="text-[10.5px] text-amber-900/70">写完即可一键并行启动下游</span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (textareaRef.current) flushNote(textareaRef.current.value);
+                  onHandoffToDownstream(win.id);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+              >
+                <Play className="h-3 w-3 fill-current" /> 派发给下游 ({downstreamCount})
+              </button>
+            </>
+          ) : (
+            <span className="text-[10.5px] text-amber-900/60">
+              从右侧圆点拖线连到 Agent 窗口，即可一键派发需求
+            </span>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -23,7 +23,6 @@ import { SpatialNoteNode } from "./SpatialNoteNode";
 import { SpatialWorkspaceBanners } from "./SpatialWorkspaceBanners";
 import {
   evaluateConvergence,
-  formatVersionedUpstreamContext,
   getSpatialEdgeKind,
   toConvergenceBadge,
 } from "./spatialConvergence";
@@ -38,7 +37,6 @@ import {
   applyTemplateToScene,
   createPairRaceWindows,
   createSpatialWindow,
-  hasRunningSpatialWindows,
   type CanvasApplyMode,
   type PlannedLeadTask,
 } from "./spatialSceneOps";
@@ -46,6 +44,7 @@ import { SpatialToolbar } from "./SpatialToolbar";
 import { SPATIAL_TEMPLATES } from "./spatialTemplates";
 import type { SpatialAgentNodeData, SpatialWindowState } from "./types";
 import { useSpatialRunner } from "./useSpatialRunner";
+import { useSpatialDispatch } from "./useSpatialDispatch";
 
 const DEFAULT_AGENT_OPTIONS = [
   { value: "dancoder", label: "DanCoder", dotClass: "bg-zinc-900" },
@@ -181,37 +180,13 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
     onWarning: setBannerWarning,
   });
 
-  const handleHandoffToDownstream = useCallback(
-    (sourceId: string) => {
-      const source = windowsRef.current.find((w) => w.id === sourceId);
-      if (!source?.lastOutput) return;
-      const targets = edgesRef.current.filter((e) => e.source === sourceId).map((e) => e.target);
-      for (const tid of targets) {
-        const ev = evaluateConvergence({
-          targetId: tid,
-          windows: windowsRef.current,
-          edges: edgesRef.current,
-          mode: "manual",
-        });
-        if (ev.hasDependencyEdges && !ev.ready && !ev.alreadyTriggered) {
-          const targetWin = windowsRef.current.find((w) => w.id === tid);
-          setBannerWarning(`「${targetWin?.title || tid}」未满足 ${ev.policy} 汇合条件：${ev.reason}`);
-          continue;
-        }
-        const ctx =
-          ev.consumedInputs.length > 0 || ev.noteUpstreams.length > 0
-            ? formatVersionedUpstreamContext(ev.consumedInputs, ev.noteUpstreams)
-            : `### 上游窗口「${source.title}」(${source.agent})\n${source.lastOutput}`;
-        void runPromptInWindow(tid, `请承接上游窗口「${source.title}」的产出继续推进并完成你的部分。`, {
-          explicitUpstream: ctx,
-          consumedInputs: ev.consumedInputs,
-          convergenceSignature: ev.signature || undefined,
-          bypassConvergenceGuard: true,
-        });
-      }
-    },
-    [runPromptInWindow],
-  );
+  const { handleHandoffToDownstream, handleRunCanvas, handleStopAll } = useSpatialDispatch({
+    windowsRef,
+    edgesRef,
+    runPromptInWindow,
+    cancelRunInWindow,
+    onWarning: setBannerWarning,
+  });
 
   const handleAddWindow = (kind: "agent" | "terminal" | "note") => {
     setWindows((prev) => [...prev, createSpatialWindow(kind, prev.length)]);
@@ -228,7 +203,8 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
   const executeApplyTemplate = (templateId: string, mode: CanvasApplyMode) => {
     const tpl = SPATIAL_TEMPLATES.find((t) => t.id === templateId);
     if (!tpl) return;
-    const built = tpl.build();
+    const readyAgents = agentOptions.filter((a) => a.dotClass !== "bg-zinc-300").map((a) => a.value);
+    const built = tpl.build(readyAgents.length > 0 ? readyAgents : ["dancoder"]);
     const res = applyTemplateToScene({
       existingWindows: windowsRef.current,
       existingEdges: edgesRef.current,
@@ -399,12 +375,14 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
 
   const onConnect = useCallback(
     (conn: Connection) => {
+      const srcWin = windowsRef.current.find((w) => w.id === conn.source);
+      const defaultKind = srcWin?.kind === "note" ? "context" : "dependency";
       setEdges((eds) =>
         addEdge(
           {
             ...conn,
             type: "deletable",
-            data: { edgeKind: "context", onDeleteEdge: handleDeleteEdge, onToggleEdgeKind: handleToggleEdgeKind },
+            data: { edgeKind: defaultKind, onDeleteEdge: handleDeleteEdge, onToggleEdgeKind: handleToggleEdgeKind },
           },
           eds,
         ),
@@ -485,12 +463,17 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
     setRfNodes(computedNodes);
   }, [computedNodes, setRfNodes]);
 
-  const runningNow = hasRunningSpatialWindows(windows);
+  const runningCount = windows.filter((w) => w.status === "running").length;
+  const runningNow = runningCount > 0;
   const pendingTemplate = pendingTemplateId ? SPATIAL_TEMPLATES.find((t) => t.id === pendingTemplateId) : null;
 
   return (
     <div className="relative flex h-full w-full flex-col bg-[var(--dc-canvas-bg)]">
       <SpatialToolbar
+        workspaceRoot={effectiveWorkspace}
+        runningCount={runningCount}
+        onRunCanvas={handleRunCanvas}
+        onStopAll={handleStopAll}
         onAddWindow={handleAddWindow}
         onApplyTemplate={handleRequestApplyTemplate}
         onLaunchPairRace={handleLaunchPairRace}

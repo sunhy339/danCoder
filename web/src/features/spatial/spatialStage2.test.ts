@@ -5,7 +5,13 @@ import {
   loadProjectSpatialScene,
   saveProjectSpatialScene,
 } from "./spatialPersistence";
-import { applyLeadPlanToScene, applyTemplateToScene } from "./spatialSceneOps";
+import {
+  applyLeadPlanToScene,
+  applyTemplateToScene,
+  findCanvasEntryRunTargets,
+  findNoteDispatchTargets,
+} from "./spatialSceneOps";
+import { SPATIAL_TEMPLATES } from "./spatialTemplates";
 import type { SpatialWindowState } from "./types";
 
 function createMemoryStorage(throwOnSet = false): Storage {
@@ -141,5 +147,23 @@ describe("Stage 2 (P1-4 & P1-5): Project-Scoped Persistence & Lead/Template Guar
       mode: "replace",
     });
     expect(tplBlocked.ok).toBe(false);
+  });
+
+  it("builds templates with ready agents, dependency auto-handoff edges, and 1-click entry dispatch targets", () => {
+    const fullstack = SPATIAL_TEMPLATES.find((t) => t.id === "fullstack-parallel")!;
+    const built = fullstack.build(["dancoder", "antigravity"]);
+    const agents = built.windows.filter((w) => w.kind === "agent");
+    expect(agents.every((a) => a.agent === "dancoder" || a.agent === "antigravity")).toBe(true);
+    expect(agents.every((a) => Boolean(a.autoRunPrompt))).toBe(true);
+
+    const revEdges = built.edges.filter((e) => e.target === "tpl_review");
+    expect(revEdges).toHaveLength(2);
+    expect(revEdges.every((e) => (e.data as { edgeKind?: string })?.edgeKind === "dependency")).toBe(true);
+
+    const entries = findCanvasEntryRunTargets(built.windows, built.edges);
+    expect(entries.map((e) => e.windowId).sort()).toEqual(["tpl_backend", "tpl_frontend"]);
+
+    const noteTargets = findNoteDispatchTargets("tpl_prd", built.windows, built.edges);
+    expect(noteTargets.map((e) => e.windowId).sort()).toEqual(["tpl_backend", "tpl_frontend"]);
   });
 });

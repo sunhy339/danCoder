@@ -1,10 +1,13 @@
 import React, { useState } from "react";
 import {
+  FolderOpen,
   GitFork,
   LayoutGrid,
   Loader2,
+  Play,
   Plus,
   Sparkles,
+  Square,
   StickyNote,
   Terminal,
   Wand2,
@@ -14,6 +17,10 @@ import { Dropdown } from "../../components/Dropdown";
 import { SPATIAL_TEMPLATES } from "./spatialTemplates";
 
 interface SpatialToolbarProps {
+  workspaceRoot?: string;
+  runningCount?: number;
+  onRunCanvas: () => void;
+  onStopAll: () => void;
   onAddWindow: (kind: "agent" | "terminal" | "note") => void;
   onApplyTemplate: (templateId: string) => void;
   onLaunchPairRace: (prompt: string) => void;
@@ -23,6 +30,10 @@ interface SpatialToolbarProps {
 }
 
 export const SpatialToolbar: React.FC<SpatialToolbarProps> = ({
+  workspaceRoot,
+  runningCount = 0,
+  onRunCanvas,
+  onStopAll,
   onAddWindow,
   onApplyTemplate,
   onLaunchPairRace,
@@ -30,6 +41,9 @@ export const SpatialToolbar: React.FC<SpatialToolbarProps> = ({
   onTidyLayout,
   onSwitchClassic,
 }) => {
+  const workspaceLabel = workspaceRoot
+    ? workspaceRoot.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || workspaceRoot
+    : "未绑定目录";
   const [popover, setPopover] = useState<"none" | "race" | "lead">("none");
   const [racePrompt, setRacePrompt] = useState("");
   const [leadGoal, setLeadGoal] = useState("");
@@ -57,16 +71,43 @@ export const SpatialToolbar: React.FC<SpatialToolbarProps> = ({
         >
           <span className="inline-flex items-center gap-1.5 px-1.5 text-[12.5px] font-semibold text-zinc-900">
             <Sparkles className="h-3.5 w-3.5 text-zinc-700" />
-            Agent 空间工作台
+            空间指挥台
+          </span>
+          <span
+            title={workspaceRoot ? `当前所有 Agent 运行目录：${workspaceRoot}（可在左侧顶部切换工作区）` : "请在左侧顶部选择项目目录"}
+            className="inline-flex max-w-[160px] items-center gap-1 rounded-lg border border-zinc-200/90 bg-zinc-50 px-2 py-0.5 font-mono text-[11px] text-zinc-700"
+          >
+            <FolderOpen className="h-3 w-3 shrink-0 text-amber-600" />
+            <span className="truncate">{workspaceLabel}</span>
           </span>
           <span className="h-4 w-px bg-zinc-200" />
+
+          {runningCount > 0 ? (
+            <button
+              type="button"
+              onClick={onStopAll}
+              className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-rose-700 cursor-pointer"
+              title="中止当前画布上所有正在运行的 Agent 窗口"
+            >
+              <Square className="h-3 w-3 fill-current" /> 停止全部 ({runningCount})
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onRunCanvas}
+              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-emerald-700 cursor-pointer"
+              title="从入口便签/起点并行启动整张画布，下游依赖节点完成后自动接力"
+            >
+              <Play className="h-3 w-3 fill-current" /> 运行全图
+            </button>
+          )}
 
           <button
             type="button"
             onClick={() => setPopover(popover === "lead" ? "none" : "lead")}
             className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
           >
-            <Wand2 className="h-3.5 w-3.5" /> Lead 自动编排
+            <Wand2 className="h-3.5 w-3.5" /> Lead 拆解
           </button>
 
           <button
