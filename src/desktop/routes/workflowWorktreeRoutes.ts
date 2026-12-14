@@ -1,0 +1,62 @@
+import path from "node:path";
+import {
+  inspectWorktreeDiff,
+  mergeWorktreeBranch,
+  removeWorkflowWorktree,
+} from "../../workflow/index.js";
+import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
+
+function resolveSafeWorktreePath(workspaceRoot: string, rawPath?: string | null): string {
+  if (!rawPath || !rawPath.trim()) return workspaceRoot;
+  const resolved = path.resolve(workspaceRoot, rawPath.trim());
+  const normalizedRoot = path.resolve(workspaceRoot);
+  if (resolved === normalizedRoot || resolved.startsWith(normalizedRoot + path.sep)) {
+    return resolved;
+  }
+  return workspaceRoot;
+}
+
+/**
+ * Handles live workflow node worktree diff inspection, racing-branch merge,
+ * and temporary worktree cleanup.
+ */
+export async function handleWorkflowWorktreeRoutes(ctx: RouteContext): Promise<boolean> {
+  const { req, res, method, pathname, parsedUrl, controller } = ctx;
+  const workspaceRoot = controller.config.workspaceRoot;
+
+  if (method === "GET" && pathname === "/api/workflow/worktree/diff") {
+    const requestedPath = parsedUrl.searchParams.get("path");
+    const targetDir = resolveSafeWorktreePath(workspaceRoot, requestedPath);
+    const snapshot = inspectWorktreeDiff(targetDir);
+    sendJson(res, 200, { ok: true, ...snapshot });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/workflow/worktree/merge") {
+    const body = await readJsonBody(req);
+    const branch = String(body.branch ?? "").trim();
+    const worktreePath = resolveSafeWorktreePath(workspaceRoot, typeof body.worktreePath === "string" ? body.worktreePath : "");
+    if (!branch) {
+      sendJson(res, 400, { ok: false, error: "branch is required" });
+      return true;
+    }
+    const result = mergeWorktreeBranch(workspaceRoot, worktreePath, branch);
+    sendJson(res, result.ok ? 200 : 400, result);
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/workflow/worktree/cleanup") {
+    const body = await readJsonBody(req);
+    const worktreePath = resolveSafeWorktreePath(workspaceRoot, typeof body.worktreePath === "string" ? body.worktreePath : "");
+    const branch = typeof body.branch === "string" ? body.branch.trim() : undefined;
+    if (path.resolve(worktreePath) === path.resolve(workspaceRoot)) {
+      sendJson(res, 400, { ok: false, error: "Refusing to remove the main workspace root" });
+      return true;
+    }
+    const result = removeWorkflowWorktree(workspaceRoot, worktreePath, branch);
+    sendJson(res, result.ok ? 200 : 400, result);
+    return true;
+  }
+
+  return false;
+}

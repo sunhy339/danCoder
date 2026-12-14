@@ -8,4 +8,6 @@ export * from "./workflowStore.js";
 export * from "./workflowGenerator.js";
 export * from "./toolFactory.js";
 export * from "./executorRegistry.js";
+export * from "./worktreeIsolation.js";
+export * from "./resultContract.js";
 export { registerBuiltinExecutors, type BuiltinExecutorHost } from "./executors/index.js";

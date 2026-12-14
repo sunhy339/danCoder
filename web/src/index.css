@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "highlight.js/styles/github.css";
 @import "katex/dist/katex.min.css";
+@import "./styles/canvasTokens.css";
 
 :root {
   --dc-bg: #ffffff;

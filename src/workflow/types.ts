@@ -52,6 +52,8 @@ export interface AcpWorkflowNode {
   retries?: number;
   /** Optional relative/absolute working directory override. */
   cwd?: string;
+  /** When true, runs this node inside an isolated Git worktree branch to prevent parallel write conflicts. */
+  isolateWorktree?: boolean;
   /** Execution permission hint for agent nodes. */
   permissionMode?: AcpNodePermissionMode;
   /** Structured input schema when kind === "start". */
@@ -153,6 +155,12 @@ export interface AcpNodeRunResult {
   iterations?: number;
   /** True when output was reused from a pinned/cached value (Resume / Pin Data). */
   pinned?: boolean;
+  /** Isolated git worktree path & branch when worktree isolation was active for this node. */
+  worktreePath?: string;
+  worktreeBranch?: string;
+  /** Hydra-style machine routing outcome ("completed" | "stuck" | "error"). */
+  contractOutcome?: "completed" | "stuck" | "error";
+  stuckReason?: "needs_clarification" | "needs_credentials" | "needs_context" | "blocked_technical";
 }
 
 export interface AcpPipelineRunReport {

@@ -1,0 +1,80 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  createWorkflowWorktree,
+  extractNodeContractResult,
+  inspectWorktreeDiff,
+  mergeWorktreeBranch,
+  parseContractResultObject,
+  removeWorkflowWorktree,
+} from "../src/workflow/index.js";
+
+function initTempGitRepo(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-wt-test-"));
+  execFileSync("git", ["init"], { cwd: dir, stdio: "ignore" });
+  execFileSync("git", ["config", "user.email", "test@dancoder.local"], { cwd: dir, stdio: "ignore" });
+  execFileSync("git", ["config", "user.name", "DanCoder Test"], { cwd: dir, stdio: "ignore" });
+  fs.writeFileSync(path.join(dir, "app.txt"), "hello\n", "utf8");
+  execFileSync("git", ["add", "."], { cwd: dir, stdio: "ignore" });
+  execFileSync("git", ["commit", "-m", "initial"], { cwd: dir, stdio: "ignore" });
+  return dir;
+}
+
+describe("Workflow Git Worktree Isolation & Hydra Result Contract", () => {
+  it("creates isolated worktree, inspects live diff, merges winning branch, and cleans up", () => {
+    const repo = initTempGitRepo();
+    const wt = createWorkflowWorktree(repo, "run_001", "agent_codex");
+    expect(wt).not.toBeNull();
+    expect(fs.existsSync(wt!.worktreePath)).toBe(true);
+    expect(wt!.branch).toBe("dancoder-wf/run_001-agent_codex");
+
+    // Simulate agent modifying code inside its isolated worktree
+    fs.writeFileSync(path.join(wt!.worktreePath, "app.txt"), "hello\nworld from codex\n", "utf8");
+    const snap = inspectWorktreeDiff(wt!.worktreePath);
+    expect(snap.branch).toBe("dancoder-wf/run_001-agent_codex");
+    expect(snap.changedFiles.some((f) => f.path === "app.txt")).toBe(true);
+    expect(snap.diffText).toContain("+world from codex");
+
+    // Main repo remains untouched before merge
+    expect(fs.readFileSync(path.join(repo, "app.txt"), "utf8")).toBe("hello\n");
+
+    // Merge winning branch back to main repo
+    const merged = mergeWorktreeBranch(repo, wt!.worktreePath, wt!.branch);
+    expect(merged.ok).toBe(true);
+    expect(fs.readFileSync(path.join(repo, "app.txt"), "utf8")).toContain("world from codex");
+
+    // Clean up temporary worktree
+    const cleaned = removeWorkflowWorktree(repo, wt!.worktreePath, wt!.branch);
+    expect(cleaned.ok).toBe(true);
+    expect(fs.existsSync(wt!.worktreePath)).toBe(false);
+  });
+
+  it("parses Hydra-style structured result.json and fenced JSON blocks with stuck_reason", () => {
+    const direct = parseContractResultObject({
+      outcome: "stuck",
+      stuck_reason: "needs_credentials",
+      summary: "Missing API key for staging DB",
+    });
+    expect(direct?.outcome).toBe("stuck");
+    expect(direct?.stuckReason).toBe("needs_credentials");
+
+    const fromMarkdown = extractNodeContractResult(
+      'Done implementing auth.\n```json\n{"outcome":"completed","summary":"All tests green"}\n```',
+    );
+    expect(fromMarkdown?.outcome).toBe("completed");
+    expect(fromMarkdown?.summary).toBe("All tests green");
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-contract-"));
+    fs.writeFileSync(
+      path.join(dir, "result.json"),
+      JSON.stringify({ outcome: "stuck", stuck_reason: "needs_clarification", summary: "Which OAuth flow?" }),
+      "utf8",
+    );
+    const fromDisk = extractNodeContractResult("prose output", dir);
+    expect(fromDisk?.outcome).toBe("stuck");
+    expect(fromDisk?.stuckReason).toBe("needs_clarification");
+  });
+});

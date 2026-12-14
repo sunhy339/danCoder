@@ -1,0 +1,173 @@
+/* ==========================================================================
+ * Monochrome & Quiet Canvas + Live Node Window Design System
+ * Synthesized from Orca STYLEGUIDE.md (3-tier elevation, hairline chrome)
+ * and TermCanvas warm-neutral surface tokens + motion durations.
+ * ========================================================================== */
+
+:root {
+  /* Motion durations (TermCanvas scale) */
+  --dc-dur-instant: 80ms;
+  --dc-dur-quick: 140ms;
+  --dc-dur-natural: 220ms;
+  --dc-dur-deliberate: 320ms;
+
+  /* Warm-neutral quiet canvas surfaces */
+  --dc-canvas-bg: #f4f3f0;
+  --dc-canvas-grid: rgba(28, 25, 23, 0.08);
+  --dc-pane-surface: #ffffff;
+  --dc-pane-header: #fafaf9;
+  --dc-pane-border: rgba(28, 25, 23, 0.10);
+  --dc-pane-border-focus: rgba(24, 24, 27, 0.32);
+  --dc-pane-divider: rgba(28, 25, 23, 0.07);
+
+  /* Terminal polarity (always crisp high-contrast dark surface inside live node) */
+  --dc-term-bg: #181716;
+  --dc-term-header: #1e1d1c;
+  --dc-term-border: #2e2d2b;
+  --dc-term-fg: #e4e2df;
+
+  /* Status indicator tokens (color reserved strictly for state) */
+  --dc-state-idle: #a1a1aa;
+  --dc-state-running: #2563eb;
+  --dc-state-waiting: #d97706;
+  --dc-state-stuck: #ea580c;
+  --dc-state-done: #16a34a;
+  --dc-state-error: #dc2626;
+
+  /* 3-tier elevation (Orca rule: hairline / shadow-xs / shadow-floating) */
+  --dc-elev-card: 0 1px 2px rgba(10, 9, 8, 0.05), 0 0 0 1px var(--dc-pane-border);
+  --dc-elev-floating: 0 10px 30px -8px rgba(10, 9, 8, 0.18), 0 0 0 1px rgba(28, 25, 23, 0.12);
+}
+
+html.dark {
+  --dc-canvas-bg: #161514;
+  --dc-canvas-grid: rgba(228, 226, 223, 0.06);
+  --dc-pane-surface: #201f1e;
+  --dc-pane-header: #1b1a19;
+  --dc-pane-border: rgba(228, 226, 223, 0.09);
+  --dc-pane-border-focus: rgba(228, 226, 223, 0.34);
+  --dc-pane-divider: rgba(228, 226, 223, 0.07);
+  --dc-elev-card: 0 2px 8px rgba(0, 0, 0, 0.32), 0 0 0 1px var(--dc-pane-border);
+  --dc-elev-floating: 0 16px 40px -10px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(228, 226, 223, 0.14);
+}
+
+/* Live Node Window hairline card */
+.dc-pane-card {
+  background: var(--dc-pane-surface);
+  border-radius: 12px;
+  box-shadow: var(--dc-elev-card);
+  transition:
+    box-shadow var(--dc-dur-quick) ease,
+    border-color var(--dc-dur-quick) ease;
+}
+
+.dc-pane-card[data-selected="true"],
+.dc-pane-card:focus-within {
+  box-shadow:
+    0 0 0 1.5px var(--dc-pane-border-focus),
+    0 8px 24px -8px rgba(10, 9, 8, 0.14);
+}
+
+/* Quiet borderless sans header (Orca spec: 2xs font-medium) */
+.dc-pane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 32px;
+  padding: 0 10px;
+  background: var(--dc-pane-header);
+  border-bottom: 1px solid var(--dc-pane-divider);
+  border-top-left-radius: 12px;
+  border-top-right-radius: 12px;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+/* Segmented pill tabs inside live node windows (no underline, soft contrast mix) */
+.dc-pill-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--dc-text) 5%, transparent);
+}
+
+.dc-pill-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--dc-muted);
+  transition:
+    background var(--dc-dur-instant) ease,
+    color var(--dc-dur-instant) ease;
+  cursor: pointer;
+}
+
+.dc-pill-tab:hover {
+  color: var(--dc-text);
+}
+
+.dc-pill-tab[data-active="true"] {
+  background: var(--dc-pane-surface);
+  color: var(--dc-text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+/* State indicator dot with subtle pulse when active */
+.dc-state-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+.dc-state-dot[data-state="running"] {
+  background: var(--dc-state-running);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dc-state-running) 22%, transparent);
+  animation: dc-pulse-ring 1.6s ease-in-out infinite;
+}
+
+.dc-state-dot[data-state="waiting"] {
+  background: var(--dc-state-waiting);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dc-state-waiting) 24%, transparent);
+}
+
+.dc-state-dot[data-state="stuck"] {
+  background: var(--dc-state-stuck);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--dc-state-stuck) 24%, transparent);
+}
+
+.dc-state-dot[data-state="done"] {
+  background: var(--dc-state-done);
+}
+
+.dc-state-dot[data-state="error"] {
+  background: var(--dc-state-error);
+}
+
+.dc-state-dot[data-state="idle"] {
+  background: var(--dc-state-idle);
+}
+
+@keyframes dc-pulse-ring {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dc-state-dot[data-state="running"] {
+    animation: none;
+  }
+}
