@@ -823,7 +823,7 @@ export const SettingsView: React.FC<{
               <SettingsSection title="应用信息">
                 <SettingsGroup>
                   <SettingsRow title="当前版本">
-                    <span className="font-mono text-[13px] font-medium text-[var(--dc-text)]">v0.1.0</span>
+                    <span className="font-mono text-[13px] font-medium text-[var(--dc-text)]">v0.2.2</span>
                   </SettingsRow>
                   <SettingsRow title="当前工作区">
                     <span className="block max-w-[380px] truncate font-mono text-[12px] text-[var(--dc-text-2)]" title={state.workspaceRoot}>

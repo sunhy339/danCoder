@@ -7,6 +7,7 @@ export const DEFAULT_ACP_AGENTS: AcpAgentConfig[] = [
     name: "DanCoder（内置 Harness）",
     description: "本地内置 DanCoder Agent，零进程开销，完整复用本地工具、记忆与技能",
     permissionPolicy: "auto-allow",
+    timeoutMs: 300_000,
   },
   {
     id: "claude-code",
@@ -15,7 +16,7 @@ export const DEFAULT_ACP_AGENTS: AcpAgentConfig[] = [
     command: "npx",
     args: ["-y", "@zed-industries/claude-code-acp"],
     permissionPolicy: "auto-allow",
-    timeoutMs: 180_000,
+    timeoutMs: 300_000,
   },
   {
     id: "codex",
@@ -24,7 +25,7 @@ export const DEFAULT_ACP_AGENTS: AcpAgentConfig[] = [
     command: "npx",
     args: ["-y", "@zed-industries/codex-acp"],
     permissionPolicy: "auto-allow",
-    timeoutMs: 180_000,
+    timeoutMs: 300_000,
   },
   {
     id: "gemini",
@@ -33,7 +34,7 @@ export const DEFAULT_ACP_AGENTS: AcpAgentConfig[] = [
     command: "gemini",
     args: ["--experimental-acp"],
     permissionPolicy: "auto-allow",
-    timeoutMs: 180_000,
+    timeoutMs: 300_000,
   },
   {
     id: "antigravity",
@@ -42,7 +43,7 @@ export const DEFAULT_ACP_AGENTS: AcpAgentConfig[] = [
     command: "agy",
     args: ["acp"],
     permissionPolicy: "auto-allow",
-    timeoutMs: 180_000,
+    timeoutMs: 300_000,
   },
 ];
 

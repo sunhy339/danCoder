@@ -273,7 +273,8 @@ export class AcpHarnessManager {
         throw new Error("Local DanCoder runner is not attached to AcpHarnessManager.");
       }
       const startMs = Date.now();
-      const res = await this.localRunner(prompt, opts?.abortSignal, {
+      const localSignal = opts?.abortSignal ? AbortSignal.any([opts.abortSignal, AbortSignal.timeout(opts?.timeoutMs ?? cfg.timeoutMs ?? 300_000)]) : AbortSignal.timeout(opts?.timeoutMs ?? cfg.timeoutMs ?? 300_000);
+      const res = await this.localRunner(prompt, localSignal, {
         provider: opts?.provider,
         model: opts?.model,
         cwd: opts?.cwd,
@@ -391,6 +392,7 @@ export class AcpHarnessManager {
     const maxAttempts = Math.min(4, Math.max(1, (node.retries ?? 0) + 1));
     const baseSysContext = opts.sysContext ?? { workspace: this.workspaceRoot, branch: "", changedFiles: [], files: [] };
     const progressLogs: string[] = [];
+    let lastPreparedWorktree: { worktreePath?: string; worktreeBranch?: string } | undefined;
     const emitProgress = (msg: string, extra?: { iteration?: number; maxIterations?: number }) => {
       const clean = msg.trim();
       if (!clean) return;
@@ -769,6 +771,7 @@ export class AcpHarnessManager {
         const prompt = `${buildPermissionPrefix(node.permissionMode)}${rendered}`;
         const baseCwd = this.resolveNodeCwd(node.cwd);
         const preparedCwd = prepareAgentExecutionCwd(this.workspaceRoot, baseCwd, opts.runId, node, emitProgress);
+        if (preparedCwd.worktreePath) lastPreparedWorktree = { worktreePath: preparedCwd.worktreePath, worktreeBranch: preparedCwd.worktreeBranch };
         const cwd = preparedCwd.effectiveCwd;
         const isPureChat = node.permissionMode === "chat";
         const visionEnabled = node.visionEnabled !== false;
@@ -868,6 +871,7 @@ export class AcpHarnessManager {
         const prompt = `${buildPermissionPrefix(node.permissionMode)}${rendered}`;
         const baseCwd = this.resolveNodeCwd(node.cwd);
         const preparedCwd = prepareAgentExecutionCwd(this.workspaceRoot, baseCwd, opts.runId, node, emitProgress);
+        if (preparedCwd.worktreePath) lastPreparedWorktree = { worktreePath: preparedCwd.worktreePath, worktreeBranch: preparedCwd.worktreeBranch };
         const cwd = preparedCwd.effectiveCwd;
         const isPureChat = node.permissionMode === "chat";
         const fbVisionEnabled = node.visionEnabled !== false;
@@ -933,10 +937,7 @@ export class AcpHarnessManager {
     }
 
     const finalErrInfo = classifyWorkflowError(lastError);
-    const errMsg =
-      maxAttempts > 1 && finalErrInfo.retryable
-        ? `[重试 ${maxAttempts - 1} 次后失败] ${lastError}`
-        : lastError;
+    const errMsg = maxAttempts > 1 && finalErrInfo.retryable ? `[重试 ${maxAttempts - 1} 次后失败] ${lastError}` : lastError;
     const errRes: AcpNodeRunResult = {
       nodeId: node.id,
       name: node.name,
@@ -945,12 +946,9 @@ export class AcpHarnessManager {
       renderedInput: lastRenderedInput || undefined,
       progressLogs: progressLogs.length > 0 ? progressLogs : undefined,
       output: "",
-      outputs: {
-        text: "",
-        isSuccess: false,
-        errorBody: errMsg,
-      },
+      outputs: { text: "", isSuccess: false, errorBody: errMsg },
       error: errMsg,
+      ...lastPreparedWorktree,
       durationMs: Date.now() - nodeStart,
     };
     opts.emit?.({ type: "node_error", result: errRes });
