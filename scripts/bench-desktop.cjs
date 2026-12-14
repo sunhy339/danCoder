@@ -37,13 +37,24 @@ if (!process.versions.electron) {
   }]));
   let active = 'A', resumes = 0;
   const clients = new Set(), sent = [];
+  const weak = process.argv.includes('--weak');
+  let routes, resumeAfter;
   function push(event) {
+    if (routes) return routes.broadcast(event, active);
     const data = `data: ${JSON.stringify({ sessionId: active, ...event })}\n\n`;
     for (const res of clients) res.write(data);
   }
   const server = http.createServer(async (req, res) => {
     const route = new URL(req.url, 'http://localhost').pathname;
     if (route === '/api/events') {
+      if (routes) {
+        const params = new URL(req.url, 'http://localhost').searchParams;
+        if (sent.length >= 60) resumeAfter = Number(params.get('after'));
+        routes.connect(req, res, params, () => states[active]);
+        clients.add(res);
+        res.on('close', () => clients.delete(res));
+        return;
+      }
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
       res.write(': ready\n\n');
       clients.add(res);
@@ -70,8 +81,10 @@ if (!process.versions.electron) {
           sent.push(Date.now());
           for (const sessionId of streams) {
             const tag = sessionId === foreground ? 'TKN' : `BG${sessionId}`;
-            push({ sessionId, type: 'text_delta', delta: ` 本地流式输出 ${tag}${sent.length}X ` });
+            // Keep a replay burst within the viewport so every token can be timed.
+            push({ sessionId, type: 'text_delta', delta: `${weak ? ' ' : ' 本地流式输出 '}${tag}${sent.length}X ` });
           }
+          if (weak && sent.length === 60) for (const client of clients) client.destroy();
           if (sent.length === 200) clearInterval(timer);
         }, mixed ? 10 : 25);
       }
@@ -159,7 +172,9 @@ if (!process.versions.electron) {
     wc.session.webRequest.onBeforeRequest((info, cb) => cb({ cancel: !info.url.startsWith(origin + '/') }));
     wc.setWindowOpenHandler(() => ({ action: 'deny' }));
     wc.on('console-message', msg => { console.error(msg.message.slice(0, 500)); });
+    if (weak) routes = new (await import('../dist/desktop/routes/sseRoutes.js')).SseRoutes();
     await win.loadURL(origin);
+    if (weak) wc.session.enableNetworkEmulation({ latency: 120, downloadThroughput: 128 * 1024, uploadThroughput: 64 * 1024 });
     const r = await wc.executeJavaScript(`(${probe})()`);
     const delays = Object.entries(r.seen).map(([key,t]) => t - sent[Number(key.slice(3,-1))-1]);
     const pair = rows => [0,1].map(i => stats(rows.map(row => row[i])));
@@ -167,6 +182,10 @@ if (!process.versions.electron) {
       navigation: pair([r.load]), jumps: pair(r.scroll), switches: pair(r.switches), resumes,
       streams: mixed ? ids.length : 1, sent: sent.length, span: sent.at(-1)-sent[0], complete: r.complete, first: r.seen.TKN1X-sent[0],
       streamDOM: stats(delays), frameGaps: stats(r.gaps) }));
+    if (weak) {
+      console.log({ resumeAfter });
+      if (!(resumeAfter > 0 && resumeAfter <= 61 * (mixed ? ids.length : 1))) throw Error('Missing replay cursor');
+    }
     if (!r.complete || resumes !== 10 || delays.length !== 200) throw Error('Incomplete samples');
   }
   setTimeout(() => app.exit(2), 60000);
