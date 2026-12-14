@@ -19,6 +19,7 @@ import { SPATIAL_TEMPLATES } from "./spatialTemplates";
 interface SpatialToolbarProps {
   workspaceRoot?: string;
   runningCount?: number;
+  onPickWorkspace: () => void;
   onRunCanvas: () => void;
   onStopAll: () => void;
   onAddWindow: (kind: "agent" | "terminal" | "note") => void;
@@ -32,6 +33,7 @@ interface SpatialToolbarProps {
 export const SpatialToolbar: React.FC<SpatialToolbarProps> = ({
   workspaceRoot,
   runningCount = 0,
+  onPickWorkspace,
   onRunCanvas,
   onStopAll,
   onAddWindow,
@@ -73,13 +75,16 @@ export const SpatialToolbar: React.FC<SpatialToolbarProps> = ({
             <Sparkles className="h-3.5 w-3.5 text-zinc-700" />
             空间指挥台
           </span>
-          <span
-            title={workspaceRoot ? `当前所有 Agent 运行目录：${workspaceRoot}（可在左侧顶部切换工作区）` : "请在左侧顶部选择项目目录"}
-            className="inline-flex max-w-[160px] items-center gap-1 rounded-lg border border-zinc-200/90 bg-zinc-50 px-2 py-0.5 font-mono text-[11px] text-zinc-700"
+          <button
+            type="button"
+            onClick={onPickWorkspace}
+            title={workspaceRoot ? `当前运行目录：${workspaceRoot}\n点击选择并切换项目文件夹` : "点击选择项目文件夹"}
+            className="inline-flex max-w-[175px] items-center gap-1 rounded-lg border border-zinc-200/90 bg-zinc-50 px-2 py-0.5 font-mono text-[11px] text-zinc-700 hover:border-amber-300 hover:bg-amber-50/70 hover:text-amber-950 cursor-pointer transition-colors"
           >
             <FolderOpen className="h-3 w-3 shrink-0 text-amber-600" />
             <span className="truncate">{workspaceLabel}</span>
-          </span>
+            <span className="text-[9.5px] text-zinc-400">切换</span>
+          </button>
           <span className="h-4 w-px bg-zinc-200" />
 
           {runningCount > 0 ? (

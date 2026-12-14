@@ -188,6 +188,34 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
     onWarning: setBannerWarning,
   });
 
+  const handlePickWorkspace = useCallback(async () => {
+    try {
+      const desktop = (window as unknown as { dancoderDesktop?: { pickFolder?: () => Promise<string | null> } }).dancoderDesktop;
+      let picked: string | null = null;
+      if (desktop?.pickFolder) {
+        picked = await desktop.pickFolder();
+      } else {
+        const res = await fetch("/api/workspaces/pick-folder", { method: "POST" });
+        const json = await res.json();
+        picked = typeof json?.path === "string" ? json.path : null;
+      }
+      if (!picked || !picked.trim()) return;
+      const sw = await fetch("/api/workspaces/switch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: picked.trim() }),
+      });
+      const swJson = await sw.json();
+      if (!sw.ok || swJson?.error) {
+        setBannerWarning(swJson?.error || "切换项目目录失败");
+        return;
+      }
+      setResolvedWorkspace(picked.trim());
+    } catch (err) {
+      setBannerWarning((err as Error).message || "无法打开目录选择器");
+    }
+  }, []);
+
   const handleAddWindow = (kind: "agent" | "terminal" | "note") => {
     setWindows((prev) => [...prev, createSpatialWindow(kind, prev.length)]);
   };
@@ -472,6 +500,7 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
       <SpatialToolbar
         workspaceRoot={effectiveWorkspace}
         runningCount={runningCount}
+        onPickWorkspace={() => void handlePickWorkspace()}
         onRunCanvas={handleRunCanvas}
         onStopAll={handleStopAll}
         onAddWindow={handleAddWindow}
