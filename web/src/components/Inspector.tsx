@@ -174,29 +174,28 @@ export const Inspector: React.FC<InspectorProps> = ({
     }
   };
 
+  const gitRequest = useRef<AbortController | null>(null);
   const loadGitChanges = async () => {
+    gitRequest.current?.abort();
+    const request = new AbortController();
+    gitRequest.current = request;
+    const { signal } = request;
+    const reviewing = activeTab === "review";
+    setReviewLoading(reviewing);
     try {
-      const res = await fetch("/api/git-changes");
+      const res = await fetch("/api/git-changes", { signal });
       if (!res.ok) return;
       const data = (await res.json()) as { isGitRepo?: boolean; files?: GitChange[] };
-      setIsGitRepo(data.isGitRepo !== false);
-      setGitChanges(data.files ?? []);
-    } catch { /* ignore */ }
-  };
-
-  const loadReviewDiffs = async () => {
-    setReviewLoading(true);
-    try {
-      const res = await fetch("/api/git-changes");
-      if (!res.ok) return;
-      const data = (await res.json()) as { isGitRepo?: boolean; files?: GitChange[] };
+      if (signal.aborted) return;
       setIsGitRepo(data.isGitRepo !== false);
       const list = data.files ?? [];
       setGitChanges(list);
+      if (!reviewing) return;
       const results = await Promise.all(
         list.slice(0, 20).map(async (f) => {
           try {
-            const dRes = await fetch(`/api/git-diff?path=${encodeURIComponent(f.path)}`);
+            const dRes = await fetch(`/api/git-diff?path=${encodeURIComponent(f.path)}`, { signal });
+            if (!dRes.ok) throw new Error(`HTTP ${dRes.status}`);
             const dData = (await dRes.json()) as { diff?: string };
             return { path: f.path, status: f.status, diff: dData.diff?.trim() || "(新文件或无可展示的文本 Diff)" };
           } catch {
@@ -204,17 +203,19 @@ export const Inspector: React.FC<InspectorProps> = ({
           }
         }),
       );
-      setReviewDiffs(results);
+      if (!signal.aborted) setReviewDiffs(results);
+    } catch {
+      if (!signal.aborted) setReviewDiffs([]);
     } finally {
-      setReviewLoading(false);
+      if (!signal.aborted) setReviewLoading(false);
     }
   };
 
   useEffect(() => {
     setTreeMap({});
     setExpanded({});
-    void loadDir("");
-    void loadGitChanges();
+    setReviewDiffs([]);
+    setGitChanges([]);
   }, [state.workspaceRoot]);
 
   const refreshExpandedDirs = () => {
@@ -222,18 +223,16 @@ export const Inspector: React.FC<InspectorProps> = ({
     for (const dir of Object.keys(expanded)) {
       if (expanded[dir]) void loadDir(dir);
     }
-    void loadGitChanges();
   };
 
   useEffect(() => {
     refreshExpandedDirs();
-  }, [state.checkpoints.length, state.usage.totalTokens]);
+  }, [state.workspaceRoot, state.checkpoints.length, state.usage.totalTokens]);
 
   useEffect(() => {
-    if (activeTab === "review") {
-      void loadReviewDiffs();
-    }
-  }, [activeTab]);
+    void loadGitChanges();
+    return () => gitRequest.current?.abort();
+  }, [state.workspaceRoot, activeTab === "review", state.checkpoints.length, activeTab === "review" ? null : state.usage.totalTokens]);
 
   useEffect(() => {
     if (!showPlusMenu) return;
@@ -689,8 +688,7 @@ export const Inspector: React.FC<InspectorProps> = ({
             gitChanges={gitChanges}
             reviewDiffs={reviewDiffs}
             reviewLoading={reviewLoading}
-            onRefresh={loadReviewDiffs}
-            onChangesMutated={() => void loadGitChanges()}
+            onRefresh={loadGitChanges}
           />
         ) : currentOpenTab.kind === "diff" || currentOpenTab.kind === "file" ? (
           (() => {
@@ -952,7 +950,7 @@ export const Inspector: React.FC<InspectorProps> = ({
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => refreshExpandedDirs()}
+                  onClick={() => { refreshExpandedDirs(); void loadGitChanges(); }}
                   title="刷新文件树"
                   className="rounded-md p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 transition-colors cursor-pointer"
                 >

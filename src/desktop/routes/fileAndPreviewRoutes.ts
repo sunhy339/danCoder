@@ -154,7 +154,7 @@ export async function handleFileAndPreviewRoutes(ctx: RouteContext): Promise<boo
   if (method === "GET" && pathname === "/api/git-changes") {
     const cwd = controller.config.workspaceRoot;
     try {
-      const { stdout: out } = await promisify(execFile)("git", ["status", "-s"], {
+      const { stdout: out } = await runFile("git", ["status", "-s"], {
         cwd, encoding: "utf8", timeout: 4000, windowsHide: true,
       });
       if (cwd !== controller.config.workspaceRoot) {
@@ -213,11 +213,26 @@ export async function handleFileAndPreviewRoutes(ctx: RouteContext): Promise<boo
       return true;
     }
     if (activeDiffs < 3) activeDiffs++;
-    else await new Promise<void>(resolve => diffWaiters.push(resolve));
+    else {
+      const acquired = await new Promise<boolean>(resolve => {
+        const take = () => { res.off('close', cancel); resolve(true); };
+        const cancel = () => {
+          const i = diffWaiters.indexOf(take);
+          if (i >= 0) diffWaiters.splice(i, 1);
+          resolve(false);
+        };
+        diffWaiters.push(take);
+        res.once('close', cancel);
+      });
+      if (!acquired) return true;
+    }
+    const request = new AbortController();
+    const abort = () => request.abort();
+    res.once('close', abort);
     try {
       if (res.destroyed) return true;
       if (cwd === controller.config.workspaceRoot) {
-        const options = { cwd, timeout: 4000, maxBuffer: 1024 * 1024, windowsHide: true };
+        const options = { cwd, signal: request.signal, timeout: 4000, maxBuffer: 1024 * 1024, windowsHide: true };
         const args = relPath ? ["diff", "--", relPath] : ["diff"];
         diff = (await runFile("git", args, options)).stdout;
         if (!diff.trim() && relPath && !res.destroyed && cwd === controller.config.workspaceRoot) {
@@ -227,6 +242,7 @@ export async function handleFileAndPreviewRoutes(ctx: RouteContext): Promise<boo
     } catch {
       diff = "";
     } finally {
+      res.off('close', abort);
       const next = diffWaiters.shift();
       if (next) next();
       else activeDiffs--;

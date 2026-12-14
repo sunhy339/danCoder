@@ -10,7 +10,6 @@ interface GitReviewPaneProps {
   reviewDiffs: Array<{ path: string; status: string; diff: string }>;
   reviewLoading: boolean;
   onRefresh: () => Promise<void>;
-  onChangesMutated: () => void;
 }
 
 /**
@@ -24,7 +23,6 @@ export const GitReviewPane: React.FC<GitReviewPaneProps> = ({
   reviewDiffs,
   reviewLoading,
   onRefresh,
-  onChangesMutated,
 }) => {
   const [reviewLayout, setReviewLayout] = useState<"inline" | "split">("inline");
   const [selectedReviewPath, setSelectedReviewPath] = useState<string | null>(null);
@@ -54,7 +52,6 @@ export const GitReviewPane: React.FC<GitReviewPaneProps> = ({
         if (selectedReviewPath === relPath) setSelectedReviewPath(null);
       }
       await onRefresh();
-      onChangesMutated();
     } catch (err) {
       setFeedback({ tone: "error", text: `Git 操作失败: ${(err as Error).message}` });
     } finally {
@@ -101,7 +98,6 @@ export const GitReviewPane: React.FC<GitReviewPaneProps> = ({
       setSelectedReviewPath(null);
       setFeedback({ tone: "success", text: "已提交到本地仓库" });
       await onRefresh();
-      onChangesMutated();
     } catch (err) {
       setFeedback({ tone: "error", text: `提交失败: ${(err as Error).message}` });
     } finally {
