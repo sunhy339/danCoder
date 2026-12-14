@@ -183,6 +183,7 @@ function createMainWindow(url) {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
+      backgroundThrottling: false,
       webviewTag: true,
     },
   });

@@ -7,6 +7,7 @@ import {
   FastForward,
   GitFork,
   Loader2,
+  Maximize2,
   Pin,
   Play,
   Plus,
@@ -18,14 +19,52 @@ import {
 } from "lucide-react";
 import { getHarnessBadgeStyle, getKindMeta, NODE_KIND_MENU, PERMISSION_LABEL } from "../nodeCatalog";
 import type { AcpFlowNodeData } from "../types";
+import { LiveNodeWindow } from "./LiveNodeWindow";
 
 export const AcpRichNode = memo<NodeProps<Node<AcpFlowNodeData>>>(({ data, selected }) => {
   const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const [windowExpanded, setWindowExpanded] = useState(false);
   const kindMeta = getKindMeta(data.kind);
   const KindIcon = kindMeta.Icon;
   const badge = getHarnessBadgeStyle(data.agent);
   const isRunning = data.liveState === "running";
   const isWaiting = data.liveState === "waiting_approval";
+
+  if (windowExpanded) {
+    return (
+      <div className="relative z-40">
+        {data.kind !== "start" && (
+          <Handle
+            type="target"
+            position={Position.Left}
+            className="!-left-[7px] !h-3.5 !w-3.5 !border-2 !border-white !bg-zinc-400"
+          />
+        )}
+        <LiveNodeWindow
+          nodeId={data.nodeId}
+          name={data.name}
+          agent={data.agent}
+          liveState={data.liveState}
+          liveProgress={data.liveProgressText}
+          outputPreview={data.output || data.previewText}
+          durationMs={data.durationMs}
+          worktreePath={data.worktreePath}
+          worktreeBranch={data.worktreeBranch}
+          contractOutcome={data.contractOutcome}
+          stuckReason={data.stuckReason}
+          onCollapse={() => setWindowExpanded(false)}
+          onQuickTest={data.onQuickTest}
+        />
+        {data.kind !== "end" && (
+          <Handle
+            type="source"
+            position={Position.Right}
+            className="!-right-[7px] !h-3.5 !w-3.5 !border-2 !border-white !bg-zinc-400"
+          />
+        )}
+      </div>
+    );
+  }
 
   // NEVER put transition-all here — keeps React Flow dragging at 60fps.
   const frameCls = isRunning
@@ -57,6 +96,18 @@ export const AcpRichNode = memo<NodeProps<Node<AcpFlowNodeData>>>(({ data, selec
         <div className="flex items-center gap-0.5 rounded-xl border border-zinc-200 bg-white/95 px-1 py-0.5 text-[10.5px] font-medium shadow-md backdrop-blur-xs">
           {data.kind !== "start" && (
             <>
+              <button
+                type="button"
+                title="展开为独立活窗口（实时输出 / PTY 终端 / Diff 批注）"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setWindowExpanded(true);
+                }}
+                className="inline-flex items-center gap-0.5 rounded-lg px-1.5 py-1 text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950 cursor-pointer"
+              >
+                <Maximize2 className="h-3 w-3" />
+                <span>窗口</span>
+              </button>
               <button
                 type="button"
                 title="在下方添加同级并行分支节点"
@@ -131,8 +182,16 @@ export const AcpRichNode = memo<NodeProps<Node<AcpFlowNodeData>>>(({ data, selec
         />
       )}
 
-      {/* Colored Header Strip */}
-      <div className={`flex items-center justify-between gap-2 rounded-t-2xl px-3 py-2 ${kindMeta.headerBg}`}>
+      {/* Colored Header Strip (double-click to open Live Node Window) */}
+      <div
+        onDoubleClick={(e) => {
+          if (data.kind === "start") return;
+          e.stopPropagation();
+          setWindowExpanded(true);
+        }}
+        title={data.kind === "start" ? undefined : "双击展开为独立工作窗口（输出 / 终端 / Diff）"}
+        className={`flex items-center justify-between gap-2 rounded-t-2xl px-3 py-2 ${kindMeta.headerBg}`}
+      >
         <div className="flex min-w-0 items-center gap-2">
           <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${kindMeta.iconBg}`}>
             <KindIcon className="h-3.5 w-3.5" />

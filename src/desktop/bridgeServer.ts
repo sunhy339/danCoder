@@ -34,6 +34,8 @@ import { compactTimeline } from './routes/timelineOutput.js';
 import { handleSessionAndSettingsRoutes } from "./routes/sessionAndSettingsRoutes.js";
 import { handleFileAndPreviewRoutes } from "./routes/fileAndPreviewRoutes.js";
 import { handleOpsAndMobileRoutes } from "./routes/opsAndMobileRoutes.js";
+import { handleAuthAndRuntimeRoutes } from "./routes/authAndRuntimeRoutes.js";
+import { handleWorkflowWorktreeRoutes } from "./routes/workflowWorktreeRoutes.js";
 
 function getStaticUiDir(): string | null {
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -637,6 +639,8 @@ export async function startDesktopBridgeServer(
       if (await handlePetRoutes(routeCtx)) return;
       if (await handleAcpWorkflowRoutes(routeCtx)) return;
       if (await handleSessionAndSettingsRoutes(routeCtx)) return;
+      if (await handleAuthAndRuntimeRoutes(routeCtx)) return;
+      if (await handleWorkflowWorktreeRoutes(routeCtx)) return;
       if (await handleOpsAndMobileRoutes(routeCtx)) return;
 
       if (method === "GET" && pathname === "/api/events") {
@@ -935,6 +939,13 @@ export async function startDesktopBridgeServer(
     const termId = parsedUrl.searchParams.get("id") || "bottom";
     const cols = Number(parsedUrl.searchParams.get("cols")) || 80;
     const rows = Number(parsedUrl.searchParams.get("rows")) || 24;
+    const rawCwd = parsedUrl.searchParams.get("cwd")?.trim() || "";
+    const wsRoot = path.resolve(controller.config.workspaceRoot);
+    const resolvedCwd = rawCwd ? path.resolve(wsRoot, rawCwd) : "";
+    const safeCwd =
+      resolvedCwd && (resolvedCwd === wsRoot || resolvedCwd.startsWith(wsRoot + path.sep)) && fs.existsSync(resolvedCwd)
+        ? resolvedCwd
+        : undefined;
 
     wss.handleUpgrade(req, socket, head, (ws) => {
       const sendFrame = (payload: Record<string, unknown>) => {
@@ -957,6 +968,7 @@ export async function startDesktopBridgeServer(
           },
           cols,
           rows,
+          safeCwd,
         );
       } catch (err) {
         sendFrame({

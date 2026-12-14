@@ -285,6 +285,7 @@ export class OpenAICompatProvider implements LLMProvider {
       baseUrl: string;
       azureMode?: boolean;
       apiVersion?: string;
+      extraHeaders?: Record<string, string>;
       proxyMode?: ProxyMode;
       proxyUrl?: string;
       maxRetries?: number;
@@ -476,13 +477,7 @@ export class OpenAICompatProvider implements LLMProvider {
     const endpoint = `${this.options.baseUrl.replace(/\/+$/, "")}/models`;
     const res = await providerFetch(
       endpoint,
-      {
-        method: "GET",
-        headers: {
-          Authorization: `Bearer ${this.options.apiKey}`,
-        },
-        signal: AbortSignal.timeout(8000),
-      },
+      { method: "GET", headers: { Authorization: `Bearer ${this.options.apiKey}`, ...(this.options.extraHeaders ?? {}) }, signal: AbortSignal.timeout(8000) },
       { proxyMode: this.options.proxyMode, proxyUrl: this.options.proxyUrl },
     );
     if (!res.ok) {
@@ -505,10 +500,7 @@ export class OpenAICompatProvider implements LLMProvider {
       : { Authorization: `Bearer ${this.options.apiKey}` };
     return fetchWithProviderRetry({
       endpoint,
-      headers: {
-        "Content-Type": "application/json",
-        ...authHeaders,
-      },
+      headers: { "Content-Type": "application/json", ...authHeaders, ...(this.options.extraHeaders ?? {}) },
       body,
       proxy: { proxyMode: this.options.proxyMode, proxyUrl: this.options.proxyUrl },
       abortSignal,

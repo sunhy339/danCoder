@@ -1018,16 +1018,14 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               wfLiveProgress={wfLiveProgress}
               onOpenWorkflowPane={onOpenWorkflowPane}
               mountedAcpAgent={mountedAcpAgent}
+              onSelectAcpAgent={setMountedAcpAgent}
               onClearAcpAgent={() => setMountedAcpAgent(null)}
               mountedWorkflow={mountedWorkflow}
               mountedStartFields={mountedStartFields}
               mountedWfInputs={mountedWfInputs}
               setMountedWfInputs={setMountedWfInputs}
               onOpenWorkflowStudio={onOpenWorkflowStudio}
-              onClearWorkflow={() => {
-                setMountedWorkflow(null);
-                setMountedWfInputs({});
-              }}
+              onClearWorkflow={() => { setMountedWorkflow(null); setMountedWfInputs({}); }}
               reportError={reportError}
             />
 
