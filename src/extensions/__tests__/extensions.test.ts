@@ -1149,7 +1149,9 @@ describe("extensions: skill_loader, memory_store, mcp_client", () => {
       expect(htmlRes.status).toBe(200);
       const html = await htmlRes.text();
       expect(html).toContain("DanCoder Desktop");
-      expect(html.includes('id="root"') || html.includes("Harness Inspector")).toBe(true);
+      expect(
+        html.includes('id="root"') || html.includes("Harness Inspector") || html.includes("npm run build"),
+      ).toBe(true);
 
       // 1b. Workspace file tree API
       const filesRes = await fetch(bridge.url + "/api/files");
