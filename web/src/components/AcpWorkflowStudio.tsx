@@ -127,7 +127,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
   });
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>("design");
   const [inspectorTab, setInspectorTab] = useState<"settings" | "last_run">("settings");
-  const [showOutputSchema, setShowOutputSchema] = useState(true);
+  const [showOutputSchema, setShowOutputSchema] = useState(false);
   const [showAdvancedSection, setShowAdvancedSection] = useState(false);
   const [showNodeHelp, setShowNodeHelp] = useState(false);
   const [showAdvancedNodes, setShowAdvancedNodes] = useState(false);

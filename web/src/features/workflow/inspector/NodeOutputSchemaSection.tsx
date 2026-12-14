@@ -19,18 +19,30 @@ export const NodeOutputSchemaSection: React.FC<NodeOutputSchemaSectionProps> = (
   open,
   onToggle,
 }) => {
+  const fields = NODE_OUTPUT_SCHEMA[kind] ?? [];
   return (
-    <div className="border-t border-zinc-100 pt-3">
+    <div className="border-t border-zinc-100 pt-2.5">
       <button
         type="button"
         onClick={onToggle}
-        className="flex w-full items-center justify-between text-left text-[12px] font-semibold text-zinc-800 cursor-pointer"
+        className="flex w-full items-center justify-between gap-2 text-left text-[12px] font-semibold text-zinc-800 cursor-pointer"
       >
-        <span className="inline-flex items-center gap-1">
-          <span>输出变量</span>
+        <span className="inline-flex shrink-0 items-center gap-1">
           {open ? <ChevronDown className="h-3.5 w-3.5 text-zinc-400" /> : <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />}
+          <span>输出变量</span>
+          <span className="font-mono text-[10px] font-normal text-zinc-400">({fields.length})</span>
         </span>
-        <span className="text-[10px] font-normal text-zinc-400">点击任意字段复制引用</span>
+        {!open ? (
+          <span className="flex min-w-0 items-center gap-1 overflow-hidden">
+            {fields.slice(0, 3).map((f) => (
+              <span key={f.key} className="truncate rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[9.5px] font-normal text-zinc-600">
+                {f.key}
+              </span>
+            ))}
+          </span>
+        ) : (
+          <span className="text-[10px] font-normal text-zinc-400">点击复制引用</span>
+        )}
       </button>
       {open && (
         <div className="mt-2 space-y-1.5 border-l-2 border-zinc-100 pl-2.5">

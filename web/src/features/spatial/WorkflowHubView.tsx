@@ -19,8 +19,8 @@ export const WorkflowHubView: React.FC<AcpWorkflowStudioProps> = (props) => {
   }
 
   return (
-    <div className="relative flex h-full w-full flex-col">
-      <div className="flex items-center justify-between border-b border-zinc-200 bg-zinc-50 px-3 py-1.5 text-[11.5px]">
+    <div className="relative flex h-full w-full flex-col overflow-hidden">
+      <div className="flex shrink-0 items-center justify-between border-b border-zinc-200 bg-zinc-50 px-3 py-1.5 text-[11.5px]">
         <span className="text-zinc-500">当前视图：经典 DAG 自动化流水线</span>
         <button
           type="button"
@@ -30,7 +30,7 @@ export const WorkflowHubView: React.FC<AcpWorkflowStudioProps> = (props) => {
           <Sparkles className="h-3 w-3" /> 返回 Agent 空间工作台
         </button>
       </div>
-      <div className="min-h-0 flex-1">
+      <div className="relative min-h-0 flex-1 overflow-hidden">
         <Suspense
           fallback={
             <div className="flex h-full items-center justify-center gap-2 text-[12px] text-zinc-400">
