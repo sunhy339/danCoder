@@ -40,13 +40,16 @@ jobs:
       - name: Install web dependencies
         run: npm --prefix web ci
 
-      - name: Run architecture & test gates
+      - name: Run architecture guardrails & build
         run: |
           npm run check:arch
-          npm test
+          npm run build
+
+      - name: Run full test suite before packaging
+        run: npx vitest run --testTimeout=20000
 
       - name: Build Windows NSIS installer (.exe)
-        run: npm run dist:win
+        run: npx electron-builder --win nsis --publish never
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
