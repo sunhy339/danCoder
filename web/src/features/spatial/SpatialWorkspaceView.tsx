@@ -101,7 +101,7 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
       .catch(() => {});
   }, [workspaceRoot]);
 
-  // Reload project-scoped canvas whenever active workspace changes
+  // Reload project-scoped canvas whenever active workspace changes (localStorage fast path + backend disk hydration)
   useEffect(() => {
     const loaded = loadProjectSpatialScene(localStorage, effectiveWorkspace);
     loadedProjectRef.current = projectKey;
@@ -112,9 +112,28 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
     setLegacyImportPrompt(loaded.isFirstTimeForProject && loaded.hasLegacyCandidate);
     setPendingLeadPlan(null);
     setPendingTemplateId(null);
+
+    let active = true;
+    void fetch("/api/spatial/state")
+      .then((r) => r.json())
+      .then((data) => {
+        if (!active || loadedProjectRef.current !== projectKey) return;
+        if (data?.ok && data.found && data.scene && Array.isArray(data.scene.windows)) {
+          setWindows(data.scene.windows as SpatialWindowState[]);
+          setEdges((data.scene.edges ?? []) as Edge[]);
+          setLegacyImportPrompt(false);
+          if (typeof data.recoveredInterruptedCount === "number" && data.recoveredInterruptedCount > 0) {
+            setBannerWarning(`已从磁盘恢复项目画布，并将 ${data.recoveredInterruptedCount} 个上次中断的窗口标记为已取消（可点击重试）。`);
+          }
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, [effectiveWorkspace, projectKey, setEdges]);
 
-  // Persist current project's canvas atomically (preserves empty canvas)
+  // Persist current project's canvas atomically to localStorage + debounced backend disk state
   useEffect(() => {
     if (loadedProjectRef.current !== projectKey) return;
     if (skipNextSaveRef.current) {
@@ -125,6 +144,14 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
     if (!res.ok && res.error) {
       setBannerWarning(res.error);
     }
+    const timer = setTimeout(() => {
+      void fetch("/api/spatial/state", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ windows, edges }),
+      }).catch(() => {});
+    }, 350);
+    return () => clearTimeout(timer);
   }, [effectiveWorkspace, projectKey, windows, edges]);
 
   // Load live ACP agent availability

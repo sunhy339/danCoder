@@ -33,6 +33,7 @@ import { createImageGenTool } from "../tools/imageGenTool.js";
 import { createComputerUseTools, loadComputerUseConfig } from "../tools/computerUseTool.js";
 import { createWindowCaptureTools } from "../tools/windowCaptureTool.js";
 import { HookEngine } from "../tools/hookEngine.js";
+import { expandInlineSkillAndMcpMentions } from "./promptMentions.js";
 import { PermissionGate } from "../tools/permissionGate.js";
 import { createSandboxBackend } from "../tools/sandbox.js";
 import { ToolPipeline } from "../tools/toolPipeline.js";
@@ -2159,40 +2160,7 @@ export class AgentController {
       this.config.workspaceRoot,
     );
 
-    // Expand inline @skill:<name> and @mcp:<server> mentions
-    const inlineDirectives: string[] = [];
-    const skillMentionRe = /(?:^|\s)@skill:([a-zA-Z0-9._-]+)/g;
-    const seenInlineSkills = new Set<string>();
-    let sm: RegExpExecArray | null;
-    while ((sm = skillMentionRe.exec(rawPrompt)) !== null) {
-      const sName = sm[1];
-      if (seenInlineSkills.has(sName)) continue;
-      seenInlineSkills.add(sName);
-      this.skillLoader.reload();
-      const body = this.skillLoader.readSkillBody(sName);
-      if (body) {
-        inlineDirectives.push(`<skill-activated name="${sName}">\n${body}\n</skill-activated>`);
-      }
-    }
-
-    const mcpMentionRe = /(?:^|\s)@mcp:([a-zA-Z0-9._-]+)/g;
-    const seenInlineMcp = new Set<string>();
-    let mm: RegExpExecArray | null;
-    while ((mm = mcpMentionRe.exec(rawPrompt)) !== null) {
-      const srv = mm[1];
-      if (seenInlineMcp.has(srv)) continue;
-      seenInlineMcp.add(srv);
-      const prefix = `mcp__${srv}__`;
-      const tools = this.mcpClient
-        .createToolDefinitions()
-        .filter((t) => t.name.startsWith(prefix))
-        .map((t) => t.name);
-      const hint =
-        tools.length > 0
-          ? `Available tools on MCP server "${srv}": ${tools.join(", ")}. Use tool_search if needed and invoke these tools to satisfy the user request.`
-          : `MCP server "${srv}" is referenced. Use tool_search for "${srv}" and invoke its tools to satisfy the user request.`;
-      inlineDirectives.push(`<mcp_directive server="${srv}">\n${hint}\n</mcp_directive>`);
-    }
+    const inlineDirectives = expandInlineSkillAndMcpMentions(rawPrompt, this.skillLoader, this.mcpClient);
 
     const preflight = !this.running
       ? this.buildPreflightContext(

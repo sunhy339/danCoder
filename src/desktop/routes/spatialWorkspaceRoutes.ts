@@ -1,4 +1,10 @@
-import { createWorkflowWorktree, extractNodeContractResult, inspectWorktreeDiff } from "../../workflow/index.js";
+import {
+  createWorkflowWorktree,
+  extractNodeContractResult,
+  inspectWorktreeDiff,
+  loadSpatialWorkspaceDiskState,
+  saveSpatialWorkspaceDiskState,
+} from "../../workflow/index.js";
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 
 /**
@@ -8,6 +14,29 @@ import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
  */
 export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<boolean> {
   const { req, res, method, pathname, controller } = ctx;
+
+  if (method === "GET" && pathname === "/api/spatial/state") {
+    const loaded = loadSpatialWorkspaceDiskState(controller.config.workspaceRoot);
+    sendJson(res, 200, { ok: true, ...loaded });
+    return true;
+  }
+
+  if (method === "PUT" && pathname === "/api/spatial/state") {
+    try {
+      const body = await readJsonBody(req);
+      const windows = Array.isArray(body.windows) ? (body.windows as Array<Record<string, unknown>>) : [];
+      const edges = Array.isArray(body.edges) ? (body.edges as Array<Record<string, unknown>>) : [];
+      const saved = saveSpatialWorkspaceDiskState(controller.config.workspaceRoot, windows, edges);
+      if (!saved.ok) {
+        sendJson(res, 500, { ok: false, error: saved.error });
+        return true;
+      }
+      sendJson(res, 200, { ok: true, updatedAt: saved.updatedAt });
+    } catch (err) {
+      sendJson(res, 400, { ok: false, error: (err as Error).message });
+    }
+    return true;
+  }
 
   if (method === "POST" && pathname === "/api/spatial/run") {
     const body = await readJsonBody(req);

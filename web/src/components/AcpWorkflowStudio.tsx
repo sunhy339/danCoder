@@ -63,7 +63,10 @@ import {
   RunHistoryDrawer,
   SpecialtyNodeForms,
   StartNodeForm,
-  TrialRunDrawer, WorkflowEdgeLegend,
+  TrialRunDrawer,
+  WorkflowCanvasDock,
+  WorkflowCanvasOverlays,
+  WorkflowEdgeLegend,
   type AcpAgentStatus,
   type AcpFlowNodeData,
   type AcpModelOption,
@@ -1566,96 +1569,19 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
             </div>
           )}
 
-          {/* Pending Human Approval Banner */}
-          {pendingApproval && (
-            <div className="absolute left-1/2 top-4 z-30 w-[560px] max-w-[92%] -translate-x-1/2 rounded-2xl border border-amber-300 bg-white/95 p-4 shadow-xl backdrop-blur-md">
-              <div className="flex items-center gap-2">
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-500 text-white">
-                  <ShieldCheck className="h-4 w-4" />
-                </span>
-                <div>
-                  <div className="text-[13px] font-semibold text-zinc-900">等待人工审批：{pendingApproval.name}</div>
-                  <div className="text-[11.5px] text-amber-800">{pendingApproval.prompt}</div>
-                </div>
-              </div>
-              {pendingApproval.upstreamPreview && (
-                <pre className="mt-2.5 max-h-36 overflow-y-auto whitespace-pre-wrap rounded-xl border border-zinc-200 bg-zinc-50 p-2.5 font-mono text-[11px] text-zinc-700">
-                  {pendingApproval.upstreamPreview}
-                </pre>
-              )}
-              <div className="mt-3 flex items-center gap-2">
-                <input
-                  type="text"
-                  value={approvalNote}
-                  onChange={(e) => setApprovalNote(e.target.value)}
-                  placeholder="可选：补充审批批注或修改要求..."
-                  className="flex-1 rounded-lg border border-zinc-200 px-2.5 py-1.5 text-[12px] outline-none focus:border-amber-400"
-                />
-                <button
-                  type="button"
-                  disabled={resolvingApproval}
-                  onClick={() => void handleResolveApproval(false)}
-                  className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-[12px] font-medium text-rose-700 hover:bg-rose-100 cursor-pointer"
-                >
-                  驳回中止
-                </button>
-                <button
-                  type="button"
-                  disabled={resolvingApproval}
-                  onClick={() => void handleResolveApproval(true)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-emerald-700 cursor-pointer"
-                >
-                  <Check className="h-3.5 w-3.5" />
-                  <span>通过并继续</span>
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* AI Graph Generator Popover */}
-          {aiModalOpen && (
-            <div className="absolute bottom-20 left-1/2 z-30 w-[560px] max-w-[92%] -translate-x-1/2 rounded-2xl border border-indigo-200 bg-white p-4 shadow-2xl">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5 text-[13px] font-semibold text-zinc-900">
-                  <Sparkles className="h-4 w-4 text-indigo-600" />
-                  <span>AI 自然语言一键生成编排图</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setAiModalOpen(false)}
-                  className="rounded-md p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-              <textarea
-                rows={3}
-                autoFocus
-                value={aiPrompt}
-                onChange={(e) => setAiPrompt(e.target.value)}
-                onKeyDown={(e) => {
-                  if (isPlainEnter(e) && (e.ctrlKey || e.metaKey)) {
-                    e.preventDefault();
-                    void handleAiGenerate();
-                  }
-                }}
-                placeholder="描述你想要的协作流程，例如：先让架构师出方案，再并行让后端和前端开发，最后跑测试并审查"
-                className="mt-2.5 w-full rounded-xl border border-zinc-200 bg-zinc-50/70 p-2.5 text-[12.5px] text-zinc-800 outline-none focus:border-indigo-400 focus:bg-white"
-              />
-              <div className="mt-2.5 flex items-center justify-between">
-                <span className="text-[11px] text-zinc-400">Ctrl + Enter 快速生成</span>
-                <button
-                  type="button"
-                  onClick={() => void handleAiGenerate()}
-                  disabled={generating || !aiPrompt.trim()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-1.5 text-[12px] font-medium text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
-                >
-                  {generating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
-                  <span>{generating ? "生成中..." : "立即生成 DAG"}</span>
-                </button>
-              </div>
-            </div>
-          )}
+          <WorkflowCanvasOverlays
+            pendingApproval={pendingApproval}
+            approvalNote={approvalNote}
+            onChangeApprovalNote={setApprovalNote}
+            resolvingApproval={resolvingApproval}
+            onResolveApproval={(approved) => void handleResolveApproval(approved)}
+            aiModalOpen={aiModalOpen}
+            onCloseAiModal={() => setAiModalOpen(false)}
+            aiPrompt={aiPrompt}
+            onChangeAiPrompt={setAiPrompt}
+            generating={generating}
+            onAiGenerate={() => void handleAiGenerate()}
+          />
 
           <ReactFlow
             nodes={rfNodes}
@@ -1699,96 +1625,16 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
             />
           </ReactFlow>
           <WorkflowEdgeLegend />
-          {/* Bottom Compact Canvas Toolbar (Canvas editing only; running is unified in right "试运行" drawer) */}
-          <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center px-4">
-            <div className="pointer-events-auto flex items-center gap-1.5 rounded-2xl border border-zinc-200/90 bg-white/95 px-2.5 py-1.5 shadow-lg backdrop-blur-md">
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setAddDockMenuOpen((v) => !v)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-3 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>添加节点</span>
-                </button>
-                {addDockMenuOpen && (
-                  <div className="absolute bottom-11 left-0 z-30 w-[332px] rounded-2xl border border-zinc-200 bg-white p-2.5 shadow-2xl">
-                    <div className="mb-1.5 px-1 text-[10.5px] font-semibold text-zinc-400">常用节点</div>
-                    <div className="grid grid-cols-2 gap-1">
-                      {CORE_NODE_MENU.map((opt) => (
-                        <button
-                          key={opt.kind}
-                          type="button"
-                          onClick={() => {
-                            setAddDockMenuOpen(false);
-                            handleCreateNode(opt.kind, selectedNode?.id);
-                          }}
-                          className="flex items-start gap-2 rounded-xl px-2.5 py-2 text-left hover:bg-zinc-100 cursor-pointer"
-                        >
-                          <opt.Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-700" />
-                          <div className="min-w-0">
-                            <div className="truncate text-[11.5px] font-medium text-zinc-900">{opt.label}</div>
-                            <div className="truncate text-[10px] text-zinc-400">{opt.desc}</div>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="mt-2 border-t border-zinc-100 pt-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setShowAdvancedNodes((v) => !v)}
-                        className="flex w-full items-center justify-between rounded-lg px-1.5 py-1 text-[11px] font-medium text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800 cursor-pointer"
-                      >
-                        <span>更多进阶节点 ({ADVANCED_NODE_MENU.length})</span>
-                        {showAdvancedNodes ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
-                      </button>
-                      {showAdvancedNodes && (
-                        <div className="mt-1 grid grid-cols-2 gap-1">
-                          {ADVANCED_NODE_MENU.map((opt) => (
-                            <button
-                              key={opt.kind}
-                              type="button"
-                              onClick={() => {
-                                setAddDockMenuOpen(false);
-                                handleCreateNode(opt.kind, selectedNode?.id);
-                              }}
-                              className="flex items-start gap-2 rounded-xl px-2.5 py-2 text-left hover:bg-zinc-100 cursor-pointer"
-                            >
-                              <opt.Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                              <div className="min-w-0">
-                                <div className="truncate text-[11.5px] font-medium text-zinc-800">{opt.label}</div>
-                                <div className="truncate text-[10px] text-zinc-400">{opt.desc}</div>
-                              </div>
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setAiModalOpen((v) => !v)}
-                className="inline-flex items-center gap-1 rounded-xl border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-[12px] font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>AI 生成流程</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleAutoArrange}
-                title="一键对齐整理画布布局"
-                className="inline-flex items-center gap-1 rounded-xl border border-zinc-200 bg-white px-2.5 py-1.5 text-[12px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
-              >
-                <LayoutGrid className="h-3.5 w-3.5" />
-                <span>自动整理</span>
-              </button>
-            </div>
-          </div>
+          <WorkflowCanvasDock
+            addDockMenuOpen={addDockMenuOpen}
+            onToggleAddDockMenu={() => setAddDockMenuOpen((v) => !v)}
+            showAdvancedNodes={showAdvancedNodes}
+            onToggleAdvancedNodes={() => setShowAdvancedNodes((v) => !v)}
+            selectedNodeId={selectedNode?.id}
+            onCreateNode={handleCreateNode}
+            onToggleAiModal={() => setAiModalOpen((v) => !v)}
+            onAutoArrange={handleAutoArrange}
+          />
         </div>
 
         {/* Slide-out Right Inspector Drawer (Dify 2-Tab: 设置 | 上次运行) */}
