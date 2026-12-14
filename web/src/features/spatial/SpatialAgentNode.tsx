@@ -1,0 +1,326 @@
+import { memo, useEffect, useRef, useState } from "react";
+import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
+import {
+  ArrowRight,
+  FileDiff,
+  GitBranch,
+  GitFork,
+  Loader2,
+  MessageSquare,
+  Send,
+  Terminal,
+  Trash2,
+} from "lucide-react";
+import { Dropdown } from "../../components/Dropdown";
+import { NodeDiffViewer } from "../workflow/canvas/NodeDiffViewer";
+import { SpatialTerminalPane } from "./SpatialTerminalPane";
+import type { SpatialAgentNodeData } from "./types";
+
+export const SpatialAgentNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ data, selected }) => {
+  const {
+    window: win,
+    agentOptions,
+    upstreamTitles,
+    downstreamCount,
+    onUpdateWindow,
+    onRunPrompt,
+    onHandoffToDownstream,
+    onSpawnRaceSibling,
+    onDeleteWindow,
+  } = data;
+
+  const [draft, setDraft] = useState("");
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState(win.title);
+  const scrollRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (win.activeTab === "chat" && scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [win.messages.length, win.activeTab, win.status]);
+
+  const submit = () => {
+    const text = draft.trim();
+    if (!text || win.status === "running") return;
+    setDraft("");
+    onRunPrompt(win.id, text);
+  };
+
+  const commitTitle = () => {
+    setEditingTitle(false);
+    const cleaned = titleDraft.trim();
+    if (cleaned && cleaned !== win.title) {
+      onUpdateWindow(win.id, { title: cleaned });
+    } else {
+      setTitleDraft(win.title);
+    }
+  };
+
+  const isTerminalOnly = win.kind === "terminal";
+
+  return (
+    <div className="relative h-[410px] w-[500px]">
+      {/* Left/Right Handoff Handles outside overflow-hidden so dragging works cleanly */}
+      <Handle
+        type="target"
+        position={Position.Left}
+        className="!-left-[8px] !z-30 !h-4 !w-4 !cursor-crosshair !border-2 !border-white !bg-zinc-400 !shadow-xs hover:!scale-125 hover:!bg-zinc-900"
+      />
+      <Handle
+        type="source"
+        position={Position.Right}
+        className="!-right-[8px] !z-30 !h-4 !w-4 !cursor-crosshair !border-2 !border-white !bg-zinc-500 !shadow-xs hover:!scale-125 hover:!bg-zinc-900"
+      />
+
+      <div
+        data-selected={selected ? "true" : "false"}
+        className="dc-pane-card flex h-full w-full flex-col overflow-hidden"
+      >
+
+      {/* Quiet Drag Header (Orca + TermCanvas) */}
+      <div className="dc-pane-header cursor-grab active:cursor-grabbing select-none">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="dc-state-dot" data-state={win.status} />
+          {editingTitle ? (
+            <input
+              autoFocus
+              value={titleDraft}
+              onChange={(e) => setTitleDraft(e.target.value)}
+              onBlur={commitTitle}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") commitTitle();
+                if (e.key === "Escape") {
+                  setTitleDraft(win.title);
+                  setEditingTitle(false);
+                }
+              }}
+              className="nodrag nopan w-28 rounded border border-zinc-300 bg-white px-1.5 py-0.5 text-[11px] font-medium text-zinc-900 outline-none"
+            />
+          ) : (
+            <span
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                setTitleDraft(win.title);
+                setEditingTitle(true);
+              }}
+              title="双击重命名窗口"
+              className="max-w-[115px] truncate font-semibold text-[var(--dc-text)]"
+            >
+              {win.title}
+            </span>
+          )}
+
+          {!isTerminalOnly && (
+            <div className="nodrag nopan w-[132px]" onMouseDown={(e) => e.stopPropagation()}>
+              <Dropdown
+                value={win.agent}
+                options={agentOptions}
+                onChange={(v) => onUpdateWindow(win.id, { agent: v })}
+              />
+            </div>
+          )}
+        </div>
+
+        <div className="nodrag nopan flex shrink-0 items-center gap-1" onMouseDown={(e) => e.stopPropagation()}>
+          {!isTerminalOnly && (
+            <>
+              <button
+                type="button"
+                onClick={() => onUpdateWindow(win.id, { isolateWorktree: !win.isolateWorktree })}
+                title={
+                  win.isolateWorktree
+                    ? `已开启独立 Git Worktree 隔离${win.worktreeBranch ? ` (${win.worktreeBranch})` : ""}`
+                    : "点击开启独立 Git Worktree 隔离（防并行改文件冲突）"
+                }
+                className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
+                  win.isolateWorktree
+                    ? "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"
+                    : "text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700"
+                }`}
+              >
+                <GitBranch className="h-2.5 w-2.5" />
+                WT
+              </button>
+
+              <div className="dc-pill-tabs">
+                <button
+                  type="button"
+                  className="dc-pill-tab"
+                  data-active={win.activeTab === "chat"}
+                  onClick={() => onUpdateWindow(win.id, { activeTab: "chat" })}
+                >
+                  <MessageSquare className="h-2.5 w-2.5" /> 对话
+                </button>
+                <button
+                  type="button"
+                  className="dc-pill-tab"
+                  data-active={win.activeTab === "terminal"}
+                  onClick={() => onUpdateWindow(win.id, { activeTab: "terminal" })}
+                >
+                  <Terminal className="h-2.5 w-2.5" /> 终端
+                </button>
+                <button
+                  type="button"
+                  className="dc-pill-tab"
+                  data-active={win.activeTab === "diff"}
+                  onClick={() => onUpdateWindow(win.id, { activeTab: "diff" })}
+                >
+                  <FileDiff className="h-2.5 w-2.5" />
+                  Diff
+                  {(win.changedFilesCount ?? 0) > 0 && (
+                    <span className="ml-0.5 rounded-full bg-zinc-900 px-1 text-[9px] text-white">
+                      {win.changedFilesCount}
+                    </span>
+                  )}
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => onSpawnRaceSibling(win.id)}
+                title="创建并行赛马对比窗口（独立 Worktree 跑同一需求）"
+                className="rounded p-1 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-900 cursor-pointer"
+              >
+                <GitFork className="h-3 w-3" />
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDeleteWindow(win.id);
+            }}
+            title="关闭此窗口"
+            className="rounded p-1 text-zinc-400 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
+          >
+            <Trash2 className="h-3 w-3" />
+          </button>
+        </div>
+      </div>
+
+      {/* Sub-header: Upstream Handoff / Worktree Branch Strip */}
+      {(upstreamTitles.length > 0 || win.worktreeBranch) && !isTerminalOnly && (
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--dc-pane-divider)] bg-zinc-50/70 px-2.5 py-1 text-[10.5px] text-zinc-500">
+          <div className="flex min-w-0 items-center gap-1.5 truncate">
+            {upstreamTitles.length > 0 && (
+              <span className="truncate">
+                承接上游：<strong className="font-medium text-zinc-700">{upstreamTitles.join(" + ")}</strong>
+              </span>
+            )}
+          </div>
+          {win.worktreeBranch && (
+            <span className="shrink-0 rounded bg-emerald-50 px-1.5 py-0.2 font-mono text-[9.5px] text-emerald-700">
+              {win.worktreeBranch}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Main Interactive Body */}
+      <div className="nodrag nopan nowheel min-h-0 flex-1 overflow-hidden">
+        {isTerminalOnly || win.activeTab === "terminal" ? (
+          <SpatialTerminalPane termId={`sp_${win.id}`} cwd={win.worktreePath} />
+        ) : win.activeTab === "diff" ? (
+          <NodeDiffViewer
+            worktreePath={win.worktreePath}
+            worktreeBranch={win.worktreeBranch}
+            onSendAnnotation={(note) => {
+              onUpdateWindow(win.id, { activeTab: "chat" });
+              onRunPrompt(win.id, `请根据以下行级代码批注直接修复代码：\n\n${note}`);
+            }}
+          />
+        ) : (
+          <div className="flex h-full flex-col">
+            <div ref={scrollRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3 text-[12px]">
+              {win.status === "stuck" && (
+                <div className="rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1.5 text-[11px] text-orange-900">
+                  节点报告卡住（<code>{win.stuckReason || "stuck"}</code>），请直接回复补充信息或切到「终端」处理。
+                </div>
+              )}
+              {win.messages.length === 0 ? (
+                <div className="flex h-full flex-col items-center justify-center gap-1 text-center text-zinc-400">
+                  <span className="text-[12.5px] font-medium text-zinc-500">直接输入需求即可指挥 {win.agent}</span>
+                  <span className="text-[11px]">
+                    可从右侧拖拽连线到其他窗口接力，或点右上角「WT」隔离代码分支
+                  </span>
+                </div>
+              ) : (
+                win.messages.map((m) => (
+                  <div
+                    key={m.id}
+                    className={`rounded-xl px-3 py-2 leading-relaxed ${
+                      m.role === "user"
+                        ? "ml-6 bg-zinc-900 text-white"
+                        : m.role === "system"
+                          ? "border border-rose-200 bg-rose-50 text-rose-800"
+                          : "mr-3 border border-zinc-200/80 bg-zinc-50/90 text-zinc-800"
+                    }`}
+                  >
+                    <pre className="whitespace-pre-wrap break-words font-sans text-[11.5px]">{m.content}</pre>
+                    {m.durationMs !== undefined && (
+                      <div className="mt-1 text-right font-mono text-[9.5px] opacity-55">
+                        {(m.durationMs / 1000).toFixed(1)}s
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+              {win.status === "running" && (
+                <div className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200/70 bg-blue-50/70 px-2.5 py-1 text-[11px] text-blue-700">
+                  <Loader2 className="h-3 w-3 animate-spin" /> {win.agent} 正在执行...
+                </div>
+              )}
+            </div>
+
+            {/* Direct Natural-Language Composer + One-Click Handoff */}
+            <div className="border-t border-[var(--dc-pane-divider)] bg-[var(--dc-pane-header)] p-2">
+              {downstreamCount > 0 && win.lastOutput && win.status !== "running" && (
+                <div className="mb-1.5 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => onHandoffToDownstream(win.id)}
+                    className="inline-flex items-center gap-1 rounded-md border border-zinc-300 bg-white px-2 py-0.5 text-[10.5px] font-medium text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                  >
+                    把产出接力给 {downstreamCount} 个下游窗口 <ArrowRight className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
+              <div className="flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2 py-1 focus-within:border-zinc-400">
+                <input
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      submit();
+                    }
+                  }}
+                  placeholder={`向 ${win.agent} 发任务，Enter 执行...`}
+                  disabled={win.status === "running"}
+                  className="min-w-0 flex-1 bg-transparent text-[12px] text-zinc-800 outline-none placeholder:text-zinc-400 disabled:opacity-50"
+                />
+                <button
+                  type="button"
+                  onClick={submit}
+                  disabled={!draft.trim() || win.status === "running"}
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-35 cursor-pointer"
+                >
+                  {win.status === "running" ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Send className="h-3 w-3" />
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+    </div>
+  );
+});
+SpatialAgentNode.displayName = "SpatialAgentNode";

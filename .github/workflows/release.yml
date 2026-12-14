@@ -4,7 +4,14 @@ on:
   push:
     tags:
       - "v*"
+  release:
+    types: [published, created]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional GitHub Release tag to attach installer (e.g. v0.2.0)"
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -12,6 +19,8 @@ permissions:
 jobs:
   build-windows:
     runs-on: windows-latest
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: false
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -31,8 +40,10 @@ jobs:
       - name: Install web dependencies
         run: npm --prefix web ci
 
-      - name: Run full test suite before packaging
-        run: npm test
+      - name: Run architecture & test gates
+        run: |
+          npm run check:arch
+          npm test
 
       - name: Build Windows NSIS installer (.exe)
         run: npm run dist:win
@@ -43,10 +54,11 @@ jobs:
           name: DanCoder-Windows-x64
           path: release/*.exe
 
-      - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release' || inputs.tag != ''
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.event_name == 'release' && github.event.release.tag_name || (inputs.tag != '' && inputs.tag || github.ref_name) }}
           files: |
             release/*.exe
           generate_release_notes: true

@@ -1,9 +1,9 @@
 import React from "react";
-import { toast } from "sonner";
+import { GitBranch } from "lucide-react";
 import { Dropdown } from "../../../components/Dropdown";
 import { VariablePromptEditor } from "../../../components/ui/VariablePromptEditor";
 import { VariableSelector } from "../../../components/ui/VariableSelector";
-import { AGENT_ROLE_PRESETS, type WorkflowNodeKind, type WorkflowVariableItem } from "../../../lib/workflowPresets";
+import type { WorkflowNodeKind, WorkflowVariableItem } from "../../../lib/workflowPresets";
 import type { AcpAgentStatus, AcpModelOption, AcpWorkflowNode, WorkspaceHints } from "../types";
 
 export interface CoreNodeFormsProps {
@@ -32,32 +32,6 @@ export const CoreNodeForms: React.FC<CoreNodeFormsProps> = ({
   if (kind === "agent" || kind === "loop") {
     return (
       <>
-        {kind === "agent" && (
-          <div className="space-y-1.5">
-            <label className="text-[11px] font-medium text-zinc-500">一键套用角色预设（免从零写 Prompt）</label>
-            <div className="grid grid-cols-3 gap-1.5">
-              {AGENT_ROLE_PRESETS.map((preset) => (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => {
-                    onUpdateNode(node.id, {
-                      name: preset.label,
-                      permissionMode: preset.permissionMode,
-                      promptTemplate: preset.promptTemplate,
-                    });
-                    toast.success(`已套用「${preset.label}」预设`);
-                  }}
-                  className="rounded-xl border border-zinc-200 bg-zinc-50/70 px-2 py-1.5 text-left hover:border-indigo-300 hover:bg-indigo-50/50 cursor-pointer"
-                >
-                  <div className="text-[11.5px] font-semibold text-zinc-800">{preset.label}</div>
-                  <div className="text-[9.5px] text-zinc-400">{preset.badge}</div>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
         <div className="grid grid-cols-1 gap-2.5">
           <div className="space-y-1">
             <label className="text-[11px] font-medium text-zinc-500">执行引擎（Harness）</label>
@@ -127,6 +101,33 @@ export const CoreNodeForms: React.FC<CoreNodeFormsProps> = ({
                   将自动注入 [{node.provider}] 的 API Key 与 BaseURL，使用 {node.model} 驱动 {node.agent}（不修改全局环境）。
                 </p>
               )}
+            </div>
+          )}
+
+          {kind === "agent" && (
+            <div className="flex items-center justify-between gap-2 rounded-lg border border-zinc-200/90 bg-zinc-50/70 px-2.5 py-1.5">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <GitBranch className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                <div className="min-w-0">
+                  <div className="text-[11.5px] font-medium text-zinc-800">独立 Git Worktree 隔离</div>
+                  <div className="text-[10px] text-zinc-500">并行写代码自动建独立分支，活窗口可直接审阅合并</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(node.isolateWorktree)}
+                onClick={() => onUpdateNode(node.id, { isolateWorktree: !node.isolateWorktree })}
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                  node.isolateWorktree ? "bg-emerald-600" : "bg-zinc-300"
+                }`}
+              >
+                <span
+                  className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
+                    node.isolateWorktree ? "translate-x-4.5" : "translate-x-0.5"
+                  }`}
+                />
+              </button>
             </div>
           )}
         </div>
