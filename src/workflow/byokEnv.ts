@@ -2,11 +2,20 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+const CMD_AVAIL_TTL_MS = 30_000;
+const cmdAvailCache = new Map<string, { ok: boolean; expiresAt: number }>();
+
 export function isCommandAvailable(command: string): boolean {
   if (!command) return false;
   if (path.isAbsolute(command)) {
     return fs.existsSync(command);
   }
+  const now = Date.now();
+  const cached = cmdAvailCache.get(command);
+  if (cached && cached.expiresAt > now) {
+    return cached.ok;
+  }
+  let ok = false;
   try {
     const checker = process.platform === "win32" ? "where" : "which";
     execFileSync(checker, [command], {
@@ -14,10 +23,12 @@ export function isCommandAvailable(command: string): boolean {
       timeout: 1500,
       windowsHide: true,
     });
-    return true;
+    ok = true;
   } catch {
-    return false;
+    ok = false;
   }
+  cmdAvailCache.set(command, { ok, expiresAt: now + CMD_AVAIL_TTL_MS });
+  return ok;
 }
 
 export function buildExternalAcpByokEnv(

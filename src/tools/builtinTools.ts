@@ -342,6 +342,11 @@ export function createBuiltinTools(options?: BuiltinToolsOptions): ToolDefinitio
           isError: true,
         };
       }
+      // Zero-I/O dedup: skip fs.readFileSync + split when mtime & line range match earlier read
+      const preHit = fileStateTracker?.matchUnchangedReadPreStat(abs, Math.max(1, args.start_line ?? 1), args.end_line, stat.mtimeMs);
+      if (preHit) {
+        return { output: `File: ${args.path} (lines ${preHit.startLine}-${preHit.endLine} of ${preHit.totalLines}) — unchanged since your earlier read_file in this session. Refer to the earlier output in context.` };
+      }
 
       const rawBuf = fs.readFileSync(abs);
       const afterStat = fs.statSync(abs);
@@ -381,15 +386,8 @@ export function createBuiltinTools(options?: BuiltinToolsOptions): ToolDefinitio
         };
       }
 
-      // Dedup: avoid re-injecting identical unchanged ranges within the same session
-      if (fileStateTracker?.isUnchangedReadRange(abs, start, end, afterStat.mtimeMs)) {
-        return {
-          output: `File: ${args.path} (lines ${start}-${end} of ${lines.length}) — unchanged since your earlier read_file in this session. Refer to the earlier output in context.`,
-        };
-      }
-
       const isPartial = start > 1 || end < lines.length;
-      fileStateTracker?.recordRead(abs, rawText, afterStat.mtimeMs, isPartial, { startLine: start, endLine: end });
+      fileStateTracker?.recordRead(abs, rawText, afterStat.mtimeMs, isPartial, { startLine: start, endLine: end }, lines.length);
       const slice = lines.slice(start - 1, end).map((line, i) => `${start + i}: ${line}`);
       const header = `File: ${args.path} (lines ${start}-${end} of ${lines.length})`;
       const outline = buildRemainingOutline(abs, lines, end);

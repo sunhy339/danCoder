@@ -72,6 +72,19 @@ function toAnthropicMessages(messages: ChatMessage[]): AnthropicMessage[] {
     }
   }
 
+  // Attach an ephemeral cache_control breakpoint on the last user/tool-result turn
+  // so multi-step ReAct loops hit Anthropic's prompt cache across conversation history.
+  for (let i = out.length - 1; i >= 0; i--) {
+    const msg = out[i];
+    if (msg.role !== "user") continue;
+    if (Array.isArray(msg.content) && msg.content.length > 0) {
+      const lastBlock = msg.content[msg.content.length - 1];
+      if (lastBlock && typeof lastBlock === "object") {
+        (lastBlock as Record<string, unknown>).cache_control = { type: "ephemeral" };
+        break;
+      }
+    }
+  }
   return out;
 }
 

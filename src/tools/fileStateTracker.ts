@@ -7,6 +7,7 @@ export interface TrackedFileState {
   mtimeMs: number;
   sha1: string;
   isPartial: boolean;
+  totalLines?: number;
   lastReadRange?: { startLine: number; endLine: number };
   lastAccessAt: number;
 }
@@ -41,6 +42,7 @@ export class FileStateTracker {
     mtimeMs: number,
     isPartial = false,
     readRange?: { startLine: number; endLine: number },
+    totalLines?: number,
   ): void {
     const resolved = path.resolve(absPath);
     const key = normalizeFileKey(resolved);
@@ -49,9 +51,37 @@ export class FileStateTracker {
       mtimeMs: Math.floor(mtimeMs),
       sha1: sha1Of(content),
       isPartial,
+      totalLines,
       lastReadRange: readRange,
       lastAccessAt: Date.now(),
     });
+  }
+
+  /**
+   * Zero-I/O pre-read dedup check using only stat.mtimeMs + cached totalLines/lastReadRange.
+   * Returns matched `{ startLine, endLine, totalLines }` if the requested range is identical
+   * and the file has not changed on disk, avoiding `fs.readFileSync` and line splitting.
+   */
+  matchUnchangedReadPreStat(
+    absPath: string,
+    reqStart: number,
+    reqEnd: number | undefined,
+    diskMtimeMs: number,
+  ): { startLine: number; endLine: number; totalLines: number } | null {
+    const tracked = this.states.get(normalizeFileKey(absPath));
+    if (!tracked?.lastReadRange || typeof tracked.totalLines !== "number") return null;
+    if (Math.floor(diskMtimeMs) !== tracked.mtimeMs) return null;
+    const clampedEnd = Math.min(
+      tracked.totalLines,
+      reqEnd ?? Math.min(tracked.totalLines, reqStart + 299),
+    );
+    if (
+      tracked.lastReadRange.startLine === reqStart &&
+      tracked.lastReadRange.endLine === clampedEnd
+    ) {
+      return { startLine: reqStart, endLine: clampedEnd, totalLines: tracked.totalLines };
+    }
+    return null;
   }
 
   /**

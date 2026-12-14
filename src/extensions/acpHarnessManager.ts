@@ -169,6 +169,12 @@ export class AcpHarnessManager {
           .update(`${creds.apiKey}|${creds.baseUrl}|${effectiveModel}`)
           .digest("hex")
           .slice(0, 10);
+        poolKey = `${agentId}::${creds.name}::${effectiveModel}::${credHash}`;
+        usingByok = true;
+        const existingClient = this.clients.get(poolKey);
+        if (existingClient) {
+          return { client: existingClient, poolKey, usingByok };
+        }
         // External harnesses read their own global config (~/.claude/settings.json, ~/.codex/config.toml)
         // which can override process.env model/baseUrl. Point BYOK sessions to an isolated config dir
         // under ~/.dancoder/acp-byok/ (avoiding OS temp dir, which Codex refuses for helper binaries).
@@ -228,8 +234,6 @@ export class AcpHarnessManager {
           ...cfg,
           env: { ...(cfg.env ?? {}), ...byokEnv },
         };
-        poolKey = `${agentId}::${creds.name}::${effectiveModel}::${credHash}`;
-        usingByok = true;
       }
     }
 
@@ -1135,47 +1139,12 @@ export class AcpHarnessManager {
       return false;
     };
 
-    while (remaining.size > 0) {
-      if (runAbort.signal.aborted) {
-        for (const n of remaining.values()) {
-          const skipped: AcpNodeRunResult = {
-            nodeId: n.id,
-            name: n.name,
-            agent: n.kind && n.kind !== "agent" ? n.kind : n.agent,
-            status: "skipped",
-            output: "",
-            error: "Pipeline aborted.",
-            durationMs: 0,
-          };
-          resultsById.set(n.id, skipped);
-          orderedResults.push(skipped);
-          emit({ type: "node_skipped", result: skipped });
-        }
-        break;
-      }
-
-      const ready: AcpWorkflowNode[] = [];
-      for (const n of remaining.values()) {
-        const deps = n.dependsOn ?? [];
-        const allDepsSettled = deps.every((d) => resultsById.has(d));
-        if (allDepsSettled) ready.push(n);
-      }
-      if (ready.length === 0) break;
-
-      for (const n of ready) remaining.delete(n.id);
-
-      // Same-directory write mutex: serialize write-capable nodes targeting the same cwd within the same wave
-      // while still running non-conflicting nodes in parallel.
-      const cwdChains = new Map<string, Promise<unknown>>();
-      const cwdWriteCount = new Map<string, number>();
-      for (const n of ready) {
-        if (isWriteCapableNode(n) && !n.isolateWorktree && !(effectivePinnedOutputs && Object.prototype.hasOwnProperty.call(effectivePinnedOutputs, n.id))) {
-          const dirKey = path.resolve(this.resolveNodeCwd(n.cwd)).toLowerCase();
-          cwdWriteCount.set(dirKey, (cwdWriteCount.get(dirKey) ?? 0) + 1);
-        }
-      }
-
-      const executeWaveNode = async (node: AcpWorkflowNode): Promise<AcpNodeRunResult> => {
+    // Event-driven ready-queue DAG scheduler: dispatches downstream nodes the instant their
+    // dependencies settle (eliminating wave-barrier head-of-line blocking) while preserving
+    // same-directory write serialization and bounded cross-node loopback.
+    const inFlight = new Map<string, Promise<AcpNodeRunResult>>();
+    const activeCwdChains = new Map<string, Promise<unknown>>();
+    const executeReadyNode = async (node: AcpWorkflowNode): Promise<AcpNodeRunResult> => {
           const deps = node.dependsOn ?? [];
           const isConvergingNode = node.kind === "merge" || node.kind === "end";
 
@@ -1283,113 +1252,130 @@ export class AcpHarnessManager {
             abortSignal: runAbort.signal,
             emit,
           });
-      };
+    };
 
-      const waveResults = await Promise.all(
-        ready.map(async (node): Promise<AcpNodeRunResult> => {
-          const isPinned = Boolean(effectivePinnedOutputs && Object.prototype.hasOwnProperty.call(effectivePinnedOutputs, node.id));
-          if (!isPinned && isWriteCapableNode(node) && !node.isolateWorktree) {
-            const dirKey = path.resolve(this.resolveNodeCwd(node.cwd)).toLowerCase();
-            if ((cwdWriteCount.get(dirKey) ?? 0) > 1) {
-              const prevChain = cwdChains.get(dirKey) ?? Promise.resolve();
-              if (cwdChains.has(dirKey)) {
-                emit({ type: "node_progress", nodeId: node.id, message: "检测到同目录并发写节点，自动排队防冲突..." });
-              }
-              const nextTask = prevChain.catch(() => undefined).then(() => executeWaveNode(node));
-              cwdChains.set(dirKey, nextTask);
-              return nextTask;
-            }
-          }
-          return executeWaveNode(node);
-        }),
-      );
-
-      for (const r of waveResults) {
-        resultsById.set(r.nodeId, r);
-        const srcNode = opts.nodes.find((x) => x.id === r.nodeId);
-        if (r.outputs) {
-          structuredOutputsById.set(r.nodeId, r.outputs);
-        } else if (r.status === "done") {
-          structuredOutputsById.set(r.nodeId, { text: r.output, isSuccess: true });
+    const launchNode = (node: AcpWorkflowNode): void => {
+      const isPinned = Boolean(effectivePinnedOutputs && Object.prototype.hasOwnProperty.call(effectivePinnedOutputs, node.id));
+      let task: Promise<AcpNodeRunResult>;
+      if (!isPinned && isWriteCapableNode(node) && !node.isolateWorktree) {
+        const dirKey = path.resolve(this.resolveNodeCwd(node.cwd)).toLowerCase();
+        const prevChain = activeCwdChains.get(dirKey);
+        if (prevChain) {
+          emit({ type: "node_progress", nodeId: node.id, message: "检测到同目录并发写节点，自动排队防冲突..." });
+          task = prevChain.catch(() => undefined).then(() => executeReadyNode(node));
+        } else {
+          task = executeReadyNode(node);
         }
-        if (r.status === "done") {
-          outputsById.set(r.nodeId, r.output);
-        } else if (r.status === "error" && srcNode?.continueOnError) {
-          outputsById.set(r.nodeId, `FAIL: ${r.error || r.output || "节点执行失败"}`);
-          if (!structuredOutputsById.has(r.nodeId)) {
-            structuredOutputsById.set(r.nodeId, {
-              text: `FAIL: ${r.error || r.output || "节点执行失败"}`,
-              isSuccess: false,
-              errorBody: r.error || "节点执行失败",
-            });
-          }
-        }
-        const existingIdx = orderedResults.findIndex((x) => x.nodeId === r.nodeId);
-        if (existingIdx >= 0) orderedResults[existingIdx] = r;
-        else orderedResults.push(r);
-      }
-
-      // Bounded cross-node loopback: if a condition node hits its loopback branch within maxRounds,
-      // reset the target node and its downstream closure so the loop re-executes cleanly with feedback.
-      for (const r of waveResults) {
-        if (r.status !== "done") continue;
-        const condNode = opts.nodes.find((x) => x.id === r.nodeId);
-        const targetId = condNode?.loopbackTargetNodeId?.trim();
-        if (!condNode || (condNode.kind ?? "agent") !== "condition" || !targetId) continue;
-        const triggerBranch = condNode.loopbackBranch ?? "false";
-        if (r.branchResult !== triggerBranch) continue;
-        const maxRounds = Math.min(3, Math.max(1, condNode.loopbackMaxRounds ?? 2));
-        const usedRounds = loopbackRounds.get(condNode.id) ?? 0;
-        if (usedRounds >= maxRounds) {
-          emit({
-            type: "node_progress",
-            nodeId: condNode.id,
-            message: `已达到最大打回轮次 (${maxRounds}/${maxRounds})，不再回跳，进入后续分支`,
-          });
-          continue;
-        }
-        loopbackRounds.set(condNode.id, usedRounds + 1);
-        activeLoopIteration = usedRounds + 2;
-        const upstreamFeedback = (condNode.dependsOn ?? [])
-          .map((d) => outputsById.get(d) || "")
-          .filter(Boolean)
-          .join("\n\n");
-        activeLoopLastError = upstreamFeedback || r.output;
-
-        // Collect downstream closure of targetId (including targetId itself)
-        const resetSet = new Set<string>([targetId]);
-        let grew = true;
-        while (grew) {
-          grew = false;
-          for (const n of opts.nodes) {
-            if (resetSet.has(n.id)) continue;
-            if ((n.dependsOn ?? []).some((d) => resetSet.has(d))) {
-              resetSet.add(n.id);
-              grew = true;
-            }
-          }
-        }
-        const targetName = opts.nodes.find((n) => n.id === targetId)?.name ?? targetId;
-        emit({
-          type: "node_progress",
-          nodeId: condNode.id,
-          message: `触发第 ${usedRounds + 1}/${maxRounds} 轮跨节点打回 → 回到「${targetName}」重新执行`,
-          iteration: usedRounds + 1,
-          maxIterations: maxRounds,
+        const tracked = task.finally(() => {
+          if (activeCwdChains.get(dirKey) === tracked) activeCwdChains.delete(dirKey);
         });
-        for (const nid of resetSet) {
-          resultsById.delete(nid);
-          outputsById.delete(nid);
-          structuredOutputsById.delete(nid);
-          if (effectivePinnedOutputs) delete effectivePinnedOutputs[nid];
-          const nodeDef = opts.nodes.find((n) => n.id === nid);
-          if (nodeDef) remaining.set(nid, nodeDef);
+        activeCwdChains.set(dirKey, tracked);
+        inFlight.set(node.id, tracked);
+      } else {
+        inFlight.set(node.id, executeReadyNode(node));
+      }
+    };
+
+    while (remaining.size > 0 || inFlight.size > 0) {
+      if (runAbort.signal.aborted) {
+        if (inFlight.size > 0) await Promise.allSettled([...inFlight.values()]);
+        inFlight.clear();
+        for (const n of remaining.values()) {
+          const skipped: AcpNodeRunResult = {
+            nodeId: n.id,
+            name: n.name,
+            agent: n.kind && n.kind !== "agent" ? n.kind : n.agent,
+            status: "skipped",
+            output: "",
+            error: "Pipeline aborted.",
+            durationMs: 0,
+          };
+          resultsById.set(n.id, skipped);
+          orderedResults.push(skipped);
+          emit({ type: "node_skipped", result: skipped });
         }
         break;
       }
 
-      // Incremental checkpoint: persist completed wave progress immediately so crashes/refreshes never lose work
-      if (remaining.size > 0) {
+      for (const n of [...remaining.values()]) {
+        const deps = n.dependsOn ?? [];
+        if (deps.every((d) => resultsById.has(d))) {
+          remaining.delete(n.id);
+          launchNode(n);
+        }
+      }
+      if (inFlight.size === 0) break;
+
+      const settled = await Promise.race(
+        [...inFlight.entries()].map(([id, p]) => p.then((res) => ({ id, res }))),
+      );
+      inFlight.delete(settled.id);
+      const r = settled.res;
+      resultsById.set(r.nodeId, r);
+      const srcNode = opts.nodes.find((x) => x.id === r.nodeId);
+      if (r.outputs) {
+        structuredOutputsById.set(r.nodeId, r.outputs);
+      } else if (r.status === "done") {
+        structuredOutputsById.set(r.nodeId, { text: r.output, isSuccess: true });
+      }
+      if (r.status === "done") {
+        outputsById.set(r.nodeId, r.output);
+      } else if (r.status === "error" && srcNode?.continueOnError) {
+        outputsById.set(r.nodeId, `FAIL: ${r.error || r.output || "节点执行失败"}`);
+        if (!structuredOutputsById.has(r.nodeId)) {
+          structuredOutputsById.set(r.nodeId, {
+            text: `FAIL: ${r.error || r.output || "节点执行失败"}`,
+            isSuccess: false,
+            errorBody: r.error || "节点执行失败",
+          });
+        }
+      }
+      const existingIdx = orderedResults.findIndex((x) => x.nodeId === r.nodeId);
+      if (existingIdx >= 0) orderedResults[existingIdx] = r;
+      else orderedResults.push(r);
+
+      // Bounded cross-node loopback: if a condition node hits its loopback branch within maxRounds,
+      // reset the target node and its downstream closure so the loop re-executes cleanly with feedback.
+      if (r.status === "done") {
+        const condNode = opts.nodes.find((x) => x.id === r.nodeId);
+        const targetId = condNode?.loopbackTargetNodeId?.trim();
+        if (condNode && (condNode.kind ?? "agent") === "condition" && targetId && r.branchResult === (condNode.loopbackBranch ?? "false")) {
+          const maxRounds = Math.min(3, Math.max(1, condNode.loopbackMaxRounds ?? 2));
+          const usedRounds = loopbackRounds.get(condNode.id) ?? 0;
+          if (usedRounds >= maxRounds) {
+            emit({ type: "node_progress", nodeId: condNode.id, message: `已达到最大打回轮次 (${maxRounds}/${maxRounds})，不再回跳，进入后续分支` });
+          } else {
+            loopbackRounds.set(condNode.id, usedRounds + 1);
+            activeLoopIteration = usedRounds + 2;
+            const upstreamFeedback = (condNode.dependsOn ?? []).map((d) => outputsById.get(d) || "").filter(Boolean).join("\n\n");
+            activeLoopLastError = upstreamFeedback || r.output;
+            const resetSet = new Set<string>([targetId]);
+            let grew = true;
+            while (grew) {
+              grew = false;
+              for (const n of opts.nodes) {
+                if (!resetSet.has(n.id) && (n.dependsOn ?? []).some((d) => resetSet.has(d))) {
+                  resetSet.add(n.id);
+                  grew = true;
+                }
+              }
+            }
+            const targetName = opts.nodes.find((n) => n.id === targetId)?.name ?? targetId;
+            emit({ type: "node_progress", nodeId: condNode.id, message: `触发第 ${usedRounds + 1}/${maxRounds} 轮跨节点打回 → 回到「${targetName}」重新执行`, iteration: usedRounds + 1, maxIterations: maxRounds });
+            for (const nid of resetSet) {
+              resultsById.delete(nid);
+              outputsById.delete(nid);
+              structuredOutputsById.delete(nid);
+              if (effectivePinnedOutputs) delete effectivePinnedOutputs[nid];
+              const nodeDef = opts.nodes.find((n) => n.id === nid);
+              if (nodeDef && !inFlight.has(nid)) remaining.set(nid, nodeDef);
+            }
+          }
+        }
+      }
+
+      // Incremental checkpoint: persist completed progress immediately so crashes/refreshes never lose work
+      if (remaining.size > 0 || inFlight.size > 0) {
         this.persistRunReport({
           runId,
           workflowId: opts.workflowId,

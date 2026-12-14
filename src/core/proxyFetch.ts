@@ -98,13 +98,25 @@ export function shouldBypassProxy(
   return false;
 }
 
+const KEEP_ALIVE_AGENT_OPTS = {
+  keepAliveTimeout: 60_000,
+  keepAliveMaxTimeout: 120_000,
+  connections: 16,
+};
+
+async function getDirectKeepAliveAgent(): Promise<unknown | undefined> {
+  const u = await loadUndici();
+  if (!u) return undefined;
+  if (!directAgent) {
+    directAgent = new (u.Agent as new (opts?: Record<string, unknown>) => unknown)(KEEP_ALIVE_AGENT_OPTS);
+  }
+  return directAgent;
+}
+
 async function resolveDispatcher(targetInput: string | URL, opts?: ProxyFetchOptions): Promise<unknown | undefined> {
   const mode: ProxyMode = opts?.proxyMode ?? "system";
   if (mode === "direct" || (mode === "system" && shouldBypassProxy(targetInput))) {
-    const u = await loadUndici();
-    if (!u) return undefined;
-    if (!directAgent) directAgent = new u.Agent();
-    return directAgent;
+    return getDirectKeepAliveAgent();
   }
 
   let targetProxy = "";
@@ -121,7 +133,7 @@ async function resolveDispatcher(targetInput: string | URL, opts?: ProxyFetchOpt
     ).trim();
   }
 
-  if (!targetProxy) return undefined;
+  if (!targetProxy) return getDirectKeepAliveAgent();
   if (!/^https?:\/\//i.test(targetProxy)) {
     targetProxy = `http://${targetProxy}`;
   }
@@ -131,7 +143,11 @@ async function resolveDispatcher(targetInput: string | URL, opts?: ProxyFetchOpt
   let agent = proxyAgentCache.get(targetProxy);
   if (!agent) {
     try {
-      agent = new u.ProxyAgent(targetProxy);
+      const ProxyAgentCtor = u.ProxyAgent as unknown as new (opts: Record<string, unknown>) => unknown;
+      agent = new ProxyAgentCtor({
+        uri: targetProxy,
+        ...KEEP_ALIVE_AGENT_OPTS,
+      });
       proxyAgentCache.set(targetProxy, agent);
     } catch {
       return undefined;
