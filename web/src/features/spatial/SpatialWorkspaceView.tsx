@@ -16,18 +16,28 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { DeletableEdge } from "../workflow/canvas/DeletableEdge";
+import { LeadPlanPreviewModal } from "./LeadPlanPreviewModal";
 import { SpatialAgentNode } from "./SpatialAgentNode";
 import { SpatialNoteNode } from "./SpatialNoteNode";
+import { SpatialWorkspaceBanners } from "./SpatialWorkspaceBanners";
+import {
+  loadProjectSpatialScene,
+  normalizeWorkspaceIdentity,
+  readLegacySpatialScene,
+  saveProjectSpatialScene,
+} from "./spatialPersistence";
+import {
+  applyLeadPlanToScene,
+  applyTemplateToScene,
+  createPairRaceWindows,
+  createSpatialWindow,
+  hasRunningSpatialWindows,
+  type CanvasApplyMode,
+  type PlannedLeadTask,
+} from "./spatialSceneOps";
 import { SpatialToolbar } from "./SpatialToolbar";
 import { SPATIAL_TEMPLATES } from "./spatialTemplates";
 import type { SpatialAgentNodeData, SpatialWindowState } from "./types";
-
-const STORAGE_KEY = "dancoder:spatial-workspace:v1";
-
-interface PersistedScene {
-  windows: SpatialWindowState[];
-  edges: Edge[];
-}
 
 const DEFAULT_AGENT_OPTIONS = [
   { value: "dancoder", label: "DanCoder", dotClass: "bg-zinc-900" },
@@ -36,75 +46,30 @@ const DEFAULT_AGENT_OPTIONS = [
   { value: "gemini", label: "Gemini", dotClass: "bg-violet-500" },
 ];
 
-function createInitialScene(): PersistedScene {
-  const w1: SpatialWindowState = {
-    id: "win_plan",
-    kind: "agent",
-    title: "方案设计",
-    agent: "antigravity",
-    isolateWorktree: false,
-    status: "idle",
-    activeTab: "chat",
-    messages: [],
-    position: { x: 60, y: 80 },
-  };
-  const w2: SpatialWindowState = {
-    id: "win_build",
-    kind: "agent",
-    title: "编码实现",
-    agent: "dancoder",
-    isolateWorktree: true,
-    status: "idle",
-    activeTab: "chat",
-    messages: [],
-    position: { x: 600, y: 80 },
-  };
-  return {
-    windows: [w1, w2],
-    edges: [
-      {
-        id: "e_plan_build",
-        source: w1.id,
-        target: w2.id,
-        animated: false,
-        style: { stroke: "#71717a", strokeWidth: 1.8 },
-      },
-    ],
-  };
-}
-
-function loadScene(): PersistedScene {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createInitialScene();
-    const parsed = JSON.parse(raw) as Partial<PersistedScene>;
-    if (Array.isArray(parsed.windows) && parsed.windows.length > 0) {
-      return {
-        windows: parsed.windows.map((w) => ({
-          ...w,
-          status: w.status === "running" ? "idle" : w.status,
-        })),
-        edges: Array.isArray(parsed.edges) ? parsed.edges : [],
-      };
-    }
-  } catch {
-    // ignore corrupted cache
-  }
-  return createInitialScene();
-}
-
 const nodeTypes = { spatialAgent: SpatialAgentNode, spatialNote: SpatialNoteNode };
 const edgeTypes = { deletable: DeletableEdge };
 
 interface SpatialWorkspaceInnerProps {
+  workspaceRoot?: string;
   onSwitchClassic: () => void;
 }
 
-const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchClassic }) => {
-  const initial = useMemo(() => loadScene(), []);
-  const [windows, setWindows] = useState<SpatialWindowState[]>(initial.windows);
-  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initial.edges);
+const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspaceRoot, onSwitchClassic }) => {
+  const [resolvedWorkspace, setResolvedWorkspace] = useState<string>(workspaceRoot ?? "");
+  const effectiveWorkspace = workspaceRoot || resolvedWorkspace;
+  const projectKey = normalizeWorkspaceIdentity(effectiveWorkspace);
+
+  const initialScene = useMemo(() => loadProjectSpatialScene(localStorage, effectiveWorkspace).scene, []);
+  const [windows, setWindows] = useState<SpatialWindowState[]>(initialScene.windows);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initialScene.edges);
   const [agentOptions, setAgentOptions] = useState(DEFAULT_AGENT_OPTIONS);
+  const [bannerWarning, setBannerWarning] = useState<string | null>(null);
+  const [legacyImportPrompt, setLegacyImportPrompt] = useState(false);
+  const [pendingLeadPlan, setPendingLeadPlan] = useState<{ goal: string; tasks: PlannedLeadTask[] } | null>(null);
+  const [pendingTemplateId, setPendingTemplateId] = useState<string | null>(null);
+
+  const loadedProjectRef = useRef<string>(projectKey);
+  const skipNextSaveRef = useRef<boolean>(false);
   const { fitView } = useReactFlow();
 
   const windowsRef = useRef(windows);
@@ -112,14 +77,47 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
   const edgesRef = useRef(edges);
   edgesRef.current = edges;
 
-  // Persist scene layout & window conversations
+  // Fallback fetch of workspaceRoot if not supplied via props
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ windows, edges }));
-    } catch {
-      // ignore quota errors
+    if (workspaceRoot) {
+      setResolvedWorkspace(workspaceRoot);
+      return;
     }
-  }, [windows, edges]);
+    void fetch("/api/state")
+      .then((r) => r.json())
+      .then((data) => {
+        if (typeof data?.workspaceRoot === "string" && data.workspaceRoot.trim()) {
+          setResolvedWorkspace(data.workspaceRoot.trim());
+        }
+      })
+      .catch(() => {});
+  }, [workspaceRoot]);
+
+  // Reload project-scoped canvas whenever active workspace changes
+  useEffect(() => {
+    const loaded = loadProjectSpatialScene(localStorage, effectiveWorkspace);
+    loadedProjectRef.current = projectKey;
+    skipNextSaveRef.current = Boolean(loaded.corruptWarning);
+    setWindows(loaded.scene.windows);
+    setEdges(loaded.scene.edges);
+    setBannerWarning(loaded.corruptWarning ?? null);
+    setLegacyImportPrompt(loaded.isFirstTimeForProject && loaded.hasLegacyCandidate);
+    setPendingLeadPlan(null);
+    setPendingTemplateId(null);
+  }, [effectiveWorkspace, projectKey, setEdges]);
+
+  // Persist current project's canvas atomically (preserves empty canvas)
+  useEffect(() => {
+    if (loadedProjectRef.current !== projectKey) return;
+    if (skipNextSaveRef.current) {
+      skipNextSaveRef.current = false;
+      return;
+    }
+    const res = saveProjectSpatialScene(localStorage, effectiveWorkspace, windows, edges);
+    if (!res.ok && res.error) {
+      setBannerWarning(res.error);
+    }
+  }, [effectiveWorkspace, projectKey, windows, edges]);
 
   // Load live ACP agent availability
   useEffect(() => {
@@ -145,12 +143,14 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
     const target = windowsRef.current.find((w) => w.id === id);
     if (!target) return;
 
-    // Collect upstream handoff context from connected source windows
     const upstreamIds = edgesRef.current.filter((e) => e.target === id).map((e) => e.source);
     const upstreamParts = upstreamIds
       .map((uid) => windowsRef.current.find((w) => w.id === uid))
       .filter((u): u is SpatialWindowState => Boolean(u && (u.lastOutput || u.noteContent)))
-      .map((u) => `### 来自上游「${u.title}」(${u.kind === "note" ? "需求便签" : u.agent})\n${u.kind === "note" ? u.noteContent : u.lastOutput}`);
+      .map(
+        (u) =>
+          `### 来自上游「${u.title}」(${u.kind === "note" ? "需求便签" : u.agent})\n${u.kind === "note" ? u.noteContent : u.lastOutput}`,
+      );
     const upstreamContext = explicitUpstream ?? upstreamParts.join("\n\n");
 
     const userMsg = {
@@ -163,13 +163,7 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
     setWindows((prev) =>
       prev.map((w) =>
         w.id === id
-          ? {
-              ...w,
-              status: "running",
-              errorText: undefined,
-              stuckReason: undefined,
-              messages: [...w.messages, userMsg],
-            }
+          ? { ...w, status: "running", errorText: undefined, stuckReason: undefined, messages: [...w.messages, userMsg] }
           : w,
       ),
     );
@@ -200,10 +194,7 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
                   errorText: errMsg,
                   worktreePath: json.worktreePath ?? w.worktreePath,
                   worktreeBranch: json.worktreeBranch ?? w.worktreeBranch,
-                  messages: [
-                    ...w.messages,
-                    { id: `m_${Date.now()}_e`, role: "system", content: errMsg, at: Date.now() },
-                  ],
+                  messages: [...w.messages, { id: `m_${Date.now()}_e`, role: "system", content: errMsg, at: Date.now() }],
                 }
               : w,
           ),
@@ -223,16 +214,11 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
                 lastOutput: output,
                 worktreePath: json.worktreePath ?? w.worktreePath,
                 worktreeBranch: json.worktreeBranch ?? w.worktreeBranch,
-                changedFilesCount: typeof json.changedFilesCount === "number" ? json.changedFilesCount : w.changedFilesCount,
+                changedFilesCount:
+                  typeof json.changedFilesCount === "number" ? json.changedFilesCount : w.changedFilesCount,
                 messages: [
                   ...w.messages,
-                  {
-                    id: `m_${Date.now()}_a`,
-                    role: "assistant",
-                    content: output,
-                    at: Date.now(),
-                    durationMs: json.durationMs,
-                  },
+                  { id: `m_${Date.now()}_a`, role: "assistant", content: output, at: Date.now(), durationMs: json.durationMs },
                 ],
               }
             : w,
@@ -272,34 +258,39 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
   );
 
   const handleAddWindow = (kind: "agent" | "terminal" | "note") => {
-    const count = windowsRef.current.length;
-    const col = count % 3;
-    const row = Math.floor(count / 3);
-    const id = `win_${Date.now().toString(36)}`;
-    const next: SpatialWindowState = {
-      id,
-      kind,
-      title: kind === "terminal" ? `终端 ${count + 1}` : kind === "note" ? `需求便签 ${count + 1}` : `Agent 窗口 ${count + 1}`,
-      agent: kind === "terminal" ? "shell" : kind === "note" ? "note" : "dancoder",
-      isolateWorktree: kind === "agent",
-      status: "idle",
-      activeTab: kind === "terminal" ? "terminal" : "chat",
-      messages: [],
-      noteContent: kind === "note" ? "" : undefined,
-      position: { x: 60 + col * 540, y: 80 + row * 460 },
-    };
-    setWindows((prev) => [...prev, next]);
+    setWindows((prev) => [...prev, createSpatialWindow(kind, prev.length)]);
   };
 
-  const handleApplyTemplate = (templateId: string) => {
+  const handleRequestApplyTemplate = (templateId: string) => {
+    if (windowsRef.current.length === 0) {
+      executeApplyTemplate(templateId, "replace");
+      return;
+    }
+    setPendingTemplateId(templateId);
+  };
+
+  const executeApplyTemplate = (templateId: string, mode: CanvasApplyMode) => {
     const tpl = SPATIAL_TEMPLATES.find((t) => t.id === templateId);
     if (!tpl) return;
     const built = tpl.build();
-    setWindows(built.windows);
-    setEdges(built.edges);
+    const res = applyTemplateToScene({
+      existingWindows: windowsRef.current,
+      existingEdges: edgesRef.current,
+      templateWindows: built.windows,
+      templateEdges: built.edges,
+      mode,
+    });
+    if (!res.ok) {
+      if ("error" in res) setBannerWarning(res.error);
+      return;
+    }
+    setWindows(res.windows);
+    setEdges(res.edges);
+    setPendingTemplateId(null);
     setTimeout(() => fitView({ padding: 0.16, duration: 280 }), 60);
   };
 
+  // P1-4: Generate plan first, open editable preview, NEVER mutate canvas or run before confirm
   const handleLeadDecompose = async (goal: string) => {
     const res = await fetch("/api/spatial/decompose", {
       method: "POST",
@@ -307,51 +298,60 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
       body: JSON.stringify({ goal, availableAgents: agentOptions.map((a) => a.value) }),
     });
     const json = await res.json();
-    const tasks: Array<{ title: string; agent: string; prompt: string; isolateWorktree?: boolean }> =
+    const rawTasks: Array<{ title: string; agent: string; prompt: string; isolateWorktree?: boolean }> =
       Array.isArray(json.tasks) ? json.tasks : [];
-    if (tasks.length === 0) return;
-
+    if (rawTasks.length === 0) {
+      setBannerWarning(json.error || "未能生成有效的拆解规划，请重试。");
+      return;
+    }
     const stamp = Date.now().toString(36);
-    const noteId = `lead_prd_${stamp}`;
-    const noteWin: SpatialWindowState = {
-      id: noteId,
-      kind: "note",
-      title: "Lead 总需求",
-      agent: "note",
-      isolateWorktree: false,
-      status: "idle",
-      activeTab: "chat",
-      messages: [],
-      noteContent: goal,
-      lastOutput: goal,
-      position: { x: 40, y: 180 },
-    };
-    const childWins: SpatialWindowState[] = tasks.map((t, idx) => ({
-      id: `lead_w_${stamp}_${idx}`,
-      kind: "agent",
-      title: t.title,
-      agent: t.agent,
-      isolateWorktree: t.isolateWorktree !== false,
-      status: "idle",
-      activeTab: "chat",
-      messages: [],
-      position: { x: 450 + Math.floor(idx / 2) * 550, y: 40 + (idx % 2) * 460 },
-    }));
-    const newEdges: Edge[] = childWins.map((cw) => ({
-      id: `e_${noteId}_${cw.id}`,
-      source: noteId,
-      target: cw.id,
-      style: { stroke: "#71717a", strokeWidth: 1.8 },
-    }));
+    setPendingLeadPlan({
+      goal,
+      tasks: rawTasks.map((t, idx) => ({
+        id: `plan_${stamp}_${idx}`,
+        title: t.title,
+        agent: t.agent,
+        prompt: t.prompt,
+        isolateWorktree: t.isolateWorktree !== false,
+      })),
+    });
+  };
 
-    setWindows([noteWin, ...childWins]);
-    setEdges(newEdges);
+  const handleConfirmLeadPlan = (opts: { tasks: PlannedLeadTask[]; mode: CanvasApplyMode; autoRun: boolean }) => {
+    if (!pendingLeadPlan) return;
+    const applied = applyLeadPlanToScene({
+      existingWindows: windowsRef.current,
+      existingEdges: edgesRef.current,
+      goal: pendingLeadPlan.goal,
+      tasks: opts.tasks,
+      mode: opts.mode,
+    });
+    if (!applied.ok) {
+      if ("error" in applied) setBannerWarning(applied.error);
+      return;
+    }
+    const goalText = pendingLeadPlan.goal;
+    setWindows(applied.windows);
+    setEdges(applied.edges);
+    setPendingLeadPlan(null);
     setTimeout(() => {
       fitView({ padding: 0.16, duration: 300 });
-      childWins.forEach((cw, idx) => {
-        void runPromptInWindow(cw.id, tasks[idx].prompt, `### 总需求\n${goal}`);
-      });
+      if (opts.autoRun) {
+        for (const item of applied.createdTasks) {
+          void runPromptInWindow(item.windowId, item.prompt, `### 总需求\n${goalText}`);
+        }
+      }
     }, 90);
+  };
+
+  const handleImportLegacy = () => {
+    const legacy = readLegacySpatialScene(localStorage);
+    if (legacy) {
+      setWindows(legacy.windows);
+      setEdges(legacy.edges);
+      setTimeout(() => fitView({ padding: 0.16, duration: 280 }), 60);
+    }
+    setLegacyImportPrompt(false);
   };
 
   const handleSpawnRaceSibling = useCallback((sourceId: string) => {
@@ -370,57 +370,33 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
       messages: [],
       position: { x: src.position.x, y: src.position.y + 450 },
     };
-    setWindows((prev) => [
-      ...prev.map((w) => (w.id === sourceId ? { ...w, isolateWorktree: true } : w)),
-      sibling,
-    ]);
+    setWindows((prev) => [...prev.map((w) => (w.id === sourceId ? { ...w, isolateWorktree: true } : w)), sibling]);
   }, []);
 
   const handleLaunchPairRace = (prompt: string) => {
     if (!prompt) return;
-    const idA = `race_a_${Date.now().toString(36)}`;
-    const idB = `race_b_${(Date.now() + 1).toString(36)}`;
-    const baseY = windowsRef.current.length > 0 ? Math.max(...windowsRef.current.map((w) => w.position.y)) + 450 : 80;
-    const winA: SpatialWindowState = {
-      id: idA,
-      kind: "agent",
-      title: "赛马 A · Codex",
-      agent: "codex",
-      isolateWorktree: true,
-      status: "idle",
-      activeTab: "chat",
-      messages: [],
-      position: { x: 60, y: baseY },
-    };
-    const winB: SpatialWindowState = {
-      id: idB,
-      kind: "agent",
-      title: "赛马 B · Antigravity",
-      agent: "antigravity",
-      isolateWorktree: true,
-      status: "idle",
-      activeTab: "chat",
-      messages: [],
-      position: { x: 600, y: baseY },
-    };
+    const [winA, winB] = createPairRaceWindows(windowsRef.current);
     setWindows((prev) => [...prev, winA, winB]);
     setTimeout(() => {
-      void runPromptInWindow(idA, prompt);
-      void runPromptInWindow(idB, prompt);
+      void runPromptInWindow(winA.id, prompt);
+      void runPromptInWindow(winB.id, prompt);
       fitView({ padding: 0.16, duration: 300 });
     }, 80);
   };
 
-  const handleDeleteWindow = useCallback((id: string) => {
-    setWindows((prev) => prev.filter((w) => w.id !== id));
-    setEdges((prev) => prev.filter((e) => e.source !== id && e.target !== id));
-  }, []);
+  const handleDeleteWindow = useCallback(
+    (id: string) => {
+      setWindows((prev) => prev.filter((w) => w.id !== id));
+      setEdges((prev) => prev.filter((e) => e.source !== id && e.target !== id));
+    },
+    [setEdges],
+  );
 
   const handleTidyLayout = () => {
     setWindows((prev) =>
       prev.map((w, idx) => ({
         ...w,
-        position: { x: 60 + (idx % 2) * 530, y: 80 + Math.floor(idx / 2) * 460 },
+        position: { x: 60 + (idx % 2) * 550, y: 80 + Math.floor(idx / 2) * 460 },
       })),
     );
     setTimeout(() => fitView({ padding: 0.16, duration: 280 }), 50);
@@ -449,19 +425,17 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
     [setEdges],
   );
 
-  const onConnect = useCallback((conn: Connection) => {
-    setEdges((eds) =>
-      addEdge(
-        {
-          ...conn,
-          type: "deletable",
-          style: { stroke: "#71717a", strokeWidth: 1.8 },
-          data: { onDeleteEdge: handleDeleteEdge },
-        },
-        eds,
-      ),
-    );
-  }, [setEdges, handleDeleteEdge]);
+  const onConnect = useCallback(
+    (conn: Connection) => {
+      setEdges((eds) =>
+        addEdge(
+          { ...conn, type: "deletable", style: { stroke: "#71717a", strokeWidth: 1.8 }, data: { onDeleteEdge: handleDeleteEdge } },
+          eds,
+        ),
+      );
+    },
+    [setEdges, handleDeleteEdge],
+  );
 
   const decoratedEdges = useMemo(
     () =>
@@ -517,16 +491,45 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
     setRfNodes(computedNodes);
   }, [computedNodes, setRfNodes]);
 
+  const runningNow = hasRunningSpatialWindows(windows);
+  const pendingTemplate = pendingTemplateId ? SPATIAL_TEMPLATES.find((t) => t.id === pendingTemplateId) : null;
+
   return (
     <div className="relative flex h-full w-full flex-col bg-[var(--dc-canvas-bg)]">
       <SpatialToolbar
         onAddWindow={handleAddWindow}
-        onApplyTemplate={handleApplyTemplate}
+        onApplyTemplate={handleRequestApplyTemplate}
         onLaunchPairRace={handleLaunchPairRace}
         onLeadDecompose={handleLeadDecompose}
         onTidyLayout={handleTidyLayout}
         onSwitchClassic={onSwitchClassic}
       />
+
+      <SpatialWorkspaceBanners
+        bannerWarning={bannerWarning}
+        onDismissWarning={() => setBannerWarning(null)}
+        legacyImportPrompt={legacyImportPrompt}
+        onImportLegacy={handleImportLegacy}
+        onDismissLegacy={() => setLegacyImportPrompt(false)}
+        pendingTemplate={pendingTemplate}
+        windowCount={windows.length}
+        runningNow={runningNow}
+        onApplyTemplate={executeApplyTemplate}
+        onCancelTemplate={() => setPendingTemplateId(null)}
+      />
+
+      {/* Lead Plan Preview Modal */}
+      {pendingLeadPlan && (
+        <LeadPlanPreviewModal
+          goal={pendingLeadPlan.goal}
+          initialTasks={pendingLeadPlan.tasks}
+          agentOptions={agentOptions}
+          existingWindowCount={windows.length}
+          hasRunningWindows={runningNow}
+          onCancel={() => setPendingLeadPlan(null)}
+          onConfirm={handleConfirmLeadPlan}
+        />
+      )}
 
       {/* Infinite Spatial Canvas */}
       <div className="min-h-0 flex-1">
@@ -562,8 +565,8 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
   );
 };
 
-export const SpatialWorkspaceView: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchClassic }) => (
+export const SpatialWorkspaceView: React.FC<SpatialWorkspaceInnerProps> = ({ workspaceRoot, onSwitchClassic }) => (
   <ReactFlowProvider>
-    <SpatialWorkspaceInner onSwitchClassic={onSwitchClassic} />
+    <SpatialWorkspaceInner workspaceRoot={workspaceRoot} onSwitchClassic={onSwitchClassic} />
   </ReactFlowProvider>
 );

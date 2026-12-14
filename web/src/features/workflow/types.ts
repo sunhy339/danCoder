@@ -134,6 +134,7 @@ export interface AcpPipelineRunReport {
 }
 
 export interface AcpWorkflowStudioProps {
+  workspaceRoot?: string;
   initialWorkflowId?: string;
   onConsumedInitialWorkflow?: () => void;
   onSendToChat?: (text: string) => void;

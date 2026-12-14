@@ -15,7 +15,12 @@ export const WorkflowHubView: React.FC<AcpWorkflowStudioProps> = (props) => {
   const [mode, setMode] = useState<"spatial" | "classic">(props.initialWorkflowId ? "classic" : "spatial");
 
   if (mode === "spatial") {
-    return <SpatialWorkspaceView onSwitchClassic={() => setMode("classic")} />;
+    return (
+      <SpatialWorkspaceView
+        workspaceRoot={props.workspaceRoot}
+        onSwitchClassic={() => setMode("classic")}
+      />
+    );
   }
 
   return (

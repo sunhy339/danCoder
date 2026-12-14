@@ -143,10 +143,10 @@ export const SpatialToolbar: React.FC<SpatialToolbarProps> = ({
           style={{ boxShadow: "var(--dc-elev-floating)" }}
         >
           <div className="mb-1 text-[12.5px] font-semibold text-zinc-900">
-            Lead 主控自动拆解编排（TermCanvas Hydra 风格）
+            Lead 主控任务拆解（先预览再执行）
           </div>
           <p className="mb-2.5 text-[11.5px] text-zinc-500">
-            输入一句总需求，AI 自动拆成 2–4 个子任务，在画布上生成「需求便签 → 多个独立 Worktree 并行窗口」并自动连线开跑。
+            输入总需求后，系统会调用当前主力模型生成 2–4 个子任务规划；确认预览前不会修改现有画布，也不会启动任何子任务。
           </p>
           <textarea
             rows={3}
@@ -170,7 +170,7 @@ export const SpatialToolbar: React.FC<SpatialToolbarProps> = ({
               className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3 py-1 text-[11.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
             >
               {decomposing && <Loader2 className="h-3 w-3 animate-spin" />}
-              {decomposing ? "正在拆解生成窗口..." : "自动拆解并开跑"}
+              {decomposing ? "正在生成规划..." : "生成规划预览"}
             </button>
           </div>
         </div>

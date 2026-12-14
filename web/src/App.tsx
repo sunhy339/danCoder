@@ -972,6 +972,7 @@ export const App: React.FC = () => {
                           />
                         ) : activeView === "workflows" ? (
                           <AcpWorkflowStudio
+                            workspaceRoot={state.workspaceRoot}
                             initialWorkflowId={targetWorkflowId}
                             onConsumedInitialWorkflow={() => setTargetWorkflowId(undefined)}
                             onSendToChat={(text) => {
@@ -1151,8 +1152,7 @@ export const App: React.FC = () => {
         duration={2200}
         visibleToasts={2}
         toastOptions={{
-          className:
-            "!rounded-xl !border !border-zinc-200/90 !bg-white/95 !backdrop-blur-md !text-[12.5px] !text-zinc-800 !shadow-md !py-2.5 !px-3.5",
+          className: "!rounded-xl !border !border-zinc-200/90 !bg-white/95 !backdrop-blur-md !text-[12.5px] !text-zinc-800 !shadow-md !py-2.5 !px-3.5",
         }}
       />
     </div>

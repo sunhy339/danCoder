@@ -1,0 +1,190 @@
+import type { Edge } from "@xyflow/react";
+import type { SpatialWindowState } from "./types";
+
+export interface PlannedLeadTask {
+  id: string;
+  title: string;
+  agent: string;
+  prompt: string;
+  isolateWorktree: boolean;
+}
+
+export type CanvasApplyMode = "append" | "replace";
+
+export function hasRunningSpatialWindows(windows: readonly SpatialWindowState[]): boolean {
+  return windows.some((w) => w.status === "running");
+}
+
+function computeAppendOrigin(existing: readonly SpatialWindowState[]): { x: number; y: number } {
+  if (existing.length === 0) return { x: 40, y: 80 };
+  const maxY = Math.max(...existing.map((w) => w.position.y));
+  return { x: 40, y: maxY + 470 };
+}
+
+/**
+ * Applies a confirmed Lead decomposition plan onto the current canvas.
+ * - Rejects `replace` when any existing window is currently running.
+ * - Defaults to non-destructive `append` below existing windows.
+ */
+export function applyLeadPlanToScene(opts: {
+  existingWindows: SpatialWindowState[];
+  existingEdges: Edge[];
+  goal: string;
+  tasks: PlannedLeadTask[];
+  mode: CanvasApplyMode;
+  stamp?: string;
+}):
+  | {
+      ok: true;
+      windows: SpatialWindowState[];
+      edges: Edge[];
+      createdTasks: Array<{ windowId: string; prompt: string }>;
+    }
+  | { ok: false; error: string } {
+  if (opts.tasks.length === 0) {
+    return { ok: false, error: "规划中至少需要保留 1 个子任务" };
+  }
+  if (opts.mode === "replace" && hasRunningSpatialWindows(opts.existingWindows)) {
+    return { ok: false, error: "当前画布有正在运行中的窗口，禁止直接替换覆盖；请改用「追加」或等待运行结束。" };
+  }
+
+  const stamp = opts.stamp ?? Date.now().toString(36);
+  const origin = opts.mode === "replace" ? { x: 40, y: 80 } : computeAppendOrigin(opts.existingWindows);
+  const noteId = `lead_prd_${stamp}`;
+  const noteWin: SpatialWindowState = {
+    id: noteId,
+    kind: "note",
+    title: "Lead 总需求",
+    agent: "note",
+    isolateWorktree: false,
+    status: "idle",
+    activeTab: "chat",
+    messages: [],
+    noteContent: opts.goal,
+    lastOutput: opts.goal,
+    position: { x: origin.x, y: origin.y + 80 },
+  };
+
+  const childWins: SpatialWindowState[] = opts.tasks.map((t, idx) => ({
+    id: `lead_w_${stamp}_${idx}`,
+    kind: "agent",
+    title: t.title.trim() || `子任务 ${idx + 1}`,
+    agent: t.agent,
+    isolateWorktree: t.isolateWorktree,
+    status: "idle",
+    activeTab: "chat",
+    messages: [],
+    position: {
+      x: origin.x + 410 + Math.floor(idx / 2) * 550,
+      y: origin.y + (idx % 2) * 460,
+    },
+  }));
+
+  const newEdges: Edge[] = childWins.map((cw) => ({
+    id: `e_${noteId}_${cw.id}`,
+    source: noteId,
+    target: cw.id,
+    style: { stroke: "#71717a", strokeWidth: 1.8 },
+  }));
+
+  const nextWindows =
+    opts.mode === "replace" ? [noteWin, ...childWins] : [...opts.existingWindows, noteWin, ...childWins];
+  const nextEdges = opts.mode === "replace" ? newEdges : [...opts.existingEdges, ...newEdges];
+
+  return {
+    ok: true,
+    windows: nextWindows,
+    edges: nextEdges,
+    createdTasks: childWins.map((cw, idx) => ({ windowId: cw.id, prompt: opts.tasks[idx].prompt })),
+  };
+}
+
+/**
+ * Applies a scene template safely with append/replace guardrails.
+ */
+export function applyTemplateToScene(opts: {
+  existingWindows: SpatialWindowState[];
+  existingEdges: Edge[];
+  templateWindows: SpatialWindowState[];
+  templateEdges: Edge[];
+  mode: CanvasApplyMode;
+  stamp?: string;
+}): { ok: true; windows: SpatialWindowState[]; edges: Edge[] } | { ok: false; error: string } {
+  if (opts.mode === "replace") {
+    if (hasRunningSpatialWindows(opts.existingWindows)) {
+      return { ok: false, error: "当前画布有正在运行中的窗口，禁止直接替换；请改用「追加」或先等待完成。" };
+    }
+    return { ok: true, windows: opts.templateWindows, edges: opts.templateEdges };
+  }
+
+  const stamp = opts.stamp ?? Date.now().toString(36);
+  const origin = computeAppendOrigin(opts.existingWindows);
+  const idMap = new Map<string, string>();
+  const remappedWindows = opts.templateWindows.map((w, idx) => {
+    const nextId = `${w.id}_${stamp}_${idx}`;
+    idMap.set(w.id, nextId);
+    return {
+      ...w,
+      id: nextId,
+      position: { x: w.position.x + origin.x - 40, y: w.position.y + origin.y - 40 },
+    };
+  });
+  const remappedEdges = opts.templateEdges.map((e, idx) => ({
+    ...e,
+    id: `${e.id}_${stamp}_${idx}`,
+    source: idMap.get(e.source) ?? e.source,
+    target: idMap.get(e.target) ?? e.target,
+  }));
+
+  return {
+    ok: true,
+    windows: [...opts.existingWindows, ...remappedWindows],
+    edges: [...opts.existingEdges, ...remappedEdges],
+  };
+}
+
+export function createSpatialWindow(kind: "agent" | "terminal" | "note", count: number): SpatialWindowState {
+  const col = count % 3;
+  const row = Math.floor(count / 3);
+  return {
+    id: `win_${Date.now().toString(36)}`,
+    kind,
+    title: kind === "terminal" ? `终端 ${count + 1}` : kind === "note" ? `需求便签 ${count + 1}` : `Agent 窗口 ${count + 1}`,
+    agent: kind === "terminal" ? "shell" : kind === "note" ? "note" : "dancoder",
+    isolateWorktree: kind === "agent",
+    status: "idle",
+    activeTab: kind === "terminal" ? "terminal" : "chat",
+    messages: [],
+    noteContent: kind === "note" ? "" : undefined,
+    position: { x: 60 + col * 540, y: 80 + row * 460 },
+  };
+}
+
+export function createPairRaceWindows(existingWindows: SpatialWindowState[]): [SpatialWindowState, SpatialWindowState] {
+  const baseY = existingWindows.length > 0 ? Math.max(...existingWindows.map((w) => w.position.y)) + 450 : 80;
+  const now = Date.now();
+  return [
+    {
+      id: `race_a_${now.toString(36)}`,
+      kind: "agent",
+      title: "赛马 A · Codex",
+      agent: "codex",
+      isolateWorktree: true,
+      status: "idle",
+      activeTab: "chat",
+      messages: [],
+      position: { x: 60, y: baseY },
+    },
+    {
+      id: `race_b_${(now + 1).toString(36)}`,
+      kind: "agent",
+      title: "赛马 B · Antigravity",
+      agent: "antigravity",
+      isolateWorktree: true,
+      status: "idle",
+      activeTab: "chat",
+      messages: [],
+      position: { x: 600, y: baseY },
+    },
+  ];
+}
