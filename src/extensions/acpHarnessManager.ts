@@ -14,6 +14,7 @@ import {
   buildPermissionPrefix,
   classifyWorkflowError,
   createAcpWorkflowTools,
+  enrichAgentNodeResult,
   extractWorkspaceImages,
   formatPipelineReportMarkdown as formatPipelineReportMarkdownImpl,
   generateWorkflowFromDescription as generateWorkflowFromDescriptionImpl,
@@ -21,6 +22,7 @@ import {
   getWorkspaceGitSnapshot,
   isCommandAvailable,
   parsePipeShorthand,
+  prepareAgentExecutionCwd,
   registerBuiltinExecutors,
   renderNodePrompt,
   runShellCommand,
@@ -764,7 +766,9 @@ export class AcpHarnessManager {
         rendered = budgetTextValue(rendered, 36_000);
         lastRenderedInput = clipInput(rendered);
         const prompt = `${buildPermissionPrefix(node.permissionMode)}${rendered}`;
-        const cwd = this.resolveNodeCwd(node.cwd);
+        const baseCwd = this.resolveNodeCwd(node.cwd);
+        const preparedCwd = prepareAgentExecutionCwd(this.workspaceRoot, baseCwd, opts.runId, node, emitProgress);
+        const cwd = preparedCwd.effectiveCwd;
         const isPureChat = node.permissionMode === "chat";
         const visionEnabled = node.visionEnabled !== false;
         let attachedImages: ImageAttachment[] = [];
@@ -798,7 +802,7 @@ export class AcpHarnessManager {
         });
         const gitSnap = isPureChat ? { branch: "", changedFiles: [], diff: "" } : getWorkspaceGitDelta(cwd, preSnap);
         const durationMs = Date.now() - nodeStart;
-        const doneRes: AcpNodeRunResult = {
+        const doneRes: AcpNodeRunResult = enrichAgentNodeResult({
           nodeId: node.id,
           name: node.name,
           agent: node.agent,
@@ -807,23 +811,11 @@ export class AcpHarnessManager {
           progressLogs: progressLogs.length > 0 ? progressLogs : undefined,
           output: res.text,
           outputs: isPureChat
-            ? {
-                text: res.text,
-                duration_ms: durationMs,
-                isSuccess: true,
-                errorBody: "",
-              }
-            : {
-                text: res.text,
-                changed_files: gitSnap.changedFiles,
-                git_diff: gitSnap.diff,
-                duration_ms: durationMs,
-                isSuccess: true,
-                errorBody: "",
-              },
+            ? { text: res.text, duration_ms: durationMs, isSuccess: true, errorBody: "" }
+            : { text: res.text, changed_files: gitSnap.changedFiles, git_diff: gitSnap.diff, duration_ms: durationMs, isSuccess: true, errorBody: "" },
           durationMs,
           sessionId: res.sessionId,
-        };
+        }, preparedCwd);
         opts.emit?.({ type: "node_done", result: doneRes });
         return doneRes;
       } catch (err) {
@@ -873,7 +865,9 @@ export class AcpHarnessManager {
         rendered = budgetTextValue(rendered, 36_000);
         lastRenderedInput = clipInput(rendered);
         const prompt = `${buildPermissionPrefix(node.permissionMode)}${rendered}`;
-        const cwd = this.resolveNodeCwd(node.cwd);
+        const baseCwd = this.resolveNodeCwd(node.cwd);
+        const preparedCwd = prepareAgentExecutionCwd(this.workspaceRoot, baseCwd, opts.runId, node, emitProgress);
+        const cwd = preparedCwd.effectiveCwd;
         const isPureChat = node.permissionMode === "chat";
         const fbVisionEnabled = node.visionEnabled !== false;
         const fbImages = fbVisionEnabled

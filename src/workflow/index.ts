@@ -10,4 +10,5 @@ export * from "./toolFactory.js";
 export * from "./executorRegistry.js";
 export * from "./worktreeIsolation.js";
 export * from "./resultContract.js";
+export * from "./nodeExecutionRuntime.js";
 export { registerBuiltinExecutors, type BuiltinExecutorHost } from "./executors/index.js";

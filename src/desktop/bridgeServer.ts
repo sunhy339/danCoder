@@ -939,6 +939,13 @@ export async function startDesktopBridgeServer(
     const termId = parsedUrl.searchParams.get("id") || "bottom";
     const cols = Number(parsedUrl.searchParams.get("cols")) || 80;
     const rows = Number(parsedUrl.searchParams.get("rows")) || 24;
+    const rawCwd = parsedUrl.searchParams.get("cwd")?.trim() || "";
+    const wsRoot = path.resolve(controller.config.workspaceRoot);
+    const resolvedCwd = rawCwd ? path.resolve(wsRoot, rawCwd) : "";
+    const safeCwd =
+      resolvedCwd && (resolvedCwd === wsRoot || resolvedCwd.startsWith(wsRoot + path.sep)) && fs.existsSync(resolvedCwd)
+        ? resolvedCwd
+        : undefined;
 
     wss.handleUpgrade(req, socket, head, (ws) => {
       const sendFrame = (payload: Record<string, unknown>) => {
@@ -961,6 +968,7 @@ export async function startDesktopBridgeServer(
           },
           cols,
           rows,
+          safeCwd,
         );
       } catch (err) {
         sendFrame({

@@ -44,6 +44,7 @@ export interface AcpWorkflowNode {
   timeoutMs?: number;
   retries?: number;
   cwd?: string;
+  isolateWorktree?: boolean;
   permissionMode?: NodePermissionMode;
   inputSchema?: AcpStartInputField[];
   shellCommand?: string;
@@ -112,6 +113,10 @@ export interface AcpNodeRunResult {
   branchResult?: "true" | "false";
   iterations?: number;
   pinned?: boolean;
+  worktreePath?: string;
+  worktreeBranch?: string;
+  contractOutcome?: "completed" | "stuck" | "error";
+  stuckReason?: string;
 }
 
 export interface AcpPipelineRunReport {
@@ -165,6 +170,11 @@ export interface AcpFlowNodeData extends Record<string, unknown> {
   ioBinding?: { label: string; token: string };
   permissionMode?: NodePermissionMode;
   retries?: number;
+  output?: string;
+  worktreePath?: string;
+  worktreeBranch?: string;
+  contractOutcome?: "completed" | "stuck" | "error";
+  stuckReason?: string;
   isPinned?: boolean;
   onQuickAddChild: (parentId: string, kind: WorkflowNodeKind) => void;
   onQuickAddParallel: (siblingId: string) => void;

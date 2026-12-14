@@ -5,10 +5,12 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   createWorkflowWorktree,
+  enrichAgentNodeResult,
   extractNodeContractResult,
   inspectWorktreeDiff,
   mergeWorktreeBranch,
   parseContractResultObject,
+  prepareAgentExecutionCwd,
   removeWorkflowWorktree,
 } from "../src/workflow/index.js";
 
@@ -76,5 +78,48 @@ describe("Workflow Git Worktree Isolation & Hydra Result Contract", () => {
     const fromDisk = extractNodeContractResult("prose output", dir);
     expect(fromDisk?.outcome).toBe("stuck");
     expect(fromDisk?.stuckReason).toBe("needs_clarification");
+  });
+
+  it("prepareAgentExecutionCwd & enrichAgentNodeResult wire worktree and contract end-to-end", () => {
+    const repo = initTempGitRepo();
+    const logs: string[] = [];
+    const prepared = prepareAgentExecutionCwd(
+      repo,
+      repo,
+      "run_e2e",
+      {
+        id: "coder_1",
+        name: "Coder",
+        agent: "codex",
+        promptTemplate: "implement feature",
+        isolateWorktree: true,
+        permissionMode: "workspace-write",
+      },
+      (msg) => logs.push(msg),
+    );
+    expect(prepared.worktreePath).toBeTruthy();
+    expect(prepared.worktreeBranch).toBe("dancoder-wf/run_e2e-coder_1");
+    expect(logs.some((m) => m.includes("Worktree"))).toBe(true);
+
+    const enriched = enrichAgentNodeResult(
+      {
+        nodeId: "coder_1",
+        name: "Coder",
+        agent: "codex",
+        status: "done",
+        output: 'Paused.\n```json\n{"outcome":"stuck","stuck_reason":"needs_context"}\n```',
+        outputs: { text: "Paused." },
+        durationMs: 120,
+      },
+      prepared,
+    );
+    expect(enriched.worktreePath).toBe(prepared.worktreePath);
+    expect(enriched.worktreeBranch).toBe("dancoder-wf/run_e2e-coder_1");
+    expect(enriched.contractOutcome).toBe("stuck");
+    expect(enriched.stuckReason).toBe("needs_context");
+    expect(enriched.outputs?.worktree_branch).toBe("dancoder-wf/run_e2e-coder_1");
+    expect(enriched.outputs?.stuck_reason).toBe("needs_context");
+
+    removeWorkflowWorktree(repo, prepared.worktreePath!, prepared.worktreeBranch);
   });
 });

@@ -16,6 +16,8 @@ interface LiveNodeWindowProps {
   durationMs?: number;
   worktreePath?: string;
   worktreeBranch?: string;
+  contractOutcome?: "completed" | "stuck" | "error";
+  stuckReason?: string;
   onCollapse: () => void;
   onQuickTest: (nodeId: string) => void;
 }
@@ -31,7 +33,7 @@ function mapDotState(liveState: string): string {
   return "idle";
 }
 
-const EmbeddedNodeTerminal: React.FC<{ termId: string }> = ({ termId }) => {
+const EmbeddedNodeTerminal: React.FC<{ termId: string; cwd?: string }> = ({ termId, cwd }) => {
   const hostRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -62,8 +64,9 @@ const EmbeddedNodeTerminal: React.FC<{ termId: string }> = ({ termId }) => {
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const cols = Math.max(40, term.cols || 80);
     const rows = Math.max(12, term.rows || 20);
+    const cwdParam = cwd ? `&cwd=${encodeURIComponent(cwd)}` : "";
     const ws = new WebSocket(
-      `${proto}//${window.location.host}/api/term/ws?id=${encodeURIComponent(termId)}&cols=${cols}&rows=${rows}`,
+      `${proto}//${window.location.host}/api/term/ws?id=${encodeURIComponent(termId)}&cols=${cols}&rows=${rows}${cwdParam}`,
     );
 
     ws.onmessage = (ev) => {
@@ -107,7 +110,7 @@ const EmbeddedNodeTerminal: React.FC<{ termId: string }> = ({ termId }) => {
       }
       term.dispose();
     };
-  }, [termId]);
+  }, [termId, cwd]);
 
   return (
     <div
@@ -129,10 +132,13 @@ export const LiveNodeWindow: React.FC<LiveNodeWindowProps> = ({
   durationMs,
   worktreePath,
   worktreeBranch,
+  contractOutcome,
+  stuckReason,
   onCollapse,
   onQuickTest,
 }) => {
   const [tab, setTab] = useState<WindowTab>("output");
+  const effectiveState = contractOutcome === "stuck" ? "stuck" : liveState;
 
   return (
     <div className="nodrag nopan nowheel dc-pane-card flex h-[380px] w-[540px] flex-col overflow-hidden">
@@ -145,7 +151,7 @@ export const LiveNodeWindow: React.FC<LiveNodeWindowProps> = ({
         }}
       >
         <div className="flex min-w-0 items-center gap-2">
-          <span className="dc-state-dot" data-state={mapDotState(liveState)} />
+          <span className="dc-state-dot" data-state={mapDotState(effectiveState)} />
           <span className="truncate font-semibold text-[var(--dc-text)]">{name}</span>
           <span className="rounded bg-zinc-200/70 px-1.5 py-0.5 font-mono text-[9.5px] text-zinc-600">
             {agent}
@@ -205,6 +211,11 @@ export const LiveNodeWindow: React.FC<LiveNodeWindowProps> = ({
       <div className="min-h-0 flex-1 overflow-hidden">
         {tab === "output" && (
           <div className="flex h-full flex-col overflow-auto p-3 font-mono text-[11.5px] leading-relaxed text-[var(--dc-text-2)]">
+            {contractOutcome === "stuck" && (
+              <div className="mb-2 rounded-lg border border-orange-200 bg-orange-50/80 px-2.5 py-1.5 font-sans text-[11px] text-orange-900">
+                节点触发结构化卡住信号（<code>{stuckReason || "stuck"}</code>）— 可在「终端」或「Diff」中介入处理后再试跑。
+              </div>
+            )}
             {liveProgress && (
               <div className="mb-2 rounded-lg border border-blue-200/80 bg-blue-50/70 px-2.5 py-1.5 text-[11px] text-blue-800">
                 {liveProgress}
@@ -227,7 +238,7 @@ export const LiveNodeWindow: React.FC<LiveNodeWindowProps> = ({
           </div>
         )}
 
-        {tab === "terminal" && <EmbeddedNodeTerminal termId={`wf_${nodeId}`} />}
+        {tab === "terminal" && <EmbeddedNodeTerminal termId={`wf_${nodeId}`} cwd={worktreePath} />}
 
         {tab === "diff" && (
           <NodeDiffViewer worktreePath={worktreePath} worktreeBranch={worktreeBranch} />

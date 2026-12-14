@@ -468,23 +468,24 @@ export class PtyManager {
     }
   }
 
-  private spawnAdapter(rec: ManagedSession, cols: number, rows: number): TerminalAdapter {
+  private spawnAdapter(rec: ManagedSession, cols: number, rows: number, cwdOverride?: string): TerminalAdapter {
     const dims = clampDims(cols, rows);
     rec.cols = dims.cols;
     rec.rows = dims.rows;
+    const effectiveCwd = cwdOverride && fs.existsSync(cwdOverride) ? cwdOverride : this.cwd;
 
     const ptyMod = this.forcePipe ? null : loadNodePty();
     let adapter: TerminalAdapter;
     if (ptyMod) {
       try {
-        adapter = new NodePtyAdapter(ptyMod, this.cwd, this.env, dims.cols, dims.rows);
+        adapter = new NodePtyAdapter(ptyMod, effectiveCwd, this.env, dims.cols, dims.rows);
       } catch {
-        adapter = new PipeChildAdapter(this.cwd, this.env, (banner) => {
+        adapter = new PipeChildAdapter(effectiveCwd, this.env, (banner) => {
           this.pushScrollback(rec, banner);
         });
       }
     } else {
-      adapter = new PipeChildAdapter(this.cwd, this.env, (banner) => {
+      adapter = new PipeChildAdapter(effectiveCwd, this.env, (banner) => {
         this.pushScrollback(rec, banner);
       });
     }
@@ -504,12 +505,12 @@ export class PtyManager {
     return adapter;
   }
 
-  ensureSession(id: string, cols?: number, rows?: number): TerminalAdapter {
+  ensureSession(id: string, cols?: number, rows?: number, cwdOverride?: string): TerminalAdapter {
     const rec = this.getOrCreateRecord(id, cols, rows);
     if (rec.adapter && rec.adapter.alive) {
       return rec.adapter;
     }
-    return this.spawnAdapter(rec, cols ?? rec.cols, rows ?? rec.rows);
+    return this.spawnAdapter(rec, cols ?? rec.cols, rows ?? rec.rows, cwdOverride);
   }
 
   attach(
@@ -520,9 +521,10 @@ export class PtyManager {
     },
     cols?: number,
     rows?: number,
+    cwdOverride?: string,
   ): SessionAttachResult {
     const rec = this.getOrCreateRecord(id, cols, rows);
-    const adapter = this.ensureSession(id, cols, rows);
+    const adapter = this.ensureSession(id, cols, rows, cwdOverride);
     const snapshot = [...rec.scrollback];
 
     rec.dataListeners.add(handlers.onData);

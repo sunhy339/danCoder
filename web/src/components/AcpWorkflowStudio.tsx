@@ -635,8 +635,8 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
             available: ag ? ag.available : true,
             liveState,
             liveProgressText: liveProgress[node.id],
-            branchResult: res?.branchResult,
-            durationMs: res?.durationMs,
+            branchResult: res?.branchResult, durationMs: res?.durationMs, output: res?.output,
+            worktreePath: res?.worktreePath, worktreeBranch: res?.worktreeBranch, contractOutcome: res?.contractOutcome, stuckReason: res?.stuckReason,
             previewText: getNodePreviewText(node),
             ioBinding:
               node.kind === "condition" && node.conditionVariable

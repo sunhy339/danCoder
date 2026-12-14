@@ -46,8 +46,12 @@ export const AcpRichNode = memo<NodeProps<Node<AcpFlowNodeData>>>(({ data, selec
           agent={data.agent}
           liveState={data.liveState}
           liveProgress={data.liveProgressText}
-          outputPreview={data.previewText}
+          outputPreview={data.output || data.previewText}
           durationMs={data.durationMs}
+          worktreePath={data.worktreePath}
+          worktreeBranch={data.worktreeBranch}
+          contractOutcome={data.contractOutcome}
+          stuckReason={data.stuckReason}
           onCollapse={() => setWindowExpanded(false)}
           onQuickTest={data.onQuickTest}
         />
