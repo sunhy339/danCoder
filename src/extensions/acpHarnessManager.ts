@@ -352,6 +352,14 @@ export class AcpHarnessManager {
     return this.store.listRunHistory(limit);
   }
 
+  getRunReport(runId: string): AcpPipelineRunReport | null {
+    return this.store.getRunReport(runId);
+  }
+
+  buildResumePinnedMaps(report: AcpPipelineRunReport) {
+    return this.store.buildResumePinnedMaps(report);
+  }
+
   resolveApproval(runId: string, nodeId: string, approved: boolean, note?: string): boolean {
     const key = `${runId}:${nodeId}`;
     const resolver = this.pendingApprovals.get(key);

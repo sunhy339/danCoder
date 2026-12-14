@@ -217,6 +217,46 @@ export async function handleAcpWorkflowRoutes(ctx: RouteContext): Promise<boolea
     return true;
   }
 
+  if (method === "POST" && pathname === "/api/acp/run/resume") {
+    try {
+      const body = await readJsonBody(req);
+      const runId = String(body.runId ?? "").trim();
+      if (!runId) {
+        sendJson(res, 400, { ok: false, error: "runId is required" });
+        return true;
+      }
+      const prev = controller.acpHarness.getRunReport(runId);
+      if (!prev) {
+        sendJson(res, 404, { ok: false, error: `Run report "${runId}" not found.` });
+        return true;
+      }
+      const resumeMaps = controller.acpHarness.buildResumePinnedMaps(prev);
+      const wfId = String(body.workflowId ?? prev.workflowId ?? "").trim();
+      const wf = wfId ? controller.acpHarness.listWorkflows().find((w) => w.id === wfId) : undefined;
+      const nodes = Array.isArray(body.nodes) && body.nodes.length > 0 ? body.nodes : wf?.nodes;
+      if (!nodes || nodes.length === 0) {
+        sendJson(res, 400, { ok: false, error: "Cannot resolve workflow nodes for resume (pass nodes or valid workflowId)." });
+        return true;
+      }
+      const goal = String(body.goal ?? prev.goal ?? "").trim();
+      const inputs = (body.inputs && typeof body.inputs === "object" ? body.inputs : prev.inputs) as Record<string, string> | undefined;
+      const report = await controller.acpHarness.runPipeline({
+        workflowId: wf?.id ?? prev.workflowId,
+        workflowName: wf?.name ?? prev.workflowName,
+        goal,
+        inputs,
+        nodes,
+        pinnedOutputs: resumeMaps.pinnedOutputs,
+        pinnedStructuredOutputs: resumeMaps.pinnedStructuredOutputs,
+        onProgress: (ev) => ctx.broadcast?.({ type: "acp_pipeline_event", event: ev }),
+      });
+      sendJson(res, 200, { ok: report.ok, resumedFromRunId: runId, reusedNodeIds: resumeMaps.completedNodeIds, report });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: (err as Error).message });
+    }
+    return true;
+  }
+
   if (method === "POST" && pathname === "/api/acp/node/test") {
     try {
       const body = await readJsonBody(req);

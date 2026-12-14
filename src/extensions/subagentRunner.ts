@@ -23,6 +23,7 @@ import type { HookEngine } from "../tools/hookEngine.js";
 import { PermissionGate } from "../tools/permissionGate.js";
 import { ToolPipeline } from "../tools/toolPipeline.js";
 import { TeamCollaborationHub } from "./teamCollaboration.js";
+import { recordUsageEntry } from "../core/usageLedger.js";
 
 export interface SubagentDependencies {
   config: DanCoderConfig;
@@ -194,28 +195,16 @@ export class SubagentRunner {
       : "No active subagent git worktrees to clean up.";
   }
 
-  private resolveWorktreeTarget(id: string): {
-    rec?: SubagentRecord;
-    worktreePath?: string;
-    branchName?: string;
-    merged?: boolean;
-  } {
+  private resolveWorktreeTarget(id: string): { rec?: SubagentRecord; worktreePath?: string; branchName?: string; merged?: boolean } {
     const rec = this.agents.get(id);
-    if (rec) {
-      return {
-        rec,
-        worktreePath: rec.worktreePath,
-        branchName: rec.branchName,
-        merged: rec.worktreeMerged,
-      };
-    }
+    if (rec) return { rec, worktreePath: rec.worktreePath, branchName: rec.branchName, merged: rec.worktreeMerged };
     const persisted = this.loadPersistedSummaries().find((s) => s.id === id);
     if (persisted?.branchName) {
-      const candidate = path.join(this.deps.config.workspaceRoot, ".dancoder", "worktrees", id);
-      return {
-        worktreePath: fs.existsSync(candidate) ? candidate : undefined,
-        branchName: persisted.branchName,
-      };
+      const repoHash = crypto.createHash("sha1").update(path.resolve(this.deps.config.workspaceRoot).toLowerCase()).digest("hex").slice(0, 10);
+      const primary = path.join(os.homedir(), ".dancoder", "worktrees", repoHash, id);
+      const legacy = path.join(this.deps.config.workspaceRoot, ".dancoder", "worktrees", id);
+      const hit = fs.existsSync(primary) ? primary : fs.existsSync(legacy) ? legacy : undefined;
+      return { worktreePath: hit, branchName: persisted.branchName };
     }
     return {};
   }
@@ -569,13 +558,14 @@ export class SubagentRunner {
   }
 
   private persistIndex(): void {
+    const idxPath = this.getIndexPath();
+    const tmpPath = `${idxPath}.${process.pid}.${Date.now()}.tmp`;
     try {
-      const idxPath = this.getIndexPath();
       fs.mkdirSync(path.dirname(idxPath), { recursive: true });
-      const merged = this.listSummaries();
-      fs.writeFileSync(idxPath, JSON.stringify(merged, null, 2), "utf8");
+      fs.writeFileSync(tmpPath, JSON.stringify(this.listSummaries(), null, 2), "utf8");
+      fs.renameSync(tmpPath, idxPath);
     } catch {
-      // Best-effort persistence
+      try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch { /* ignore */ }
     }
   }
 
@@ -622,8 +612,8 @@ export class SubagentRunner {
     const map = new Map<string, ReturnType<SubagentRunner["listSummaries"]>[number]>();
     for (const item of this.loadPersistedSummaries()) {
       if (item && typeof item.id === "string") {
-        // Any persisted "running" entry from a dead process is marked done/stopped
-        map.set(item.id, item.status === "running" ? { ...item, status: "done" } : item);
+        // Any persisted "running" entry from a dead process is marked aborted (interrupted)
+        map.set(item.id, item.status === "running" ? { ...item, status: "aborted" } : item);
       }
     }
     const parentDir = path.resolve(this.deps.getParentSessionDir());
@@ -1011,6 +1001,9 @@ export class SubagentRunner {
             record.tokens += result.usage.totalTokens;
             record.finishedAt = Date.now();
             record.status = result.aborted ? "aborted" : "done";
+            if (result.usage.totalTokens > 0) {
+              recordUsageEntry({ source: "subagent", provider: this.deps.config.protocol || "default", model: childConfig.model, promptTokens: result.usage.promptTokens, completionTokens: result.usage.completionTokens, cachedTokens: result.usage.cachedTokens ?? 0, totalTokens: result.usage.totalTokens, durationMs: record.finishedAt - record.startedAt, ok: !result.aborted, sessionId: childSession.sessionId, nodeId: agentId, nodeName: args.role, workspace: this.deps.config.workspaceRoot });
+            }
 
             let wtNote = "";
             if (worktreePath) {
