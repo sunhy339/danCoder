@@ -31,6 +31,14 @@ export function validateWorkflowDag(nodes: readonly AcpWorkflowNode[]): { ok: bo
     dependents.set(n.id, []);
   }
   for (const n of nodes) {
+    for (const [source, branch] of Object.entries(n.dependsOnBranches ?? {})) {
+      if (!n.dependsOn?.includes(source) || byId.get(source)?.kind !== 'condition') {
+        return { ok: false, error: `Node "${n.id}" branch source "${source}" must be a direct condition dependency.` };
+      }
+      if (branch !== 'true' && branch !== 'false') {
+        return { ok: false, error: `Node "${n.id}" has an invalid branch for "${source}"; expected "true" or "false".` };
+      }
+    }
     for (const dep of n.dependsOn ?? []) {
       if (!byId.has(dep)) {
         return { ok: false, error: `Node "${n.id}" depends on unknown node "${dep}".` };

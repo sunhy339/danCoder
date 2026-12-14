@@ -12,6 +12,7 @@ import {
   parseContractResultObject,
   prepareAgentExecutionCwd,
   removeWorkflowWorktree,
+  validateWorkflowDag,
 } from "../src/workflow/index.js";
 
 function initTempGitRepo(): string {
@@ -62,6 +63,19 @@ describe("Workflow Git Worktree Isolation & Hydra Result Contract", () => {
       expect(() => prepareAgentExecutionCwd(dir, dir, 'test', node)).toThrow(/隔离/);
       expect(prepareAgentExecutionCwd(dir, dir, 'test', { ...node, isolateWorktree: false }).effectiveCwd).toBe(dir);
     } finally { fs.rmdirSync(dir); }
+  });
+
+  it('accepts only direct condition sources and valid branch labels', () => {
+    const gate = { id: 'gate', kind: 'condition' as const, name: 'gate', agent: 'codex', promptTemplate: 'test' };
+    const task = { ...gate, kind: 'agent' as const, id: 'task' };
+    const check = (source: string, dependsOn: string[], label = 'false') => validateWorkflowDag([
+      gate, task, { ...task, id: 'next', dependsOn, dependsOnBranches: { [source]: label as 'false' } },
+    ]).ok;
+    expect(check('gate', ['gate'])).toBe(true);
+    expect(check('missing', ['gate'])).toBe(false);
+    expect(check('gate', ['task'])).toBe(false);
+    expect(check('task', ['task'])).toBe(false);
+    expect(check('gate', ['gate'], 'invalid')).toBe(false);
   });
 
   it("parses Hydra-style structured result.json and fenced JSON blocks with stuck_reason", () => {
