@@ -26,6 +26,17 @@ const {
 // Ensure local bridge HTTP/SSE/WebSocket traffic always bypasses system proxies (e.g. Clash/V2Ray)
 app.commandLine.appendSwitch("proxy-bypass-list", "<-loopback>;127.0.0.1;localhost;[::1]");
 
+// Enforce single-instance desktop app (focus existing window on second launch)
+const allowMultiInstance = process.env.DANCODER_ALLOW_MULTI_INSTANCE === "1";
+const gotSingleInstanceLock = allowMultiInstance ? true : app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else if (!allowMultiInstance) {
+  app.on("second-instance", () => {
+    showOrCreateMainWindow();
+  });
+}
+
 let mainWindow = null;
 let tray = null;
 let bridgeHandle = null;
@@ -392,6 +403,7 @@ function registerIpcHandlers() {
   });
 }
 
+if (gotSingleInstanceLock) {
 app.whenReady().then(async () => {
   try {
     registerIpcHandlers();
@@ -417,6 +429,7 @@ app.whenReady().then(async () => {
     app.quit();
   }
 });
+}
 
 app.on("before-quit", (e) => {
   isQuitting = true;
