@@ -34,6 +34,7 @@ import { compactTimeline } from './routes/timelineOutput.js';
 import { handleSessionAndSettingsRoutes } from "./routes/sessionAndSettingsRoutes.js";
 import { handleFileAndPreviewRoutes } from "./routes/fileAndPreviewRoutes.js";
 import { handleOpsAndMobileRoutes } from "./routes/opsAndMobileRoutes.js";
+import { handleAuthAndRuntimeRoutes } from "./routes/authAndRuntimeRoutes.js";
 
 function getStaticUiDir(): string | null {
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -637,6 +638,7 @@ export async function startDesktopBridgeServer(
       if (await handlePetRoutes(routeCtx)) return;
       if (await handleAcpWorkflowRoutes(routeCtx)) return;
       if (await handleSessionAndSettingsRoutes(routeCtx)) return;
+      if (await handleAuthAndRuntimeRoutes(routeCtx)) return;
       if (await handleOpsAndMobileRoutes(routeCtx)) return;
 
       if (method === "GET" && pathname === "/api/events") {

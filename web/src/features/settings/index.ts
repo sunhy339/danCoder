@@ -2,6 +2,9 @@ export { MemorySettingsSection } from "./MemorySettingsSection";
 export { AgentsSettingsSection } from "./AgentsSettingsSection";
 export { UsageHistorySection, UpdateCheckCard } from "./UsageAndUpdateSection";
 export { TerminalSettingsCard, DoctorDiagnosticsCard } from "./TerminalAndDoctorSection";
+export { OfficialAuthSection } from "./OfficialAuthSection";
+export { LocalRuntimesSection } from "./LocalRuntimesSection";
+export { ModelAndAuthSettingsTab } from "./ModelAndAuthSettingsTab";
 export {
   GeneralPreferencesCard,
   applyGeneralPrefsToDom,

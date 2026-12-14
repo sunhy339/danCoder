@@ -23,7 +23,7 @@ import {
 import type { AppState, SessionSummary } from "../types";
 import { Dropdown } from "./Dropdown";
 import { BypassPermissionModal, InlineFeedbackBanner } from "./ui/ConfirmModal";
-import { ModelSettingsSection } from "./ModelSettingsSection";
+import { ModelAndAuthSettingsTab } from "../features/settings";
 import {
   DoctorDiagnosticsCard,
   GeneralPreferencesCard,
@@ -312,7 +312,7 @@ export const SettingsView: React.FC<{
       <div className="flex-1 overflow-y-auto px-10 py-8">
         <div className="mx-auto max-w-3xl space-y-6">
           {section === "model" && (
-            <ModelSettingsSection
+            <ModelAndAuthSettingsTab
               state={state}
               models={models}
               onQuickCommand={onQuickCommand}

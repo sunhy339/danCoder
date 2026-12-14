@@ -19,6 +19,7 @@ import { ContextManager, getEffectiveMaxContextTokens } from "../core/contextMan
 import { checkUnmentionedSubprojectWrite } from "../core/workspaceBoundary.js";
 import { listAllAgentRoles } from "../extensions/agentRoleStore.js";
 import { OpenAICompatProvider, collectAssistantStep } from "../core/llmProvider.js";
+import { OAuthRefreshingProvider, parseOAuthApiKeyRef } from "../core/auth/index.js";
 import { AnthropicNativeProvider } from "../core/anthropicProvider.js";
 import { OpenAIResponsesProvider } from "../core/responsesProvider.js";
 import { GeminiNativeProvider } from "../core/geminiProvider.js";
@@ -403,16 +404,18 @@ export class AgentController {
     baseUrl: string;
     protocol?: DanCoderConfig["protocol"];
     apiVersion?: string;
+    extraHeaders?: Record<string, string>;
     proxyMode?: DanCoderConfig["proxyMode"];
     proxyUrl?: string;
   }): LLMProvider {
-    const isAnthropic =
-      params.protocol === "anthropic" ||
-      params.baseUrl.toLowerCase().includes("anthropic.com");
-    const proxy = {
-      proxyMode: params.proxyMode,
-      proxyUrl: params.proxyUrl,
-    };
+    const oauthProviderId = parseOAuthApiKeyRef(params.apiKey);
+    if (oauthProviderId) {
+      return new OAuthRefreshingProvider(oauthProviderId, params.baseUrl, (resolved) =>
+        this.buildProviderFromParams({ ...params, apiKey: resolved.apiKey, baseUrl: resolved.baseUrl, extraHeaders: resolved.extraHeaders }),
+        { proxyMode: params.proxyMode, proxyUrl: params.proxyUrl });
+    }
+    const isAnthropic = params.protocol === "anthropic" || params.baseUrl.toLowerCase().includes("anthropic.com");
+    const proxy = { proxyMode: params.proxyMode, proxyUrl: params.proxyUrl };
     if (params.protocol === "openai-responses") {
       return new OpenAIResponsesProvider({
         apiKey: params.apiKey,
@@ -450,6 +453,7 @@ export class AgentController {
     return new OpenAICompatProvider({
       apiKey: params.apiKey,
       baseUrl: params.baseUrl,
+      extraHeaders: params.extraHeaders,
       streamIdleTimeoutMs: this.config.streamIdleTimeoutMs,
       ...proxy,
     });

@@ -1,6 +1,7 @@
 import React from "react";
 import { Loader2, Sparkles, Workflow, X } from "lucide-react";
 import { Dropdown } from "../../components/Dropdown";
+import { EngineSwitcherBar } from "./EngineSwitcherBar";
 
 export interface MountedStartField {
   key: string;
@@ -26,6 +27,7 @@ export interface MountedWorkflowStripProps {
   onOpenWorkflowPane?: () => void;
 
   mountedAcpAgent: { id: string; name: string } | null;
+  onSelectAcpAgent?: (agent: { id: string; name: string } | null) => void;
   onClearAcpAgent: () => void;
 
   mountedWorkflow: MountedWorkflowInfo | null;
@@ -45,6 +47,7 @@ export const MountedWorkflowStrip: React.FC<MountedWorkflowStripProps> = ({
   wfLiveProgress,
   onOpenWorkflowPane,
   mountedAcpAgent,
+  onSelectAcpAgent,
   onClearAcpAgent,
   mountedWorkflow,
   mountedStartFields,
@@ -55,6 +58,7 @@ export const MountedWorkflowStrip: React.FC<MountedWorkflowStripProps> = ({
   reportError,
 }) => (
   <>
+    <EngineSwitcherBar mountedAcpAgent={mountedAcpAgent} onSelectAcpAgent={onSelectAcpAgent} />
     {/* In-chat Live Workflow Progress Card */}
     {wfLiveRunning && (
       <div className="mb-2 space-y-1.5 rounded-xl border border-blue-200 bg-blue-50/50 px-3 py-2">
