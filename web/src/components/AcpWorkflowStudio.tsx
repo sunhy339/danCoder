@@ -63,7 +63,7 @@ import {
   RunHistoryDrawer,
   SpecialtyNodeForms,
   StartNodeForm,
-  TrialRunDrawer,
+  TrialRunDrawer, WorkflowEdgeLegend,
   type AcpAgentStatus,
   type AcpFlowNodeData,
   type AcpModelOption,
@@ -1698,7 +1698,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
               className="!mb-20 !rounded-xl !border !border-zinc-200 !bg-white/95 !shadow-sm"
             />
           </ReactFlow>
-
+          <WorkflowEdgeLegend />
           {/* Bottom Compact Canvas Toolbar (Canvas editing only; running is unified in right "试运行" drawer) */}
           <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center px-4">
             <div className="pointer-events-auto flex items-center gap-1.5 rounded-2xl border border-zinc-200/90 bg-white/95 px-2.5 py-1.5 shadow-lg backdrop-blur-md">

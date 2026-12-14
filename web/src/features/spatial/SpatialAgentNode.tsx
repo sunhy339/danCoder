@@ -7,6 +7,7 @@ import {
   GitFork,
   Loader2,
   MessageSquare,
+  RotateCcw,
   Send,
   Square,
   Terminal,
@@ -322,19 +323,65 @@ export const SpatialAgentNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ d
               )}
             </div>
 
-            {/* Direct Natural-Language Composer + One-Click Handoff */}
+            {/* Direct Natural-Language Composer + Summary & One-Click Retry / Handoff */}
             <div className="border-t border-[var(--dc-pane-divider)] bg-[var(--dc-pane-header)] p-2">
-              {downstreamCount > 0 && win.lastOutput && win.status !== "running" && (
-                <div className="mb-1.5 flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => onHandoffToDownstream(win.id)}
-                    className="inline-flex items-center gap-1 rounded-md border border-zinc-300 bg-white px-2 py-0.5 text-[10.5px] font-medium text-zinc-700 hover:bg-zinc-100 cursor-pointer"
-                  >
-                    把产出接力给 {downstreamCount} 个下游窗口 <ArrowRight className="h-3 w-3" />
-                  </button>
-                </div>
-              )}
+              {(() => {
+                const lastUserPrompt = [...win.messages].reverse().find((m) => m.role === "user")?.content;
+                const lastAssistant = [...win.messages].reverse().find((m) => m.role === "assistant");
+                const canRetry = (win.status === "error" || win.status === "cancelled" || win.status === "stuck") && Boolean(lastUserPrompt);
+                const canHandoff = downstreamCount > 0 && Boolean(win.lastOutput) && win.status !== "running";
+                const statusLabel =
+                  win.status === "running"
+                    ? "运行中"
+                    : win.status === "done"
+                      ? `完成${lastAssistant?.durationMs ? ` · ${(lastAssistant.durationMs / 1000).toFixed(1)}s` : ""}`
+                      : win.status === "error"
+                        ? "失败"
+                        : win.status === "cancelled"
+                          ? "已取消"
+                          : win.status === "stuck"
+                            ? "卡住"
+                            : "";
+                if (!statusLabel && !canRetry && !canHandoff) return null;
+                return (
+                  <div className="mb-1.5 flex items-center justify-between gap-2 text-[10.5px]">
+                    <div className="flex items-center gap-1.5 text-zinc-500">
+                      {statusLabel && (
+                        <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-medium text-zinc-600">{statusLabel}</span>
+                      )}
+                      {(win.changedFilesCount ?? 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => onUpdateWindow(win.id, { activeTab: "diff" })}
+                          className="rounded bg-emerald-50 px-1.5 py-0.5 font-medium text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                        >
+                          已改 {win.changedFilesCount} 个文件
+                        </button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {canRetry && lastUserPrompt && (
+                        <button
+                          type="button"
+                          onClick={() => onRunPrompt(win.id, lastUserPrompt)}
+                          className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-2 py-0.5 font-medium text-amber-900 hover:bg-amber-100 cursor-pointer"
+                        >
+                          <RotateCcw className="h-3 w-3" /> 重试
+                        </button>
+                      )}
+                      {canHandoff && (
+                        <button
+                          type="button"
+                          onClick={() => onHandoffToDownstream(win.id)}
+                          className="inline-flex items-center gap-1 rounded-md border border-zinc-300 bg-white px-2 py-0.5 font-medium text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                        >
+                          把产出接力给 {downstreamCount} 个下游窗口 <ArrowRight className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
               <div className="flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2 py-1 focus-within:border-zinc-400">
                 <input
                   value={draft}

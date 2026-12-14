@@ -18,6 +18,7 @@ import "@xyflow/react/dist/style.css";
 import { DeletableEdge } from "../workflow/canvas/DeletableEdge";
 import { LeadPlanPreviewModal } from "./LeadPlanPreviewModal";
 import { SpatialAgentNode } from "./SpatialAgentNode";
+import { SpatialCanvasLegend } from "./SpatialCanvasLegend";
 import { SpatialNoteNode } from "./SpatialNoteNode";
 import { SpatialWorkspaceBanners } from "./SpatialWorkspaceBanners";
 import {
@@ -526,6 +527,12 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
           />
           <Controls className="!rounded-xl !border !border-zinc-200/80 !bg-white/95 !shadow-xs" />
         </ReactFlow>
+        <SpatialCanvasLegend
+          onAddAgent={() => handleAddWindow("agent")}
+          onAddTerminal={() => handleAddWindow("terminal")}
+          onTidyLayout={handleTidyLayout}
+          onFitView={() => fitView({ padding: 0.16, duration: 260 })}
+        />
       </div>
     </div>
   );
