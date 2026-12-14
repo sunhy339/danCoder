@@ -3,9 +3,14 @@ import { ChevronDown, ChevronRight, Copy, FastForward, Loader2, Pin, PinOff, Rot
 import { toast } from "sonner";
 import { MarkdownView } from "../../../components/MarkdownView";
 import type { AcpNodeRunResult, AcpWorkflowNode, LiveNodeState } from "../types";
+import { NodeTestInputPanel, type NodeTestInputOverrides } from "./NodeTestInputPanel";
 
 export interface NodeLastRunTabProps {
   node: AcpWorkflowNode;
+  allNodes?: AcpWorkflowNode[];
+  liveResults?: Record<string, AcpNodeRunResult>;
+  goal?: string;
+  formInputs?: Record<string, string>;
   result: AcpNodeRunResult | undefined;
   liveState: LiveNodeState | undefined;
   liveProgress: string | undefined;
@@ -18,13 +23,17 @@ export interface NodeLastRunTabProps {
   onToggleOutputViewMode: () => void;
   isPinned: boolean;
   onTogglePin: () => void;
-  onTestNode: (nodeId: string) => void;
+  onTestNode: (nodeId: string, overrides?: NodeTestInputOverrides) => void;
   onResumeFromNode: (nodeId: string) => void;
   onOpenAdvancedRetry: () => void;
 }
 
 export const NodeLastRunTab: React.FC<NodeLastRunTabProps> = ({
   node,
+  allNodes = [],
+  liveResults = {},
+  goal = "",
+  formInputs = {},
   result,
   liveState,
   liveProgress,
@@ -43,16 +52,16 @@ export const NodeLastRunTab: React.FC<NodeLastRunTabProps> = ({
 }) => {
   return (
     <div className="space-y-3">
-      <div className="space-y-1">
-        <label className="text-[11px] font-medium text-zinc-500">单步试跑模拟上游输入（可选）</label>
-        <textarea
-          rows={2}
-          value={mockUpstream}
-          onChange={(e) => onChangeMockUpstream(e.target.value)}
-          placeholder="用于单独调试本节点时替代 {{prev_output}}..."
-          className="w-full rounded-xl border border-zinc-200 p-2 font-mono text-[11px] outline-none"
-        />
-      </div>
+      <NodeTestInputPanel
+        node={node}
+        allNodes={allNodes}
+        liveResults={liveResults}
+        goal={goal}
+        formInputs={formInputs}
+        mockUpstream={mockUpstream}
+        onChangeMockUpstream={onChangeMockUpstream}
+        onTestNode={onTestNode}
+      />
 
       {result ? (
         <div className="space-y-2.5">

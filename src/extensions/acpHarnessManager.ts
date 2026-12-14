@@ -11,6 +11,7 @@ import {
   WorkflowStore,
   budgetTextValue,
   buildExternalAcpByokEnv,
+  buildNodeTestOutputs,
   buildPermissionPrefix,
   classifyWorkflowError,
   createAcpWorkflowTools,
@@ -956,22 +957,22 @@ export class AcpHarnessManager {
     return errRes;
   }
 
-  /**
-   * Executes a single workflow node in isolation for quick testing/debugging (like n8n "Test Step").
-   */
+  /** Executes a single workflow node in isolation using the exact same structured resolver as production runs. */
   async testNode(opts: {
     node: AcpWorkflowNode;
     goal: string;
     inputs?: Record<string, string>;
     mockUpstream?: string;
+    mockUpstreamByNode?: Record<string, string>;
+    mockStructuredByNode?: Record<string, Record<string, unknown>>;
     abortSignal?: AbortSignal;
   }): Promise<AcpNodeRunResult> {
-    const outputs = new Map<string, string>();
-    if (opts.mockUpstream !== undefined) {
-      for (const dep of opts.node.dependsOn ?? []) {
-        outputs.set(dep, opts.mockUpstream);
-      }
-    }
+    const { outputs, structuredOutputs } = buildNodeTestOutputs({
+      dependsOn: opts.node.dependsOn,
+      mockUpstream: opts.mockUpstream,
+      mockUpstreamByNode: opts.mockUpstreamByNode,
+      mockStructuredByNode: opts.mockStructuredByNode,
+    });
     if ((opts.node.kind ?? "agent") === "approval") {
       return {
         nodeId: opts.node.id,
@@ -985,6 +986,7 @@ export class AcpHarnessManager {
     return this.executeSingleNode(opts.node, opts.goal, outputs, {
       runId: `test_${Date.now()}`,
       inputs: opts.inputs,
+      structuredOutputsById: structuredOutputs,
       abortSignal: opts.abortSignal,
     });
   }

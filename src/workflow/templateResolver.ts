@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { ImageAttachment } from "../contracts/types.js";
-import type { AcpNodePermissionMode, WorkflowErrorClassification } from "./types.js";
+import type { AcpNodePermissionMode, AcpWorkflowNode, WorkflowErrorClassification } from "./types.js";
 
 const IMAGE_EXT_MIME: Record<string, string> = {
   ".png": "image/png",
@@ -190,23 +190,57 @@ export function budgetTextValue(val: string, maxChars: number): string {
   return `${val.slice(0, headLen)}\n\n...[上下文预算保护：内容过长已智能折叠中间 ${omitted} 字符，保留首尾要点；如需完整源码细节请按路径调用 read_file]...\n\n${val.slice(val.length - tailLen)}`;
 }
 
-export function renderNodePrompt(
+export interface NodePromptRenderExtra {
+  inputs?: Readonly<Record<string, string>>;
+  structuredOutputsById?: ReadonlyMap<string, Record<string, unknown>>;
+  sysContext?: { workspace: string; branch: string; changedFiles: string[]; files?: string[]; chatSummary?: string };
+  contextValue?: string;
+  loopIteration?: number;
+  loopLastError?: string;
+  iterItem?: string;
+  iterIndex?: number;
+  maxVarChars?: number;
+}
+
+export interface ResolvedVariableEntry {
+  token: string;
+  valuePreview: string;
+  masked: boolean;
+}
+
+export interface RenderedTemplateDetails {
+  rendered: string;
+  maskedRendered: string;
+  resolvedVariables: ResolvedVariableEntry[];
+  missingVariables: string[];
+}
+
+const SENSITIVE_PATTERNS: ReadonlyArray<{ re: RegExp; replace: string }> = [
+  { re: /\b(sk-[a-zA-Z0-9_-]{12,})\b/g, replace: "***REDACTED***" },
+  { re: /\b(gh[pou]_[a-zA-Z0-9]{12,})\b/g, replace: "***REDACTED***" },
+  { re: /\b(AIza[0-9A-Za-z_-]{20,})\b/g, replace: "***REDACTED***" },
+  { re: /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}/gi, replace: "$1***REDACTED***" },
+  {
+    re: /\b((?:api[_-]?key|access[_-]?token|refresh[_-]?token|secret|password|authorization)\s*[:=]\s*["']?)([^\s"',;}\r\n]{6,})/gi,
+    replace: "$1***REDACTED***",
+  },
+];
+
+export function maskSensitiveText(text: string): string {
+  let out = text;
+  for (const { re, replace } of SENSITIVE_PATTERNS) {
+    out = out.replace(re, replace);
+  }
+  return out;
+}
+
+export function renderNodePromptDetailed(
   template: string,
   goal: string,
   outputsById: ReadonlyMap<string, string>,
   directDeps: readonly string[],
-  extra?: {
-    inputs?: Readonly<Record<string, string>>;
-    structuredOutputsById?: ReadonlyMap<string, Record<string, unknown>>;
-    sysContext?: { workspace: string; branch: string; changedFiles: string[]; files?: string[]; chatSummary?: string };
-    contextValue?: string;
-    loopIteration?: number;
-    loopLastError?: string;
-    iterItem?: string;
-    iterIndex?: number;
-    maxVarChars?: number;
-  },
-): string {
+  extra?: NodePromptRenderExtra,
+): RenderedTemplateDetails {
   const budget = (s: string): string => (extra?.maxVarChars ? budgetTextValue(s, extra.maxVarChars) : s);
   const validDeps = directDeps.filter((id) => outputsById.has(id));
   const prevOutput =
@@ -219,35 +253,253 @@ export function renderNodePrompt(
           .join("\n\n")
       : "";
 
-  let rendered = template
-    .replace(/\{\{\s*(?:goal|sys\.goal)\s*\}\}/g, goal)
-    .replace(/\{\{\s*sys\.workspace\s*\}\}/g, extra?.sysContext?.workspace ?? "")
-    .replace(/\{\{\s*sys\.branch\s*\}\}/g, extra?.sysContext?.branch ?? "")
-    .replace(/\{\{\s*sys\.changed_files\s*\}\}/g, (extra?.sysContext?.changedFiles ?? []).join("\n"))
-    .replace(/\{\{\s*sys\.files\s*\}\}/g, (extra?.sysContext?.files ?? []).join("\n"))
-    .replace(/\{\{\s*sys\.chat_summary\s*\}\}/g, budget(extra?.sysContext?.chatSummary ?? ""))
-    .replace(/\{\{\s*context\s*\}\}/g, budget(extra?.contextValue ?? ""))
-    .replace(/\{\{\s*prev_output\s*\}\}/g, prevOutput)
-    .replace(/\{\{\s*loop\.iteration\s*\}\}/g, String(extra?.loopIteration ?? 1))
-    .replace(/\{\{\s*loop\.last_error\s*\}\}/g, budget(extra?.loopLastError ?? ""))
-    .replace(/\{\{\s*iter\.item\s*\}\}/g, extra?.iterItem ?? "")
-    .replace(/\{\{\s*iter\.index\s*\}\}/g, String(extra?.iterIndex ?? 0));
+  const resolvedMap = new Map<string, ResolvedVariableEntry>();
+  const missingSet = new Set<string>();
+
+  const recordResolved = (token: string, rawVal: string) => {
+    const maskedVal = maskSensitiveText(rawVal);
+    const preview = maskedVal.length > 120 ? `${maskedVal.slice(0, 120)}...` : maskedVal;
+    resolvedMap.set(token, { token, valuePreview: preview, masked: maskedVal !== rawVal });
+  };
+
+  const replaceSimple = (input: string, re: RegExp, tokenName: string, value: string, isPresent: boolean): string =>
+    input.replace(re, () => {
+      if (isPresent) recordResolved(tokenName, value);
+      else missingSet.add(tokenName);
+      return value;
+    });
+
+  let rendered = template;
+  rendered = replaceSimple(rendered, /\{\{\s*(?:goal|sys\.goal)\s*\}\}/g, "{{goal}}", goal, Boolean(goal));
+  rendered = replaceSimple(
+    rendered,
+    /\{\{\s*sys\.workspace\s*\}\}/g,
+    "{{sys.workspace}}",
+    extra?.sysContext?.workspace ?? "",
+    Boolean(extra?.sysContext?.workspace),
+  );
+  rendered = replaceSimple(
+    rendered,
+    /\{\{\s*sys\.branch\s*\}\}/g,
+    "{{sys.branch}}",
+    extra?.sysContext?.branch ?? "",
+    extra?.sysContext !== undefined,
+  );
+  rendered = replaceSimple(
+    rendered,
+    /\{\{\s*sys\.changed_files\s*\}\}/g,
+    "{{sys.changed_files}}",
+    (extra?.sysContext?.changedFiles ?? []).join("\n"),
+    extra?.sysContext !== undefined,
+  );
+  rendered = replaceSimple(
+    rendered,
+    /\{\{\s*sys\.files\s*\}\}/g,
+    "{{sys.files}}",
+    (extra?.sysContext?.files ?? []).join("\n"),
+    extra?.sysContext !== undefined,
+  );
+  rendered = replaceSimple(
+    rendered,
+    /\{\{\s*sys\.chat_summary\s*\}\}/g,
+    "{{sys.chat_summary}}",
+    budget(extra?.sysContext?.chatSummary ?? ""),
+    Boolean(extra?.sysContext?.chatSummary),
+  );
+  rendered = replaceSimple(
+    rendered,
+    /\{\{\s*context\s*\}\}/g,
+    "{{context}}",
+    budget(extra?.contextValue ?? ""),
+    Boolean(extra?.contextValue),
+  );
+  rendered = replaceSimple(
+    rendered,
+    /\{\{\s*prev_output\s*\}\}/g,
+    "{{prev_output}}",
+    prevOutput,
+    validDeps.length > 0,
+  );
+  rendered = replaceSimple(
+    rendered,
+    /\{\{\s*loop\.iteration\s*\}\}/g,
+    "{{loop.iteration}}",
+    String(extra?.loopIteration ?? 1),
+    true,
+  );
+  rendered = replaceSimple(
+    rendered,
+    /\{\{\s*loop\.last_error\s*\}\}/g,
+    "{{loop.last_error}}",
+    budget(extra?.loopLastError ?? ""),
+    extra?.loopLastError !== undefined,
+  );
+  rendered = replaceSimple(
+    rendered,
+    /\{\{\s*iter\.item\s*\}\}/g,
+    "{{iter.item}}",
+    extra?.iterItem ?? "",
+    extra?.iterItem !== undefined,
+  );
+  rendered = replaceSimple(
+    rendered,
+    /\{\{\s*iter\.index\s*\}\}/g,
+    "{{iter.index}}",
+    String(extra?.iterIndex ?? 0),
+    extra?.iterIndex !== undefined,
+  );
 
   rendered = rendered.replace(/\{\{\s*node\.([a-zA-Z0-9_-]+)\.([a-zA-Z0-9_-]+)\s*\}\}/g, (_m, id: string, field: string) => {
-    if (field === "output") return budget(outputsById.get(id) ?? "");
-    const bag = extra?.structuredOutputsById?.get(id);
-    if (bag && Object.prototype.hasOwnProperty.call(bag, field)) {
-      return budget(formatStructuredValue(bag[field]));
+    const token = `{{node.${id}.${field}}}`;
+    if (field === "output") {
+      if (outputsById.has(id)) {
+        const val = budget(outputsById.get(id) ?? "");
+        recordResolved(token, val);
+        return val;
+      }
+      missingSet.add(token);
+      return "";
     }
-    if (field === "text") return budget(outputsById.get(id) ?? "");
+    const bag = extra?.structuredOutputsById?.get(id);
+    if (bag && Object.prototype.hasOwnProperty.call(bag, field) && bag[field] !== undefined) {
+      const val = budget(formatStructuredValue(bag[field]));
+      recordResolved(token, val);
+      return val;
+    }
+    if (field === "text" && outputsById.has(id)) {
+      const val = budget(outputsById.get(id) ?? "");
+      recordResolved(token, val);
+      return val;
+    }
+    missingSet.add(token);
     return "";
   });
 
   rendered = rendered.replace(/\{\{\s*input\.([a-zA-Z0-9_-]+)\s*\}\}/g, (_m, key: string) => {
-    return extra?.inputs?.[key] ?? "";
+    const token = `{{input.${key}}}`;
+    if (extra?.inputs && Object.prototype.hasOwnProperty.call(extra.inputs, key) && extra.inputs[key] !== undefined) {
+      const val = extra.inputs[key] ?? "";
+      recordResolved(token, val);
+      return val;
+    }
+    missingSet.add(token);
+    return "";
   });
 
-  return rendered;
+  return {
+    rendered,
+    maskedRendered: maskSensitiveText(rendered),
+    resolvedVariables: Array.from(resolvedMap.values()),
+    missingVariables: Array.from(missingSet),
+  };
+}
+
+export function renderNodePrompt(
+  template: string,
+  goal: string,
+  outputsById: ReadonlyMap<string, string>,
+  directDeps: readonly string[],
+  extra?: NodePromptRenderExtra,
+): string {
+  return renderNodePromptDetailed(template, goal, outputsById, directDeps, extra).rendered;
+}
+
+/**
+ * Builds unified upstream text & structured output maps for single-node test/preview.
+ * Per-node overrides (`mockUpstreamByNode`, `mockStructuredByNode`) take precedence over
+ * legacy single-string `mockUpstream` so multi-upstream structured references stay faithful.
+ */
+export function buildNodeTestOutputs(opts: {
+  dependsOn?: readonly string[];
+  mockUpstream?: string;
+  mockUpstreamByNode?: Readonly<Record<string, string>>;
+  mockStructuredByNode?: Readonly<Record<string, Record<string, unknown>>>;
+}): { outputs: Map<string, string>; structuredOutputs: Map<string, Record<string, unknown>> } {
+  const outputs = new Map<string, string>();
+  const structuredOutputs = new Map<string, Record<string, unknown>>();
+
+  if (opts.mockUpstreamByNode) {
+    for (const [id, text] of Object.entries(opts.mockUpstreamByNode)) {
+      if (typeof text === "string") outputs.set(id, text);
+    }
+  }
+  if (opts.mockStructuredByNode) {
+    for (const [id, bag] of Object.entries(opts.mockStructuredByNode)) {
+      if (bag && typeof bag === "object") {
+        structuredOutputs.set(id, bag);
+        if (!outputs.has(id) && typeof bag.text === "string") {
+          outputs.set(id, bag.text);
+        }
+      }
+    }
+  }
+  if (opts.mockUpstream !== undefined) {
+    for (const dep of opts.dependsOn ?? []) {
+      if (!outputs.has(dep)) outputs.set(dep, opts.mockUpstream);
+    }
+  }
+  return { outputs, structuredOutputs };
+}
+
+/**
+ * Computes the exact prompt and variable resolution report for a node using the
+ * same template, contextVariable, budgeting, and permission-prefix rules as production runs.
+ */
+export function previewNodePromptInput(opts: {
+  node: AcpWorkflowNode;
+  goal: string;
+  outputsById: ReadonlyMap<string, string>;
+  structuredOutputsById: ReadonlyMap<string, Record<string, unknown>>;
+  inputs?: Readonly<Record<string, string>>;
+  sysContext?: NodePromptRenderExtra["sysContext"];
+}): {
+  renderedPrompt: string;
+  maskedPrompt: string;
+  resolvedVariables: ResolvedVariableEntry[];
+  missingVariables: string[];
+} {
+  const deps = opts.node.dependsOn ?? [];
+  const baseExtra: NodePromptRenderExtra = {
+    inputs: opts.inputs,
+    structuredOutputsById: opts.structuredOutputsById,
+    sysContext: opts.sysContext,
+    maxVarChars: 16_000,
+  };
+  let resolvedContextVal = "";
+  const ctxMissing: string[] = [];
+  const ctxResolved: ResolvedVariableEntry[] = [];
+  if (opts.node.contextVariable?.trim()) {
+    const ctxDetails = renderNodePromptDetailed(
+      opts.node.contextVariable.trim(),
+      opts.goal,
+      opts.outputsById,
+      deps,
+      baseExtra,
+    );
+    resolvedContextVal = budgetTextValue(ctxDetails.rendered.trim(), 16_000);
+    ctxMissing.push(...ctxDetails.missingVariables);
+    ctxResolved.push(...ctxDetails.resolvedVariables);
+  }
+  const tpl = opts.node.promptTemplate || "{{goal}}";
+  const mainDetails = renderNodePromptDetailed(tpl, opts.goal, opts.outputsById, deps, {
+    ...baseExtra,
+    contextValue: resolvedContextVal,
+  });
+  let rendered = mainDetails.rendered;
+  if (resolvedContextVal && !tpl.includes("{{context}}")) {
+    rendered = `<context>\n${resolvedContextVal}\n</context>\n\n${rendered}`;
+  }
+  rendered = budgetTextValue(rendered, 36_000);
+  const finalPrompt = `${buildPermissionPrefix(opts.node.permissionMode)}${rendered}`;
+  const allResolved = new Map<string, ResolvedVariableEntry>();
+  for (const r of [...ctxResolved, ...mainDetails.resolvedVariables]) allResolved.set(r.token, r);
+  const allMissing = Array.from(new Set([...ctxMissing, ...mainDetails.missingVariables]));
+  return {
+    renderedPrompt: finalPrompt,
+    maskedPrompt: maskSensitiveText(finalPrompt),
+    resolvedVariables: Array.from(allResolved.values()),
+    missingVariables: allMissing,
+  };
 }
 
 export function buildPermissionPrefix(mode?: AcpNodePermissionMode): string {

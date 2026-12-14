@@ -522,7 +522,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
   }, []);
 
   const handleTestNode = useCallback(
-    async (nodeId: string) => {
+    async (nodeId: string, overrides?: { mockUpstreamByNode?: Record<string, string>; mockStructuredByNode?: Record<string, Record<string, unknown>> }) => {
       const targetNode = draft.nodes.find((n) => n.id === nodeId);
       if (!targetNode || testingNodeId) return;
       setSelectedNodeId(nodeId);
@@ -536,7 +536,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
             node: targetNode,
             goal: goal.trim() || "单步试跑测试目标",
             inputs: formInputs,
-            mockUpstream: mockUpstream.trim() || undefined,
+            mockUpstream: mockUpstream.trim() || undefined, ...(overrides ?? {}),
           }),
         });
         const data = (await res.json()) as { ok?: boolean; result?: AcpNodeRunResult; error?: string };
@@ -2047,7 +2047,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
 
               {inspectorTab === "last_run" && (
                 <NodeLastRunTab
-                  node={selectedNode}
+                  node={selectedNode} allNodes={draft.nodes} liveResults={liveResults} goal={goal} formInputs={formInputs}
                   result={selectedResult}
                   liveState={liveStates[selectedNode.id]}
                   liveProgress={liveProgress[selectedNode.id]}
@@ -2087,7 +2087,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
                       toast.success("已固定此产出，下次运行直接复用零消耗");
                     }
                   }}
-                  onTestNode={(id) => void handleTestNode(id)}
+                  onTestNode={(id, ov) => void handleTestNode(id, ov)}
                   onResumeFromNode={handleResumeFromNode}
                   onOpenAdvancedRetry={() => {
                     setInspectorTab("settings");

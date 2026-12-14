@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { buildNodeTestOutputs, getWorkspaceGitSnapshot, previewNodePromptInput } from "../../workflow/index.js";
 import { PayloadTooLargeError, readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 
 /**
@@ -174,6 +175,48 @@ export async function handleAcpWorkflowRoutes(ctx: RouteContext): Promise<boolea
     return true;
   }
 
+  if (method === "POST" && pathname === "/api/acp/node/preview") {
+    try {
+      const body = await readJsonBody(req);
+      const node = body.node as any;
+      const goal = String(body.goal ?? "").trim() || "单步试跑测试目标";
+      const inputs = body.inputs && typeof body.inputs === "object" ? (body.inputs as Record<string, string>) : undefined;
+      const mockUpstream = typeof body.mockUpstream === "string" ? body.mockUpstream : undefined;
+      const mockUpstreamByNode =
+        body.mockUpstreamByNode && typeof body.mockUpstreamByNode === "object"
+          ? (body.mockUpstreamByNode as Record<string, string>)
+          : undefined;
+      const mockStructuredByNode =
+        body.mockStructuredByNode && typeof body.mockStructuredByNode === "object"
+          ? (body.mockStructuredByNode as Record<string, Record<string, unknown>>)
+          : undefined;
+      if (!node || !node.id) {
+        sendJson(res, 400, { ok: false, error: "node with id is required" });
+        return true;
+      }
+      const { outputs, structuredOutputs } = buildNodeTestOutputs({
+        dependsOn: node.dependsOn,
+        mockUpstream,
+        mockUpstreamByNode,
+        mockStructuredByNode,
+      });
+      const root = controller.config.workspaceRoot;
+      const gitSnap = getWorkspaceGitSnapshot(root);
+      const preview = previewNodePromptInput({
+        node,
+        goal,
+        outputsById: outputs,
+        structuredOutputsById: structuredOutputs,
+        inputs,
+        sysContext: { workspace: root, branch: gitSnap.branch, changedFiles: gitSnap.changedFiles },
+      });
+      sendJson(res, 200, { ok: true, preview });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: (err as Error).message });
+    }
+    return true;
+  }
+
   if (method === "POST" && pathname === "/api/acp/node/test") {
     try {
       const body = await readJsonBody(req);
@@ -181,11 +224,26 @@ export async function handleAcpWorkflowRoutes(ctx: RouteContext): Promise<boolea
       const goal = String(body.goal ?? "").trim() || "单步试跑测试目标";
       const inputs = body.inputs && typeof body.inputs === "object" ? (body.inputs as Record<string, string>) : undefined;
       const mockUpstream = typeof body.mockUpstream === "string" ? body.mockUpstream : undefined;
+      const mockUpstreamByNode =
+        body.mockUpstreamByNode && typeof body.mockUpstreamByNode === "object"
+          ? (body.mockUpstreamByNode as Record<string, string>)
+          : undefined;
+      const mockStructuredByNode =
+        body.mockStructuredByNode && typeof body.mockStructuredByNode === "object"
+          ? (body.mockStructuredByNode as Record<string, Record<string, unknown>>)
+          : undefined;
       if (!node || !node.id) {
         sendJson(res, 400, { ok: false, error: "node with id is required" });
         return true;
       }
-      const result = await controller.acpHarness.testNode({ node, goal, inputs, mockUpstream });
+      const result = await controller.acpHarness.testNode({
+        node,
+        goal,
+        inputs,
+        mockUpstream,
+        mockUpstreamByNode,
+        mockStructuredByNode,
+      });
       sendJson(res, 200, { ok: result.status === "done", result });
     } catch (err) {
       if (err instanceof PayloadTooLargeError) {
