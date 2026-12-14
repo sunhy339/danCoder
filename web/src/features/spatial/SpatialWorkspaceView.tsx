@@ -500,6 +500,7 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
           onEdgesChange={onEdgesChange}
           onNodeDragStop={handleNodeDragStop}
           onConnect={onConnect}
+          connectionRadius={32}
           onlyRenderVisibleElements
           fitView
           fitViewOptions={{ padding: 0.18 }}

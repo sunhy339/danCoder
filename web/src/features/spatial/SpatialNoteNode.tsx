@@ -21,15 +21,17 @@ export const SpatialNoteNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ da
   };
 
   return (
-    <div
-      data-selected={selected ? "true" : "false"}
-      className="dc-pane-card relative flex h-[280px] w-[340px] flex-col overflow-hidden !bg-[#fffdf6]"
-    >
+    <div className="relative h-[280px] w-[340px]">
       <Handle
         type="source"
         position={Position.Right}
-        className="!-right-[7px] !h-3.5 !w-3.5 !border-2 !border-white !bg-amber-500 hover:!scale-125"
+        className="!-right-[8px] !z-30 !h-4 !w-4 !cursor-crosshair !border-2 !border-white !bg-amber-500 !shadow-xs hover:!scale-125 hover:!bg-amber-600"
       />
+
+      <div
+        data-selected={selected ? "true" : "false"}
+        className="dc-pane-card flex h-full w-full flex-col overflow-hidden !bg-[#fffdf6]"
+      >
 
       <div className="dc-pane-header cursor-grab active:cursor-grabbing select-none !bg-[#fbf6e4] !border-amber-200/70">
         <div className="flex min-w-0 items-center gap-1.5">
@@ -86,6 +88,7 @@ export const SpatialNoteNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ da
         placeholder="写下需求 PRD、接口规范或报错日志；从右侧拖线连到 Agent 窗口即可自动共享..."
         className="nodrag nopan nowheel min-h-0 flex-1 resize-none bg-transparent p-3 text-[12px] leading-relaxed text-zinc-800 outline-none placeholder:text-amber-900/35"
       />
+      </div>
     </div>
   );
 });

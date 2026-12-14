@@ -60,21 +60,23 @@ export const SpatialAgentNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ d
   const isTerminalOnly = win.kind === "terminal";
 
   return (
-    <div
-      data-selected={selected ? "true" : "false"}
-      className="dc-pane-card relative flex h-[410px] w-[500px] flex-col overflow-hidden"
-    >
-      {/* Left/Right Handoff Handles */}
+    <div className="relative h-[410px] w-[500px]">
+      {/* Left/Right Handoff Handles outside overflow-hidden so dragging works cleanly */}
       <Handle
         type="target"
         position={Position.Left}
-        className="!-left-[7px] !h-3.5 !w-3.5 !border-2 !border-white !bg-zinc-400 hover:!scale-125 hover:!bg-zinc-900"
+        className="!-left-[8px] !z-30 !h-4 !w-4 !cursor-crosshair !border-2 !border-white !bg-zinc-400 !shadow-xs hover:!scale-125 hover:!bg-zinc-900"
       />
       <Handle
         type="source"
         position={Position.Right}
-        className="!-right-[7px] !h-3.5 !w-3.5 !border-2 !border-white !bg-zinc-400 hover:!scale-125 hover:!bg-zinc-900"
+        className="!-right-[8px] !z-30 !h-4 !w-4 !cursor-crosshair !border-2 !border-white !bg-zinc-500 !shadow-xs hover:!scale-125 hover:!bg-zinc-900"
       />
+
+      <div
+        data-selected={selected ? "true" : "false"}
+        className="dc-pane-card flex h-full w-full flex-col overflow-hidden"
+      >
 
       {/* Quiet Drag Header (Orca + TermCanvas) */}
       <div className="dc-pane-header cursor-grab active:cursor-grabbing select-none">
@@ -314,6 +316,7 @@ export const SpatialAgentNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ d
           </div>
         )}
       </div>
+    </div>
     </div>
   );
 });
