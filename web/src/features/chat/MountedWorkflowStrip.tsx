@@ -1,5 +1,5 @@
 import React from "react";
-import { Loader2, Sparkles, Workflow, X } from "lucide-react";
+import { Loader2, Workflow, X } from "lucide-react";
 import { Dropdown } from "../../components/Dropdown";
 import { EngineSwitcherBar } from "./EngineSwitcherBar";
 
@@ -48,7 +48,6 @@ export const MountedWorkflowStrip: React.FC<MountedWorkflowStripProps> = ({
   onOpenWorkflowPane,
   mountedAcpAgent,
   onSelectAcpAgent,
-  onClearAcpAgent,
   mountedWorkflow,
   mountedStartFields,
   mountedWfInputs,
@@ -107,27 +106,6 @@ export const MountedWorkflowStrip: React.FC<MountedWorkflowStripProps> = ({
             );
           })}
         </div>
-      </div>
-    )}
-
-    {/* Mounted Standalone ACP Agent Strip */}
-    {mountedAcpAgent && (
-      <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-amber-200/90 bg-amber-50/50 px-3 py-1.5">
-        <div className="flex min-w-0 items-center gap-1.5 text-[12px] font-semibold text-amber-900">
-          <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-          <span className="truncate">单独 ACP 模式：{mountedAcpAgent.name}</span>
-          <span className="shrink-0 font-mono text-[10px] font-normal text-amber-700">
-            /acp run {mountedAcpAgent.id}
-          </span>
-        </div>
-        <button
-          type="button"
-          title="退出 ACP 单步模式"
-          onClick={onClearAcpAgent}
-          className="rounded-md p-0.5 text-amber-500 hover:bg-amber-100 hover:text-amber-800 cursor-pointer"
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
       </div>
     )}
 

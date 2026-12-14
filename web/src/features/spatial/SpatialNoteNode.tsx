@@ -73,7 +73,10 @@ export const SpatialNoteNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ da
           )}
           <button
             type="button"
-            onClick={() => onDeleteWindow(win.id)}
+            onClick={(e) => {
+              e.stopPropagation();
+              onDeleteWindow(win.id);
+            }}
             title="删除便签"
             className="rounded p-1 text-amber-700/60 hover:bg-amber-100 hover:text-rose-600 cursor-pointer"
           >

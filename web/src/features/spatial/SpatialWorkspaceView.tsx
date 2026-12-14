@@ -15,6 +15,7 @@ import {
   type Node,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import { DeletableEdge } from "../workflow/canvas/DeletableEdge";
 import { SpatialAgentNode } from "./SpatialAgentNode";
 import { SpatialNoteNode } from "./SpatialNoteNode";
 import { SpatialToolbar } from "./SpatialToolbar";
@@ -93,6 +94,7 @@ function loadScene(): PersistedScene {
 }
 
 const nodeTypes = { spatialAgent: SpatialAgentNode, spatialNote: SpatialNoteNode };
+const edgeTypes = { deletable: DeletableEdge };
 
 interface SpatialWorkspaceInnerProps {
   onSwitchClassic: () => void;
@@ -430,11 +432,47 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
     );
   }, []);
 
+  const handleDeleteEdge = useCallback(
+    (source: string, target: string) => {
+      setEdges((eds) => eds.filter((e) => !(e.source === source && e.target === target)));
+    },
+    [setEdges],
+  );
+
+  const handleNodesDelete = useCallback(
+    (deleted: Node[]) => {
+      const ids = new Set(deleted.map((n) => n.id));
+      if (ids.size === 0) return;
+      setWindows((prev) => prev.filter((w) => !ids.has(w.id)));
+      setEdges((eds) => eds.filter((e) => !ids.has(e.source) && !ids.has(e.target)));
+    },
+    [setEdges],
+  );
+
   const onConnect = useCallback((conn: Connection) => {
     setEdges((eds) =>
-      addEdge({ ...conn, style: { stroke: "#71717a", strokeWidth: 1.8 } }, eds),
+      addEdge(
+        {
+          ...conn,
+          type: "deletable",
+          style: { stroke: "#71717a", strokeWidth: 1.8 },
+          data: { onDeleteEdge: handleDeleteEdge },
+        },
+        eds,
+      ),
     );
-  }, [setEdges]);
+  }, [setEdges, handleDeleteEdge]);
+
+  const decoratedEdges = useMemo(
+    () =>
+      edges.map((e) => ({
+        ...e,
+        type: "deletable",
+        style: e.style ?? { stroke: "#71717a", strokeWidth: 1.8 },
+        data: { ...(e.data ?? {}), onDeleteEdge: handleDeleteEdge },
+      })),
+    [edges, handleDeleteEdge],
+  );
 
   const computedNodes: Node<SpatialAgentNodeData>[] = useMemo(
     () =>
@@ -494,9 +532,11 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
       <div className="min-h-0 flex-1">
         <ReactFlow
           nodes={rfNodes}
-          edges={edges}
+          edges={decoratedEdges}
           nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
           onNodesChange={onNodesChange}
+          onNodesDelete={handleNodesDelete}
           onEdgesChange={onEdgesChange}
           onNodeDragStop={handleNodeDragStop}
           onConnect={onConnect}
