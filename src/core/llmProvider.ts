@@ -9,78 +9,23 @@ import type {
   ToolCall,
 } from "../contracts/types.js";
 import { closeProviderReader, providerFetch, ProviderLimitError } from "./providerFetch.js";
+import {
+  ContextLengthExceededError,
+  ProviderHTTPError,
+  isFallbackEligibleError,
+  isMaxOutputTokensFinish,
+  isRetryableStreamError,
+  parseProviderContextLimit,
+} from "./providerErrors.js";
 
-const MIN_LEARNED_CONTEXT_TOKENS = 4_000;
-const MAX_LEARNED_CONTEXT_TOKENS = 2_000_000;
-
-/**
- * Extracts a provider-reported context token ceiling from standard 400/413 overflow error messages
- * (e.g. OpenAI "maximum context length is 128000 tokens", Anthropic "215000 tokens > 200000 maximum",
- * Gemini "maximum number of tokens allowed (131072)"). Returns null when no trustworthy limit is present.
- */
-export function parseProviderContextLimit(errorMessage: string): number | null {
-  if (!errorMessage) return null;
-  const patterns: RegExp[] = [
-    /maximum context length(?:\s+is|\s*:|\s+of)?\s*([\d,]+)\s*tokens?/i,
-    /max(?:imum)?\s+(?:input\s+|prompt\s+)?context\s*(?:window|length|size|tokens?)(?:\s+is|\s*:|\s+of)?\s*([\d,]+)/i,
-    /tokens?\s*>\s*([\d,]+)\s*maximum/i,
-    /exceeds?\s+(?:the\s+)?max(?:imum)?(?:\s+number\s+of)?\s*(?:input\s+|prompt\s+|context\s+)?tokens?(?:\s+allowed)?\s*\(?([\d,]+)\)?/i,
-    /(?:context|token)\s+limit(?:\s+is|\s+of|\s*:)?\s*([\d,]+)\s*tokens?/i,
-  ];
-  for (const re of patterns) {
-    const match = errorMessage.match(re);
-    if (!match?.[1]) continue;
-    const parsed = Number.parseInt(match[1].replace(/,/g, ""), 10);
-    if (
-      Number.isFinite(parsed) &&
-      parsed >= MIN_LEARNED_CONTEXT_TOKENS &&
-      parsed <= MAX_LEARNED_CONTEXT_TOKENS
-    ) {
-      return parsed;
-    }
-  }
-  return null;
-}
-
-export class ContextLengthExceededError extends Error {
-  readonly reportedContextLimit?: number;
-
-  constructor(message: string) {
-    super(message);
-    this.name = "ContextLengthExceededError";
-    const parsed = parseProviderContextLimit(message);
-    if (parsed !== null) {
-      this.reportedContextLimit = parsed;
-    }
-  }
-}
-
-export function isMaxOutputTokensFinish(finishReason?: string): boolean {
-  if (!finishReason) return false;
-  const norm = finishReason.trim().toLowerCase();
-  return norm === "length" || norm === "max_tokens" || norm === "max_output_tokens";
-}
-
-export function isFallbackEligibleError(err: unknown): boolean {
-  if (err instanceof ContextLengthExceededError) return false;
-  if (err instanceof ProviderHTTPError) {
-    if (err.status === 503 || err.status === 529 || err.status === 502) return true;
-  }
-  const msg = err instanceof Error ? err.message : String(err ?? "");
-  return /(503|529|model_not_available|overloaded|service[_\s-]?unavailable|temporarily unavailable|当前模型暂时不可用)/i.test(
-    msg,
-  );
-}
-
-export class ProviderHTTPError extends Error {
-  constructor(
-    public readonly status: number,
-    message: string,
-  ) {
-    super(`HTTP ${status}: ${message}`);
-    this.name = "ProviderHTTPError";
-  }
-}
+export {
+  ContextLengthExceededError,
+  ProviderHTTPError,
+  isFallbackEligibleError,
+  isMaxOutputTokensFinish,
+  isRetryableStreamError,
+  parseProviderContextLimit,
+};
 
 const MAX_RETRY_AFTER_MS = 30_000;
 

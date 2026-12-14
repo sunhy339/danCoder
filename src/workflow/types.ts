@@ -50,6 +50,8 @@ export interface AcpWorkflowNode {
   timeoutMs?: number;
   /** Automatic retries on failure (0..3). */
   retries?: number;
+  /** Optional max ReAct tool-use steps for built-in DanCoder agent nodes (default 24 for write, 12 for readonly). */
+  maxSteps?: number;
   /** Optional relative/absolute working directory override. */
   cwd?: string;
   /** When true, runs this node inside an isolated Git worktree branch to prevent parallel write conflicts. */
@@ -198,10 +200,27 @@ export type LocalDanCoderRunner = (
     model?: string;
     cwd?: string;
     permissionMode?: AcpNodePermissionMode;
+    maxSteps?: number;
     images?: ImageAttachment[];
     onProgress?: (message: string) => void;
   },
-) => Promise<{ text: string; sessionId?: string }>;
+) => Promise<{
+  text: string;
+  sessionId?: string;
+  aborted?: boolean;
+  usage?: {
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens: number;
+    cachedTokens?: number;
+  };
+  steps?: number;
+  toolCalls?: number;
+  toolErrors?: number;
+  model?: string;
+  provider?: string;
+  ttftMs?: number;
+}>;
 
 export type LocalToolRunner = (
   toolName: string,

@@ -22,7 +22,9 @@ import {
   ContextLengthExceededError,
   isFallbackEligibleError,
   isMaxOutputTokensFinish,
+  isRetryableStreamError,
 } from "./llmProvider.js";
+import { runEmergencyCompactOrTruncate, sleepWithAbort } from "./reactRecovery.js";
 
 import type { StreamingToolRunner } from "../tools/streamingToolExecutor.js";
 import { enforceBatchToolResultBudget } from "../tools/outputGuard.js";
@@ -65,16 +67,13 @@ export const REPEAT_FAILURE_CIRCUIT_BREAKER_THRESHOLD = 2;
 function stableJsonStringify(value: unknown): string {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map((v) => stableJsonStringify(v)).join(",")}]`;
-  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
-    a.localeCompare(b),
-  );
+  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b));
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableJsonStringify(v)}`).join(",")}}`;
 }
 
 export function computeSingleCallKey(call: Pick<ToolCall, "name" | "arguments">): string {
   const canonical = resolveCanonicalToolName(call.name);
-  const raw = `${canonical}:${stableJsonStringify(call.arguments ?? {})}`;
-  return `${canonical}:${crypto.createHash("sha1").update(raw).digest("hex").slice(0, 12)}`;
+  return `${canonical}:${crypto.createHash("sha1").update(`${canonical}:${stableJsonStringify(call.arguments ?? {})}`).digest("hex").slice(0, 12)}`;
 }
 
 /**
@@ -276,6 +275,7 @@ export class ReActLoop {
     let emergencyCompacted = false;
     let stripImagesForTurn = false;
     let emptyRetryCount = 0;
+    let streamStallRetryCount = 0;
     let maxOutputTokensRecoveryCount = 0;
     let baselineModel = this.config.model;
     let activeModelOverride: string | undefined;
@@ -590,32 +590,25 @@ export class ReActLoop {
               emergencyCompacted = true;
               transitions.push("reactive_compact_retry");
               if (streamedAnyToUI || discardedCallIds.length > 0) {
-                this.eventBus.emit({
-                  type: "stream_reset",
-                  reason: "reactive_compact",
-                  discardedCallIds: discardedCallIds.length > 0 ? discardedCallIds : undefined,
-                });
+                this.eventBus.emit({ type: "stream_reset", reason: "reactive_compact", discardedCallIds: discardedCallIds.length > 0 ? discardedCallIds : undefined });
               }
               this.emitStatus("compacting", step, built.estimatedTokens, activeModelOverride);
-              this.eventBus.emit({
-                type: "system_notice",
-                level: "warn",
-                message: "上下文窗口超限（HTTP 400/413），正在触发紧急压缩并重试...",
-              });
+              this.eventBus.emit({ type: "system_notice", level: "warn", message: "上下文窗口超限（HTTP 400/413），正在触发紧急压缩并重试..." });
               const preCompactHint = await this.onBeforeCompact?.("emergency").catch(() => undefined);
-              await this.contextManager.compact(
-                session,
-                this.provider,
-                preCompactHint,
-                abortSignal,
-                this.getDurableAnchor?.(),
-                this.getRecentFilePaths?.(),
-                true,
-              );
+              await runEmergencyCompactOrTruncate({ contextManager: this.contextManager, session, provider: this.provider, workspaceRoot: this.config.workspaceRoot, eventBus: this.eventBus, preCompactHint, abortSignal, durableAnchor: this.getDurableAnchor?.() ?? undefined, recentFilePaths: this.getRecentFilePaths?.() });
               this.onCompacted?.(session.getRecordCount(), step);
               step -= 1;
               continue;
             }
+          }
+          // Transient mid-stream stall / network drop retry before failing over or aborting
+          if (!abortSignal.aborted && streamStallRetryCount < 2 && isRetryableStreamError(err)) {
+            streamStallRetryCount += 1;
+            if (streamedAnyToUI || discardedCallIds.length > 0) this.eventBus.emit({ type: "stream_reset", reason: "model_fallback", discardedCallIds: discardedCallIds.length > 0 ? discardedCallIds : undefined });
+            this.eventBus.emit({ type: "system_notice", level: "warn", message: `模型流式响应异常/超时，正在自动重试（第 ${streamStallRetryCount}/2 次）...` });
+            await sleepWithAbort(1500 * streamStallRetryCount, abortSignal);
+            step -= 1;
+            continue;
           }
           // Automatic Model Fallback ONLY when user explicitly configured `fallbackModel` (never silently downgrade main coding turns to `fastModel`)
           const currentEffectiveModel = activeModelOverride || this.config.model;
@@ -651,6 +644,7 @@ export class ReActLoop {
         }
 
         // Confirm any pending learned provider context limit now that the compacted retry succeeded
+        streamStallRetryCount = 0;
         if (pendingLearnedContextLimit) {
           this.contextManager.learnProviderContextLimit(
             pendingLearnedContextLimit.model,

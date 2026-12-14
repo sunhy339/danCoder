@@ -2,54 +2,27 @@ import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { AcpAgentConfig } from "../contracts/types.js";
+import {
+  ACP_PROTOCOL_VERSION,
+  AcpTimeoutError,
+  type AcpPromptResult,
+  type AcpSessionUpdateEvent,
+  type AcpUpdateKind,
+  type JsonRpcNotification,
+  type JsonRpcRequest,
+  type JsonRpcResponse,
+} from "./acpProtocolTypes.js";
 
-export const ACP_PROTOCOL_VERSION = 1;
-
-export interface JsonRpcRequest {
-  jsonrpc: "2.0";
-  id: string | number;
-  method: string;
-  params?: Record<string, unknown>;
-}
-
-export interface JsonRpcNotification {
-  jsonrpc: "2.0";
-  method: string;
-  params?: Record<string, unknown>;
-}
-
-export interface JsonRpcResponse {
-  jsonrpc: "2.0";
-  id: string | number;
-  result?: unknown;
-  error?: { code: number; message: string; data?: unknown };
-}
-
-export type AcpUpdateKind =
-  | "agent_message_chunk"
-  | "agent_thought_chunk"
-  | "tool_call"
-  | "tool_call_update"
-  | "plan"
-  | "other";
-
-export interface AcpSessionUpdateEvent {
-  sessionId: string;
-  kind: AcpUpdateKind;
-  text?: string;
-  toolName?: string;
-  status?: string;
-  raw: Record<string, unknown>;
-}
-
-export interface AcpPromptResult {
-  sessionId: string;
-  stopReason: string;
-  text: string;
-  thoughts: string;
-  toolEvents: Array<{ toolName: string; status: string }>;
-  durationMs: number;
-}
+export {
+  ACP_PROTOCOL_VERSION,
+  AcpTimeoutError,
+  type AcpPromptResult,
+  type AcpSessionUpdateEvent,
+  type AcpUpdateKind,
+  type JsonRpcNotification,
+  type JsonRpcRequest,
+  type JsonRpcResponse,
+};
 
 function killAcpProcessTree(proc: ChildProcessWithoutNullStreams | null): void {
   if (!proc) return;
@@ -276,6 +249,22 @@ export class AcpClient {
         toolEvents,
         durationMs: Date.now() - startMs,
       };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/timed out/i.test(msg)) {
+        // Immediately notify external ACP agent to stop mutating the workspace
+        try {
+          this.notify("session/cancel", { sessionId });
+        } catch {
+          // ignore best-effort cancel failure
+        }
+        throw new AcpTimeoutError(msg, {
+          partialText: accText.trim(),
+          toolEvents: [...toolEvents],
+          timeoutMs,
+        });
+      }
+      throw err;
     } finally {
       off();
       opts?.abortSignal?.removeEventListener("abort", onAbort);

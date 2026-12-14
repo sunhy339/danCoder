@@ -71,10 +71,13 @@ export class WorkflowStore {
   }
 
   persistRunReport(report: AcpPipelineRunReport): void {
+    const dir = this.getRunsDir();
+    const targetPath = path.join(dir, `${report.runId}.json`);
+    const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
     try {
-      const dir = this.getRunsDir();
       fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(path.join(dir, `${report.runId}.json`), JSON.stringify(report, null, 2), "utf8");
+      fs.writeFileSync(tmpPath, JSON.stringify(report, null, 2), "utf8");
+      fs.renameSync(tmpPath, targetPath);
       const files = fs
         .readdirSync(dir)
         .filter((f) => f.endsWith(".json"))
@@ -89,8 +92,50 @@ export class WorkflowStore {
         }
       }
     } catch {
-      // non-fatal
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // ignore cleanup failure
+      }
     }
+  }
+
+  getRunReport(runId: string): AcpPipelineRunReport | null {
+    const cleanId = runId.trim().replace(/[^a-zA-Z0-9_-]/g, "");
+    if (!cleanId) return null;
+    const file = path.join(this.getRunsDir(), `${cleanId}.json`);
+    if (!fs.existsSync(file)) return null;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as AcpPipelineRunReport;
+      if (parsed?.runId && Array.isArray(parsed.nodes)) return parsed;
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Builds pinnedOutputs & pinnedStructuredOutputs from a previous (crashed or partial)
+   * run report so completed nodes are reused cleanly on resume without re-running them.
+   */
+  buildResumePinnedMaps(report: AcpPipelineRunReport): {
+    pinnedOutputs: Record<string, string>;
+    pinnedStructuredOutputs: Record<string, Record<string, unknown>>;
+    completedNodeIds: string[];
+  } {
+    const pinnedOutputs: Record<string, string> = {};
+    const pinnedStructuredOutputs: Record<string, Record<string, unknown>> = {};
+    const completedNodeIds: string[] = [];
+    for (const node of report.nodes) {
+      if (node.status === "done") {
+        completedNodeIds.push(node.nodeId);
+        pinnedOutputs[node.nodeId] = node.output ?? "";
+        if (node.outputs && typeof node.outputs === "object") {
+          pinnedStructuredOutputs[node.nodeId] = { ...node.outputs };
+        }
+      }
+    }
+    return { pinnedOutputs, pinnedStructuredOutputs, completedNodeIds };
   }
 
   listRunHistory(limit = 25): AcpPipelineRunReport[] {

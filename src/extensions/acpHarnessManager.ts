@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AcpAgentConfig, ImageAttachment, LLMProvider, ToolDefinition } from "../contracts/types.js";
-import { AcpClient, type AcpPromptResult, type AcpSessionUpdateEvent } from "./acpProtocol.js";
+import { AcpClient, AcpTimeoutError, type AcpPromptResult, type AcpSessionUpdateEvent } from "./acpProtocol.js";
 import {
   BUILTIN_ACP_WORKFLOWS,
   DEFAULT_ACP_AGENTS,
@@ -253,6 +253,7 @@ export class AcpHarnessManager {
       provider?: string;
       model?: string;
       permissionMode?: AcpNodePermissionMode;
+      maxSteps?: number;
       images?: ImageAttachment[];
       abortSignal?: AbortSignal;
       onUpdate?: (ev: AcpSessionUpdateEvent) => void;
@@ -273,23 +274,14 @@ export class AcpHarnessManager {
         throw new Error("Local DanCoder runner is not attached to AcpHarnessManager.");
       }
       const startMs = Date.now();
-      const localSignal = opts?.abortSignal ? AbortSignal.any([opts.abortSignal, AbortSignal.timeout(opts?.timeoutMs ?? cfg.timeoutMs ?? 300_000)]) : AbortSignal.timeout(opts?.timeoutMs ?? cfg.timeoutMs ?? 300_000);
-      const res = await this.localRunner(prompt, localSignal, {
-        provider: opts?.provider,
-        model: opts?.model,
-        cwd: opts?.cwd,
-        permissionMode: opts?.permissionMode,
-        images: opts?.images,
-        onProgress: opts?.onProgress,
-      });
-      return {
-        sessionId: res.sessionId ?? "dancoder-local",
-        stopReason: opts?.abortSignal?.aborted ? "cancelled" : "end_turn",
-        text: res.text,
-        thoughts: "",
-        toolEvents: [],
-        durationMs: Date.now() - startMs,
-      };
+      const effectiveTimeoutMs = opts?.timeoutMs ?? cfg.timeoutMs ?? 300_000;
+      const timeoutSignal = AbortSignal.timeout(effectiveTimeoutMs);
+      const localSignal = opts?.abortSignal ? AbortSignal.any([opts.abortSignal, timeoutSignal]) : timeoutSignal;
+      const res = await this.localRunner(prompt, localSignal, { provider: opts?.provider, model: opts?.model, cwd: opts?.cwd, permissionMode: opts?.permissionMode, maxSteps: opts?.maxSteps, images: opts?.images, onProgress: opts?.onProgress });
+      if (timeoutSignal.aborted && !opts?.abortSignal?.aborted) {
+        throw new AcpTimeoutError(`DanCoder local node timed out after ${effectiveTimeoutMs}ms`, { partialText: res.text, toolEvents: [], timeoutMs: effectiveTimeoutMs });
+      }
+      return { sessionId: res.sessionId ?? "dancoder-local", stopReason: opts?.abortSignal?.aborted ? "cancelled" : "end_turn", text: res.text, thoughts: "", toolEvents: [], durationMs: Date.now() - startMs, usage: res.usage, steps: res.steps, toolCalls: res.toolCalls, toolErrors: res.toolErrors, model: res.model, provider: res.provider, ttftMs: res.ttftMs };
     }
 
     const effectiveCwd = opts?.cwd ?? this.workspaceRoot;
@@ -425,6 +417,7 @@ export class AcpHarnessManager {
     opts.emit?.({ type: "node_start", nodeId: node.id, name: node.name, agent: kind === "agent" ? node.agent : kind });
 
     let lastError = "";
+    let lastPartialOutput = "";
     let lastRenderedInput = "";
     const clipInput = (s: string): string => (s.length > 8000 ? `${s.slice(0, 8000)}\n...(输入已截断)` : s);
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -797,6 +790,7 @@ export class AcpHarnessManager {
           provider: node.provider,
           model: node.model,
           permissionMode: node.permissionMode,
+          maxSteps: node.maxSteps,
           images: attachedImages.length > 0 ? attachedImages : undefined,
           abortSignal: opts.abortSignal,
           onUpdate: (ev) => {
@@ -824,6 +818,7 @@ export class AcpHarnessManager {
         return doneRes;
       } catch (err) {
         lastError = (err as Error).message;
+        if (err instanceof AcpTimeoutError && err.partialText) lastPartialOutput = err.partialText;
         const errInfo = classifyWorkflowError(lastError);
         if (
           opts.abortSignal?.aborted ||
@@ -890,6 +885,7 @@ export class AcpHarnessManager {
           provider: fallbackAgent === "dancoder" ? node.provider : undefined,
           model: fallbackAgent === "dancoder" ? node.model : undefined,
           permissionMode: node.permissionMode,
+          maxSteps: node.maxSteps,
           images: fbImages.length > 0 ? fbImages : undefined,
           abortSignal: opts.abortSignal,
           onUpdate: (ev) => {
@@ -899,36 +895,7 @@ export class AcpHarnessManager {
         });
         const gitSnap = isPureChat ? { branch: "", changedFiles: [], diff: "" } : getWorkspaceGitDelta(cwd, preSnap);
         const durationMs = Date.now() - nodeStart;
-        const doneRes: AcpNodeRunResult = {
-          nodeId: node.id,
-          name: node.name,
-          agent: `${node.agent}→${fallbackAgent}`,
-          status: "done",
-          renderedInput: lastRenderedInput,
-          progressLogs: progressLogs.length > 0 ? progressLogs : undefined,
-          output: res.text,
-          outputs: isPureChat
-            ? {
-                text: res.text,
-                duration_ms: durationMs,
-                fallback_used: true,
-                primary_error: primaryErr,
-                isSuccess: true,
-                errorBody: "",
-              }
-            : {
-                text: res.text,
-                changed_files: gitSnap.changedFiles,
-                git_diff: gitSnap.diff,
-                duration_ms: durationMs,
-                fallback_used: true,
-                primary_error: primaryErr,
-                isSuccess: true,
-                errorBody: "",
-              },
-          durationMs,
-          sessionId: res.sessionId,
-        };
+        const doneRes: AcpNodeRunResult = enrichAgentNodeResult({ nodeId: node.id, name: node.name, agent: `${node.agent}→${fallbackAgent}`, status: "done", renderedInput: lastRenderedInput, progressLogs: progressLogs.length > 0 ? progressLogs : undefined, output: res.text, outputs: isPureChat ? { text: res.text, duration_ms: durationMs, fallback_used: true, primary_error: primaryErr, isSuccess: true, errorBody: "" } : { text: res.text, changed_files: gitSnap.changedFiles, git_diff: gitSnap.diff, duration_ms: durationMs, fallback_used: true, primary_error: primaryErr, isSuccess: true, errorBody: "" }, durationMs, sessionId: res.sessionId }, preparedCwd);
         opts.emit?.({ type: "node_done", result: doneRes });
         return doneRes;
       } catch (fbErr) {
@@ -945,8 +912,8 @@ export class AcpHarnessManager {
       status: "error",
       renderedInput: lastRenderedInput || undefined,
       progressLogs: progressLogs.length > 0 ? progressLogs : undefined,
-      output: "",
-      outputs: { text: "", isSuccess: false, errorBody: errMsg },
+      output: lastPartialOutput,
+      outputs: { text: lastPartialOutput, isSuccess: false, errorBody: errMsg },
       error: errMsg,
       ...lastPreparedWorktree,
       durationMs: Date.now() - nodeStart,

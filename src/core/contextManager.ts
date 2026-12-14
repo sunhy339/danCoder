@@ -868,34 +868,20 @@ export class ContextManager {
       }
     }
 
-    if (abortSignal?.aborted) {
-      throw new Error("Compaction aborted.");
-    }
-
+    if (abortSignal?.aborted) throw new Error("Compaction aborted.");
     let finalSummary = extractStructuredCompactSummary(rawSummary);
-    if (!finalSummary) {
-      throw new Error("Compaction failed: summary model returned empty text.");
-    }
-    if (durableAnchor && durableAnchor.trim()) {
-      finalSummary = `${finalSummary}\n\n${durableAnchor.trim()}`;
-    }
+    if (!finalSummary) throw new Error("Compaction failed: summary model returned empty text.");
+    if (durableAnchor?.trim()) finalSummary = `${finalSummary}\n\n${durableAnchor.trim()}`;
     if (recentFilePaths && recentFilePaths.length > 0) {
-      const restored = buildPostCompactFileRestoreSection(
-        recentFilePaths,
-        this.config.workspaceRoot,
-      );
-      if (restored) {
-        finalSummary = `${finalSummary}\n\n${restored}`;
-      }
+      const restored = buildPostCompactFileRestoreSection(recentFilePaths, this.config.workspaceRoot);
+      if (restored) finalSummary = `${finalSummary}\n\n${restored}`;
     }
-    if (session.jsonlPath) {
-      finalSummary = `${finalSummary}\n\nFull pre-compaction transcript on disk (readable if exact earlier wording or output is needed): ${session.jsonlPath}`;
-    }
-    if (isAutoCompact) {
-      finalSummary = `${finalSummary}\n\nAuto-compaction completed mid-turn: resume directly from where you left off without greeting, recapping the summary, or asking the user whether to continue.`;
-    }
+    if (session.jsonlPath) finalSummary = `${finalSummary}\n\nFull pre-compaction transcript on disk (readable if exact earlier wording or output is needed): ${session.jsonlPath}`;
+    if (isAutoCompact) finalSummary = `${finalSummary}\n\nAuto-compaction completed mid-turn: resume directly from where you left off without greeting, recapping the summary, or asking the user whether to continue.`;
     await session.appendSummaryAnchorAsync(finalSummary);
     this.frozenMaskStates.delete(session.sessionId);
     return finalSummary;
   }
+
+  resetMaskState(sessionId: string): void { this.frozenMaskStates.delete(sessionId); }
 }

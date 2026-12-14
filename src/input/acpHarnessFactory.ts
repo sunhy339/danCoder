@@ -1,7 +1,14 @@
 import path from "node:path";
 import type { DanCoderConfig, LLMProvider, PermissionMode, SandboxBackend } from "../contracts/types.js";
 import type { AgentEventBus } from "../core/eventBus.js";
-import { collectAssistantStep } from "../core/llmProvider.js";
+import {
+  collectAssistantStep,
+  ContextLengthExceededError,
+  isFallbackEligibleError,
+  isRetryableStreamError,
+} from "../core/llmProvider.js";
+import { trimWorkflowMessages } from "../core/contextRecovery.js";
+import { sleepWithAbort } from "../core/reactRecovery.js";
 import { createBuiltinTools } from "../tools/builtinTools.js";
 import { FileStateTracker } from "../tools/fileStateTracker.js";
 import { HookEngine } from "../tools/hookEngine.js";
@@ -128,9 +135,105 @@ export function createAcpHarnessManagerForController(
         },
       ];
 
-      const maxSteps = isPureChat ? 1 : isReadOnly ? 8 : 14;
+      const defaultMaxSteps = isPureChat ? 1 : isReadOnly ? 12 : 24;
+      const maxSteps =
+        typeof opts?.maxSteps === "number" && Number.isFinite(opts.maxSteps)
+          ? Math.max(1, Math.min(60, Math.floor(opts.maxSteps)))
+          : defaultMaxSteps;
+      const cacheKey = `wf_${host.getSessionId()}_${opts?.cwd ? path.basename(opts.cwd) : "root"}`;
+      let activeModel = targetModel;
       let lastText = "";
       let hitStepLimitWithTools = false;
+      let executedSteps = 0;
+      let totalToolCalls = 0;
+      let totalToolErrors = 0;
+      let firstTtftMs: number | undefined;
+      const totalUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0 };
+      const callFailCounts = new Map<string, number>();
+      let lastCallSig = "";
+      let repeatCallSigCount = 0;
+
+      const addStepUsage = (u?: { promptTokens: number; completionTokens: number; totalTokens: number; cachedTokens?: number }) => {
+        if (!u) return;
+        totalUsage.promptTokens += u.promptTokens || 0;
+        totalUsage.completionTokens += u.completionTokens || 0;
+        totalUsage.totalTokens += u.totalTokens || 0;
+        totalUsage.cachedTokens += u.cachedTokens || 0;
+      };
+
+      const runStreamWithRecovery = async (
+        prefix: string,
+        tools: typeof toolSchemas,
+        stepIdx: number,
+      ) => {
+        const callStart = Date.now();
+        let firstTokenAt: number | undefined;
+        let stallRetries = 0;
+        for (;;) {
+          try {
+            const step = await collectAssistantStep(
+              targetProvider.stream({
+                model: activeModel,
+                reasoningEffort: cfg.reasoningEffort,
+                stablePrefix: prefix,
+                messages,
+                tools,
+                promptCacheKey: cacheKey,
+                abortSignal,
+              }),
+              {
+                onText: (d) => {
+                  if (d && firstTokenAt === undefined) firstTokenAt = Date.now();
+                },
+                onThinking: (d) => {
+                  if (d && firstTokenAt === undefined) firstTokenAt = Date.now();
+                },
+              },
+              abortSignal,
+            );
+            if (firstTtftMs === undefined && firstTokenAt !== undefined) {
+              firstTtftMs = firstTokenAt - callStart;
+            }
+            addStepUsage(step.usage);
+            return step;
+          } catch (err) {
+            if (abortSignal?.aborted) throw err;
+            const errMsg = err instanceof Error ? err.message : String(err);
+            // 1. Vision unsupported fallback
+            if (
+              stepIdx === 0 &&
+              messages[0]?.images?.length &&
+              /400|415|image|vision|multimodal|unsupported|not support/i.test(errMsg)
+            ) {
+              opts?.onProgress?.("当前模型不支持视觉图片输入，已自动降级为纯文本重试...");
+              delete messages[0].images;
+              continue;
+            }
+            // 2. Context overflow recovery via deterministic trim
+            if (err instanceof ContextLengthExceededError && trimWorkflowMessages(messages, 60_000)) {
+              opts?.onProgress?.("节点上下文超限，已自动裁剪早期工具输出并重试...");
+              continue;
+            }
+            // 3. Mid-stream stall / transient drop retry (up to 2x)
+            if (stallRetries < 2 && isRetryableStreamError(err)) {
+              stallRetries += 1;
+              opts?.onProgress?.(`流式响应超时/中断，正在自动重试（第 ${stallRetries}/2 次）...`);
+              await sleepWithAbort(1500 * stallRetries, abortSignal);
+              continue;
+            }
+            // 4. Configured fallbackModel failover
+            const fb = (cfg.fallbackModel || "").trim();
+            if (fb && fb !== activeModel && isFallbackEligibleError(err)) {
+              opts?.onProgress?.(`模型「${activeModel}」异常，已自动降级为备用模型「${fb}」...`);
+              activeModel = fb;
+              stallRetries = 0;
+              continue;
+            }
+            throw err;
+          }
+        }
+      };
+
       const stablePrefix = isPureChat
         ? "You are DanCoder executing a PURE-REASONING node (no tools attached) inside a workflow. Answer directly, concisely, and accurately based solely on the provided prompt, attached images (if any), and context."
         : isReadOnly
@@ -139,51 +242,16 @@ export function createAcpHarnessManagerForController(
 
       for (let stepIdx = 0; stepIdx < maxSteps; stepIdx += 1) {
         if (abortSignal?.aborted) break;
+        trimWorkflowMessages(messages, 140_000);
         opts?.onProgress?.(
           isPureChat
-            ? `纯推理生成中 (${targetModel}${messages[0]?.images?.length ? ` · 含 ${messages[0].images.length} 张图` : ""})...`
-            : `第 ${stepIdx + 1}/${maxSteps} 步：模型思考中 (${targetModel})...`,
+            ? `纯推理生成中 (${activeModel}${messages[0]?.images?.length ? ` · 含 ${messages[0].images.length} 张图` : ""})...`
+            : `第 ${stepIdx + 1}/${maxSteps} 步：模型思考中 (${activeModel})...`,
         );
-        let step;
-        try {
-          step = await collectAssistantStep(
-            targetProvider.stream({
-              model: targetModel,
-              reasoningEffort: cfg.reasoningEffort,
-              stablePrefix,
-              messages,
-              tools: toolSchemas,
-              abortSignal,
-            }),
-            {},
-            abortSignal,
-          );
-        } catch (visionErr) {
-          const errMsg = (visionErr as Error).message || String(visionErr);
-          if (
-            stepIdx === 0 &&
-            messages[0]?.images?.length &&
-            /400|415|image|vision|multimodal|unsupported|not support/i.test(errMsg)
-          ) {
-            opts?.onProgress?.("当前模型不支持视觉图片输入，已自动降级为纯文本重试...");
-            delete messages[0].images;
-            step = await collectAssistantStep(
-              targetProvider.stream({
-                model: targetModel,
-                reasoningEffort: cfg.reasoningEffort,
-                stablePrefix,
-                messages,
-                tools: toolSchemas,
-                abortSignal,
-              }),
-              {},
-              abortSignal,
-            );
-          } else {
-            throw visionErr;
-          }
-        }
+        const step = await runStreamWithRecovery(stablePrefix, toolSchemas, stepIdx);
+        executedSteps += 1;
         if (step.text.trim()) lastText = step.text.trim();
+        if (step.aborted || abortSignal?.aborted) break;
         if (!step.toolCalls || step.toolCalls.length === 0) {
           opts?.onProgress?.(`第 ${stepIdx + 1} 步：已生成节点结论`);
           break;
@@ -213,13 +281,42 @@ export function createAcpHarnessManagerForController(
           abortSignal,
         });
         const okCnt = batch.results.filter((r) => !r.isError).length;
+        totalToolCalls += batch.results.length;
+        totalToolErrors += batch.results.length - okCnt;
         opts?.onProgress?.(`工具完成：${okCnt}/${batch.results.length} 成功，继续推理...`);
-        for (const res of batch.results) {
+
+        let repeatedFailureTripped = false;
+        for (let i = 0; i < batch.results.length; i += 1) {
+          const res = batch.results[i];
+          const tc = step.toolCalls[i];
+          const callKey = tc ? `${tc.name}:${JSON.stringify(tc.arguments ?? {})}` : res.callId;
+          if (res.isError) {
+            const c = (callFailCounts.get(callKey) ?? 0) + 1;
+            callFailCounts.set(callKey, c);
+            if (c >= 2) repeatedFailureTripped = true;
+          } else {
+            callFailCounts.delete(callKey);
+          }
           messages.push({
             role: "tool",
             toolCallId: res.callId,
             content: (res.content || "").slice(0, 6000),
           });
+        }
+        const batchSig = step.toolCalls.map((tc) => `${tc.name}:${JSON.stringify(tc.arguments ?? {})}`).join("|");
+        if (batchSig === lastCallSig) {
+          repeatCallSigCount += 1;
+        } else {
+          lastCallSig = batchSig;
+          repeatCallSigCount = 1;
+        }
+        if (repeatedFailureTripped || repeatCallSigCount >= 3) {
+          messages.push({
+            role: "user",
+            content:
+              "注意：检测到重复调用相同工具或连续失败。请立刻更换排查/修改策略，不要重复相同的无效调用；如已完成或无法继续，请直接输出当前结论。",
+          });
+          repeatCallSigCount = 0;
         }
         if (stepIdx === maxSteps - 1) {
           hitStepLimitWithTools = true;
@@ -232,22 +329,26 @@ export function createAcpHarnessManagerForController(
           content:
             "工具调用已达到本节点步数上限。请不再调用任何工具，直接基于以上已收集的所有真实信息，输出完整、清晰、结构化的最终结论。",
         });
-        const finalStep = await collectAssistantStep(
-          targetProvider.stream({
-            model: targetModel,
-            reasoningEffort: cfg.reasoningEffort,
-            stablePrefix:
-              "You are finalizing a workflow node. Synthesize all gathered tool results into a complete, actionable final answer without calling tools.",
-            messages,
-            tools: [],
-            abortSignal,
-          }),
-          {},
-          abortSignal,
+        const finalStep = await runStreamWithRecovery(
+          "You are finalizing a workflow node. Synthesize all gathered tool results into a complete, actionable final answer without calling tools.",
+          [],
+          maxSteps,
         );
+        executedSteps += 1;
         if (finalStep.text.trim()) lastText = finalStep.text.trim();
       }
-      return { text: lastText, sessionId: host.getSessionId() };
+      return {
+        text: lastText,
+        sessionId: host.getSessionId(),
+        aborted: Boolean(abortSignal?.aborted),
+        usage: totalUsage.totalTokens > 0 ? totalUsage : undefined,
+        steps: executedSteps,
+        toolCalls: totalToolCalls,
+        toolErrors: totalToolErrors,
+        model: activeModel,
+        provider: opts?.provider || cfg.protocol || "default",
+        ttftMs: firstTtftMs,
+      };
     },
     {
       runTool: async (toolName, args, abortSignal) => {
