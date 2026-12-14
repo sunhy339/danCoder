@@ -8,7 +8,7 @@ if (!process.versions.electron) {
   const profile = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'dc-bench-'));
   try {
     const child = require('node:child_process').spawnSync(electron,
-      [`--user-data-dir=${profile}`, '--disable-background-networking', '--no-proxy-server', __filename],
+      [`--user-data-dir=${profile}`, '--disable-background-networking', '--no-proxy-server', __filename, ...process.argv.slice(2)],
       { stdio: 'inherit', env: { ...process.env, BENCH_PROFILE: profile, ELECTRON_RUN_AS_NODE: undefined } });
     if (child.error) throw child.error;
     process.exitCode = child.status ?? 1;
@@ -21,7 +21,9 @@ if (!process.versions.electron) {
   app.setPath('userData', workspaceRoot);
   app.setPath('sessionData', workspaceRoot);
   const root = path.resolve(__dirname, '../dist/desktop-ui');
-  const sessions = ['A', 'B'].map(sessionId => ({ sessionId, preview: `Bench-${sessionId}`,
+  const mixed = process.argv.includes('--mixed');
+  const ids = mixed ? ['A', 'B', 'C', 'D'] : ['A', 'B'];
+  const sessions = ids.map(sessionId => ({ sessionId, preview: `Bench-${sessionId}`,
     messageCount: 500, createdAt: Date.now() }));
   const states = Object.fromEntries(sessions.map(({ sessionId }) => [sessionId, {
     workspaceRoot, sessionId, sessions, model: 'mock', baseUrl: '', busy: false,
@@ -61,12 +63,17 @@ if (!process.versions.electron) {
         body = { ok: true, state: states[active] };
       }
       if (route === '/api/bench-stream' && !sent.length) {
-        push({ type: 'status_update', state: 'thinking', step: 1, usage: states[active].usage, maxContextTokens: 100000 });
+        const foreground = active;
+        const streams = mixed ? ids : [foreground];
+        for (const sessionId of streams) push({ sessionId, type: 'status_update', state: 'thinking', step: 1, usage: states[sessionId].usage, maxContextTokens: 100000 });
         const timer = setInterval(() => {
           sent.push(Date.now());
-          push({ type: 'text_delta', delta: ` 本地流式输出 TKN${sent.length}X ` });
+          for (const sessionId of streams) {
+            const tag = sessionId === foreground ? 'TKN' : `BG${sessionId}`;
+            push({ sessionId, type: 'text_delta', delta: ` 本地流式输出 ${tag}${sent.length}X ` });
+          }
           if (sent.length === 200) clearInterval(timer);
-        }, 25);
+        }, mixed ? 10 : 25);
       }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify(body));
@@ -133,6 +140,7 @@ if (!process.versions.electron) {
       last = now;
       for (const key of visible(/TKN\d+X/g)) seen[key] ??= Date.now();
     }
+    if (/BG[A-D]\d+X/.test(box().textContent)) throw Error('Background output leaked into active session');
     const all = box().textContent.match(/TKN\d+X/g) || [];
     return { load, scroll, switches, gaps, seen, complete: all.length === 200 && all.every((x,i) => x === `TKN${i+1}X`), viewport: [innerWidth, innerHeight, devicePixelRatio] };
   }
@@ -157,7 +165,7 @@ if (!process.versions.electron) {
     const pair = rows => [0,1].map(i => stats(rows.map(row => row[i])));
     console.log(JSON.stringify({ electron: process.versions.electron, viewport: r.viewport, units: 'n,p50,p95,max ms; pairs: DOM,+2rAF',
       navigation: pair([r.load]), jumps: pair(r.scroll), switches: pair(r.switches), resumes,
-      sent: sent.length, span: sent.at(-1)-sent[0], complete: r.complete, first: r.seen.TKN1X-sent[0],
+      streams: mixed ? ids.length : 1, sent: sent.length, span: sent.at(-1)-sent[0], complete: r.complete, first: r.seen.TKN1X-sent[0],
       streamDOM: stats(delays), frameGaps: stats(r.gaps) }));
     if (!r.complete || resumes !== 10 || delays.length !== 200) throw Error('Incomplete samples');
   }
