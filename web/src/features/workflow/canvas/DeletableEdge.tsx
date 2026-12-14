@@ -41,7 +41,7 @@ export const DeletableEdge = memo<EdgeProps<Edge<DeletableEdgeData>>>(
           onMouseEnter={() => setHovered(true)}
           onMouseLeave={() => setHovered(false)}
         />
-        {(hovered || selected || data?.branchLabel) && (
+        {(hovered || selected || data?.branchLabel || data?.edgeKind) && (
           <EdgeLabelRenderer>
             <div
               style={{
@@ -65,6 +65,27 @@ export const DeletableEdge = memo<EdgeProps<Edge<DeletableEdgeData>>>(
                 >
                   {data.branchLabel === "True" ? "通过" : data.branchLabel}
                 </span>
+              )}
+              {data?.edgeKind && data?.onToggleEdgeKind && (
+                <button
+                  type="button"
+                  title={
+                    data.edgeKind === "dependency"
+                      ? "执行依赖（参与 ALL/ANY 自动汇合，点击切换为仅传上下文）"
+                      : "仅传上下文（不自动触发，点击切换为执行依赖）"
+                  }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    data.onToggleEdgeKind?.(id);
+                  }}
+                  className={`rounded-full border px-1.5 py-0.5 text-[9.5px] font-medium shadow-2xs cursor-pointer transition-colors ${
+                    data.edgeKind === "dependency"
+                      ? "border-zinc-800 bg-zinc-900 text-white hover:bg-zinc-700"
+                      : "border-sky-200 bg-sky-50/95 text-sky-700 hover:bg-sky-100"
+                  }`}
+                >
+                  {data.edgeKind === "dependency" ? "依赖" : "上下文"}
+                </button>
               )}
               {(hovered || selected) && data?.onDeleteEdge && (
                 <button

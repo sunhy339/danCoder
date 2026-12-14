@@ -8,6 +8,7 @@ import {
   Loader2,
   MessageSquare,
   Send,
+  Square,
   Terminal,
   Trash2,
 } from "lucide-react";
@@ -22,8 +23,10 @@ export const SpatialAgentNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ d
     agentOptions,
     upstreamTitles,
     downstreamCount,
+    convergence,
     onUpdateWindow,
     onRunPrompt,
+    onCancelRun,
     onHandoffToDownstream,
     onSpawnRaceSibling,
     onDeleteWindow,
@@ -201,21 +204,65 @@ export const SpatialAgentNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ d
         </div>
       </div>
 
-      {/* Sub-header: Upstream Handoff / Worktree Branch Strip */}
-      {(upstreamTitles.length > 0 || win.worktreeBranch) && !isTerminalOnly && (
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--dc-pane-divider)] bg-zinc-50/70 px-2.5 py-1 text-[10.5px] text-zinc-500">
+      {/* Sub-header: Upstream Handoff / Convergence Policy / Stale / Version Strip */}
+      {(upstreamTitles.length > 0 || win.worktreeBranch || win.stale || win.lastResult) && !isTerminalOnly && (
+        <div className="nodrag nopan flex items-center justify-between gap-1.5 border-b border-[var(--dc-pane-divider)] bg-zinc-50/70 px-2.5 py-1 text-[10.5px] text-zinc-500">
           <div className="flex min-w-0 items-center gap-1.5 truncate">
             {upstreamTitles.length > 0 && (
               <span className="truncate">
-                承接上游：<strong className="font-medium text-zinc-700">{upstreamTitles.join(" + ")}</strong>
+                上游：<strong className="font-medium text-zinc-700">{upstreamTitles.join(" + ")}</strong>
+              </span>
+            )}
+            {convergence && convergence.totalRequired >= 2 && (
+              <button
+                type="button"
+                title={`当前汇合策略：${convergence.policy}（点击切换 ALL / ANY）· ${convergence.reason}`}
+                onClick={() =>
+                  onUpdateWindow(win.id, { joinPolicy: convergence.policy === "ALL" ? "ANY" : "ALL" })
+                }
+                className="shrink-0 rounded border border-zinc-300 bg-white px-1.5 py-0 text-[9.5px] font-semibold text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+              >
+                {convergence.policy}
+              </button>
+            )}
+            {convergence && convergence.hasDependencyEdges && (
+              <span
+                title={convergence.reason}
+                className={`shrink-0 rounded px-1.5 py-0 text-[9.5px] font-medium ${
+                  convergence.ready
+                    ? "bg-emerald-50 text-emerald-700"
+                    : convergence.blocked
+                      ? "bg-amber-50 text-amber-800"
+                      : "bg-zinc-100 text-zinc-600"
+                }`}
+              >
+                {convergence.ready ? `就绪 ${convergence.satisfiedCount}/${convergence.totalRequired}` : `等待 ${convergence.satisfiedCount}/${convergence.totalRequired}`}
               </span>
             )}
           </div>
-          {win.worktreeBranch && (
-            <span className="shrink-0 rounded bg-emerald-50 px-1.5 py-0.2 font-mono text-[9.5px] text-emerald-700">
-              {win.worktreeBranch}
-            </span>
-          )}
+          <div className="flex shrink-0 items-center gap-1">
+            {win.stale && (
+              <span
+                title={win.staleReason || "上游已重跑，当前结果已过期"}
+                className="rounded bg-amber-100 px-1.5 py-0 text-[9.5px] font-medium text-amber-900"
+              >
+                结果已过期
+              </span>
+            )}
+            {win.lastResult && (
+              <span
+                title={`run: ${win.lastResult.runId} · attempt #${win.lastResult.attempt} · status: ${win.lastResult.status}`}
+                className="rounded bg-zinc-200/70 px-1 py-0 font-mono text-[9.5px] text-zinc-600"
+              >
+                v{win.lastResult.resultVersion}
+              </span>
+            )}
+            {win.worktreeBranch && (
+              <span className="rounded bg-emerald-50 px-1.5 py-0 font-mono text-[9.5px] text-emerald-700">
+                {win.worktreeBranch}
+              </span>
+            )}
+          </div>
         </div>
       )}
 
@@ -302,18 +349,25 @@ export const SpatialAgentNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ d
                   disabled={win.status === "running"}
                   className="min-w-0 flex-1 bg-transparent text-[12px] text-zinc-800 outline-none placeholder:text-zinc-400 disabled:opacity-50"
                 />
-                <button
-                  type="button"
-                  onClick={submit}
-                  disabled={!draft.trim() || win.status === "running"}
-                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-35 cursor-pointer"
-                >
-                  {win.status === "running" ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
+                {win.status === "running" ? (
+                  <button
+                    type="button"
+                    onClick={() => onCancelRun(win.id)}
+                    title="取消本次执行"
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-rose-600 text-white hover:bg-rose-700 cursor-pointer"
+                  >
+                    <Square className="h-2.5 w-2.5 fill-current" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={submit}
+                    disabled={!draft.trim()}
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-35 cursor-pointer"
+                  >
                     <Send className="h-3 w-3" />
-                  )}
-                </button>
+                  </button>
+                )}
               </div>
             </div>
           </div>

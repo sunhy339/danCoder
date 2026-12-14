@@ -187,5 +187,7 @@ export interface AcpFlowNodeData extends Record<string, unknown> {
 
 export interface DeletableEdgeData extends Record<string, unknown> {
   branchLabel?: string;
+  edgeKind?: "context" | "dependency";
+  onToggleEdgeKind?: (edgeId: string) => void;
   onDeleteEdge: (source: string, target: string) => void;
 }

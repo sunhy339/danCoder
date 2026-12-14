@@ -14,6 +14,8 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
     const windowId = String(body.windowId ?? "win").trim() || "win";
     const agent = String(body.agent ?? "dancoder").trim() || "dancoder";
     const prompt = String(body.prompt ?? "").trim();
+    const runId = typeof body.runId === "string" && body.runId.trim() ? body.runId.trim() : `sp_${windowId}_${Date.now().toString(36)}`;
+    const attempt = typeof body.attempt === "number" && Number.isFinite(body.attempt) && body.attempt >= 1 ? Math.floor(body.attempt) : 1;
     const upstreamContext = typeof body.upstreamContext === "string" ? body.upstreamContext.trim() : "";
     const isolateWorktree = Boolean(body.isolateWorktree);
     const existingWorktreePath = typeof body.worktreePath === "string" ? body.worktreePath.trim() : "";
@@ -62,6 +64,8 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
       const contract = extractNodeContractResult(result.text);
       sendJson(res, 200, {
         ok: true,
+        runId,
+        attempt,
         output: result.text,
         sessionId: result.sessionId,
         worktreePath,
@@ -75,6 +79,8 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
     } catch (err) {
       sendJson(res, 500, {
         ok: false,
+        runId,
+        attempt,
         error: (err as Error).message || String(err),
         worktreePath,
         worktreeBranch,

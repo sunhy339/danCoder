@@ -21,6 +21,12 @@ import { SpatialAgentNode } from "./SpatialAgentNode";
 import { SpatialNoteNode } from "./SpatialNoteNode";
 import { SpatialWorkspaceBanners } from "./SpatialWorkspaceBanners";
 import {
+  evaluateConvergence,
+  formatVersionedUpstreamContext,
+  getSpatialEdgeKind,
+  toConvergenceBadge,
+} from "./spatialConvergence";
+import {
   loadProjectSpatialScene,
   normalizeWorkspaceIdentity,
   readLegacySpatialScene,
@@ -38,6 +44,7 @@ import {
 import { SpatialToolbar } from "./SpatialToolbar";
 import { SPATIAL_TEMPLATES } from "./spatialTemplates";
 import type { SpatialAgentNodeData, SpatialWindowState } from "./types";
+import { useSpatialRunner } from "./useSpatialRunner";
 
 const DEFAULT_AGENT_OPTIONS = [
   { value: "dancoder", label: "DanCoder", dotClass: "bg-zinc-900" },
@@ -139,107 +146,12 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
     setWindows((prev) => prev.map((w) => (w.id === id ? { ...w, ...patch } : w)));
   }, []);
 
-  const runPromptInWindow = useCallback(async (id: string, prompt: string, explicitUpstream?: string) => {
-    const target = windowsRef.current.find((w) => w.id === id);
-    if (!target) return;
-
-    const upstreamIds = edgesRef.current.filter((e) => e.target === id).map((e) => e.source);
-    const upstreamParts = upstreamIds
-      .map((uid) => windowsRef.current.find((w) => w.id === uid))
-      .filter((u): u is SpatialWindowState => Boolean(u && (u.lastOutput || u.noteContent)))
-      .map(
-        (u) =>
-          `### 来自上游「${u.title}」(${u.kind === "note" ? "需求便签" : u.agent})\n${u.kind === "note" ? u.noteContent : u.lastOutput}`,
-      );
-    const upstreamContext = explicitUpstream ?? upstreamParts.join("\n\n");
-
-    const userMsg = {
-      id: `m_${Date.now()}_u`,
-      role: "user" as const,
-      content: prompt,
-      at: Date.now(),
-    };
-
-    setWindows((prev) =>
-      prev.map((w) =>
-        w.id === id
-          ? { ...w, status: "running", errorText: undefined, stuckReason: undefined, messages: [...w.messages, userMsg] }
-          : w,
-      ),
-    );
-
-    try {
-      const res = await fetch("/api/spatial/run", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          windowId: id,
-          agent: target.agent,
-          prompt,
-          upstreamContext,
-          isolateWorktree: target.isolateWorktree,
-          worktreePath: target.worktreePath,
-          worktreeBranch: target.worktreeBranch,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.ok) {
-        const errMsg = json.error || `执行失败 (HTTP ${res.status})`;
-        setWindows((prev) =>
-          prev.map((w) =>
-            w.id === id
-              ? {
-                  ...w,
-                  status: "error",
-                  errorText: errMsg,
-                  worktreePath: json.worktreePath ?? w.worktreePath,
-                  worktreeBranch: json.worktreeBranch ?? w.worktreeBranch,
-                  messages: [...w.messages, { id: `m_${Date.now()}_e`, role: "system", content: errMsg, at: Date.now() }],
-                }
-              : w,
-          ),
-        );
-        return;
-      }
-
-      const output = String(json.output ?? "").trim() || "(无文本输出)";
-      const nextStatus = json.contractOutcome === "stuck" ? "stuck" : "done";
-      setWindows((prev) =>
-        prev.map((w) =>
-          w.id === id
-            ? {
-                ...w,
-                status: nextStatus,
-                stuckReason: json.stuckReason,
-                lastOutput: output,
-                worktreePath: json.worktreePath ?? w.worktreePath,
-                worktreeBranch: json.worktreeBranch ?? w.worktreeBranch,
-                changedFilesCount:
-                  typeof json.changedFilesCount === "number" ? json.changedFilesCount : w.changedFilesCount,
-                messages: [
-                  ...w.messages,
-                  { id: `m_${Date.now()}_a`, role: "assistant", content: output, at: Date.now(), durationMs: json.durationMs },
-                ],
-              }
-            : w,
-        ),
-      );
-    } catch (err) {
-      const errMsg = (err as Error).message || "网络请求失败";
-      setWindows((prev) =>
-        prev.map((w) =>
-          w.id === id
-            ? {
-                ...w,
-                status: "error",
-                errorText: errMsg,
-                messages: [...w.messages, { id: `m_${Date.now()}_e`, role: "system", content: errMsg, at: Date.now() }],
-              }
-            : w,
-        ),
-      );
-    }
-  }, []);
+  const { runPromptInWindow, cancelRunInWindow } = useSpatialRunner({
+    windowsRef,
+    edgesRef,
+    setWindows,
+    onWarning: setBannerWarning,
+  });
 
   const handleHandoffToDownstream = useCallback(
     (sourceId: string) => {
@@ -247,11 +159,27 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
       if (!source?.lastOutput) return;
       const targets = edgesRef.current.filter((e) => e.source === sourceId).map((e) => e.target);
       for (const tid of targets) {
-        void runPromptInWindow(
-          tid,
-          `请承接上游窗口「${source.title}」的产出继续推进并完成你的部分。`,
-          `### 上游窗口「${source.title}」(${source.agent})\n${source.lastOutput}`,
-        );
+        const ev = evaluateConvergence({
+          targetId: tid,
+          windows: windowsRef.current,
+          edges: edgesRef.current,
+          mode: "manual",
+        });
+        if (ev.hasDependencyEdges && !ev.ready && !ev.alreadyTriggered) {
+          const targetWin = windowsRef.current.find((w) => w.id === tid);
+          setBannerWarning(`「${targetWin?.title || tid}」未满足 ${ev.policy} 汇合条件：${ev.reason}`);
+          continue;
+        }
+        const ctx =
+          ev.consumedInputs.length > 0 || ev.noteUpstreams.length > 0
+            ? formatVersionedUpstreamContext(ev.consumedInputs, ev.noteUpstreams)
+            : `### 上游窗口「${source.title}」(${source.agent})\n${source.lastOutput}`;
+        void runPromptInWindow(tid, `请承接上游窗口「${source.title}」的产出继续推进并完成你的部分。`, {
+          explicitUpstream: ctx,
+          consumedInputs: ev.consumedInputs,
+          convergenceSignature: ev.signature || undefined,
+          bypassConvergenceGuard: true,
+        });
       }
     },
     [runPromptInWindow],
@@ -338,7 +266,10 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
       fitView({ padding: 0.16, duration: 300 });
       if (opts.autoRun) {
         for (const item of applied.createdTasks) {
-          void runPromptInWindow(item.windowId, item.prompt, `### 总需求\n${goalText}`);
+          void runPromptInWindow(item.windowId, item.prompt, {
+            explicitUpstream: `### 总需求\n${goalText}`,
+            bypassConvergenceGuard: true,
+          });
         }
       }
     }, 90);
@@ -425,27 +356,55 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
     [setEdges],
   );
 
+  const handleToggleEdgeKind = useCallback(
+    (edgeId: string) => {
+      setEdges((eds) =>
+        eds.map((e) => {
+          if (e.id !== edgeId) return e;
+          const nextKind = getSpatialEdgeKind(e) === "dependency" ? "context" : "dependency";
+          return { ...e, data: { ...(e.data ?? {}), edgeKind: nextKind } };
+        }),
+      );
+    },
+    [setEdges],
+  );
+
   const onConnect = useCallback(
     (conn: Connection) => {
       setEdges((eds) =>
         addEdge(
-          { ...conn, type: "deletable", style: { stroke: "#71717a", strokeWidth: 1.8 }, data: { onDeleteEdge: handleDeleteEdge } },
+          {
+            ...conn,
+            type: "deletable",
+            data: { edgeKind: "context", onDeleteEdge: handleDeleteEdge, onToggleEdgeKind: handleToggleEdgeKind },
+          },
           eds,
         ),
       );
     },
-    [setEdges, handleDeleteEdge],
+    [setEdges, handleDeleteEdge, handleToggleEdgeKind],
   );
 
   const decoratedEdges = useMemo(
     () =>
-      edges.map((e) => ({
-        ...e,
-        type: "deletable",
-        style: e.style ?? { stroke: "#71717a", strokeWidth: 1.8 },
-        data: { ...(e.data ?? {}), onDeleteEdge: handleDeleteEdge },
-      })),
-    [edges, handleDeleteEdge],
+      edges.map((e) => {
+        const edgeKind = getSpatialEdgeKind(e);
+        return {
+          ...e,
+          type: "deletable",
+          style:
+            edgeKind === "dependency"
+              ? { stroke: "#18181b", strokeWidth: 2 }
+              : { stroke: "#38bdf8", strokeWidth: 1.7, strokeDasharray: "5 4" },
+          data: {
+            ...(e.data ?? {}),
+            edgeKind,
+            onDeleteEdge: handleDeleteEdge,
+            onToggleEdgeKind: handleToggleEdgeKind,
+          },
+        };
+      }),
+    [edges, handleDeleteEdge, handleToggleEdgeKind],
   );
 
   const computedNodes: Node<SpatialAgentNodeData>[] = useMemo(
@@ -456,6 +415,10 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
           .map((e) => windows.find((w) => w.id === e.source)?.title)
           .filter((t): t is string => Boolean(t));
         const downstreamCount = edges.filter((e) => e.source === win.id).length;
+        const convergence =
+          win.kind === "agent"
+            ? toConvergenceBadge(evaluateConvergence({ targetId: win.id, windows, edges, mode: "manual" }))
+            : undefined;
         return {
           id: win.id,
           type: win.kind === "note" ? "spatialNote" : "spatialAgent",
@@ -466,8 +429,10 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
             agentOptions,
             upstreamTitles,
             downstreamCount,
+            convergence,
             onUpdateWindow: updateWindow,
             onRunPrompt: (id, prompt) => void runPromptInWindow(id, prompt),
+            onCancelRun: cancelRunInWindow,
             onHandoffToDownstream: handleHandoffToDownstream,
             onSpawnRaceSibling: handleSpawnRaceSibling,
             onDeleteWindow: handleDeleteWindow,
@@ -480,6 +445,7 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
       agentOptions,
       updateWindow,
       runPromptInWindow,
+      cancelRunInWindow,
       handleHandoffToDownstream,
       handleSpawnRaceSibling,
       handleDeleteWindow,
