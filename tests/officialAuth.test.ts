@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  OFFICIAL_AUTH_PROVIDERS,
   OAuthCredentialStore,
   OAuthRefreshingProvider,
   makeOAuthApiKeyRef,
@@ -51,6 +52,8 @@ describe("Official OAuth Credential Store & Adapter", () => {
     expect(parseOAuthApiKeyRef("oauth:openrouter")).toBe("openrouter");
     expect(parseOAuthApiKeyRef("oauth:unknown")).toBeNull();
     expect(parseOAuthApiKeyRef("sk-123456")).toBeNull();
+    // Discontinued Qwen OAuth device flow is excluded from active UI login cards
+    expect(OFFICIAL_AUTH_PROVIDERS.some((p) => p.id === "qwen")).toBe(false);
   });
 
   it("returns cached non-expired GitHub Copilot session token with required headers", async () => {

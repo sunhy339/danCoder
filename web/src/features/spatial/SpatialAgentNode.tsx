@@ -33,9 +33,10 @@ export const SpatialAgentNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ d
     onDeleteWindow,
   } = data;
 
-  const [draft, setDraft] = useState("");
+  const [hasDraft, setHasDraft] = useState(false);
   const [editingTitle, setEditingTitle] = useState(false);
-  const [titleDraft, setTitleDraft] = useState(win.title);
+  const composerRef = useRef<HTMLInputElement>(null);
+  const titleInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -45,19 +46,18 @@ export const SpatialAgentNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ d
   }, [win.messages.length, win.activeTab, win.status]);
 
   const submit = () => {
-    const text = draft.trim();
+    const text = (composerRef.current?.value ?? "").trim();
     if (!text || win.status === "running") return;
-    setDraft("");
+    if (composerRef.current) composerRef.current.value = "";
+    setHasDraft(false);
     onRunPrompt(win.id, text);
   };
 
   const commitTitle = () => {
     setEditingTitle(false);
-    const cleaned = titleDraft.trim();
+    const cleaned = (titleInputRef.current?.value ?? "").trim();
     if (cleaned && cleaned !== win.title) {
       onUpdateWindow(win.id, { title: cleaned });
-    } else {
-      setTitleDraft(win.title);
     }
   };
 
@@ -88,15 +88,14 @@ export const SpatialAgentNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ d
           <span className="dc-state-dot" data-state={win.status} />
           {editingTitle ? (
             <input
+              ref={titleInputRef}
               autoFocus
-              value={titleDraft}
-              onChange={(e) => setTitleDraft(e.target.value)}
+              defaultValue={win.title}
               onBlur={commitTitle}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === "Enter") commitTitle();
                 if (e.key === "Escape") {
-                  setTitleDraft(win.title);
                   setEditingTitle(false);
                 }
               }}
@@ -106,7 +105,6 @@ export const SpatialAgentNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ d
             <span
               onDoubleClick={(e) => {
                 e.stopPropagation();
-                setTitleDraft(win.title);
                 setEditingTitle(true);
               }}
               title="双击重命名窗口"
@@ -407,8 +405,16 @@ export const SpatialAgentNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ d
               })()}
               <div className="flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2 py-1 focus-within:border-zinc-400">
                 <input
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
+                  ref={composerRef}
+                  defaultValue=""
+                  onChange={(e) => {
+                    const nonEmpty = e.currentTarget.value.trim().length > 0;
+                    if (nonEmpty !== hasDraft) setHasDraft(nonEmpty);
+                  }}
+                  onCompositionEnd={(e) => {
+                    const nonEmpty = e.currentTarget.value.trim().length > 0;
+                    if (nonEmpty !== hasDraft) setHasDraft(nonEmpty);
+                  }}
                   onKeyDown={(e) => {
                     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     if (e.key === "Enter" && !e.shiftKey) {
@@ -433,7 +439,7 @@ export const SpatialAgentNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ d
                   <button
                     type="button"
                     onClick={submit}
-                    disabled={!draft.trim()}
+                    disabled={!hasDraft}
                     className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-zinc-900 text-white hover:bg-zinc-800 disabled:opacity-35 cursor-pointer"
                   >
                     <Send className="h-3 w-3" />

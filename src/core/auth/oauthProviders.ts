@@ -55,17 +55,6 @@ export const OFFICIAL_AUTH_PROVIDERS: OfficialAuthProviderMeta[] = [
     profileName: "GitHub Copilot",
   },
   {
-    id: "qwen",
-    name: "Qwen 官方账号",
-    subtitle: "通过通义千问 OAuth Device Flow 授权 — 国内直连免代理",
-    flowType: "device-code",
-    protocol: "openai",
-    defaultBaseUrl: "https://portal.qwen.ai/v1",
-    defaultModel: "coder-model",
-    recommendedModels: ["coder-model", "qwen3-coder-plus", "qwen3-coder-480b-a35b-instruct", "vision-model"],
-    profileName: "Qwen 官方",
-  },
-  {
     id: "openrouter",
     name: "OpenRouter 官方",
     subtitle: "通过 OpenRouter PKCE OAuth 一键下发专属 Key — 聚合全网主流模型",
@@ -189,7 +178,7 @@ export class OfficialAuthManager {
     this.cancelLogin(providerId);
     const deviceCtx = {
       store: this.store,
-      defaultQwenBaseUrl: getOfficialAuthMeta("qwen").defaultBaseUrl,
+      defaultQwenBaseUrl: "https://portal.qwen.ai/v1",
       registerActive: (id: OfficialAuthProviderId, session: PendingOAuthSession, cancel: () => void) => {
         this.activeFlows.set(id, { session, cancel });
       },
