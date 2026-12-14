@@ -107,6 +107,11 @@ describe("AgentController.switchWorkspace & Bridge /api/workspaces", () => {
     });
 
     try {
+      const sceneUrl = `${bridge.url}/api/spatial/scene?root=${encodeURIComponent(controller.config.workspaceRoot)}`;
+      const empty = { windows: [], edges: [] };
+      expect((await fetch(sceneUrl, { method: 'POST', body: JSON.stringify(empty) })).status).toBe(200);
+      expect(await (await fetch(sceneUrl)).json()).toEqual({ scene: empty });
+      expect((await fetch(sceneUrl + '-other')).status).toBe(409);
       // Active directory and explicitly registered projects are independent.
       const listRes = await fetch(`${bridge.url}/api/workspaces`);
       expect(listRes.status).toBe(200);

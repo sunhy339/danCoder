@@ -1,3 +1,6 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
 import { createWorkflowWorktree, extractNodeContractResult, inspectWorktreeDiff } from "../../workflow/index.js";
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 
@@ -8,6 +11,41 @@ import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
  */
 export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<boolean> {
   const { req, res, method, pathname, controller } = ctx;
+
+  if (pathname === '/api/spatial/scene' && (method === 'GET' || method === 'POST')) {
+    const { workspaceRoot, sessionsDir } = controller.config;
+    const id = createHash('sha256').update(workspaceRoot).digest('hex');
+    const dir = path.join(sessionsDir, '..', 'spatial');
+    const file = path.join(dir, `${id}.json`);
+    if (ctx.parsedUrl.searchParams.get('root') !== workspaceRoot) {
+      sendJson(res, 409, { error: '项目已切换' });
+      return true;
+    }
+    if (method === 'GET') {
+      try {
+        sendJson(res, 200, { scene: JSON.parse(await fs.readFile(file, 'utf8')) });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+        sendJson(res, 200, { scene: null });
+      }
+      return true;
+    }
+    const { windows, edges } = await readJsonBody(req);
+    if (!Array.isArray(windows) || !Array.isArray(edges)) {
+      sendJson(res, 400, { error: '画布数据无效' });
+      return true;
+    }
+    await fs.mkdir(dir, { recursive: true });
+    const temp = `${file}.${randomUUID()}.tmp`;
+    try {
+      await fs.writeFile(temp, JSON.stringify({ windows, edges }), { flag: 'wx', mode: 0o600 });
+      await fs.rename(temp, file);
+    } finally {
+      await fs.rm(temp, { force: true });
+    }
+    sendJson(res, 200, { ok: true });
+    return true;
+  }
 
   if (method === "POST" && pathname === "/api/spatial/run") {
     const body = await readJsonBody(req);

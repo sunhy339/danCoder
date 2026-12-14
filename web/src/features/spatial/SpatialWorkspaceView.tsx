@@ -22,7 +22,7 @@ import { SpatialToolbar } from "./SpatialToolbar";
 import { SPATIAL_TEMPLATES } from "./spatialTemplates";
 import type { SpatialAgentNodeData, SpatialWindowState } from "./types";
 
-const STORAGE_KEY = "dancoder:spatial-workspace:v1";
+const writes = new Map<string, Promise<void>>();
 
 interface PersistedScene {
   windows: SpatialWindowState[];
@@ -73,24 +73,18 @@ function createInitialScene(): PersistedScene {
   };
 }
 
-function loadScene(): PersistedScene {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createInitialScene();
-    const parsed = JSON.parse(raw) as Partial<PersistedScene>;
-    if (Array.isArray(parsed.windows) && parsed.windows.length > 0) {
-      return {
-        windows: parsed.windows.map((w) => ({
-          ...w,
-          status: w.status === "running" ? "idle" : w.status,
-        })),
-        edges: Array.isArray(parsed.edges) ? parsed.edges : [],
-      };
-    }
-  } catch {
-    // ignore corrupted cache
-  }
-  return createInitialScene();
+async function loadScene(url: string): Promise<PersistedScene> {
+  await writes.get(url);
+  const res = await fetch(url, { cache: 'no-store' });
+  if (!res.ok) throw new Error('读取失败');
+  const { scene } = await res.json() as { scene: PersistedScene | null };
+  if (scene === null) return createInitialScene();
+  const ids = new Set(scene.windows.map(w => w.id));
+  if (ids.size !== scene.windows.length || scene.windows.some(w => !w.id || !w.position || !Array.isArray(w.messages))) throw new Error('画布损坏');
+  return {
+    windows: scene.windows.map(w => ({ ...w, status: w.status === 'running' ? 'idle' : w.status })),
+    edges: scene.edges.filter(e => ids.has(e.source) && ids.has(e.target)),
+  };
 }
 
 const nodeTypes = { spatialAgent: SpatialAgentNode, spatialNote: SpatialNoteNode };
@@ -100,8 +94,8 @@ interface SpatialWorkspaceInnerProps {
   onSwitchClassic: () => void;
 }
 
-const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchClassic }) => {
-  const initial = useMemo(() => loadScene(), []);
+const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps & { initial: PersistedScene; url: string }> = ({ onSwitchClassic, initial, url }) => {
+  const [saveFailed, setSaveFailed] = useState(false);
   const [windows, setWindows] = useState<SpatialWindowState[]>(initial.windows);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initial.edges);
   const [agentOptions, setAgentOptions] = useState(DEFAULT_AGENT_OPTIONS);
@@ -112,14 +106,15 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
   const edgesRef = useRef(edges);
   edgesRef.current = edges;
 
-  // Persist scene layout & window conversations
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ windows, edges }));
-    } catch {
-      // ignore quota errors
-    }
-  }, [windows, edges]);
+    if (windows === initial.windows && edges === initial.edges) return;
+    const pending = (writes.get(url) ?? Promise.resolve()).then(async () => {
+      const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ windows, edges }) });
+      setSaveFailed(!res.ok);
+    }).catch(() => setSaveFailed(true));
+    writes.set(url, pending);
+    void pending.finally(() => { if (writes.get(url) === pending) writes.delete(url); });
+  }, [windows, edges, initial, url]);
 
   // Load live ACP agent availability
   useEffect(() => {
@@ -528,7 +523,7 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
         onSwitchClassic={onSwitchClassic}
       />
 
-      {/* Infinite Spatial Canvas */}
+      {saveFailed && <div role="alert" className="p-2 text-sm text-red-700">画布未保存，请检查磁盘空间后重试。</div>}
       <div className="min-h-0 flex-1">
         <ReactFlow
           nodes={rfNodes}
@@ -562,8 +557,15 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchC
   );
 };
 
-export const SpatialWorkspaceView: React.FC<SpatialWorkspaceInnerProps> = ({ onSwitchClassic }) => (
-  <ReactFlowProvider>
-    <SpatialWorkspaceInner onSwitchClassic={onSwitchClassic} />
-  </ReactFlowProvider>
-);
+export const SpatialWorkspaceView: React.FC<SpatialWorkspaceInnerProps & { workspaceRoot: string }> = ({ onSwitchClassic, workspaceRoot }) => {
+  const url = `/api/spatial/scene?root=${encodeURIComponent(workspaceRoot)}`;
+  const [initial, setInitial] = useState<PersistedScene | null>();
+  useEffect(() => {
+    let live = true;
+    void loadScene(url).then(scene => { if (live) setInitial(scene); }, () => { if (live) setInitial(null); });
+    return () => { live = false; };
+  }, [url]);
+  if (initial === null) return <div role="alert">无法读取项目画布，未覆盖原数据。<button onClick={onSwitchClassic}>切换经典视图</button></div>;
+  if (!initial) return <div>正在加载项目画布…</div>;
+  return <ReactFlowProvider><SpatialWorkspaceInner initial={initial} url={url} onSwitchClassic={onSwitchClassic} /></ReactFlowProvider>;
+};

@@ -11,11 +11,11 @@ const ClassicWorkflowStudio = lazy(() =>
  * Unified Workflow Hub: defaults to the Spatial Agent Workspace (TermCanvas + Orca hybrid),
  * while preserving the classic DAG automation builder one click away.
  */
-export const WorkflowHubView: React.FC<AcpWorkflowStudioProps> = (props) => {
+export const WorkflowHubView: React.FC<AcpWorkflowStudioProps & { workspaceRoot: string }> = (props) => {
   const [mode, setMode] = useState<"spatial" | "classic">(props.initialWorkflowId ? "classic" : "spatial");
 
   if (mode === "spatial") {
-    return <SpatialWorkspaceView onSwitchClassic={() => setMode("classic")} />;
+    return <SpatialWorkspaceView key={props.workspaceRoot} workspaceRoot={props.workspaceRoot} onSwitchClassic={() => setMode("classic")} />;
   }
 
   return (

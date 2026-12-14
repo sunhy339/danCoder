@@ -971,7 +971,7 @@ export const App: React.FC = () => {
                             }}
                           />
                         ) : activeView === "workflows" ? (
-                          <AcpWorkflowStudio
+                          <AcpWorkflowStudio workspaceRoot={state.workspaceRoot}
                             initialWorkflowId={targetWorkflowId}
                             onConsumedInitialWorkflow={() => setTargetWorkflowId(undefined)}
                             onSendToChat={(text) => {
