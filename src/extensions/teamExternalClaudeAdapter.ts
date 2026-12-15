@@ -93,9 +93,23 @@ export function deriveReadableAgentName(
   task: string,
   usedNames: Set<string>,
   fallbackIndex: number,
+  explicitAgentId?: string,
 ): string {
+  // 0. If the agent already has a human-readable explicit ID (not opaque `sub_<hex>`), use it verbatim like cc-haha!
+  if (
+    explicitAgentId &&
+    !/^sub_[0-9a-f]{6,}$/i.test(explicitAgentId.trim()) &&
+    explicitAgentId.trim().toLowerCase() !== "team-lead"
+  ) {
+    const cleanId = explicitAgentId.trim();
+    usedNames.add(cleanId.toLowerCase());
+    return cleanId;
+  }
+
   const cleanRole = (role || "worker").trim();
   const cleanTask = (task || "").trim();
+  // Restrict semantic keyword inference to the primary first sentence so secondary collaboration mentions (e.g. "share dir with UI Agent") never misclassify the role.
+  const primaryClause = cleanTask.split(/[。；;\n]/)[0]?.trim() || cleanTask;
 
   let candidate = "";
 
@@ -105,13 +119,13 @@ export function deriveReadableAgentName(
   }
 
   // 2. For directory exploration / project research tasks, extract meaningful project folder (skip filenames & *.test)
-  if (!candidate && /(调研|目录|技术栈|仓库|分析|探索|inspect|explore)/i.test(cleanTask)) {
+  if (!candidate && /(调研|目录|技术栈|仓库|分析|探索|inspect|explore)/i.test(primaryClause)) {
     const pathMatches = cleanTask.match(/[A-Za-z0-9_.-]+(?:[\\/][A-Za-z0-9_.-]+)+/g);
     if (pathMatches) {
       for (const p of pathMatches) {
         const segs = p
           .split(/[\\/]/)
-          .filter((s) => !/\.[a-z0-9]{1,5}$/i.test(s)) // skip filenames with extensions
+          .filter((s) => !/\.[a-z0-9]{1,5}$/i.test(s))
           .map((s) => s.trim())
           .filter((s) => s.length >= 2 && !GENERIC_PATH_SEGMENTS.has(s.toLowerCase()));
         if (segs.length > 0) {
@@ -122,10 +136,10 @@ export function deriveReadableAgentName(
     }
   }
 
-  // 3. Infer natural functional role from task semantics (frontend / engine / backend / tester / reviewer / docs)
-  if (!candidate && cleanTask) {
+  // 3. Infer natural functional role from primary task clause only
+  if (!candidate && primaryClause) {
     for (const rule of SEMANTIC_ROLE_RULES) {
-      if (rule.pattern.test(cleanTask)) {
+      if (rule.pattern.test(primaryClause)) {
         candidate = rule.label;
         break;
       }

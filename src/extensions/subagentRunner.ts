@@ -749,6 +749,7 @@ export class SubagentRunner {
     const roleNamesList = availableRoles.map((r) => r.name).join(", ");
 
     const delegateTool: ToolDefinition<{
+      name?: string;
       role: string;
       task: string;
       read_only?: boolean;
@@ -758,10 +759,11 @@ export class SubagentRunner {
     }> = {
       name: "delegate_subagent",
       description:
-        `Delegate a self-contained subtask to an isolated subagent ONLY when it genuinely adds value. Direct-First rule: for single-stream coding slices, bug fixes, or targeted 1-5 file edits, do the work directly yourself to reuse the main prompt cache and avoid handoff overhead. Use delegate_subagent ONLY when: (1) 2+ independent workstreams can genuinely run in parallel, (2) broad noisy read-only exploration would bloat the main context (use Explore), or (3) independent adversarial Verification or an explicit user/team request calls for it. NEVER spawn a single subagent for a sequential coding task and immediately block waiting on check_subagent. Set use_worktree=true (with read_only=false) to isolate parallel edits in a dedicated git worktree.\n\nAvailable agent roles (prefer exact role names so their specialized prompts, tool guardrails, and model overrides apply):\n${roleCatalogLines}`,
+        `Delegate a self-contained subtask to an isolated subagent ONLY when it genuinely adds value. Direct-First rule: for single-stream coding slices, bug fixes, or targeted 1-5 file edits, do the work directly yourself to reuse the main prompt cache and avoid handoff overhead. Use delegate_subagent ONLY when: (1) 2+ independent workstreams can genuinely run in parallel, (2) broad noisy read-only exploration would bloat the main context (use Explore), or (3) independent adversarial Verification or an explicit user/team request calls for it. NEVER spawn a single subagent for a sequential coding task and immediately block waiting on check_subagent. Always pass a short readable \`name\` (e.g. 'core', 'frontend', 'tester', matching the task board owner) so teammates have consistent human-readable IDs. Set use_worktree=true (with read_only=false) to isolate parallel edits in a dedicated git worktree.\n\nAvailable agent roles (prefer exact role names so their specialized prompts, tool guardrails, and model overrides apply):\n${roleCatalogLines}`,
       readOnly: true,
       riskLevel: "safe",
       schema: z.object({
+        name: z.string().min(1).max(32).optional(),
         role: z.string().min(1).max(60),
         task: z.string().min(1),
         read_only: z.boolean().optional(),
@@ -772,6 +774,7 @@ export class SubagentRunner {
       jsonSchema: {
         type: "object",
         properties: {
+          name: { type: "string", description: "Short unique teammate name (e.g. 'core', 'frontend', 'tester'; letters/digits/hyphens/underscores). Match the task board owner so tasks & messages link cleanly." },
           role: {
             type: "string",
             description: `Agent role name. Prefer a configured role (${roleNamesList}) or provide a concise custom title.`,
@@ -807,7 +810,9 @@ export class SubagentRunner {
         }
         const readOnly = args.read_only ?? matchedRole?.readOnly ?? true;
         const maxSteps = Math.min(args.max_steps ?? 10, 20);
-        const agentId = `sub_${crypto.randomBytes(3).toString("hex")}`;
+        const rawSlug = (args.name ?? "").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
+        let agentId = rawSlug && rawSlug !== "team-lead" && rawSlug !== "coordinator" ? rawSlug : `sub_${crypto.randomBytes(3).toString("hex")}`;
+        if (rawSlug && this.agents.has(agentId)) { let n = 2; while (this.agents.has(`${agentId}-${n}`)) n++; agentId = `${agentId}-${n}`; }
 
         let effectiveWorkspace = this.deps.config.workspaceRoot;
         let worktreePath: string | undefined;
@@ -964,6 +969,7 @@ export class SubagentRunner {
         };
         this.agents.set(agentId, record);
         this.persistIndex();
+        this.teamHub.bindDispatchedTask(agentId, args.task);
         const dispatchMsg = this.teamHub.postMessage({
           from: "coordinator",
           to: agentId,

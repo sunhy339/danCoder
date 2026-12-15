@@ -164,4 +164,20 @@ describe("TeamAutonomousCoordinator (cc-haha autonomous teammate loop)", () => {
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it("auto-binds matching pending task to in_progress on teammate dispatch and preserves explicit agent name", () => {
+    const hub = new TeamCollaborationHub();
+    const t1 = hub.createTask({ title: "核心计时逻辑与单元测试", owner: "agent_core" });
+    const t2 = hub.createTask({ title: "前端页面与样式" });
+
+    const bound1 = hub.bindDispatchedTask("agent_core", "负责核心计时逻辑");
+    expect(bound1?.id).toBe(t1.id);
+    expect(bound1?.status).toBe("in_progress");
+    expect(bound1?.owner).toBe("agent_core");
+
+    const bound2 = hub.bindDispatchedTask("agent_ui", "请负责实现任务 T2 的前端页面与样式");
+    expect(bound2?.id).toBe(t2.id);
+    expect(bound2?.status).toBe("in_progress");
+    expect(bound2?.owner).toBe("agent_ui");
+  });
 });

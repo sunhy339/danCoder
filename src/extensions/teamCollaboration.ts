@@ -211,6 +211,48 @@ export class TeamCollaborationHub {
     return { ok: true, task: next };
   }
 
+  /**
+   * When Leader dispatches a teammate with an explicit name (e.g. `agent_core`), automatically
+   * bind & transition any matching unblocked pending task on the shared board to `in_progress`
+   * so the board never shows "unassigned / pending" while the teammate is already working.
+   */
+  bindDispatchedTask(agentId: string, taskPrompt: string): SharedTaskItem | null {
+    const ready = this.listUnlockedReadyTasks();
+    if (ready.length === 0) return null;
+    const lowerId = agentId.toLowerCase();
+    // 1. Exact owner match (e.g. Leader created T1 with owner="agent_core" then spawned name="agent_core")
+    let matched = ready.find((t) => t.owner?.toLowerCase() === lowerId);
+    // 2. Explicit task ID mention in prompt (e.g. "负责任务 T1")
+    if (!matched) {
+      const idMatches = taskPrompt.match(/\bT\d+\b/gi) ?? [];
+      for (const rawId of idMatches) {
+        const found = ready.find((t) => t.id.toLowerCase() === rawId.toLowerCase() && (!t.owner || t.owner.toLowerCase() === lowerId));
+        if (found) {
+          matched = found;
+          break;
+        }
+      }
+    }
+    // 3. First task whose title appears in the dispatch prompt
+    if (!matched) {
+      matched = ready.find((t) => t.title.length >= 4 && taskPrompt.includes(t.title));
+    }
+    if (!matched) return null;
+    const prevStatus = matched.status;
+    const prevOwner = matched.owner;
+    matched.owner = agentId;
+    matched.status = "in_progress";
+    matched.updatedAt = Date.now();
+    this.emit({
+      type: "task_updated",
+      task: matched,
+      previousStatus: prevStatus,
+      previousOwner: prevOwner,
+      newlyUnlocked: [],
+    });
+    return matched;
+  }
+
   claimTask(
     taskId: string,
     owner: string,

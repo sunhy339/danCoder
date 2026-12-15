@@ -145,7 +145,7 @@ export class TeamWorkbenchService {
     idToName.set("coordinator", "team-lead");
 
     const members: TeamMemberSnapshot[] = summaries.map((s, idx) => {
-      const readableName = deriveReadableAgentName(s.role, s.task, usedNames, idx + 1);
+      const readableName = deriveReadableAgentName(s.role, s.task, usedNames, idx + 1, s.id);
       idToName.set(s.id, readableName);
       // Sequential high-contrast color assignment guarantees zero color collisions within a team
       const color = pickColor(readableName, idx, true);
