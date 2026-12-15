@@ -199,6 +199,7 @@ export function computeTeamStats(
   ).length;
   const failedMembers = members.filter((m) => m.status === "error").length;
   const totalTokens = members.reduce((sum, m) => sum + (m.tokens ?? 0), 0);
+  const totalCostUsd = members.reduce((sum, m) => sum + (m.costUsd ?? 0), 0);
 
   const useExplicitTasks = tasks.length > 0;
   const totalTasks = useExplicitTasks ? tasks.length : members.length;
@@ -217,6 +218,7 @@ export function computeTeamStats(
     inProgressTasks,
     failedMembers,
     totalTokens,
+    totalCostUsd,
     isRunning: activeMembers > 0,
   };
 }

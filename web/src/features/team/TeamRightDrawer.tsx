@@ -65,6 +65,38 @@ export const TeamRightDrawer: React.FC<TeamRightDrawerProps> = ({
   const [filter, setFilter] = useState<MsgFilter>("all");
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
 
+  const memberMap = useMemo(() => {
+    const map = new Map<string, TeamMemberSnapshot>();
+    for (const m of members) {
+      map.set(m.agentId, m);
+      map.set(m.name, m);
+    }
+    return map;
+  }, [members]);
+
+  // Fold adjacent identical system/idle notices from the same sender (matches cc-haha `visibleRows`)
+  const ordered = useMemo(() => {
+    const filtered = [...messages].reverse().filter((msg) => {
+      if (filter === "all") return true;
+      return classifyMessage(msg).kind === filter;
+    });
+    const folded: Array<{ msg: TeamWorkbenchMessage; repeats: number }> = [];
+    for (const msg of filtered) {
+      const prev = folded[folded.length - 1];
+      if (
+        prev &&
+        msg.topic === "idle" &&
+        prev.msg.topic === "idle" &&
+        prev.msg.from === msg.from
+      ) {
+        prev.repeats += 1;
+        continue;
+      }
+      folded.push({ msg, repeats: 1 });
+    }
+    return folded;
+  }, [messages, filter]);
+
   if (!open) {
     return (
       <button
@@ -130,15 +162,6 @@ export const TeamRightDrawer: React.FC<TeamRightDrawerProps> = ({
     );
   }
 
-  const memberMap = useMemo(() => {
-    const map = new Map<string, TeamMemberSnapshot>();
-    for (const m of members) {
-      map.set(m.agentId, m);
-      map.set(m.name, m);
-    }
-    return map;
-  }, [members]);
-
   const resolveAvatarMember = (id: string) => {
     if (id === "team-lead" || id === "coordinator") {
       return {
@@ -153,29 +176,6 @@ export const TeamRightDrawer: React.FC<TeamRightDrawerProps> = ({
       member: { name: id, role: "worker", color: "blue" as const, avatarSeed: id.length % 8, activity: "idle" as const },
     };
   };
-
-  // Fold adjacent identical system/idle notices from the same sender (matches cc-haha `visibleRows`)
-  const ordered = useMemo(() => {
-    const filtered = [...messages].reverse().filter((msg) => {
-      if (filter === "all") return true;
-      return classifyMessage(msg).kind === filter;
-    });
-    const folded: Array<{ msg: TeamWorkbenchMessage; repeats: number }> = [];
-    for (const msg of filtered) {
-      const prev = folded[folded.length - 1];
-      if (
-        prev &&
-        msg.topic === "idle" &&
-        prev.msg.topic === "idle" &&
-        prev.msg.from === msg.from
-      ) {
-        prev.repeats += 1;
-        continue;
-      }
-      folded.push({ msg, repeats: 1 });
-    }
-    return folded;
-  }, [messages, filter]);
   const handleSend = async () => {
     if (!broadcastInput.trim() || actionBusy) return;
     const ok = await onBroadcastMessage(broadcastInput);
@@ -274,7 +274,7 @@ export const TeamRightDrawer: React.FC<TeamRightDrawerProps> = ({
                     <span className="truncate text-zinc-500">全体</span>
                   )}
                 </div>
-                <div className="mt-1.5 text-[12px] leading-relaxed text-zinc-700 [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1 [&_pre]:my-1">
+                <div className="mt-1.5 text-[12px] leading-relaxed text-zinc-700 [&_p]:my-1 [&_p]:text-[12px] [&_li]:text-[12px] [&_code]:text-[11px] [&_ul]:my-1 [&_ol]:my-1 [&_pre]:my-1">
                   <MarkdownView content={isLong && !expanded ? `${msg.text.slice(0, 260)}…` : msg.text} />
                 </div>
                 {isLong && (
