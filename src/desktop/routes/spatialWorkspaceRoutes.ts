@@ -64,19 +64,35 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
     let effectiveCwd = workspaceRoot;
     let worktreePath = existingWorktreePath || undefined;
     let worktreeBranch = existingWorktreeBranch || undefined;
+    let worktreeFallbackNotice: string | undefined;
 
     if (isolateWorktree) {
       try {
         const wt = createWorkflowWorktree(workspaceRoot, "spatial", windowId);
-        if (!wt) throw new Error("当前目录不是 Git 工作区");
-        if ((worktreePath && worktreePath !== wt.worktreePath) || (worktreeBranch && worktreeBranch !== wt.branch)) {
+        if (!wt) {
+          worktreePath = undefined;
+          worktreeBranch = undefined;
+          worktreeFallbackNotice =
+            "当前目录不是 Git 仓库，已自动降级为直接在项目目录执行（如需并行分支隔离，可先 git init 并提交一次）。";
+        } else if (
+          (worktreePath && worktreePath !== wt.worktreePath) ||
+          (worktreeBranch && worktreeBranch !== wt.branch)
+        ) {
           throw new Error("工作树与当前项目或窗口不匹配");
+        } else {
+          effectiveCwd = worktreePath = wt.worktreePath;
+          worktreeBranch = wt.branch;
         }
-        effectiveCwd = worktreePath = wt.worktreePath;
-        worktreeBranch = wt.branch;
       } catch (err) {
-        sendJson(res, 409, { ok: false, error: `无法隔离，已停止执行：${(err as Error).message}` });
-        return true;
+        const msg = (err as Error).message || String(err);
+        if (/不匹配/.test(msg)) {
+          sendJson(res, 409, { ok: false, error: `无法隔离，已停止执行：${msg}` });
+          return true;
+        }
+        // Gracefully degrade on empty repos (no HEAD commit yet) or transient git worktree errors
+        worktreePath = undefined;
+        worktreeBranch = undefined;
+        worktreeFallbackNotice = `Worktree 隔离暂不可用（${msg}），已自动降级为直接在项目目录执行。`;
       }
     }
 
@@ -126,6 +142,7 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
         sessionId: result.sessionId,
         worktreePath,
         worktreeBranch: worktreeBranch || diffSnap.branch || undefined,
+        worktreeFallbackNotice,
         changedFilesCount: diffSnap.changedFiles.length,
         diffStat: diffSnap.diffStat,
         contractOutcome: contract?.outcome,

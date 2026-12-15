@@ -167,6 +167,9 @@ export function useSpatialRunner({ windowsRef, edgesRef, setWindows, onWarning }
         }
 
         const output = String(json.output ?? "").trim() || "(无文本输出)";
+        if (typeof json.worktreeFallbackNotice === "string" && json.worktreeFallbackNotice.trim()) {
+          onWarning?.(json.worktreeFallbackNotice.trim());
+        }
         const nextStatus = json.contractOutcome === "stuck" ? ("stuck" as const) : ("done" as const);
         let nextSnapshot: SpatialWindowState[] = windowsRef.current;
 
