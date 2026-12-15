@@ -3,8 +3,11 @@ import { AlertTriangle, GitBranch, Play, Plus, Trash2, X } from "lucide-react";
 import { Dropdown } from "../../components/Dropdown";
 import type { CanvasApplyMode, PlannedLeadTask } from "./spatialSceneOps";
 
+import { requestLeadPlan } from "./requestLeadPlan";
+
 interface LeadPlanPreviewModalProps {
   goal: string;
+  initialFallback: string | null;
   initialTasks: PlannedLeadTask[];
   agentOptions: Array<{ value: string; label: string; dotClass?: string }>;
   existingWindowCount: number;
@@ -16,6 +19,7 @@ interface LeadPlanPreviewModalProps {
 export const LeadPlanPreviewModal: React.FC<LeadPlanPreviewModalProps> = ({
   goal,
   initialTasks,
+  initialFallback,
   agentOptions,
   existingWindowCount,
   hasRunningWindows,
@@ -26,6 +30,27 @@ export const LeadPlanPreviewModal: React.FC<LeadPlanPreviewModalProps> = ({
   const [mode, setMode] = useState<CanvasApplyMode>(existingWindowCount === 0 ? "replace" : "append");
   const [confirmReplace, setConfirmReplace] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [fallback, setFallback] = useState(initialFallback);
+  const [retrying, setRetrying] = useState(false);
+
+  const retry = async () => {
+    if (retrying || submitted) return;
+    setRetrying(true);
+    try {
+      const plan = await requestLeadPlan(goal, agentOptions.map((a) => a.value));
+      if (plan.fallbackMessage) {
+        setFallback(`重试未成功：${plan.fallbackMessage}已保留当前编辑。`);
+      } else {
+        setTasks(plan.tasks);
+        setConfirmReplace(false);
+        setFallback(null);
+      }
+    } catch {
+      setFallback("重试请求失败，已保留当前编辑。");
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   const updateTask = (id: string, patch: Partial<PlannedLeadTask>) => {
     setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
@@ -50,7 +75,7 @@ export const LeadPlanPreviewModal: React.FC<LeadPlanPreviewModalProps> = ({
 
   const needsReplaceAck = mode === "replace" && existingWindowCount > 0;
   const replaceBlocked = mode === "replace" && hasRunningWindows;
-  const canSubmit = !submitted && tasks.length > 0 && !replaceBlocked && (!needsReplaceAck || confirmReplace);
+  const canSubmit = !submitted && !retrying && tasks.length > 0 && !replaceBlocked && (!needsReplaceAck || confirmReplace);
 
   const handleConfirm = (autoRun: boolean) => {
     if (!canSubmit) return;
@@ -86,7 +111,19 @@ export const LeadPlanPreviewModal: React.FC<LeadPlanPreviewModalProps> = ({
             {goal}
           </div>
 
-          <div className="space-y-2.5">
+          <div role="status" className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+            {fallback ? (
+              <>
+                <span className="text-amber-800">{fallback}当前为预设模板，非模型生成。</span>
+                <button type="button" disabled={retrying || submitted} onClick={retry}
+                  className="rounded-lg border border-zinc-300 px-2 py-1 hover:bg-zinc-50 disabled:opacity-50">
+                  {retrying ? "正在重试…" : "重试模型拆解（成功后替换当前编辑）"}
+                </button>
+              </>
+            ) : <span className="text-zinc-600">规划来源：Lead 模型生成</span>}
+          </div>
+
+          <fieldset className="min-w-0 space-y-2.5" disabled={retrying}>
             {tasks.map((t, idx) => (
               <div key={t.id} className="rounded-xl border border-zinc-200 bg-white p-3 space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -137,10 +174,11 @@ export const LeadPlanPreviewModal: React.FC<LeadPlanPreviewModalProps> = ({
                 />
               </div>
             ))}
-          </div>
+          </fieldset>
 
           <button
             type="button"
+            disabled={retrying}
             onClick={addBlankTask}
             className="inline-flex items-center gap-1 rounded-lg border border-dashed border-zinc-300 px-2.5 py-1 text-[11.5px] text-zinc-600 hover:border-zinc-400 hover:text-zinc-900 cursor-pointer"
           >

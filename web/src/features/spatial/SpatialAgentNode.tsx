@@ -204,6 +204,30 @@ export const SpatialAgentNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ d
         </div>
       </div>
 
+      {!isTerminalOnly && (
+        <details className="nodrag nopan border-b px-3 py-1 text-xs" onKeyDown={e => e.stopPropagation()}>
+          <summary className="cursor-pointer">输出验收 · {win.acceptance ? (win.acceptance.mode === 'json' ? 'JSON 对象' : '精确文本') : '未启用'}</summary>
+          <fieldset disabled={win.status === 'running'} className="grid gap-2 py-2">
+            <div className="flex gap-2">
+              {(['off', 'exact', 'json'] as const).map(mode => (
+                <button key={mode} type="button" className="rounded border px-2 py-1 aria-pressed:bg-zinc-200"
+                  aria-pressed={(win.acceptance?.mode ?? 'off') === mode}
+                  onClick={() => { if (mode !== win.acceptance?.mode) onUpdateWindow(win.id, { acceptance: mode === 'off' ? undefined : { mode, value: '', retry: false } }); }}>
+                  {mode === 'off' ? '关闭' : mode === 'exact' ? '精确文本' : 'JSON 对象'}
+                </button>
+              ))}
+            </div>
+            {win.acceptance && <>
+              <textarea className="nowheel rounded border p-1" rows={2} value={win.acceptance.value}
+                placeholder={win.acceptance.mode === 'exact' ? '期望的完整回复，忽略首尾空白' : '必需的顶层字段，用英文逗号分隔；留空仅检查对象'}
+                onChange={e => onUpdateWindow(win.id, { acceptance: { ...win.acceptance!, value: e.target.value } })} />
+              <label><input type="checkbox" checked={win.acceptance.retry}
+                onChange={e => onUpdateWindow(win.id, { acceptance: { ...win.acceptance!, retry: e.target.checked } })} /> 失败自动重试一次（可能重复写入和计费）</label>
+              <span>仅检查下次回复，不校验文件。失败后暂停此路径。</span>
+            </>}
+          </fieldset>
+        </details>
+      )}
       {/* Sub-header: Upstream Handoff / Convergence Policy / Stale / Version Strip */}
       {(upstreamTitles.length > 0 || win.worktreeBranch || win.stale || win.lastResult) && !isTerminalOnly && (
         <div className="nodrag nopan flex items-center justify-between gap-1.5 border-b border-[var(--dc-pane-divider)] bg-zinc-50/70 px-2.5 py-1 text-[10.5px] text-zinc-500">
@@ -277,7 +301,11 @@ export const SpatialAgentNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ d
         </div>
       )}
 
-      {/* Main Interactive Body */}
+      {convergence?.hasDependencyEdges && !convergence.ready && win.status !== 'running' && (
+        <div role="status" className="shrink-0 truncate border-b border-amber-100 bg-amber-50 px-3 py-1 text-[11px] text-amber-900" title={convergence.reason}>
+          {convergence.reason}
+        </div>
+      )}
       <div className="nodrag nopan nowheel min-h-0 flex-1 overflow-hidden">
         {isTerminalOnly || win.activeTab === "terminal" ? (
           <SpatialTerminalPane termId={`sp_${win.id}`} cwd={win.worktreePath} />

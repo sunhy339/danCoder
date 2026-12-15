@@ -1,22 +1,15 @@
 import { useCallback, type MutableRefObject } from "react";
 import type { Edge } from "@xyflow/react";
-import { evaluateConvergence, formatVersionedUpstreamContext } from "./spatialConvergence";
-import { findCanvasEntryRunTargets, findNoteDispatchTargets } from "./spatialSceneOps";
-import type { SpatialResultRecord, SpatialWindowState } from "./types";
+import { createSpatialRunId, evaluateConvergence, formatVersionedUpstreamContext } from "./spatialConvergence";
+import { preflightSpatialCanvas, findNoteDispatchTargets } from "./spatialSceneOps";
+import type { SpatialWindowState } from "./types";
+import type { SpatialRunOptions } from "./useSpatialRunner";
 
 export function useSpatialDispatch(opts: {
   windowsRef: MutableRefObject<SpatialWindowState[]>;
   edgesRef: MutableRefObject<Edge[]>;
-  runPromptInWindow: (
-    id: string,
-    prompt: string,
-    runOpts?: {
-      explicitUpstream?: string;
-      consumedInputs?: SpatialResultRecord[];
-      convergenceSignature?: string;
-      bypassConvergenceGuard?: boolean;
-    },
-  ) => Promise<void>;
+  validateAgents?: (windows: SpatialWindowState[]) => string | undefined;
+  runPromptInWindow: (id: string, prompt: string, runOpts?: SpatialRunOptions) => Promise<void>;
   cancelRunInWindow: (id: string) => void;
   onWarning: (msg: string) => void;
 }) {
@@ -45,7 +38,7 @@ export function useSpatialDispatch(opts: {
         }
         return;
       }
-      if (!source.lastOutput) return;
+      if (!source.lastOutput || source.status !== 'done' || source.stale) return;
       const targets = edgesRef.current.filter((e) => e.source === sourceId).map((e) => e.target);
       for (const tid of targets) {
         const ev = evaluateConvergence({
@@ -74,16 +67,23 @@ export function useSpatialDispatch(opts: {
     [windowsRef, edgesRef, runPromptInWindow, onWarning],
   );
 
+  const { validateAgents } = opts;
   const handleRunCanvas = useCallback(() => {
-    const entries = findCanvasEntryRunTargets(windowsRef.current, edgesRef.current);
-    if (entries.length === 0) {
-      onWarning("当前画布没有可启动的入口 Agent 窗口（请先添加 Agent 窗口或套用模板）。");
+    const windows = windowsRef.current;
+    const { entries, issues } = preflightSpatialCanvas(windows, edgesRef.current);
+    const warning = issues.map(issue => issue.message).join("；") || validateAgents?.(windows);
+    if (warning) {
+      onWarning(warning);
       return;
     }
+    // Reserve even the not-yet-started intermediate nodes before any request can finish.
+    const runIds = Object.fromEntries(windows.filter(w => w.kind === "agent").map(w =>
+      [w.id, createSpatialRunId(w.id, (w.attemptCount ?? 0) + 1)]));
+    const round = { runIds, started: new Set<string>() };
     for (const item of entries) {
-      void runPromptInWindow(item.windowId, item.prompt, { bypassConvergenceGuard: true });
+      void runPromptInWindow(item.windowId, item.prompt, { round });
     }
-  }, [windowsRef, edgesRef, runPromptInWindow, onWarning]);
+  }, [windowsRef, edgesRef, runPromptInWindow, onWarning, validateAgents]);
 
   const handleStopAll = useCallback(() => {
     for (const w of windowsRef.current) {

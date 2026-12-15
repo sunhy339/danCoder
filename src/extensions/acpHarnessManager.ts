@@ -48,6 +48,7 @@ import {
   type WorkflowErrorClassification,
   type WorkflowNodeExecutor,
 } from "../workflow/index.js";
+import { effectiveInputs, resumeFingerprint, type ResumeTarget } from "../workflow/resume.js";
 
 export {
   BUILTIN_ACP_WORKFLOWS,
@@ -356,8 +357,8 @@ export class AcpHarnessManager {
     return this.store.getRunReport(runId);
   }
 
-  buildResumePinnedMaps(report: AcpPipelineRunReport) {
-    return this.store.buildResumePinnedMaps(report);
+  buildResumePinnedMaps(report: AcpPipelineRunReport, target: ResumeTarget) {
+    return this.store.buildResumePinnedMaps(report, target);
   }
 
   resolveApproval(runId: string, nodeId: string, approved: boolean, note?: string): boolean {
@@ -1091,20 +1092,8 @@ export class AcpHarnessManager {
       }
     };
 
-    // Merge default values from any Start node's inputSchema with caller-supplied inputs
-    const mergedInputs: Record<string, string> = {};
-    for (const n of opts.nodes) {
-      if (n.kind === "start" && Array.isArray(n.inputSchema)) {
-        for (const f of n.inputSchema) {
-          if (f.key && f.defaultValue !== undefined) mergedInputs[f.key] = String(f.defaultValue);
-        }
-      }
-    }
-    if (opts.inputs) {
-      for (const [k, v] of Object.entries(opts.inputs)) {
-        if (v !== undefined) mergedInputs[k] = String(v);
-      }
-    }
+    const mergedInputs = effectiveInputs(opts);
+    const fingerprint = resumeFingerprint(opts, mergedInputs);
 
     const wfName = opts.workflowName?.trim() || "custom-pipeline";
     emit({ type: "pipeline_start", runId, workflowId: opts.workflowId, workflowName: wfName, totalNodes: opts.nodes.length });
@@ -1255,7 +1244,8 @@ export class AcpHarnessManager {
               status: "done",
               output: pinnedText,
               outputs: pinnedOutputsMap,
-              branchResult: inferredBranch,
+              branchResult: node.kind === "condition" && (pinnedOutputsMap?.branch === "true" || pinnedOutputsMap?.branch === "false")
+                ? pinnedOutputsMap.branch : inferredBranch,
               durationMs: 0,
               pinned: true,
             };
@@ -1407,6 +1397,7 @@ export class AcpHarnessManager {
           createdAt: startMs,
           durationMs: Date.now() - startMs,
           ok: false,
+          resumeFingerprint: fingerprint,
           inProgress: true,
           nodes: [...orderedResults],
         });
@@ -1430,6 +1421,7 @@ export class AcpHarnessManager {
       createdAt: startMs,
       durationMs: Date.now() - startMs,
       ok: !orderedResults.some((r) => r.status === "error") && !runAbort.signal.aborted,
+      resumeFingerprint: fingerprint,
       inProgress: false,
       ...(totalUsage.totalTokens > 0 ? { totalUsage, totalCostUsd } : {}),
       nodes: orderedResults,

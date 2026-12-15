@@ -180,6 +180,7 @@ export interface AcpNodeRunResult {
 }
 
 export interface AcpPipelineRunReport {
+  resumeFingerprint?: { version: 1; context: string; nodes: Record<string, string> };
   runId: string;
   workflowId?: string;
   workflowName: string;

@@ -60,6 +60,7 @@ import {
   NodeLastRunTab,
   NodeOutputSchemaSection,
   ResultReportDrawer,
+  confirmResume,
   RunHistoryDrawer,
   SpecialtyNodeForms,
   StartNodeForm,
@@ -569,6 +570,8 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
       overrideParams?: {
         goal?: string;
         inputs?: Record<string, string>;
+        resumeFromRunId?: string;
+        rerunFromNodeId?: string;
         pinnedStructuredOutputs?: Record<string, Record<string, unknown>>;
       },
     ) => Promise<void>
@@ -576,39 +579,14 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
 
   const handleResumeFromNode = useCallback(
     (startNodeId: string) => {
-      // Collect downstream closure of startNodeId (including startNodeId itself) so they will re-run,
-      // while all other already-done nodes reuse their cached outputs (including structured fields!) via pinnedOutputs!
-      const downstream = new Set<string>([startNodeId]);
-      let grew = true;
-      while (grew) {
-        grew = false;
-        for (const n of draft.nodes) {
-          if (downstream.has(n.id)) continue;
-          if ((n.dependsOn ?? []).some((d) => downstream.has(d))) {
-            downstream.add(n.id);
-            grew = true;
-          }
-        }
+      if (!lastRunReport?.runId) {
+        toast.error("请先选择可验证的历史运行报告，单步测试结果不能用于续跑。");
+        return;
       }
-      const resumePinned: Record<string, string> = { ...pinnedOutputs };
-      const resumeStructured: Record<string, Record<string, unknown>> = { ...pinnedStructuredOutputs };
-      // Ensure downstream nodes (including startNodeId) are NOT pinned so they actually re-run
-      for (const did of downstream) {
-        delete resumePinned[did];
-        delete resumeStructured[did];
-      }
-      let reusedCount = 0;
-      for (const [nid, res] of Object.entries(liveResults)) {
-        if (!downstream.has(nid) && res.status === "done") {
-          resumePinned[nid] = res.output;
-          if (res.outputs) resumeStructured[nid] = res.outputs;
-          reusedCount += 1;
-        }
-      }
-      toast.info(`从「${draft.nodes.find((n) => n.id === startNodeId)?.name ?? startNodeId}」断点续跑（复用 ${reusedCount} 个上游缓存）`);
-      void handleRunPipelineRef.current(resumePinned, { pinnedStructuredOutputs: resumeStructured });
+      // The server verifies the persisted report; liveResults also contains unrelated node tests.
+      void handleRunPipelineRef.current({}, { resumeFromRunId: lastRunReport.runId, rerunFromNodeId: startNodeId });
     },
-    [draft.nodes, liveResults, pinnedOutputs, pinnedStructuredOutputs],
+    [lastRunReport],
   );
 
   // Sync draft & live states into React Flow without breaking 60fps drag
@@ -1053,6 +1031,8 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
     overrideParams?: {
       goal?: string;
       inputs?: Record<string, string>;
+      resumeFromRunId?: string;
+      rerunFromNodeId?: string;
       pinnedStructuredOutputs?: Record<string, Record<string, unknown>>;
       overrideWorkflow?: AcpWorkflowDefinition;
     },
@@ -1074,16 +1054,18 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
     runAbortRef.current = ac;
     setRunning(true);
     setResultDrawerOpen(false);
-    resetRunVisuals();
 
     const effectivePinned = overridePinned ?? pinnedOutputs;
     const effectiveStructuredPinned = overrideParams?.pinnedStructuredOutputs ?? pinnedStructuredOutputs;
 
     try {
-      const res = await fetch("/api/acp/pipeline/stream", {
+      const requestRun = (confirmRerun = false) => fetch("/api/acp/pipeline/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          confirmRerun,
+          resumeFromRunId: overrideParams?.resumeFromRunId,
+          rerunFromNodeId: overrideParams?.rerunFromNodeId,
           workflowId: activeWf.id,
           workflowName: activeWf.name,
           goal: effectiveGoal,
@@ -1099,12 +1081,20 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
         signal: ac.signal,
       });
 
+      let res = await requestRun();
+      if (res.status === 409 && overrideParams?.resumeFromRunId) {
+        const confirmed = await confirmResume(res, ac.signal);
+        if (!confirmed || ac.signal.aborted) return;
+        res = await requestRun(true);
+      }
       if (!res.ok || !res.body) {
         const errData = await res.json().catch(() => ({}));
         toast.error(errData.error || "流水线启动失败");
         return;
       }
 
+      resetRunVisuals();
+      setLastRunReport(null);
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buf = "";
@@ -1183,6 +1173,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
 
       if (finalReport) {
         setLastRunReport(finalReport);
+        if (overrideParams?.resumeFromRunId) toast.info(`本次续跑实际复用 ${finalReport.nodes.filter(n => n.pinned).length} 个节点`);
         void loadRunHistory();
         if (finalReport.ok) {
           toast.success("流水线执行完成，已生成交付结果");

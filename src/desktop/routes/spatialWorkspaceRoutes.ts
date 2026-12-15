@@ -1,4 +1,3 @@
-import path from "node:path";
 import {
   createWorkflowWorktree,
   extractNodeContractResult,
@@ -6,18 +5,11 @@ import {
   loadSpatialWorkspaceDiskState,
   saveSpatialWorkspaceDiskState,
 } from "../../workflow/index.js";
+import path from "node:path";
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 import { estimateUsageCostUsd } from "../../core/costEstimator.js";
 import { recordUsageEntry } from "../../core/usageLedger.js";
-
-function isMismatchedWorkspaceRoot(requestedRoot: string | null, activeRoot: string): boolean {
-  if (!requestedRoot || !requestedRoot.trim()) return false;
-  const reqNorm = path.resolve(requestedRoot.trim());
-  const actNorm = path.resolve(activeRoot);
-  return process.platform === "win32"
-    ? reqNorm.toLowerCase() !== actNorm.toLowerCase()
-    : reqNorm !== actNorm;
-}
+import { parseSpatialLeadPlan } from "./spatialLeadPlan.js";
 
 /**
  * Handles Spatial Agent Workspace execution (/api/spatial/run):
@@ -26,30 +18,42 @@ function isMismatchedWorkspaceRoot(requestedRoot: string | null, activeRoot: str
  */
 export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<boolean> {
   const { req, res, method, pathname, controller } = ctx;
-  const requestedRoot = ctx.parsedUrl.searchParams.get("root");
+
+  const workspace = controller.config.workspaceRoot;
+  const checkProject = (requested: unknown) => {
+    if (typeof requested === "string" && path.isAbsolute(requested) && path.relative(workspace, requested) === "" &&
+        workspace === controller.config.workspaceRoot) return true;
+    sendJson(res, 409, { ok: false, error: "项目已切换或路径不匹配，请返回原项目重试。" });
+    return false;
+  };
 
   if (method === "GET" && pathname === "/api/spatial/state") {
-    if (isMismatchedWorkspaceRoot(requestedRoot, controller.config.workspaceRoot)) {
-      sendJson(res, 409, { ok: false, error: "项目已切换" });
-      return true;
-    }
-    const loaded = loadSpatialWorkspaceDiskState(controller.config.workspaceRoot);
-    sendJson(res, 200, { ok: true, ...loaded });
+    const params = ctx.parsedUrl.searchParams;
+    if (!checkProject(params.get('workspaceRoot') ?? params.get('root'))) return true;
+    if (params.has('root') && !checkProject(params.get('root'))) return true;
+    const loaded = loadSpatialWorkspaceDiskState(workspace);
+    sendJson(res, loaded.error ? 500 : 200, { ok: !loaded.error, workspaceRoot: workspace, ...loaded });
     return true;
   }
 
   if (method === "PUT" && pathname === "/api/spatial/state") {
-    if (isMismatchedWorkspaceRoot(requestedRoot, controller.config.workspaceRoot)) {
-      sendJson(res, 409, { ok: false, error: "项目已切换" });
-      return true;
-    }
     try {
       const body = await readJsonBody(req);
-      const windows = Array.isArray(body.windows) ? (body.windows as Array<Record<string, unknown>>) : [];
-      const edges = Array.isArray(body.edges) ? (body.edges as Array<Record<string, unknown>>) : [];
-      const saved = saveSpatialWorkspaceDiskState(controller.config.workspaceRoot, windows, edges);
+      const root = ctx.parsedUrl.searchParams.get('root');
+      if (root !== null && !checkProject(root)) return true;
+      if (!checkProject(body.workspaceRoot ?? root)) return true;
+      const { windows, edges, expectedUpdatedAt = root !== null ? 0 : undefined } = body;
+      if (!Array.isArray(windows) || !Array.isArray(edges) || typeof expectedUpdatedAt !== "number" ||
+          !Number.isSafeInteger(expectedUpdatedAt) || expectedUpdatedAt < 0 ||
+          windows.some(w => !w || typeof w.id !== "string" || !w.id.trim()) ||
+          new Set(windows.map(w => w.id)).size !== windows.length ||
+          edges.some(e => !e || typeof e.source !== "string" || typeof e.target !== "string")) {
+        sendJson(res, 400, { ok: false, error: "画布内容或版本无效" });
+        return true;
+      }
+      const saved = saveSpatialWorkspaceDiskState(workspace, windows, edges, expectedUpdatedAt);
       if (!saved.ok) {
-        sendJson(res, 500, { ok: false, error: saved.error });
+        sendJson(res, saved.conflict ? 409 : 500, { ok: false, error: saved.error });
         return true;
       }
       sendJson(res, 200, { ok: true, updatedAt: saved.updatedAt });
@@ -61,6 +65,7 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
 
   if (method === "POST" && pathname === "/api/spatial/run") {
     const body = await readJsonBody(req);
+    if (!checkProject(body.workspaceRoot)) return true;
     const windowId = String(body.windowId ?? "win").trim() || "win";
     const agent = String(body.agent ?? "dancoder").trim() || "dancoder";
     const prompt = String(body.prompt ?? "").trim();
@@ -83,35 +88,19 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
     let effectiveCwd = workspaceRoot;
     let worktreePath = existingWorktreePath || undefined;
     let worktreeBranch = existingWorktreeBranch || undefined;
-    let worktreeFallbackNotice: string | undefined;
 
     if (isolateWorktree) {
       try {
         const wt = createWorkflowWorktree(workspaceRoot, "spatial", windowId);
-        if (!wt) {
-          worktreePath = undefined;
-          worktreeBranch = undefined;
-          worktreeFallbackNotice =
-            "当前目录不是 Git 仓库，已自动降级为直接在项目目录执行（如需并行分支隔离，可先 git init 并提交一次）。";
-        } else if (
-          (worktreePath && worktreePath !== wt.worktreePath) ||
-          (worktreeBranch && worktreeBranch !== wt.branch)
-        ) {
+        if (!wt) throw new Error("当前目录不是 Git 工作区");
+        if ((worktreePath && worktreePath !== wt.worktreePath) || (worktreeBranch && worktreeBranch !== wt.branch)) {
           throw new Error("工作树与当前项目或窗口不匹配");
-        } else {
-          effectiveCwd = worktreePath = wt.worktreePath;
-          worktreeBranch = wt.branch;
         }
+        effectiveCwd = worktreePath = wt.worktreePath;
+        worktreeBranch = wt.branch;
       } catch (err) {
-        const msg = (err as Error).message || String(err);
-        if (/不匹配/.test(msg)) {
-          sendJson(res, 409, { ok: false, error: `无法隔离，已停止执行：${msg}` });
-          return true;
-        }
-        // Gracefully degrade on empty repos (no HEAD commit yet) or transient git worktree errors
-        worktreePath = undefined;
-        worktreeBranch = undefined;
-        worktreeFallbackNotice = `Worktree 隔离暂不可用（${msg}），已自动降级为直接在项目目录执行。`;
+        sendJson(res, 409, { ok: false, error: `无法隔离，已停止执行：${(err as Error).message}` });
+        return true;
       }
     }
 
@@ -161,7 +150,6 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
         sessionId: result.sessionId,
         worktreePath,
         worktreeBranch: worktreeBranch || diffSnap.branch || undefined,
-        worktreeFallbackNotice,
         changedFilesCount: diffSnap.changedFiles.length,
         diffStat: diffSnap.diffStat,
         contractOutcome: contract?.outcome,
@@ -197,24 +185,29 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
       return true;
     }
     const availableAgents = Array.isArray(body.availableAgents)
-      ? body.availableAgents.map((a) => String(a)).filter(Boolean)
+      ? body.availableAgents.filter((a): a is string => typeof a === "string" && !!a.trim()).map((a) => a.trim())
       : ["dancoder", "antigravity", "codex", "gemini"];
+    if (!availableAgents.length) {
+      sendJson(res, 400, { ok: false, error: "没有可用引擎，请配置后重试。" });
+      return true;
+    }
+    const defaultAgent = availableAgents.includes("dancoder") ? "dancoder" : availableAgents[0];
     const fallbackTasks = [
       {
         title: "方案与接口设计",
-        agent: availableAgents.includes("antigravity") ? "antigravity" : "dancoder",
+        agent: availableAgents.includes("antigravity") ? "antigravity" : defaultAgent,
         prompt: `请先梳理整体实现方案、模块边界与关键数据结构：\n${goal}`,
         isolateWorktree: false,
       },
       {
         title: "核心逻辑实现",
-        agent: availableAgents.includes("codex") ? "codex" : "dancoder",
+        agent: availableAgents.includes("codex") ? "codex" : defaultAgent,
         prompt: `请完成核心业务逻辑与代码实现：\n${goal}`,
         isolateWorktree: true,
       },
       {
         title: "测试与验收审查",
-        agent: "dancoder",
+        agent: defaultAgent,
         prompt: `请补充自动化测试、审查边界条件并输出最终交付总结：\n${goal}`,
         isolateWorktree: true,
       },
@@ -228,28 +221,13 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
         `用户需求：\n${goal}`,
       ].join("\n\n");
       const raw = await controller.askSideQuestion(prompt);
-      const match = raw.match(/\[[\s\S]*\]/);
-      if (match) {
-        const parsed = JSON.parse(match[0]) as Array<Record<string, unknown>>;
-        if (Array.isArray(parsed) && parsed.length >= 2) {
-          const tasks = parsed.slice(0, 4).map((item, idx) => {
-            const rawAgent = String(item.agent ?? "dancoder").trim();
-            return {
-              title: String(item.title ?? `子任务 ${idx + 1}`).trim().slice(0, 24),
-              agent: availableAgents.includes(rawAgent) ? rawAgent : "dancoder",
-              prompt: String(item.prompt ?? goal).trim(),
-              isolateWorktree: item.isolateWorktree !== false,
-            };
-          });
-          sendJson(res, 200, { ok: true, tasks });
-          return true;
-        }
-      }
+      const tasks = parseSpatialLeadPlan(raw, availableAgents);
+      sendJson(res, 200, tasks
+        ? { ok: true, tasks, fallback: false }
+        : { ok: true, tasks: fallbackTasks, fallback: true, fallbackReason: "invalid_response" });
     } catch {
-      // Fall back deterministically when side-question model is unavailable
+      sendJson(res, 200, { ok: true, tasks: fallbackTasks, fallback: true, fallbackReason: "model_unavailable" });
     }
-
-    sendJson(res, 200, { ok: true, tasks: fallbackTasks, fallback: true });
     return true;
   }
 
