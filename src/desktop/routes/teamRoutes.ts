@@ -58,6 +58,67 @@ export async function handleTeamRoutes(ctx: RouteContext): Promise<boolean> {
     return true;
   }
 
+  // Match /api/teams/:name/timeline
+  const timelineMatch = pathname.match(/^\/api\/teams\/([^/]+)\/timeline$/);
+  if (method === "GET" && timelineMatch) {
+    const teamName = decodeURIComponent(timelineMatch[1]!);
+    const timeline = service.getTimeline(teamName, liveCtx);
+    if (!timeline) {
+      sendJson(res, 404, { error: `Timeline for team "${teamName}" not found` });
+      return true;
+    }
+    sendJson(res, 200, timeline);
+    return true;
+  }
+
+  // Match /api/teams/:name/tasks/:taskId/assign
+  const assignTaskMatch = pathname.match(/^\/api\/teams\/([^/]+)\/tasks\/([^/]+)\/assign$/);
+  if (method === "POST" && assignTaskMatch) {
+    const teamName = decodeURIComponent(assignTaskMatch[1]!);
+    const taskId = decodeURIComponent(assignTaskMatch[2]!);
+    const liveName = service.getLiveTeamName(liveCtx.sessionId);
+    if (teamName !== "current" && teamName !== liveName) {
+      sendJson(res, 409, { error: "仅支持在当前活跃团队中分派任务" });
+      return true;
+    }
+    const body = await readJsonBody(req);
+    const agentId = String(body.agentId ?? "").trim();
+    if (!agentId) {
+      sendJson(res, 400, { error: "Target agentId is required" });
+      return true;
+    }
+    const existing = controller.subagentRunner.teamHub.listTasks().find((t) => t.id === taskId);
+    if (!existing) {
+      sendJson(res, 404, { error: `Task "${taskId}" not found` });
+      return true;
+    }
+    controller.subagentRunner.teamHub.updateTask(taskId, {
+      owner: agentId,
+      status: "in_progress",
+      note: typeof body.note === "string" ? body.note : existing.note,
+    });
+    const dispatchPrompt =
+      `[Team Task Assignment] 请负责执行共享任务 ${existing.id}「${existing.title}」` +
+      (existing.description ? `\n任务说明：${existing.description}` : "") +
+      `\n完成后请用 team_task_board 将 ${existing.id} 更新为 done，并用 team_post_message 向 coordinator 汇报结果。`;
+    controller.subagentRunner.teamHub.postMessage({
+      from: "coordinator",
+      to: agentId,
+      topic: `assign-${existing.id}`,
+      body: dispatchPrompt,
+    });
+    const followUp = await controller.subagentRunner.sendFollowUp(agentId, dispatchPrompt, {
+      background: true,
+    });
+    const snapshot = service.buildLiveSnapshot(liveCtx);
+    sendJson(res, followUp.ok ? 200 : 202, {
+      ok: followUp.ok,
+      output: followUp.output,
+      snapshot,
+    });
+    return true;
+  }
+
   // Match /api/teams/:name/members/:agentId/transcript
   const transcriptMatch = pathname.match(/^\/api\/teams\/([^/]+)\/members\/([^/]+)\/transcript$/);
   if (method === "GET" && transcriptMatch) {

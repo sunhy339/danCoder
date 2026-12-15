@@ -71,6 +71,7 @@ export const ComposerStatusStrips: React.FC<ComposerStatusStripsProps> = ({
         open={team.modalOpen}
         onClose={() => team.setModalOpen(false)}
         snapshot={team.activeSnapshot}
+        timelineFrames={team.timelineFrames}
         teams={team.teams}
         selectedTeamName={team.selectedTeamName}
         selectedAgentId={team.selectedAgentId}
@@ -85,6 +86,7 @@ export const ComposerStatusStrips: React.FC<ComposerStatusStripsProps> = ({
         onBroadcastMessage={team.broadcastMessage}
         onCreateTask={team.createTask}
         onUpdateTaskStatus={team.updateTaskStatus}
+        onAssignTask={team.assignTask}
         onStopTeam={team.stopTeam}
         onRefresh={team.refresh}
       />

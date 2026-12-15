@@ -275,4 +275,24 @@ describe("TeamWorkbenchService (cc-haha Agent Teams compatibility)", () => {
     expect(snap!.messages[0]!.from).toBe("cardgame");
     expect(snap!.messages[0]!.to).toBe("team-lead");
   });
+
+  it("records multi-frame timeline.jsonl snapshots for replay scrubbing", () => {
+    const hub = new TeamCollaborationHub();
+    const t1 = hub.createTask({ title: "Step 1" });
+    const runner = makeFakeSubagentRunner({ hub });
+    const ctx: LiveTeamContext = { sessionId: "sess-replay", subagentRunner: runner };
+
+    // Frame 1: pending
+    service.buildLiveSnapshot(ctx);
+    // Frame 2: done + mailbox message
+    hub.updateTask(t1.id, { status: "done" });
+    hub.postMessage({ from: "coordinator", to: "all", body: "Step 1 finished" });
+    service.buildLiveSnapshot(ctx);
+
+    const timeline = service.getTimeline("session-sess-replay", ctx);
+    expect(timeline).not.toBeNull();
+    expect(timeline!.frames.length).toBeGreaterThanOrEqual(2);
+    expect(timeline!.frames[0]!.snapshot.stats.completedTasks).toBe(0);
+    expect(timeline!.frames[timeline!.frames.length - 1]!.snapshot.stats.completedTasks).toBe(1);
+  });
 });

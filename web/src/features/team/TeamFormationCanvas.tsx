@@ -1,0 +1,451 @@
+import React, { useMemo, useState } from "react";
+import { ArrowRight, Plus, UserPlus } from "lucide-react";
+import { Dropdown, type DropdownOption } from "../../components/Dropdown";
+import { AgentTeamAvatar } from "./AgentTeamPill";
+import type {
+  AgentTeamColor,
+  TeamMemberSnapshot,
+  TeamWorkbenchSnapshot,
+  TeamWorkbenchTask,
+} from "./types";
+
+const MEMBER_BAR_COLORS: Record<AgentTeamColor, string> = {
+  blue: "bg-blue-500",
+  purple: "bg-violet-500",
+  green: "bg-emerald-500",
+  orange: "bg-amber-500",
+  pink: "bg-rose-500",
+  cyan: "bg-cyan-500",
+  yellow: "bg-yellow-500",
+  red: "bg-red-500",
+};
+
+const MEMBER_CHIP_COLORS: Record<AgentTeamColor, string> = {
+  blue: "bg-blue-50 text-blue-700 border-blue-200",
+  purple: "bg-violet-50 text-violet-700 border-violet-200",
+  green: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  orange: "bg-amber-50 text-amber-700 border-amber-200",
+  pink: "bg-rose-50 text-rose-700 border-rose-200",
+  cyan: "bg-cyan-50 text-cyan-700 border-cyan-200",
+  yellow: "bg-yellow-50 text-yellow-800 border-yellow-200",
+  red: "bg-red-50 text-red-700 border-red-200",
+};
+
+function memberStatusLabel(m: TeamMemberSnapshot): { text: string; dot: string } {
+  if (m.activity === "active" || m.status === "running") {
+    return { text: "执行中", dot: "bg-blue-500 animate-pulse" };
+  }
+  if (m.status === "completed") return { text: "已完成", dot: "bg-emerald-500" };
+  if (m.status === "error") return { text: "出错", dot: "bg-rose-500" };
+  if (m.activity === "exited") return { text: "已退出", dot: "bg-emerald-500" };
+  if (m.activity === "stopped") return { text: "已停止", dot: "bg-amber-500" };
+  return { text: "待命", dot: "bg-zinc-400" };
+}
+
+function taskBadge(t: TeamWorkbenchTask): { text: string; cls: string } {
+  if (t.status === "completed") {
+    return { text: "完成", cls: "border-emerald-200 bg-emerald-50 text-emerald-700" };
+  }
+  if (t.status === "in_progress") {
+    return { text: "进行中", cls: "border-blue-200 bg-blue-50 text-blue-700" };
+  }
+  if (t.status === "blocked" || t.blockedBy.length > 0) {
+    return { text: "阻塞", cls: "border-amber-200 bg-amber-50 text-amber-700" };
+  }
+  return { text: "待领", cls: "border-zinc-200 bg-zinc-50 text-zinc-600" };
+}
+
+/**
+ * Group tasks into topological dependency columns (left -> right):
+ * Layer 0: no dependencies (`无依赖 · 可立即领`)
+ * Layer k: depends on tasks in earlier layers (`依赖第 k 层`)
+ */
+function layoutTasksByDependencyLayer(tasks: TeamWorkbenchTask[]): TeamWorkbenchTask[][] {
+  if (tasks.length === 0) return [];
+  const byId = new Map(tasks.map((t) => [t.id, t]));
+  const depthMemo = new Map<string, number>();
+
+  const getDepth = (id: string, visiting = new Set<string>()): number => {
+    if (depthMemo.has(id)) return depthMemo.get(id)!;
+    if (visiting.has(id)) return 0;
+    visiting.add(id);
+    const task = byId.get(id);
+    if (!task) return 0;
+    // Use both current unresolved blockedBy and reverse blocks to preserve topological layer even after completion
+    const parents = new Set<string>(task.blockedBy);
+    for (const candidate of tasks) {
+      if (candidate.blocks.includes(id)) parents.add(candidate.id);
+    }
+    let maxParent = -1;
+    for (const pid of parents) {
+      if (byId.has(pid)) {
+        maxParent = Math.max(maxParent, getDepth(pid, visiting));
+      }
+    }
+    const depth = maxParent + 1;
+    depthMemo.set(id, depth);
+    return depth;
+  };
+
+  const layers: TeamWorkbenchTask[][] = [];
+  for (const t of tasks) {
+    const d = getDepth(t.id);
+    while (layers.length <= d) layers.push([]);
+    layers[d]!.push(t);
+  }
+  return layers;
+}
+
+export interface TeamFormationCanvasProps {
+  snapshot: TeamWorkbenchSnapshot;
+  selectedAgentId: string | null;
+  isLive: boolean;
+  actionBusy: boolean;
+  onSelectMember: (agentId: string) => void;
+  onCreateTask: (subject: string) => Promise<boolean>;
+  onAssignTask: (taskId: string, agentId: string) => Promise<boolean>;
+}
+
+/**
+ * Single-screen panoramic team overview (aligned 1:1 with cc-haha):
+ * - Section 1: Formation tree (Team Lead centered on top, teammates below with color bars & task pills)
+ * - Section 2: Shared Task Board layered left -> right by dependency, with 1-click task assignment
+ * - Footer: Visual legend matching cc-haha semantics
+ */
+export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
+  snapshot,
+  selectedAgentId,
+  isLive,
+  actionBusy,
+  onSelectMember,
+  onCreateTask,
+  onAssignTask,
+}) => {
+  const [newTaskSubject, setNewTaskSubject] = useState("");
+  const [assigningTaskId, setAssigningTaskId] = useState<string | null>(null);
+
+  const layers = useMemo(() => layoutTasksByDependencyLayer(snapshot.tasks), [snapshot.tasks]);
+  const memberByKey = useMemo(() => {
+    const map = new Map<string, TeamMemberSnapshot>();
+    for (const m of snapshot.team.members) {
+      map.set(m.agentId, m);
+      map.set(m.name, m);
+    }
+    return map;
+  }, [snapshot.team.members]);
+
+  const memberOptions: DropdownOption[] = useMemo(
+    () =>
+      snapshot.team.members.map((m) => ({
+        value: m.agentId,
+        label: m.name,
+        description: m.role,
+        badge: m.activity === "active" ? "忙碌" : "空闲",
+      })),
+    [snapshot.team.members],
+  );
+
+  const leadModel = snapshot.team.members[0]?.model;
+  const inboxCount = snapshot.messages.length;
+
+  const handleAddTask = async () => {
+    if (!newTaskSubject.trim() || actionBusy) return;
+    const ok = await onCreateTask(newTaskSubject);
+    if (ok) setNewTaskSubject("");
+  };
+
+  return (
+    <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-zinc-50/40">
+      <div className="flex-1 overflow-auto px-6 py-4 space-y-6">
+        {/* Section 1: Formation Tree */}
+        <section>
+          <div className="mb-3 text-[11.5px] font-medium text-zinc-400">
+            1 · 编队 — 队长居中，成员在下（点击成员查看详情与收发）
+          </div>
+
+          <div className="flex flex-col items-center">
+            {/* Team Lead node */}
+            <div className="flex flex-col items-center">
+              <AgentTeamAvatar
+                member={{
+                  name: "team-lead",
+                  role: "coordinator",
+                  color: "orange",
+                  avatarSeed: 0,
+                  activity: snapshot.stats.isRunning ? "active" : "idle",
+                }}
+                size="md"
+              />
+              <div className="mt-1.5 flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-2.5 py-1 shadow-2xs">
+                <span className="text-[12px] font-semibold text-zinc-900">team-lead</span>
+                {leadModel && (
+                  <span className="max-w-[90px] truncate rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
+                    {leadModel}
+                  </span>
+                )}
+                <span className="rounded bg-amber-100 px-1 py-0.5 text-[10px] font-semibold text-amber-800">
+                  长
+                </span>
+              </div>
+              <div className="mt-1 text-[11px] text-zinc-400 tabular-nums">
+                {snapshot.stats.isRunning ? "协调运行中" : "运行已归档"} · 收件箱 {inboxCount}
+              </div>
+            </div>
+
+            {/* Connector stem + horizontal distribution bar */}
+            {snapshot.team.members.length > 0 && (
+              <>
+                <div
+                  className={`h-5 border-l-2 border-dashed ${
+                    snapshot.stats.isRunning ? "border-blue-300" : "border-zinc-200"
+                  }`}
+                />
+                <div className="relative flex w-full max-w-4xl flex-wrap items-start justify-center gap-6 border-t-2 border-dashed border-zinc-200 pt-4">
+                  {snapshot.team.members.map((m) => {
+                    const st = memberStatusLabel(m);
+                    const selected = m.agentId === selectedAgentId;
+                    const ownedTasks = snapshot.tasks.filter(
+                      (t) => t.owner === m.name || t.owner === m.agentId,
+                    );
+                    const barColor = MEMBER_BAR_COLORS[m.color] ?? MEMBER_BAR_COLORS.blue;
+                    const chipColor = MEMBER_CHIP_COLORS[m.color] ?? MEMBER_CHIP_COLORS.blue;
+
+                    return (
+                      <button
+                        key={m.agentId}
+                        type="button"
+                        onClick={() => onSelectMember(m.agentId)}
+                        className={`group flex w-40 flex-col items-center rounded-2xl border px-3 py-2.5 transition-all cursor-pointer ${
+                          selected
+                            ? "border-sky-300 bg-white shadow-sm ring-2 ring-sky-100"
+                            : "border-transparent bg-transparent hover:border-zinc-200 hover:bg-white/90"
+                        }`}
+                      >
+                        <AgentTeamAvatar member={m} size="md" />
+                        <div className="mt-2 flex max-w-full items-center gap-1 rounded-full border border-zinc-200/90 bg-white px-2.5 py-0.5 shadow-2xs">
+                          <span className="truncate text-[12px] font-semibold text-zinc-900">
+                            {m.name}
+                          </span>
+                          {m.model && (
+                            <span className="max-w-[54px] truncate rounded bg-zinc-100 px-1 py-0.5 font-mono text-[9.5px] text-zinc-500">
+                              {m.model}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-zinc-500">
+                          <span className={`h-1.5 w-1.5 rounded-full ${st.dot}`} />
+                          <span>{st.text}</span>
+                        </div>
+                        <div className={`mt-2 h-1 w-full rounded-full ${barColor} opacity-85`} />
+                        {ownedTasks.length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap justify-center gap-1">
+                            {ownedTasks.slice(0, 3).map((t) => (
+                              <span
+                                key={t.id}
+                                className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium ${chipColor}`}
+                              >
+                                #{t.id}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
+        </section>
+
+        {/* Section 2: Shared Task Board layered left -> right by dependency */}
+        <section>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="text-[11.5px] font-medium text-zinc-400">
+              2 · 共享任务列表 — 按依赖分层，左 → 右
+            </div>
+            {isLive && (
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={newTaskSubject}
+                  onChange={(e) => setNewTaskSubject(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                      e.preventDefault();
+                      void handleAddTask();
+                    }
+                  }}
+                  placeholder="快速追加共享任务..."
+                  className="w-56 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[12px] outline-none focus:border-sky-400"
+                />
+                <button
+                  type="button"
+                  disabled={actionBusy || !newTaskSubject.trim()}
+                  onClick={() => void handleAddTask()}
+                  className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>添加</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {layers.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-zinc-200 bg-white/70 py-10 text-center text-[12.5px] text-zinc-400">
+              暂无共享任务
+            </div>
+          ) : (
+            <div className="flex items-start justify-center gap-4 overflow-x-auto pb-2">
+              {layers.map((colTasks, colIdx) => {
+                const doneInCol = colTasks.filter((t) => t.status === "completed").length;
+                const colTitle =
+                  colIdx === 0 ? "无依赖 · 可立即领" : `第 ${colIdx + 1} 层 · 依赖上游`;
+                return (
+                  <React.Fragment key={colIdx}>
+                    <div className="w-72 shrink-0 rounded-2xl border border-zinc-200/80 bg-white/85 p-3 shadow-2xs">
+                      <div className="mb-2.5 flex items-center justify-between text-[11.5px]">
+                        <span className="font-medium text-zinc-600">{colTitle}</span>
+                        <span className="font-mono text-zinc-400 tabular-nums">
+                          {doneInCol}/{colTasks.length}
+                        </span>
+                      </div>
+                      <div className="space-y-2.5">
+                        {colTasks.map((t) => {
+                          const badge = taskBadge(t);
+                          const ownerMember = t.owner ? memberByKey.get(t.owner) : undefined;
+                          const canAssign =
+                            isLive &&
+                            !t.id.startsWith("M") &&
+                            t.status !== "completed" &&
+                            memberOptions.length > 0;
+                          const barCls =
+                            t.status === "completed"
+                              ? "bg-emerald-500"
+                              : t.status === "in_progress"
+                                ? "bg-blue-500"
+                                : "bg-zinc-200";
+
+                          return (
+                            <div
+                              key={t.id}
+                              className="rounded-xl border border-zinc-200/80 bg-white p-3 transition-colors hover:border-zinc-300"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-mono text-[11px] font-semibold text-zinc-400">
+                                  #{t.id}
+                                </span>
+                                <span
+                                  className={`rounded border px-1.5 py-0.5 text-[10.5px] font-medium ${badge.cls}`}
+                                >
+                                  {badge.text}
+                                </span>
+                              </div>
+                              <div className="mt-1.5 text-[12.5px] font-medium leading-snug text-zinc-900">
+                                {t.subject}
+                              </div>
+                              {t.blockedBy.length > 0 && (
+                                <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[10.5px] text-amber-700">
+                                  <span>等待:</span>
+                                  {t.blockedBy.map((dep) => (
+                                    <span
+                                      key={dep}
+                                      className="rounded bg-amber-50 px-1 py-0.5 font-mono"
+                                    >
+                                      #{dep}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              <div className="mt-2.5 flex items-center justify-between gap-2 text-[11.5px] text-zinc-500">
+                                <div className="flex min-w-0 items-center gap-1.5">
+                                  {ownerMember ? (
+                                    <>
+                                      <AgentTeamAvatar member={ownerMember} size="sm" />
+                                      <span className="truncate font-medium text-zinc-700">
+                                        {ownerMember.name}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <span className="truncate text-zinc-400">
+                                      {t.owner || "未指派负责人"}
+                                    </span>
+                                  )}
+                                </div>
+                                <span className="shrink-0 text-[10.5px] text-zinc-400">
+                                  {colIdx === 0 ? "起点" : t.blocks.length === 0 ? "终点" : "中继"}
+                                </span>
+                              </div>
+
+                              <div className={`mt-2 h-1 w-full rounded-full ${barCls}`} />
+
+                              {/* 1-click Task Assign for pending/in-progress tasks */}
+                              {canAssign && (
+                                <div className="mt-2 pt-1.5 border-t border-zinc-100">
+                                  {assigningTaskId === t.id ? (
+                                    <Dropdown
+                                      value={ownerMember?.agentId ?? ""}
+                                      options={memberOptions}
+                                      placeholder="选择分派给哪位成员..."
+                                      onChange={(agentId) => {
+                                        setAssigningTaskId(null);
+                                        void onAssignTask(t.id, agentId);
+                                      }}
+                                    />
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setAssigningTaskId(t.id)}
+                                      className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-600 hover:text-sky-800 cursor-pointer"
+                                    >
+                                      <UserPlus className="h-3 w-3" />
+                                      <span>{ownerMember ? "改派成员" : "一键分派给成员"}</span>
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    {colIdx < layers.length - 1 && (
+                      <div className="flex shrink-0 items-center self-center text-zinc-300">
+                        <ArrowRight className="h-4 w-4" />
+                      </div>
+                    )}
+                  </React.Fragment>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Bottom Legend Bar (aligned with cc-haha) */}
+      <div className="flex flex-wrap items-center gap-4 border-t border-zinc-200/70 bg-white px-5 py-2 text-[11px] text-zinc-500">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-4 border-t border-zinc-300" />
+          依赖未满足
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-4 border-t border-dashed border-zinc-500" />
+          依赖已满足（流向下游）
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-4 border-t-2 border-dashed border-blue-500" />
+          成员正在执行该任务
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2 w-2 rounded-full bg-emerald-500" />
+          刚解锁 / 已完成
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="h-2.5 w-2.5 rounded-full border-2 border-blue-500" />
+          飞行中的消息 / 认领
+        </span>
+      </div>
+    </div>
+  );
+};

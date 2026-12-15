@@ -124,3 +124,16 @@ export interface TeamMemberTranscriptResponse {
   trace: string[];
   messages: TeamMemberTranscriptEntry[];
 }
+
+export interface TeamTimelineFrame {
+  index: number;
+  at: string;
+  elapsedSec: number;
+  snapshot: TeamWorkbenchSnapshot;
+}
+
+export interface TeamWorkbenchTimelineResponse {
+  teamName: string;
+  source: TeamWorkbenchSource;
+  frames: TeamTimelineFrame[];
+}

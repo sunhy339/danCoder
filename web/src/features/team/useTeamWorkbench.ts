@@ -3,7 +3,9 @@ import type {
   TeamMemberTranscriptResponse,
   TeamSummaryItem,
   TeamTaskStatus,
+  TeamTimelineFrame,
   TeamWorkbenchSnapshot,
+  TeamWorkbenchTimelineResponse,
 } from "./types";
 
 interface UseTeamWorkbenchOptions {
@@ -31,6 +33,7 @@ export function useTeamWorkbench({
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [transcript, setTranscript] = useState<TeamMemberTranscriptResponse | null>(null);
   const [transcriptLoading, setTranscriptLoading] = useState(false);
+  const [timelineFrames, setTimelineFrames] = useState<TeamTimelineFrame[]>([]);
   const [actionBusy, setActionBusy] = useState(false);
 
   const fetchCurrent = useCallback(async () => {
@@ -63,6 +66,17 @@ export function useTeamWorkbench({
     }
   }, []);
 
+  const fetchTimeline = useCallback(async (teamName: string) => {
+    try {
+      const res = await fetch(`/api/teams/${encodeURIComponent(teamName)}/timeline`);
+      if (!res.ok) return;
+      const data = (await res.json()) as TeamWorkbenchTimelineResponse;
+      setTimelineFrames(data.frames ?? []);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
   const fetchWorkbench = useCallback(async (teamName: string) => {
     setLoading(true);
     setError(null);
@@ -76,12 +90,13 @@ export function useTeamWorkbench({
       const data = (await res.json()) as { snapshot: TeamWorkbenchSnapshot };
       setActiveSnapshot(data.snapshot);
       setSelectedTeamName(data.snapshot.team.name);
+      void fetchTimeline(data.snapshot.team.name);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [fetchTimeline]);
 
   const fetchTranscript = useCallback(async (teamName: string, agentId: string) => {
     setTranscriptLoading(true);
@@ -299,6 +314,35 @@ export function useTeamWorkbench({
     [activeSnapshot],
   );
 
+  const assignTask = useCallback(
+    async (taskId: string, agentId: string): Promise<boolean> => {
+      if (!activeSnapshot || !agentId.trim()) return false;
+      setActionBusy(true);
+      try {
+        const res = await fetch(
+          `/api/teams/${encodeURIComponent(activeSnapshot.team.name)}/tasks/${encodeURIComponent(taskId)}/assign`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ agentId }),
+          },
+        );
+        const data = (await res.json().catch(() => ({}))) as {
+          snapshot?: TeamWorkbenchSnapshot;
+        };
+        if (data.snapshot) {
+          setActiveSnapshot(data.snapshot);
+          setLiveSnapshot(data.snapshot);
+          void fetchTimeline(data.snapshot.team.name);
+        }
+        return res.ok;
+      } finally {
+        setActionBusy(false);
+      }
+    },
+    [activeSnapshot, fetchTimeline],
+  );
+
   const stopTeam = useCallback(async (): Promise<boolean> => {
     if (!activeSnapshot) return false;
     setActionBusy(true);
@@ -341,6 +385,7 @@ export function useTeamWorkbench({
     selectedAgentId,
     transcript,
     transcriptLoading,
+    timelineFrames,
     loading,
     error,
     actionBusy,
@@ -351,6 +396,7 @@ export function useTeamWorkbench({
     broadcastMessage,
     createTask,
     updateTaskStatus,
+    assignTask,
     stopTeam,
     refresh,
   };

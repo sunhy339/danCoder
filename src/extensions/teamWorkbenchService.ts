@@ -8,9 +8,11 @@ import type {
   TeamMemberSnapshot,
   TeamMemberTranscriptResponse,
   TeamSummaryItem,
+  TeamTimelineFrame,
   TeamWorkbenchMessage,
   TeamWorkbenchSnapshot,
   TeamWorkbenchTask,
+  TeamWorkbenchTimelineResponse,
 } from "../contracts/teamTypes.js";
 import type { SubagentRunner } from "./subagentRunner.js";
 import {
@@ -22,6 +24,7 @@ import {
   readAllExternalClaudeTeams,
   readExternalClaudeTeamByName,
   readJsonSafe,
+  readJsonlSafe,
   sanitizeTeamName,
 } from "./teamExternalClaudeAdapter.js";
 
@@ -268,9 +271,55 @@ export class TeamWorkbenchService {
         ...snapshot,
         source: "archive",
       });
+
+      // Append frame to timeline.jsonl for Replay Scrubber (bounded to 120 frames)
+      const timelinePath = path.join(teamDir, "timeline.jsonl");
+      const frameLine = JSON.stringify({
+        at: snapshot.generatedAt,
+        snapshot: { ...snapshot, source: "archive" as const },
+      });
+      fs.appendFileSync(timelinePath, `${frameLine}\n`, "utf8");
     } catch {
       /* persistence must never break runtime */
     }
+  }
+
+  getTimeline(teamName: string, liveCtx?: LiveTeamContext): TeamWorkbenchTimelineResponse | null {
+    const latest = this.getWorkbench(teamName, liveCtx);
+    if (!latest) return null;
+
+    const safe = sanitizeTeamName(latest.team.name);
+    const timelinePath = path.join(this.dancoderTeamsDir, safe, "timeline.jsonl");
+    const rawFrames = readJsonlSafe<{ at?: string; snapshot?: TeamWorkbenchSnapshot }>(
+      timelinePath,
+    )
+      .filter((f): f is { at: string; snapshot: TeamWorkbenchSnapshot } => Boolean(f?.snapshot))
+      .slice(-120);
+
+    const snapshots: TeamWorkbenchSnapshot[] = rawFrames.map((f) => f.snapshot);
+    if (
+      snapshots.length === 0 ||
+      snapshots[snapshots.length - 1]!.generatedAt !== latest.generatedAt
+    ) {
+      snapshots.push(latest);
+    }
+
+    const t0 = Date.parse(snapshots[0]!.team.createdAt || snapshots[0]!.generatedAt) || Date.now();
+    const frames: TeamTimelineFrame[] = snapshots.map((snap, idx) => {
+      const ts = Date.parse(snap.generatedAt) || t0;
+      return {
+        index: idx,
+        at: snap.generatedAt,
+        elapsedSec: Math.max(0, Math.round((ts - t0) / 1000)),
+        snapshot: snap,
+      };
+    });
+
+    return {
+      teamName: latest.team.name,
+      source: latest.source,
+      frames,
+    };
   }
 
   listTeams(liveCtx?: LiveTeamContext): TeamSummaryItem[] {
