@@ -3,7 +3,7 @@ import { CornerDownRight, Image as ImageIcon, Pause, Pencil, Repeat, Square, Tar
 import type { AppState, ImageChip, TimelineItem } from "../../types";
 import { ApprovalCard, QuestionCard } from "../../components/chat/ChatCards";
 import { BackgroundTasksStrip } from "../../components/chat/BackgroundTasksStrip";
-import { AgentTeamPill, AgentTeamWorkbenchModal, ChatPlanConfirmCard, type TeamPlanDraftView, useTeamWorkbench } from "../team";
+import { AgentTeamWorkbenchModal, ChatPlanConfirmCard, ChatRunProgressCard, type TeamPlanDraftView, useTeamWorkbench } from "../team";
 
 export interface ActiveGoalInfo {
   goal: string;
@@ -89,11 +89,13 @@ export const ComposerStatusStrips: React.FC<ComposerStatusStripsProps> = ({
         />
       )}
 
-      {/* Multi-Agent Team Progress Pill (aligned with cc-haha) */}
+      {/* In-Chat Collapsible Team Progress Card (P0 Tasks 07, 10, 11) */}
       {team.liveSnapshot && (
-        <AgentTeamPill
+        <ChatRunProgressCard
           snapshot={team.liveSnapshot}
+          pendingApprovalCount={pendingApprovals.length}
           onOpenReport={() => team.openWorkbench(team.liveSnapshot!.team.name)}
+          onJumpToAgent={(agentId) => team.openWorkbenchAtAgent(team.liveSnapshot!.team.name, agentId)}
         />
       )}
 

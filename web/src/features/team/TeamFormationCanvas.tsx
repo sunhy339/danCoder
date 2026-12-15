@@ -499,8 +499,26 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
             )}
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-2 text-[11px] text-zinc-500">
               <span>负责人: {inspectedTask.owner || "未指派"}</span>
-              <span>
-                依赖: {inspectedTask.blockedBy.length > 0 ? inspectedTask.blockedBy.map((d) => `#${d}`).join(", ") : "—"}
+              <span className="inline-flex flex-wrap items-center gap-1">
+                <span>依赖:</span>
+                {inspectedTask.blockedBy.length > 0
+                  ? inspectedTask.blockedBy.map((depId) => (
+                      <button
+                        key={depId}
+                        type="button"
+                        onClick={() => {
+                          setInspectedTaskId(depId);
+                          const depTask = snapshot.tasks.find((t) => t.id === depId);
+                          const m = depTask?.owner ? memberByKey.get(depTask.owner) : undefined;
+                          if (m) onSelectMember(m.agentId);
+                        }}
+                        className="rounded bg-amber-50 px-1.5 py-0.5 font-mono text-[10.5px] text-amber-700 hover:bg-amber-100 cursor-pointer"
+                        title={`定位到上游任务 #${depId}`}
+                      >
+                        #{depId}
+                      </button>
+                    ))
+                  : "—"}
               </span>
               <span>
                 解锁: {inspectedTask.blocks.length > 0 ? inspectedTask.blocks.map((b) => `#${b}`).join(", ") : "—"}

@@ -201,3 +201,89 @@ export function computeMemberMessages(
   }
   return { related, sent, received, isOutbound };
 }
+
+export type TaskBlockerCategory =
+  | "upstream_failed"
+  | "upstream_unfinished"
+  | "agent_error"
+  | "task_blocked";
+
+export interface TaskBlockerInfo {
+  taskId: string;
+  taskTitle: string;
+  category: TaskBlockerCategory;
+  reason: string;
+  rootTaskId?: string;
+  rootOwner?: string;
+  nextAction: string;
+}
+
+/**
+ * Derive structured root-cause blocker info so users can locate the failing/blocking
+ * node and jump directly to its owner or upstream task within 2 clicks (P0 Task 10).
+ */
+export function deriveTaskBlockerInfo(
+  task: TeamWorkbenchTask,
+  allTasks: TeamWorkbenchTask[],
+  members: TeamMemberSnapshot[],
+): TaskBlockerInfo | null {
+  const taskMap = new Map(allTasks.map((t) => [t.id, t]));
+  const memberByOwner = (owner?: string) =>
+    owner ? members.find((m) => m.agentId === owner || m.name === owner) : undefined;
+
+  // 1. Check unfinished or failed upstream dependencies first
+  for (const depId of task.blockedBy) {
+    const dep = taskMap.get(depId);
+    if (!dep || dep.status === "completed") continue;
+    const depOwner = memberByOwner(dep.owner);
+    if (dep.status === "blocked" || depOwner?.status === "error") {
+      return {
+        taskId: task.id,
+        taskTitle: task.subject,
+        category: "upstream_failed",
+        reason: `上游任务 #${dep.id}「${dep.subject}」执行受阻${depOwner?.status === "error" ? `（${depOwner.name} 出错）` : ""}`,
+        rootTaskId: dep.id,
+        rootOwner: dep.owner,
+        nextAction: dep.owner ? `查看 ${dep.owner} 失败详情并修复` : `定位上游任务 #${dep.id}`,
+      };
+    }
+    return {
+      taskId: task.id,
+      taskTitle: task.subject,
+      category: "upstream_unfinished",
+      reason: `等待上游任务 #${dep.id}「${dep.subject}」完成后自动解锁`,
+      rootTaskId: dep.id,
+      rootOwner: dep.owner,
+      nextAction: dep.owner ? `查看 ${dep.owner} 当前进度` : `定位上游任务 #${dep.id}`,
+    };
+  }
+
+  // 2. Check if this task's own owner errored
+  const ownMember = memberByOwner(task.owner);
+  if (ownMember?.status === "error") {
+    return {
+      taskId: task.id,
+      taskTitle: task.subject,
+      category: "agent_error",
+      reason: `负责人 ${ownMember.name} 执行出错${task.note ? `：${task.note}` : ""}`,
+      rootTaskId: task.id,
+      rootOwner: ownMember.agentId,
+      nextAction: `打开 ${ownMember.name} 执行记录并重试`,
+    };
+  }
+
+  // 3. Task explicitly marked blocked
+  if (task.status === "blocked") {
+    return {
+      taskId: task.id,
+      taskTitle: task.subject,
+      category: "task_blocked",
+      reason: task.note?.trim() || "任务已标记为阻塞，等待进一步指示或重新分派",
+      rootTaskId: task.id,
+      rootOwner: task.owner,
+      nextAction: task.owner ? `向 ${task.owner} 补充指示或重派` : "重新分派负责人",
+    };
+  }
+
+  return null;
+}

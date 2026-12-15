@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useUnifiedRunStore } from "../../stores/unifiedRunStore";
 import type {
   TeamMemberTranscriptResponse,
   TeamSummaryItem,
@@ -22,7 +23,9 @@ export function useTeamWorkbench({
   hasRunningSubagent,
   chatBusy = false,
 }: UseTeamWorkbenchOptions) {
-  const [liveSnapshot, setLiveSnapshot] = useState<TeamWorkbenchSnapshot | null>(null);
+  const [liveSnapshot, setLiveSnapshot] = useState<TeamWorkbenchSnapshot | null>(
+    () => useUnifiedRunStore.getState().activeTeamSnapshot,
+  );
   const [teams, setTeams] = useState<TeamSummaryItem[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [selectedTeamName, setSelectedTeamName] = useState<string | null>(null);
@@ -42,6 +45,7 @@ export function useTeamWorkbench({
       if (!res.ok) return;
       const data = (await res.json()) as { snapshot: TeamWorkbenchSnapshot | null };
       setLiveSnapshot(data.snapshot);
+      useUnifiedRunStore.getState().syncTeamSnapshot(data.snapshot);
       if (data.snapshot && (!selectedTeamName || selectedTeamName === data.snapshot.team.name)) {
         setActiveSnapshot((prev) =>
           !prev || prev.team.name === data.snapshot!.team.name ? data.snapshot : prev,
@@ -429,6 +433,14 @@ export function useTeamWorkbench({
     }
   }, [fetchCurrent, fetchTeamList, fetchWorkbench, fetchTranscript, selectedTeamName, selectedAgentId]);
 
+  const openWorkbenchAtAgent = useCallback(
+    (teamName: string, agentId: string) => {
+      openWorkbench(teamName);
+      selectAgent(agentId);
+    },
+    [openWorkbench, selectAgent],
+  );
+
   return {
     liveSnapshot,
     teams,
@@ -444,6 +456,7 @@ export function useTeamWorkbench({
     error,
     actionBusy,
     openWorkbench,
+    openWorkbenchAtAgent,
     selectTeam,
     selectAgent,
     sendMemberMessage,
