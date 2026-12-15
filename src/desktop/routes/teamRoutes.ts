@@ -9,6 +9,7 @@ function buildLiveContext(ctx: RouteContext): LiveTeamContext {
     sessionId,
     parentSessionDir: path.join(ctx.controller.config.sessionsDir, sessionId),
     model: ctx.controller.config.model,
+    provider: ctx.controller.config.protocol,
     subagentRunner: ctx.controller.subagentRunner,
   };
 }
@@ -110,9 +111,11 @@ export async function handleTeamRoutes(ctx: RouteContext): Promise<boolean> {
         return true;
       }
       const role = typeof body.role === "string" && body.role.trim() ? body.role.trim() : "general-purpose";
+      const explicitName = typeof body.name === "string" && body.name.trim() ? body.name.trim() : undefined;
       const spawnRes = await delegateTool.execute(
         {
           role,
+          name: explicitName,
           task: dispatchPrompt,
           background: true,
           read_only: false,
@@ -158,6 +161,72 @@ export async function handleTeamRoutes(ctx: RouteContext): Promise<boolean> {
       output: followUp.output,
       snapshot,
     });
+    return true;
+  }
+
+  // Match /api/teams/:name/launch-plan — create dependency tasks & dispatch unblocked members in one shot
+  const launchPlanMatch = pathname.match(/^\/api\/teams\/([^/]+)\/launch-plan$/);
+  if (method === "POST" && launchPlanMatch) {
+    const teamName = decodeURIComponent(launchPlanMatch[1]!);
+    const liveName = service.getLiveTeamName(liveCtx.sessionId);
+    if (teamName !== "current" && teamName !== liveName) {
+      sendJson(res, 409, { error: "仅支持在当前活跃团队中启动编排计划" });
+      return true;
+    }
+    const body = await readJsonBody(req);
+    const items = Array.isArray(body.tasks) ? (body.tasks as Array<Record<string, unknown>>) : [];
+    if (items.length === 0) {
+      sendJson(res, 400, { error: "请至少提供一个编排任务" });
+      return true;
+    }
+    const createdIds: string[] = [];
+    for (const item of items) {
+      const title = String(item.title ?? "").trim();
+      if (!title) continue;
+      const depIndices = Array.isArray(item.dependsOnIndices)
+        ? (item.dependsOnIndices as number[]).filter((n) => Number.isInteger(n) && n >= 0 && n < createdIds.length)
+        : [];
+      const created = controller.subagentRunner.teamHub.createTask({
+        title,
+        description: typeof item.description === "string" ? item.description.trim() : undefined,
+        owner: typeof item.owner === "string" && item.owner.trim() ? item.owner.trim() : undefined,
+        dependsOn: depIndices.map((idx) => createdIds[idx]!),
+      });
+      createdIds.push(created.id);
+    }
+    const delegateTool = controller.subagentRunner
+      .createTools()
+      .find((t) => t.name === "delegate_subagent");
+    let spawned = 0;
+    if (delegateTool) {
+      for (let i = 0; i < items.length && i < createdIds.length; i += 1) {
+        const item = items[i]!;
+        const taskId = createdIds[i]!;
+        const blockers = controller.subagentRunner.teamHub.getUnresolvedDependencies(taskId);
+        if (blockers.length > 0) continue;
+        const owner = typeof item.owner === "string" && item.owner.trim() ? item.owner.trim() : `worker-${i + 1}`;
+        const role = typeof item.role === "string" && item.role.trim() ? item.role.trim() : "general-purpose";
+        if (typeof item.model === "string" && item.model.trim()) {
+          service.setMemberModelOverride(liveName, owner, item.model.trim());
+        }
+        const prompt =
+          `负责任务 ${taskId}「${String(item.title ?? "")}」` +
+          (typeof item.description === "string" && item.description.trim() ? `\n说明：${item.description.trim()}` : "") +
+          `\n完成后请用 team_task_board 将 ${taskId} 更新为 done，并用 team_post_message 向 coordinator 或下游队友汇报结果。`;
+        await delegateTool.execute(
+          { role, name: owner, task: prompt, background: true, read_only: false },
+          {
+            workspaceRoot: controller.config.workspaceRoot,
+            sessionId: liveCtx.sessionId,
+            abortSignal: new AbortController().signal,
+            sandbox: undefined as never,
+          },
+        );
+        spawned += 1;
+      }
+    }
+    const snapshot = service.buildLiveSnapshot(liveCtx);
+    sendJson(res, 200, { ok: true, createdIds, spawned, snapshot });
     return true;
   }
 

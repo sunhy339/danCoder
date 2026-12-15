@@ -45,10 +45,12 @@ export interface TeamMemberSnapshot {
   avatarSeed: number;
   sessionId?: string;
   model?: string;
+  provider?: string;
   branchName?: string;
   worktreeMerged?: boolean;
   readOnly?: boolean;
   tokens?: number;
+  costUsd?: number;
   traceCount?: number;
   startedAt?: number;
   finishedAt?: number;
@@ -102,6 +104,7 @@ export interface TeamWorkbenchStats {
   inProgressTasks: number;
   failedMembers: number;
   totalTokens: number;
+  totalCostUsd?: number;
   isRunning: boolean;
 }
 

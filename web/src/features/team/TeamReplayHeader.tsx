@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { ArrowLeft, History, Pause, Play, Radio, RefreshCw, RotateCcw, Square } from "lucide-react";
+import { ArrowLeft, History, Pause, Play, Radio, RefreshCw, Rocket, RotateCcw, Square } from "lucide-react";
 import { Dropdown, type DropdownOption } from "../../components/Dropdown";
+import { TeamCostPopover } from "./TeamCostPopover";
 import { deriveTeamStage } from "./teamStateUtils";
 import type { TeamTimelineFrame, TeamWorkbenchSnapshot } from "./types";
 
@@ -29,6 +30,7 @@ export interface TeamReplayHeaderProps {
   onScrubFrame: (index: number) => void;
   onStopTeam: () => Promise<boolean>;
   onResumeTeam: () => Promise<boolean>;
+  onOpenPlanModal?: () => void;
   onRefresh: () => void;
   onClose: () => void;
 }
@@ -53,6 +55,7 @@ export const TeamReplayHeader: React.FC<TeamReplayHeaderProps> = ({
   onScrubFrame,
   onStopTeam,
   onResumeTeam,
+  onOpenPlanModal,
   onRefresh,
   onClose,
 }) => {
@@ -113,6 +116,18 @@ export const TeamReplayHeader: React.FC<TeamReplayHeaderProps> = ({
         </button>
 
         <div className="flex items-center gap-2">
+          <TeamCostPopover snapshot={snapshot} />
+          {isLive && onOpenPlanModal && (
+            <button
+              type="button"
+              onClick={onOpenPlanModal}
+              className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50/70 px-2.5 py-1 text-[11.5px] font-medium text-sky-700 hover:bg-sky-100/70 cursor-pointer"
+              title="打开团队启动前编排确认卡"
+            >
+              <Rocket className="h-3 w-3" />
+              <span>编排启动</span>
+            </button>
+          )}
           {teamOptions.length > 1 && (
             <div className="w-52">
               <Dropdown

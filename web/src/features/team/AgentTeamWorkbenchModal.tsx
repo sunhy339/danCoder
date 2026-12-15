@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Users } from "lucide-react";
 import type { DropdownOption } from "../../components/Dropdown";
+import { ApprovalCard } from "../../components/chat/ChatCards";
+import type { TimelineItem } from "../../types";
 import { TeamFormationCanvas } from "./TeamFormationCanvas";
 import { TeamMemberChatView } from "./TeamMemberChatView";
 import { TeamMemberProfilePanel } from "./TeamMemberProfilePanel";
+import { TeamPlanLaunchModal } from "./TeamPlanLaunchModal";
 import { TeamReplayHeader } from "./TeamReplayHeader";
 import { TeamRightDrawer } from "./TeamRightDrawer";
 import { deriveTeamStage } from "./teamStateUtils";
@@ -29,6 +32,8 @@ export interface AgentTeamWorkbenchModalProps {
   loading: boolean;
   error: string | null;
   actionBusy: boolean;
+  pendingApprovals?: Array<Extract<TimelineItem, { kind: "approval" }>>;
+  onResolveApproval?: (callId: string, decision: string, reason?: string) => void;
   onSelectTeam: (teamName: string) => void;
   onSelectAgent: (agentId: string) => void;
   onSendMemberMessage: (agentId: string, text: string) => Promise<{ ok: boolean; message?: string }>;
@@ -59,6 +64,8 @@ export const AgentTeamWorkbenchModal: React.FC<AgentTeamWorkbenchModalProps> = (
   loading,
   error,
   actionBusy,
+  pendingApprovals = [],
+  onResolveApproval,
   onSelectTeam,
   onSelectAgent,
   onSendMemberMessage,
@@ -73,6 +80,7 @@ export const AgentTeamWorkbenchModal: React.FC<AgentTeamWorkbenchModalProps> = (
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerMemberId, setDrawerMemberId] = useState<string | null>(null);
   const [showProfileInChat, setShowProfileInChat] = useState(true);
+  const [planModalOpen, setPlanModalOpen] = useState(false);
 
   // Replay scrubber state
   const [replayIndex, setReplayIndex] = useState<number>(0);
@@ -239,9 +247,19 @@ export const AgentTeamWorkbenchModal: React.FC<AgentTeamWorkbenchModalProps> = (
             onScrubFrame={handleScrubFrame}
             onStopTeam={onStopTeam}
             onResumeTeam={onResumeTeam}
+            onOpenPlanModal={() => setPlanModalOpen(true)}
             onRefresh={onRefresh}
             onClose={onClose}
           />
+
+          {/* Inline Subagent Approval Strip inside Fullscreen Team Workbench */}
+          {pendingApprovals.length > 0 && onResolveApproval && (
+            <div className="border-b border-amber-200/80 bg-amber-50/70 px-5 py-2 space-y-2">
+              {pendingApprovals.map((item) => (
+                <ApprovalCard key={item.id} item={item} onResolve={onResolveApproval} />
+              ))}
+            </div>
+          )}
 
           {error ? (
             <div className="flex flex-1 items-center justify-center p-8 text-[13px] text-rose-600">
@@ -281,6 +299,13 @@ export const AgentTeamWorkbenchModal: React.FC<AgentTeamWorkbenchModalProps> = (
           )}
         </>
       )}
+
+      <TeamPlanLaunchModal
+        open={planModalOpen}
+        defaultModel={snapshot?.team.members[0]?.model}
+        onClose={() => setPlanModalOpen(false)}
+        onLaunched={onRefresh}
+      />
     </div>
   );
 };

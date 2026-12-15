@@ -15,6 +15,7 @@ import type {
   TeamWorkbenchTimelineResponse,
 } from "../contracts/teamTypes.js";
 import type { SubagentRunner } from "./subagentRunner.js";
+import { estimateUsageCostUsd } from "../core/costEstimator.js";
 import {
   computeTeamStats,
   deriveReadableAgentName,
@@ -39,6 +40,7 @@ export interface LiveTeamContext {
   sessionTitle?: string;
   parentSessionDir?: string;
   model?: string;
+  provider?: string;
   subagentRunner: SubagentRunner;
 }
 
@@ -81,11 +83,7 @@ function writeJsonAtomic(filePath: string, data: unknown): void {
     fs.renameSync(tmp, filePath);
   } catch {
     fs.copyFileSync(tmp, filePath);
-    try {
-      fs.unlinkSync(tmp);
-    } catch {
-      /* ignore */
-    }
+    try { fs.unlinkSync(tmp); } catch { /* ignore */ }
   }
 }
 
@@ -156,6 +154,12 @@ export class TeamWorkbenchService {
       const archivedMember = existingArchive?.team.members.find((am) => am.agentId === s.id);
       const modelOverride = this.getMemberModelOverride(teamName, s.id);
       const isExited = Boolean(ctx.subagentRunner.autonomousCoordinator?.isAgentExited(s.id));
+      const resolvedModel = modelOverride || archivedMember?.model || ctx.model;
+      const tokens = s.tokens ?? 0;
+      const costUsd =
+        tokens > 0 && resolvedModel
+          ? estimateUsageCostUsd(resolvedModel, { promptTokens: Math.round(tokens * 0.75), completionTokens: Math.round(tokens * 0.25), totalTokens: tokens })
+          : 0;
       return {
         agentId: s.id,
         name: readableName,
@@ -167,11 +171,13 @@ export class TeamWorkbenchService {
         color,
         avatarSeed: idx % 8,
         sessionId: s.sessionId,
-        model: modelOverride || archivedMember?.model || ctx.model,
+        model: resolvedModel,
+        provider: archivedMember?.provider || ctx.provider,
         branchName: s.branchName,
         worktreeMerged: s.worktreeMerged,
         readOnly: s.readOnly,
-        tokens: s.tokens,
+        tokens,
+        costUsd,
         traceCount: s.traceCount,
         startedAt: s.startedAt,
         finishedAt: s.finishedAt,
@@ -285,7 +291,10 @@ export class TeamWorkbenchService {
       },
       tasks,
       messages,
-      stats: computeTeamStats(members, tasks),
+      stats: {
+        ...computeTeamStats(members, tasks),
+        totalCostUsd: members.reduce((sum, m) => sum + (m.costUsd ?? 0), 0),
+      },
     };
 
     this.persistSnapshotIfChanged(snapshot);

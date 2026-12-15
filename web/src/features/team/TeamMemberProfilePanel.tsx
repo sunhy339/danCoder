@@ -97,11 +97,20 @@ export const TeamMemberProfilePanel: React.FC<TeamMemberProfilePanelProps> = ({
               <div className="mt-0.5 font-semibold text-zinc-800">{member.model}</div>
             </div>
           )}
+          {member.provider && (
+            <div>
+              <div className="text-[11px] text-zinc-400">服务商</div>
+              <div className="mt-0.5 font-medium text-zinc-700">{member.provider}</div>
+            </div>
+          )}
           {typeof member.tokens === "number" && member.tokens > 0 && (
             <div>
-              <div className="text-[11px] text-zinc-400">消耗 Token</div>
+              <div className="text-[11px] text-zinc-400">消耗 Token · 估算费用</div>
               <div className="mt-0.5 font-mono text-[12px] font-medium text-zinc-700 tabular-nums">
                 {fmtTokens(member.tokens)}
+                {typeof member.costUsd === "number" && member.costUsd > 0
+                  ? ` · $${member.costUsd < 0.01 ? member.costUsd.toFixed(4) : member.costUsd.toFixed(3)}`
+                  : ""}
               </div>
             </div>
           )}
