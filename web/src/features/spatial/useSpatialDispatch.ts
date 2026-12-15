@@ -5,6 +5,17 @@ import { preflightSpatialCanvas, findNoteDispatchTargets } from "./spatialSceneO
 import type { SpatialWindowState } from "./types";
 import type { SpatialRunOptions } from "./useSpatialRunner";
 
+const LEGACY_NOTE_PREFIXES = [
+  "在这里写下核心需求、接口约定或注意事项",
+  "把需要解决的 Bug 现象、报错日志或性能瓶颈粘贴在这里",
+];
+
+function cleanNoteText(raw?: string): string {
+  const s = (raw ?? "").trim();
+  if (!s) return "";
+  return LEGACY_NOTE_PREFIXES.some((p) => s.startsWith(p)) ? "" : s;
+}
+
 export function useSpatialDispatch(opts: {
   windowsRef: MutableRefObject<SpatialWindowState[]>;
   edgesRef: MutableRefObject<Edge[]>;
@@ -20,9 +31,9 @@ export function useSpatialDispatch(opts: {
       const source = windowsRef.current.find((w) => w.id === sourceId);
       if (!source) return;
       if (source.kind === "note") {
-        const noteText = (source.noteContent ?? source.lastOutput ?? "").trim();
+        const noteText = cleanNoteText(source.noteContent ?? source.lastOutput);
         if (!noteText) {
-          onWarning("请先在便签中输入需求内容，再点击派发给下游。");
+          onWarning("请先在便签中输入具体需求内容，再点击派发给下游。");
           return;
         }
         const dispatches = findNoteDispatchTargets(sourceId, windowsRef.current, edgesRef.current);
@@ -70,6 +81,16 @@ export function useSpatialDispatch(opts: {
   const { validateAgents } = opts;
   const handleRunCanvas = useCallback(() => {
     const windows = windowsRef.current;
+    const emptyConnectedNote = windows.find(
+      (w) =>
+        w.kind === "note" &&
+        edgesRef.current.some((e) => e.source === w.id) &&
+        !cleanNoteText(w.noteContent ?? w.lastOutput),
+    );
+    if (emptyConnectedNote) {
+      onWarning(`请先在「${emptyConnectedNote.title}」便签中填写具体需求，再点击运行全图。`);
+      return;
+    }
     const { entries, issues } = preflightSpatialCanvas(windows, edgesRef.current);
     const warning = issues.map(issue => issue.message).join("；") || validateAgents?.(windows);
     if (warning) {

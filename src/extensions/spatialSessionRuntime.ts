@@ -186,6 +186,7 @@ export async function runSpatialFullAgentTurn(input: {
   const toolLogs: string[] = [];
   let reasoning = "";
   let toolErrors = 0;
+  let lastErrorNotice = "";
   let firstDeltaAt: number | undefined;
   const startedAt = Date.now();
 
@@ -231,6 +232,9 @@ export async function runSpatialFullAgentTurn(input: {
       toolLogs.push(line);
       input.onEvent?.({ kind: "tool_end", step: updated });
       input.onEvent?.({ kind: "progress", line });
+    } else if (ev.type === "error" && ev.message) {
+      lastErrorNotice = ev.message.trim();
+      input.onEvent?.({ kind: "progress", line: `✗ ${lastErrorNotice.slice(0, 160)}` });
     }
   });
 
@@ -238,8 +242,19 @@ export async function runSpatialFullAgentTurn(input: {
     const loop = new ReActLoop(scopedCfg, contextManager, input.provider, pipeline, localBus, () => [], () => 0);
     const abortSignal = input.abortSignal ?? new AbortController().signal;
     const turn = await loop.runTurn(sessionStore, input.prompt, abortSignal);
+    let finalText = (turn.finalText ?? "").trim();
+    if (!finalText && lastErrorNotice) {
+      throw new Error(lastErrorNotice);
+    }
+    if (!finalText && toolSteps.length > 0) {
+      const doneSummary = toolSteps
+        .slice(-6)
+        .map((s) => `${s.status === "error" ? "✗" : "✓"} ${s.toolName}${s.target ? `(${s.target})` : ""}`)
+        .join("、");
+      finalText = `已完成 ${toolSteps.length} 步工具操作（${doneSummary}），但模型未返回最终总结文本。`;
+    }
     return {
-      text: turn.finalText || "",
+      text: finalText,
       reasoning,
       sessionId,
       toolSteps,

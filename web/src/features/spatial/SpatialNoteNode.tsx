@@ -3,6 +3,17 @@ import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import { Play, StickyNote, Trash2 } from "lucide-react";
 import type { SpatialAgentNodeData } from "./types";
 
+const LEGACY_NOTE_PREFIXES = [
+  "在这里写下核心需求、接口约定或注意事项",
+  "把需要解决的 Bug 现象、报错日志或性能瓶颈粘贴在这里",
+];
+
+function stripLegacyPlaceholder(raw?: string): string {
+  const s = (raw ?? "").trim();
+  if (!s) return "";
+  return LEGACY_NOTE_PREFIXES.some((p) => s.startsWith(p)) ? "" : (raw ?? "");
+}
+
 /**
  * TermCanvas-inspired Pin / PRD Note window.
  * Uses an uncontrolled textarea + ref sync so Windows Chinese IME composition
@@ -16,11 +27,15 @@ export const SpatialNoteNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ da
   const isComposingRef = useRef(false);
   const isFocusedRef = useRef(false);
   const debounceTimerRef = useRef<number | null>(null);
-  const lastCommittedRef = useRef(win.noteContent ?? "");
+  const normalizedInitial = stripLegacyPlaceholder(win.noteContent);
+  const lastCommittedRef = useRef(normalizedInitial);
 
   // Sync external noteContent updates (e.g. template load / reset) only when not focused/composing
   useEffect(() => {
-    const incoming = win.noteContent ?? "";
+    const incoming = stripLegacyPlaceholder(win.noteContent);
+    if (incoming !== (win.noteContent ?? "")) {
+      onUpdateWindow(win.id, { noteContent: incoming, lastOutput: incoming });
+    }
     lastCommittedRef.current = incoming;
     if (
       !isFocusedRef.current &&
@@ -30,7 +45,7 @@ export const SpatialNoteNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ da
     ) {
       textareaRef.current.value = incoming;
     }
-  }, [win.noteContent]);
+  }, [win.id, win.noteContent, onUpdateWindow]);
 
   useEffect(() => {
     return () => {
@@ -133,7 +148,7 @@ export const SpatialNoteNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ da
 
         <textarea
           ref={textareaRef}
-          defaultValue={win.noteContent ?? ""}
+          defaultValue={normalizedInitial}
           onFocus={() => {
             isFocusedRef.current = true;
           }}

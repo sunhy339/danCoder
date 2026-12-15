@@ -294,12 +294,45 @@ const SpatialWorkspaceInner: React.FC<Required<SpatialWorkspaceInnerProps> & { o
   );
 
   const handleTidyLayout = () => {
-    setWindows((prev) =>
-      prev.map((w, idx) => ({
+    setWindows((prev) => {
+      const layer = new Map<string, number>();
+      for (const w of prev) layer.set(w.id, 0);
+      const curEdges = edgesRef.current;
+      for (let pass = 0; pass < prev.length; pass++) {
+        let changed = false;
+        for (const e of curEdges) {
+          const sl = layer.get(e.source);
+          const tl = layer.get(e.target);
+          if (sl !== undefined && tl !== undefined && tl <= sl) {
+            layer.set(e.target, sl + 1);
+            changed = true;
+          }
+        }
+        if (!changed) break;
+      }
+      const cols = new Map<number, SpatialWindowState[]>();
+      for (const w of prev) {
+        const col = layer.get(w.id) ?? 0;
+        const list = cols.get(col) ?? [];
+        list.push(w);
+        cols.set(col, list);
+      }
+      const posMap = new Map<string, { x: number; y: number }>();
+      let cursorX = 60;
+      const sortedCols = [...cols.keys()].sort((a, b) => a - b);
+      for (const col of sortedCols) {
+        const items = cols.get(col) ?? [];
+        const hasOnlyNote = items.every((w) => w.kind === "note");
+        items.forEach((w, row) => {
+          posMap.set(w.id, { x: cursorX, y: 60 + row * 480 });
+        });
+        cursorX += hasOnlyNote ? 420 : 540;
+      }
+      return prev.map((w) => ({
         ...w,
-        position: { x: 60 + (idx % 2) * 550, y: 80 + Math.floor(idx / 2) * 460 },
-      })),
-    );
+        position: posMap.get(w.id) ?? w.position,
+      }));
+    });
     setTimeout(() => fitView({ padding: 0.16, duration: 280 }), 50);
   };
 
