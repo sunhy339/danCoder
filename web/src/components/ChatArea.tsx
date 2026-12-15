@@ -1538,8 +1538,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             onError={reportError}
           />
 
-          {/* Empty-state Quick Pills & Recent Sessions */}
-          {timeline.length === 0 && (
+          {/* Empty-state Quick Pills & Recent Sessions (hidden while plan confirmation card is active) */}
+          {timeline.length === 0 && !planFlow.draftPlan && (
             <WelcomeFooterPills
               wsName={wsName}
               gitBranch={state.gitBranch}
