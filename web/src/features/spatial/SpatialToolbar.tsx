@@ -4,6 +4,7 @@ import {
   GitFork,
   LayoutGrid,
   Loader2,
+  PackageCheck,
   Play,
   Plus,
   Sparkles,
@@ -30,6 +31,8 @@ interface SpatialToolbarProps {
   onLeadDecompose: (goal: string) => Promise<void>;
   onTidyLayout: () => void;
   onSaveAsWorkflow?: () => Promise<void>;
+  onOpenDelivery?: () => void;
+  isolatedCount?: number;
   onSwitchClassic: () => void;
 }
 
@@ -47,6 +50,8 @@ export const SpatialToolbar: React.FC<SpatialToolbarProps> = ({
   onLeadDecompose,
   onTidyLayout,
   onSaveAsWorkflow,
+  onOpenDelivery,
+  isolatedCount = 0,
 }) => {
   const [savingDag, setSavingDag] = useState(false);
   const workspaceLabel = workspaceRoot
@@ -185,6 +190,19 @@ export const SpatialToolbar: React.FC<SpatialToolbarProps> = ({
           <span className="hidden rounded-lg border border-zinc-200/80 bg-white/90 px-2 py-1 font-mono text-[10.5px] text-zinc-500 tabular-nums lg:inline">
             {windowCount} 窗口 · {edgeCount} 连线
           </span>
+          {onOpenDelivery && windowCount > 0 && (
+            <button
+              type="button"
+              data-testid="spatial-open-delivery-btn"
+              onClick={onOpenDelivery}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-white/95 px-3 py-1.5 text-[11.5px] font-medium text-emerald-700 hover:bg-emerald-50 cursor-pointer"
+              style={{ boxShadow: "var(--dc-elev-card)" }}
+              title="查看独立工作副本成果、运行工程验收、合并多成员集成副本或安全应用到项目"
+            >
+              <PackageCheck className="h-3.5 w-3.5" />
+              <span>成果交付{isolatedCount > 0 ? ` (${isolatedCount})` : ""}</span>
+            </button>
+          )}
           {onSaveAsWorkflow && windowCount > 0 && (
             <button
               type="button"

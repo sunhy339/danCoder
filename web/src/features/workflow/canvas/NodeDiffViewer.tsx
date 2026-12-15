@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Check, GitBranch, GitMerge, Loader2, MessageSquarePlus, RefreshCw, Send, Trash2 } from "lucide-react";
+import { Check, GitBranch, GitMerge, Loader2, MessageSquarePlus, Play, RefreshCw, Send, Trash2 } from "lucide-react";
 
 interface FileChange {
   status: string;
@@ -33,8 +33,10 @@ export const NodeDiffViewer: React.FC<NodeDiffViewerProps> = ({
   const [data, setData] = useState<DiffSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [merging, setMerging] = useState(false);
+  const [verifying, setVerifying] = useState(false);
   const [cleaning, setCleaning] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [verifySummary, setVerifySummary] = useState<{ passed: boolean; text: string } | null>(null);
   const [annotatingLine, setAnnotatingLine] = useState<{ idx: number; content: string } | null>(null);
   const [noteDraft, setNoteDraft] = useState("");
   const [copiedNote, setCopiedNote] = useState(false);
@@ -57,25 +59,57 @@ export const NodeDiffViewer: React.FC<NodeDiffViewerProps> = ({
     void loadDiff();
   }, [loadDiff]);
 
+  const handleVerify = async () => {
+    const wtPath = worktreePath || data?.worktreePath;
+    if (!wtPath) return;
+    setVerifying(true);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/workflow/worktree/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          worktreePath: wtPath,
+          commands: [{ id: "typecheck", label: "类型检查", command: "npm run typecheck" }],
+        }),
+      });
+      const json = await res.json();
+      if (json.ok && json.report) {
+        const passed = json.report.status === "verified_unapplied";
+        const first = json.report.checks?.[0];
+        setVerifySummary({
+          passed,
+          text: `${json.report.statusLabel}${first ? `（退出码 ${first.exitCode} · ${first.durationMs}ms）` : ""}`,
+        });
+      } else {
+        setNotice(json.error || "工程验收失败");
+      }
+    } catch (err) {
+      setNotice((err as Error).message || "工程验收请求失败");
+    } finally {
+      setVerifying(false);
+    }
+  };
+
   const handleMerge = async () => {
     const branch = worktreeBranch || data?.branch;
     if (!branch) return;
     setMerging(true);
     setNotice(null);
     try {
-      const res = await fetch("/api/workflow/worktree/merge", {
+      const res = await fetch("/api/workflow/worktree/safe-apply", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ branch, worktreePath: worktreePath || data?.worktreePath }),
+        body: JSON.stringify({ branch }),
       });
       const json = await res.json();
-      setNotice(json.message || (json.ok ? "合并成功" : "合并失败"));
+      setNotice(json.error || json.message || (json.ok ? "已安全应用到当前项目（未自动推送）" : "应用已阻止，请先处理原项目改动"));
       if (json.ok) {
         onWorktreeResolved?.("merged");
         void loadDiff();
       }
     } catch (err) {
-      setNotice((err as Error).message || "合并失败");
+      setNotice((err as Error).message || "应用失败");
     } finally {
       setMerging(false);
     }
@@ -144,22 +178,33 @@ export const NodeDiffViewer: React.FC<NodeDiffViewerProps> = ({
             <>
               <button
                 type="button"
+                onClick={() => void handleVerify()}
+                disabled={verifying || merging || cleaning}
+                title="在独立工作副本中运行真实工程验收"
+                className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10.5px] font-medium text-emerald-700 hover:bg-emerald-100 cursor-pointer disabled:opacity-50"
+              >
+                {verifying ? <Loader2 className="h-3 w-3 animate-spin" /> : <Play className="h-3 w-3" />}
+                运行验收
+              </button>
+              <button
+                type="button"
                 onClick={() => void handleMerge()}
                 disabled={merging || cleaning}
+                title="应用前自动重查原项目本地修改，有冲突则停止"
                 className="inline-flex items-center gap-1 rounded-md bg-zinc-900 px-2 py-0.5 text-[10.5px] font-medium text-white hover:bg-zinc-800 cursor-pointer disabled:opacity-50"
               >
                 {merging ? <Loader2 className="h-3 w-3 animate-spin" /> : <GitMerge className="h-3 w-3" />}
-                合并胜出分支
+                确认应用到项目
               </button>
               <button
                 type="button"
                 onClick={() => void handleDiscardWorktree()}
                 disabled={merging || cleaning}
-                title="放弃此分支改动并删除独立 Worktree 目录"
+                title="放弃此副本改动并清理独立工作副本"
                 className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10.5px] font-medium text-rose-700 hover:bg-rose-100 cursor-pointer disabled:opacity-50"
               >
                 {cleaning ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}
-                丢弃并清理
+                丢弃副本
               </button>
             </>
           )}
@@ -167,12 +212,23 @@ export const NodeDiffViewer: React.FC<NodeDiffViewerProps> = ({
             type="button"
             onClick={() => void loadDiff()}
             className="rounded-md border border-zinc-200 bg-white p-1 text-zinc-500 hover:text-zinc-800 cursor-pointer"
-            title="刷新 Diff"
+            title="刷新差异"
           >
             <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />
           </button>
         </div>
       </div>
+      {verifySummary && (
+        <div
+          className={`border-b px-2.5 py-1 text-[11px] font-medium ${
+            verifySummary.passed
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-rose-200 bg-rose-50 text-rose-700"
+          }`}
+        >
+          工程验收：{verifySummary.text}
+        </div>
+      )}
 
       {notice && (
         <div className="border-b border-emerald-200 bg-emerald-50/80 px-2.5 py-1 text-[11px] text-emerald-800">

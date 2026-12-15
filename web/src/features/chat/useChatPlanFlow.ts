@@ -14,7 +14,7 @@ function loadInitialMode(): ChatExecutionMode {
   } catch {
     // ignore
   }
-  return "auto";
+  return "single";
 }
 
 export function useChatPlanFlow(options: {

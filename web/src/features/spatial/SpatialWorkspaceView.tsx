@@ -20,6 +20,7 @@ import { LeadPlanPreviewModal } from "./LeadPlanPreviewModal";
 import { requestLeadPlan, type LeadPlan } from "./requestLeadPlan";
 import { SpatialAgentNode } from "./SpatialAgentNode";
 import { SpatialCanvasLegend } from "./SpatialCanvasLegend";
+import { SpatialDeliveryDrawer } from "./SpatialDeliveryDrawer";
 import { SpatialNoteNode } from "./SpatialNoteNode";
 import { SpatialWorkspaceBanners } from "./SpatialWorkspaceBanners";
 import {
@@ -80,6 +81,7 @@ const SpatialWorkspaceInner: React.FC<Required<SpatialWorkspaceInnerProps> & { o
   const [legacyImportPrompt, setLegacyImportPrompt] = useState(false);
   const [pendingLeadPlan, setPendingLeadPlan] = useState<LeadPlan | null>(null);
   const [pendingTemplateId, setPendingTemplateId] = useState<string | null>(null);
+  const [deliveryOpen, setDeliveryOpen] = useState(false);
 
   const [switching, setSwitching] = useState(false);
   const { fitView } = useReactFlow();
@@ -456,8 +458,11 @@ const SpatialWorkspaceInner: React.FC<Required<SpatialWorkspaceInnerProps> & { o
         onLaunchPairRace={handleLaunchPairRace}
         onLeadDecompose={handleLeadDecompose}
         onTidyLayout={handleTidyLayout}
+        onOpenDelivery={() => setDeliveryOpen(true)}
+        isolatedCount={windows.filter((w) => Boolean(w.worktreeBranch && w.worktreePath)).length}
         onSwitchClassic={() => void sync.beforeSwitch().then(ok => { if (ok) onSwitchClassic(); })}
       />
+      <SpatialDeliveryDrawer open={deliveryOpen} windows={windows} onClose={() => setDeliveryOpen(false)} />
       {switching && <div className="absolute inset-0 z-50 grid place-items-center bg-white/70">正在保存并切换项目…</div>}
       {syncFailure && (
         <div role="alert" className="flex items-center gap-3 bg-amber-50 px-4 py-2 text-xs text-amber-950">
