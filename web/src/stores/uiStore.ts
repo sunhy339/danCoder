@@ -43,6 +43,7 @@ export interface UIStoreState {
   showRight: boolean;
   showTerminal: boolean;
   showPalette: boolean;
+  experimentalWorkflows: boolean;
 
   setActiveView: (view: MainView) => void;
   openView: (view: MainView) => void;
@@ -53,6 +54,7 @@ export interface UIStoreState {
   setShowRight: (v: boolean | ((prev: boolean) => boolean)) => void;
   setShowTerminal: (v: boolean | ((prev: boolean) => boolean)) => void;
   setShowPalette: (v: boolean | ((prev: boolean) => boolean)) => void;
+  setExperimentalWorkflows: (v: boolean) => void;
 }
 
 export const useUIStore = create<UIStoreState>((set) => ({
@@ -63,6 +65,7 @@ export const useUIStore = create<UIStoreState>((set) => ({
   showRight: readBoolStorage("dc_ui_show_right", true),
   showTerminal: false,
   showPalette: false,
+  experimentalWorkflows: readBoolStorage("dc_ui_exp_workflows", false),
 
   setActiveView: (view) => set({ activeView: view }),
 
@@ -115,4 +118,14 @@ export const useUIStore = create<UIStoreState>((set) => ({
     set((s) => ({
       showPalette: typeof v === "function" ? v(s.showPalette) : v,
     })),
+
+  setExperimentalWorkflows: (v) =>
+    set((s) => {
+      writeBoolStorage("dc_ui_exp_workflows", v);
+      return {
+        experimentalWorkflows: v,
+        openCenterTabs: v ? s.openCenterTabs : s.openCenterTabs.filter((t) => t !== "workflows"),
+        activeView: !v && s.activeView === "workflows" ? "chat" : s.activeView,
+      };
+    }),
 }));

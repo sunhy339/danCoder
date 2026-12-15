@@ -28,6 +28,7 @@ import type { AppState, FileEntry, GitChange } from "../types";
 import { DiffView, MarkdownView } from "./MarkdownView";
 import { GitReviewPane } from "./workbench/GitReviewPane";
 import { SideChatPane } from "./workbench/SideChatPane";
+import { useUIStore } from "../stores/uiStore";
 import { PreviewBrowserPane } from "./workbench/PreviewBrowserPane";
 import { WorkflowSidePane } from "./workbench/WorkflowSidePane";
 
@@ -149,6 +150,7 @@ export const Inspector: React.FC<InspectorProps> = ({
   const [gitChanges, setGitChanges] = useState<GitChange[]>([]);
   const [isGitRepo, setIsGitRepo] = useState(true);
   const [showPlusMenu, setShowPlusMenu] = useState(false);
+  const experimentalWorkflows = useUIStore((s) => s.experimentalWorkflows);
   const termCounterRef = useRef(1);
   const wsName = state.workspaceRoot.split(/[\\/]/).filter(Boolean).pop() || "workspace";
 
@@ -544,39 +546,34 @@ export const Inspector: React.FC<InspectorProps> = ({
           })}
         </div>
 
-        {/* Quick Workflow Sidebar Button + Action Menu Button */}
+        {/* Action Menu Button */}
         <div className={`relative ml-1 flex shrink-0 items-center gap-0.5 ${isElectron ? "electron-no-drag" : ""}`} ref={plusMenuRef}>
-          <button
-            type="button"
-            title="在右侧栏打开节点编排（与当前对话联动）"
-            onClick={() => openSingletonTab("workflow", "节点编排")}
-            className={`rounded-md p-1.5 cursor-pointer outline-none ${
-              activeTab === "workflow"
-                ? "bg-indigo-50 text-indigo-600"
-                : "text-zinc-500 hover:bg-zinc-200/70 hover:text-indigo-600"
-            }`}
-          >
-            <Workflow className="h-3.5 w-3.5" />
-          </button>
+          {experimentalWorkflows && (
+            <button
+              type="button"
+              title="在右侧栏打开节点编排（与当前对话联动）"
+              onClick={() => openSingletonTab("workflow", "节点编排")}
+              className={`rounded-md p-1.5 cursor-pointer outline-none ${activeTab === "workflow" ? "bg-indigo-50 text-indigo-600" : "text-zinc-500 hover:bg-zinc-200/70 hover:text-indigo-600"}`}
+            >
+              <Workflow className="h-3.5 w-3.5" />
+            </button>
+          )}
           <DropdownMenu open={showPlusMenu} onOpenChange={setShowPlusMenu}>
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
                 title="新建工作台标签页"
-                className={`rounded-md p-1.5 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900 cursor-pointer outline-none ${
-                  showPlusMenu ? "bg-zinc-200/70 text-zinc-900" : ""
-                }`}
+                className={`rounded-md p-1.5 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900 cursor-pointer outline-none ${showPlusMenu ? "bg-zinc-200/70 text-zinc-900" : ""}`}
               >
                 <Plus className="h-4 w-4" />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" side="bottom" sideOffset={6} className="w-56">
-              <DropdownMenuItem onSelect={() => openSingletonTab("workflow", "节点编排")} className="justify-between">
-                <span className="inline-flex items-center gap-2.5">
-                  <Workflow className="h-4 w-4 text-indigo-600" />
-                  <span>节点编排（联动对话）</span>
-                </span>
-              </DropdownMenuItem>
+              {experimentalWorkflows && (
+                <DropdownMenuItem onSelect={() => openSingletonTab("workflow", "节点编排")} className="justify-between">
+                  <span className="inline-flex items-center gap-2.5"><Workflow className="h-4 w-4 text-indigo-600" /><span>节点编排（联动对话）</span></span>
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onSelect={() => openSingletonTab("side_chat", "侧边聊天")} className="justify-between">
                 <span className="inline-flex items-center gap-2.5">
                   <MessageSquare className="h-4 w-4 text-zinc-500" />

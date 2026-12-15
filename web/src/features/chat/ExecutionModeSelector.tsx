@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Bot, Check, ChevronDown, LayoutGrid, Sparkles, Users, Workflow } from "lucide-react";
+import { useUIStore } from "../../stores/uiStore";
 
 export type ChatExecutionMode = "auto" | "single" | "team" | "workflow" | "custom";
 
@@ -59,6 +60,7 @@ export const ExecutionModeSelector: React.FC<ExecutionModeSelectorProps> = ({
 }) => {
   const [open, setOpen] = useState(false);
   const [showWorkflows, setShowWorkflows] = useState(false);
+  const experimentalWorkflows = useUIStore((s) => s.experimentalWorkflows);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
@@ -90,7 +92,10 @@ export const ExecutionModeSelector: React.FC<ExecutionModeSelectorProps> = ({
     : mountedWorkflow
       ? `流程:${mountedWorkflow.name}`
       : activeMeta.label;
-  const highlighted = mode !== "auto" || Boolean(mountedWorkflow || mountedAcpAgent);
+  const highlighted = mode === "team" || Boolean(mountedWorkflow || mountedAcpAgent);
+  const visibleModes: ChatExecutionMode[] = experimentalWorkflows
+    ? ["single", "team", "auto", "workflow", "custom"]
+    : ["single", "team"];
 
   return (
     <div ref={rootRef} className="relative" data-testid="execution-mode-selector">
@@ -100,9 +105,9 @@ export const ExecutionModeSelector: React.FC<ExecutionModeSelectorProps> = ({
         onClick={() => {
           const next = !open;
           setOpen(next);
-          if (next) onLoadWorkflows();
+          if (next && experimentalWorkflows) onLoadWorkflows();
         }}
-        title="选择执行方式：自动选择 / 单个 AI / 团队协作 / 已有工作流 / 自定义编排"
+        title={experimentalWorkflows ? "选择执行方式：单个 AI / 团队协作 / 工作流" : "切换单个 AI 或团队协作"}
         className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] font-medium transition-colors cursor-pointer ${
           highlighted
             ? "border border-indigo-200 bg-indigo-50 text-indigo-700"
@@ -122,7 +127,7 @@ export const ExecutionModeSelector: React.FC<ExecutionModeSelectorProps> = ({
         >
           <div className="px-2.5 py-1 text-[10.5px] font-semibold text-zinc-400">执行方式</div>
           <div className="space-y-0.5">
-            {(["auto", "single", "team", "workflow", "custom"] as ChatExecutionMode[]).map((m) => {
+            {visibleModes.map((m) => {
               const meta = MODE_META[m];
               const Icon = meta.icon;
               const selected = mode === m && !mountedWorkflow && !mountedAcpAgent;
@@ -164,7 +169,7 @@ export const ExecutionModeSelector: React.FC<ExecutionModeSelectorProps> = ({
             })}
           </div>
 
-          {(showWorkflows || mode === "workflow" || Boolean(mountedWorkflow) || Boolean(mountedAcpAgent)) && (
+          {experimentalWorkflows && (showWorkflows || mode === "workflow" || Boolean(mountedWorkflow) || Boolean(mountedAcpAgent)) && (
             <div className="mt-1.5 border-t border-zinc-100 pt-1.5">
               <div className="flex items-center justify-between px-2.5 py-1 text-[10.5px] font-semibold text-zinc-400">
                 <span>选择已有工作流</span>

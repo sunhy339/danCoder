@@ -3,6 +3,7 @@ import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { isPlainEnter } from "../../lib/keyboard";
 import { Dropdown } from "../../components/Dropdown";
+import { useUIStore } from "../../stores/uiStore";
 import {
   SettingsBlock,
   SettingsGroup,
@@ -123,6 +124,8 @@ export const GeneralPreferencesCard: React.FC = () => {
   const [braveDraft, setBraveDraft] = useState("");
   const [searxngDraft, setSearxngDraft] = useState("");
   const [saving, setSaving] = useState(false);
+  const experimentalWorkflows = useUIStore((s) => s.experimentalWorkflows);
+  const setExperimentalWorkflows = useUIStore((s) => s.setExperimentalWorkflows);
   const [petEnabled, setPetEnabled] = useState(false);
   const [petSkinLabel, setPetSkinLabel] = useState("橘猫动态助手（5态）");
 
@@ -458,6 +461,23 @@ export const GeneralPreferencesCard: React.FC = () => {
               </div>
             </div>
           </SettingsBlock>
+        </SettingsGroup>
+      </SettingsSection>
+
+      <SettingsSection
+        title="实验性功能"
+        description="默认保持主界面极简，只保留单代理与 Agent Team 主线；按需可开启实验性画布能力"
+      >
+        <SettingsGroup>
+          <SettingsSwitchRow
+            title="空间画布与节点编排"
+            description="在左侧栏与执行方式中显示多窗口空间画布和 DAG 节点编排入口（默认关闭）"
+            checked={experimentalWorkflows}
+            onChange={(next) => {
+              setExperimentalWorkflows(next);
+              toast.success(next ? "已开启空间画布与节点编排" : "已隐藏空间画布与节点编排");
+            }}
+          />
         </SettingsGroup>
       </SettingsSection>
     </>
