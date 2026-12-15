@@ -1,6 +1,7 @@
 import {
   createWorkflowWorktree,
   extractNodeContractResult,
+  initWorkspaceGitRepo,
   inspectWorktreeDiff,
   loadSpatialWorkspaceDiskState,
   saveSpatialWorkspaceDiskState,
@@ -91,8 +92,13 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
 
     if (isolateWorktree) {
       try {
-        const wt = createWorkflowWorktree(workspaceRoot, "spatial", windowId);
-        if (!wt) throw new Error("当前目录不是 Git 工作区");
+        let wt = createWorkflowWorktree(workspaceRoot, "spatial", windowId);
+        if (!wt) {
+          const init = initWorkspaceGitRepo(workspaceRoot);
+          if (!init.ok) throw new Error(init.error || "当前目录不是 Git 工作区");
+          wt = createWorkflowWorktree(workspaceRoot, "spatial", windowId);
+        }
+        if (!wt) throw new Error("当前目录无法创建独立工作副本");
         if ((worktreePath && worktreePath !== wt.worktreePath) || (worktreeBranch && worktreeBranch !== wt.branch)) {
           throw new Error("工作树与当前项目或窗口不匹配");
         }

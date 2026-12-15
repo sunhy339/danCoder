@@ -1,6 +1,7 @@
 import path from "node:path";
 import {
   createIntegrationCopy,
+  initWorkspaceGitRepo,
   inspectWorktreeDiff,
   mergeWorktreeBranch,
   removeWorkflowWorktree,
@@ -60,6 +61,12 @@ export async function handleWorkflowWorktreeRoutes(ctx: RouteContext): Promise<b
       requiredFiles,
     });
     sendJson(res, 200, { ok: true, report });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/workflow/worktree/init-git") {
+    const result = initWorkspaceGitRepo(workspaceRoot);
+    sendJson(res, result.ok ? 200 : 400, result);
     return true;
   }
 

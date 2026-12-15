@@ -6,8 +6,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   buildRedactedRetryPrompt,
   createIntegrationCopy,
+  initWorkspaceGitRepo,
   safeApplyWorktreeBranch,
 } from "../integrationWorktree.js";
+import { createWorkflowWorktree } from "../worktreeIsolation.js";
 import { runWorktreeVerification, type WorktreeVerificationReport } from "../worktreeVerification.js";
 
 function cleanGitEnv(): NodeJS.ProcessEnv {
@@ -178,5 +180,19 @@ describe("P0 Tasks 14, 15, 18: Bounded Retry, Multi-Member Integration Copy & Sa
     expect(okRes.ok).toBe(true);
     expect(okRes.code).toBe(200);
     expect(fs.readFileSync(path.join(repo, "feature.txt"), "utf8").replace(/\r\n/g, "\n")).toBe("fixed\n");
+  });
+
+  it("auto-initializes a plain empty folder so isolated worktrees work out of the box", () => {
+    const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-empty-"));
+    tempDirs.push(emptyDir);
+    expect(createWorkflowWorktree(emptyDir, "spatial", "w1")).toBeNull();
+
+    const init = initWorkspaceGitRepo(emptyDir);
+    expect(init.ok).toBe(true);
+    expect(init.headSha).toBeTruthy();
+
+    const wt = createWorkflowWorktree(emptyDir, "spatial", "w1");
+    expect(wt).not.toBeNull();
+    expect(fs.existsSync(wt!.worktreePath)).toBe(true);
   });
 });

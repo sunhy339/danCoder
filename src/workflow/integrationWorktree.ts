@@ -267,3 +267,42 @@ export function safeApplyWorktreeBranch(input: {
     mergedBranch: branch,
   };
 }
+
+/**
+ * Initialize a plain folder as a Git repository with an initial commit so isolated
+ * worktrees ("独立工作副本") can be created immediately on user request.
+ */
+export function initWorkspaceGitRepo(repoRoot: string): { ok: boolean; headSha?: string; message?: string; error?: string } {
+  const existingHead = runGit(repoRoot, ["rev-parse", "HEAD"]);
+  if (existingHead.ok && existingHead.stdout) {
+    return { ok: true, headSha: existingHead.stdout, message: "当前目录已是有效的 Git 工作区" };
+  }
+
+  const isRepo = runGit(repoRoot, ["rev-parse", "--is-inside-work-tree"]);
+  if (!isRepo.ok) {
+    const initRes = runGit(repoRoot, ["init"]);
+    if (!initRes.ok) {
+      return { ok: false, error: `初始化 Git 失败：${initRes.stderr}` };
+    }
+  }
+
+  // Ensure local repo has author identity so initial commit never fails on fresh Windows machines
+  if (!runGit(repoRoot, ["config", "user.name"]).ok) {
+    runGit(repoRoot, ["config", "user.name", "DanCoder User"]);
+  }
+  if (!runGit(repoRoot, ["config", "user.email"]).ok) {
+    runGit(repoRoot, ["config", "user.email", "user@dancoder.local"]);
+  }
+
+  runGit(repoRoot, ["add", "-A"]);
+  const commitRes = runGit(repoRoot, ["commit", "--allow-empty", "-m", "chore: initial workspace snapshot"]);
+  if (!commitRes.ok) {
+    return { ok: false, error: `创建初始提交失败：${commitRes.stderr}` };
+  }
+  const headRes = runGit(repoRoot, ["rev-parse", "HEAD"]);
+  return {
+    ok: true,
+    headSha: headRes.ok ? headRes.stdout : undefined,
+    message: "已初始化 Git 工作区并创建初始快照，现在可以使用独立工作副本",
+  };
+}
