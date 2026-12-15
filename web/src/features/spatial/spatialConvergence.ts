@@ -77,7 +77,7 @@ export function markDownstreamStale(
   while (queue.length > 0) {
     const cur = queue.shift()!;
     for (const e of edges) {
-      if (e.source === cur && e.target !== sourceId && !downstreamIds.has(e.target)) {
+      if (e.source === cur && getSpatialEdgeKind(e) === "dependency" && e.target !== sourceId && !downstreamIds.has(e.target)) {
         downstreamIds.add(e.target);
         queue.push(e.target);
       }
@@ -209,6 +209,11 @@ export function evaluateConvergence(opts: {
   const satisfiedCount = freshSucceeded.length;
   const titlesOf = (ids: string[]) => ids.map((id) => byId.get(id)?.title || id).join("、");
 
+  const failedDetails = failedUpstreamIds.map(id => {
+    const up = byId.get(id)!;
+    const detail = up.status === "cancelled" ? "已取消" : up.status === "stuck" ? "卡住" : "失败";
+    return `${up.title || id}：${detail}`;
+  }).join("、");
   let conditionMet = false;
   let blocked = false;
   let reason = "";
@@ -219,7 +224,7 @@ export function evaluateConvergence(opts: {
       reason = `全部 ${total}/${total} 个上游已本轮成功`;
     } else if (failedUpstreamIds.length > 0) {
       blocked = true;
-      reason = `上游未成功（${titlesOf(failedUpstreamIds)}），ALL 汇合已阻塞`;
+      reason = `上游未成功（${failedDetails}），ALL 汇合已阻塞`;
     } else if (staleUpstreamIds.length > 0) {
       blocked = true;
       reason = `上游结果已过期或运行中（${titlesOf(staleUpstreamIds)}），等待本轮新结果`;
@@ -234,7 +239,7 @@ export function evaluateConvergence(opts: {
       reason = `ANY 汇合就绪（已成功 ${satisfiedCount}/${total}）`;
     } else if (pendingUpstreamIds.length === 0 && staleUpstreamIds.length === 0 && failedUpstreamIds.length > 0) {
       blocked = true;
-      reason = `全部上游均失败或已取消（${titlesOf(failedUpstreamIds)}）`;
+      reason = `全部上游均失败或已取消（${failedDetails}）`;
     } else if (staleUpstreamIds.length > 0) {
       blocked = true;
       reason = `上游结果已过期或运行中（${titlesOf(staleUpstreamIds)}），等待任一上游完成`;
@@ -265,7 +270,12 @@ export function evaluateConvergence(opts: {
   }
 
   const signature = conditionMet ? buildSignature(policy, freshSucceeded) : "";
-  const alreadyTriggered = Boolean(signature && target?.lastTriggeredSignature === signature);
+  // A later success expands the ANY input set, but is not a new round.
+  const previous = target?.consumedInputs ?? [];
+  const anyAlreadyConsumed = policy === "ANY" && previous.length > 0 &&
+    target?.lastTriggeredSignature === buildSignature(policy, previous) &&
+    previous.every(input => freshSucceeded.some(rec => rec.sourceNodeId === input.sourceNodeId && rec.runId === input.runId));
+  const alreadyTriggered = Boolean(signature && (target?.lastTriggeredSignature === signature || anyAlreadyConsumed));
 
   return {
     ready: conditionMet && !alreadyTriggered,
@@ -340,7 +350,7 @@ export function findAutoTriggerTargets(opts: {
 }
 
 export function toConvergenceBadge(ev: ConvergenceEvaluation): SpatialConvergenceBadge | undefined {
-  if (ev.totalRequired === 0) return undefined;
+  if (!ev.hasDependencyEdges || ev.totalRequired === 0) return undefined;
   return {
     policy: ev.policy,
     ready: ev.ready || ev.alreadyTriggered,

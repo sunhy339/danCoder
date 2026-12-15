@@ -277,7 +277,11 @@ export const SpatialAgentNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ d
         </div>
       )}
 
-      {/* Main Interactive Body */}
+      {convergence?.hasDependencyEdges && !convergence.ready && win.status !== 'running' && (
+        <div role="status" className="shrink-0 truncate border-b border-amber-100 bg-amber-50 px-3 py-1 text-[11px] text-amber-900" title={convergence.reason}>
+          {convergence.reason}
+        </div>
+      )}
       <div className="nodrag nopan nowheel min-h-0 flex-1 overflow-hidden">
         {isTerminalOnly || win.activeTab === "terminal" ? (
           <SpatialTerminalPane termId={`sp_${win.id}`} cwd={win.worktreePath} />

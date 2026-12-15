@@ -10,6 +10,8 @@ export interface PersistedSpatialScene {
   workspaceRoot: string;
   canvasId: string;
   updatedAt: number;
+  pending?: boolean;
+  diskRevision?: number;
   windows: SpatialWindowState[];
   edges: Edge[];
 }
@@ -150,7 +152,13 @@ export function loadProjectSpatialScene(
   canvasId = DEFAULT_CANVAS_ID,
 ): LoadSceneResult {
   const key = getSpatialStorageKey(workspaceRoot, canvasId);
-  const raw = storage.getItem(key);
+  let raw: string | null;
+  try {
+    raw = storage.getItem(key);
+  } catch (err) {
+    return { scene: createDefaultProjectScene(workspaceRoot, canvasId), isFirstTimeForProject: false,
+      hasLegacyCandidate: false, corruptWarning: `无法读取本地画布缓存：${String(err)}` };
+  }
   const hasLegacyCandidate = Boolean(readLegacySpatialScene(storage)?.windows.length);
 
   if (raw === null) {
@@ -163,7 +171,11 @@ export function loadProjectSpatialScene(
 
   try {
     const parsed = JSON.parse(raw) as Partial<PersistedSpatialScene>;
-    if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.windows)) {
+    if (!parsed || parsed.version !== 2 || parsed.workspaceRoot !== normalizeWorkspaceIdentity(workspaceRoot) ||
+        parsed.canvasId !== canvasId || !Array.isArray(parsed.windows) || !Array.isArray(parsed.edges) ||
+        parsed.windows.some(w => !w || typeof w.id !== "string" || !w.id.trim()) ||
+        new Set(parsed.windows.map(w => w.id)).size !== parsed.windows.length ||
+        parsed.edges.some(e => !e || typeof e.source !== "string" || typeof e.target !== "string")) {
       throw new Error("画布缓存格式无效");
     }
     // Preserve empty canvas explicitly: do NOT fall back to default windows when windows === []
@@ -173,6 +185,8 @@ export function loadProjectSpatialScene(
         version: 2,
         workspaceRoot: normalizeWorkspaceIdentity(workspaceRoot),
         canvasId,
+        pending: parsed.pending === true,
+        diskRevision: parsed.diskRevision,
         updatedAt: typeof parsed.updatedAt === "number" ? parsed.updatedAt : Date.now(),
         windows: cleaned.windows,
         edges: cleaned.edges,
@@ -209,10 +223,12 @@ export function saveProjectSpatialScene(
   windows: SpatialWindowState[],
   edges: Edge[],
   canvasId = DEFAULT_CANVAS_ID,
+  sync?: Pick<PersistedSpatialScene, "pending" | "diskRevision">,
 ): SaveSceneResult {
   const key = getSpatialStorageKey(workspaceRoot, canvasId);
   const cleaned = sanitizeSceneGraph(windows, edges);
   const payload: PersistedSpatialScene = {
+    ...sync,
     version: 2,
     workspaceRoot: normalizeWorkspaceIdentity(workspaceRoot),
     canvasId,

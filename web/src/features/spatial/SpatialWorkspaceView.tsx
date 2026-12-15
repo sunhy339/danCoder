@@ -17,6 +17,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { DeletableEdge } from "../workflow/canvas/DeletableEdge";
 import { LeadPlanPreviewModal } from "./LeadPlanPreviewModal";
+import { requestLeadPlan, type LeadPlan } from "./requestLeadPlan";
 import { SpatialAgentNode } from "./SpatialAgentNode";
 import { SpatialCanvasLegend } from "./SpatialCanvasLegend";
 import { SpatialNoteNode } from "./SpatialNoteNode";
@@ -26,12 +27,8 @@ import {
   getSpatialEdgeKind,
   toConvergenceBadge,
 } from "./spatialConvergence";
-import {
-  loadProjectSpatialScene,
-  normalizeWorkspaceIdentity,
-  readLegacySpatialScene,
-  saveProjectSpatialScene,
-} from "./spatialPersistence";
+import { readLegacySpatialScene } from "./spatialPersistence";
+import { createSceneSync } from "./spatialSceneSync";
 import {
   applyLeadPlanToScene,
   applyTemplateToScene,
@@ -61,22 +58,29 @@ interface SpatialWorkspaceInnerProps {
   onSwitchClassic: () => void;
 }
 
-const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspaceRoot, onSwitchClassic }) => {
-  const [resolvedWorkspace, setResolvedWorkspace] = useState<string>(workspaceRoot ?? "");
-  const effectiveWorkspace = workspaceRoot || resolvedWorkspace;
-  const projectKey = normalizeWorkspaceIdentity(effectiveWorkspace);
-
-  const initialScene = useMemo(() => loadProjectSpatialScene(localStorage, effectiveWorkspace).scene, []);
+const SpatialWorkspaceInner: React.FC<Required<SpatialWorkspaceInnerProps> & { onWorkspace: (root: string) => void }> =
+({ workspaceRoot: effectiveWorkspace, onSwitchClassic, onWorkspace }) => {
+  const [syncFailure, setSyncFailure] = useState<string | null>(null);
+  const [sync] = useState(() => createSceneSync(effectiveWorkspace, localStorage, {
+    apply: graph => {
+      setWindows(graph.windows);
+      setEdges(graph.edges);
+      setLegacyImportPrompt(false);
+    },
+    warn: message => setBannerWarning(message),
+    failure: setSyncFailure,
+  }));
+  const initialScene = sync.initial.scene;
   const [windows, setWindows] = useState<SpatialWindowState[]>(initialScene.windows);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initialScene.edges);
   const [agentOptions, setAgentOptions] = useState(DEFAULT_AGENT_OPTIONS);
+  const [available, setAvailable] = useState<Set<string> | null>(null);
   const [bannerWarning, setBannerWarning] = useState<string | null>(null);
   const [legacyImportPrompt, setLegacyImportPrompt] = useState(false);
-  const [pendingLeadPlan, setPendingLeadPlan] = useState<{ goal: string; tasks: PlannedLeadTask[] } | null>(null);
+  const [pendingLeadPlan, setPendingLeadPlan] = useState<LeadPlan | null>(null);
   const [pendingTemplateId, setPendingTemplateId] = useState<string | null>(null);
 
-  const loadedProjectRef = useRef<string>(projectKey);
-  const skipNextSaveRef = useRef<boolean>(false);
+  const [switching, setSwitching] = useState(false);
   const { fitView } = useReactFlow();
 
   const windowsRef = useRef(windows);
@@ -84,74 +88,11 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
   const edgesRef = useRef(edges);
   edgesRef.current = edges;
 
-  // Fallback fetch of workspaceRoot if not supplied via props
-  useEffect(() => {
-    if (workspaceRoot) {
-      setResolvedWorkspace(workspaceRoot);
-      return;
-    }
-    void fetch("/api/state")
-      .then((r) => r.json())
-      .then((data) => {
-        if (typeof data?.workspaceRoot === "string" && data.workspaceRoot.trim()) {
-          setResolvedWorkspace(data.workspaceRoot.trim());
-        }
-      })
-      .catch(() => {});
-  }, [workspaceRoot]);
-
-  // Reload project-scoped canvas whenever active workspace changes (localStorage fast path + backend disk hydration)
-  useEffect(() => {
-    const loaded = loadProjectSpatialScene(localStorage, effectiveWorkspace);
-    loadedProjectRef.current = projectKey;
-    skipNextSaveRef.current = Boolean(loaded.corruptWarning);
-    setWindows(loaded.scene.windows);
-    setEdges(loaded.scene.edges);
-    setBannerWarning(loaded.corruptWarning ?? null);
-    setLegacyImportPrompt(loaded.isFirstTimeForProject && loaded.hasLegacyCandidate);
-    setPendingLeadPlan(null);
-    setPendingTemplateId(null);
-
-    let active = true;
-    void fetch("/api/spatial/state")
-      .then((r) => r.json())
-      .then((data) => {
-        if (!active || loadedProjectRef.current !== projectKey) return;
-        if (data?.ok && data.found && data.scene && Array.isArray(data.scene.windows)) {
-          setWindows(data.scene.windows as SpatialWindowState[]);
-          setEdges((data.scene.edges ?? []) as Edge[]);
-          setLegacyImportPrompt(false);
-          if (typeof data.recoveredInterruptedCount === "number" && data.recoveredInterruptedCount > 0) {
-            setBannerWarning(`已从磁盘恢复项目画布，并将 ${data.recoveredInterruptedCount} 个上次中断的窗口标记为已取消（可点击重试）。`);
-          }
-        }
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [effectiveWorkspace, projectKey, setEdges]);
-
-  // Persist current project's canvas atomically to localStorage + debounced backend disk state
-  useEffect(() => {
-    if (loadedProjectRef.current !== projectKey) return;
-    if (skipNextSaveRef.current) {
-      skipNextSaveRef.current = false;
-      return;
-    }
-    const res = saveProjectSpatialScene(localStorage, effectiveWorkspace, windows, edges);
-    if (!res.ok && res.error) {
-      setBannerWarning(res.error);
-    }
-    const timer = setTimeout(() => {
-      void fetch("/api/spatial/state", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ windows, edges }),
-      }).catch(() => {});
-    }, 350);
-    return () => clearTimeout(timer);
-  }, [effectiveWorkspace, projectKey, windows, edges]);
+  React.useLayoutEffect(() => {
+    setLegacyImportPrompt(sync.initial.isFirstTimeForProject && sync.initial.hasLegacyCandidate);
+    return sync.start();
+  }, [sync]);
+  React.useLayoutEffect(() => sync.edit({ windows, edges }), [sync, windows, edges]);
 
   // Load live ACP agent availability
   useEffect(() => {
@@ -164,6 +105,8 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
           label: a.name || a.id,
           dotClass: a.available ? "bg-emerald-500" : "bg-zinc-300",
         }));
+        const agents: Array<{ id: string; available: boolean }> = data.agents;
+        setAvailable(new Set(agents.filter(a => a.available).map(a => a.id)));
         if (opts.length > 0) setAgentOptions(opts);
       })
       .catch(() => {});
@@ -174,6 +117,7 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
   }, []);
 
   const { runPromptInWindow, cancelRunInWindow } = useSpatialRunner({
+    workspaceRoot: effectiveWorkspace,
     windowsRef,
     edgesRef,
     setWindows,
@@ -185,6 +129,11 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
     edgesRef,
     runPromptInWindow,
     cancelRunInWindow,
+    validateAgents: nodes => {
+      if (!available) return '尚未获取执行器状态，请稍后重试或重新打开画布。';
+      const missing = nodes.filter(w => w.kind === 'agent' && !available.has(w.agent));
+      if (missing.length) return `以下窗口的执行器不可用，请先更换：${missing.map(w => `${w.title}（${w.agent}）`).join('、')}`;
+    },
     onWarning: setBannerWarning,
   });
 
@@ -200,6 +149,8 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
         picked = typeof json?.path === "string" ? json.path : null;
       }
       if (!picked || !picked.trim()) return;
+      setSwitching(true);
+      if (!(await sync.beforeSwitch())) return;
       const sw = await fetch("/api/workspaces/switch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -210,11 +161,13 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
         setBannerWarning(swJson?.error || "切换项目目录失败");
         return;
       }
-      setResolvedWorkspace(picked.trim());
+      onWorkspace(swJson.active || picked.trim());
     } catch (err) {
       setBannerWarning((err as Error).message || "无法打开目录选择器");
+    } finally {
+      setSwitching(false);
     }
-  }, []);
+  }, [sync, onWorkspace]);
 
   const handleAddWindow = (kind: "agent" | "terminal" | "note") => {
     setWindows((prev) => [...prev, createSpatialWindow(kind, prev.length)]);
@@ -252,29 +205,11 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
 
   // P1-4: Generate plan first, open editable preview, NEVER mutate canvas or run before confirm
   const handleLeadDecompose = async (goal: string) => {
-    const res = await fetch("/api/spatial/decompose", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ goal, availableAgents: agentOptions.map((a) => a.value) }),
-    });
-    const json = await res.json();
-    const rawTasks: Array<{ title: string; agent: string; prompt: string; isolateWorktree?: boolean }> =
-      Array.isArray(json.tasks) ? json.tasks : [];
-    if (rawTasks.length === 0) {
-      setBannerWarning(json.error || "未能生成有效的拆解规划，请重试。");
-      return;
+    try {
+      setPendingLeadPlan(await requestLeadPlan(goal, agentOptions.map((a) => a.value)));
+    } catch (error) {
+      setBannerWarning(error instanceof Error ? error.message : "未能生成有效的拆解规划，请重试。");
     }
-    const stamp = Date.now().toString(36);
-    setPendingLeadPlan({
-      goal,
-      tasks: rawTasks.map((t, idx) => ({
-        id: `plan_${stamp}_${idx}`,
-        title: t.title,
-        agent: t.agent,
-        prompt: t.prompt,
-        isolateWorktree: t.isolateWorktree !== false,
-      })),
-    });
   };
 
   const handleConfirmLeadPlan = (opts: { tasks: PlannedLeadTask[]; mode: CanvasApplyMode; autoRun: boolean }) => {
@@ -508,8 +443,16 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
         onLaunchPairRace={handleLaunchPairRace}
         onLeadDecompose={handleLeadDecompose}
         onTidyLayout={handleTidyLayout}
-        onSwitchClassic={onSwitchClassic}
+        onSwitchClassic={() => void sync.beforeSwitch().then(ok => { if (ok) onSwitchClassic(); })}
       />
+      {switching && <div className="absolute inset-0 z-50 grid place-items-center bg-white/70">正在保存并切换项目…</div>}
+      {syncFailure && (
+        <div role="alert" className="flex items-center gap-3 bg-amber-50 px-4 py-2 text-xs text-amber-950">
+          <span className="break-all">{syncFailure}</span>
+          <button className="shrink-0 underline" onClick={() => void sync.flush()}>重试同步</button>
+          <button className="shrink-0 underline" onClick={() => void sync.restoreDisk()}>备份草稿并重新读取磁盘</button>
+        </div>
+      )}
 
       <SpatialWorkspaceBanners
         bannerWarning={bannerWarning}
@@ -529,6 +472,7 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
         <LeadPlanPreviewModal
           goal={pendingLeadPlan.goal}
           initialTasks={pendingLeadPlan.tasks}
+          initialFallback={pendingLeadPlan.fallbackMessage}
           agentOptions={agentOptions}
           existingWindowCount={windows.length}
           hasRunningWindows={runningNow}
@@ -578,7 +522,26 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
 };
 
 export const SpatialWorkspaceView: React.FC<SpatialWorkspaceInnerProps> = ({ workspaceRoot, onSwitchClassic }) => (
-  <ReactFlowProvider>
-    <SpatialWorkspaceInner workspaceRoot={workspaceRoot} onSwitchClassic={onSwitchClassic} />
-  </ReactFlowProvider>
+  <ProjectCanvas key={workspaceRoot} workspaceRoot={workspaceRoot} onSwitchClassic={onSwitchClassic} />
 );
+
+const ProjectCanvas: React.FC<SpatialWorkspaceInnerProps> = ({ workspaceRoot, onSwitchClassic }) => {
+  const [root, setRoot] = useState(workspaceRoot);
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    if (root || error) return;
+    let active = true;
+    void fetch("/api/state").then(r => r.json()).then(data => {
+      if (!active) return;
+      if (typeof data?.workspaceRoot === "string" && data.workspaceRoot.trim()) setRoot(data.workspaceRoot);
+      else setError(true);
+    }).catch(() => { if (active) setError(true); });
+    return () => { active = false; };
+  }, [root, error]);
+  if (!root) return error ? <button onClick={() => setError(false)}>读取项目失败，点击重试</button> : <span>正在读取项目…</span>;
+  return (
+    <ReactFlowProvider key={root}>
+      <SpatialWorkspaceInner workspaceRoot={root} onWorkspace={setRoot} onSwitchClassic={onSwitchClassic} />
+    </ReactFlowProvider>
+  );
+};

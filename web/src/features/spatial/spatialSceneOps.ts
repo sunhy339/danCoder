@@ -1,4 +1,5 @@
 import type { Edge } from "@xyflow/react";
+import { getSpatialEdgeKind } from "./spatialConvergence";
 import type { SpatialWindowState } from "./types";
 
 export interface PlannedLeadTask {
@@ -172,8 +173,8 @@ export function findCanvasEntryRunTargets(
   const targets: Array<{ windowId: string; prompt: string }> = [];
   for (const win of windows) {
     if (win.kind !== "agent" || win.status === "running") continue;
-    const incoming = edges.filter((e) => e.target === win.id);
-    const hasAgentUpstream = incoming.some((e) => byId.get(e.source)?.kind === "agent");
+    const hasAgentUpstream = edges.some((e) => e.target === win.id &&
+      getSpatialEdgeKind(e) === "dependency" && byId.get(e.source)?.kind === "agent");
     if (hasAgentUpstream) continue;
     const prompt =
       win.autoRunPrompt?.trim() ||
@@ -181,6 +182,75 @@ export function findCanvasEntryRunTargets(
     targets.push({ windowId: win.id, prompt });
   }
   return targets;
+}
+
+export interface SpatialCanvasIssue {
+  code: "running" | "duplicate-id" | "invalid-endpoint" | "no-entry" | "cycle" | "unreachable";
+  message: string;
+  nodeIds: string[];
+}
+
+/** Validate the whole execution graph before starting even an independent branch. */
+export function preflightSpatialCanvas(windows: readonly SpatialWindowState[], edges: readonly Edge[]) {
+  const issues: SpatialCanvasIssue[] = [];
+  const byId = new Map<string, SpatialWindowState>();
+  const inputs = new Map<string, Set<string>>();
+  const outputs = new Map<string, Set<string>>();
+  for (const w of windows) {
+    if (!w.id.trim() || byId.has(w.id)) {
+      issues.push({ code: "duplicate-id", message: `窗口标识为空或重复：${w.title}`, nodeIds: [w.id] });
+    }
+    byId.set(w.id, w);
+    if (w.kind === "agent") {
+      inputs.set(w.id, new Set());
+      outputs.set(w.id, new Set());
+    }
+  }
+  const names = (ids: string[]) => ids.map(id => byId.get(id)?.title || id).join("、");
+  const running = windows.filter(w => w.status === "running").map(w => w.id);
+  if (running.length) {
+    issues.push({ code: "running", message: `请先停止或等待运行结束：${names(running)}`, nodeIds: running });
+  }
+  for (const edge of edges) {
+    const { source, target } = edge;
+    const dependency = getSpatialEdgeKind(edge) === "dependency";
+    if (!byId.has(source) || !byId.has(target) || (dependency && (!outputs.has(source) || !inputs.has(target)))) {
+      issues.push({ code: "invalid-endpoint", nodeIds: [source, target],
+        message: `连线端点失效或执行依赖未连接两个 Agent：${names([source])} → ${names([target])}` });
+    } else if (dependency) {
+      outputs.get(source)!.add(target);
+      inputs.get(target)!.add(source);
+    }
+  }
+  const entries = findCanvasEntryRunTargets(windows, edges);
+  // Running nodes are still structural roots. Don't misdiagnose a busy graph as cyclic.
+  const roots = [...inputs.keys()].filter(id => !inputs.get(id)!.size);
+  if (!roots.length) issues.push({ code: "no-entry", message: "没有可启动的入口 Agent，请添加 Agent 或检查执行依赖。", nodeIds: [] });
+  const remaining = new Map([...inputs].map(([id, sources]) => [id, sources.size]));
+  const sorted = [...roots];
+  for (const id of sorted) {
+    for (const next of outputs.get(id)!) {
+      const count = remaining.get(next)! - 1;
+      remaining.set(next, count);
+      if (!count) sorted.push(next);
+    }
+  }
+  const blocked = [...inputs.keys()].filter(id => remaining.get(id));
+  if (blocked.length) {
+    issues.push({ code: "cycle", message: `执行依赖存在循环，影响：${names(blocked)}`, nodeIds: blocked });
+  }
+  // ANY can proceed via a single path; ALL must be reachable via every dependency.
+  const reachable = new Set(roots);
+  for (const id of reachable) {
+    for (const next of outputs.get(id)!) {
+      if (byId.get(next)?.joinPolicy === "ANY" || [...inputs.get(next)!].every(src => reachable.has(src))) reachable.add(next);
+    }
+  }
+  const unreachable = [...inputs.keys()].filter(id => !reachable.has(id));
+  if (unreachable.length) {
+    issues.push({ code: "unreachable", message: `从入口无法到达：${names(unreachable)}`, nodeIds: unreachable });
+  }
+  return { ok: !issues.length, issues, entries };
 }
 
 /**

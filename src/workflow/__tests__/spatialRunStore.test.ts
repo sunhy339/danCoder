@@ -36,6 +36,28 @@ describe("Spatial workspace backend disk persistence & crash recovery", () => {
     }
   });
 
+  it("rejects stale writes and refuses to overwrite a foreign or corrupt file", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-scene-cas-"));
+    try {
+      const first = saveSpatialWorkspaceDiskState(tmp, [{ id: "a" }], [], 0);
+      if (!first.ok) throw new Error(first.error);
+      const cleared = saveSpatialWorkspaceDiskState(tmp, [], [], first.updatedAt);
+      if (!cleared.ok) throw new Error(cleared.error);
+      expect(cleared.updatedAt).toBeGreaterThan(first.updatedAt);
+      expect(saveSpatialWorkspaceDiskState(tmp, [{ id: "late" }], [], first.updatedAt))
+        .toMatchObject({ ok: false, conflict: true });
+      expect(loadSpatialWorkspaceDiskState(tmp).scene?.windows).toEqual([]);
+      const file = path.join(tmp, ".dancoder", "spatial-workspace.json");
+      for (const raw of ["{", JSON.stringify({ ...loadSpatialWorkspaceDiskState(tmp).scene, workspaceRoot: tmp + "-other" })]) {
+        fs.writeFileSync(file, raw);
+        expect(saveSpatialWorkspaceDiskState(tmp, [], [], 0).ok).toBe(false);
+        expect(fs.readFileSync(file, "utf8")).toBe(raw);
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("recovers mid-crash running windows to cancelled with an explicit notice and backs up corrupt JSON", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-spatial-recover-"));
     try {

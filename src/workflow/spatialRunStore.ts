@@ -14,6 +14,7 @@ export interface SpatialLoadResult {
   scene: PersistedSpatialScene | null;
   recoveredInterruptedCount: number;
   corruptBackupPath?: string;
+  error?: string;
 }
 
 const SPATIAL_STATE_FILE = "spatial-workspace.json";
@@ -31,20 +32,23 @@ function getStateFilePath(workspaceRoot: string): string {
  */
 export function loadSpatialWorkspaceDiskState(workspaceRoot: string): SpatialLoadResult {
   const filePath = getStateFilePath(workspaceRoot);
-  if (!fs.existsSync(filePath)) {
-    return { found: false, scene: null, recoveredInterruptedCount: 0 };
-  }
-
-  let raw = "";
+  let raw: string;
   try {
     raw = fs.readFileSync(filePath, "utf8");
-  } catch {
-    return { found: false, scene: null, recoveredInterruptedCount: 0 };
+  } catch (err) {
+    const error = err as NodeJS.ErrnoException;
+    return { found: false, scene: null, recoveredInterruptedCount: 0,
+      error: error.code === "ENOENT" ? undefined : error.message };
   }
 
   try {
     const parsed = JSON.parse(raw) as Partial<PersistedSpatialScene>;
-    if (!parsed || !Array.isArray(parsed.windows) || !Array.isArray(parsed.edges)) {
+    if (!parsed || parsed.version !== 2 || !Number.isSafeInteger(parsed.updatedAt) || !parsed.updatedAt ||
+        typeof parsed.workspaceRoot !== "string" || path.relative(workspaceRoot, parsed.workspaceRoot) !== "" ||
+        !Array.isArray(parsed.windows) || !Array.isArray(parsed.edges) ||
+        parsed.windows.some(w => !w || typeof w.id !== "string" || !w.id.trim()) ||
+        new Set(parsed.windows.map(w => w.id)).size !== parsed.windows.length ||
+        parsed.edges.some(e => !e || typeof e.source !== "string" || typeof e.target !== "string")) {
       throw new Error("Invalid spatial workspace structure");
     }
 
@@ -95,9 +99,10 @@ export function loadSpatialWorkspaceDiskState(workspaceRoot: string): SpatialLoa
     try {
       fs.copyFileSync(filePath, backupPath);
     } catch {
-      // best-effort backup
+      return { found: false, scene: null, recoveredInterruptedCount: 0, error: `画布损坏且无法备份，请检查 ${filePath}` };
     }
-    return { found: false, scene: null, recoveredInterruptedCount: 0, corruptBackupPath: backupPath };
+    return { found: false, scene: null, recoveredInterruptedCount: 0, corruptBackupPath: backupPath,
+      error: `磁盘画布损坏或项目不匹配，原件未覆盖，请修复后重试。备份：${backupPath}` };
   }
 }
 
@@ -108,14 +113,22 @@ export function saveSpatialWorkspaceDiskState(
   workspaceRoot: string,
   windows: Array<Record<string, unknown>>,
   edges: Array<Record<string, unknown>>,
-): { ok: true; updatedAt: number } | { ok: false; error: string } {
+  expectedUpdatedAt?: number,
+): { ok: true; updatedAt: number } | { ok: false; error: string; conflict?: boolean } {
+  // Synchronous read/compare/rename: no other bridge request can interleave.
+  const current = loadSpatialWorkspaceDiskState(workspaceRoot);
+  if (current.error) return { ok: false, error: current.error };
+  const previous = current.scene?.updatedAt ?? 0;
+  if (expectedUpdatedAt !== undefined && expectedUpdatedAt !== previous) {
+    return { ok: false, conflict: true, error: "画布版本已变更，未覆盖磁盘上的新版本。" };
+  }
   const filePath = getStateFilePath(workspaceRoot);
   const dir = path.dirname(filePath);
   try {
     fs.mkdirSync(dir, { recursive: true });
     const validIds = new Set(windows.map((w) => String(w.id)));
     const cleanEdges = edges.filter((e) => validIds.has(String(e.source)) && validIds.has(String(e.target)));
-    const updatedAt = Date.now();
+    const updatedAt = Math.max(Date.now(), previous + 1);
     const payload: PersistedSpatialScene = {
       version: 2,
       workspaceRoot,
