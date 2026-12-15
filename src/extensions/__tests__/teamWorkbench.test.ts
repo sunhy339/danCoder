@@ -295,4 +295,69 @@ describe("TeamWorkbenchService (cc-haha Agent Teams compatibility)", () => {
     expect(timeline!.frames[0]!.snapshot.stats.completedTasks).toBe(0);
     expect(timeline!.frames[timeline!.frames.length - 1]!.snapshot.stats.completedTasks).toBe(1);
   });
+
+  it("preserves archived tasks and mailbox messages after process restart when in-memory hub is empty", () => {
+    const hub = new TeamCollaborationHub();
+    const t1 = hub.createTask({ title: "Audit CardGame", owner: "sub_a" });
+    hub.updateTask(t1.id, { status: "done" });
+    hub.postMessage({ from: "sub_a", to: "coordinator", body: "Audit complete" });
+
+    const now = Date.now();
+    const liveRunner = makeFakeSubagentRunner({
+      hub,
+      summaries: [
+        {
+          id: "sub_a",
+          role: "Explore",
+          task: "Audit CardGame",
+          status: "done",
+          startedAt: now - 4000,
+          finishedAt: now,
+          tokens: 900,
+          readOnly: true,
+          traceCount: 2,
+        },
+      ],
+    });
+    service.buildLiveSnapshot({
+      sessionId: "sess-restart",
+      model: "gpt-6-luna",
+      subagentRunner: liveRunner,
+    });
+
+    // Simulate process restart: new service + empty in-memory hub + persisted summary only (getDetail returns null)
+    const restartedService = new TeamWorkbenchService({
+      dancoderTeamsDir,
+      claudeTeamsDir,
+      claudeTasksDir,
+    });
+    const restartedRunner = {
+      teamHub: new TeamCollaborationHub(),
+      listSummaries: () => [
+        {
+          id: "sub_a",
+          role: "Explore",
+          task: "Audit CardGame",
+          status: "done",
+          startedAt: now - 4000,
+          finishedAt: now,
+          tokens: 900,
+          readOnly: true,
+          traceCount: 2,
+        },
+      ],
+      getDetail: () => null,
+    } as unknown as LiveTeamContext["subagentRunner"];
+
+    const restored = restartedService.buildLiveSnapshot({
+      sessionId: "sess-restart",
+      model: "gpt-6-luna",
+      subagentRunner: restartedRunner,
+    });
+    expect(restored).not.toBeNull();
+    expect(restored!.tasks).toHaveLength(1);
+    expect(restored!.tasks[0]!.id).toBe(t1.id);
+    expect(restored!.messages).toHaveLength(1);
+    expect(restored!.messages[0]!.text).toContain("Audit complete");
+  });
 });

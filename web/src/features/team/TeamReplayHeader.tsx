@@ -1,5 +1,5 @@
 import React from "react";
-import { Pause, Play, RefreshCw, Square, X } from "lucide-react";
+import { ArrowLeft, Pause, Play, RefreshCw, RotateCcw, Square } from "lucide-react";
 import { Dropdown, type DropdownOption } from "../../components/Dropdown";
 import type { TeamTimelineFrame, TeamWorkbenchSnapshot } from "./types";
 
@@ -27,6 +27,7 @@ export interface TeamReplayHeaderProps {
   onChangeSpeed: (speed: number) => void;
   onScrubFrame: (index: number) => void;
   onStopTeam: () => Promise<boolean>;
+  onResumeTeam: () => Promise<boolean>;
   onRefresh: () => void;
   onClose: () => void;
 }
@@ -50,6 +51,7 @@ export const TeamReplayHeader: React.FC<TeamReplayHeaderProps> = ({
   onChangeSpeed,
   onScrubFrame,
   onStopTeam,
+  onResumeTeam,
   onRefresh,
   onClose,
 }) => {
@@ -86,8 +88,67 @@ export const TeamReplayHeader: React.FC<TeamReplayHeaderProps> = ({
       })
     : "--:--:--";
 
+  const hasUnfinished = tasks.some((t) => t.status !== "completed");
+
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-200/80 bg-white px-5 py-3">
+    <div className="border-b border-zinc-200/80 bg-white">
+      {/* Top back bar matching cc-haha's full-screen workbench */}
+      <div className="flex items-center justify-between border-b border-zinc-100 px-5 py-1.5">
+        <button
+          type="button"
+          onClick={onClose}
+          className="inline-flex items-center gap-1.5 rounded-lg px-2 py-0.5 text-[12px] font-medium text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          <span>返回会话</span>
+        </button>
+
+        <div className="flex items-center gap-2">
+          {teamOptions.length > 1 && (
+            <div className="w-52">
+              <Dropdown
+                value={selectedTeamName ?? snapshot?.team.name ?? ""}
+                options={teamOptions}
+                onChange={onSelectTeam}
+                placeholder="切换团队..."
+              />
+            </div>
+          )}
+          {isLive && snapshot?.stats.isRunning && (
+            <button
+              type="button"
+              disabled={actionBusy}
+              onClick={() => void onStopTeam()}
+              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11.5px] font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
+            >
+              <Square className="h-3 w-3" />
+              <span>暂停团队</span>
+            </button>
+          )}
+          {isLive && !snapshot?.stats.isRunning && hasUnfinished && (
+            <button
+              type="button"
+              disabled={actionBusy}
+              onClick={() => void onResumeTeam()}
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1 text-[11.5px] font-medium text-emerald-700 hover:bg-emerald-100/70 disabled:opacity-50 cursor-pointer"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>恢复未完成</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onRefresh}
+            className="rounded-lg border border-zinc-200 bg-white p-1 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 cursor-pointer"
+            title="刷新"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+          </button>
+        </div>
+      </div>
+
+      {/* Main KPI + Replay Scrubber row */}
+      <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-2.5">
       {/* Left: Title + 5 KPIs */}
       <div className="flex min-w-0 flex-wrap items-center gap-5">
         <div className="min-w-0">
@@ -188,46 +249,6 @@ export const TeamReplayHeader: React.FC<TeamReplayHeaderProps> = ({
           </div>
         </div>
       </div>
-
-      {/* Right: Team switcher + Stop + Refresh + Close */}
-      <div className="flex shrink-0 items-center gap-1.5">
-        {teamOptions.length > 1 && (
-          <div className="w-44">
-            <Dropdown
-              value={selectedTeamName ?? snapshot?.team.name ?? ""}
-              options={teamOptions}
-              onChange={onSelectTeam}
-              placeholder="切换团队..."
-            />
-          </div>
-        )}
-        {isLive && snapshot?.stats.isRunning && (
-          <button
-            type="button"
-            disabled={actionBusy}
-            onClick={() => void onStopTeam()}
-            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2 py-1 text-[11.5px] font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50 cursor-pointer"
-          >
-            <Square className="h-3 w-3" />
-            <span>停止</span>
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={onRefresh}
-          className="rounded-lg border border-zinc-200 bg-white p-1.5 text-zinc-600 hover:bg-zinc-100 cursor-pointer"
-          title="刷新"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-        </button>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900 cursor-pointer"
-          title="关闭"
-        >
-          <X className="h-4 w-4" />
-        </button>
       </div>
     </div>
   );

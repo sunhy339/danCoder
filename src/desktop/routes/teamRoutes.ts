@@ -92,15 +92,54 @@ export async function handleTeamRoutes(ctx: RouteContext): Promise<boolean> {
       sendJson(res, 404, { error: `Task "${taskId}" not found` });
       return true;
     }
+    const dispatchPrompt =
+      `[Team Task Assignment] 请负责执行共享任务 ${existing.id}「${existing.title}」` +
+      (existing.description ? `\n任务说明：${existing.description}` : "") +
+      `\n完成后请用 team_task_board 将 ${existing.id} 更新为 done，并用 team_post_message 向 coordinator 汇报结果。`;
+
+    // Support spawning a fresh teammate on demand when agentId === "__new__"
+    if (agentId === "__new__") {
+      const delegateTool = controller.subagentRunner
+        .createTools()
+        .find((t) => t.name === "delegate_subagent");
+      if (!delegateTool) {
+        sendJson(res, 500, { error: "delegate_subagent tool unavailable" });
+        return true;
+      }
+      const role = typeof body.role === "string" && body.role.trim() ? body.role.trim() : "general-purpose";
+      const spawnRes = await delegateTool.execute(
+        {
+          role,
+          task: dispatchPrompt,
+          background: true,
+          read_only: false,
+        },
+        {
+          workspaceRoot: controller.config.workspaceRoot,
+          sessionId: liveCtx.sessionId,
+          abortSignal: new AbortController().signal,
+          sandbox: undefined as never,
+        },
+      );
+      controller.subagentRunner.teamHub.updateTask(taskId, {
+        status: "in_progress",
+        note: `已拉起新成员 (${role}) 执行`,
+      });
+      const snapshot = service.buildLiveSnapshot(liveCtx);
+      sendJson(res, 200, {
+        ok: true,
+        spawned: true,
+        output: spawnRes.output,
+        snapshot,
+      });
+      return true;
+    }
+
     controller.subagentRunner.teamHub.updateTask(taskId, {
       owner: agentId,
       status: "in_progress",
       note: typeof body.note === "string" ? body.note : existing.note,
     });
-    const dispatchPrompt =
-      `[Team Task Assignment] 请负责执行共享任务 ${existing.id}「${existing.title}」` +
-      (existing.description ? `\n任务说明：${existing.description}` : "") +
-      `\n完成后请用 team_task_board 将 ${existing.id} 更新为 done，并用 team_post_message 向 coordinator 汇报结果。`;
     controller.subagentRunner.teamHub.postMessage({
       from: "coordinator",
       to: agentId,
@@ -267,6 +306,69 @@ export async function handleTeamRoutes(ctx: RouteContext): Promise<boolean> {
     controller.subagentRunner.abortAll();
     const snapshot = service.buildLiveSnapshot(liveCtx);
     sendJson(res, 200, { ok: true, snapshot });
+    return true;
+  }
+
+  // Match /api/teams/:name/resume — resume unfinished ready tasks across teammates
+  const resumeMatch = pathname.match(/^\/api\/teams\/([^/]+)\/resume$/);
+  if (method === "POST" && resumeMatch) {
+    const teamName = decodeURIComponent(resumeMatch[1]!);
+    const liveName = service.getLiveTeamName(liveCtx.sessionId);
+    if (teamName !== "current" && teamName !== liveName) {
+      sendJson(res, 409, { error: "仅支持恢复当前活跃团队" });
+      return true;
+    }
+    const hubTasks = controller.subagentRunner.teamHub.listTasks();
+    const readyTasks = hubTasks.filter(
+      (t) => (t.status === "pending" || t.status === "in_progress") && t.blockedBy.length === 0,
+    );
+    const summaries = controller.subagentRunner.listSummaries();
+    const resumedIds: string[] = [];
+
+    for (const task of readyTasks) {
+      const target =
+        summaries.find((s) => s.id === task.owner) ??
+        summaries.find((s) => s.status !== "running");
+      if (!target) continue;
+      const notice =
+        `[Team runtime notice] 用户已恢复团队运行。请继续完成未完成任务 ${task.id}「${task.title}」，不要重复已完成工作，完成后更新 team_task_board 为 done 并通过 team_post_message 汇报给 coordinator。`;
+      controller.subagentRunner.teamHub.postMessage({
+        from: "coordinator",
+        to: target.id,
+        topic: "runtime-resume",
+        body: notice,
+      });
+      const resFollow = await controller.subagentRunner.sendFollowUp(target.id, notice, {
+        background: true,
+      });
+      if (resFollow.ok) resumedIds.push(target.id);
+    }
+
+    const snapshot = service.buildLiveSnapshot(liveCtx);
+    sendJson(res, 200, {
+      ok: true,
+      resumedCount: resumedIds.length,
+      resumedAgentIds: resumedIds,
+      snapshot,
+    });
+    return true;
+  }
+
+  // Match /api/teams/:name/members/:agentId/model — update member model metadata
+  const memberModelMatch = pathname.match(/^\/api\/teams\/([^/]+)\/members\/([^/]+)\/model$/);
+  if (method === "PATCH" && memberModelMatch) {
+    const teamName = decodeURIComponent(memberModelMatch[1]!);
+    const agentId = decodeURIComponent(memberModelMatch[2]!);
+    const body = await readJsonBody(req);
+    const model = String(body.model ?? "").trim();
+    if (!model) {
+      sendJson(res, 400, { error: "Model name is required" });
+      return true;
+    }
+    const resolvedName = teamName === "current" ? service.getLiveTeamName(liveCtx.sessionId) : teamName;
+    service.setMemberModelOverride(resolvedName, agentId, model);
+    const snapshot = service.buildLiveSnapshot(liveCtx);
+    sendJson(res, 200, { ok: true, agentId, model, snapshot });
     return true;
   }
 

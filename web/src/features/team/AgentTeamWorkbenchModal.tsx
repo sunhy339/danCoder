@@ -35,6 +35,7 @@ export interface AgentTeamWorkbenchModalProps {
   onUpdateTaskStatus: (taskId: string, status: TeamTaskStatus) => Promise<boolean>;
   onAssignTask: (taskId: string, agentId: string) => Promise<boolean>;
   onStopTeam: () => Promise<boolean>;
+  onResumeTeam: () => Promise<boolean>;
   onRefresh: () => void;
 }
 
@@ -63,6 +64,7 @@ export const AgentTeamWorkbenchModal: React.FC<AgentTeamWorkbenchModalProps> = (
   onCreateTask,
   onAssignTask,
   onStopTeam,
+  onResumeTeam,
   onRefresh,
 }) => {
   const [focusedMemberView, setFocusedMemberView] = useState(false);
@@ -161,103 +163,96 @@ export const AgentTeamWorkbenchModal: React.FC<AgentTeamWorkbenchModalProps> = (
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]"
-      onClick={onClose}
-    >
-      <div
-        className="flex h-[88vh] w-full max-w-[1280px] flex-col overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {focusedMemberView && displayedSnapshot && activeMember ? (
-          <div className="flex min-h-0 flex-1 overflow-hidden">
-            <TeamMemberChatView
-              teamName={displayedSnapshot.team.name}
+    <div className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-white">
+      {focusedMemberView && displayedSnapshot && activeMember ? (
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <TeamMemberChatView
+            teamName={displayedSnapshot.team.name}
+            member={activeMember}
+            transcript={transcript}
+            transcriptLoading={transcriptLoading}
+            isLive={isLiveInteractive}
+            actionBusy={actionBusy}
+            showBackButton
+            showDetailToggle
+            onBack={() => setFocusedMemberView(false)}
+            onToggleDetail={() => setShowProfileInChat((v) => !v)}
+            onRefresh={onRefresh}
+            onSendMemberMessage={onSendMemberMessage}
+          />
+          {showProfileInChat && (
+            <TeamMemberProfilePanel
               member={activeMember}
-              transcript={transcript}
-              transcriptLoading={transcriptLoading}
-              isLive={isLiveInteractive}
-              actionBusy={actionBusy}
-              showBackButton
-              showDetailToggle
-              onBack={() => setFocusedMemberView(false)}
-              onToggleDetail={() => setShowProfileInChat((v) => !v)}
-              onRefresh={onRefresh}
-              onSendMemberMessage={onSendMemberMessage}
+              tasks={displayedSnapshot.tasks}
+              messages={displayedSnapshot.messages}
+              showExecutionButton={false}
             />
-            {showProfileInChat && (
-              <TeamMemberProfilePanel
-                member={activeMember}
+          )}
+        </div>
+      ) : (
+        <>
+          <TeamReplayHeader
+            snapshot={displayedSnapshot}
+            frames={frames}
+            replayIndex={replayIndex}
+            isReplaying={isReplaying}
+            replaySpeed={replaySpeed}
+            teamOptions={teamOptions}
+            selectedTeamName={selectedTeamName}
+            loading={loading}
+            actionBusy={actionBusy}
+            onSelectTeam={(name) => {
+              setFocusedMemberView(false);
+              setDrawerMemberId(null);
+              setIsReplaying(false);
+              setPinnedToLatest(true);
+              onSelectTeam(name);
+            }}
+            onToggleReplay={handleToggleReplay}
+            onChangeSpeed={setReplaySpeed}
+            onScrubFrame={handleScrubFrame}
+            onStopTeam={onStopTeam}
+            onResumeTeam={onResumeTeam}
+            onRefresh={onRefresh}
+            onClose={onClose}
+          />
+
+          {error ? (
+            <div className="flex flex-1 items-center justify-center p-8 text-[13px] text-rose-600">
+              {error}
+            </div>
+          ) : !displayedSnapshot ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-zinc-400">
+              <Users className="h-8 w-8 opacity-40" />
+              <p className="text-[13px]">当前会话尚无多 Agent 团队运行记录</p>
+            </div>
+          ) : (
+            <div className="flex min-h-0 flex-1 overflow-hidden">
+              <TeamFormationCanvas
+                snapshot={displayedSnapshot}
+                selectedAgentId={drawerMemberId}
+                isLive={isLiveInteractive}
+                actionBusy={actionBusy}
+                onSelectMember={handleSelectMemberFromCanvas}
+                onCreateTask={(subject) => onCreateTask(subject)}
+                onAssignTask={onAssignTask}
+              />
+              <TeamRightDrawer
+                open={drawerOpen}
+                onToggleOpen={() => setDrawerOpen((v) => !v)}
+                selectedMember={drawerMemberId ? activeMember : null}
+                onClearMember={() => setDrawerMemberId(null)}
                 tasks={displayedSnapshot.tasks}
                 messages={displayedSnapshot.messages}
-                showExecutionButton={false}
+                isLive={isLiveInteractive}
+                actionBusy={actionBusy}
+                onOpenExecutionView={() => setFocusedMemberView(true)}
+                onBroadcastMessage={onBroadcastMessage}
               />
-            )}
-          </div>
-        ) : (
-          <>
-            <TeamReplayHeader
-              snapshot={displayedSnapshot}
-              frames={frames}
-              replayIndex={replayIndex}
-              isReplaying={isReplaying}
-              replaySpeed={replaySpeed}
-              teamOptions={teamOptions}
-              selectedTeamName={selectedTeamName}
-              loading={loading}
-              actionBusy={actionBusy}
-              onSelectTeam={(name) => {
-                setFocusedMemberView(false);
-                setDrawerMemberId(null);
-                setIsReplaying(false);
-                setPinnedToLatest(true);
-                onSelectTeam(name);
-              }}
-              onToggleReplay={handleToggleReplay}
-              onChangeSpeed={setReplaySpeed}
-              onScrubFrame={handleScrubFrame}
-              onStopTeam={onStopTeam}
-              onRefresh={onRefresh}
-              onClose={onClose}
-            />
-
-            {error ? (
-              <div className="flex flex-1 items-center justify-center p-8 text-[13px] text-rose-600">
-                {error}
-              </div>
-            ) : !displayedSnapshot ? (
-              <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-zinc-400">
-                <Users className="h-8 w-8 opacity-40" />
-                <p className="text-[13px]">当前会话尚无多 Agent 团队运行记录</p>
-              </div>
-            ) : (
-              <div className="flex min-h-0 flex-1 overflow-hidden">
-                <TeamFormationCanvas
-                  snapshot={displayedSnapshot}
-                  selectedAgentId={drawerMemberId}
-                  isLive={isLiveInteractive}
-                  actionBusy={actionBusy}
-                  onSelectMember={handleSelectMemberFromCanvas}
-                  onCreateTask={(subject) => onCreateTask(subject)}
-                  onAssignTask={onAssignTask}
-                />
-                <TeamRightDrawer
-                  open={drawerOpen}
-                  onToggleOpen={() => setDrawerOpen((v) => !v)}
-                  selectedMember={drawerMemberId ? activeMember : null}
-                  onClearMember={() => setDrawerMemberId(null)}
-                  tasks={displayedSnapshot.tasks}
-                  messages={displayedSnapshot.messages}
-                  isLive={isLiveInteractive}
-                  actionBusy={actionBusy}
-                  onOpenExecutionView={() => setFocusedMemberView(true)}
-                  onBroadcastMessage={onBroadcastMessage}
-                />
-              </div>
-            )}
-          </>
-        )}
-      </div>
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 };

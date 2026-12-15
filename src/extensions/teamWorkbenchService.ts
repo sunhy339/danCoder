@@ -88,6 +88,15 @@ export class TeamWorkbenchService {
   private readonly claudeTeamsDir: string;
   private readonly claudeTasksDir: string;
   private readonly lastPersistedSig = new Map<string, string>();
+  private readonly memberModelOverrides = new Map<string, string>();
+
+  setMemberModelOverride(teamName: string, agentId: string, model: string): void {
+    this.memberModelOverrides.set(`${sanitizeTeamName(teamName)}:${agentId}`, model.trim());
+  }
+
+  getMemberModelOverride(teamName: string, agentId: string): string | undefined {
+    return this.memberModelOverrides.get(`${sanitizeTeamName(teamName)}:${agentId}`);
+  }
 
   constructor(options?: TeamWorkbenchServiceOptions) {
     const home = os.homedir();
@@ -113,6 +122,10 @@ export class TeamWorkbenchService {
     }
 
     const teamName = this.getLiveTeamName(ctx.sessionId);
+    // Preserve persisted tasks & mailbox history across app restarts when in-memory hub is empty
+    const existingArchive = this.readArchivedDanCoderTeam(teamName);
+    const hasActiveMemoryMembers = summaries.some((s) => Boolean(ctx.subagentRunner.getDetail(s.id)));
+
     const colorMap = new Map<string, AgentTeamColor>();
     colorMap.set("coordinator", "blue");
     const usedNames = new Set<string>(["coordinator", "team-lead"]);
@@ -127,6 +140,8 @@ export class TeamWorkbenchService {
       colorMap.set(readableName, color);
       const { status, activity } = mapSubagentStatus(s.status);
       const detail = ctx.subagentRunner.getDetail(s.id);
+      const archivedMember = existingArchive?.team.members.find((am) => am.agentId === s.id);
+      const modelOverride = this.getMemberModelOverride(teamName, s.id);
       return {
         agentId: s.id,
         name: readableName,
@@ -138,7 +153,7 @@ export class TeamWorkbenchService {
         color,
         avatarSeed: hashSeed(`${readableName}:${s.id}`) % 8,
         sessionId: s.sessionId,
-        model: ctx.model,
+        model: modelOverride || archivedMember?.model || ctx.model,
         branchName: s.branchName,
         worktreeMerged: s.worktreeMerged,
         readOnly: s.readOnly,
@@ -164,6 +179,11 @@ export class TeamWorkbenchService {
       }
     }
 
+    const useArchivedTasks =
+      hubTasks.length === 0 &&
+      !hasActiveMemoryMembers &&
+      Boolean(existingArchive?.tasks && existingArchive.tasks.length > 0);
+
     const tasks: TeamWorkbenchTask[] =
       hubTasks.length > 0
         ? hubTasks.map((t) => ({
@@ -178,35 +198,51 @@ export class TeamWorkbenchService {
             createdAt: t.createdAt,
             updatedAt: t.updatedAt,
           }))
-        : members.map((m, i) => ({
-            id: `M${i + 1}`,
-            subject: m.currentTask || `${m.name} 任务`,
-            owner: m.name,
-            status:
-              m.status === "completed"
-                ? "completed"
-                : m.status === "running"
-                  ? "in_progress"
-                  : m.status === "error"
-                    ? "blocked"
-                    : "pending",
-            blocks: [],
-            blockedBy: [],
-            note: m.lastStep,
-            createdAt: m.startedAt,
-            updatedAt: m.finishedAt ?? m.startedAt,
-          }));
+        : useArchivedTasks
+          ? existingArchive!.tasks.map((t) => ({
+              ...t,
+              owner: resolveDisplayName(t.owner),
+            }))
+          : members.map((m, i) => ({
+              id: `M${i + 1}`,
+              subject: m.currentTask || `${m.name} 任务`,
+              owner: m.name,
+              status:
+                m.status === "completed"
+                  ? "completed"
+                  : m.status === "running"
+                    ? "in_progress"
+                    : m.status === "error"
+                      ? "blocked"
+                      : "pending",
+              blocks: [],
+              blockedBy: [],
+              note: m.lastStep,
+              createdAt: m.startedAt,
+              updatedAt: m.finishedAt ?? m.startedAt,
+            }));
 
-    const messages: TeamWorkbenchMessage[] = hubMsgs.map((m) => ({
-      id: m.id,
-      from: resolveDisplayName(m.from) ?? m.from,
-      to: m.to === "all" ? "*" : (resolveDisplayName(m.to) ?? m.to),
-      kind: m.to === "all" ? "broadcast" : "direct",
-      topic: m.topic,
-      text: m.body,
-      timestamp: new Date(m.timestamp).toISOString(),
-      color: colorMap.get(m.from) ?? "cyan",
-    }));
+    const useArchivedMessages =
+      hubMsgs.length === 0 &&
+      !hasActiveMemoryMembers &&
+      Boolean(existingArchive?.messages && existingArchive.messages.length > 0);
+
+    const messages: TeamWorkbenchMessage[] = useArchivedMessages
+      ? existingArchive!.messages.map((m) => ({
+          ...m,
+          from: resolveDisplayName(m.from) ?? m.from,
+          to: m.to === "*" ? "*" : (resolveDisplayName(m.to) ?? m.to),
+        }))
+      : hubMsgs.map((m) => ({
+          id: m.id,
+          from: resolveDisplayName(m.from) ?? m.from,
+          to: m.to === "all" ? "*" : (resolveDisplayName(m.to) ?? m.to),
+          kind: m.to === "all" ? "broadcast" : "direct",
+          topic: m.topic,
+          text: m.body,
+          timestamp: new Date(m.timestamp).toISOString(),
+          color: colorMap.get(m.from) ?? "cyan",
+        }));
 
     const earliest = members.reduce(
       (min, m) => (m.startedAt && m.startedAt < min ? m.startedAt : min),

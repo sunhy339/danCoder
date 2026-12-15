@@ -343,6 +343,56 @@ export function useTeamWorkbench({
     [activeSnapshot, fetchTimeline],
   );
 
+  const resumeTeam = useCallback(async (): Promise<boolean> => {
+    if (!activeSnapshot) return false;
+    setActionBusy(true);
+    try {
+      const res = await fetch(
+        `/api/teams/${encodeURIComponent(activeSnapshot.team.name)}/resume`,
+        { method: "POST" },
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        snapshot?: TeamWorkbenchSnapshot;
+      };
+      if (data.snapshot) {
+        setActiveSnapshot(data.snapshot);
+        setLiveSnapshot(data.snapshot);
+        void fetchTimeline(data.snapshot.team.name);
+      }
+      return res.ok;
+    } finally {
+      setActionBusy(false);
+    }
+  }, [activeSnapshot, fetchTimeline]);
+
+  const updateMemberModel = useCallback(
+    async (agentId: string, model: string): Promise<boolean> => {
+      if (!activeSnapshot || !model.trim()) return false;
+      setActionBusy(true);
+      try {
+        const res = await fetch(
+          `/api/teams/${encodeURIComponent(activeSnapshot.team.name)}/members/${encodeURIComponent(agentId)}/model`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ model: model.trim() }),
+          },
+        );
+        const data = (await res.json().catch(() => ({}))) as {
+          snapshot?: TeamWorkbenchSnapshot;
+        };
+        if (data.snapshot) {
+          setActiveSnapshot(data.snapshot);
+          setLiveSnapshot(data.snapshot);
+        }
+        return res.ok;
+      } finally {
+        setActionBusy(false);
+      }
+    },
+    [activeSnapshot],
+  );
+
   const stopTeam = useCallback(async (): Promise<boolean> => {
     if (!activeSnapshot) return false;
     setActionBusy(true);
@@ -398,6 +448,8 @@ export function useTeamWorkbench({
     updateTaskStatus,
     assignTask,
     stopTeam,
+    resumeTeam,
+    updateMemberModel,
     refresh,
   };
 }

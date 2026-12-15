@@ -88,6 +88,7 @@ export const ComposerStatusStrips: React.FC<ComposerStatusStripsProps> = ({
         onUpdateTaskStatus={team.updateTaskStatus}
         onAssignTask={team.assignTask}
         onStopTeam={team.stopTeam}
+        onResumeTeam={team.resumeTeam}
         onRefresh={team.refresh}
       />
 

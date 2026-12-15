@@ -1,39 +1,15 @@
 import React from "react";
 import { ChevronRight, Users } from "lucide-react";
-import type { AgentTeamColor, TeamMemberSnapshot, TeamWorkbenchSnapshot } from "./types";
-
-const COLOR_STYLES: Record<AgentTeamColor, { bg: string; ring: string; text: string }> = {
-  blue: { bg: "bg-blue-500", ring: "ring-white", text: "text-white" },
-  purple: { bg: "bg-violet-500", ring: "ring-white", text: "text-white" },
-  green: { bg: "bg-emerald-500", ring: "ring-white", text: "text-white" },
-  orange: { bg: "bg-amber-500", ring: "ring-white", text: "text-white" },
-  pink: { bg: "bg-rose-500", ring: "ring-white", text: "text-white" },
-  cyan: { bg: "bg-cyan-500", ring: "ring-white", text: "text-white" },
-  yellow: { bg: "bg-yellow-500", ring: "ring-white", text: "text-zinc-900" },
-  red: { bg: "bg-red-500", ring: "ring-white", text: "text-white" },
-};
-
-const AVATAR_GLYPHS = ["🤖", "🧠", "⚡", "🛠️", "🔍", "🎨", "🛡️", "📦"];
+import { AgentRobotAvatar } from "./AgentRobotAvatar";
+import type { TeamMemberSnapshot, TeamWorkbenchSnapshot } from "./types";
 
 export const AgentTeamAvatar: React.FC<{
   member: Pick<TeamMemberSnapshot, "name" | "role" | "color" | "avatarSeed" | "activity">;
-  size?: "sm" | "md";
-}> = ({ member, size = "sm" }) => {
-  const style = COLOR_STYLES[member.color] ?? COLOR_STYLES.blue;
-  const glyph = AVATAR_GLYPHS[(member.avatarSeed ?? 0) % AVATAR_GLYPHS.length];
-  const dims = size === "sm" ? "h-6 w-6 text-[12px]" : "h-8 w-8 text-[15px]";
-  return (
-    <span
-      title={`${member.name} (${member.role})`}
-      className={`relative inline-flex shrink-0 items-center justify-center rounded-full ${dims} ${style.bg} ${style.text} ring-2 ${style.ring} shadow-xs select-none`}
-    >
-      <span aria-hidden="true">{glyph}</span>
-      {member.activity === "active" && (
-        <span className="absolute -right-0.5 -bottom-0.5 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-white animate-pulse" />
-      )}
-    </span>
-  );
-};
+  size?: "sm" | "md" | "lg";
+  isLead?: boolean;
+}> = ({ member, size = "sm", isLead = false }) => (
+  <AgentRobotAvatar member={member} size={size} isLead={isLead} />
+);
 
 export interface AgentTeamPillProps {
   snapshot: TeamWorkbenchSnapshot;
