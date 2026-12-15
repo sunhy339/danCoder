@@ -45,6 +45,26 @@ export function useSpatialRunner({ workspaceRoot, windowsRef, edgesRef, setWindo
     controllers.current.clear();
   }, [workspaceRoot]);
 
+  // Subscribe to real-time SSE tool-call & thinking progress for running spatial windows
+  useLayoutEffect(() => {
+    const onProgress = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ windowId?: string; runId?: string; line?: string }>).detail;
+      if (!detail?.windowId || !detail?.line) return;
+      setWindows((prev) =>
+        prev.map((w) => {
+          if (w.id !== detail.windowId || w.status !== "running") return w;
+          if (detail.runId && w.currentRunId && detail.runId !== w.currentRunId && detail.runId !== `${w.currentRunId}_repair`) {
+            return w;
+          }
+          const nextLogs = [...(w.liveToolLogs ?? []), detail.line!].slice(-40);
+          return { ...w, liveToolLogs: nextLogs };
+        }),
+      );
+    };
+    window.addEventListener("dc-spatial-progress", onProgress);
+    return () => window.removeEventListener("dc-spatial-progress", onProgress);
+  }, [setWindows]);
+
   // React may defer or replay state updaters. Publish the scheduling snapshot synchronously
   // and rebase the same pure patch if React has additional queued edits.
   const updateWindows = useCallback((patch: (prev: SpatialWindowState[]) => SpatialWindowState[]) => {
@@ -119,6 +139,7 @@ export function useSpatialRunner({ workspaceRoot, windowsRef, edgesRef, setWindo
         lastTriggeredSignature: convergenceSignature,
         errorText: undefined,
         stuckReason: undefined,
+        liveToolLogs: ["正在启动 Agent 与独立工作副本..."],
         messages: [...w.messages, userMsg],
       });
       // Roots already invalidated the entire graph. A slower branch must not
@@ -136,6 +157,7 @@ export function useSpatialRunner({ workspaceRoot, windowsRef, edgesRef, setWindo
         lastResult: buildResultRecord({ window: w, runId, attempt, status: "error", output: message, producedAt: at }),
         worktreePath: info?.worktreePath ?? w.worktreePath,
         worktreeBranch: info?.worktreeBranch ?? w.worktreeBranch,
+        liveToolLogs: undefined,
         messages: [...w.messages, { id: `m_${at}_e`, role: "system", content: message, at }],
       }));
     };
@@ -195,7 +217,18 @@ export function useSpatialRunner({ workspaceRoot, windowsRef, edgesRef, setWindo
         lastUsage: json.usage ?? w.lastUsage,
         lastCostUsd: typeof json.costUsd === "number" ? json.costUsd : w.lastCostUsd,
         lastTtftMs: typeof json.ttftMs === "number" ? json.ttftMs : w.lastTtftMs,
-        messages: [...w.messages, { id: `m_${at}_a`, role: "assistant", content: output, at, durationMs: json.durationMs }],
+        liveToolLogs: undefined,
+        messages: [
+          ...w.messages,
+          {
+            id: `m_${at}_a`,
+            role: "assistant",
+            content: output,
+            at,
+            durationMs: json.durationMs,
+            toolLogs: Array.isArray(json.toolLogs) && json.toolLogs.length > 0 ? json.toolLogs : w.liveToolLogs,
+          },
+        ],
       }));
       if (status !== "done") return;
       const ready = findAutoTriggerTargets({

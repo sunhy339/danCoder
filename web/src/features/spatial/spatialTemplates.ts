@@ -38,7 +38,7 @@ export const SPATIAL_TEMPLATES: SpatialTemplatePreset[] = [
         status: "idle",
         activeTab: "chat",
         messages: [],
-        noteContent: "在这里写下核心需求、接口约定或注意事项，然后点击下方「派发给下游」或顶部「运行全图」即可并行开跑。",
+        noteContent: "",
         position: { x: 40, y: 180 },
       };
       const be: SpatialWindowState = {

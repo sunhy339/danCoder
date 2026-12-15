@@ -116,6 +116,9 @@ export class EventStreamClient {
         this.lastSeq = _seq;
       }
       if (resumed || parsed.type === "stream_checkpoint") return;
+      if (parsed.type === "spatial_progress" && typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("dc-spatial-progress", { detail: parsed }));
+      }
       this.opts.onEvent(parsed);
       if (refresh) this.opts.onReconnect?.();
     };

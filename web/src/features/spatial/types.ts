@@ -21,6 +21,7 @@ export interface SpatialMessage {
   content: string;
   at: number;
   durationMs?: number;
+  toolLogs?: string[];
 }
 
 export interface SpatialWindowState {
@@ -61,6 +62,8 @@ export interface SpatialWindowState {
   lastUsage?: { promptTokens: number; completionTokens: number; totalTokens: number; cachedTokens?: number };
   lastCostUsd?: number;
   lastTtftMs?: number;
+  /** Live streaming tool-call & thinking progress lines while status === "running". */
+  liveToolLogs?: string[];
   position: { x: number; y: number };
 }
 

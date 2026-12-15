@@ -114,12 +114,26 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
       ? `<upstream_handoff>\n${upstreamContext.slice(0, 14_000)}\n</upstream_handoff>\n\n${prompt}`
       : prompt;
 
+    const toolLogs: string[] = [];
     try {
       const result = await controller.acpHarness.runAgent(agent, fullPrompt, {
         cwd: effectiveCwd,
         provider,
         model,
-        permissionMode: "workspace-write",
+        permissionMode: isolateWorktree ? "auto" : "workspace-write",
+        onProgress: (line) => {
+          const clean = String(line ?? "").trim();
+          if (!clean) return;
+          toolLogs.push(clean);
+          if (toolLogs.length > 60) toolLogs.shift();
+          ctx.broadcast?.({
+            type: "spatial_progress",
+            windowId,
+            runId,
+            line: clean,
+            at: Date.now(),
+          });
+        },
       });
       const diffSnap = inspectWorktreeDiff(effectiveCwd);
       const contract = extractNodeContractResult(result.text);
@@ -165,6 +179,7 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
         steps: result.steps,
         toolCalls: result.toolCalls,
         toolErrors: result.toolErrors,
+        toolLogs,
         model: result.model,
         ttftMs: result.ttftMs,
         durationMs,
