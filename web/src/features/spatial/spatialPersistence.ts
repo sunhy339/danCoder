@@ -230,3 +230,38 @@ export function saveProjectSpatialScene(
     };
   }
 }
+
+
+const spatialDiskWriteQueues = new Map<string, Promise<void>>();
+
+export function buildSpatialStateUrl(workspaceRoot: string): string {
+  return workspaceRoot && workspaceRoot !== "__default__"
+    ? `/api/spatial/state?root=${encodeURIComponent(workspaceRoot)}`
+    : "/api/spatial/state";
+}
+
+/**
+ * Serializes PUT /api/spatial/state writes per project URL so rapid edits
+ * never race out-of-order, while letting 409 (project switched) fail silently.
+ */
+export function enqueueSpatialDiskSave(
+  workspaceRoot: string,
+  payload: { windows: unknown[]; edges: unknown[] },
+  onError?: () => void,
+): void {
+  const url = buildSpatialStateUrl(workspaceRoot);
+  const pending = (spatialDiskWriteQueues.get(url) ?? Promise.resolve())
+    .then(async () => {
+      const r = await fetch(url, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!r.ok && r.status !== 409) onError?.();
+    })
+    .catch(() => {});
+  spatialDiskWriteQueues.set(url, pending);
+  void pending.finally(() => {
+    if (spatialDiskWriteQueues.get(url) === pending) spatialDiskWriteQueues.delete(url);
+  });
+}

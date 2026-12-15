@@ -27,6 +27,8 @@ import {
   toConvergenceBadge,
 } from "./spatialConvergence";
 import {
+  buildSpatialStateUrl,
+  enqueueSpatialDiskSave,
   loadProjectSpatialScene,
   normalizeWorkspaceIdentity,
   readLegacySpatialScene,
@@ -113,8 +115,8 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
     setPendingTemplateId(null);
 
     let active = true;
-    void fetch("/api/spatial/state")
-      .then((r) => r.json())
+    void fetch(buildSpatialStateUrl(effectiveWorkspace))
+      .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (!active || loadedProjectRef.current !== projectKey) return;
         if (data?.ok && data.found && data.scene && Array.isArray(data.scene.windows)) {
@@ -144,11 +146,11 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
       setBannerWarning(res.error);
     }
     const timer = setTimeout(() => {
-      void fetch("/api/spatial/state", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ windows, edges }),
-      }).catch(() => {});
+      enqueueSpatialDiskSave(effectiveWorkspace, { windows, edges }, () => {
+        if (loadedProjectRef.current === projectKey) {
+          setBannerWarning("项目画布磁盘同步失败，请检查磁盘空间后重试。");
+        }
+      });
     }, 350);
     return () => clearTimeout(timer);
   }, [effectiveWorkspace, projectKey, windows, edges]);

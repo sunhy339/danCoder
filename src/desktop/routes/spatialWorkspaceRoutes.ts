@@ -1,3 +1,4 @@
+import path from "node:path";
 import {
   createWorkflowWorktree,
   extractNodeContractResult,
@@ -9,6 +10,15 @@ import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 import { estimateUsageCostUsd } from "../../core/costEstimator.js";
 import { recordUsageEntry } from "../../core/usageLedger.js";
 
+function isMismatchedWorkspaceRoot(requestedRoot: string | null, activeRoot: string): boolean {
+  if (!requestedRoot || !requestedRoot.trim()) return false;
+  const reqNorm = path.resolve(requestedRoot.trim());
+  const actNorm = path.resolve(activeRoot);
+  return process.platform === "win32"
+    ? reqNorm.toLowerCase() !== actNorm.toLowerCase()
+    : reqNorm !== actNorm;
+}
+
 /**
  * Handles Spatial Agent Workspace execution (/api/spatial/run):
  * runs any ACP agent inside an optional isolated Git worktree with automatic
@@ -16,14 +26,23 @@ import { recordUsageEntry } from "../../core/usageLedger.js";
  */
 export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<boolean> {
   const { req, res, method, pathname, controller } = ctx;
+  const requestedRoot = ctx.parsedUrl.searchParams.get("root");
 
   if (method === "GET" && pathname === "/api/spatial/state") {
+    if (isMismatchedWorkspaceRoot(requestedRoot, controller.config.workspaceRoot)) {
+      sendJson(res, 409, { ok: false, error: "项目已切换" });
+      return true;
+    }
     const loaded = loadSpatialWorkspaceDiskState(controller.config.workspaceRoot);
     sendJson(res, 200, { ok: true, ...loaded });
     return true;
   }
 
   if (method === "PUT" && pathname === "/api/spatial/state") {
+    if (isMismatchedWorkspaceRoot(requestedRoot, controller.config.workspaceRoot)) {
+      sendJson(res, 409, { ok: false, error: "项目已切换" });
+      return true;
+    }
     try {
       const body = await readJsonBody(req);
       const windows = Array.isArray(body.windows) ? (body.windows as Array<Record<string, unknown>>) : [];
