@@ -215,6 +215,8 @@ export class TeamWorkbenchService {
         : useArchivedTasks
           ? existingArchive!.tasks.map((t) => ({
               ...t,
+              subject: distillShortTaskTitle(t.subject, t.subject),
+              description: t.description ?? t.subject,
               owner: resolveDisplayName(t.owner),
             }))
           : members.map((m, i) => ({

@@ -381,8 +381,11 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
                                   {badge.text}
                                 </span>
                               </div>
-                              <div className="mt-1.5 text-[12.5px] font-medium leading-snug text-zinc-900">
-                                {t.subject}
+                              <div
+                                title={t.description || t.subject}
+                                className="mt-1.5 line-clamp-2 text-[12.5px] font-medium leading-snug text-zinc-900"
+                              >
+                                {t.subject.length > 36 ? `${t.subject.slice(0, 35)}…` : t.subject}
                               </div>
                               {t.blockedBy.length > 0 && (
                                 <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[10.5px] text-amber-700">

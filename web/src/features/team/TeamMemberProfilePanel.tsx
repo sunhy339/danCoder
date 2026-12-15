@@ -151,9 +151,11 @@ export const TeamMemberProfilePanel: React.FC<TeamMemberProfilePanelProps> = ({
                   key={t.id}
                   className="flex items-start justify-between gap-2 text-[12px] leading-snug"
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0" title={t.description || t.subject}>
                     <span className="mr-1.5 font-mono text-[11px] text-zinc-400">#{t.id}</span>
-                    <span className="text-zinc-800">{t.subject}</span>
+                    <span className="line-clamp-2 text-zinc-800">
+                      {t.subject.length > 32 ? `${t.subject.slice(0, 31)}…` : t.subject}
+                    </span>
                   </div>
                   <span
                     className={`shrink-0 rounded border px-1.5 py-0.5 text-[10.5px] font-medium ${
