@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import type { ResumeTarget } from "../../workflow/resume.js";
+import { buildResumePreview, type ResumeTarget } from "../../workflow/resume.js";
 import path from "node:path";
 import { buildNodeTestOutputs, getWorkspaceGitSnapshot, previewNodePromptInput } from "../../workflow/index.js";
 import { PayloadTooLargeError, readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
@@ -272,6 +272,41 @@ export async function handleAcpWorkflowRoutes(ctx: RouteContext): Promise<boolea
         onProgress: (ev) => ctx.broadcast?.({ type: "acp_pipeline_event", event: ev }),
       });
       sendJson(res, 200, { ok: report.ok, resumedFromRunId: runId, reusedNodeIds: report.nodes.filter(n => n.pinned).map(n => n.nodeId), invalidatedNodeIds: resumeMaps.invalidatedNodeIds, report });
+    } catch (err) {
+      sendJson(res, 500, { ok: false, error: (err as Error).message });
+    }
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/acp/run/resume/preview") {
+    try {
+      const body = await readJsonBody(req);
+      const runId = String(body.runId ?? "").trim();
+      const prev = runId ? controller.acpHarness.getRunReport(runId) : null;
+      if (!prev) {
+        sendJson(res, 404, { ok: false, error: `Run report "${runId}" not found.` });
+        return true;
+      }
+      const wfId = String(body.workflowId ?? prev.workflowId ?? "").trim();
+      const wf = wfId ? controller.acpHarness.listWorkflows().find((w) => w.id === wfId) : undefined;
+      const nodes = Array.isArray(body.nodes) && body.nodes.length > 0 ? body.nodes : wf?.nodes;
+      if (!nodes || nodes.length === 0) {
+        sendJson(res, 400, { ok: false, error: "Cannot resolve workflow nodes for resume preview." });
+        return true;
+      }
+      const goal = String(body.goal ?? prev.goal ?? "").trim();
+      const inputs = (body.inputs && typeof body.inputs === "object" ? body.inputs : prev.inputs) as Record<string, string> | undefined;
+      const target: ResumeTarget = {
+        workflowId: wfId || undefined,
+        goal,
+        inputs,
+        nodes,
+        files: Array.isArray(body.files) ? body.files.map(String) : undefined,
+        chatSummary: typeof body.chatSummary === "string" ? body.chatSummary : undefined,
+        rerunFromNodeId: typeof body.rerunFromNodeId === "string" ? body.rerunFromNodeId : undefined,
+      };
+      const preview = buildResumePreview(prev, target);
+      sendJson(res, preview.ok ? 200 : 409, preview);
     } catch (err) {
       sendJson(res, 500, { ok: false, error: (err as Error).message });
     }

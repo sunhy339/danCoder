@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildResumePinnedMaps, resumeFingerprint, type ResumeTarget } from "../resume.js";
+import { buildResumePinnedMaps, buildResumePreview, resumeFingerprint, type ResumeTarget } from "../resume.js";
 import type { AcpPipelineRunReport, AcpWorkflowNode } from "../types.js";
 
 const node = (id: string, ...dependsOn: string[]): AcpWorkflowNode => ({
@@ -48,5 +48,41 @@ describe("classic resume", () => {
     const plan = buildResumePinnedMaps({ ...report, resumeFingerprint: undefined }, target);
     expect(plan.error).toBeTruthy();
     expect(plan.completedNodeIds).toEqual([]);
+  });
+
+  it("E09: buildResumePreview invalidates only B/D/F when B changes in A->B->D, A->C->E, D/E->F and reuses A/C/E", () => {
+    const dagNodes: AcpWorkflowNode[] = [
+      node("A"),
+      node("B", "A"),
+      node("C", "A"),
+      node("D", "B"),
+      node("E", "C"),
+      node("F", "D", "E"),
+    ];
+    const baseTarget: ResumeTarget = { workflowId: "e09", goal: "test", nodes: dagNodes };
+    const baseReport: AcpPipelineRunReport = {
+      ...baseTarget,
+      workflowName: "E09",
+      runId: "r-e09",
+      createdAt: 0,
+      durationMs: 1,
+      ok: true,
+      resumeFingerprint: resumeFingerprint(baseTarget),
+      nodes: dagNodes.map((n) => ({
+        nodeId: n.id,
+        name: n.name,
+        agent: n.agent,
+        status: "done",
+        durationMs: 1,
+        output: `out-${n.id}`,
+      })),
+    };
+    const editedNodes = dagNodes.map((n) => (n.id === "B" ? { ...n, promptTemplate: "B-edited" } : n));
+    const preview = buildResumePreview(baseReport, { ...baseTarget, nodes: editedNodes });
+    expect(preview.ok).toBe(true);
+    expect(preview.reusableNodes.map((n) => n.id)).toEqual(["A", "C", "E"]);
+    expect(preview.invalidatedNodes.map((n) => n.id)).toEqual(["B", "D", "F"]);
+    expect(preview.invalidatedNodes.find((n) => n.id === "B")?.reason).toContain("配置");
+    expect(preview.invalidatedNodes.find((n) => n.id === "D")?.reason).toContain("上游");
   });
 });

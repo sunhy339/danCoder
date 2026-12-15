@@ -106,3 +106,92 @@ export function buildResumePinnedMaps(report: AcpPipelineRunReport, target: Resu
   }
   return { ...maps, error: undefined };
 }
+
+export interface ResumePreviewNode {
+  id: string;
+  name: string;
+  action: "reuse" | "rerun";
+  reason: string;
+  hasSideEffects: boolean;
+}
+
+export interface ResumePreviewReport {
+  ok: boolean;
+  error?: string;
+  reusableNodes: ResumePreviewNode[];
+  invalidatedNodes: ResumePreviewNode[];
+  confirmationRequired: string[];
+  hasSideEffects: boolean;
+}
+
+/**
+ * Dry-run preview for partial workflow rerun (P0 Task 12 / E09):
+ * explains exactly which nodes will be reused vs invalidated and why.
+ */
+export function buildResumePreview(report: AcpPipelineRunReport, target: ResumeTarget): ResumePreviewReport {
+  const maps = buildResumePinnedMaps(report, target);
+  if (maps.error) {
+    return {
+      ok: false,
+      error: maps.error,
+      reusableNodes: [],
+      invalidatedNodes: [],
+      confirmationRequired: [],
+      hasSideEffects: false,
+    };
+  }
+
+  const previous = report.resumeFingerprint!;
+  const current = resumeFingerprint(target);
+  const results = new Map(report.nodes.map((n) => [n.nodeId, n]));
+  const reusedSet = new Set(maps.completedNodeIds);
+  const from = target.rerunFromNodeId;
+
+  const reusableNodes: ResumePreviewNode[] = [];
+  const invalidatedNodes: ResumePreviewNode[] = [];
+
+  for (const node of target.nodes) {
+    const sideEffect =
+      node.kind === "agent" ||
+      node.kind === "shell" ||
+      node.kind === "http" ||
+      node.permissionMode === "workspace-write" ||
+      node.permissionMode === "auto";
+    if (reusedSet.has(node.id)) {
+      reusableNodes.push({
+        id: node.id,
+        name: node.name || node.id,
+        action: "reuse",
+        reason: "输入与节点配置未变化，安全复用上次结果",
+        hasSideEffects: false,
+      });
+      continue;
+    }
+    const prevResult = results.get(node.id);
+    let reason = "上游节点失效导致级联重跑";
+    if (from && node.id === from) {
+      reason = "指定为本次局部重跑起点";
+    } else if (previous.nodes[node.id] !== current.nodes[node.id]) {
+      reason = "节点配置已变更";
+    } else if (!prevResult) {
+      reason = "上次运行尚未执行";
+    } else if (prevResult.status === "error") {
+      reason = "上次执行失败，需要重新执行";
+    }
+    invalidatedNodes.push({
+      id: node.id,
+      name: node.name || node.id,
+      action: "rerun",
+      reason,
+      hasSideEffects: sideEffect,
+    });
+  }
+
+  return {
+    ok: true,
+    reusableNodes,
+    invalidatedNodes,
+    confirmationRequired: maps.confirmationRequired,
+    hasSideEffects: invalidatedNodes.some((n) => n.hasSideEffects),
+  };
+}

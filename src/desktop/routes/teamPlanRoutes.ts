@@ -190,5 +190,86 @@ export async function handleTeamPlanRoutes(ctx: RouteContext, liveCtx: LiveTeamC
     return true;
   }
 
+  // POST /api/teams/:name/steer-or-replan — P0 Task 09: distinguish lightweight message vs plan change
+  const steerMatch = pathname.match(/^\/api\/teams\/([^/]+)\/steer-or-replan$/);
+  if (method === "POST" && steerMatch) {
+    const body = await readJsonBody(req);
+    const mode = body.mode === "replan" ? "replan" : "message";
+    const target = String(body.target ?? "team").trim() || "team";
+    const content = String(body.content ?? "").trim();
+    const dryRun = body.dryRun !== false;
+    if (!content) {
+      sendJson(res, 400, { error: "请输入补充要求或消息内容" });
+      return true;
+    }
+
+    const hub = controller.subagentRunner.teamHub;
+    if (mode === "message") {
+      const normalizedTarget = target === "team" ? "*" : target.replace(/^@/, "");
+      const records = controller.subagentRunner.listSummaries();
+      const targetRec =
+        normalizedTarget !== "*"
+          ? records.find((r) => r.id === normalizedTarget || r.id.toLowerCase() === normalizedTarget.toLowerCase())
+          : undefined;
+      const isStopped = Boolean(targetRec && targetRec.status !== "running");
+
+      // Record mailbox message without auto-restarting already stopped members
+      const msg = hub.postMessage({
+        from: "coordinator",
+        to: normalizedTarget,
+        topic: "human-steer",
+        body: content,
+      });
+      if (!isStopped && targetRec) {
+        await controller.subagentRunner.sendFollowUp(targetRec.id, `[补充指示] ${content}`).catch(() => {});
+      }
+      sendJson(res, 200, {
+        ok: true,
+        mode: "message",
+        messageId: msg.id,
+        target: normalizedTarget,
+        restartedStoppedMember: false,
+        note: isStopped ? "已记录到收件箱；该成员已停止，不会因旧消息自动重启" : "已发送给指定范围成员",
+      });
+      return true;
+    }
+
+    // mode === "replan": preview or apply additive task without rerunning unrelated completed/running tasks
+    const existingTasks = hub.listTasks();
+    const unaffectedTasks = existingTasks.filter((t) => t.status === "done" || t.status === "in_progress");
+    const affectedTasks = existingTasks.filter((t) => t.status === "pending" || t.status === "blocked");
+    if (dryRun) {
+      sendJson(res, 200, {
+        ok: true,
+        mode: "replan",
+        dryRun: true,
+        unaffectedCount: unaffectedTasks.length,
+        affectedTaskIds: affectedTasks.map((t) => t.id),
+        proposedNewTask: {
+          title: content.slice(0, 32),
+          owner: target === "team" || target === "coordinator" ? undefined : target.replace(/^@/, ""),
+        },
+        summary: `保留 ${unaffectedTasks.length} 个无关/已完成任务不重跑，追加 1 项补充任务`,
+      });
+      return true;
+    }
+
+    const created = hub.createTask({
+      title: content.slice(0, 40),
+      description: content,
+      owner: target === "team" || target === "coordinator" ? undefined : target.replace(/^@/, ""),
+    });
+    const snapshot = defaultTeamWorkbenchService.buildLiveSnapshot(liveCtx);
+    sendJson(res, 200, {
+      ok: true,
+      mode: "replan",
+      dryRun: false,
+      createdTaskId: created.id,
+      unaffectedCount: unaffectedTasks.length,
+      snapshot,
+    });
+    return true;
+  }
+
   return false;
 }

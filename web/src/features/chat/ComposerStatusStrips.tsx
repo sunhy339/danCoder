@@ -1,9 +1,11 @@
-import React from "react";
-import { CornerDownRight, Image as ImageIcon, Pause, Pencil, Repeat, Square, Target, Trash2 } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import { CornerDownRight, Image as ImageIcon, Inbox, Pause, Pencil, Repeat, Square, Target, Trash2 } from "lucide-react";
 import type { AppState, ImageChip, TimelineItem } from "../../types";
 import { ApprovalCard, QuestionCard } from "../../components/chat/ChatCards";
 import { BackgroundTasksStrip } from "../../components/chat/BackgroundTasksStrip";
 import { AgentTeamWorkbenchModal, ChatPlanConfirmCard, ChatRunProgressCard, type TeamPlanDraftView, useTeamWorkbench } from "../team";
+import { aggregatePendingItems, PendingCenterDrawer } from "../pending";
+import { useWorkflowLiveStore } from "../../stores/workflowLiveStore";
 
 export interface ActiveGoalInfo {
   goal: string;
@@ -63,6 +65,8 @@ export const ComposerStatusStrips: React.FC<ComposerStatusStripsProps> = ({
   onSwitchPlanToSingle,
   onOpenWorkflowStudio,
 }) => {
+  const [pendingDrawerOpen, setPendingDrawerOpen] = useState(false);
+  const workflowPendingApproval = useWorkflowLiveStore((s) => s.pendingApproval);
   const subagents = state.subagents ?? [];
   const hasRunningSubagent = subagents.some((s) => s.status === "running");
   const team = useTeamWorkbench({
@@ -72,6 +76,25 @@ export const ComposerStatusStrips: React.FC<ComposerStatusStripsProps> = ({
       (state as { runtime?: { coordinatorMode?: boolean } }).runtime?.coordinatorMode,
     ),
   });
+
+  const unifiedPending = useMemo(
+    () =>
+      aggregatePendingItems({
+        pendingApprovals,
+        pendingQuestions,
+        teamSnapshot: team.liveSnapshot,
+        workflowApproval: workflowPendingApproval
+          ? {
+              runId: workflowPendingApproval.runId,
+              nodeId: workflowPendingApproval.nodeId,
+              nodeName: workflowPendingApproval.nodeId,
+              prompt: workflowPendingApproval.prompt,
+            }
+          : null,
+        workspaceRoot: state.workspaceRoot,
+      }),
+    [pendingApprovals, pendingQuestions, team.liveSnapshot, workflowPendingApproval, state.workspaceRoot],
+  );
 
   return (
     <>
@@ -89,6 +112,35 @@ export const ComposerStatusStrips: React.FC<ComposerStatusStripsProps> = ({
         />
       )}
 
+      {/* Unified Pending Center trigger strip when actionable items exist (P0 Task 08) */}
+      {unifiedPending.length > 0 && (
+        <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-amber-200/90 bg-amber-50/70 px-3 py-1.5 text-[12px] text-amber-950">
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            <Inbox className="h-3.5 w-3.5 text-amber-700" />
+            <span>待处理中心：{unifiedPending.length} 项需要你确认或处理</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setPendingDrawerOpen(true)}
+            className="rounded-lg bg-white px-2.5 py-0.5 text-[11.5px] font-semibold text-amber-800 shadow-2xs border border-amber-200 hover:bg-amber-50 cursor-pointer"
+          >
+            统一查看
+          </button>
+        </div>
+      )}
+
+      <PendingCenterDrawer
+        open={pendingDrawerOpen}
+        items={unifiedPending}
+        onClose={() => setPendingDrawerOpen(false)}
+        onApproveTool={(callId) => onResolveApproval(callId, "allow_once")}
+        onRejectTool={(callId) => onResolveApproval(callId, "deny")}
+        onJumpToAgent={(agentId) => {
+          if (team.liveSnapshot) team.openWorkbenchAtAgent(team.liveSnapshot.team.name, agentId);
+        }}
+        onOpenWorkflow={onOpenWorkflowStudio}
+      />
+
       {/* In-Chat Collapsible Team Progress Card (P0 Tasks 07, 10, 11) */}
       {team.liveSnapshot && (
         <ChatRunProgressCard
@@ -96,6 +148,7 @@ export const ComposerStatusStrips: React.FC<ComposerStatusStripsProps> = ({
           pendingApprovalCount={pendingApprovals.length}
           onOpenReport={() => team.openWorkbench(team.liveSnapshot!.team.name)}
           onJumpToAgent={(agentId) => team.openWorkbenchAtAgent(team.liveSnapshot!.team.name, agentId)}
+          onOpenPendingCenter={() => setPendingDrawerOpen(true)}
         />
       )}
 

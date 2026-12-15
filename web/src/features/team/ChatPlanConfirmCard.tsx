@@ -112,7 +112,7 @@ export const ChatPlanConfirmCard: React.FC<ChatPlanConfirmCardProps> = ({
   return (
     <div
       data-testid="chat-plan-confirm-card"
-      className="mb-2.5 rounded-2xl border border-indigo-200/90 bg-white p-3.5 shadow-sm"
+      className="relative z-20 mb-2.5 rounded-2xl border border-indigo-200/90 bg-white p-3.5 shadow-sm"
     >
       {/* Header */}
       <div className="flex items-start justify-between gap-2">

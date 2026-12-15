@@ -938,7 +938,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       )}
 
       {/* Floating Rounded Composer */}
-      <div className={timeline.length === 0 ? "flex-1 px-8 pt-2 pb-10" : "px-8 pb-5 pt-2"}>
+      <div className={timeline.length === 0 ? "relative z-10 flex-1 overflow-y-auto px-8 pt-2 pb-10" : "relative z-10 px-8 pb-5 pt-2"}>
         <div className="relative mx-auto max-w-[780px]">
           {inlineError && (
             <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-[12px] text-rose-700">
