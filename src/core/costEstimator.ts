@@ -49,6 +49,26 @@ export function estimateUsageCostUsd(model: string, usage: TokenUsage): number {
   return cost;
 }
 
+export function hasKnownModelPricing(model: string): boolean {
+  if (!model || !model.trim()) return false;
+  return PRICING_TABLE.some((p) => p.match.test(model));
+}
+
+export function formatEstimatedPlanCost(
+  model: string,
+  estimatedTokens: number,
+): { known: boolean; estimatedUsd: number | null; display: string } {
+  if (!hasKnownModelPricing(model)) {
+    return { known: false, estimatedUsd: null, display: "费用未知" };
+  }
+  const usd = estimateTokensCostUsd(model, estimatedTokens);
+  return {
+    known: true,
+    estimatedUsd: Number(usd.toFixed(4)),
+    display: usd < 0.01 ? "约 <$0.01" : `约 $${usd.toFixed(2)}`,
+  };
+}
+
 /**
  * Blended cost estimate when only totalTokens is tracked (e.g. subagent summaries).
  * Assumes a conservative 75% input / 25% output mix.

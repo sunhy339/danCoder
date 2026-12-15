@@ -2,6 +2,7 @@ import path from "node:path";
 import { defaultTeamWorkbenchService, type LiveTeamContext } from "../../extensions/teamWorkbenchService.js";
 import type { SharedTaskStatus } from "../../extensions/teamCollaboration.js";
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
+import { handleTeamPlanRoutes } from "./teamPlanRoutes.js";
 
 function buildLiveContext(ctx: RouteContext): LiveTeamContext {
   const sessionId = ctx.controller.getSessionId();
@@ -31,6 +32,7 @@ export async function handleTeamRoutes(ctx: RouteContext): Promise<boolean> {
   if (!pathname.startsWith("/api/teams")) return false;
 
   const liveCtx = buildLiveContext(ctx);
+  if (await handleTeamPlanRoutes(ctx, liveCtx)) return true;
   const service = defaultTeamWorkbenchService;
 
   if (method === "GET" && pathname === "/api/teams") {

@@ -18,7 +18,6 @@ import {
   Square,
   Users,
   Wand2,
-  Workflow,
   X,
 } from "lucide-react";
 import type { AppState, ImageChip, TimelineItem, WorkspaceEntry } from "../types";
@@ -32,7 +31,13 @@ import { useWorkflowLiveStore } from "../stores/workflowLiveStore";
 import { WorkspaceBranchBar } from "./chat/WorkspaceBranchBar";
 import { TraceView } from "./TraceView";
 import { chatStore, useChatStore } from "../stores/chatStore";
-import { ComposerStatusStrips, MentionSlashPopover, MountedWorkflowStrip } from "../features/chat";
+import {
+  ComposerStatusStrips,
+  ExecutionModeSelector,
+  MentionSlashPopover,
+  MountedWorkflowStrip,
+  useChatPlanFlow,
+} from "../features/chat";
 
 interface ChatAreaProps {
   state: AppState;
@@ -142,13 +147,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       }>;
     }>;
   }
-  const [workflowMenuOpen, setWorkflowMenuOpen] = useState(false);
   const [workflowOptions, setWorkflowOptions] = useState<ChatWorkflowOption[]>([]);
   const [acpAgentOptions, setAcpAgentOptions] = useState<Array<{ id: string; name: string; available: boolean }>>([]);
   const [mountedWorkflow, setMountedWorkflow] = useState<ChatWorkflowOption | null>(null);
   const [mountedAcpAgent, setMountedAcpAgent] = useState<{ id: string; name: string } | null>(null);
   const [mountedWfInputs, setMountedWfInputs] = useState<Record<string, string>>({});
-  const workflowMenuRef = useRef<HTMLDivElement>(null);
 
   const wfLiveRunning = useWorkflowLiveStore((s) => s.running);
   const wfLiveName = useWorkflowLiveStore((s) => s.activeWorkflowName);
@@ -172,28 +175,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     }
   };
 
-  useEffect(() => {
-    if (!workflowMenuOpen) return;
-    const onDocDown = (e: MouseEvent) => {
-      if (workflowMenuRef.current && !workflowMenuRef.current.contains(e.target as Node)) {
-        setWorkflowMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onDocDown);
-    return () => document.removeEventListener("mousedown", onDocDown);
-  }, [workflowMenuOpen]);
-
-  const mountedStartFields = useMemo(() => {
-    if (!mountedWorkflow) return [];
-    const out: NonNullable<ChatWorkflowOption["nodes"][number]["inputSchema"]> = [];
-    for (const n of mountedWorkflow.nodes) {
-      if (n.kind === "start" && Array.isArray(n.inputSchema)) {
-        out.push(...n.inputSchema);
-      }
-    }
-    return out;
-  }, [mountedWorkflow]);
-
   const selectMountedWorkflow = (wf: ChatWorkflowOption) => {
     setMountedAcpAgent(null);
     setMountedWorkflow(wf);
@@ -206,9 +187,30 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       }
     }
     setMountedWfInputs(defaults);
-    setWorkflowMenuOpen(false);
     setTimeout(() => composerRef.current?.focus(true), 0);
   };
+
+  const mountedStartFields = useMemo(() => {
+    if (!mountedWorkflow) return [];
+    const out: NonNullable<ChatWorkflowOption["nodes"][number]["inputSchema"]> = [];
+    for (const n of mountedWorkflow.nodes) {
+      if (n.kind === "start" && Array.isArray(n.inputSchema)) {
+        out.push(...n.inputSchema);
+      }
+    }
+    return out;
+  }, [mountedWorkflow]);
+
+  const planFlow = useChatPlanFlow({
+    onSendSingle: (t) => onSend(t, { agentTeam: false }),
+    onSelectWorkflowById: (wfId) => {
+      const hit = workflowOptions.find((w) => w.id === wfId);
+      if (hit) selectMountedWorkflow(hit);
+    },
+    onOpenWorkflowStudio: () => onOpenWorkflowStudio?.(),
+    onReportError: (msg) => reportError(msg),
+    onRefreshState: () => void refreshAuthoritativeState(),
+  });
 
   const triggerComposerSend = (explicitText?: string) => {
     const raw = (explicitText ?? input).trim();
@@ -232,7 +234,14 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       onSend(cmd, { agentTeam: false });
       return;
     }
-    onSend(explicitText, { agentTeam: agentTeamEnabled });
+    if (images.length > 0 || !raw || raw.startsWith("/")) {
+      onSend(explicitText, { agentTeam: agentTeamEnabled });
+      return;
+    }
+    void planFlow.routeAndDispatch(raw, workflowOptions, () => {
+      setInput("");
+      setTextBeforeCaret(null);
+    });
   };
 
   const historyIdxRef = useRef<number>(-1);
@@ -962,6 +971,14 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             onSteerNow={onSteerNow}
             onEditQueuedSteer={onEditQueuedSteer}
             onRemoveQueuedSteer={onRemoveQueuedSteer}
+            draftPlan={planFlow.draftPlan}
+            planBusy={planFlow.planBusy}
+            planError={planFlow.planError}
+            onConfirmPlan={(p, key) => void planFlow.confirmPlan(p, key)}
+            onRevisePlan={planFlow.revisePlan}
+            onCancelPlan={(id) => void planFlow.cancelPlan(id)}
+            onSwitchPlanToSingle={(goal) => void planFlow.switchDraftToSingle(goal)}
+            onOpenWorkflowStudio={() => onOpenWorkflowStudio?.()}
           />
 
           {/* Keyboard-First Popover for @files or /commands */}
@@ -1412,99 +1429,30 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                <div ref={workflowMenuRef} className="relative">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = !workflowMenuOpen;
-                      setWorkflowMenuOpen(next);
-                      if (next) void loadChatWorkflows();
-                    }}
-                    title="在当前对话直接挂载并运行工作流（无需记命令）"
-                    className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] font-medium transition-colors cursor-pointer ${
-                      mountedWorkflow || mountedAcpAgent
-                        ? "border border-indigo-200 bg-indigo-50 text-indigo-700"
-                        : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800"
-                    }`}
-                  >
-                    <Workflow className="h-3.5 w-3.5" />
-                    <span>{mountedAcpAgent ? `ACP:${mountedAcpAgent.id}` : mountedWorkflow ? "已挂载工作流" : "工作流 / ACP"}</span>
-                  </button>
-                  {workflowMenuOpen && (
-                    <div
-                      className={`absolute left-0 z-40 w-[300px] overflow-hidden rounded-2xl border border-zinc-200 bg-white p-1.5 shadow-2xl ${
-                        timeline.length === 0 ? "top-8" : "bottom-8"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between px-2.5 py-1.5 text-[11px] font-semibold text-zinc-500">
-                        <span>选择一个工作流在对话中运行</span>
-                        {onOpenWorkflowStudio && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setWorkflowMenuOpen(false);
-                              onOpenWorkflowStudio();
-                            }}
-                            className="text-[10.5px] font-medium text-indigo-600 hover:underline cursor-pointer"
-                          >
-                            打开画布
-                          </button>
-                        )}
-                      </div>
-                      <div className="max-h-64 space-y-1 overflow-y-auto">
-                        {workflowOptions.length === 0 ? (
-                          <div className="py-5 text-center text-[11.5px] text-zinc-400">正在加载工作流...</div>
-                        ) : (
-                          workflowOptions.map((wf) => (
-                            <button
-                              key={wf.id}
-                              type="button"
-                              onClick={() => selectMountedWorkflow(wf)}
-                              className={`block w-full rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer ${
-                                mountedWorkflow?.id === wf.id ? "bg-indigo-50 text-indigo-800" : "hover:bg-zinc-50"
-                              }`}
-                            >
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="truncate text-[12px] font-semibold text-zinc-800">{wf.name}</span>
-                                <span className="shrink-0 font-mono text-[10px] text-zinc-400">{wf.nodes.length} 步</span>
-                              </div>
-                              {wf.description && (
-                                <p className="mt-0.5 line-clamp-1 text-[10.5px] text-zinc-500">{wf.description}</p>
-                              )}
-                            </button>
-                          ))
-                        )}
-                      </div>
-                      {acpAgentOptions.length > 0 && (
-                        <div className="mt-1.5 border-t border-zinc-100 pt-1.5">
-                          <div className="px-2.5 py-1 text-[10.5px] font-semibold text-zinc-400">
-                            单独调用外部 ACP Agent
-                          </div>
-                          <div className="grid grid-cols-2 gap-1 px-1">
-                            {acpAgentOptions.map((ag) => (
-                              <button
-                                key={ag.id}
-                                type="button"
-                                onClick={() => {
-                                  setMountedWorkflow(null);
-                                  setMountedAcpAgent({ id: ag.id, name: ag.name });
-                                  setWorkflowMenuOpen(false);
-                                  setTimeout(() => composerRef.current?.focus(true), 0);
-                                }}
-                                className="flex items-center gap-1.5 rounded-lg border border-zinc-200/80 bg-zinc-50/70 px-2 py-1.5 text-left text-[11px] text-zinc-700 hover:border-amber-300 hover:bg-amber-50/50 cursor-pointer"
-                              >
-                                <span
-                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${ag.available ? "bg-emerald-500" : "bg-zinc-300"}`}
-                                />
-                                <span className="truncate font-medium">{ag.id}</span>
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
+                <ExecutionModeSelector
+                  mode={planFlow.executionMode}
+                  onChangeMode={(next) => {
+                    planFlow.setExecutionMode(next);
+                    if (next !== "workflow") {
+                      setMountedWorkflow(null);
+                      setMountedAcpAgent(null);
+                    }
+                    setAgentTeamEnabled(next === "team");
+                  }}
+                  direction={timeline.length === 0 ? "down" : "up"}
+                  mountedWorkflow={mountedWorkflow}
+                  mountedAcpAgent={mountedAcpAgent}
+                  workflowOptions={workflowOptions}
+                  acpAgentOptions={acpAgentOptions}
+                  onLoadWorkflows={() => void loadChatWorkflows()}
+                  onSelectWorkflow={(wf) => selectMountedWorkflow(wf as ChatWorkflowOption)}
+                  onSelectAcpAgent={(ag) => {
+                    setMountedWorkflow(null);
+                    setMountedAcpAgent(ag);
+                    setTimeout(() => composerRef.current?.focus(true), 0);
+                  }}
+                  onOpenWorkflowStudio={onOpenWorkflowStudio ? () => onOpenWorkflowStudio() : undefined}
+                />
 
                 <PermissionModePopover
                   value={state.permissionMode}

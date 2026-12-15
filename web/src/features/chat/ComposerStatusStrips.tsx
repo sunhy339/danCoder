@@ -3,7 +3,7 @@ import { CornerDownRight, Image as ImageIcon, Pause, Pencil, Repeat, Square, Tar
 import type { AppState, ImageChip, TimelineItem } from "../../types";
 import { ApprovalCard, QuestionCard } from "../../components/chat/ChatCards";
 import { BackgroundTasksStrip } from "../../components/chat/BackgroundTasksStrip";
-import { AgentTeamPill, AgentTeamWorkbenchModal, useTeamWorkbench } from "../team";
+import { AgentTeamPill, AgentTeamWorkbenchModal, ChatPlanConfirmCard, type TeamPlanDraftView, useTeamWorkbench } from "../team";
 
 export interface ActiveGoalInfo {
   goal: string;
@@ -29,6 +29,14 @@ export interface ComposerStatusStripsProps {
   onSteerNow?: (id: string, text: string, images?: ImageChip[]) => void;
   onEditQueuedSteer?: (id: string, text: string, images?: ImageChip[]) => void;
   onRemoveQueuedSteer?: (id: string) => void;
+  draftPlan?: TeamPlanDraftView | null;
+  planBusy?: boolean;
+  planError?: string | null;
+  onConfirmPlan?: (plan: TeamPlanDraftView, idempotencyKey: string) => void;
+  onRevisePlan?: (planId: string, instruction: string) => Promise<boolean>;
+  onCancelPlan?: (planId: string) => void;
+  onSwitchPlanToSingle?: (goal: string) => void;
+  onOpenWorkflowStudio?: () => void;
 }
 
 export const ComposerStatusStrips: React.FC<ComposerStatusStripsProps> = ({
@@ -46,6 +54,14 @@ export const ComposerStatusStrips: React.FC<ComposerStatusStripsProps> = ({
   onSteerNow,
   onEditQueuedSteer,
   onRemoveQueuedSteer,
+  draftPlan,
+  planBusy,
+  planError,
+  onConfirmPlan,
+  onRevisePlan,
+  onCancelPlan,
+  onSwitchPlanToSingle,
+  onOpenWorkflowStudio,
 }) => {
   const subagents = state.subagents ?? [];
   const hasRunningSubagent = subagents.some((s) => s.status === "running");
@@ -59,6 +75,20 @@ export const ComposerStatusStrips: React.FC<ComposerStatusStripsProps> = ({
 
   return (
     <>
+      {/* In-Chat Versioned Team Plan Confirmation Card (Tasks 03-04) */}
+      {draftPlan && onConfirmPlan && onRevisePlan && onCancelPlan && onSwitchPlanToSingle && (
+        <ChatPlanConfirmCard
+          plan={draftPlan}
+          busy={planBusy}
+          error={planError}
+          onConfirm={onConfirmPlan}
+          onRevise={onRevisePlan}
+          onCancel={onCancelPlan}
+          onSwitchToSingle={onSwitchPlanToSingle}
+          onOpenDetailedWorkbench={onOpenWorkflowStudio}
+        />
+      )}
+
       {/* Multi-Agent Team Progress Pill (aligned with cc-haha) */}
       {team.liveSnapshot && (
         <AgentTeamPill
