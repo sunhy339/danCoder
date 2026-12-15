@@ -22,6 +22,7 @@ import { listAllAgentRoles } from "./agentRoleStore.js";
 import type { HookEngine } from "../tools/hookEngine.js";
 import { PermissionGate } from "../tools/permissionGate.js";
 import { ToolPipeline } from "../tools/toolPipeline.js";
+import { initWorkspaceGitRepo } from "../workflow/integrationWorktree.js";
 import { TeamCollaborationHub } from "./teamCollaboration.js";
 import { buildTeammatePromptAddendum, TeamAutonomousCoordinator } from "./teamAutonomousCoordinator.js";
 import { recordUsageEntry } from "../core/usageLedger.js";
@@ -150,9 +151,9 @@ export class SubagentRunner {
 
   private createWorktree(agentId: string): { worktreePath: string; branchName: string } | { error: string } {
     const root = this.deps.config.workspaceRoot;
-    const check = runGitSync(["rev-parse", "--is-inside-work-tree"], root);
-    if (!check.ok) {
-      return { error: "Current workspace is not a Git repository; cannot create git worktree." };
+    if (!runGitSync(["rev-parse", "HEAD"], root).ok) {
+      const init = initWorkspaceGitRepo(root);
+      if (!init.ok) return { error: init.error || "Current workspace is not a Git repository; cannot create git worktree." };
     }
     // Store worktrees outside the repository under ~/.dancoder/worktrees/<repoHash>/ to never pollute main git status
     const repoHash = crypto.createHash("sha1").update(path.resolve(root).toLowerCase()).digest("hex").slice(0, 10);
@@ -587,7 +588,7 @@ export class SubagentRunner {
     readOnly: boolean;
     traceCount: number;
     lastStep?: string;
-    branchName?: string;
+    branchName?: string; worktreePath?: string;
     worktreeMerged?: boolean;
   }> {
     try {
@@ -612,7 +613,7 @@ export class SubagentRunner {
     readOnly: boolean;
     traceCount: number;
     lastStep?: string;
-    branchName?: string;
+    branchName?: string; worktreePath?: string;
     worktreeMerged?: boolean;
   }> {
     const map = new Map<string, ReturnType<SubagentRunner["listSummaries"]>[number]>();
@@ -638,7 +639,7 @@ export class SubagentRunner {
         readOnly: r.readOnly,
         traceCount: r.trace.length,
         lastStep: r.trace[r.trace.length - 1],
-        branchName: r.branchName,
+        branchName: r.branchName, worktreePath: r.worktreePath,
         worktreeMerged: r.worktreeMerged,
       });
     }

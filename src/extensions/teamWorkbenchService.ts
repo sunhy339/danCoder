@@ -174,6 +174,7 @@ export class TeamWorkbenchService {
         model: resolvedModel,
         provider: archivedMember?.provider || ctx.provider,
         branchName: s.branchName,
+        worktreePath: s.worktreePath,
         worktreeMerged: s.worktreeMerged,
         readOnly: s.readOnly,
         tokens,

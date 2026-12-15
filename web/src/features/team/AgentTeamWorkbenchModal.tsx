@@ -3,6 +3,7 @@ import { Users } from "lucide-react";
 import type { DropdownOption } from "../../components/Dropdown";
 import { ApprovalCard } from "../../components/chat/ChatCards";
 import type { TimelineItem } from "../../types";
+import { TeamDeliveryDrawer } from "./TeamDeliveryDrawer";
 import { TeamFormationCanvas } from "./TeamFormationCanvas";
 import { TeamMemberChatView } from "./TeamMemberChatView";
 import { TeamMemberProfilePanel } from "./TeamMemberProfilePanel";
@@ -81,6 +82,7 @@ export const AgentTeamWorkbenchModal: React.FC<AgentTeamWorkbenchModalProps> = (
   const [drawerMemberId, setDrawerMemberId] = useState<string | null>(null);
   const [showProfileInChat, setShowProfileInChat] = useState(true);
   const [planModalOpen, setPlanModalOpen] = useState(false);
+  const [deliveryOpen, setDeliveryOpen] = useState(false);
 
   // Replay scrubber state
   const [replayIndex, setReplayIndex] = useState<number>(0);
@@ -250,6 +252,8 @@ export const AgentTeamWorkbenchModal: React.FC<AgentTeamWorkbenchModalProps> = (
             onStopTeam={onStopTeam}
             onResumeTeam={onResumeTeam}
             onOpenPlanModal={() => setPlanModalOpen(true)}
+            onOpenDelivery={() => setDeliveryOpen(true)}
+            isolatedBranchCount={(displayedSnapshot?.team.members ?? []).filter((m) => Boolean(m.branchName && m.worktreePath && !m.worktreeMerged)).length}
             onRefresh={onRefresh}
             onClose={onClose}
           />
@@ -308,6 +312,12 @@ export const AgentTeamWorkbenchModal: React.FC<AgentTeamWorkbenchModalProps> = (
         defaultModel={snapshot?.team.members[0]?.model}
         onClose={() => setPlanModalOpen(false)}
         onLaunched={onRefresh}
+      />
+      <TeamDeliveryDrawer
+        open={deliveryOpen}
+        members={displayedSnapshot?.team.members ?? []}
+        onClose={() => setDeliveryOpen(false)}
+        onRefresh={onRefresh}
       />
     </div>
   );

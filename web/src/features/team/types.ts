@@ -28,6 +28,7 @@ export interface TeamMemberSnapshot {
   model?: string;
   provider?: string;
   branchName?: string;
+  worktreePath?: string;
   worktreeMerged?: boolean;
   readOnly?: boolean;
   tokens?: number;

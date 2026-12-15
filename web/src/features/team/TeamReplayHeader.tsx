@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { ArrowLeft, History, Pause, Play, Radio, RefreshCw, Rocket, RotateCcw, Square } from "lucide-react";
+import { ArrowLeft, History, Pause, Play, Radio, RefreshCw, Rocket, RotateCcw, ShieldCheck, Square } from "lucide-react";
 import { Dropdown, type DropdownOption } from "../../components/Dropdown";
 import { TeamCostPopover } from "./TeamCostPopover";
 import { deriveTeamStage } from "./teamStateUtils";
@@ -31,6 +31,8 @@ export interface TeamReplayHeaderProps {
   onStopTeam: () => Promise<boolean>;
   onResumeTeam: () => Promise<boolean>;
   onOpenPlanModal?: () => void;
+  onOpenDelivery?: () => void;
+  isolatedBranchCount?: number;
   onRefresh: () => void;
   onClose: () => void;
 }
@@ -56,6 +58,8 @@ export const TeamReplayHeader: React.FC<TeamReplayHeaderProps> = ({
   onStopTeam,
   onResumeTeam,
   onOpenPlanModal,
+  onOpenDelivery,
+  isolatedBranchCount = 0,
   onRefresh,
   onClose,
 }) => {
@@ -117,6 +121,17 @@ export const TeamReplayHeader: React.FC<TeamReplayHeaderProps> = ({
 
         <div className="flex items-center gap-2">
           <TeamCostPopover snapshot={snapshot} />
+          {isLive && onOpenDelivery && isolatedBranchCount > 0 && (
+            <button
+              type="button"
+              onClick={onOpenDelivery}
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11.5px] font-medium text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+              title="查看团队成员隔离改动、运行真实校验并安全合入主分支"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>成果验收 ({isolatedBranchCount})</span>
+            </button>
+          )}
           {isLive && onOpenPlanModal && (
             <button
               type="button"
