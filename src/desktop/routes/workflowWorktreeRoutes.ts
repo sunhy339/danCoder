@@ -3,6 +3,8 @@ import {
   inspectWorktreeDiff,
   mergeWorktreeBranch,
   removeWorkflowWorktree,
+  runWorktreeVerification,
+  type VerificationCommandSpec,
 } from "../../workflow/index.js";
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 
@@ -29,6 +31,33 @@ export async function handleWorkflowWorktreeRoutes(ctx: RouteContext): Promise<b
     const targetDir = resolveSafeWorktreePath(workspaceRoot, requestedPath);
     const snapshot = inspectWorktreeDiff(targetDir);
     sendJson(res, 200, { ok: true, ...snapshot });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/workflow/worktree/verify") {
+    const body = await readJsonBody(req);
+    const worktreePath = resolveSafeWorktreePath(
+      workspaceRoot,
+      typeof body.worktreePath === "string" ? body.worktreePath : "",
+    );
+    const rawCommands = Array.isArray(body.commands) ? (body.commands as Array<Record<string, unknown>>) : [];
+    const commands: VerificationCommandSpec[] = rawCommands
+      .filter((c) => typeof c?.command === "string" && c.command.trim().length > 0)
+      .map((c, idx) => ({
+        id: typeof c.id === "string" ? c.id : `check_${idx + 1}`,
+        label: typeof c.label === "string" && c.label.trim() ? c.label.trim() : String(c.command),
+        command: String(c.command).trim(),
+        timeoutMs: typeof c.timeoutMs === "number" ? c.timeoutMs : undefined,
+      }));
+    const requiredFiles = Array.isArray(body.requiredFiles)
+      ? (body.requiredFiles as unknown[]).filter((f): f is string => typeof f === "string" && f.trim().length > 0)
+      : undefined;
+    const report = await runWorktreeVerification({
+      worktreePath,
+      commands,
+      requiredFiles,
+    });
+    sendJson(res, 200, { ok: true, report });
     return true;
   }
 
