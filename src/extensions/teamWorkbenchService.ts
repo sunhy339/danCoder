@@ -1,0 +1,416 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type {
+  AgentTeamColor,
+  TeamMemberActivity,
+  TeamMemberLifecycleStatus,
+  TeamMemberSnapshot,
+  TeamMemberTranscriptResponse,
+  TeamSummaryItem,
+  TeamWorkbenchMessage,
+  TeamWorkbenchSnapshot,
+  TeamWorkbenchTask,
+} from "../contracts/teamTypes.js";
+import type { SubagentRunner } from "./subagentRunner.js";
+import {
+  computeTeamStats,
+  hashSeed,
+  mapHubTaskStatus,
+  pickColor,
+  readAllExternalClaudeTeams,
+  readExternalClaudeTeamByName,
+  readJsonSafe,
+  sanitizeTeamName,
+} from "./teamExternalClaudeAdapter.js";
+
+export interface TeamWorkbenchServiceOptions {
+  dancoderTeamsDir?: string;
+  claudeTeamsDir?: string;
+  claudeTasksDir?: string;
+}
+
+export interface LiveTeamContext {
+  sessionId: string;
+  model?: string;
+  subagentRunner: SubagentRunner;
+}
+
+const SNAPSHOT_VERSION = "1.0";
+
+function mapSubagentStatus(raw: string): {
+  status: TeamMemberLifecycleStatus;
+  activity: TeamMemberActivity;
+} {
+  switch (raw) {
+    case "running":
+      return { status: "running", activity: "active" };
+    case "done":
+      return { status: "completed", activity: "idle" };
+    case "error":
+      return { status: "error", activity: "stopped" };
+    case "aborted":
+      return { status: "idle", activity: "stopped" };
+    default:
+      return { status: "idle", activity: "unknown" };
+  }
+}
+
+function writeJsonAtomic(filePath: string, data: unknown): void {
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), "utf8");
+  try {
+    fs.renameSync(tmp, filePath);
+  } catch {
+    fs.copyFileSync(tmp, filePath);
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/**
+ * Unified Multi-Agent Team Workbench Service.
+ * - Projects live DanCoder SubagentRunner + TeamCollaborationHub into cc-haha-compatible snapshots.
+ * - Persists archives under ~/.dancoder/teams/{teamName}/ using cc-haha's file layout.
+ * - Discovers and reads external Claude Code / cc-haha teams from ~/.claude/teams/.
+ */
+export class TeamWorkbenchService {
+  private readonly dancoderTeamsDir: string;
+  private readonly claudeTeamsDir: string;
+  private readonly claudeTasksDir: string;
+  private readonly lastPersistedSig = new Map<string, string>();
+
+  constructor(options?: TeamWorkbenchServiceOptions) {
+    const home = os.homedir();
+    this.dancoderTeamsDir =
+      options?.dancoderTeamsDir ?? path.join(home, ".dancoder", "teams");
+    this.claudeTeamsDir =
+      options?.claudeTeamsDir ?? path.join(home, ".claude", "teams");
+    this.claudeTasksDir =
+      options?.claudeTasksDir ?? path.join(home, ".claude", "tasks");
+  }
+
+  getLiveTeamName(sessionId: string): string {
+    return sanitizeTeamName(`session-${sessionId || "current"}`);
+  }
+
+  buildLiveSnapshot(ctx: LiveTeamContext): TeamWorkbenchSnapshot | null {
+    const summaries = ctx.subagentRunner.listSummaries();
+    const hubTasks = ctx.subagentRunner.teamHub.listTasks();
+    const hubMsgs = ctx.subagentRunner.teamHub.listAllMessages();
+
+    if (summaries.length === 0 && hubTasks.length === 0 && hubMsgs.length === 0) {
+      return null;
+    }
+
+    const teamName = this.getLiveTeamName(ctx.sessionId);
+    const colorMap = new Map<string, AgentTeamColor>();
+    colorMap.set("coordinator", "blue");
+
+    const members: TeamMemberSnapshot[] = summaries.map((s, idx) => {
+      const color = pickColor(`${s.role}:${s.id}`, idx + 1);
+      colorMap.set(s.id, color);
+      const { status, activity } = mapSubagentStatus(s.status);
+      const detail = ctx.subagentRunner.getDetail(s.id);
+      return {
+        agentId: s.id,
+        name: s.role || `Agent ${idx + 1}`,
+        role: s.role || "worker",
+        status,
+        activity,
+        currentTask: s.task,
+        lastStep: s.lastStep,
+        color,
+        avatarSeed: hashSeed(`${s.role}:${s.id}`) % 8,
+        sessionId: s.sessionId,
+        model: ctx.model,
+        branchName: s.branchName,
+        worktreeMerged: s.worktreeMerged,
+        readOnly: s.readOnly,
+        tokens: s.tokens,
+        traceCount: s.traceCount,
+        startedAt: s.startedAt,
+        finishedAt: s.finishedAt,
+        canFollowUp: Boolean(detail?.canFollowUp),
+      };
+    });
+
+    const blocksMap = new Map<string, string[]>();
+    for (const t of hubTasks) {
+      for (const depId of t.dependsOn) {
+        const list = blocksMap.get(depId) ?? [];
+        list.push(t.id);
+        blocksMap.set(depId, list);
+      }
+    }
+
+    const tasks: TeamWorkbenchTask[] =
+      hubTasks.length > 0
+        ? hubTasks.map((t) => ({
+            id: t.id,
+            subject: t.title,
+            description: t.description,
+            owner: t.owner,
+            status: mapHubTaskStatus(t.status),
+            blocks: blocksMap.get(t.id) ?? [],
+            blockedBy: t.blockedBy,
+            note: t.note,
+            createdAt: t.createdAt,
+            updatedAt: t.updatedAt,
+          }))
+        : members.map((m, i) => ({
+            id: `M${i + 1}`,
+            subject: m.currentTask || `${m.role} 任务`,
+            owner: m.name,
+            status:
+              m.status === "completed"
+                ? "completed"
+                : m.status === "running"
+                  ? "in_progress"
+                  : m.status === "error"
+                    ? "blocked"
+                    : "pending",
+            blocks: [],
+            blockedBy: [],
+            note: m.lastStep,
+            createdAt: m.startedAt,
+            updatedAt: m.finishedAt ?? m.startedAt,
+          }));
+
+    const messages: TeamWorkbenchMessage[] = hubMsgs.map((m) => ({
+      id: m.id,
+      from: m.from,
+      to: m.to === "all" ? "*" : m.to,
+      kind: m.to === "all" ? "broadcast" : "direct",
+      topic: m.topic,
+      text: m.body,
+      timestamp: new Date(m.timestamp).toISOString(),
+      color: colorMap.get(m.from) ?? "cyan",
+    }));
+
+    const earliest = members.reduce(
+      (min, m) => (m.startedAt && m.startedAt < min ? m.startedAt : min),
+      Date.now(),
+    );
+    const snapshot: TeamWorkbenchSnapshot = {
+      version: SNAPSHOT_VERSION,
+      generatedAt: new Date().toISOString(),
+      source: "live",
+      team: {
+        name: teamName,
+        title: `当前会话团队 (${members.length} 成员)`,
+        leadAgentId: "coordinator",
+        leadSessionId: ctx.sessionId,
+        members,
+        createdAt: new Date(earliest).toISOString(),
+      },
+      tasks,
+      messages,
+      stats: computeTeamStats(members, tasks),
+    };
+
+    this.persistSnapshotIfChanged(snapshot);
+    return snapshot;
+  }
+
+  persistSnapshotIfChanged(snapshot: TeamWorkbenchSnapshot): void {
+    const sig = JSON.stringify({
+      m: snapshot.team.members.map((m) => [m.agentId, m.status, m.activity, m.tokens, m.lastStep]),
+      t: snapshot.tasks.map((t) => [t.id, t.status, t.owner, t.note]),
+      msgCount: snapshot.messages.length,
+    });
+    if (this.lastPersistedSig.get(snapshot.team.name) === sig) return;
+    this.lastPersistedSig.set(snapshot.team.name, sig);
+
+    try {
+      const teamDir = path.join(this.dancoderTeamsDir, sanitizeTeamName(snapshot.team.name));
+      const inboxesDir = path.join(teamDir, "inboxes");
+      fs.mkdirSync(inboxesDir, { recursive: true });
+
+      writeJsonAtomic(path.join(teamDir, "config.json"), {
+        name: snapshot.team.name,
+        title: snapshot.team.title,
+        leadAgentId: snapshot.team.leadAgentId,
+        leadSessionId: snapshot.team.leadSessionId,
+        createdAt: snapshot.team.createdAt,
+        members: snapshot.team.members,
+      });
+
+      writeJsonAtomic(path.join(teamDir, "tasks.json"), snapshot.tasks);
+
+      const historyLines = snapshot.messages.map((m) => JSON.stringify(m)).join("\n");
+      if (historyLines) {
+        fs.writeFileSync(
+          path.join(inboxesDir, "team.history.jsonl"),
+          `${historyLines}\n`,
+          "utf8",
+        );
+      }
+
+      writeJsonAtomic(path.join(teamDir, "archive.json"), {
+        ...snapshot,
+        source: "archive",
+      });
+    } catch {
+      /* persistence must never break runtime */
+    }
+  }
+
+  listTeams(liveCtx?: LiveTeamContext): TeamSummaryItem[] {
+    const byName = new Map<string, TeamSummaryItem>();
+
+    for (const snap of this.readArchivedDanCoderTeams()) {
+      byName.set(snap.team.name, this.toSummary(snap));
+    }
+
+    for (const snap of readAllExternalClaudeTeams(this.claudeTeamsDir, this.claudeTasksDir)) {
+      const key = `claude:${snap.team.name}`;
+      byName.set(key, this.toSummary({ ...snap, team: { ...snap.team, name: key } }));
+    }
+
+    if (liveCtx) {
+      const live = this.buildLiveSnapshot(liveCtx);
+      if (live) {
+        byName.set(live.team.name, this.toSummary(live));
+      }
+    }
+
+    return [...byName.values()].sort((a, b) => {
+      if (a.isRunning !== b.isRunning) return a.isRunning ? -1 : 1;
+      return b.updatedAt.localeCompare(a.updatedAt);
+    });
+  }
+
+  getWorkbench(teamName: string, liveCtx?: LiveTeamContext): TeamWorkbenchSnapshot | null {
+    if (liveCtx) {
+      const live = this.buildLiveSnapshot(liveCtx);
+      if (live && (teamName === "current" || teamName === live.team.name)) {
+        return live;
+      }
+    }
+    if (teamName.startsWith("claude:")) {
+      const extName = teamName.slice("claude:".length);
+      const ext = readExternalClaudeTeamByName(this.claudeTeamsDir, this.claudeTasksDir, extName);
+      return ext ? { ...ext, team: { ...ext.team, name: teamName } } : null;
+    }
+    const archived = this.readArchivedDanCoderTeam(teamName);
+    if (archived) return archived;
+    return readExternalClaudeTeamByName(this.claudeTeamsDir, this.claudeTasksDir, teamName);
+  }
+
+  getMemberTranscript(
+    teamName: string,
+    agentId: string,
+    liveCtx?: LiveTeamContext,
+  ): TeamMemberTranscriptResponse | null {
+    if (liveCtx) {
+      const liveName = this.getLiveTeamName(liveCtx.sessionId);
+      if (teamName === "current" || teamName === liveName) {
+        const detail = liveCtx.subagentRunner.getDetail(agentId);
+        if (detail) {
+          const { status, activity } = mapSubagentStatus(detail.status);
+          return {
+            teamName: liveName,
+            agentId: detail.id,
+            source: "live",
+            canFollowUp: detail.canFollowUp,
+            status,
+            activity,
+            branchName: detail.branchName,
+            lastOutput: detail.lastOutput,
+            trace: detail.trace,
+            messages: detail.messages.map((m) => ({
+              role:
+                m.role === "user" || m.role === "assistant" || m.role === "tool"
+                  ? m.role
+                  : "system",
+              content: m.content,
+              toolName: m.toolName,
+            })),
+          };
+        }
+      }
+    }
+
+    const snap = this.getWorkbench(teamName, liveCtx);
+    if (!snap) return null;
+    const member = snap.team.members.find((m) => m.agentId === agentId || m.name === agentId);
+    if (!member) return null;
+
+    const relatedMsgs = snap.messages.filter(
+      (m) =>
+        m.from === member.agentId ||
+        m.from === member.name ||
+        m.to === member.agentId ||
+        m.to === member.name ||
+        m.to === "*",
+    );
+    return {
+      teamName: snap.team.name,
+      agentId: member.agentId,
+      source: snap.source,
+      canFollowUp: false,
+      status: member.status,
+      activity: member.activity,
+      branchName: member.branchName,
+      lastOutput: member.lastStep,
+      trace: member.lastStep ? [member.lastStep] : [],
+      messages: relatedMsgs.map((m) => ({
+        role: m.from === "coordinator" ? "user" : "assistant",
+        content: `[${m.from} → ${m.to}] ${m.text}`,
+        timestamp: m.timestamp,
+      })),
+    };
+  }
+
+  private toSummary(snap: TeamWorkbenchSnapshot): TeamSummaryItem {
+    return {
+      name: snap.team.name,
+      title: snap.team.title,
+      source: snap.source,
+      memberCount: snap.stats.totalMembers,
+      activeCount: snap.stats.activeMembers,
+      completedTasks: snap.stats.completedTasks,
+      totalTasks: snap.stats.totalTasks,
+      isRunning: snap.stats.isRunning,
+      createdAt: snap.team.createdAt,
+      updatedAt: snap.generatedAt,
+    };
+  }
+
+  private readArchivedDanCoderTeam(teamName: string): TeamWorkbenchSnapshot | null {
+    const safe = sanitizeTeamName(teamName);
+    const archivePath = path.join(this.dancoderTeamsDir, safe, "archive.json");
+    const snap = readJsonSafe<TeamWorkbenchSnapshot>(archivePath);
+    if (!snap?.team) return null;
+    const members = snap.team.members.map((m) =>
+      m.status === "running" || m.activity === "active"
+        ? { ...m, status: "idle" as const, activity: "stopped" as const, canFollowUp: false }
+        : { ...m, canFollowUp: false },
+    );
+    return {
+      ...snap,
+      source: "archive",
+      team: { ...snap.team, members },
+      stats: computeTeamStats(members, snap.tasks ?? []),
+    };
+  }
+
+  private readArchivedDanCoderTeams(): TeamWorkbenchSnapshot[] {
+    if (!fs.existsSync(this.dancoderTeamsDir)) return [];
+    const out: TeamWorkbenchSnapshot[] = [];
+    for (const entry of fs.readdirSync(this.dancoderTeamsDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const snap = this.readArchivedDanCoderTeam(entry.name);
+      if (snap) out.push(snap);
+    }
+    return out;
+  }
+}
+
+export const defaultTeamWorkbenchService = new TeamWorkbenchService();

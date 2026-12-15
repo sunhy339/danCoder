@@ -138,6 +138,10 @@ export class TeamCollaborationHub {
     }));
   }
 
+  listAllMessages(): TeamMessage[] {
+    return [...this.messages];
+  }
+
   formatBoardSummary(): string {
     const items = this.listTasks();
     if (items.length === 0) return "(shared task board is empty)";

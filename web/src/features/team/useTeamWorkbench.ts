@@ -1,0 +1,354 @@
+import { useCallback, useEffect, useState } from "react";
+import type {
+  TeamMemberTranscriptResponse,
+  TeamSummaryItem,
+  TeamTaskStatus,
+  TeamWorkbenchSnapshot,
+} from "./types";
+
+interface UseTeamWorkbenchOptions {
+  /** Number of subagents currently reported by AppState — triggers immediate refresh when it changes. */
+  subagentCount: number;
+  /** Whether any subagent is currently running. */
+  hasRunningSubagent: boolean;
+  /** Whether the user has toggled Agent Team mode on in the composer. */
+  agentTeamMode?: boolean;
+}
+
+export function useTeamWorkbench({
+  subagentCount,
+  hasRunningSubagent,
+}: UseTeamWorkbenchOptions) {
+  const [liveSnapshot, setLiveSnapshot] = useState<TeamWorkbenchSnapshot | null>(null);
+  const [teams, setTeams] = useState<TeamSummaryItem[]>([]);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [selectedTeamName, setSelectedTeamName] = useState<string | null>(null);
+  const [activeSnapshot, setActiveSnapshot] = useState<TeamWorkbenchSnapshot | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const [transcript, setTranscript] = useState<TeamMemberTranscriptResponse | null>(null);
+  const [transcriptLoading, setTranscriptLoading] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
+
+  const fetchCurrent = useCallback(async () => {
+    try {
+      const res = await fetch("/api/teams/current");
+      if (!res.ok) return;
+      const data = (await res.json()) as { snapshot: TeamWorkbenchSnapshot | null };
+      setLiveSnapshot(data.snapshot);
+      if (data.snapshot && (!selectedTeamName || selectedTeamName === data.snapshot.team.name)) {
+        setActiveSnapshot((prev) =>
+          !prev || prev.team.name === data.snapshot!.team.name ? data.snapshot : prev,
+        );
+      }
+    } catch {
+      /* ignore transient network errors */
+    }
+  }, [selectedTeamName]);
+
+  const fetchTeamList = useCallback(async () => {
+    try {
+      const res = await fetch("/api/teams");
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        teams: TeamSummaryItem[];
+        currentTeamName: string | null;
+      };
+      setTeams(data.teams ?? []);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  const fetchWorkbench = useCallback(async (teamName: string) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/teams/${encodeURIComponent(teamName)}/workbench`);
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setError(body.error ?? `加载失败 (${res.status})`);
+        return;
+      }
+      const data = (await res.json()) as { snapshot: TeamWorkbenchSnapshot };
+      setActiveSnapshot(data.snapshot);
+      setSelectedTeamName(data.snapshot.team.name);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const fetchTranscript = useCallback(async (teamName: string, agentId: string) => {
+    setTranscriptLoading(true);
+    try {
+      const res = await fetch(
+        `/api/teams/${encodeURIComponent(teamName)}/members/${encodeURIComponent(agentId)}/transcript`,
+      );
+      if (!res.ok) {
+        setTranscript(null);
+        return;
+      }
+      const data = (await res.json()) as TeamMemberTranscriptResponse;
+      setTranscript(data);
+    } catch {
+      setTranscript(null);
+    } finally {
+      setTranscriptLoading(false);
+    }
+  }, []);
+
+  // Initial load + react immediately when subagent count or running state changes
+  useEffect(() => {
+    void fetchCurrent();
+    void fetchTeamList();
+  }, [subagentCount, hasRunningSubagent, fetchCurrent, fetchTeamList]);
+
+  // Poll live snapshot every 2s while a team is running or modal is open on a live team
+  useEffect(() => {
+    const shouldPoll =
+      hasRunningSubagent ||
+      Boolean(liveSnapshot?.stats.isRunning) ||
+      (modalOpen && activeSnapshot?.source === "live");
+    if (!shouldPoll) return;
+    const timer = window.setInterval(() => {
+      void fetchCurrent();
+      if (modalOpen && selectedTeamName && selectedAgentId) {
+        void fetchTranscript(selectedTeamName, selectedAgentId);
+      }
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [
+    hasRunningSubagent,
+    liveSnapshot?.stats.isRunning,
+    modalOpen,
+    activeSnapshot?.source,
+    selectedTeamName,
+    selectedAgentId,
+    fetchCurrent,
+    fetchTranscript,
+  ]);
+
+  const openWorkbench = useCallback(
+    (teamName?: string) => {
+      setModalOpen(true);
+      void fetchTeamList();
+      const target = teamName ?? liveSnapshot?.team.name ?? teams[0]?.name ?? "current";
+      setSelectedTeamName(target);
+      void fetchWorkbench(target);
+    },
+    [fetchTeamList, fetchWorkbench, liveSnapshot?.team.name, teams],
+  );
+
+  const selectTeam = useCallback(
+    (teamName: string) => {
+      setSelectedTeamName(teamName);
+      setSelectedAgentId(null);
+      setTranscript(null);
+      void fetchWorkbench(teamName);
+    },
+    [fetchWorkbench],
+  );
+
+  const selectAgent = useCallback(
+    (agentId: string) => {
+      setSelectedAgentId(agentId);
+      if (activeSnapshot) {
+        void fetchTranscript(activeSnapshot.team.name, agentId);
+      }
+    },
+    [activeSnapshot, fetchTranscript],
+  );
+
+  // Auto-select first member when activeSnapshot changes and current selection is invalid
+  useEffect(() => {
+    if (!modalOpen || !activeSnapshot) return;
+    const members = activeSnapshot.team.members;
+    if (members.length === 0) {
+      setSelectedAgentId(null);
+      setTranscript(null);
+      return;
+    }
+    const stillExists = members.some((m) => m.agentId === selectedAgentId);
+    if (!stillExists) {
+      const firstId = members[0]!.agentId;
+      setSelectedAgentId(firstId);
+      void fetchTranscript(activeSnapshot.team.name, firstId);
+    }
+  }, [modalOpen, activeSnapshot, selectedAgentId, fetchTranscript]);
+
+  const sendMemberMessage = useCallback(
+    async (agentId: string, text: string): Promise<{ ok: boolean; message?: string }> => {
+      if (!activeSnapshot || !text.trim()) return { ok: false };
+      setActionBusy(true);
+      try {
+        const res = await fetch(
+          `/api/teams/${encodeURIComponent(activeSnapshot.team.name)}/members/${encodeURIComponent(agentId)}/message`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text: text.trim() }),
+          },
+        );
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          output?: string;
+          error?: string;
+          snapshot?: TeamWorkbenchSnapshot;
+        };
+        if (data.snapshot) {
+          setActiveSnapshot(data.snapshot);
+          setLiveSnapshot(data.snapshot);
+        }
+        await fetchTranscript(activeSnapshot.team.name, agentId);
+        return { ok: res.ok && Boolean(data.ok), message: data.error ?? data.output };
+      } finally {
+        setActionBusy(false);
+      }
+    },
+    [activeSnapshot, fetchTranscript],
+  );
+
+  const broadcastMessage = useCallback(
+    async (text: string): Promise<boolean> => {
+      if (!activeSnapshot || !text.trim()) return false;
+      setActionBusy(true);
+      try {
+        const res = await fetch(
+          `/api/teams/${encodeURIComponent(activeSnapshot.team.name)}/broadcast`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text: text.trim() }),
+          },
+        );
+        const data = (await res.json().catch(() => ({}))) as {
+          snapshot?: TeamWorkbenchSnapshot;
+        };
+        if (data.snapshot) {
+          setActiveSnapshot(data.snapshot);
+          setLiveSnapshot(data.snapshot);
+        }
+        return res.ok;
+      } finally {
+        setActionBusy(false);
+      }
+    },
+    [activeSnapshot],
+  );
+
+  const createTask = useCallback(
+    async (subject: string, owner?: string): Promise<boolean> => {
+      if (!activeSnapshot || !subject.trim()) return false;
+      setActionBusy(true);
+      try {
+        const res = await fetch(
+          `/api/teams/${encodeURIComponent(activeSnapshot.team.name)}/tasks`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ subject: subject.trim(), owner: owner?.trim() || undefined }),
+          },
+        );
+        const data = (await res.json().catch(() => ({}))) as {
+          snapshot?: TeamWorkbenchSnapshot;
+        };
+        if (data.snapshot) {
+          setActiveSnapshot(data.snapshot);
+          setLiveSnapshot(data.snapshot);
+        }
+        return res.ok;
+      } finally {
+        setActionBusy(false);
+      }
+    },
+    [activeSnapshot],
+  );
+
+  const updateTaskStatus = useCallback(
+    async (taskId: string, status: TeamTaskStatus): Promise<boolean> => {
+      if (!activeSnapshot) return false;
+      setActionBusy(true);
+      try {
+        const res = await fetch(
+          `/api/teams/${encodeURIComponent(activeSnapshot.team.name)}/tasks/${encodeURIComponent(taskId)}`,
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ status }),
+          },
+        );
+        const data = (await res.json().catch(() => ({}))) as {
+          snapshot?: TeamWorkbenchSnapshot;
+        };
+        if (data.snapshot) {
+          setActiveSnapshot(data.snapshot);
+          setLiveSnapshot(data.snapshot);
+        }
+        return res.ok;
+      } finally {
+        setActionBusy(false);
+      }
+    },
+    [activeSnapshot],
+  );
+
+  const stopTeam = useCallback(async (): Promise<boolean> => {
+    if (!activeSnapshot) return false;
+    setActionBusy(true);
+    try {
+      const res = await fetch(
+        `/api/teams/${encodeURIComponent(activeSnapshot.team.name)}/stop`,
+        { method: "POST" },
+      );
+      const data = (await res.json().catch(() => ({}))) as {
+        snapshot?: TeamWorkbenchSnapshot;
+      };
+      if (data.snapshot) {
+        setActiveSnapshot(data.snapshot);
+        setLiveSnapshot(data.snapshot);
+      }
+      return res.ok;
+    } finally {
+      setActionBusy(false);
+    }
+  }, [activeSnapshot]);
+
+  const refresh = useCallback(() => {
+    void fetchCurrent();
+    void fetchTeamList();
+    if (selectedTeamName) {
+      void fetchWorkbench(selectedTeamName);
+      if (selectedAgentId) {
+        void fetchTranscript(selectedTeamName, selectedAgentId);
+      }
+    }
+  }, [fetchCurrent, fetchTeamList, fetchWorkbench, fetchTranscript, selectedTeamName, selectedAgentId]);
+
+  return {
+    liveSnapshot,
+    teams,
+    modalOpen,
+    setModalOpen,
+    activeSnapshot,
+    selectedTeamName,
+    selectedAgentId,
+    transcript,
+    transcriptLoading,
+    loading,
+    error,
+    actionBusy,
+    openWorkbench,
+    selectTeam,
+    selectAgent,
+    sendMemberMessage,
+    broadcastMessage,
+    createTask,
+    updateTaskStatus,
+    stopTeam,
+    refresh,
+  };
+}

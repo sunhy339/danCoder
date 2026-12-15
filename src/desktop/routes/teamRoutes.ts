@@ -1,0 +1,213 @@
+import { defaultTeamWorkbenchService, type LiveTeamContext } from "../../extensions/teamWorkbenchService.js";
+import type { SharedTaskStatus } from "../../extensions/teamCollaboration.js";
+import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
+
+function buildLiveContext(ctx: RouteContext): LiveTeamContext {
+  return {
+    sessionId: ctx.controller.getSessionId(),
+    model: ctx.controller.config.model,
+    subagentRunner: ctx.controller.subagentRunner,
+  };
+}
+
+/**
+ * Multi-Agent Team Workbench routes (aligned 1:1 with cc-haha Agent Teams API):
+ * - GET  /api/teams
+ * - GET  /api/teams/current
+ * - GET  /api/teams/:name/workbench
+ * - GET  /api/teams/:name/members/:agentId/transcript
+ * - POST /api/teams/:name/members/:agentId/message
+ * - POST /api/teams/:name/broadcast
+ * - POST /api/teams/:name/tasks
+ * - PATCH /api/teams/:name/tasks/:taskId
+ * - POST /api/teams/:name/stop
+ */
+export async function handleTeamRoutes(ctx: RouteContext): Promise<boolean> {
+  const { method, pathname, req, res, controller } = ctx;
+  if (!pathname.startsWith("/api/teams")) return false;
+
+  const liveCtx = buildLiveContext(ctx);
+  const service = defaultTeamWorkbenchService;
+
+  if (method === "GET" && pathname === "/api/teams") {
+    const teams = service.listTeams(liveCtx);
+    const current = service.buildLiveSnapshot(liveCtx);
+    sendJson(res, 200, {
+      teams,
+      currentTeamName: current?.team.name ?? null,
+    });
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/teams/current") {
+    const snapshot = service.buildLiveSnapshot(liveCtx);
+    sendJson(res, 200, { snapshot });
+    return true;
+  }
+
+  // Match /api/teams/:name/workbench
+  const workbenchMatch = pathname.match(/^\/api\/teams\/([^/]+)\/workbench$/);
+  if (method === "GET" && workbenchMatch) {
+    const teamName = decodeURIComponent(workbenchMatch[1]!);
+    const snapshot = service.getWorkbench(teamName, liveCtx);
+    if (!snapshot) {
+      sendJson(res, 404, { error: `Team "${teamName}" not found` });
+      return true;
+    }
+    sendJson(res, 200, { snapshot });
+    return true;
+  }
+
+  // Match /api/teams/:name/members/:agentId/transcript
+  const transcriptMatch = pathname.match(/^\/api\/teams\/([^/]+)\/members\/([^/]+)\/transcript$/);
+  if (method === "GET" && transcriptMatch) {
+    const teamName = decodeURIComponent(transcriptMatch[1]!);
+    const agentId = decodeURIComponent(transcriptMatch[2]!);
+    const transcript = service.getMemberTranscript(teamName, agentId, liveCtx);
+    if (!transcript) {
+      sendJson(res, 404, { error: `Member "${agentId}" not found in team "${teamName}"` });
+      return true;
+    }
+    sendJson(res, 200, transcript);
+    return true;
+  }
+
+  // Match /api/teams/:name/members/:agentId/message
+  const memberMsgMatch = pathname.match(/^\/api\/teams\/([^/]+)\/members\/([^/]+)\/message$/);
+  if (method === "POST" && memberMsgMatch) {
+    const teamName = decodeURIComponent(memberMsgMatch[1]!);
+    const agentId = decodeURIComponent(memberMsgMatch[2]!);
+    const body = await readJsonBody(req);
+    const text = String(body.text ?? "").trim();
+    if (!text) {
+      sendJson(res, 400, { error: "Message text is required" });
+      return true;
+    }
+    const liveName = service.getLiveTeamName(liveCtx.sessionId);
+    if (teamName !== "current" && teamName !== liveName) {
+      sendJson(res, 409, { error: "仅支持向当前活跃团队成员发送纠偏指令（归档或外部团队为只读）" });
+      return true;
+    }
+    // Always record into Mailbox so the timeline stays complete
+    controller.subagentRunner.teamHub.postMessage({
+      from: "coordinator",
+      to: agentId,
+      topic: typeof body.topic === "string" ? body.topic : "human-steer",
+      body: text,
+    });
+    const followUp = await controller.subagentRunner.sendFollowUp(agentId, text, {
+      background: true,
+    });
+    const snapshot = service.buildLiveSnapshot(liveCtx);
+    sendJson(res, followUp.ok ? 200 : 202, {
+      ok: followUp.ok,
+      deliveredToMailbox: true,
+      output: followUp.output,
+      snapshot,
+    });
+    return true;
+  }
+
+  // Match /api/teams/:name/broadcast
+  const broadcastMatch = pathname.match(/^\/api\/teams\/([^/]+)\/broadcast$/);
+  if (method === "POST" && broadcastMatch) {
+    const teamName = decodeURIComponent(broadcastMatch[1]!);
+    const body = await readJsonBody(req);
+    const text = String(body.text ?? "").trim();
+    if (!text) {
+      sendJson(res, 400, { error: "Broadcast text is required" });
+      return true;
+    }
+    const liveName = service.getLiveTeamName(liveCtx.sessionId);
+    if (teamName !== "current" && teamName !== liveName) {
+      sendJson(res, 409, { error: "仅支持向当前活跃团队广播消息" });
+      return true;
+    }
+    const msg = controller.subagentRunner.teamHub.postMessage({
+      from: "coordinator",
+      to: "all",
+      topic: typeof body.topic === "string" ? body.topic : "broadcast",
+      body: text,
+    });
+    const snapshot = service.buildLiveSnapshot(liveCtx);
+    sendJson(res, 200, { ok: true, messageId: msg.id, snapshot });
+    return true;
+  }
+
+  // Match /api/teams/:name/tasks
+  const createTaskMatch = pathname.match(/^\/api\/teams\/([^/]+)\/tasks$/);
+  if (method === "POST" && createTaskMatch) {
+    const teamName = decodeURIComponent(createTaskMatch[1]!);
+    const liveName = service.getLiveTeamName(liveCtx.sessionId);
+    if (teamName !== "current" && teamName !== liveName) {
+      sendJson(res, 409, { error: "仅支持修改当前活跃团队任务板" });
+      return true;
+    }
+    const body = await readJsonBody(req);
+    const title = String(body.subject ?? body.title ?? "").trim();
+    if (!title) {
+      sendJson(res, 400, { error: "Task subject is required" });
+      return true;
+    }
+    const item = controller.subagentRunner.teamHub.createTask({
+      title,
+      description: typeof body.description === "string" ? body.description : undefined,
+      owner: typeof body.owner === "string" ? body.owner : undefined,
+      dependsOn: Array.isArray(body.dependsOn)
+        ? body.dependsOn.map((d) => String(d))
+        : undefined,
+    });
+    const snapshot = service.buildLiveSnapshot(liveCtx);
+    sendJson(res, 200, { ok: true, task: item, snapshot });
+    return true;
+  }
+
+  // Match /api/teams/:name/tasks/:taskId
+  const updateTaskMatch = pathname.match(/^\/api\/teams\/([^/]+)\/tasks\/([^/]+)$/);
+  if (method === "PATCH" && updateTaskMatch) {
+    const teamName = decodeURIComponent(updateTaskMatch[1]!);
+    const taskId = decodeURIComponent(updateTaskMatch[2]!);
+    const liveName = service.getLiveTeamName(liveCtx.sessionId);
+    if (teamName !== "current" && teamName !== liveName) {
+      sendJson(res, 409, { error: "仅支持修改当前活跃团队任务板" });
+      return true;
+    }
+    const body = await readJsonBody(req);
+    const rawStatus = typeof body.status === "string" ? body.status : undefined;
+    const mappedStatus: SharedTaskStatus | undefined =
+      rawStatus === "completed" || rawStatus === "done"
+        ? "done"
+        : rawStatus === "in_progress" || rawStatus === "pending" || rawStatus === "blocked"
+          ? rawStatus
+          : undefined;
+    const result = controller.subagentRunner.teamHub.updateTask(taskId, {
+      status: mappedStatus,
+      owner: typeof body.owner === "string" ? body.owner : undefined,
+      note: typeof body.note === "string" ? body.note : undefined,
+    });
+    if (!result.ok) {
+      sendJson(res, 404, { error: result.error });
+      return true;
+    }
+    const snapshot = service.buildLiveSnapshot(liveCtx);
+    sendJson(res, 200, { ok: true, task: result.task, snapshot });
+    return true;
+  }
+
+  // Match /api/teams/:name/stop
+  const stopMatch = pathname.match(/^\/api\/teams\/([^/]+)\/stop$/);
+  if (method === "POST" && stopMatch) {
+    const teamName = decodeURIComponent(stopMatch[1]!);
+    const liveName = service.getLiveTeamName(liveCtx.sessionId);
+    if (teamName !== "current" && teamName !== liveName) {
+      sendJson(res, 409, { error: "仅支持停止当前活跃团队" });
+      return true;
+    }
+    controller.subagentRunner.abortAll();
+    const snapshot = service.buildLiveSnapshot(liveCtx);
+    sendJson(res, 200, { ok: true, snapshot });
+    return true;
+  }
+
+  return false;
+}
