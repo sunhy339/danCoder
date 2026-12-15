@@ -840,11 +840,12 @@ export class SubagentRunner {
           maxStepsPerTurn: maxSteps,
           permissionMode: readOnly ? "plan" : this.deps.parentPermissionGate.getMode(),
           model:
-            matchedRole?.model && matchedRole.model !== "inherit"
+            this.teamHub.getMemberModel(agentId) ||
+            (matchedRole?.model && matchedRole.model !== "inherit"
               ? matchedRole.model
               : useFastModel
                 ? this.deps.config.fastModel!
-                : this.deps.config.model,
+                : this.deps.config.model),
           reasoningEffort:
             matchedRole?.reasoningEffort && matchedRole.reasoningEffort !== "inherit"
               ? matchedRole.reasoningEffort

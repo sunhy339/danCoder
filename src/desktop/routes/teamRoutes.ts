@@ -208,6 +208,7 @@ export async function handleTeamRoutes(ctx: RouteContext): Promise<boolean> {
         const role = typeof item.role === "string" && item.role.trim() ? item.role.trim() : "general-purpose";
         if (typeof item.model === "string" && item.model.trim()) {
           service.setMemberModelOverride(liveName, owner, item.model.trim());
+          controller.subagentRunner.teamHub.setMemberModel(owner, item.model.trim());
         }
         const prompt =
           `负责任务 ${taskId}「${String(item.title ?? "")}」` +
@@ -439,8 +440,28 @@ export async function handleTeamRoutes(ctx: RouteContext): Promise<boolean> {
     }
     const resolvedName = teamName === "current" ? service.getLiveTeamName(liveCtx.sessionId) : teamName;
     service.setMemberModelOverride(resolvedName, agentId, model);
+    controller.subagentRunner.teamHub.setMemberModel(agentId, model);
     const snapshot = service.buildLiveSnapshot(liveCtx);
     sendJson(res, 200, { ok: true, agentId, model, snapshot });
+    return true;
+  }
+
+  // Match /api/teams/:name/members/:agentId/diff — inspect isolated worktree diff for a teammate
+  const memberDiffMatch = pathname.match(/^\/api\/teams\/([^/]+)\/members\/([^/]+)\/diff$/);
+  if (method === "GET" && memberDiffMatch) {
+    const agentId = decodeURIComponent(memberDiffMatch[2]!);
+    const diff = controller.subagentRunner.getWorktreeDiff(agentId);
+    sendJson(res, 200, { ok: true, agentId, diff });
+    return true;
+  }
+
+  // Match /api/teams/:name/members/:agentId/merge — merge teammate's isolated worktree branch
+  const memberMergeMatch = pathname.match(/^\/api\/teams\/([^/]+)\/members\/([^/]+)\/merge$/);
+  if (method === "POST" && memberMergeMatch) {
+    const agentId = decodeURIComponent(memberMergeMatch[2]!);
+    const result = controller.subagentRunner.mergeWorktree(agentId);
+    const snapshot = service.buildLiveSnapshot(liveCtx);
+    sendJson(res, result.ok ? 200 : 409, { ...result, snapshot });
     return true;
   }
 

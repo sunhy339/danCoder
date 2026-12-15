@@ -62,8 +62,22 @@ export class TeamCollaborationHub {
   private readonly messages: TeamMessage[] = [];
   private readonly tasks = new Map<string, SharedTaskItem>();
   private readonly listeners = new Set<TeamHubListener>();
+  private readonly memberModels = new Map<string, string>();
   private rosterProvider: (() => Array<{ id: string; role: string; status: string }>) | null = null;
   private taskSeq = 0;
+
+  setMemberModel(agentId: string, model: string): void {
+    const key = agentId.trim().replace(/^@+/, "").toLowerCase();
+    if (!key) return;
+    const clean = model.trim();
+    if (clean) this.memberModels.set(key, clean);
+    else this.memberModels.delete(key);
+  }
+
+  getMemberModel(agentId: string): string | undefined {
+    const key = agentId.trim().replace(/^@+/, "").toLowerCase();
+    return key ? this.memberModels.get(key) : undefined;
+  }
 
   setRosterProvider(provider: () => Array<{ id: string; role: string; status: string }>): void {
     this.rosterProvider = provider;

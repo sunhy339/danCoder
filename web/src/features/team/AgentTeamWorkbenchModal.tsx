@@ -219,6 +219,8 @@ export const AgentTeamWorkbenchModal: React.FC<AgentTeamWorkbenchModalProps> = (
               member={activeMember}
               tasks={displayedSnapshot.tasks}
               messages={displayedSnapshot.messages}
+              isLive={isLiveInteractive}
+              onRefresh={onRefresh}
               showExecutionButton={false}
             />
           )}
@@ -293,6 +295,7 @@ export const AgentTeamWorkbenchModal: React.FC<AgentTeamWorkbenchModalProps> = (
                 actionBusy={actionBusy}
                 onOpenExecutionView={() => setFocusedMemberView(true)}
                 onCloseWorkbench={onClose}
+                onRefresh={onRefresh}
                 onBroadcastMessage={onBroadcastMessage}
               />
             </div>

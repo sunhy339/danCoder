@@ -21,6 +21,7 @@ export interface TeamRightDrawerProps {
   actionBusy: boolean;
   onOpenExecutionView: () => void;
   onCloseWorkbench?: () => void;
+  onRefresh?: () => void;
   onBroadcastMessage: (text: string) => Promise<boolean>;
 }
 
@@ -59,6 +60,7 @@ export const TeamRightDrawer: React.FC<TeamRightDrawerProps> = ({
   actionBusy,
   onOpenExecutionView,
   onCloseWorkbench,
+  onRefresh,
   onBroadcastMessage,
 }) => {
   const [broadcastInput, setBroadcastInput] = useState("");
@@ -143,6 +145,8 @@ export const TeamRightDrawer: React.FC<TeamRightDrawerProps> = ({
             member={selectedMember}
             tasks={tasks}
             messages={messages}
+            isLive={isLive}
+            onRefresh={onRefresh}
             showExecutionButton={!isTeamLead}
             onOpenExecutionView={isTeamLead ? undefined : onOpenExecutionView}
           />

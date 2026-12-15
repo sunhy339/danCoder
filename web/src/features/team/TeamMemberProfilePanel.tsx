@@ -1,5 +1,5 @@
-import React from "react";
-import { GitBranch } from "lucide-react";
+import React, { useState } from "react";
+import { Check, FileDiff, GitBranch, GitMerge, Pencil } from "lucide-react";
 import { MarkdownView } from "../../components/MarkdownView";
 import { AgentTeamAvatar } from "./AgentTeamPill";
 import {
@@ -24,6 +24,8 @@ export interface TeamMemberProfilePanelProps {
   member: TeamMemberSnapshot;
   tasks: TeamWorkbenchTask[];
   messages: TeamWorkbenchMessage[];
+  isLive?: boolean;
+  onRefresh?: () => void;
   onOpenExecutionView?: () => void;
   showExecutionButton?: boolean;
 }
@@ -39,10 +41,76 @@ export const TeamMemberProfilePanel: React.FC<TeamMemberProfilePanelProps> = ({
   member,
   tasks,
   messages,
+  isLive = false,
+  onRefresh,
   onOpenExecutionView,
   showExecutionButton = true,
 }) => {
   const isTeamLead = member.agentId === "team-lead" || member.name === "team-lead";
+  const [editingModel, setEditingModel] = useState(false);
+  const [modelDraft, setModelDraft] = useState(member.model ?? "");
+  const [savingModel, setSavingModel] = useState(false);
+  const [diffText, setDiffText] = useState<string | null>(null);
+  const [diffOpen, setDiffOpen] = useState(false);
+  const [diffLoading, setDiffLoading] = useState(false);
+  const [merging, setMerging] = useState(false);
+  const [actionMsg, setActionMsg] = useState<string | null>(null);
+
+  const handleSaveModel = async () => {
+    const clean = modelDraft.trim();
+    if (!clean || savingModel) return;
+    setSavingModel(true);
+    setActionMsg(null);
+    try {
+      const res = await fetch(`/api/teams/current/members/${encodeURIComponent(member.agentId)}/model`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: clean }),
+      });
+      if (res.ok) {
+        setEditingModel(false);
+        onRefresh?.();
+      } else {
+        setActionMsg("切换模型失败");
+      }
+    } finally {
+      setSavingModel(false);
+    }
+  };
+
+  const handleToggleDiff = async () => {
+    if (diffOpen) {
+      setDiffOpen(false);
+      return;
+    }
+    setDiffOpen(true);
+    setDiffLoading(true);
+    try {
+      const res = await fetch(`/api/teams/current/members/${encodeURIComponent(member.agentId)}/diff`);
+      const data = (await res.json().catch(() => ({}))) as { diff?: { available?: boolean; diff?: string; stat?: string; error?: string } };
+      setDiffText(data.diff?.diff || data.diff?.stat || data.diff?.error || "(暂无文件改动)");
+    } catch {
+      setDiffText("读取 Diff 失败");
+    } finally {
+      setDiffLoading(false);
+    }
+  };
+
+  const handleMergeBranch = async () => {
+    if (merging) return;
+    setMerging(true);
+    setActionMsg(null);
+    try {
+      const res = await fetch(`/api/teams/current/members/${encodeURIComponent(member.agentId)}/merge`, {
+        method: "POST",
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string; error?: string };
+      setActionMsg(data.ok ? (data.message || "分支已合并至主工作区") : (data.error || "合并失败"));
+      if (data.ok) onRefresh?.();
+    } finally {
+      setMerging(false);
+    }
+  };
   const memberTasks = isTeamLead
     ? tasks
     : tasks.filter((t) => t.owner === member.name || t.owner === member.agentId);
@@ -91,10 +159,50 @@ export const TeamMemberProfilePanel: React.FC<TeamMemberProfilePanelProps> = ({
 
         {/* Model / Tokens / Branch */}
         <div className="space-y-2 text-[12px]">
-          {member.model && (
+          {(member.model || (isLive && !isTeamLead)) && (
             <div>
-              <div className="text-[11px] text-zinc-400">模型</div>
-              <div className="mt-0.5 font-semibold text-zinc-800">{member.model}</div>
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] text-zinc-400">模型</span>
+                {isLive && !isTeamLead && !editingModel && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModelDraft(member.model ?? "");
+                      setEditingModel(true);
+                    }}
+                    className="inline-flex items-center gap-0.5 text-[10.5px] font-medium text-sky-600 hover:text-sky-800 cursor-pointer"
+                  >
+                    <Pencil className="h-2.5 w-2.5" />
+                    <span>切换</span>
+                  </button>
+                )}
+              </div>
+              {editingModel ? (
+                <div className="mt-1 flex items-center gap-1">
+                  <input
+                    type="text"
+                    value={modelDraft}
+                    onChange={(e) => setModelDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                        void handleSaveModel();
+                      }
+                    }}
+                    placeholder="输入模型 ID..."
+                    className="min-w-0 flex-1 rounded border border-zinc-200 bg-white px-2 py-0.5 font-mono text-[11px] outline-none focus:border-sky-400"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingModel || !modelDraft.trim()}
+                    onClick={() => void handleSaveModel()}
+                    className="rounded bg-zinc-900 px-2 py-0.5 text-[10.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
+                  >
+                    保存
+                  </button>
+                </div>
+              ) : (
+                <div className="mt-0.5 font-semibold text-zinc-800">{member.model || "默认模型"}</div>
+              )}
             </div>
           )}
           {member.provider && (
@@ -115,12 +223,52 @@ export const TeamMemberProfilePanel: React.FC<TeamMemberProfilePanelProps> = ({
             </div>
           )}
           {member.branchName && (
-            <div>
-              <div className="text-[11px] text-zinc-400">Worktree 分支</div>
-              <div className="mt-0.5 inline-flex items-center gap-1 font-mono text-[11.5px] text-emerald-700">
-                <GitBranch className="h-3 w-3" />
-                <span className="truncate">{member.branchName}</span>
+            <div className="space-y-1.5">
+              <div className="text-[11px] text-zinc-400">Worktree 隔离分支</div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex min-w-0 items-center gap-1 font-mono text-[11.5px] text-emerald-700">
+                  <GitBranch className="h-3 w-3 shrink-0" />
+                  <span className="truncate">{member.branchName}</span>
+                </div>
+                {member.worktreeMerged && (
+                  <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+                    <Check className="h-2.5 w-2.5" /> 已合并
+                  </span>
+                )}
               </div>
+              {isLive && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleDiff()}
+                    className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                  >
+                    <FileDiff className="h-3 w-3" />
+                    <span>{diffOpen ? "收起 Diff" : "查看 Diff"}</span>
+                  </button>
+                  {!member.worktreeMerged && (
+                    <button
+                      type="button"
+                      disabled={merging}
+                      onClick={() => void handleMergeBranch()}
+                      className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50/70 px-2 py-0.5 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-40 cursor-pointer"
+                    >
+                      <GitMerge className="h-3 w-3" />
+                      <span>{merging ? "合并中..." : "合并分支"}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+              {diffOpen && (
+                <pre className="max-h-40 overflow-auto rounded-lg border border-zinc-200 bg-zinc-950 p-2 font-mono text-[10px] leading-relaxed text-zinc-200">
+                  {diffLoading ? "加载 Diff 中..." : diffText}
+                </pre>
+              )}
+            </div>
+          )}
+          {actionMsg && (
+            <div className="rounded-lg bg-zinc-100 px-2 py-1 text-[11px] text-zinc-700">
+              {actionMsg}
             </div>
           )}
         </div>

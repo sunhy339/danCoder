@@ -281,6 +281,10 @@ describe("TeamAutonomousCoordinator (cc-haha autonomous teammate loop)", () => {
     expect(spawned[0]!.task).toContain(t3.id);
     expect(spawned[0]!.task).toContain("后端 17 个文件");
     expect(spawned[0]!.task).toContain("前端 16 个文件");
+
+    // Member model override normalizes @mention & case
+    hub.setMemberModel("@Verifier", "gpt-6-fast");
+    expect(hub.getMemberModel("verifier")).toBe("gpt-6-fast");
     coord.dispose();
   });
 });
