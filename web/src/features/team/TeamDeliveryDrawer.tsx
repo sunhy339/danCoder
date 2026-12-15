@@ -153,10 +153,12 @@ export const TeamDeliveryDrawer: React.FC<TeamDeliveryDrawerProps> = ({
     }
   };
 
+  const isElectron = Boolean(window.dancoderDesktop?.isElectron);
+
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/25 backdrop-blur-[1px]">
       <div className="flex h-full w-full max-w-[540px] flex-col border-l border-zinc-200 bg-zinc-50 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-zinc-200 bg-white px-4 py-3">
+        <div className={`flex items-center justify-between border-b border-zinc-200 bg-white px-4 pb-3 ${isElectron ? "pt-10" : "pt-3"}`}>
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4 text-emerald-600" />
             <div>

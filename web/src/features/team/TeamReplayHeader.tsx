@@ -9,8 +9,10 @@ const SPEEDS = [0.5, 1, 2, 4] as const;
 
 function fmtDuration(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
-  const m = Math.floor(s / 60);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
   const r = s % 60;
+  if (h > 0) return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
   return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
 }
 
@@ -70,7 +72,9 @@ export const TeamReplayHeader: React.FC<TeamReplayHeaderProps> = ({
   const blockedCount = stage.blockedTasks;
   const pendingReadyCount = stage.pendingReadyTasks;
 
+  const isElectron = Boolean(window.dancoderDesktop?.isElectron);
   const isLive = snapshot?.source === "live";
+  const isActivelyRunning = Boolean(snapshot?.stats.isRunning);
   const stageLabel = stage.label;
   const [showHistoryScrubber, setShowHistoryScrubber] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -78,17 +82,18 @@ export const TeamReplayHeader: React.FC<TeamReplayHeaderProps> = ({
   const followingLive = Boolean(isLive && !isReplaying && !showHistoryScrubber);
 
   useEffect(() => {
-    if (!followingLive) return;
+    if (!followingLive || !isActivelyRunning) return;
     const t = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(t);
-  }, [followingLive]);
+  }, [followingLive, isActivelyRunning]);
 
   const maxIdx = Math.max(0, frames.length - 1);
   const clampedIdx = Math.min(Math.max(0, replayIndex), maxIdx);
   const currentFrame = frames[clampedIdx];
   const lastFrame = frames[maxIdx];
   const startMs = Date.parse(snapshot?.team.createdAt || "") || nowMs;
-  const liveElapsedSec = Math.max(0, Math.floor((nowMs - startMs) / 1000));
+  const refEndMs = isActivelyRunning ? nowMs : (Date.parse(String(snapshot?.generatedAt || "")) || nowMs);
+  const liveElapsedSec = Math.max(0, Math.floor((refEndMs - startMs) / 1000));
   const currentSec = currentFrame?.elapsedSec ?? 0;
   const totalSec = lastFrame?.elapsedSec ?? liveElapsedSec;
   const clockStr = followingLive
@@ -109,17 +114,17 @@ export const TeamReplayHeader: React.FC<TeamReplayHeaderProps> = ({
   return (
     <div className="border-b border-zinc-200/80 bg-white">
       {/* Top back bar matching cc-haha's full-screen workbench */}
-      <div className="flex items-center justify-between border-b border-zinc-100 px-5 py-1.5">
+      <div className={`flex items-center justify-between gap-3 border-b border-zinc-100 py-1.5 pl-5 ${isElectron ? "electron-drag pr-[152px]" : "pr-5"}`}>
         <button
           type="button"
           onClick={onClose}
-          className="inline-flex items-center gap-1.5 rounded-lg px-2 py-0.5 text-[12px] font-medium text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
+          className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-0.5 text-[12px] font-medium text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer ${isElectron ? "electron-no-drag" : ""}`}
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           <span>返回会话</span>
         </button>
 
-        <div className="flex items-center gap-2">
+        <div className={`flex min-w-0 items-center gap-2 ${isElectron ? "electron-no-drag" : ""}`}>
           <TeamCostPopover snapshot={snapshot} />
           {isLive && onOpenDelivery && isolatedBranchCount > 0 && (
             <button

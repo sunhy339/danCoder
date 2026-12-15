@@ -127,14 +127,29 @@ export const SubagentDetailView: React.FC<{
     const load = async () => {
       try {
         const res = await fetch(`/api/subagents/${encodeURIComponent(subagentId)}`);
-        const data = (await res.json()) as { detail?: SubagentDetailData };
-        if (!cancelled && data.detail) {
-          setDetail(data.detail);
-          setLoading(false);
-          if (data.detail.worktreePath || data.detail.branchName) {
-            void fetchWorktreeDiff();
+        if (!res.ok) {
+          if (!cancelled) {
+            setLoading(false);
+            if (timer) {
+              clearInterval(timer);
+              timer = null;
+            }
           }
-          if (data.detail.status !== "running" && timer) {
+          return;
+        }
+        const data = (await res.json()) as { detail?: SubagentDetailData };
+        if (!cancelled) {
+          setLoading(false);
+          if (data.detail) {
+            setDetail(data.detail);
+            if (data.detail.worktreePath || data.detail.branchName) {
+              void fetchWorktreeDiff();
+            }
+            if (data.detail.status !== "running" && timer) {
+              clearInterval(timer);
+              timer = null;
+            }
+          } else if (timer) {
             clearInterval(timer);
             timer = null;
           }
@@ -281,7 +296,7 @@ export const SubagentDetailView: React.FC<{
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className={`flex items-center gap-2 shrink-0 ${window.dancoderDesktop?.isElectron ? "pr-36" : ""}`}>
           <div className="inline-flex rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] p-0.5 text-[12px]">
             <button
               type="button"

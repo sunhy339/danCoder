@@ -141,6 +141,7 @@ export const TeamMemberChatView: React.FC<TeamMemberChatViewProps> = ({
   onRefresh,
   onSendMemberMessage,
 }) => {
+  const isElectron = Boolean(window.dancoderDesktop?.isElectron);
   const [steerInput, setSteerInput] = useState("");
   const [steerFeedback, setSteerFeedback] = useState<string | null>(null);
 
@@ -165,8 +166,8 @@ export const TeamMemberChatView: React.FC<TeamMemberChatViewProps> = ({
   return (
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white">
       {/* Subagent Header */}
-      <div className="flex items-start justify-between gap-3 border-b border-zinc-200/75 px-5 py-3">
-        <div className="flex min-w-0 items-start gap-3">
+      <div className={`flex items-start justify-between gap-3 border-b border-zinc-200/75 py-3 pl-5 ${isElectron && showBackButton ? "electron-drag pr-[152px]" : "pr-5"}`}>
+        <div className={`flex min-w-0 items-start gap-3 ${isElectron && showBackButton ? "electron-no-drag" : ""}`}>
           {showBackButton && onBack && (
             <button
               type="button"
@@ -209,7 +210,7 @@ export const TeamMemberChatView: React.FC<TeamMemberChatViewProps> = ({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className={`flex shrink-0 items-center gap-1.5 ${isElectron && showBackButton ? "electron-no-drag" : ""}`}>
           {showDetailToggle && onToggleDetail && (
             <button
               type="button"
