@@ -39,6 +39,7 @@ import {
   applyTemplateToScene,
   createPairRaceWindows,
   createSpatialWindow,
+  exportSpatialCanvasAsWorkflow,
   type CanvasApplyMode,
   type PlannedLeadTask,
 } from "./spatialSceneOps";
@@ -60,7 +61,7 @@ const edgeTypes = { deletable: DeletableEdge };
 
 interface SpatialWorkspaceInnerProps {
   workspaceRoot?: string;
-  onSwitchClassic: () => void;
+  onSwitchClassic: (workflowId?: string) => void;
 }
 
 const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspaceRoot, onSwitchClassic }) => {
@@ -493,6 +494,15 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
     setRfNodes(computedNodes);
   }, [computedNodes, setRfNodes]);
 
+  const handleSaveAsWorkflow = useCallback(async () => {
+    const res = await exportSpatialCanvasAsWorkflow(windowsRef.current, edgesRef.current);
+    if (res.ok === false) {
+      setBannerWarning(res.error);
+      return;
+    }
+    onSwitchClassic(res.workflowId);
+  }, [onSwitchClassic]);
+
   const runningCount = windows.filter((w) => w.status === "running").length;
   const runningNow = runningCount > 0;
   const pendingTemplate = pendingTemplateId ? SPATIAL_TEMPLATES.find((t) => t.id === pendingTemplateId) : null;
@@ -502,6 +512,8 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
       <SpatialToolbar
         workspaceRoot={effectiveWorkspace}
         runningCount={runningCount}
+        windowCount={windows.length}
+        edgeCount={edges.length}
         onPickWorkspace={() => void handlePickWorkspace()}
         onRunCanvas={handleRunCanvas}
         onStopAll={handleStopAll}
@@ -510,7 +522,8 @@ const SpatialWorkspaceInner: React.FC<SpatialWorkspaceInnerProps> = ({ workspace
         onLaunchPairRace={handleLaunchPairRace}
         onLeadDecompose={handleLeadDecompose}
         onTidyLayout={handleTidyLayout}
-        onSwitchClassic={onSwitchClassic}
+        onSaveAsWorkflow={handleSaveAsWorkflow}
+        onSwitchClassic={() => onSwitchClassic()}
       />
 
       <SpatialWorkspaceBanners
