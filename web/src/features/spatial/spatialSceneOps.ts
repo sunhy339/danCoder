@@ -184,8 +184,15 @@ export function findCanvasEntryRunTargets(
   return targets;
 }
 
+export function acceptanceIssue(w: SpatialWindowState) {
+  const rule = w.acceptance;
+  if (rule && (typeof rule.value !== 'string' || !(rule.mode === 'json' || (rule.mode === 'exact' && rule.value.trim())))) {
+    return `请为「${w.title}」填写有效的输出验收规则。`;
+  }
+}
+
 export interface SpatialCanvasIssue {
-  code: "running" | "duplicate-id" | "invalid-endpoint" | "no-entry" | "cycle" | "unreachable";
+  code: "acceptance" | "running" | "duplicate-id" | "invalid-endpoint" | "no-entry" | "cycle" | "unreachable";
   message: string;
   nodeIds: string[];
 }
@@ -202,6 +209,8 @@ export function preflightSpatialCanvas(windows: readonly SpatialWindowState[], e
     }
     byId.set(w.id, w);
     if (w.kind === "agent") {
+      const invalid = acceptanceIssue(w);
+      if (invalid) issues.push({ code: 'acceptance', message: invalid, nodeIds: [w.id] });
       inputs.set(w.id, new Set());
       outputs.set(w.id, new Set());
     }

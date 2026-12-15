@@ -8,7 +8,19 @@ import {
   formatVersionedUpstreamContext,
   markDownstreamStale,
 } from "./spatialConvergence";
+import { acceptanceIssue } from './spatialSceneOps';
 import type { SpatialResultRecord, SpatialWindowState } from "./types";
+
+function rejection(rule: SpatialWindowState['acceptance'], output: string): string | undefined {
+  if (!rule) return;
+  if (rule.mode === 'exact') return output === rule.value.trim() ? undefined : '回复与期望文本不符，请重新核对输入、单位和计算过程。';
+  const fields = rule.value.split(',').map(s => s.trim()).filter(Boolean);
+  try {
+    const parsed = JSON.parse(output);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && fields.every(k => Object.hasOwn(parsed, k))) return;
+  } catch { /* Report the same requirement for malformed and incomplete objects. */ }
+  return `请仅返回合法 JSON 对象${fields.length ? `，必须包含字段：${fields.join(', ')}` : ''}。`;
+}
 
 interface UseSpatialRunnerParams {
   workspaceRoot: string;
@@ -66,6 +78,8 @@ export function useSpatialRunner({ workspaceRoot, windowsRef, edgesRef, setWindo
   const runPromptInWindow = useCallback(async (id: string, prompt: string, opts?: SpatialRunOptions) => {
     const target = windowsRef.current.find(w => w.id === id);
     if (!target || target.kind !== "agent" || target.status === "running" || controllers.current.has(id)) return;
+    const invalid = acceptanceIssue(target);
+    if (invalid) return onWarning(invalid);
     const round = opts?.round;
     if (round && (!Object.hasOwn(round.runIds, id) || round.started.has(id))) return;
 
@@ -126,19 +140,42 @@ export function useSpatialRunner({ workspaceRoot, windowsRef, edgesRef, setWindo
       }));
     };
     try {
-      const res = await fetch("/api/spatial/run", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({
-          workspaceRoot, windowId: id, agent: target.agent, prompt, runId, attempt, upstreamContext,
-          isolateWorktree: target.isolateWorktree, worktreePath: target.worktreePath, worktreeBranch: target.worktreeBranch,
-        }),
-      });
-      const json = await res.json();
-      if (!active()) return;
-      if (!res.ok || !json.ok) {
-        fail(json.error || `执行失败 (HTTP ${res.status})`, json);
+      const request = async (instruction: string, correction = false) => {
+        const res = await fetch("/api/spatial/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            workspaceRoot, windowId: id, agent: target.agent, prompt: instruction, runId: correction ? `${runId}_repair` : runId, attempt, upstreamContext,
+            isolateWorktree: target.isolateWorktree, worktreePath: target.worktreePath, worktreeBranch: target.worktreeBranch,
+          }),
+        });
+        const data = await res.json();
+        if (!active()) return;
+        if (!res.ok || !data.ok) {
+          fail(data.error || `执行失败 (HTTP ${res.status})`, data);
+          return;
+        }
+        return data;
+      };
+      let json = await request(prompt);
+      if (!json || !active()) return;
+      const check = () => json.contractOutcome === 'stuck' ? undefined : rejection(target.acceptance, String(json.output ?? '').trim());
+      let reason = check();
+      if (reason && target.acceptance?.retry === true) {
+        const at = Date.now();
+        const content = `验收失败，正在重试（1/1）：${reason}\n首次回复：${String(json.output ?? '').slice(0, 1000)}`;
+        const { worktreePath, worktreeBranch } = json;
+        updateWindows(prev => prev.map(w => !isCurrent(w) ? w : {
+          ...w, worktreePath: worktreePath ?? w.worktreePath, worktreeBranch: worktreeBranch ?? w.worktreeBranch,
+          messages: [...w.messages, { id: `m_${at}_repair`, role: 'system', content, at }],
+        }));
+        json = await request(`${prompt}\n\n上一次验收失败：${reason}请检查已有成果，只修正错误，不重复已完成的操作。`, true);
+        if (!json || !active()) return;
+        reason = check();
+      }
+      if (reason) {
+        fail(`输出验收失败：${reason}\n实际回复：${String(json.output ?? '').slice(0, 1000)}`, json);
         return;
       }
       const output = String(json.output ?? "").trim() || "(无文本输出)";

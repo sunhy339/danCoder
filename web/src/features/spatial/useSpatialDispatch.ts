@@ -38,7 +38,7 @@ export function useSpatialDispatch(opts: {
         }
         return;
       }
-      if (!source.lastOutput) return;
+      if (!source.lastOutput || source.status !== 'done' || source.stale) return;
       const targets = edgesRef.current.filter((e) => e.source === sourceId).map((e) => e.target);
       for (const tid of targets) {
         const ev = evaluateConvergence({

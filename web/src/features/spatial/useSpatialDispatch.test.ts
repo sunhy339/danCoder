@@ -25,12 +25,12 @@ function dep(source: string, target: string): Edge {
 }
 
 function harness(windows: SpatialWindowState[], edges: Edge[], validateAgents?: () => string) {
-  const requests: { windowId: string; upstreamContext: string; workspaceRoot: string; signal: AbortSignal; finish: () => Promise<void> }[] = [];
+  const requests: { windowId: string; upstreamContext: string; workspaceRoot: string; signal: AbortSignal; finish: (output?: string) => Promise<void> }[] = [];
   vi.stubGlobal("fetch", vi.fn((_url, { body, signal }) => new Promise(resolve => {
     const data = JSON.parse(body);
-    requests.push({ ...data, signal, finish: async () => {
+    requests.push({ ...data, signal, finish: async (output = `result-${data.windowId}`) => {
       // Simulate a transport that still delivers a successful response after cancellation.
-      resolve({ ok: true, json: async () => ({ ok: true, output: `result-${data.windowId}` }) });
+      resolve({ ok: true, json: async () => ({ ok: true, output }) });
       await new Promise(done => setTimeout(done, 0));
     } });
   })));
@@ -44,6 +44,49 @@ function harness(windows: SpatialWindowState[], edges: Edge[], validateAgents?: 
 }
 
 describe("canvas dispatch", () => {
+  it('preflights empty expectations before any node runs', () => {
+    const h = harness([agent('A'),agent('B',{acceptance:{mode:'exact',value:' ',retry:false}})],[]);
+    h.handleRunCanvas();
+    expect(h.calls()).toEqual([]);
+    expect(h.onWarning).toHaveBeenCalledWith(expect.stringContaining('验收'));
+  });
+  const price = (retry: boolean) => agent('B', { acceptance: { mode: 'exact', value: 'GROSS=945', retry } });
+  it('rejects incorrect totals before handoff and retries only when enabled', async () => {
+    for (const retry of [false, true]) {
+      const h = harness([price(retry), agent('D')], [dep('B','D')]);
+      h.handleRunCanvas();
+      await h.requests[0].finish('GROSS=9450');
+      if (retry) await h.requests[1].finish('GROSS=9450');
+      expect(h.calls()).toEqual(retry ? ['B','B'] : ['B']);
+      expect(h.windowsRef.current[0].status).toBe('error');
+    }
+  });
+  it('hands off only the corrected output once', async () => {
+    const h = harness([price(true), agent('D')], [dep('B','D')]);
+    h.handleRunCanvas();
+    await h.requests[0].finish('GROSS=9450');
+    await h.requests[1].finish('GROSS=945');
+    expect(h.calls()).toEqual(['B','B','D']);
+    expect(h.requests[2].upstreamContext).toContain('GROSS=945');
+    expect(h.requests[2].upstreamContext).not.toContain('9450');
+  });
+  it('blocks missing JSON fields, arrays and malformed results', async () => {
+    for (const output of ['{}','[]','invalid','{"total":0}']) {
+      const h = harness([agent('B',{ acceptance: {mode:'json',value:'total',retry:false} }),agent('D')],[dep('B','D')]);
+      h.handleRunCanvas();
+      await h.requests[0].finish(output);
+      expect(h.calls()).toEqual(output.includes('total') ? ['B','D'] : ['B']);
+    }
+  });
+  it('cancels a repair without releasing downstream nodes', async () => {
+    const h = harness([price(true),agent('D')],[dep('B','D')]);
+    h.handleRunCanvas();
+    await h.requests[0].finish('wrong');
+    h.handleStopAll();
+    await h.requests[1].finish('GROSS=945');
+    expect(h.calls()).toEqual(['B','B']);
+    expect(h.windowsRef.current[0].status).toBe('cancelled');
+  });
   it("starts both legacy and explicit context-only agents, even in a context cycle", async () => {
     const edges = [{ id: "ab", source: "a", target: "b" }, { id: "ba", source: "b", target: "a", data: { edgeKind: "context" } }];
     const h = harness([agent("a"), agent("b")], edges);
