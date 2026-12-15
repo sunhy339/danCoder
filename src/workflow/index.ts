@@ -10,6 +10,7 @@ export * from "./toolFactory.js";
 export * from "./executorRegistry.js";
 export * from "./worktreeIsolation.js";
 export * from "./worktreeVerification.js";
+export * from "./integrationWorktree.js";
 export * from "./resultContract.js";
 export * from "./nodeExecutionRuntime.js";
 export * from "./spatialRunStore.js";

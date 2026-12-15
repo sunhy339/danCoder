@@ -1,9 +1,11 @@
 import path from "node:path";
 import {
+  createIntegrationCopy,
   inspectWorktreeDiff,
   mergeWorktreeBranch,
   removeWorkflowWorktree,
   runWorktreeVerification,
+  safeApplyWorktreeBranch,
   type VerificationCommandSpec,
 } from "../../workflow/index.js";
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
@@ -58,6 +60,34 @@ export async function handleWorkflowWorktreeRoutes(ctx: RouteContext): Promise<b
       requiredFiles,
     });
     sendJson(res, 200, { ok: true, report });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/workflow/worktree/integrate") {
+    const body = await readJsonBody(req);
+    const branches = Array.isArray(body.branches)
+      ? (body.branches as unknown[]).map((b) => String(b ?? "").trim()).filter(Boolean)
+      : [];
+    if (branches.length === 0) {
+      sendJson(res, 400, { ok: false, error: "请至少提供一个待集成的成员分支" });
+      return true;
+    }
+    const baseCommit = typeof body.baseCommit === "string" ? body.baseCommit.trim() : undefined;
+    const result = createIntegrationCopy(workspaceRoot, branches, { baseCommit });
+    sendJson(res, result.status === "error" ? 400 : result.status === "conflicted" ? 409 : 200, result);
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/workflow/worktree/safe-apply") {
+    const body = await readJsonBody(req);
+    const branch = String(body.branch ?? "").trim();
+    const expectedBaseCommit = typeof body.expectedBaseCommit === "string" ? body.expectedBaseCommit.trim() : undefined;
+    const result = safeApplyWorktreeBranch({
+      repoRoot: workspaceRoot,
+      branch,
+      expectedBaseCommit,
+    });
+    sendJson(res, result.code, result);
     return true;
   }
 
