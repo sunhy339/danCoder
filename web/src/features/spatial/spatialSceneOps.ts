@@ -259,24 +259,25 @@ export async function exportSpatialCanvasAsWorkflow(
       .filter((e) => e.target === w.id && agentIds.has(e.source))
       .map((e) => e.source);
     const lastUserMsg = [...w.messages].reverse().find((m) => m.role === "user")?.content;
-    const prompt = lastUserMsg || notePrompt || `执行「${w.title}」任务`;
+    const promptTemplate = lastUserMsg || notePrompt || `执行「${w.title}」任务`;
     return {
       id: w.id,
       name: w.title,
       kind: "agent" as const,
       agent: w.agent,
-      prompt,
+      promptTemplate,
       dependsOn,
       isolateWorktree: Boolean(w.isolateWorktree),
-      position: w.position,
     };
   });
 
   const stamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const idSlug = `spatial-${Date.now().toString(36)}`;
   const res = await fetch("/api/acp/workflows", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
+      id: idSlug,
       name: `空间画布沉淀 · ${stamp}`,
       description: `由空间指挥台 ${agentWindows.length} 个 Agent 窗口一键沉淀生成`,
       nodes,
