@@ -145,9 +145,8 @@ export class SubagentRunner {
     this.autonomousCoordinator = new TeamAutonomousCoordinator({
       teamHub: this.teamHub, isTeamModeEnabled: () => true,
       listActiveSummaries: () => [...this.agents.values()].map((a) => ({ id: a.id, role: a.role, status: a.status })),
-      canWakeAgent: (id) => { const r = this.agents.get(id); return Boolean(r && !r.activePromise && r.status !== "running"); },
-      wakeAgent: (id, prompt) => this.sendFollowUp(id, prompt, { background: true }),
-    }); }
+      canWakeAgent: (id) => { const r = this.agents.get(id); return Boolean(r && !r.activePromise && r.status !== "running"); }, wakeAgent: (id, prompt) => this.sendFollowUp(id, prompt, { background: true }),
+      spawnTeammate: async ({ name, role, task }) => { const t = this.createTools().find((x) => x.name === "delegate_subagent"); if (t) await t.execute({ name, role, task, background: true, read_only: false }, { workspaceRoot: this.deps.config.workspaceRoot, sessionId: "team-auto", abortSignal: new AbortController().signal, sandbox: undefined as never }); }, }); }
 
   private createWorktree(agentId: string): { worktreePath: string; branchName: string } | { error: string } {
     const root = this.deps.config.workspaceRoot;

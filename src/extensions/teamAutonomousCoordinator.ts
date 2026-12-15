@@ -6,6 +6,7 @@ export interface AutonomousTeammateRuntime {
   listActiveSummaries(): Array<{ id: string; role: string; status: string }>;
   canWakeAgent(agentId: string): boolean;
   wakeAgent(agentId: string, prompt: string): Promise<{ ok: boolean; output?: string }>;
+  spawnTeammate?: (opts: { name: string; role: string; task: string }) => Promise<void>;
 }
 
 export function buildTeammatePromptAddendum(
@@ -60,6 +61,7 @@ function formatClaimedTaskPrompt(task: SharedTaskItem): string {
 export class TeamAutonomousCoordinator {
   private readonly exitedAgents = new Set<string>();
   private readonly wakingAgents = new Set<string>();
+  private readonly spawningOwners = new Set<string>();
   private readonly idleNotifiedAgents = new Set<string>();
   private readonly unsubscribe: () => void;
 
@@ -97,8 +99,26 @@ export class TeamAutonomousCoordinator {
       }
 
       if (ev.type === "task_updated" && ev.newlyUnlocked.length > 0) {
-        // Upstream task completed & unlocked downstream tasks — wake idle teammates to claim them
-        for (const s of this.runtime.listActiveSummaries()) {
+        const activeSummaries = this.runtime.listActiveSummaries();
+        // 1. Auto-spawn designated owners for newly unlocked downstream tasks if not yet spawned
+        if (this.runtime.spawnTeammate) {
+          for (const task of ev.newlyUnlocked) {
+            const owner = task.owner?.trim();
+            if (!owner) continue;
+            const ownerLower = owner.toLowerCase();
+            if (ownerLower === "coordinator" || ownerLower === "team-lead") continue;
+            const exists = activeSummaries.some((s) => s.id.toLowerCase() === ownerLower);
+            if (exists || this.spawningOwners.has(ownerLower)) continue;
+            this.spawningOwners.add(ownerLower);
+            const unreadPeerMsgs = this.runtime.teamHub.readInbox(owner, { unreadOnly: true, markAsRead: true });
+            const peerContext = unreadPeerMsgs.length > 0 ? `\n\n上游队友发来的消息：\n${formatMessagesAsXml(unreadPeerMsgs)}` : "";
+            const spawnPrompt = `${formatClaimedTaskPrompt(task)}${peerContext}`;
+            void this.runtime.spawnTeammate({ name: owner, role: "general-purpose", task: spawnPrompt })
+              .finally(() => { this.spawningOwners.delete(ownerLower); });
+          }
+        }
+        // 2. Wake already-existing idle teammates to claim any remaining unlocked tasks
+        for (const s of activeSummaries) {
           if (s.status !== "running") {
             void this.tryAutoClaimAndWake(s.id);
           }

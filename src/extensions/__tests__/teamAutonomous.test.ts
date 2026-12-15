@@ -248,4 +248,39 @@ describe("TeamAutonomousCoordinator (cc-haha autonomous teammate loop)", () => {
     expect(woke[0]!.prompt).toContain('teammate_id="backend-fix"');
     coord.dispose();
   });
+
+  it("auto-spawns designated owner with unread peer messages when downstream task unlocks", async () => {
+    const hub = new TeamCollaborationHub();
+    const t1 = hub.createTask({ title: "后端实现", owner: "backend" });
+    const t2 = hub.createTask({ title: "前端实现", owner: "frontend" });
+    const t3 = hub.createTask({ title: "汇总验收", owner: "verifier", dependsOn: [t1.id, t2.id] });
+    const spawned: Array<{ name: string; role: string; task: string }> = [];
+
+    const coord = new TeamAutonomousCoordinator({
+      teamHub: hub,
+      isTeamModeEnabled: () => true,
+      listActiveSummaries: () => [
+        { id: "backend", role: "explore", status: "done" },
+        { id: "frontend", role: "explore", status: "done" },
+      ],
+      canWakeAgent: () => false,
+      wakeAgent: async () => ({ ok: false }),
+      spawnTeammate: async (opts) => { spawned.push(opts); },
+    });
+
+    hub.postMessage({ from: "backend", to: "verifier", body: "后端 17 个文件" });
+    hub.updateTask(t1.id, { status: "done" }, "backend");
+    expect(spawned).toHaveLength(0); // still waiting on t2
+
+    hub.postMessage({ from: "frontend", to: "verifier", body: "前端 16 个文件" });
+    hub.updateTask(t2.id, { status: "done" }, "frontend");
+    await new Promise((r) => setTimeout(r, 10));
+
+    expect(spawned).toHaveLength(1);
+    expect(spawned[0]!.name).toBe("verifier");
+    expect(spawned[0]!.task).toContain(t3.id);
+    expect(spawned[0]!.task).toContain("后端 17 个文件");
+    expect(spawned[0]!.task).toContain("前端 16 个文件");
+    coord.dispose();
+  });
 });
