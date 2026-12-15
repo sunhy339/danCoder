@@ -19,6 +19,8 @@ import { SPATIAL_TEMPLATES } from "./spatialTemplates";
 interface SpatialToolbarProps {
   workspaceRoot?: string;
   runningCount?: number;
+  windowCount?: number;
+  edgeCount?: number;
   onPickWorkspace: () => void;
   onRunCanvas: () => void;
   onStopAll: () => void;
@@ -27,12 +29,15 @@ interface SpatialToolbarProps {
   onLaunchPairRace: (prompt: string) => void;
   onLeadDecompose: (goal: string) => Promise<void>;
   onTidyLayout: () => void;
+  onSaveAsWorkflow?: () => Promise<void>;
   onSwitchClassic: () => void;
 }
 
 export const SpatialToolbar: React.FC<SpatialToolbarProps> = ({
   workspaceRoot,
   runningCount = 0,
+  windowCount = 0,
+  edgeCount = 0,
   onPickWorkspace,
   onRunCanvas,
   onStopAll,
@@ -41,8 +46,9 @@ export const SpatialToolbar: React.FC<SpatialToolbarProps> = ({
   onLaunchPairRace,
   onLeadDecompose,
   onTidyLayout,
-  onSwitchClassic,
+  onSaveAsWorkflow,
 }) => {
+  const [savingDag, setSavingDag] = useState(false);
   const workspaceLabel = workspaceRoot
     ? workspaceRoot.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || workspaceRoot
     : "未绑定目录";
@@ -115,29 +121,32 @@ export const SpatialToolbar: React.FC<SpatialToolbarProps> = ({
             <Wand2 className="h-3.5 w-3.5" /> Lead 拆解
           </button>
 
-          <button
-            type="button"
-            onClick={() => onAddWindow("agent")}
-            className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-          >
-            <Plus className="h-3.5 w-3.5" /> Agent
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onAddWindow("note")}
-            className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11.5px] font-medium text-zinc-700 hover:bg-amber-50/70 hover:text-amber-900 cursor-pointer"
-          >
-            <StickyNote className="h-3.5 w-3.5 text-amber-600" /> 需求便签
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onAddWindow("terminal")}
-            className="inline-flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-          >
-            <Terminal className="h-3.5 w-3.5" /> 终端
-          </button>
+          <div className="inline-flex items-center rounded-lg border border-zinc-200 bg-white p-0.5">
+            <button
+              type="button"
+              onClick={() => onAddWindow("agent")}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+              title="新建 Agent 窗口 (快捷键 N)"
+            >
+              <Plus className="h-3.5 w-3.5" /> Agent
+            </button>
+            <button
+              type="button"
+              onClick={() => onAddWindow("note")}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-medium text-zinc-700 hover:bg-amber-50 hover:text-amber-900 cursor-pointer"
+              title="新建需求便签"
+            >
+              <StickyNote className="h-3.5 w-3.5 text-amber-600" /> 便签
+            </button>
+            <button
+              type="button"
+              onClick={() => onAddWindow("terminal")}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+              title="新建终端窗口 (快捷键 T)"
+            >
+              <Terminal className="h-3.5 w-3.5" /> 终端
+            </button>
+          </div>
 
           <button
             type="button"
@@ -172,14 +181,31 @@ export const SpatialToolbar: React.FC<SpatialToolbarProps> = ({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={onSwitchClassic}
-          className="pointer-events-auto inline-flex items-center gap-1.5 rounded-xl bg-[var(--dc-pane-surface)]/95 px-3 py-1.5 text-[11.5px] font-medium text-zinc-600 hover:text-zinc-900 cursor-pointer"
-          style={{ boxShadow: "var(--dc-elev-card)" }}
-        >
-          <Workflow className="h-3.5 w-3.5" /> 经典 DAG 流水线
-        </button>
+        <div className="pointer-events-auto flex items-center gap-2">
+          <span className="hidden rounded-lg border border-zinc-200/80 bg-white/90 px-2 py-1 font-mono text-[10.5px] text-zinc-500 tabular-nums lg:inline">
+            {windowCount} 窗口 · {edgeCount} 连线
+          </span>
+          {onSaveAsWorkflow && windowCount > 0 && (
+            <button
+              type="button"
+              disabled={savingDag}
+              onClick={async () => {
+                setSavingDag(true);
+                try {
+                  await onSaveAsWorkflow();
+                } finally {
+                  setSavingDag(false);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-white/95 px-3 py-1.5 text-[11.5px] font-medium text-sky-700 hover:bg-sky-50 disabled:opacity-50 cursor-pointer"
+              style={{ boxShadow: "var(--dc-elev-card)" }}
+              title="将当前空间画布的 Agent 窗口与依赖连线一键沉淀为可复用的经典 DAG 流水线"
+            >
+              <Workflow className="h-3.5 w-3.5" />
+              <span>{savingDag ? "保存中..." : "存为流水线"}</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Lead Auto-Decompose Popover */}

@@ -34,6 +34,7 @@ import {
   applyTemplateToScene,
   createPairRaceWindows,
   createSpatialWindow,
+  exportSpatialCanvasAsWorkflow,
   type CanvasApplyMode,
   type PlannedLeadTask,
 } from "./spatialSceneOps";
@@ -55,7 +56,7 @@ const edgeTypes = { deletable: DeletableEdge };
 
 interface SpatialWorkspaceInnerProps {
   workspaceRoot?: string;
-  onSwitchClassic: () => void;
+  onSwitchClassic: (workflowId?: string) => void;
 }
 
 const SpatialWorkspaceInner: React.FC<Required<SpatialWorkspaceInnerProps> & { onWorkspace: (root: string) => void }> =
@@ -435,6 +436,18 @@ const SpatialWorkspaceInner: React.FC<Required<SpatialWorkspaceInnerProps> & { o
       <SpatialToolbar
         workspaceRoot={effectiveWorkspace}
         runningCount={runningCount}
+        windowCount={windows.length}
+        edgeCount={edges.length}
+        onSaveAsWorkflow={async () => {
+          if (!(await sync.beforeSwitch())) return;
+          try {
+            const result = await exportSpatialCanvasAsWorkflow(windowsRef.current, edgesRef.current);
+            if (result.ok === false) setBannerWarning(result.error);
+            else if (await sync.beforeSwitch()) onSwitchClassic(result.workflowId);
+          } catch {
+            setBannerWarning('保存流水线失败，请检查连接。');
+          }
+        }}
         onPickWorkspace={() => void handlePickWorkspace()}
         onRunCanvas={handleRunCanvas}
         onStopAll={handleStopAll}

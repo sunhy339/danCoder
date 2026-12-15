@@ -23,6 +23,7 @@ import type { HookEngine } from "../tools/hookEngine.js";
 import { PermissionGate } from "../tools/permissionGate.js";
 import { ToolPipeline } from "../tools/toolPipeline.js";
 import { TeamCollaborationHub } from "./teamCollaboration.js";
+import { buildTeammatePromptAddendum, TeamAutonomousCoordinator } from "./teamAutonomousCoordinator.js";
 import { recordUsageEntry } from "../core/usageLedger.js";
 
 export interface SubagentDependencies {
@@ -139,8 +140,13 @@ export class SubagentRunner {
   private limit = () => Math.max(1, Math.min(16, this.deps.config.maxConcurrentSubagents ?? 4));
   private queue = new SubagentQueue(() => this.runningCount() < this.limit());
   readonly teamHub = new TeamCollaborationHub();
-
-  constructor(private readonly deps: SubagentDependencies) {}
+  readonly autonomousCoordinator: TeamAutonomousCoordinator;
+  constructor(private readonly deps: SubagentDependencies) {
+    this.autonomousCoordinator = new TeamAutonomousCoordinator({
+      teamHub: this.teamHub, isTeamModeEnabled: () => true,
+      listActiveSummaries: () => [...this.agents.values()].map((a) => ({ id: a.id, role: a.role, status: a.status })),
+      canWakeAgent: (id) => { const r = this.agents.get(id); return Boolean(r && !r.activePromise && r.status !== "running"); }, wakeAgent: (id, prompt) => this.sendFollowUp(id, prompt, { background: true }),
+      spawnTeammate: async ({ name, role, task }) => { const t = this.createTools().find((x) => x.name === "delegate_subagent"); if (t) await t.execute({ name, role, task, background: true, read_only: false }, { workspaceRoot: this.deps.config.workspaceRoot, sessionId: "team-auto", abortSignal: new AbortController().signal, sandbox: undefined as never }); }, }); }
 
   private createWorktree(agentId: string): { worktreePath: string; branchName: string } | { error: string } {
     const root = this.deps.config.workspaceRoot;
@@ -742,6 +748,7 @@ export class SubagentRunner {
     const roleNamesList = availableRoles.map((r) => r.name).join(", ");
 
     const delegateTool: ToolDefinition<{
+      name?: string;
       role: string;
       task: string;
       read_only?: boolean;
@@ -751,10 +758,11 @@ export class SubagentRunner {
     }> = {
       name: "delegate_subagent",
       description:
-        `Delegate a self-contained subtask to an isolated subagent ONLY when it genuinely adds value. Direct-First rule: for single-stream coding slices, bug fixes, or targeted 1-5 file edits, do the work directly yourself to reuse the main prompt cache and avoid handoff overhead. Use delegate_subagent ONLY when: (1) 2+ independent workstreams can genuinely run in parallel, (2) broad noisy read-only exploration would bloat the main context (use Explore), or (3) independent adversarial Verification or an explicit user/team request calls for it. NEVER spawn a single subagent for a sequential coding task and immediately block waiting on check_subagent. Set use_worktree=true (with read_only=false) to isolate parallel edits in a dedicated git worktree.\n\nAvailable agent roles (prefer exact role names so their specialized prompts, tool guardrails, and model overrides apply):\n${roleCatalogLines}`,
+        `Delegate a self-contained subtask to an isolated subagent ONLY when it genuinely adds value. Direct-First rule: for single-stream coding slices, bug fixes, or targeted 1-5 file edits, do the work directly yourself to reuse the main prompt cache and avoid handoff overhead. Use delegate_subagent ONLY when: (1) 2+ independent workstreams can genuinely run in parallel, (2) broad noisy read-only exploration would bloat the main context (use Explore), or (3) independent adversarial Verification or an explicit user/team request calls for it. NEVER spawn a single subagent for a sequential coding task and immediately block waiting on check_subagent. Always pass a short readable \`name\` (e.g. 'core', 'frontend', 'tester', matching the task board owner) so teammates have consistent human-readable IDs. Set use_worktree=true (with read_only=false) to isolate parallel edits in a dedicated git worktree.\n\nAvailable agent roles (prefer exact role names so their specialized prompts, tool guardrails, and model overrides apply):\n${roleCatalogLines}`,
       readOnly: true,
       riskLevel: "safe",
       schema: z.object({
+        name: z.string().min(1).max(32).optional(),
         role: z.string().min(1).max(60),
         task: z.string().min(1),
         read_only: z.boolean().optional(),
@@ -765,6 +773,7 @@ export class SubagentRunner {
       jsonSchema: {
         type: "object",
         properties: {
+          name: { type: "string", description: "Short unique teammate name (e.g. 'core', 'frontend', 'tester'; letters/digits/hyphens/underscores). Match the task board owner so tasks & messages link cleanly." },
           role: {
             type: "string",
             description: `Agent role name. Prefer a configured role (${roleNamesList}) or provide a concise custom title.`,
@@ -787,7 +796,6 @@ export class SubagentRunner {
         required: ["role", "task"],
       },
       execute: (args, ctx) => this.queue.run(ctx.abortSignal, async () => {
-        const runningCount = this.runningCount();
         const matchedRole = listAllAgentRoles(this.deps.config.workspaceRoot).find(
           (r) =>
             r.id.toLowerCase() === args.role.trim().toLowerCase() ||
@@ -801,7 +809,9 @@ export class SubagentRunner {
         }
         const readOnly = args.read_only ?? matchedRole?.readOnly ?? true;
         const maxSteps = Math.min(args.max_steps ?? 10, 20);
-        const agentId = `sub_${crypto.randomBytes(3).toString("hex")}`;
+        const rawSlug = (args.name ?? "").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
+        let agentId = rawSlug && rawSlug !== "team-lead" && rawSlug !== "coordinator" ? rawSlug : `sub_${crypto.randomBytes(3).toString("hex")}`;
+        if (rawSlug && this.agents.has(agentId)) { let n = 2; while (this.agents.has(`${agentId}-${n}`)) n++; agentId = `${agentId}-${n}`; }
 
         let effectiveWorkspace = this.deps.config.workspaceRoot;
         let worktreePath: string | undefined;
@@ -830,11 +840,12 @@ export class SubagentRunner {
           maxStepsPerTurn: maxSteps,
           permissionMode: readOnly ? "plan" : this.deps.parentPermissionGate.getMode(),
           model:
-            matchedRole?.model && matchedRole.model !== "inherit"
+            this.teamHub.getMemberModel(agentId) ||
+            (matchedRole?.model && matchedRole.model !== "inherit"
               ? matchedRole.model
               : useFastModel
                 ? this.deps.config.fastModel!
-                : this.deps.config.model,
+                : this.deps.config.model),
           reasoningEffort:
             matchedRole?.reasoningEffort && matchedRole.reasoningEffort !== "inherit"
               ? matchedRole.reasoningEffort
@@ -853,23 +864,14 @@ export class SubagentRunner {
           } else if (ev.type === "tool_end") {
             trace.push(`[${ev.isError ? "err" : "ok"} ${ev.durationMs}ms] ${ev.toolName}: ${ev.summary.slice(0, 70)}`);
           } else if (ev.type === "ask_approval") {
-            if (isBackground) {
-              // Background subagents are non-interactive: auto-deny unapproved high-risk actions instead of hanging forever
-              ev.resolve({
-                callId: ev.request.callId,
-                decision: "deny",
-                reason:
-                  "Background subagent cannot prompt for interactive user approval. Switch to read-only inspection or report what needs explicit confirmation.",
-              });
-              return;
-            }
+            // Forward approval requests (including background dev subagents) to parent approval queue like cc-haha
             void this.deps.parentEventBus
               .requestApproval(
                 {
                   ...ev.request,
                   summary: `[subagent:${args.role}] ${ev.request.summary}`,
                 },
-                ctx.abortSignal,
+                args.background ? ac.signal : ctx.abortSignal,
               )
               .then(ev.resolve);
           } else if (ev.type === "ask_continue") {
@@ -894,8 +896,6 @@ export class SubagentRunner {
           matchedRole?.disallowedTools && matchedRole.disallowedTools.length > 0
             ? new Set(matchedRole.disallowedTools.map((t) => t.toLowerCase()))
             : null;
-        const enableTeamTools =
-          Boolean(this.deps.isTeamModeEnabled?.()) || runningCount >= 1;
         const childTools = [
           ...allBuiltin.filter((t) => {
             const lower = t.name.toLowerCase();
@@ -904,7 +904,7 @@ export class SubagentRunner {
             if (allowedSet && !allowedSet.has(lower)) return false;
             return true;
           }),
-          ...(enableTeamTools ? this.teamHub.createTools(agentId) : []),
+          ...this.teamHub.createTools(agentId),
         ];
         const parentMode = this.deps.parentPermissionGate.getMode();
         const effectiveChildMode = readOnly
@@ -934,7 +934,7 @@ export class SubagentRunner {
         const childContext = new ContextManager(
           childConfig,
           [
-            `Subagent Role: ${matchedRole?.name || args.role}${matchedRole?.systemPrompt ? `\nRole Instructions: ${matchedRole.systemPrompt}` : ""}\nYou are running in an isolated subagent context (${readOnly ? "READ-ONLY" : "READ-WRITE"}${worktreePath ? `, isolated git worktree: ${worktreePath}` : ""}). Only inspect local workspace files if the delegated task explicitly concerns the local codebase; for general industry/conceptual research, do NOT read unrelated local files. Focus strictly on the delegated task and return a concise, high-density structured summary (STRICTLY under 100 lines / 1500 words).`,
+            `Subagent Role: ${matchedRole?.name || args.role}${matchedRole?.systemPrompt ? `\nRole Instructions: ${matchedRole.systemPrompt}` : ""}\nYou are running in an isolated subagent context (${readOnly ? "READ-ONLY" : "READ-WRITE"}${worktreePath ? `, isolated git worktree: ${worktreePath}` : ""}). Only inspect local workspace files if the delegated task explicitly concerns the local codebase; for general industry/conceptual research, do NOT read unrelated local files. Focus strictly on the delegated task and return a concise, high-density structured summary (STRICTLY under 100 lines / 1500 words).${buildTeammatePromptAddendum(agentId, this.listSummaries())}`,
           ],
           sharedCacheKey,
         );
@@ -969,6 +969,16 @@ export class SubagentRunner {
         };
         this.agents.set(agentId, record);
         this.persistIndex();
+        this.teamHub.bindDispatchedTask(agentId, args.task);
+        const dispatchMsg = this.teamHub.postMessage({
+          from: "coordinator",
+          to: agentId,
+          topic: "task-dispatch",
+          summary: args.task.replace(/\s+/g, " ").trim().slice(0, 50),
+          protocolType: "task_assignment",
+          body: args.task,
+        });
+        dispatchMsg.readBy.add(agentId);
 
         const runWork = async (): Promise<string> => {
           const onParentAbort = () => ac.abort();
@@ -1054,11 +1064,8 @@ export class SubagentRunner {
                 "</task-notification>",
               ].join("\n");
               try {
-                this.deps.onBackgroundComplete(xml, {
-                  agentId,
-                  role: args.role,
-                  status: record.status,
-                });
+                this.deps.onBackgroundComplete(xml, { agentId, role: args.role, status: record.status });
+                void this.autonomousCoordinator.onTurnFinished({ agentId, role: args.role, status: record.status === "running" ? "done" : record.status, lastOutput: record.lastOutput });
               } catch {
                 // notification callback must not fail subagent cleanup
               }

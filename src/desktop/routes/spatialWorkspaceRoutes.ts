@@ -28,7 +28,9 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
   };
 
   if (method === "GET" && pathname === "/api/spatial/state") {
-    if (!checkProject(new URL(req.url!, "http://localhost").searchParams.get("workspaceRoot"))) return true;
+    const params = ctx.parsedUrl.searchParams;
+    if (!checkProject(params.get('workspaceRoot') ?? params.get('root'))) return true;
+    if (params.has('root') && !checkProject(params.get('root'))) return true;
     const loaded = loadSpatialWorkspaceDiskState(workspace);
     sendJson(res, loaded.error ? 500 : 200, { ok: !loaded.error, workspaceRoot: workspace, ...loaded });
     return true;
@@ -37,8 +39,10 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
   if (method === "PUT" && pathname === "/api/spatial/state") {
     try {
       const body = await readJsonBody(req);
-      if (!checkProject(body.workspaceRoot)) return true;
-      const { windows, edges, expectedUpdatedAt } = body;
+      const root = ctx.parsedUrl.searchParams.get('root');
+      if (root !== null && !checkProject(root)) return true;
+      if (!checkProject(body.workspaceRoot ?? root)) return true;
+      const { windows, edges, expectedUpdatedAt = root !== null ? 0 : undefined } = body;
       if (!Array.isArray(windows) || !Array.isArray(edges) || typeof expectedUpdatedAt !== "number" ||
           !Number.isSafeInteger(expectedUpdatedAt) || expectedUpdatedAt < 0 ||
           windows.some(w => !w || typeof w.id !== "string" || !w.id.trim()) ||

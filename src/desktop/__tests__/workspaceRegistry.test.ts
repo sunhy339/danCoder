@@ -107,6 +107,20 @@ describe("AgentController.switchWorkspace & Bridge /api/workspaces", () => {
     });
 
     try {
+      // Spatial state endpoint enforces stale-project 409 guard when ?root= mismatches active workspace
+      const stateUrl = `${bridge.url}/api/spatial/state?root=${encodeURIComponent(controller.config.workspaceRoot)}`;
+      const emptyScene = { windows: [], edges: [] };
+      expect(
+        (await fetch(stateUrl, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(emptyScene) })).status,
+      ).toBe(200);
+      const getStateRes = await fetch(stateUrl);
+      expect(getStateRes.status).toBe(200);
+      expect((await getStateRes.json()).scene).toEqual(expect.objectContaining(emptyScene));
+      expect((await fetch(`${bridge.url}/api/spatial/state?root=${encodeURIComponent(ws1)}`)).status).toBe(409);
+      expect(
+        (await fetch(`${bridge.url}/api/spatial/state?root=${encodeURIComponent(ws1)}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(emptyScene) })).status,
+      ).toBe(409);
+
       // Active directory and explicitly registered projects are independent.
       const listRes = await fetch(`${bridge.url}/api/workspaces`);
       expect(listRes.status).toBe(200);

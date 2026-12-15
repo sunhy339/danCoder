@@ -3,6 +3,7 @@ import { CornerDownRight, Image as ImageIcon, Pause, Pencil, Repeat, Square, Tar
 import type { AppState, ImageChip, TimelineItem } from "../../types";
 import { ApprovalCard, QuestionCard } from "../../components/chat/ChatCards";
 import { BackgroundTasksStrip } from "../../components/chat/BackgroundTasksStrip";
+import { AgentTeamPill, AgentTeamWorkbenchModal, useTeamWorkbench } from "../team";
 
 export interface ActiveGoalInfo {
   goal: string;
@@ -45,9 +46,55 @@ export const ComposerStatusStrips: React.FC<ComposerStatusStripsProps> = ({
   onSteerNow,
   onEditQueuedSteer,
   onRemoveQueuedSteer,
-}) => (
-  <>
-    {/* Docked Active Goal Loop Strip */}
+}) => {
+  const subagents = state.subagents ?? [];
+  const hasRunningSubagent = subagents.some((s) => s.status === "running");
+  const team = useTeamWorkbench({
+    subagentCount: subagents.length,
+    hasRunningSubagent,
+    chatBusy: Boolean(
+      (state as { runtime?: { coordinatorMode?: boolean } }).runtime?.coordinatorMode,
+    ),
+  });
+
+  return (
+    <>
+      {/* Multi-Agent Team Progress Pill (aligned with cc-haha) */}
+      {team.liveSnapshot && (
+        <AgentTeamPill
+          snapshot={team.liveSnapshot}
+          onOpenReport={() => team.openWorkbench(team.liveSnapshot!.team.name)}
+        />
+      )}
+
+      <AgentTeamWorkbenchModal
+        open={team.modalOpen}
+        onClose={() => team.setModalOpen(false)}
+        snapshot={team.activeSnapshot}
+        timelineFrames={team.timelineFrames}
+        teams={team.teams}
+        selectedTeamName={team.selectedTeamName}
+        selectedAgentId={team.selectedAgentId}
+        transcript={team.transcript}
+        transcriptLoading={team.transcriptLoading}
+        loading={team.loading}
+        error={team.error}
+        actionBusy={team.actionBusy}
+        pendingApprovals={pendingApprovals}
+        onResolveApproval={onResolveApproval}
+        onSelectTeam={team.selectTeam}
+        onSelectAgent={team.selectAgent}
+        onSendMemberMessage={team.sendMemberMessage}
+        onBroadcastMessage={team.broadcastMessage}
+        onCreateTask={team.createTask}
+        onUpdateTaskStatus={team.updateTaskStatus}
+        onAssignTask={team.assignTask}
+        onStopTeam={team.stopTeam}
+        onResumeTeam={team.resumeTeam}
+        onRefresh={team.refresh}
+      />
+
+      {/* Docked Active Goal Loop Strip */}
     {activeGoal &&
       (activeGoal.status === "running" ||
         activeGoal.status === "verifying" ||
@@ -221,4 +268,5 @@ export const ComposerStatusStrips: React.FC<ComposerStatusStripsProps> = ({
       </div>
     )}
   </>
-);
+  );
+};

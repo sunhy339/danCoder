@@ -1,29 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
-  AlertTriangle,
-  ArrowLeft,
-  Bot,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Circle,
-  Code2,
-  Cpu,
-  FolderOpen,
-  GitBranch,
-  GitMerge,
-  History,
-  ListChecks,
-  Loader2,
-  RefreshCw,
-  RotateCcw,
-  Send,
-  Sparkles,
-  Square,
-  Terminal,
-  Trash2,
-  X,
-  XCircle,
+  AlertTriangle, ArrowLeft, Bot, CheckCircle2, ChevronDown, ChevronRight, Circle, Code2,
+  Cpu, FolderOpen, GitBranch, GitMerge, History, ListChecks, Loader2, RefreshCw,
+  RotateCcw, Send, Sparkles, Square, Terminal, Trash2, X, XCircle,
 } from "lucide-react";
 import type { AppState } from "../types";
 import { computePlanProgress, getBlockingStepIds } from "../lib/workbenchUtils";
@@ -35,6 +14,12 @@ import { Hint } from "./ui/tooltip";
 import { Badge, StatusDot } from "./ui/Badge";
 import { ModelBrandIcon } from "./ui/ModelBrandIcon";
 import { useUIStore } from "../stores/uiStore";
+
+interface SubagentMessage {
+  role: string;
+  content: string;
+  toolName?: string;
+}
 
 interface SubagentDetailData {
   id: string;
@@ -51,8 +36,79 @@ interface SubagentDetailData {
   tokens: number;
   trace: string[];
   lastOutput: string;
-  messages: Array<{ role: string; content: string; toolName?: string }>;
+  messages: SubagentMessage[];
 }
+
+const SUBAGENT_TOOL_LABELS: Record<string, string> = {
+  read_file: "读取文件", edit_file: "编辑文件", write_file: "写入文件", list_dir: "查看目录",
+  glob: "查找文件", grep: "搜索内容", search_files: "搜索文件", run_command: "运行命令",
+  run_shell: "运行命令", bash: "运行命令", powershell: "PowerShell",
+  team_task_board: "管理任务", team_post_message: "发送消息", team_read_messages: "读取消息",
+  delegate_subagent: "派发子代理",
+};
+
+type SubagentMessageBlock =
+  | { kind: "message"; entry: SubagentMessage; index: number }
+  | { kind: "tools"; entries: SubagentMessage[]; index: number };
+
+function groupSubagentMessages(messages: SubagentMessage[]): SubagentMessageBlock[] {
+  const blocks: SubagentMessageBlock[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i]!;
+    if (m.role === "user" && i === 0) continue;
+    if (m.role === "assistant" && !m.content.trim()) continue;
+    if (m.role !== "assistant" && m.role !== "tool" && m.role !== "user") continue;
+    if (m.role === "tool") {
+      const prev = blocks[blocks.length - 1];
+      if (prev && prev.kind === "tools") prev.entries.push(m);
+      else blocks.push({ kind: "tools", entries: [m], index: i });
+    } else {
+      blocks.push({ kind: "message", entry: m, index: i });
+    }
+  }
+  return blocks;
+}
+
+const SubagentToolSummaryRow: React.FC<{ entries: SubagentMessage[] }> = ({ entries }) => {
+  const [expanded, setExpanded] = useState(false);
+  const summary = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const e of entries) {
+      const label = SUBAGENT_TOOL_LABELS[(e.toolName || "tool").toLowerCase()] ?? e.toolName ?? "调用工具";
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+    return [...counts.entries()].map(([label, n]) => (n > 1 ? `${label} (${n})` : label)).join("、");
+  }, [entries]);
+
+  return (
+    <div className="my-1.5">
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        className="group inline-flex max-w-full items-center gap-1.5 rounded-lg px-1 py-0.5 text-left text-[12px] text-zinc-500 hover:bg-[var(--dc-hover)] hover:text-zinc-800 cursor-pointer"
+      >
+        <span className="truncate">{summary}</span>
+        <span className="shrink-0 text-[11px] text-zinc-400 tabular-nums">· {entries.length} 步</span>
+        {expanded ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" />}
+      </button>
+      {expanded && (
+        <div className="mt-2 space-y-2 border-l-2 border-zinc-200 pl-3">
+          {entries.map((entry, idx) => (
+            <div key={idx} className="rounded-lg border border-zinc-200/70 bg-zinc-50/80 px-3 py-2 font-mono text-[11px] text-zinc-600">
+              <div className="mb-1 text-[10.5px] font-semibold text-zinc-500">
+                {SUBAGENT_TOOL_LABELS[(entry.toolName || "").toLowerCase()] ?? entry.toolName ?? "tool"}
+                {entry.toolName ? ` · ${entry.toolName}` : ""}
+              </div>
+              <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed">
+                {entry.content.length > 4000 ? `${entry.content.slice(0, 4000)}\n...(已截断，共 ${entry.content.length} 字)` : entry.content}
+              </pre>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
 
 interface SubagentWorktreeDiffData {
   available: boolean;
@@ -220,16 +276,9 @@ export const SubagentDetailView: React.FC<{
     }
   };
 
-  const durSec = detail
-    ? (((detail.finishedAt ?? Date.now()) - detail.startedAt) / 1000).toFixed(1)
-    : "—";
-
-  const statusLabel =
-    detail?.status === "running"
-      ? "运行中"
-      : detail?.status === "done"
-        ? "已完成"
-        : "已停止";
+  const messageBlocks = useMemo(() => groupSubagentMessages(detail?.messages ?? []), [detail?.messages]);
+  const durSec = detail ? (((detail.finishedAt ?? Date.now()) - detail.startedAt) / 1000).toFixed(1) : "—";
+  const statusLabel = detail?.status === "running" ? "运行中" : detail?.status === "done" ? "已完成" : "已停止";
 
   return (
     <div className="flex h-full flex-col bg-[var(--dc-bg)]">
@@ -354,25 +403,12 @@ export const SubagentDetailView: React.FC<{
                     {wtDiff?.available && detail.status !== "running" && (
                       <div className="flex items-center gap-2">
                         {wtDiff.hasChanges && (
-                          <button
-                            type="button"
-                            onClick={() => setShowDiffBody((v) => !v)}
-                            className="rounded-lg border border-[var(--dc-border)] px-2.5 py-1 text-[11.5px] font-medium text-zinc-600 hover:bg-[var(--dc-hover)] cursor-pointer"
-                          >
+                          <button type="button" onClick={() => setShowDiffBody((v) => !v)} className="rounded-lg border border-[var(--dc-border)] px-2.5 py-1 text-[11.5px] font-medium text-zinc-600 hover:bg-[var(--dc-hover)] cursor-pointer">
                             {showDiffBody ? "收起 Diff" : `查看 Diff (${wtDiff.changedFiles.length})`}
                           </button>
                         )}
-                        <button
-                          type="button"
-                          disabled={wtBusy !== null}
-                          onClick={() => void handleMergeWorktree()}
-                          className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
-                        >
-                          {wtBusy === "merge" ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          ) : (
-                            <GitMerge className="h-3 w-3" />
-                          )}
+                        <button type="button" disabled={wtBusy !== null} onClick={() => void handleMergeWorktree()} className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer">
+                          {wtBusy === "merge" ? <Loader2 className="h-3 w-3 animate-spin" /> : <GitMerge className="h-3 w-3" />}
                           <span>一键合入主分支</span>
                         </button>
                         <button
@@ -380,17 +416,9 @@ export const SubagentDetailView: React.FC<{
                           disabled={wtBusy !== null}
                           onClick={() => void handleDiscardWorktree()}
                           onMouseLeave={() => setConfirmDiscard(false)}
-                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium cursor-pointer disabled:opacity-50 ${
-                            confirmDiscard
-                              ? "border-rose-300 bg-rose-50 text-rose-700"
-                              : "border-[var(--dc-border)] text-zinc-500 hover:bg-[var(--dc-hover)] hover:text-rose-600"
-                          }`}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium cursor-pointer disabled:opacity-50 ${confirmDiscard ? "border-rose-300 bg-rose-50 text-rose-700" : "border-[var(--dc-border)] text-zinc-500 hover:bg-[var(--dc-hover)] hover:text-rose-600"}`}
                         >
-                          {wtBusy === "discard" ? (
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                          ) : (
-                            <Trash2 className="h-3 w-3" />
-                          )}
+                          {wtBusy === "discard" ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}
                           <span>{confirmDiscard ? "确认丢弃？" : "丢弃"}</span>
                         </button>
                       </div>
@@ -400,28 +428,15 @@ export const SubagentDetailView: React.FC<{
                   {wtDiff?.available && wtDiff.changedFiles.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
                       {wtDiff.changedFiles.slice(0, 16).map((f) => (
-                        <span
-                          key={f.path}
-                          className="inline-flex items-center gap-1 rounded-md border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-2 py-0.5 font-mono text-[11px] text-zinc-600"
-                        >
-                          <span
-                            className={
-                              f.status === "A"
-                                ? "text-emerald-600 font-semibold"
-                                : f.status === "D"
-                                  ? "text-rose-600 font-semibold"
-                                  : "text-amber-600 font-semibold"
-                            }
-                          >
+                        <span key={f.path} className="inline-flex items-center gap-1 rounded-md border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-2 py-0.5 font-mono text-[11px] text-zinc-600">
+                          <span className={f.status === "A" ? "text-emerald-600 font-semibold" : f.status === "D" ? "text-rose-600 font-semibold" : "text-amber-600 font-semibold"}>
                             {f.status}
                           </span>
                           <span>{f.path}</span>
                         </span>
                       ))}
                       {wtDiff.changedFiles.length > 16 && (
-                        <span className="text-[11px] text-zinc-400">
-                          +{wtDiff.changedFiles.length - 16} 个文件
-                        </span>
+                        <span className="text-[11px] text-zinc-400">+{wtDiff.changedFiles.length - 16} 个文件</span>
                       )}
                     </div>
                   )}
@@ -433,47 +448,31 @@ export const SubagentDetailView: React.FC<{
                   )}
 
                   {wtNotice && (
-                    <div
-                      className={`rounded-xl px-3 py-2 text-[12px] ${
-                        wtNotice.ok
-                          ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                          : "bg-rose-50 text-rose-700 border border-rose-200"
-                      }`}
-                    >
+                    <div className={`rounded-xl px-3 py-2 text-[12px] ${wtNotice.ok ? "bg-emerald-50 text-emerald-700 border border-emerald-200" : "bg-rose-50 text-rose-700 border border-rose-200"}`}>
                       {wtNotice.text}
                     </div>
                   )}
                 </div>
               )}
 
-              {detail.messages.length > 0 ? (
-                <div className="space-y-3">
-                  {detail.messages
-                    .filter((m, idx) => m.role === "assistant" || m.role === "tool" || (m.role === "user" && idx > 0))
-                    .map((m, i) =>
-                      m.role === "user" ? (
-                        <div key={i} className="rounded-2xl bg-[var(--dc-bubble)] px-4 py-3">
+              {messageBlocks.length > 0 ? (
+                <div className="space-y-4">
+                  {messageBlocks.map((block) =>
+                    block.kind === "tools" ? (
+                      <SubagentToolSummaryRow key={`tools-${block.index}`} entries={block.entries} />
+                    ) : block.entry.role === "user" ? (
+                      <div key={`msg-${block.index}`} className="flex justify-end">
+                        <div className="max-w-[88%] rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-bubble)] px-4 py-3 text-[13px] leading-relaxed text-zinc-800">
                           <div className="mb-1 text-[11px] font-medium text-zinc-400">定向追问</div>
-                          <div className="text-[13px] text-zinc-800 whitespace-pre-wrap leading-relaxed">{m.content}</div>
+                          <div className="whitespace-pre-wrap">{block.entry.content}</div>
                         </div>
-                      ) : m.role === "tool" ? (
-                        <details
-                          key={i}
-                          className="rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3.5 py-2 text-[12px]"
-                        >
-                          <summary className="cursor-pointer font-mono text-zinc-500 select-none">
-                            工具返回 · {m.toolName || "tool"}
-                          </summary>
-                          <pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words font-mono text-[11.5px] text-zinc-600">
-                            {m.content.slice(0, 4000)}
-                          </pre>
-                        </details>
-                      ) : (
-                        <div key={i} className="px-1 py-1">
-                          <MarkdownView content={m.content} />
-                        </div>
-                      ),
-                    )}
+                      </div>
+                    ) : (
+                      <div key={`msg-${block.index}`} className="px-1 py-1 text-[13.5px] leading-relaxed text-zinc-900">
+                        <MarkdownView content={block.entry.content} />
+                      </div>
+                    ),
+                  )}
                 </div>
               ) : detail.lastOutput ? (
                 <div className="px-1 py-1">

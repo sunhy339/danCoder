@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Edge } from "@xyflow/react";
 import { buildResultRecord, evaluateConvergence, toConvergenceBadge } from "./spatialConvergence";
-import { preflightSpatialCanvas } from "./spatialSceneOps";
+import { exportSpatialCanvasAsWorkflow, preflightSpatialCanvas } from "./spatialSceneOps";
 import { useSpatialDispatch } from "./useSpatialDispatch";
 import { useSpatialRunner } from "./useSpatialRunner";
 import type { SpatialWindowState } from "./types";
@@ -44,6 +44,13 @@ function harness(windows: SpatialWindowState[], edges: Edge[], validateAgents?: 
 }
 
 describe("canvas dispatch", () => {
+  it('exports only execution dependencies when saving a DAG', async () => {
+    const post = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ id: 'saved' }));
+    vi.stubGlobal('fetch', post);
+    const edges = [dep('A','C'), { ...dep('B','C'), data: { edgeKind: 'context' } }];
+    expect((await exportSpatialCanvasAsWorkflow(['A','B','C'].map(id => agent(id)), edges)).ok).toBe(true);
+    expect(JSON.parse(String(post.mock.calls[0][1].body)).nodes[2].dependsOn).toEqual(['A']);
+  });
   it('preflights empty expectations before any node runs', () => {
     const h = harness([agent('A'),agent('B',{acceptance:{mode:'exact',value:' ',retry:false}})],[]);
     h.handleRunCanvas();

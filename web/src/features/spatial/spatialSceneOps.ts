@@ -313,3 +313,59 @@ export function createPairRaceWindows(existingWindows: SpatialWindowState[]): [S
     },
   ];
 }
+
+
+/**
+ * Promote a Spatial Canvas (Agent windows + dependency edges) into a reusable Classic DAG Workflow
+ * via `POST /api/acp/workflows`, returning the saved workflow ID so the hub can open it immediately.
+ */
+export async function exportSpatialCanvasAsWorkflow(
+  windows: SpatialWindowState[],
+  edges: Edge[],
+): Promise<{ ok: true; workflowId: string } | { ok: false; error: string }> {
+  const agentWindows = windows.filter((w) => w.kind === "agent");
+  if (agentWindows.length === 0) {
+    return { ok: false, error: "当前画布没有可导出的 Agent 窗口" };
+  }
+  const agentIds = new Set(agentWindows.map((w) => w.id));
+  const notePrompt = windows
+    .filter((w) => w.kind === "note" && w.noteContent?.trim())
+    .map((w) => w.noteContent!.trim())
+    .join("\n\n");
+
+  const nodes = agentWindows.map((w) => {
+    const dependsOn = edges
+      .filter((e) => e.target === w.id && agentIds.has(e.source) && getSpatialEdgeKind(e) === 'dependency')
+      .map((e) => e.source);
+    const lastUserMsg = [...w.messages].reverse().find((m) => m.role === "user")?.content;
+    const promptTemplate = lastUserMsg || notePrompt || `执行「${w.title}」任务`;
+    return {
+      id: w.id,
+      name: w.title,
+      kind: "agent" as const,
+      agent: w.agent,
+      promptTemplate,
+      dependsOn,
+      isolateWorktree: Boolean(w.isolateWorktree),
+    };
+  });
+
+  const stamp = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const idSlug = `spatial-${Date.now().toString(36)}`;
+  const res = await fetch("/api/acp/workflows", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id: idSlug,
+      name: `空间画布沉淀 · ${stamp}`,
+      description: `由空间指挥台 ${agentWindows.length} 个 Agent 窗口一键沉淀生成`,
+      nodes,
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { workflow?: { id?: string }; id?: string; error?: string };
+  const id = data.workflow?.id || data.id;
+  if (!res.ok || !id) {
+    return { ok: false, error: data.error ?? `保存流水线失败 (${res.status})` };
+  }
+  return { ok: true, workflowId: id };
+}

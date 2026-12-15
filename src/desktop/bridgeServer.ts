@@ -38,6 +38,7 @@ import { handleAuthAndRuntimeRoutes } from "./routes/authAndRuntimeRoutes.js";
 import { handleWorkflowWorktreeRoutes } from "./routes/workflowWorktreeRoutes.js";
 import { handleSpatialWorkspaceRoutes } from "./routes/spatialWorkspaceRoutes.js";
 import { handleObservabilityRoutes } from "./routes/observabilityRoutes.js";
+import { handleTeamRoutes } from "./routes/teamRoutes.js";
 
 function getStaticUiDir(): string | null {
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -640,7 +641,7 @@ export async function startDesktopBridgeServer(
       if (await handleSessionAndSettingsRoutes(routeCtx)) return;
       if (await handleAuthAndRuntimeRoutes(routeCtx)) return;
       if (await handleWorkflowWorktreeRoutes(routeCtx)) return;
-      if (await handleSpatialWorkspaceRoutes(routeCtx) || await handleObservabilityRoutes(routeCtx)) return;
+      if (await handleSpatialWorkspaceRoutes(routeCtx) || await handleObservabilityRoutes(routeCtx) || await handleTeamRoutes(routeCtx)) return;
       if (await handleOpsAndMobileRoutes(routeCtx)) return;
 
       if (method === "GET" && pathname === "/api/events") {
