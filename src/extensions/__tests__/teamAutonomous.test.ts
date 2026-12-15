@@ -179,5 +179,44 @@ describe("TeamAutonomousCoordinator (cc-haha autonomous teammate loop)", () => {
     expect(bound2?.id).toBe(t2.id);
     expect(bound2?.status).toBe("in_progress");
     expect(bound2?.owner).toBe("agent_ui");
+
+    // Explicit task ID mention overrides pre-filled placeholder owner when task is still pending
+    const t3 = hub.createTask({ title: "集成测试", owner: "placeholder_qa" });
+    const bound3 = hub.bindDispatchedTask("verifier", "执行 #T3 集成验证");
+    expect(bound3?.id).toBe(t3.id);
+    expect(bound3?.owner).toBe("verifier");
+    expect(bound3?.status).toBe("in_progress");
+  });
+
+  it("auto-syncs owned in_progress tasks on teammate turn completion/error/abort", async () => {
+    const hub = new TeamCollaborationHub();
+    const t1 = hub.createTask({ title: "上游实现", owner: "worker-1" });
+    const t2 = hub.createTask({ title: "下游集成", dependsOn: [t1.id] });
+    hub.claimTask(t1.id, "worker-1");
+
+    const coord = new TeamAutonomousCoordinator({
+      teamHub: hub,
+      isTeamModeEnabled: () => true,
+      listActiveSummaries: () => [{ id: "worker-1", role: "worker", status: "done" }],
+      canWakeAgent: () => false,
+      wakeAgent: async () => ({ ok: false }),
+    });
+
+    await coord.onTurnFinished({ agentId: "worker-1", role: "worker", status: "done", lastOutput: "实现完成" });
+    const tasksAfterDone = hub.listTasks();
+    expect(tasksAfterDone.find((t) => t.id === t1.id)?.status).toBe("done");
+    expect(tasksAfterDone.find((t) => t.id === t2.id)?.blockedBy).toEqual([]);
+
+    // Error marks owned in_progress task as blocked; abort resets to pending
+    const t3 = hub.createTask({ title: "出错任务" });
+    hub.claimTask(t3.id, "worker-err");
+    await coord.onTurnFinished({ agentId: "worker-err", role: "worker", status: "error", lastOutput: "权限拒绝" });
+    expect(hub.listTasks().find((t) => t.id === t3.id)?.status).toBe("blocked");
+
+    const t4 = hub.createTask({ title: "中止任务" });
+    hub.claimTask(t4.id, "worker-abort");
+    await coord.onTurnFinished({ agentId: "worker-abort", role: "worker", status: "aborted" });
+    expect(hub.listTasks().find((t) => t.id === t4.id)?.status).toBe("pending");
+    coord.dispose();
   });
 });

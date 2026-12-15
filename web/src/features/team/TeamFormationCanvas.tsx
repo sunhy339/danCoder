@@ -3,6 +3,12 @@ import { Plus, UserPlus } from "lucide-react";
 import { Dropdown, type DropdownOption } from "../../components/Dropdown";
 import { AgentTeamAvatar } from "./AgentTeamPill";
 import { TeamCanvasEdgesOverlay } from "./TeamCanvasEdgesOverlay";
+import {
+  computeMemberMessages,
+  deriveTeamStage,
+  getMemberStatusMeta,
+  getTaskStatusMeta,
+} from "./teamStateUtils";
 import type {
   AgentTeamColor,
   TeamMemberSnapshot,
@@ -31,30 +37,6 @@ const MEMBER_CHIP_COLORS: Record<AgentTeamColor, string> = {
   yellow: "bg-yellow-50 text-yellow-800 border-yellow-200",
   red: "bg-red-50 text-red-700 border-red-200",
 };
-
-function memberStatusLabel(m: TeamMemberSnapshot): { text: string; dot: string } {
-  if (m.activity === "active" || m.status === "running") {
-    return { text: "执行中", dot: "bg-blue-500 animate-pulse" };
-  }
-  if (m.status === "completed") return { text: "已完成", dot: "bg-emerald-500" };
-  if (m.status === "error") return { text: "出错", dot: "bg-rose-500" };
-  if (m.activity === "exited") return { text: "已退出", dot: "bg-emerald-500" };
-  if (m.activity === "stopped") return { text: "已停止", dot: "bg-amber-500" };
-  return { text: "待命", dot: "bg-zinc-400" };
-}
-
-function taskBadge(t: TeamWorkbenchTask): { text: string; cls: string } {
-  if (t.status === "completed") {
-    return { text: "完成", cls: "border-emerald-200 bg-emerald-50 text-emerald-700" };
-  }
-  if (t.status === "in_progress") {
-    return { text: "进行中", cls: "border-blue-200 bg-blue-50 text-blue-700" };
-  }
-  if (t.status === "blocked" || t.blockedBy.length > 0) {
-    return { text: "阻塞", cls: "border-amber-200 bg-amber-50 text-amber-700" };
-  }
-  return { text: "待领", cls: "border-zinc-200 bg-zinc-50 text-zinc-600" };
-}
 
 /**
  * Group tasks into topological dependency columns (left -> right):
@@ -124,7 +106,13 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
 }) => {
   const [newTaskSubject, setNewTaskSubject] = useState("");
   const [assigningTaskId, setAssigningTaskId] = useState<string | null>(null);
+  const [inspectedTaskId, setInspectedTaskId] = useState<string | null>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
+
+  const inspectedTask = useMemo(
+    () => (inspectedTaskId ? snapshot.tasks.find((t) => t.id === inspectedTaskId) ?? null : null),
+    [inspectedTaskId, snapshot.tasks],
+  );
 
   const layers = useMemo(() => layoutTasksByDependencyLayer(snapshot.tasks), [snapshot.tasks]);
   const memberByKey = useMemo(() => {
@@ -155,7 +143,11 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
   );
 
   const leadModel = snapshot.team.members[0]?.model;
-  const inboxCount = snapshot.messages.length;
+  const stage = useMemo(() => deriveTeamStage(snapshot), [snapshot]);
+  const leadMsgStats = useMemo(
+    () => computeMemberMessages({ agentId: "team-lead", name: "team-lead" }, snapshot.messages),
+    [snapshot.messages],
+  );
 
   const handleAddTask = async () => {
     if (!newTaskSubject.trim() || actionBusy) return;
@@ -209,7 +201,7 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
                 </span>
               </div>
               <div className="mt-1 text-[11px] text-zinc-400 tabular-nums">
-                {snapshot.stats.isRunning ? "协调运行中" : "运行已归档"} · 收件箱 {inboxCount}
+                {stage.leadSubtitle} · 收{leadMsgStats.received}/发{leadMsgStats.sent}
               </div>
             </button>
 
@@ -217,18 +209,14 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
             {snapshot.team.members.length > 0 && (
               <div className="mt-10 flex w-full max-w-5xl flex-wrap items-start justify-center gap-8">
                 {snapshot.team.members.map((m) => {
-                  const st = memberStatusLabel(m);
+                  const st = getMemberStatusMeta(m);
                   const selected = m.agentId === selectedAgentId;
                   const ownedTasks = snapshot.tasks.filter(
                     (t) => t.owner === m.name || t.owner === m.agentId,
                   );
-                  const sentCount = snapshot.messages.filter(
-                    (msg) => msg.from === m.name || msg.from === m.agentId,
-                  ).length;
-                  const recvCount = snapshot.messages.filter(
-                    (msg) =>
-                      msg.to === m.name || msg.to === m.agentId || msg.to === "*",
-                  ).length;
+                  const msgStats = computeMemberMessages(m, snapshot.messages);
+                  const sentCount = msgStats.sent;
+                  const recvCount = msgStats.received;
                   const barColor = MEMBER_BAR_COLORS[m.color] ?? MEMBER_BAR_COLORS.blue;
                   const chipColor = MEMBER_CHIP_COLORS[m.color] ?? MEMBER_CHIP_COLORS.blue;
 
@@ -257,7 +245,7 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
                       </div>
                       <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-zinc-500">
                         <span className={`h-1.5 w-1.5 rounded-full ${st.dot}`} />
-                        <span>{st.text}</span>
+                        <span>{st.label}</span>
                         {(sentCount > 0 || recvCount > 0) && (
                           <span className="font-mono text-[10px] text-zinc-400 tabular-nums">
                             · 收{recvCount}/发{sentCount}
@@ -336,7 +324,11 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
               {layers.map((colTasks, colIdx) => {
                 const doneInCol = colTasks.filter((t) => t.status === "completed").length;
                 const colTitle =
-                  colIdx === 0 ? "无依赖 · 可立即领" : `第 ${colIdx + 1} 层 · 依赖上游`;
+                  colIdx === 0
+                    ? "无依赖 · 可立即领"
+                    : colIdx === layers.length - 1
+                      ? "收尾"
+                      : `第 ${colIdx + 1} 层 · 依赖上游`;
                 return (
                   <div
                     key={colIdx}
@@ -350,7 +342,7 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
                     </div>
                     <div className="space-y-2.5">
                       {colTasks.map((t) => {
-                        const badge = taskBadge(t);
+                        const badge = getTaskStatusMeta(t);
                         const ownerMember = t.owner ? memberByKey.get(t.owner) : undefined;
                         const canAssign =
                           isLive && !t.id.startsWith("M") && t.status !== "completed";
@@ -365,11 +357,9 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
                           <div
                             key={t.id}
                             data-team-task={t.id}
-                            onClick={() => {
-                              if (ownerMember) onSelectMember(ownerMember.agentId);
-                            }}
-                            className={`rounded-xl border border-zinc-200/80 bg-white p-3 transition-colors hover:border-sky-300 ${
-                              ownerMember ? "cursor-pointer" : ""
+                            onClick={() => setInspectedTaskId(t.id)}
+                            className={`rounded-xl border bg-white p-3 transition-colors hover:border-sky-300 cursor-pointer ${
+                              inspectedTaskId === t.id ? "border-sky-400 ring-2 ring-sky-100" : "border-zinc-200/80"
                             }`}
                           >
                               <div className="flex items-center justify-between gap-2">
@@ -424,8 +414,14 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
                                     </span>
                                   )}
                                 </div>
-                                <span className="shrink-0 text-[10.5px] text-zinc-400">
-                                  {colIdx === 0 ? "起点" : t.blocks.length === 0 ? "终点" : "中继"}
+                                <span className="shrink-0 truncate max-w-[110px] font-mono text-[10.5px] text-zinc-400">
+                                  {colIdx === 0
+                                    ? "起点"
+                                    : t.blockedBy.length > 0
+                                      ? `← ${t.blockedBy.map((d) => `#${d}`).join(" ")}`
+                                      : t.blocks.length === 0
+                                        ? "收尾"
+                                        : "中继"}
                                 </span>
                               </div>
 
@@ -469,6 +465,61 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
             </div>
           )}
         </section>
+
+        {/* Floating Task Detail Card (aligned with cc-haha bottom-right task inspector) */}
+        {inspectedTask && (
+          <div className="sticky bottom-3 left-full z-20 ml-auto w-80 rounded-2xl border border-zinc-200 bg-white/95 p-4 shadow-lg backdrop-blur-xs">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="font-mono text-[11px] font-semibold text-zinc-400">
+                  #{inspectedTask.id}
+                </div>
+                <div className="mt-0.5 text-[13px] font-semibold text-zinc-900">
+                  {inspectedTask.subject}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectedTaskId(null)}
+                className="rounded-md px-1.5 py-0.5 text-[12px] text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
+                title="关闭任务详情"
+              >
+                ×
+              </button>
+            </div>
+            {inspectedTask.description && (
+              <p className="mt-2 max-h-36 overflow-y-auto whitespace-pre-wrap break-words text-[11.5px] leading-relaxed text-zinc-600">
+                {inspectedTask.description}
+              </p>
+            )}
+            {inspectedTask.note && (
+              <div className="mt-2 rounded-lg bg-zinc-50 px-2.5 py-1.5 text-[11px] text-zinc-600">
+                备注：{inspectedTask.note}
+              </div>
+            )}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-zinc-100 pt-2 text-[11px] text-zinc-500">
+              <span>负责人: {inspectedTask.owner || "未指派"}</span>
+              <span>
+                依赖: {inspectedTask.blockedBy.length > 0 ? inspectedTask.blockedBy.map((d) => `#${d}`).join(", ") : "—"}
+              </span>
+              <span>
+                解锁: {inspectedTask.blocks.length > 0 ? inspectedTask.blocks.map((b) => `#${b}`).join(", ") : "—"}
+              </span>
+            </div>
+            {inspectedTask.owner && memberByKey.get(inspectedTask.owner) && (
+              <button
+                type="button"
+                onClick={() => {
+                  const m = memberByKey.get(inspectedTask.owner!);
+                  if (m) onSelectMember(m.agentId);
+                }}
+                className="mt-2.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 py-1 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+              >
+                查看负责人 {inspectedTask.owner} 详情 →
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Bottom Legend Bar (aligned with cc-haha) */}

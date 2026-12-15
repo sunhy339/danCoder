@@ -1,6 +1,7 @@
 import React from "react";
 import { ChevronRight, Users } from "lucide-react";
 import { AgentRobotAvatar } from "./AgentRobotAvatar";
+import { deriveTeamStage } from "./teamStateUtils";
 import type { TeamMemberSnapshot, TeamWorkbenchSnapshot } from "./types";
 
 export const AgentTeamAvatar: React.FC<{
@@ -21,13 +22,14 @@ export interface AgentTeamPillProps {
  * `[Users] 团队 [Stacked Avatars]  ● 并行执行 0/5 任务     打开运行报告 >`
  */
 export const AgentTeamPill: React.FC<AgentTeamPillProps> = ({ snapshot, onOpenReport }) => {
-  const { stats, team } = snapshot;
+  const { team } = snapshot;
+  const stage = deriveTeamStage(snapshot);
   const visibleMembers = team.members.slice(0, 5);
   const extraCount = Math.max(0, team.members.length - visibleMembers.length);
 
-  const isRunning = stats.isRunning;
-  const hasFailed = stats.failedMembers > 0;
-  const allDone = !isRunning && stats.totalTasks > 0 && stats.completedTasks >= stats.totalTasks;
+  const isRunning = stage.key === "running";
+  const hasFailed = stage.key === "error";
+  const allDone = stage.key === "completed";
 
   const borderClass = isRunning
     ? "border-sky-300/90 bg-gradient-to-r from-sky-50/90 via-white to-white shadow-[0_1px_6px_rgba(14,165,233,0.12)] hover:border-sky-400"
@@ -37,21 +39,15 @@ export const AgentTeamPill: React.FC<AgentTeamPillProps> = ({ snapshot, onOpenRe
         ? "border-emerald-200/90 bg-emerald-50/40 hover:border-emerald-300"
         : "border-zinc-200/90 bg-white hover:border-zinc-300";
 
-  const dotClass = isRunning
-    ? "bg-blue-500 animate-pulse"
-    : hasFailed
-      ? "bg-rose-500"
-      : allDone
-        ? "bg-emerald-500"
-        : "bg-zinc-400";
+  const dotClass = stage.dotClass;
 
   const statusLabel = isRunning
-    ? `并行执行 ${stats.completedTasks}/${stats.totalTasks} 任务`
+    ? `并行执行 ${stage.completedTasks}/${stage.totalTasks} 任务`
     : allDone
-      ? `已完成 ${stats.completedTasks}/${stats.totalTasks} 任务`
+      ? `已完成 ${stage.completedTasks}/${stage.totalTasks} 任务`
       : hasFailed
-        ? `异常中断 ${stats.completedTasks}/${stats.totalTasks} 任务`
-        : `团队待命 ${stats.completedTasks}/${stats.totalTasks} 任务`;
+        ? `${stage.label} ${stage.completedTasks}/${stage.totalTasks} 任务`
+        : `团队待命 ${stage.completedTasks}/${stage.totalTasks} 任务`;
 
   return (
     <button

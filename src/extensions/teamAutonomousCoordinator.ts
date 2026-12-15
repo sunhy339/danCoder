@@ -100,6 +100,36 @@ export class TeamAutonomousCoordinator {
     const { agentId, status, lastOutput } = info;
     if (this.exitedAgents.has(agentId)) return;
 
+    // 0. Sync any owned `in_progress` board tasks with this turn's terminal status so the board
+    //    never stays stuck in `in_progress` after a teammate finishes, errors, or is aborted.
+    const ownedInProgress = this.runtime.teamHub
+      .listTasks()
+      .filter((t) => t.owner === agentId && t.status === "in_progress");
+    if (ownedInProgress.length > 0) {
+      const brief = (lastOutput ?? "").replace(/\s+/g, " ").trim().slice(0, 140);
+      for (const t of ownedInProgress) {
+        if (status === "done") {
+          this.runtime.teamHub.updateTask(
+            t.id,
+            { status: "done", note: t.note || brief || "子代理执行完成（自动同步）" },
+            agentId,
+          );
+        } else if (status === "error") {
+          this.runtime.teamHub.updateTask(
+            t.id,
+            { status: "blocked", note: brief || "子代理执行出错" },
+            agentId,
+          );
+        } else {
+          this.runtime.teamHub.updateTask(
+            t.id,
+            { status: "pending", note: "子代理已中止，等待恢复或改派" },
+            agentId,
+          );
+        }
+      }
+    }
+
     // 1. If unread mailbox messages arrived during the turn, seamlessly run the next turn without going idle
     if (status === "done") {
       const wokeByMail = await this.tryWakeForInbox(agentId);

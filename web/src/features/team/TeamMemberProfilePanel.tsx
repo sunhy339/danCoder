@@ -1,30 +1,16 @@
 import React from "react";
 import { GitBranch } from "lucide-react";
 import { AgentTeamAvatar } from "./AgentTeamPill";
+import {
+  computeMemberMessages,
+  getMemberStatusMeta,
+  getTaskStatusMeta,
+} from "./teamStateUtils";
 import type {
   TeamMemberSnapshot,
   TeamWorkbenchMessage,
   TeamWorkbenchTask,
 } from "./types";
-
-function activityMeta(member: TeamMemberSnapshot): { label: string; dot: string } {
-  if (member.activity === "active" || member.status === "running") {
-    return { label: "执行中", dot: "bg-blue-500 animate-pulse" };
-  }
-  if (member.status === "completed") {
-    return { label: "已完成", dot: "bg-emerald-500" };
-  }
-  if (member.status === "error") {
-    return { label: "已出错", dot: "bg-rose-500" };
-  }
-  if (member.activity === "exited") {
-    return { label: "已退出", dot: "bg-zinc-400" };
-  }
-  if (member.activity === "stopped") {
-    return { label: "已停止", dot: "bg-amber-500" };
-  }
-  return { label: "待命", dot: "bg-zinc-400" };
-}
 
 function fmtTokens(n?: number): string {
   if (!n) return "0";
@@ -55,21 +41,15 @@ export const TeamMemberProfilePanel: React.FC<TeamMemberProfilePanelProps> = ({
   onOpenExecutionView,
   showExecutionButton = true,
 }) => {
-  const memberTasks = tasks.filter(
-    (t) => t.owner === member.name || t.owner === member.agentId,
-  );
+  const isTeamLead = member.agentId === "team-lead" || member.name === "team-lead";
+  const memberTasks = isTeamLead
+    ? tasks
+    : tasks.filter((t) => t.owner === member.name || t.owner === member.agentId);
   const doneTasks = memberTasks.filter((t) => t.status === "completed").length;
 
-  const memberMsgs = messages.filter(
-    (m) =>
-      m.from === member.name ||
-      m.from === member.agentId ||
-      m.to === member.name ||
-      m.to === member.agentId ||
-      m.to === "*",
-  );
+  const { related: memberMsgs, isOutbound } = computeMemberMessages(member, messages);
   const orderedMsgs = [...memberMsgs].reverse();
-  const meta = activityMeta(member);
+  const meta = getMemberStatusMeta(member);
 
   return (
     <div className="flex w-80 shrink-0 flex-col overflow-hidden border-l border-zinc-200/80 bg-white">
@@ -97,7 +77,7 @@ export const TeamMemberProfilePanel: React.FC<TeamMemberProfilePanelProps> = ({
           <div>
             <div className="text-[11px] text-zinc-400">已完成</div>
             <div className="mt-1 text-[13px] font-semibold text-zinc-900 tabular-nums">
-              {doneTasks}/{memberTasks.length || 1}
+              {doneTasks}/{memberTasks.length}
             </div>
           </div>
           <div>
@@ -146,7 +126,9 @@ export const TeamMemberProfilePanel: React.FC<TeamMemberProfilePanelProps> = ({
                 {member.currentTask || "暂无显式任务记录"}
               </div>
             ) : (
-              memberTasks.map((t) => (
+              memberTasks.map((t) => {
+                const badge = getTaskStatusMeta(t);
+                return (
                 <div
                   key={t.id}
                   className="flex items-start justify-between gap-2 text-[12px] leading-snug"
@@ -158,22 +140,13 @@ export const TeamMemberProfilePanel: React.FC<TeamMemberProfilePanelProps> = ({
                     </span>
                   </div>
                   <span
-                    className={`shrink-0 rounded border px-1.5 py-0.5 text-[10.5px] font-medium ${
-                      t.status === "completed"
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                        : t.status === "in_progress"
-                          ? "border-blue-200 bg-blue-50 text-blue-700"
-                          : "border-zinc-200 bg-zinc-50 text-zinc-500"
-                    }`}
+                    className={`shrink-0 rounded border px-1.5 py-0.5 text-[10.5px] font-medium ${badge.cls}`}
                   >
-                    {t.status === "completed"
-                      ? "完成"
-                      : t.status === "in_progress"
-                        ? "进行中"
-                        : "待处理"}
+                    {badge.text}
                   </span>
                 </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
@@ -186,9 +159,8 @@ export const TeamMemberProfilePanel: React.FC<TeamMemberProfilePanelProps> = ({
               <div className="text-[12px] text-zinc-400">暂无收发消息</div>
             ) : (
               orderedMsgs.map((msg) => {
-                const isOutbound =
-                  msg.from === member.name || msg.from === member.agentId;
-                const peer = isOutbound
+                const outbound = isOutbound(msg);
+                const peer = outbound
                   ? msg.to === "*"
                     ? "全队"
                     : msg.to
@@ -197,16 +169,16 @@ export const TeamMemberProfilePanel: React.FC<TeamMemberProfilePanelProps> = ({
                   <div
                     key={msg.id}
                     className={`border-l-2 pl-2.5 text-[12px] ${
-                      isOutbound ? "border-blue-500" : "border-emerald-600"
+                      outbound ? "border-blue-500" : "border-emerald-600"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2 text-[11px]">
                       <span
                         className={`font-medium ${
-                          isOutbound ? "text-blue-600" : "text-emerald-700"
+                          outbound ? "text-blue-600" : "text-emerald-700"
                         }`}
                       >
-                        {isOutbound ? `发出 → ${peer}` : `收到 ← ${peer}`}
+                        {outbound ? `发出 → ${peer}` : `收到 ← ${peer}`}
                       </span>
                       <span className="font-mono text-[10.5px] text-zinc-400 tabular-nums">
                         {new Date(msg.timestamp).toLocaleTimeString([], {

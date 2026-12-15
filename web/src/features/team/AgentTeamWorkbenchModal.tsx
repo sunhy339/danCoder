@@ -6,6 +6,7 @@ import { TeamMemberChatView } from "./TeamMemberChatView";
 import { TeamMemberProfilePanel } from "./TeamMemberProfilePanel";
 import { TeamReplayHeader } from "./TeamReplayHeader";
 import { TeamRightDrawer } from "./TeamRightDrawer";
+import { deriveTeamStage } from "./teamStateUtils";
 import type {
   TeamMemberSnapshot,
   TeamMemberTranscriptResponse,
@@ -138,18 +139,20 @@ export const AgentTeamWorkbenchModal: React.FC<AgentTeamWorkbenchModalProps> = (
   const activeMember =
     displayedSnapshot?.team.members.find((m) => m.agentId === activeMemberId) ?? null;
 
-  const leadMemberSnapshot: TeamMemberSnapshot | null = displayedSnapshot
-    ? {
-        agentId: "team-lead",
-        name: "team-lead",
-        role: "coordinator",
-        color: "orange",
-        avatarSeed: 0,
-        status: displayedSnapshot.stats.isRunning ? "running" : "completed",
-        activity: displayedSnapshot.stats.isRunning ? "active" : "idle",
-        model: displayedSnapshot.team.members[0]?.model,
-      }
-    : null;
+  const displayedStage = displayedSnapshot ? deriveTeamStage(displayedSnapshot) : null;
+  const leadMemberSnapshot: TeamMemberSnapshot | null =
+    displayedSnapshot && displayedStage
+      ? {
+          agentId: "team-lead",
+          name: "team-lead",
+          role: "coordinator",
+          color: "orange",
+          avatarSeed: 0,
+          status: displayedStage.leadStatus,
+          activity: displayedStage.leadActivity,
+          model: displayedSnapshot.team.members[0]?.model,
+        }
+      : null;
 
   const drawerSelectedMember =
     drawerMemberId === "team-lead"

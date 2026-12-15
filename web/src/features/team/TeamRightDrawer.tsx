@@ -27,6 +27,23 @@ export interface TeamRightDrawerProps {
  * - Expanded (no member selected): full team Mailbox feed + Coordinator broadcast box
  * - Expanded (member selected): `< 返回通讯流` + TeamMemberProfilePanel + `查看 <name> 的执行过程`
  */
+type MsgFilter = "all" | "assign" | "direct" | "report" | "system";
+
+function classifyMessage(msg: TeamWorkbenchMessage): { kind: Exclude<MsgFilter, "all">; label: string; cls: string } {
+  const fromLead = msg.from === "team-lead" || msg.from === "coordinator";
+  const toLead = msg.to === "team-lead" || msg.to === "coordinator";
+  if (msg.topic === "idle" || msg.topic === "shutdown") {
+    return { kind: "system", label: "系统", cls: "bg-zinc-100 text-zinc-600" };
+  }
+  if (fromLead || msg.topic?.startsWith("assign") || msg.topic === "task-dispatch") {
+    return { kind: "assign", label: "指派", cls: "bg-sky-50 text-sky-700" };
+  }
+  if (toLead) {
+    return { kind: "report", label: "汇报", cls: "bg-indigo-50 text-indigo-700" };
+  }
+  return { kind: "direct", label: "私信", cls: "bg-emerald-50 text-emerald-700" };
+}
+
 export const TeamRightDrawer: React.FC<TeamRightDrawerProps> = ({
   open,
   onToggleOpen,
@@ -41,6 +58,8 @@ export const TeamRightDrawer: React.FC<TeamRightDrawerProps> = ({
   onBroadcastMessage,
 }) => {
   const [broadcastInput, setBroadcastInput] = useState("");
+  const [filter, setFilter] = useState<MsgFilter>("all");
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
 
   if (!open) {
     return (
@@ -107,7 +126,10 @@ export const TeamRightDrawer: React.FC<TeamRightDrawerProps> = ({
     );
   }
 
-  const ordered = [...messages].reverse();
+  const ordered = [...messages].reverse().filter((msg) => {
+    if (filter === "all") return true;
+    return classifyMessage(msg).kind === filter;
+  });
   const handleSend = async () => {
     if (!broadcastInput.trim() || actionBusy) return;
     const ok = await onBroadcastMessage(broadcastInput);
@@ -133,28 +155,49 @@ export const TeamRightDrawer: React.FC<TeamRightDrawerProps> = ({
         </button>
       </div>
 
+      <div className="flex items-center gap-1 border-b border-zinc-100 px-3 py-1.5 text-[11px]">
+        {(
+          [
+            ["all", "全部"],
+            ["assign", "指派"],
+            ["direct", "私信"],
+            ["report", "汇报"],
+            ["system", "系统"],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setFilter(key)}
+            className={`rounded-md px-2 py-0.5 font-medium transition-colors cursor-pointer ${
+              filter === key
+                ? "bg-zinc-900 text-white"
+                : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
       <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
         {ordered.length === 0 ? (
           <div className="py-10 text-center text-[12px] text-zinc-400">
-            暂无团队 Mailbox 通信记录
+            暂无匹配的团队通讯记录
           </div>
         ) : (
           ordered.map((msg) => {
-            const isFromLead = msg.from === "team-lead" || msg.from === "coordinator";
+            const cat = classifyMessage(msg);
+            const isLong = msg.text.length > 220;
+            const expanded = Boolean(expandedIds[msg.id]);
             return (
               <div
                 key={msg.id}
-                className={`border-l-2 pl-2.5 text-[12px] ${
-                  isFromLead ? "border-emerald-600" : "border-blue-500"
-                }`}
+                className="rounded-xl border border-zinc-100 bg-zinc-50/50 p-2.5 text-[12px]"
               >
                 <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span
-                    className={`truncate font-medium ${
-                      isFromLead ? "text-emerald-700" : "text-blue-600"
-                    }`}
-                  >
-                    {msg.from} → {msg.to === "*" ? "全队" : msg.to}
+                  <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${cat.cls}`}>
+                    {cat.label}
                   </span>
                   <span className="shrink-0 font-mono text-[10.5px] text-zinc-400 tabular-nums">
                     {new Date(msg.timestamp).toLocaleTimeString([], {
@@ -163,14 +206,23 @@ export const TeamRightDrawer: React.FC<TeamRightDrawerProps> = ({
                     })}
                   </span>
                 </div>
-                {msg.topic && (
-                  <span className="mt-0.5 inline-block rounded bg-violet-50 px-1.5 py-0.2 text-[10px] text-violet-700">
-                    #{msg.topic}
-                  </span>
-                )}
+                <div className="mt-1 truncate text-[11.5px] font-medium text-zinc-700">
+                  {msg.from} → {msg.to === "*" ? "全体" : msg.to}
+                </div>
                 <p className="mt-1 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-zinc-700">
-                  {msg.text.length > 360 ? `${msg.text.slice(0, 360)}...` : msg.text}
+                  {isLong && !expanded ? `${msg.text.slice(0, 220)}…` : msg.text}
                 </p>
+                {isLong && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedIds((prev) => ({ ...prev, [msg.id]: !prev[msg.id] }))
+                    }
+                    className="mt-1 text-[11px] font-medium text-sky-600 hover:text-sky-800 cursor-pointer"
+                  >
+                    {expanded ? "收起" : "展开"}
+                  </button>
+                )}
               </div>
             );
           })

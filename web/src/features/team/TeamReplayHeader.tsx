@@ -1,6 +1,7 @@
 import React from "react";
 import { ArrowLeft, Pause, Play, RefreshCw, RotateCcw, Square } from "lucide-react";
 import { Dropdown, type DropdownOption } from "../../components/Dropdown";
+import { deriveTeamStage } from "./teamStateUtils";
 import type { TeamTimelineFrame, TeamWorkbenchSnapshot } from "./types";
 
 const SPEEDS = [0.5, 1, 2, 4] as const;
@@ -56,23 +57,14 @@ export const TeamReplayHeader: React.FC<TeamReplayHeaderProps> = ({
   onClose,
 }) => {
   const tasks = snapshot?.tasks ?? [];
-  const completedCount = tasks.filter((t) => t.status === "completed").length;
-  const inProgressCount = tasks.filter((t) => t.status === "in_progress").length;
-  const blockedCount = tasks.filter(
-    (t) => t.status === "blocked" || (t.status === "pending" && t.blockedBy.length > 0),
-  ).length;
-  const pendingReadyCount = tasks.filter(
-    (t) => t.status === "pending" && t.blockedBy.length === 0,
-  ).length;
+  const stage = deriveTeamStage(snapshot);
+  const completedCount = stage.completedTasks;
+  const inProgressCount = stage.inProgressTasks;
+  const blockedCount = stage.blockedTasks;
+  const pendingReadyCount = stage.pendingReadyTasks;
 
   const isLive = snapshot?.source === "live";
-  const stageLabel = snapshot?.stats.isRunning
-    ? "执行中"
-    : snapshot && completedCount >= Math.max(1, tasks.length)
-      ? "已完成"
-      : snapshot?.stats.failedMembers
-        ? "异常"
-        : "待命";
+  const stageLabel = stage.label;
 
   const maxIdx = Math.max(0, frames.length - 1);
   const clampedIdx = Math.min(Math.max(0, replayIndex), maxIdx);

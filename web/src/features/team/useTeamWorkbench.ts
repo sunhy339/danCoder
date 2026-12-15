@@ -133,8 +133,11 @@ export function useTeamWorkbench({
     if (!shouldPoll) return;
     const timer = window.setInterval(() => {
       void fetchCurrent();
-      if (modalOpen && selectedTeamName && selectedAgentId) {
-        void fetchTranscript(selectedTeamName, selectedAgentId);
+      if (modalOpen && selectedTeamName) {
+        void fetchTimeline(selectedTeamName);
+        if (selectedAgentId) {
+          void fetchTranscript(selectedTeamName, selectedAgentId);
+        }
       }
     }, 2000);
     return () => window.clearInterval(timer);
@@ -147,6 +150,7 @@ export function useTeamWorkbench({
     selectedTeamName,
     selectedAgentId,
     fetchCurrent,
+    fetchTimeline,
     fetchTranscript,
   ]);
 

@@ -222,11 +222,13 @@ export class TeamCollaborationHub {
     const lowerId = agentId.toLowerCase();
     // 1. Exact owner match (e.g. Leader created T1 with owner="agent_core" then spawned name="agent_core")
     let matched = ready.find((t) => t.owner?.toLowerCase() === lowerId);
-    // 2. Explicit task ID mention in prompt (e.g. "负责任务 T1")
+    // 2. Explicit task ID mention in prompt (e.g. "负责任务 T1" / "#T1") — bind even if Leader
+    //    pre-filled a placeholder owner (e.g. "agent_core") since task is still pending & unblocked.
     if (!matched) {
-      const idMatches = taskPrompt.match(/\bT\d+\b/gi) ?? [];
-      for (const rawId of idMatches) {
-        const found = ready.find((t) => t.id.toLowerCase() === rawId.toLowerCase() && (!t.owner || t.owner.toLowerCase() === lowerId));
+      const idMatches = taskPrompt.match(/(?:^|[\s#(\[「【])(T\d+)\b/gi) ?? [];
+      for (const raw of idMatches) {
+        const cleanId = raw.replace(/^[^T]+/i, "").toLowerCase();
+        const found = ready.find((t) => t.id.toLowerCase() === cleanId);
         if (found) {
           matched = found;
           break;

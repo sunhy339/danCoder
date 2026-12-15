@@ -103,13 +103,13 @@ export const TeamCanvasEdgesOverlay: React.FC<TeamCanvasEdgesOverlayProps> = ({
         }
       }
 
-      // 3. Active Member -> In-progress Task flowing blue dashed link
+      // 3. Active Member -> In-progress Task flowing blue dashed link (only when member is actually running)
       for (const t of snapshot.tasks) {
         if (t.status !== "in_progress" || !t.owner) continue;
         const owner = snapshot.team.members.find(
           (m) => m.name === t.owner || m.agentId === t.owner,
         );
-        if (!owner) continue;
+        if (!owner || (owner.activity !== "active" && owner.status !== "running")) continue;
         const mBox = rectOf(`[data-team-member="${CSS.escape(owner.agentId)}"]`);
         const tBox = rectOf(`[data-team-task="${CSS.escape(t.id)}"]`);
         if (!mBox || !tBox) continue;
