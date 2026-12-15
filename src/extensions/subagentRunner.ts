@@ -874,9 +874,8 @@ export class SubagentRunner {
                 args.background ? ac.signal : ctx.abortSignal,
               )
               .then(ev.resolve);
-          } else if (ev.type === "ask_continue") {
-            ev.resolve({ continueRunning: false });
-          }
+          } else if (ev.type === "step_usage") { const r = this.agents.get(agentId); if (r) r.tokens = Math.max(r.tokens, ev.cumulative.totalTokens);
+          } else if (ev.type === "ask_continue") { ev.resolve({ continueRunning: false }); }
         });
 
         const subSessionsRoot = path.join(this.deps.getParentSessionDir(), "subagents");
@@ -1008,7 +1007,7 @@ export class SubagentRunner {
                 : args.task;
 
             const result = await childLoop.runTurn(childSession, effectiveTask, ac.signal);
-            record.tokens += result.usage.totalTokens;
+            record.tokens = Math.max(record.tokens, result.usage.totalTokens);
             record.finishedAt = Date.now();
             record.status = result.aborted ? "aborted" : "done";
             if (result.usage.totalTokens > 0) {

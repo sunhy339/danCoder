@@ -1295,10 +1295,10 @@ export class ReActLoop {
   }
 
   private accumulateUsage(delta: TokenUsage): void {
-    this.totalUsage.promptTokens += delta.promptTokens;
-    this.totalUsage.completionTokens += delta.completionTokens;
+    this.totalUsage.promptTokens += delta.promptTokens; this.totalUsage.completionTokens += delta.completionTokens;
     this.totalUsage.totalTokens += delta.totalTokens;
     this.totalUsage.cachedTokens = (this.totalUsage.cachedTokens ?? 0) + (delta.cachedTokens ?? 0);
+    if (delta.totalTokens > 0) this.eventBus.emit({ type: "step_usage", usage: delta, cumulative: { ...this.totalUsage } });
   }
 
   private emitStatus(
