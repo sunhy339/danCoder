@@ -52,6 +52,9 @@ export const ComposerStatusStrips: React.FC<ComposerStatusStripsProps> = ({
   const team = useTeamWorkbench({
     subagentCount: subagents.length,
     hasRunningSubagent,
+    chatBusy: Boolean(
+      (state as { runtime?: { coordinatorMode?: boolean } }).runtime?.coordinatorMode,
+    ),
   });
 
   return (

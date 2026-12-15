@@ -15,6 +15,7 @@ import type {
 import type { SubagentRunner } from "./subagentRunner.js";
 import {
   computeTeamStats,
+  deriveReadableAgentName,
   hashSeed,
   mapHubTaskStatus,
   pickColor,
@@ -111,22 +112,28 @@ export class TeamWorkbenchService {
     const teamName = this.getLiveTeamName(ctx.sessionId);
     const colorMap = new Map<string, AgentTeamColor>();
     colorMap.set("coordinator", "blue");
+    const usedNames = new Set<string>(["coordinator", "team-lead"]);
+    const idToName = new Map<string, string>();
+    idToName.set("coordinator", "team-lead");
 
     const members: TeamMemberSnapshot[] = summaries.map((s, idx) => {
-      const color = pickColor(`${s.role}:${s.id}`, idx + 1);
+      const readableName = deriveReadableAgentName(s.role, s.task, usedNames, idx + 1);
+      idToName.set(s.id, readableName);
+      const color = pickColor(`${readableName}:${s.id}`, idx + 1);
       colorMap.set(s.id, color);
+      colorMap.set(readableName, color);
       const { status, activity } = mapSubagentStatus(s.status);
       const detail = ctx.subagentRunner.getDetail(s.id);
       return {
         agentId: s.id,
-        name: s.role || `Agent ${idx + 1}`,
+        name: readableName,
         role: s.role || "worker",
         status,
         activity,
         currentTask: s.task,
         lastStep: s.lastStep,
         color,
-        avatarSeed: hashSeed(`${s.role}:${s.id}`) % 8,
+        avatarSeed: hashSeed(`${readableName}:${s.id}`) % 8,
         sessionId: s.sessionId,
         model: ctx.model,
         branchName: s.branchName,
@@ -139,6 +146,11 @@ export class TeamWorkbenchService {
         canFollowUp: Boolean(detail?.canFollowUp),
       };
     });
+
+    const resolveDisplayName = (raw?: string): string | undefined => {
+      if (!raw) return undefined;
+      return idToName.get(raw) ?? raw;
+    };
 
     const blocksMap = new Map<string, string[]>();
     for (const t of hubTasks) {
@@ -155,7 +167,7 @@ export class TeamWorkbenchService {
             id: t.id,
             subject: t.title,
             description: t.description,
-            owner: t.owner,
+            owner: resolveDisplayName(t.owner),
             status: mapHubTaskStatus(t.status),
             blocks: blocksMap.get(t.id) ?? [],
             blockedBy: t.blockedBy,
@@ -165,7 +177,7 @@ export class TeamWorkbenchService {
           }))
         : members.map((m, i) => ({
             id: `M${i + 1}`,
-            subject: m.currentTask || `${m.role} 任务`,
+            subject: m.currentTask || `${m.name} 任务`,
             owner: m.name,
             status:
               m.status === "completed"
@@ -184,8 +196,8 @@ export class TeamWorkbenchService {
 
     const messages: TeamWorkbenchMessage[] = hubMsgs.map((m) => ({
       id: m.id,
-      from: m.from,
-      to: m.to === "all" ? "*" : m.to,
+      from: resolveDisplayName(m.from) ?? m.from,
+      to: m.to === "all" ? "*" : (resolveDisplayName(m.to) ?? m.to),
       kind: m.to === "all" ? "broadcast" : "direct",
       topic: m.topic,
       text: m.body,

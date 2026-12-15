@@ -11,13 +11,14 @@ interface UseTeamWorkbenchOptions {
   subagentCount: number;
   /** Whether any subagent is currently running. */
   hasRunningSubagent: boolean;
-  /** Whether the user has toggled Agent Team mode on in the composer. */
-  agentTeamMode?: boolean;
+  /** Whether the main chat turn is currently busy (polls early when task board is created before subagents spawn). */
+  chatBusy?: boolean;
 }
 
 export function useTeamWorkbench({
   subagentCount,
   hasRunningSubagent,
+  chatBusy = false,
 }: UseTeamWorkbenchOptions) {
   const [liveSnapshot, setLiveSnapshot] = useState<TeamWorkbenchSnapshot | null>(null);
   const [teams, setTeams] = useState<TeamSummaryItem[]>([]);
@@ -107,10 +108,11 @@ export function useTeamWorkbench({
     void fetchTeamList();
   }, [subagentCount, hasRunningSubagent, fetchCurrent, fetchTeamList]);
 
-  // Poll live snapshot every 2s while a team is running or modal is open on a live team
+  // Poll live snapshot every 2s while a team is running, chat is busy, or modal is open on a live team
   useEffect(() => {
     const shouldPoll =
       hasRunningSubagent ||
+      chatBusy ||
       Boolean(liveSnapshot?.stats.isRunning) ||
       (modalOpen && activeSnapshot?.source === "live");
     if (!shouldPoll) return;
@@ -123,6 +125,7 @@ export function useTeamWorkbench({
     return () => window.clearInterval(timer);
   }, [
     hasRunningSubagent,
+    chatBusy,
     liveSnapshot?.stats.isRunning,
     modalOpen,
     activeSnapshot?.source,

@@ -30,6 +30,121 @@ export function pickColor(key: string, idx: number): AgentTeamColor {
   return AGENT_TEAM_COLORS[(hashSeed(key) + idx) % AGENT_TEAM_COLORS.length]!;
 }
 
+const GENERIC_ROLES = new Set([
+  "explore",
+  "general-purpose",
+  "general",
+  "worker",
+  "agent",
+  "subagent",
+  "default",
+  "coder",
+]);
+
+const GENERIC_PATH_SEGMENTS = new Set([
+  "c",
+  "d",
+  "e",
+  "users",
+  "admin",
+  "desktop",
+  "documents",
+  "src",
+  "web",
+  "app",
+  "lib",
+  "dist",
+  "test",
+  "tests",
+  "test-pro",
+  "projects",
+  "py",
+  "java",
+  "node_modules",
+]);
+
+/**
+ * Derive a short, human-readable teammate name (like cc-haha's `scene`, `cardgame`, `taobaomall`)
+ * from role + task text, avoiding opaque IDs like `sub_654cd9` or duplicate `Explore` labels.
+ */
+export function deriveReadableAgentName(
+  role: string,
+  task: string,
+  usedNames: Set<string>,
+  fallbackIndex: number,
+): string {
+  const cleanRole = (role || "worker").trim();
+  const cleanTask = (task || "").trim();
+
+  let candidate = "";
+
+  // 1. Extract meaningful last segment from explicit file/directory paths in task (e.g. D:\java\test-pro\CardGame)
+  const pathMatches = cleanTask.match(/[A-Za-z0-9_.-]+(?:[\\/][A-Za-z0-9_.-]+)+/g);
+  if (pathMatches) {
+    for (const p of pathMatches) {
+      const segs = p
+        .split(/[\\/]/)
+        .map((s) => s.replace(/\.[a-z0-9]+$/i, "").trim())
+        .filter((s) => s.length >= 2 && !GENERIC_PATH_SEGMENTS.has(s.toLowerCase()));
+      if (segs.length > 0) {
+        candidate = segs[segs.length - 1]!;
+        break;
+      }
+    }
+  }
+
+  // 2. Otherwise look for a CamelCase / kebab-case / PascalCase identifier in the task (e.g. CardGame, TaobaoMall, spatial-sync)
+  if (!candidate) {
+    const idMatch = cleanTask.match(
+      /\b([A-Z][a-zA-Z0-9]{2,20}|[a-z][a-z0-9]*[-_][a-z0-9-]{2,20})\b/,
+    );
+    if (idMatch?.[1] && !GENERIC_PATH_SEGMENTS.has(idMatch[1].toLowerCase())) {
+      candidate = idMatch[1];
+    }
+  }
+
+  // 3. Otherwise use a specific non-generic role name (e.g. frontend, backend, reviewer)
+  if (!candidate && cleanRole && !GENERIC_ROLES.has(cleanRole.toLowerCase())) {
+    candidate = cleanRole;
+  }
+
+  // 4. Otherwise distill a short Chinese/alphanumeric slug from the task summary
+  if (!candidate && cleanTask) {
+    const stripped = cleanTask
+      .replace(/^(请|执行|只读)?\s*T\d+\s*[:：\-]?\s*/i, "")
+      .replace(/^(只读)?(调研|检查|分析|实现|修复|编写|完成|负责)\s*/i, "")
+      .replace(/[「」『』"'()（）【】\[\]]/g, " ")
+      .trim();
+    const firstChunk = stripped.split(/[，。；,.;\n\r\s]/).find((c) => c.trim().length >= 2);
+    if (firstChunk) {
+      candidate = firstChunk.trim().slice(0, 12);
+    }
+  }
+
+  // 5. Fallback to role + index
+  if (!candidate) {
+    candidate = `${cleanRole.toLowerCase()}-${fallbackIndex}`;
+  }
+
+  // Normalize ASCII CamelCase / spaces to clean readable slug (preserve Chinese cleanly)
+  const normalized = /^[A-Za-z0-9._\-\s]+$/.test(candidate)
+    ? candidate
+        .trim()
+        .toLowerCase()
+        .replace(/[\s_]+/g, "-")
+        .replace(/[^a-z0-9.-]/g, "")
+        .slice(0, 22) || `agent-${fallbackIndex}`
+    : candidate.trim().slice(0, 14);
+
+  let finalName = normalized;
+  let suffix = 2;
+  while (usedNames.has(finalName.toLowerCase())) {
+    finalName = `${normalized}-${suffix++}`;
+  }
+  usedNames.add(finalName.toLowerCase());
+  return finalName;
+}
+
 export function mapHubTaskStatus(raw: string): TeamTaskStatus {
   if (raw === "done" || raw === "completed") return "completed";
   if (raw === "in_progress") return "in_progress";

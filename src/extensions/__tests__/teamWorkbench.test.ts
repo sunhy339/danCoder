@@ -229,4 +229,50 @@ describe("TeamWorkbenchService (cc-haha Agent Teams compatibility)", () => {
     expect(snap!.messages).toHaveLength(1);
     expect(snap!.messages[0]!.text).toContain("POST /api/posts ready");
   });
+
+  it("derives readable teammate names from tasks/paths and maps owner & mailbox sender IDs", () => {
+    const hub = new TeamCollaborationHub();
+    const t1 = hub.createTask({ title: "调研 CardGame 目录与技术栈", owner: "sub_654cd9" });
+    hub.postMessage({ from: "sub_654cd9", to: "coordinator", body: "CardGame done" });
+
+    const now = Date.now();
+    const runner = makeFakeSubagentRunner({
+      hub,
+      summaries: [
+        {
+          id: "sub_654cd9",
+          role: "Explore",
+          task: "执行 T1: 只读调研 D:\\java\\test-pro\\CardGame 的目录结构与技术栈",
+          status: "done",
+          startedAt: now - 3000,
+          finishedAt: now,
+          tokens: 500,
+          readOnly: true,
+          traceCount: 3,
+        },
+        {
+          id: "sub_0337c0",
+          role: "Explore",
+          task: "执行 T2: 只读调研 D:\\java\\test-pro\\TaobaoMall 的目录结构与技术栈",
+          status: "running",
+          startedAt: now - 2000,
+          tokens: 300,
+          readOnly: true,
+          traceCount: 2,
+        },
+      ],
+    });
+
+    const snap = service.buildLiveSnapshot({
+      sessionId: "sess-readable",
+      model: "gpt-6-luna",
+      subagentRunner: runner,
+    });
+    expect(snap).not.toBeNull();
+    expect(snap!.team.members.map((m) => m.name)).toEqual(["cardgame", "taobaomall"]);
+    const mappedTask = snap!.tasks.find((t) => t.id === t1.id)!;
+    expect(mappedTask.owner).toBe("cardgame");
+    expect(snap!.messages[0]!.from).toBe("cardgame");
+    expect(snap!.messages[0]!.to).toBe("team-lead");
+  });
 });
