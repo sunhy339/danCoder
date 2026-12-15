@@ -10,6 +10,7 @@ import {
   Send,
 } from "lucide-react";
 import { MarkdownView } from "../../components/MarkdownView";
+import { AgentTurnRichView } from "../../components/chat/AgentTurnRichView";
 import { AgentTeamAvatar } from "./AgentTeamPill";
 import type {
   TeamMemberSnapshot,
@@ -85,47 +86,22 @@ function statusPill(member: TeamMemberSnapshot): { label: string; cls: string } 
 }
 
 const ToolSummaryRow: React.FC<{ entries: TeamMemberTranscriptEntry[] }> = ({ entries }) => {
-  const [expanded, setExpanded] = useState(false);
-  const summary = useMemo(() => summarizeToolGroup(entries), [entries]);
-
+  const steps = useMemo(
+    () =>
+      entries.map((entry, idx) => ({
+        callId: `tm_tool_${idx}_${entry.toolName ?? "tool"}`,
+        toolName: entry.toolName || "tool",
+        status: (/^(?:error|failed|\[err)/i.test(entry.content.trim()) ? "error" : "done") as "done" | "error",
+        outputPreview:
+          entry.content.length > 1400
+            ? `${entry.content.slice(0, 1400)}\n...(已截断，共 ${entry.content.length} 字)`
+            : entry.content,
+      })),
+    [entries],
+  );
   return (
     <div className="my-2">
-      <button
-        type="button"
-        onClick={() => setExpanded((v) => !v)}
-        className="group inline-flex max-w-full items-center gap-1.5 rounded-lg px-1 py-0.5 text-left text-[12px] text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 cursor-pointer"
-      >
-        <span className="truncate">{summary}</span>
-        <span className="shrink-0 text-[11px] text-zinc-400 tabular-nums">
-          {entries.length} 步
-        </span>
-        {expanded ? (
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-        ) : (
-          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-        )}
-      </button>
-
-      {expanded && (
-        <div className="mt-2 space-y-2 border-l-2 border-zinc-200 pl-3">
-          {entries.map((entry, idx) => (
-            <div
-              key={idx}
-              className="rounded-lg border border-zinc-200/70 bg-zinc-50/80 px-3 py-2 font-mono text-[11px] text-zinc-600"
-            >
-              <div className="mb-1 text-[10.5px] font-semibold text-zinc-500">
-                {TOOL_LABELS[(entry.toolName || "").toLowerCase()] ?? entry.toolName ?? "tool"}
-                {entry.toolName ? ` · ${entry.toolName}` : ""}
-              </div>
-              <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed">
-                {entry.content.length > 1400
-                  ? `${entry.content.slice(0, 1400)}\n...(已截断，共 ${entry.content.length} 字)`
-                  : entry.content}
-              </pre>
-            </div>
-          ))}
-        </div>
-      )}
+      <AgentTurnRichView toolSteps={steps} />
     </div>
   );
 };

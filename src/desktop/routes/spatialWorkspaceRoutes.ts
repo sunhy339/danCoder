@@ -10,6 +10,7 @@ import path from "node:path";
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 import { estimateUsageCostUsd } from "../../core/costEstimator.js";
 import { recordUsageEntry } from "../../core/usageLedger.js";
+import { runSpatialFullAgentTurn, type SpatialToolStep } from "../../extensions/spatialSessionRuntime.js";
 import { parseSpatialLeadPlan } from "./spatialLeadPlan.js";
 
 /**
@@ -115,26 +116,51 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
       : prompt;
 
     const toolLogs: string[] = [];
+    let toolSteps: SpatialToolStep[] = [];
+    let reasoning = "";
     try {
-      const result = await controller.acpHarness.runAgent(agent, fullPrompt, {
-        cwd: effectiveCwd,
-        provider,
-        model,
-        permissionMode: isolateWorktree ? "auto" : "workspace-write",
-        onProgress: (line) => {
-          const clean = String(line ?? "").trim();
-          if (!clean) return;
-          toolLogs.push(clean);
-          if (toolLogs.length > 60) toolLogs.shift();
-          ctx.broadcast?.({
-            type: "spatial_progress",
+      const useFullNativeAgent = agent === "dancoder" && !provider;
+      const result = useFullNativeAgent
+        ? await runSpatialFullAgentTurn({
+            baseConfig: controller.config,
+            provider: controller.getProvider(),
+            workspaceRoot,
+            effectiveCwd,
             windowId,
-            runId,
-            line: clean,
-            at: Date.now(),
+            prompt: fullPrompt,
+            model,
+            isolateWorktree,
+            onEvent: (ev) => {
+              if (ev.kind === "progress") {
+                toolLogs.push(ev.line);
+                if (toolLogs.length > 60) toolLogs.shift();
+                ctx.broadcast?.({ type: "spatial_progress", windowId, runId, line: ev.line, at: Date.now() });
+              } else {
+                ctx.broadcast?.({ type: "spatial_stream", windowId, runId, event: ev, at: Date.now() });
+              }
+            },
+          })
+        : await controller.acpHarness.runAgent(agent, fullPrompt, {
+            cwd: effectiveCwd,
+            provider,
+            model,
+            permissionMode: isolateWorktree ? "auto" : "workspace-write",
+            onProgress: (line) => {
+              const clean = String(line ?? "").trim();
+              if (!clean) return;
+              toolLogs.push(clean);
+              if (toolLogs.length > 60) toolLogs.shift();
+              ctx.broadcast?.({
+                type: "spatial_progress",
+                windowId,
+                runId,
+                line: clean,
+                at: Date.now(),
+              });
+            },
           });
-        },
-      });
+      if ("toolSteps" in result && Array.isArray(result.toolSteps)) toolSteps = result.toolSteps;
+      if ("reasoning" in result && typeof result.reasoning === "string") reasoning = result.reasoning;
       const diffSnap = inspectWorktreeDiff(effectiveCwd);
       const contract = extractNodeContractResult(result.text);
       const durationMs = Date.now() - startedAt;
@@ -180,6 +206,8 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
         toolCalls: result.toolCalls,
         toolErrors: result.toolErrors,
         toolLogs,
+        toolSteps,
+        reasoning: reasoning || undefined,
         model: result.model,
         ttftMs: result.ttftMs,
         durationMs,

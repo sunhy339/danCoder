@@ -61,8 +61,52 @@ export function useSpatialRunner({ workspaceRoot, windowsRef, edgesRef, setWindo
         }),
       );
     };
+    const onStream = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{
+          windowId?: string;
+          runId?: string;
+          event?:
+            | { kind: "text_delta"; delta: string }
+            | { kind: "reasoning_delta"; delta: string }
+            | { kind: "tool_start"; step: NonNullable<SpatialWindowState["liveToolSteps"]>[number] }
+            | { kind: "tool_end"; step: NonNullable<SpatialWindowState["liveToolSteps"]>[number] };
+        }>
+      ).detail;
+      if (!detail?.windowId || !detail.event) return;
+      const e = detail.event;
+      setWindows((prev) =>
+        prev.map((w) => {
+          if (w.id !== detail.windowId || w.status !== "running") return w;
+          if (detail.runId && w.currentRunId && detail.runId !== w.currentRunId && detail.runId !== `${w.currentRunId}_repair`) {
+            return w;
+          }
+          if (e.kind === "text_delta") {
+            return { ...w, liveStreamingText: (w.liveStreamingText ?? "") + e.delta };
+          }
+          if (e.kind === "reasoning_delta") {
+            return { ...w, liveReasoning: (w.liveReasoning ?? "") + e.delta };
+          }
+          if (e.kind === "tool_start") {
+            return { ...w, liveToolSteps: [...(w.liveToolSteps ?? []), e.step].slice(-30) };
+          }
+          if (e.kind === "tool_end") {
+            const list = [...(w.liveToolSteps ?? [])];
+            const idx = list.findIndex((s) => s.callId === e.step.callId);
+            if (idx >= 0) list[idx] = e.step;
+            else list.push(e.step);
+            return { ...w, liveToolSteps: list.slice(-30) };
+          }
+          return w;
+        }),
+      );
+    };
     window.addEventListener("dc-spatial-progress", onProgress);
-    return () => window.removeEventListener("dc-spatial-progress", onProgress);
+    window.addEventListener("dc-spatial-stream", onStream);
+    return () => {
+      window.removeEventListener("dc-spatial-progress", onProgress);
+      window.removeEventListener("dc-spatial-stream", onStream);
+    };
   }, [setWindows]);
 
   // React may defer or replay state updaters. Publish the scheduling snapshot synchronously
@@ -140,6 +184,9 @@ export function useSpatialRunner({ workspaceRoot, windowsRef, edgesRef, setWindo
         errorText: undefined,
         stuckReason: undefined,
         liveToolLogs: ["正在启动 Agent 与独立工作副本..."],
+        liveToolSteps: [],
+        liveStreamingText: "",
+        liveReasoning: "",
         messages: [...w.messages, userMsg],
       });
       // Roots already invalidated the entire graph. A slower branch must not
@@ -158,6 +205,9 @@ export function useSpatialRunner({ workspaceRoot, windowsRef, edgesRef, setWindo
         worktreePath: info?.worktreePath ?? w.worktreePath,
         worktreeBranch: info?.worktreeBranch ?? w.worktreeBranch,
         liveToolLogs: undefined,
+        liveToolSteps: undefined,
+        liveStreamingText: undefined,
+        liveReasoning: undefined,
         messages: [...w.messages, { id: `m_${at}_e`, role: "system", content: message, at }],
       }));
     };
@@ -218,6 +268,9 @@ export function useSpatialRunner({ workspaceRoot, windowsRef, edgesRef, setWindo
         lastCostUsd: typeof json.costUsd === "number" ? json.costUsd : w.lastCostUsd,
         lastTtftMs: typeof json.ttftMs === "number" ? json.ttftMs : w.lastTtftMs,
         liveToolLogs: undefined,
+        liveToolSteps: undefined,
+        liveStreamingText: undefined,
+        liveReasoning: undefined,
         messages: [
           ...w.messages,
           {
@@ -227,6 +280,8 @@ export function useSpatialRunner({ workspaceRoot, windowsRef, edgesRef, setWindo
             at,
             durationMs: json.durationMs,
             toolLogs: Array.isArray(json.toolLogs) && json.toolLogs.length > 0 ? json.toolLogs : w.liveToolLogs,
+            toolSteps: Array.isArray(json.toolSteps) && json.toolSteps.length > 0 ? json.toolSteps : w.liveToolSteps,
+            reasoning: typeof json.reasoning === "string" && json.reasoning ? json.reasoning : w.liveReasoning || undefined,
           },
         ],
       }));

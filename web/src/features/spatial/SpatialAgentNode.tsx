@@ -14,7 +14,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { Dropdown } from "../../components/Dropdown";
-import { MarkdownView } from "../../components/MarkdownView";
+import { AgentTurnRichView } from "../../components/chat/AgentTurnRichView";
 import { NodeDiffViewer } from "../workflow/canvas/NodeDiffViewer";
 import { SpatialTerminalPane } from "./SpatialTerminalPane";
 import type { SpatialAgentNodeData } from "./types";
@@ -357,24 +357,14 @@ export const SpatialAgentNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ d
                           : "mr-3 border border-zinc-200/80 bg-zinc-50/90 text-zinc-800"
                     }`}
                   >
-                    {m.role === "assistant" && m.toolLogs && m.toolLogs.length > 0 && (
-                      <details className="mb-1.5 rounded-lg border border-zinc-200/80 bg-white/90 px-2 py-1 text-[10.5px] text-zinc-600">
-                        <summary className="cursor-pointer select-none font-medium text-zinc-700">
-                          工具调用与执行轨迹（{m.toolLogs.length} 步）
-                        </summary>
-                        <div className="mt-1 max-h-32 space-y-0.5 overflow-y-auto font-mono text-[10px] text-zinc-500">
-                          {m.toolLogs.map((line, i) => (
-                            <div key={i} className="truncate" title={line}>
-                              • {line}
-                            </div>
-                          ))}
-                        </div>
-                      </details>
-                    )}
                     {m.role === "assistant" ? (
-                      <div className="text-[11.5px] leading-relaxed">
-                        <MarkdownView content={m.content} />
-                      </div>
+                      <AgentTurnRichView
+                        compact
+                        reasoning={m.reasoning}
+                        toolSteps={m.toolSteps}
+                        toolLogs={m.toolLogs}
+                        content={m.content}
+                      />
                     ) : (
                       <pre className="whitespace-pre-wrap break-words font-sans text-[11.5px]">{m.content}</pre>
                     )}
@@ -387,20 +377,19 @@ export const SpatialAgentNode = memo<NodeProps<Node<SpatialAgentNodeData>>>(({ d
                 ))
               )}
               {win.status === "running" && (
-                <div className="rounded-xl border border-blue-200/80 bg-blue-50/70 px-2.5 py-2 text-[11px] text-blue-900">
-                  <div className="flex items-center gap-1.5 font-medium text-blue-700">
+                <div className="mr-3 rounded-xl border border-blue-200/80 bg-blue-50/40 p-2.5">
+                  <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-blue-700">
                     <Loader2 className="h-3 w-3 shrink-0 animate-spin" />
-                    <span>{win.agent} 正在执行工具与生成...</span>
+                    <span>{win.agent} 实时执行中...</span>
                   </div>
-                  {win.liveToolLogs && win.liveToolLogs.length > 0 && (
-                    <div className="mt-1.5 max-h-28 space-y-0.5 overflow-y-auto border-t border-blue-200/60 pt-1.5 font-mono text-[10px] text-blue-800/90">
-                      {win.liveToolLogs.slice(-8).map((line, idx) => (
-                        <div key={idx} className="truncate" title={line}>
-                          ▸ {line}
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                  <AgentTurnRichView
+                    compact
+                    streaming
+                    reasoning={win.liveReasoning}
+                    toolSteps={win.liveToolSteps}
+                    toolLogs={win.liveToolLogs}
+                    content={win.liveStreamingText}
+                  />
                 </div>
               )}
             </div>

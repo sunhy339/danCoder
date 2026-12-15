@@ -15,6 +15,15 @@ export interface SpatialResultRecord {
   producedAt: number;
 }
 
+export interface SpatialToolStepView {
+  callId: string;
+  toolName: string;
+  target?: string;
+  status: "running" | "done" | "error";
+  durationMs?: number;
+  outputPreview?: string;
+}
+
 export interface SpatialMessage {
   id: string;
   role: "user" | "assistant" | "system";
@@ -22,6 +31,8 @@ export interface SpatialMessage {
   at: number;
   durationMs?: number;
   toolLogs?: string[];
+  toolSteps?: SpatialToolStepView[];
+  reasoning?: string;
 }
 
 export interface SpatialWindowState {
@@ -64,6 +75,9 @@ export interface SpatialWindowState {
   lastTtftMs?: number;
   /** Live streaming tool-call & thinking progress lines while status === "running". */
   liveToolLogs?: string[];
+  liveToolSteps?: SpatialToolStepView[];
+  liveStreamingText?: string;
+  liveReasoning?: string;
   position: { x: number; y: number };
 }
 

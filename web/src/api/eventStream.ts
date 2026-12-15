@@ -119,6 +119,9 @@ export class EventStreamClient {
       if (parsed.type === "spatial_progress" && typeof window !== "undefined") {
         window.dispatchEvent(new CustomEvent("dc-spatial-progress", { detail: parsed }));
       }
+      if (parsed.type === "spatial_stream" && typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("dc-spatial-stream", { detail: parsed }));
+      }
       this.opts.onEvent(parsed);
       if (refresh) this.opts.onReconnect?.();
     };
