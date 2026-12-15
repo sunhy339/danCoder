@@ -265,9 +265,11 @@ export class TeamWorkbenchService {
       (min, m) => (m.startedAt && m.startedAt < min ? m.startedAt : min),
       Date.now(),
     );
+    const archivedTitle = existingArchive?.team.title?.trim();
+    const isGenericArchivedTitle = !archivedTitle || /^当前会话团队\s*\(\d+\s*成员\)$/.test(archivedTitle);
     const readableTitle =
       ctx.sessionTitle?.trim() ||
-      existingArchive?.team.title ||
+      (!isGenericArchivedTitle ? archivedTitle : undefined) ||
       `当前会话团队 (${members.length} 成员)`;
     const snapshot: TeamWorkbenchSnapshot = {
       version: SNAPSHOT_VERSION,

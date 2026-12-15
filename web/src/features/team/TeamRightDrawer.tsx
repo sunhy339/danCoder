@@ -17,6 +17,7 @@ export interface TeamRightDrawerProps {
   isLive: boolean;
   actionBusy: boolean;
   onOpenExecutionView: () => void;
+  onCloseWorkbench?: () => void;
   onBroadcastMessage: (text: string) => Promise<boolean>;
 }
 
@@ -36,6 +37,7 @@ export const TeamRightDrawer: React.FC<TeamRightDrawerProps> = ({
   isLive,
   actionBusy,
   onOpenExecutionView,
+  onCloseWorkbench,
   onBroadcastMessage,
 }) => {
   const [broadcastInput, setBroadcastInput] = useState("");
@@ -60,6 +62,7 @@ export const TeamRightDrawer: React.FC<TeamRightDrawerProps> = ({
   }
 
   if (selectedMember) {
+    const isTeamLead = selectedMember.agentId === "team-lead";
     return (
       <div className="flex w-80 shrink-0 flex-col overflow-hidden border-l border-zinc-200/80 bg-white">
         <div className="flex items-center justify-between border-b border-zinc-100 px-3 py-2">
@@ -85,9 +88,21 @@ export const TeamRightDrawer: React.FC<TeamRightDrawerProps> = ({
             member={selectedMember}
             tasks={tasks}
             messages={messages}
-            onOpenExecutionView={onOpenExecutionView}
+            showExecutionButton={!isTeamLead}
+            onOpenExecutionView={isTeamLead ? undefined : onOpenExecutionView}
           />
         </div>
+        {isTeamLead && onCloseWorkbench && (
+          <div className="border-t border-zinc-200/80 p-3">
+            <button
+              type="button"
+              onClick={onCloseWorkbench}
+              className="w-full rounded-xl bg-zinc-900 px-3 py-2 text-[12.5px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
+            >
+              返回主会话对话
+            </button>
+          </div>
+        )}
       </div>
     );
   }

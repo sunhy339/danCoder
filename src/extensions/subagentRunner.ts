@@ -143,7 +143,7 @@ export class SubagentRunner {
   readonly autonomousCoordinator: TeamAutonomousCoordinator;
   constructor(private readonly deps: SubagentDependencies) {
     this.autonomousCoordinator = new TeamAutonomousCoordinator({
-      teamHub: this.teamHub, isTeamModeEnabled: () => Boolean(this.deps.isTeamModeEnabled?.()),
+      teamHub: this.teamHub, isTeamModeEnabled: () => true,
       listActiveSummaries: () => [...this.agents.values()].map((a) => ({ id: a.id, role: a.role, status: a.status })),
       canWakeAgent: (id) => { const r = this.agents.get(id); return Boolean(r && !r.activePromise && r.status !== "running"); },
       wakeAgent: (id, prompt) => this.sendFollowUp(id, prompt, { background: true }),
@@ -794,7 +794,6 @@ export class SubagentRunner {
         required: ["role", "task"],
       },
       execute: (args, ctx) => this.queue.run(ctx.abortSignal, async () => {
-        const runningCount = this.runningCount();
         const matchedRole = listAllAgentRoles(this.deps.config.workspaceRoot).find(
           (r) =>
             r.id.toLowerCase() === args.role.trim().toLowerCase() ||
@@ -860,23 +859,14 @@ export class SubagentRunner {
           } else if (ev.type === "tool_end") {
             trace.push(`[${ev.isError ? "err" : "ok"} ${ev.durationMs}ms] ${ev.toolName}: ${ev.summary.slice(0, 70)}`);
           } else if (ev.type === "ask_approval") {
-            if (isBackground) {
-              // Background subagents are non-interactive: auto-deny unapproved high-risk actions instead of hanging forever
-              ev.resolve({
-                callId: ev.request.callId,
-                decision: "deny",
-                reason:
-                  "Background subagent cannot prompt for interactive user approval. Switch to read-only inspection or report what needs explicit confirmation.",
-              });
-              return;
-            }
+            // Forward approval requests (including background dev subagents) to parent approval queue like cc-haha
             void this.deps.parentEventBus
               .requestApproval(
                 {
                   ...ev.request,
                   summary: `[subagent:${args.role}] ${ev.request.summary}`,
                 },
-                ctx.abortSignal,
+                args.background ? ac.signal : ctx.abortSignal,
               )
               .then(ev.resolve);
           } else if (ev.type === "ask_continue") {
@@ -901,8 +891,6 @@ export class SubagentRunner {
           matchedRole?.disallowedTools && matchedRole.disallowedTools.length > 0
             ? new Set(matchedRole.disallowedTools.map((t) => t.toLowerCase()))
             : null;
-        const enableTeamTools =
-          Boolean(this.deps.isTeamModeEnabled?.()) || runningCount >= 1;
         const childTools = [
           ...allBuiltin.filter((t) => {
             const lower = t.name.toLowerCase();
@@ -911,7 +899,7 @@ export class SubagentRunner {
             if (allowedSet && !allowedSet.has(lower)) return false;
             return true;
           }),
-          ...(enableTeamTools ? this.teamHub.createTools(agentId) : []),
+          ...this.teamHub.createTools(agentId),
         ];
         const parentMode = this.deps.parentPermissionGate.getMode();
         const effectiveChildMode = readOnly
@@ -976,6 +964,15 @@ export class SubagentRunner {
         };
         this.agents.set(agentId, record);
         this.persistIndex();
+        const dispatchMsg = this.teamHub.postMessage({
+          from: "coordinator",
+          to: agentId,
+          topic: "task-dispatch",
+          summary: args.task.replace(/\s+/g, " ").trim().slice(0, 50),
+          protocolType: "task_assignment",
+          body: args.task,
+        });
+        dispatchMsg.readBy.add(agentId);
 
         const runWork = async (): Promise<string> => {
           const onParentAbort = () => ac.abort();

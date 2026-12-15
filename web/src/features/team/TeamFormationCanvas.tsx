@@ -176,7 +176,16 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
 
           <div className="flex flex-col items-center">
             {/* Team Lead node */}
-            <div data-team-node="lead" className="flex flex-col items-center">
+            <button
+              type="button"
+              data-team-node="lead"
+              onClick={() => onSelectMember("team-lead")}
+              className={`group flex flex-col items-center rounded-2xl border px-4 py-2 transition-all cursor-pointer ${
+                selectedAgentId === "team-lead"
+                  ? "border-sky-300 bg-sky-50/30 shadow-xs ring-2 ring-sky-100"
+                  : "border-transparent bg-transparent hover:border-zinc-200 hover:bg-zinc-50/70"
+              }`}
+            >
               <AgentTeamAvatar
                 member={{
                   name: "team-lead",
@@ -202,7 +211,7 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
               <div className="mt-1 text-[11px] text-zinc-400 tabular-nums">
                 {snapshot.stats.isRunning ? "协调运行中" : "运行已归档"} · 收件箱 {inboxCount}
               </div>
-            </div>
+            </button>
 
             {/* Teammate row (connected by SVG orthogonal tree edges) */}
             {snapshot.team.members.length > 0 && (

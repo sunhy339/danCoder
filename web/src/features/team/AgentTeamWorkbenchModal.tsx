@@ -7,6 +7,7 @@ import { TeamMemberProfilePanel } from "./TeamMemberProfilePanel";
 import { TeamReplayHeader } from "./TeamReplayHeader";
 import { TeamRightDrawer } from "./TeamRightDrawer";
 import type {
+  TeamMemberSnapshot,
   TeamMemberTranscriptResponse,
   TeamSummaryItem,
   TeamTaskStatus,
@@ -137,6 +138,26 @@ export const AgentTeamWorkbenchModal: React.FC<AgentTeamWorkbenchModalProps> = (
   const activeMember =
     displayedSnapshot?.team.members.find((m) => m.agentId === activeMemberId) ?? null;
 
+  const leadMemberSnapshot: TeamMemberSnapshot | null = displayedSnapshot
+    ? {
+        agentId: "team-lead",
+        name: "team-lead",
+        role: "coordinator",
+        color: "orange",
+        avatarSeed: 0,
+        status: displayedSnapshot.stats.isRunning ? "running" : "completed",
+        activity: displayedSnapshot.stats.isRunning ? "active" : "idle",
+        model: displayedSnapshot.team.members[0]?.model,
+      }
+    : null;
+
+  const drawerSelectedMember =
+    drawerMemberId === "team-lead"
+      ? leadMemberSnapshot
+      : drawerMemberId
+        ? displayedSnapshot?.team.members.find((m) => m.agentId === drawerMemberId) ?? null
+        : null;
+
   const handleToggleReplay = () => {
     if (frames.length <= 1) return;
     if (isReplaying) {
@@ -157,7 +178,9 @@ export const AgentTeamWorkbenchModal: React.FC<AgentTeamWorkbenchModalProps> = (
   };
 
   const handleSelectMemberFromCanvas = (agentId: string) => {
-    onSelectAgent(agentId);
+    if (agentId !== "team-lead") {
+      onSelectAgent(agentId);
+    }
     setDrawerMemberId(agentId);
     setDrawerOpen(true);
   };
@@ -240,13 +263,14 @@ export const AgentTeamWorkbenchModal: React.FC<AgentTeamWorkbenchModalProps> = (
               <TeamRightDrawer
                 open={drawerOpen}
                 onToggleOpen={() => setDrawerOpen((v) => !v)}
-                selectedMember={drawerMemberId ? activeMember : null}
+                selectedMember={drawerSelectedMember}
                 onClearMember={() => setDrawerMemberId(null)}
                 tasks={displayedSnapshot.tasks}
                 messages={displayedSnapshot.messages}
                 isLive={isLiveInteractive}
                 actionBusy={actionBusy}
                 onOpenExecutionView={() => setFocusedMemberView(true)}
+                onCloseWorkbench={onClose}
                 onBroadcastMessage={onBroadcastMessage}
               />
             </div>

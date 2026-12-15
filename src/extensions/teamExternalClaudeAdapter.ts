@@ -64,11 +64,29 @@ const GENERIC_PATH_SEGMENTS = new Set([
   "py",
   "java",
   "node_modules",
+  "index",
+  "main",
+  "style",
+  "styles",
+  "readme",
+  "utils",
+  "types",
+  "config",
 ]);
 
+const SEMANTIC_ROLE_RULES: Array<{ pattern: RegExp; label: string }> = [
+  { pattern: /(前端|页面|界面|样式|布局|UI|UX|HTML|CSS|React|Vue|Tailwind)/i, label: "frontend" },
+  { pattern: /(集成验证|验收|单测|单元测试|回归测试|测试|verify|qa\b|e2e)/i, label: "tester" },
+  { pattern: /(后端|接口|服务端|数据库|路由|API|Spring|Express|SQL)/i, label: "backend" },
+  { pattern: /(引擎|核心逻辑|状态机|算法|engine|core)/i, label: "engine" },
+  { pattern: /(审查|复核|安全|audit|review)/i, label: "reviewer" },
+  { pattern: /(文档|说明|总结|报告|README|docs)/i, label: "docs" },
+  { pattern: /(架构|设计|规划|方案|architect|plan)/i, label: "architect" },
+];
+
 /**
- * Derive a short, human-readable teammate name (like cc-haha's `scene`, `cardgame`, `taobaomall`)
- * from role + task text, avoiding opaque IDs like `sub_654cd9` or duplicate `Explore` labels.
+ * Derive a short, natural human-readable teammate name (like `frontend`, `engine`, `tester`, `cardgame`)
+ * from role + task text, avoiding opaque IDs or awkward filenames like `index` / `timer.test`.
  */
 export function deriveReadableAgentName(
   role: string,
@@ -81,37 +99,40 @@ export function deriveReadableAgentName(
 
   let candidate = "";
 
-  // 1. Extract meaningful last segment from explicit file/directory paths in task (e.g. D:\java\test-pro\CardGame)
-  const pathMatches = cleanTask.match(/[A-Za-z0-9_.-]+(?:[\\/][A-Za-z0-9_.-]+)+/g);
-  if (pathMatches) {
-    for (const p of pathMatches) {
-      const segs = p
-        .split(/[\\/]/)
-        .map((s) => s.replace(/\.[a-z0-9]+$/i, "").trim())
-        .filter((s) => s.length >= 2 && !GENERIC_PATH_SEGMENTS.has(s.toLowerCase()));
-      if (segs.length > 0) {
-        candidate = segs[segs.length - 1]!;
+  // 1. Prefer explicit non-generic role name (e.g. frontend, backend, reviewer)
+  if (cleanRole && !GENERIC_ROLES.has(cleanRole.toLowerCase())) {
+    candidate = cleanRole;
+  }
+
+  // 2. For directory exploration / project research tasks, extract meaningful project folder (skip filenames & *.test)
+  if (!candidate && /(调研|目录|技术栈|仓库|分析|探索|inspect|explore)/i.test(cleanTask)) {
+    const pathMatches = cleanTask.match(/[A-Za-z0-9_.-]+(?:[\\/][A-Za-z0-9_.-]+)+/g);
+    if (pathMatches) {
+      for (const p of pathMatches) {
+        const segs = p
+          .split(/[\\/]/)
+          .filter((s) => !/\.[a-z0-9]{1,5}$/i.test(s)) // skip filenames with extensions
+          .map((s) => s.trim())
+          .filter((s) => s.length >= 2 && !GENERIC_PATH_SEGMENTS.has(s.toLowerCase()));
+        if (segs.length > 0) {
+          candidate = segs[segs.length - 1]!;
+          break;
+        }
+      }
+    }
+  }
+
+  // 3. Infer natural functional role from task semantics (frontend / engine / backend / tester / reviewer / docs)
+  if (!candidate && cleanTask) {
+    for (const rule of SEMANTIC_ROLE_RULES) {
+      if (rule.pattern.test(cleanTask)) {
+        candidate = rule.label;
         break;
       }
     }
   }
 
-  // 2. Otherwise look for a CamelCase / kebab-case / PascalCase identifier in the task (e.g. CardGame, TaobaoMall, spatial-sync)
-  if (!candidate) {
-    const idMatch = cleanTask.match(
-      /\b([A-Z][a-zA-Z0-9]{2,20}|[a-z][a-z0-9]*[-_][a-z0-9-]{2,20})\b/,
-    );
-    if (idMatch?.[1] && !GENERIC_PATH_SEGMENTS.has(idMatch[1].toLowerCase())) {
-      candidate = idMatch[1];
-    }
-  }
-
-  // 3. Otherwise use a specific non-generic role name (e.g. frontend, backend, reviewer)
-  if (!candidate && cleanRole && !GENERIC_ROLES.has(cleanRole.toLowerCase())) {
-    candidate = cleanRole;
-  }
-
-  // 4. Otherwise distill a short Chinese/alphanumeric slug from the task summary
+  // 4. Distill short Chinese/alphanumeric slug from task summary
   if (!candidate && cleanTask) {
     const stripped = cleanTask
       .replace(/^(请|执行|只读)?\s*T\d+\s*[:：\-]?\s*/i, "")
@@ -124,19 +145,19 @@ export function deriveReadableAgentName(
     }
   }
 
-  // 5. Fallback to role + index
+  // 5. Fallback
   if (!candidate) {
-    candidate = `${cleanRole.toLowerCase()}-${fallbackIndex}`;
+    candidate = `worker-${fallbackIndex}`;
   }
 
-  // Normalize ASCII CamelCase / spaces to clean readable slug (preserve Chinese cleanly)
   const normalized = /^[A-Za-z0-9._\-\s]+$/.test(candidate)
     ? candidate
         .trim()
         .toLowerCase()
-        .replace(/[\s_]+/g, "-")
-        .replace(/[^a-z0-9.-]/g, "")
-        .slice(0, 22) || `agent-${fallbackIndex}`
+        .replace(/[\s_.]+/g, "-")
+        .replace(/[^a-z0-9-]/g, "")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 20) || `worker-${fallbackIndex}`
     : candidate.trim().slice(0, 14);
 
   let finalName = normalized;
