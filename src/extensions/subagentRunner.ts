@@ -23,7 +23,7 @@ import type { HookEngine } from "../tools/hookEngine.js";
 import { PermissionGate } from "../tools/permissionGate.js";
 import { ToolPipeline } from "../tools/toolPipeline.js";
 import { TeamCollaborationHub } from "./teamCollaboration.js";
-import { TeamAutonomousCoordinator } from "./teamAutonomousCoordinator.js";
+import { buildTeammatePromptAddendum, TeamAutonomousCoordinator } from "./teamAutonomousCoordinator.js";
 import { recordUsageEntry } from "../core/usageLedger.js";
 
 export interface SubagentDependencies {
@@ -934,7 +934,7 @@ export class SubagentRunner {
         const childContext = new ContextManager(
           childConfig,
           [
-            `Subagent Role: ${matchedRole?.name || args.role}${matchedRole?.systemPrompt ? `\nRole Instructions: ${matchedRole.systemPrompt}` : ""}\nYou are running in an isolated subagent context (${readOnly ? "READ-ONLY" : "READ-WRITE"}${worktreePath ? `, isolated git worktree: ${worktreePath}` : ""}). Only inspect local workspace files if the delegated task explicitly concerns the local codebase; for general industry/conceptual research, do NOT read unrelated local files. Focus strictly on the delegated task and return a concise, high-density structured summary (STRICTLY under 100 lines / 1500 words).`,
+            `Subagent Role: ${matchedRole?.name || args.role}${matchedRole?.systemPrompt ? `\nRole Instructions: ${matchedRole.systemPrompt}` : ""}\nYou are running in an isolated subagent context (${readOnly ? "READ-ONLY" : "READ-WRITE"}${worktreePath ? `, isolated git worktree: ${worktreePath}` : ""}). Only inspect local workspace files if the delegated task explicitly concerns the local codebase; for general industry/conceptual research, do NOT read unrelated local files. Focus strictly on the delegated task and return a concise, high-density structured summary (STRICTLY under 100 lines / 1500 words).${buildTeammatePromptAddendum(agentId, this.listSummaries())}`,
           ],
           sharedCacheKey,
         );

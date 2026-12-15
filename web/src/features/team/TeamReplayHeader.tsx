@@ -1,5 +1,5 @@
-import React from "react";
-import { ArrowLeft, Pause, Play, RefreshCw, RotateCcw, Square } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { ArrowLeft, History, Pause, Play, Radio, RefreshCw, RotateCcw, Square } from "lucide-react";
 import { Dropdown, type DropdownOption } from "../../components/Dropdown";
 import { deriveTeamStage } from "./teamStateUtils";
 import type { TeamTimelineFrame, TeamWorkbenchSnapshot } from "./types";
@@ -65,20 +65,37 @@ export const TeamReplayHeader: React.FC<TeamReplayHeaderProps> = ({
 
   const isLive = snapshot?.source === "live";
   const stageLabel = stage.label;
+  const [showHistoryScrubber, setShowHistoryScrubber] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const followingLive = Boolean(isLive && !isReplaying && !showHistoryScrubber);
+
+  useEffect(() => {
+    if (!followingLive) return;
+    const t = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [followingLive]);
 
   const maxIdx = Math.max(0, frames.length - 1);
   const clampedIdx = Math.min(Math.max(0, replayIndex), maxIdx);
   const currentFrame = frames[clampedIdx];
   const lastFrame = frames[maxIdx];
+  const startMs = Date.parse(snapshot?.team.createdAt || "") || nowMs;
+  const liveElapsedSec = Math.max(0, Math.floor((nowMs - startMs) / 1000));
   const currentSec = currentFrame?.elapsedSec ?? 0;
-  const totalSec = lastFrame?.elapsedSec ?? 0;
-  const clockStr = currentFrame?.at
-    ? new Date(currentFrame.at).toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-        second: "2-digit",
-      })
-    : "--:--:--";
+  const totalSec = lastFrame?.elapsedSec ?? liveElapsedSec;
+  const clockStr = followingLive
+    ? new Date(nowMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    : currentFrame?.at
+      ? new Date(currentFrame.at).toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+        })
+      : "--:--:--";
+  const activeCount = (snapshot?.team.members ?? []).filter(
+    (m) => m.activity === "active" || m.status === "running",
+  ).length;
 
   const hasUnfinished = tasks.some((t) => t.status !== "completed");
 
@@ -185,8 +202,55 @@ export const TeamReplayHeader: React.FC<TeamReplayHeaderProps> = ({
         </div>
       </div>
 
-      {/* Center: Replay controls + Timeline scrubber */}
+      {/* Center: Live Follow strip vs Replay Scrubber (matches cc-haha AgentTeamsWorkbench) */}
+      {followingLive ? (
+        <div className="flex min-w-[300px] flex-1 items-center justify-end gap-3">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11.5px] font-medium text-sky-700">
+            <Radio className="h-3 w-3 animate-pulse" />
+            <span>实时 · 跟随团队</span>
+          </span>
+          <span className="hidden text-[11.5px] text-zinc-400 lg:inline">
+            {activeCount > 0
+              ? `${activeCount} 位成员正在协作执行中`
+              : "等待成员认领下一批任务，或点击右侧回看历史"}
+          </span>
+          <button
+            type="button"
+            disabled={frames.length <= 1}
+            onClick={() => setShowHistoryScrubber(true)}
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] font-medium text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 disabled:opacity-40 cursor-pointer"
+          >
+            <History className="h-3 w-3" />
+            <span>回看历史</span>
+          </button>
+          <div className="hidden shrink-0 text-right sm:block">
+            <div className="text-[10px] text-zinc-400">已运行</div>
+            <div className="font-mono text-[11.5px] font-medium text-zinc-700 tabular-nums">
+              {fmtDuration(liveElapsedSec)}
+            </div>
+          </div>
+          <div className="hidden shrink-0 text-right sm:block">
+            <div className="text-[10px] text-zinc-400">会话时钟</div>
+            <div className="font-mono text-[11.5px] font-medium text-zinc-700 tabular-nums">
+              {clockStr}
+            </div>
+          </div>
+        </div>
+      ) : (
       <div className="flex min-w-[320px] flex-1 items-center gap-2.5">
+        {isLive && (
+          <button
+            type="button"
+            onClick={() => {
+              setShowHistoryScrubber(false);
+              onScrubFrame(maxIdx);
+            }}
+            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-medium text-sky-700 hover:bg-sky-100 cursor-pointer"
+          >
+            <Radio className="h-3 w-3" />
+            <span>返回实时</span>
+          </button>
+        )}
         <button
           type="button"
           disabled={frames.length <= 1}
@@ -241,6 +305,7 @@ export const TeamReplayHeader: React.FC<TeamReplayHeaderProps> = ({
           </div>
         </div>
       </div>
+      )}
       </div>
     </div>
   );

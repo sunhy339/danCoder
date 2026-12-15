@@ -1,5 +1,6 @@
 import React from "react";
 import { GitBranch } from "lucide-react";
+import { MarkdownView } from "../../components/MarkdownView";
 import { AgentTeamAvatar } from "./AgentTeamPill";
 import {
   computeMemberMessages,
@@ -115,38 +116,66 @@ export const TeamMemberProfilePanel: React.FC<TeamMemberProfilePanelProps> = ({
           )}
         </div>
 
-        {/* Task history */}
+        {/* Task history (grouped by running / upcoming / completed like cc-haha) */}
         <div className="border-t border-zinc-100 pt-3">
           <div className="text-[11.5px] font-medium text-zinc-500">
-            任务履历 · {memberTasks.length} 项
+            任务履历 · 一个成员串行执行多个任务
           </div>
-          <div className="mt-2 space-y-2">
+          <div className="mt-2 space-y-2.5">
             {memberTasks.length === 0 ? (
               <div className="text-[12px] text-zinc-400">
                 {member.currentTask || "暂无显式任务记录"}
               </div>
             ) : (
-              memberTasks.map((t) => {
-                const badge = getTaskStatusMeta(t);
-                return (
-                <div
-                  key={t.id}
-                  className="flex items-start justify-between gap-2 text-[12px] leading-snug"
-                >
-                  <div className="min-w-0" title={t.description || t.subject}>
-                    <span className="mr-1.5 font-mono text-[11px] text-zinc-400">#{t.id}</span>
-                    <span className="line-clamp-2 text-zinc-800">
-                      {t.subject.length > 32 ? `${t.subject.slice(0, 31)}…` : t.subject}
-                    </span>
+              (
+                [
+                  ["进行中", memberTasks.filter((t) => t.status === "in_progress")],
+                  ["待处理", memberTasks.filter((t) => t.status !== "in_progress" && t.status !== "completed")],
+                  ["已完成", memberTasks.filter((t) => t.status === "completed")],
+                ] as const
+              )
+                .filter(([, list]) => list.length > 0)
+                .map(([groupLabel, list]) => (
+                  <div key={groupLabel} className="space-y-1.5">
+                    <div className="text-[10.5px] font-medium text-zinc-400">
+                      {groupLabel} · {list.length}
+                    </div>
+                    {list.map((t) => {
+                      const badge = getTaskStatusMeta(t);
+                      const timeStr = t.updatedAt
+                        ? new Date(t.updatedAt).toLocaleTimeString([], {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })
+                        : "";
+                      return (
+                        <div
+                          key={t.id}
+                          className="flex items-start justify-between gap-2 text-[12px] leading-snug"
+                        >
+                          <div className="min-w-0" title={t.description || t.subject}>
+                            <span className="mr-1.5 font-mono text-[11px] text-zinc-400">#{t.id}</span>
+                            <span className="line-clamp-2 text-zinc-800">
+                              {t.subject.length > 32 ? `${t.subject.slice(0, 31)}…` : t.subject}
+                            </span>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <span
+                              className={`rounded border px-1.5 py-0.5 text-[10.5px] font-medium ${badge.cls}`}
+                            >
+                              {badge.text}
+                            </span>
+                            {timeStr && (
+                              <span className="font-mono text-[10px] text-zinc-400 tabular-nums">
+                                {timeStr}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
-                  <span
-                    className={`shrink-0 rounded border px-1.5 py-0.5 text-[10.5px] font-medium ${badge.cls}`}
-                  >
-                    {badge.text}
-                  </span>
-                </div>
-                );
-              })
+                ))
             )}
           </div>
         </div>
@@ -187,9 +216,11 @@ export const TeamMemberProfilePanel: React.FC<TeamMemberProfilePanelProps> = ({
                         })}
                       </span>
                     </div>
-                    <p className="mt-1 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-zinc-700">
-                      {msg.text.length > 360 ? `${msg.text.slice(0, 360)}...` : msg.text}
-                    </p>
+                    <div className="mt-1 text-[12px] leading-relaxed text-zinc-700 [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1 [&_pre]:my-1">
+                      <MarkdownView
+                        content={msg.text.length > 800 ? `${msg.text.slice(0, 800)}…` : msg.text}
+                      />
+                    </div>
                   </div>
                 );
               })

@@ -1,5 +1,7 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Send } from "lucide-react";
+import { MarkdownView } from "../../components/MarkdownView";
+import { AgentTeamAvatar } from "./AgentTeamPill";
 import { TeamMemberProfilePanel } from "./TeamMemberProfilePanel";
 import type {
   TeamMemberSnapshot,
@@ -10,6 +12,7 @@ import type {
 export interface TeamRightDrawerProps {
   open: boolean;
   onToggleOpen: () => void;
+  members?: TeamMemberSnapshot[];
   selectedMember: TeamMemberSnapshot | null;
   onClearMember: () => void;
   tasks: TeamWorkbenchTask[];
@@ -47,6 +50,7 @@ function classifyMessage(msg: TeamWorkbenchMessage): { kind: Exclude<MsgFilter, 
 export const TeamRightDrawer: React.FC<TeamRightDrawerProps> = ({
   open,
   onToggleOpen,
+  members = [],
   selectedMember,
   onClearMember,
   tasks,
@@ -126,10 +130,52 @@ export const TeamRightDrawer: React.FC<TeamRightDrawerProps> = ({
     );
   }
 
-  const ordered = [...messages].reverse().filter((msg) => {
-    if (filter === "all") return true;
-    return classifyMessage(msg).kind === filter;
-  });
+  const memberMap = useMemo(() => {
+    const map = new Map<string, TeamMemberSnapshot>();
+    for (const m of members) {
+      map.set(m.agentId, m);
+      map.set(m.name, m);
+    }
+    return map;
+  }, [members]);
+
+  const resolveAvatarMember = (id: string) => {
+    if (id === "team-lead" || id === "coordinator") {
+      return {
+        isLead: true,
+        member: { name: "team-lead", role: "coordinator", color: "orange" as const, avatarSeed: 0, activity: "idle" as const },
+      };
+    }
+    const found = memberMap.get(id);
+    if (found) return { isLead: false, member: found };
+    return {
+      isLead: false,
+      member: { name: id, role: "worker", color: "blue" as const, avatarSeed: id.length % 8, activity: "idle" as const },
+    };
+  };
+
+  // Fold adjacent identical system/idle notices from the same sender (matches cc-haha `visibleRows`)
+  const ordered = useMemo(() => {
+    const filtered = [...messages].reverse().filter((msg) => {
+      if (filter === "all") return true;
+      return classifyMessage(msg).kind === filter;
+    });
+    const folded: Array<{ msg: TeamWorkbenchMessage; repeats: number }> = [];
+    for (const msg of filtered) {
+      const prev = folded[folded.length - 1];
+      if (
+        prev &&
+        msg.topic === "idle" &&
+        prev.msg.topic === "idle" &&
+        prev.msg.from === msg.from
+      ) {
+        prev.repeats += 1;
+        continue;
+      }
+      folded.push({ msg, repeats: 1 });
+    }
+    return folded;
+  }, [messages, filter]);
   const handleSend = async () => {
     if (!broadcastInput.trim() || actionBusy) return;
     const ok = await onBroadcastMessage(broadcastInput);
@@ -186,19 +232,28 @@ export const TeamRightDrawer: React.FC<TeamRightDrawerProps> = ({
             暂无匹配的团队通讯记录
           </div>
         ) : (
-          ordered.map((msg) => {
+          ordered.map(({ msg, repeats }) => {
             const cat = classifyMessage(msg);
-            const isLong = msg.text.length > 220;
+            const isLong = msg.text.length > 260;
             const expanded = Boolean(expandedIds[msg.id]);
+            const fromAv = resolveAvatarMember(msg.from);
+            const toAv = msg.to === "*" ? null : resolveAvatarMember(msg.to);
             return (
               <div
                 key={msg.id}
                 className="rounded-xl border border-zinc-100 bg-zinc-50/50 p-2.5 text-[12px]"
               >
                 <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${cat.cls}`}>
-                    {cat.label}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${cat.cls}`}>
+                      {cat.label}
+                    </span>
+                    {repeats > 1 && (
+                      <span className="rounded bg-zinc-200/80 px-1 py-0.2 font-mono text-[9.5px] text-zinc-600">
+                        ×{repeats}
+                      </span>
+                    )}
+                  </div>
                   <span className="shrink-0 font-mono text-[10.5px] text-zinc-400 tabular-nums">
                     {new Date(msg.timestamp).toLocaleTimeString([], {
                       hour: "2-digit",
@@ -206,12 +261,22 @@ export const TeamRightDrawer: React.FC<TeamRightDrawerProps> = ({
                     })}
                   </span>
                 </div>
-                <div className="mt-1 truncate text-[11.5px] font-medium text-zinc-700">
-                  {msg.from} → {msg.to === "*" ? "全体" : msg.to}
+                <div className="mt-1.5 flex items-center gap-1.5 text-[11.5px] font-medium text-zinc-700">
+                  <AgentTeamAvatar member={fromAv.member} size="sm" isLead={fromAv.isLead} />
+                  <span className="truncate">{msg.from}</span>
+                  <span className="text-zinc-400">→</span>
+                  {toAv ? (
+                    <>
+                      <AgentTeamAvatar member={toAv.member} size="sm" isLead={toAv.isLead} />
+                      <span className="truncate">{msg.to}</span>
+                    </>
+                  ) : (
+                    <span className="truncate text-zinc-500">全体</span>
+                  )}
                 </div>
-                <p className="mt-1 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-zinc-700">
-                  {isLong && !expanded ? `${msg.text.slice(0, 220)}…` : msg.text}
-                </p>
+                <div className="mt-1.5 text-[12px] leading-relaxed text-zinc-700 [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1 [&_pre]:my-1">
+                  <MarkdownView content={isLong && !expanded ? `${msg.text.slice(0, 260)}…` : msg.text} />
+                </div>
                 {isLong && (
                   <button
                     type="button"

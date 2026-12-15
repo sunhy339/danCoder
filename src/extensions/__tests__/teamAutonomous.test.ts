@@ -219,4 +219,33 @@ describe("TeamAutonomousCoordinator (cc-haha autonomous teammate loop)", () => {
     expect(hub.listTasks().find((t) => t.id === t4.id)?.status).toBe("pending");
     coord.dispose();
   });
+
+  it("supports peer-to-peer @mention messaging, case-insensitive wakeup, and roster visibility", async () => {
+    const hub = new TeamCollaborationHub();
+    const woke: Array<{ agentId: string; prompt: string }> = [];
+    const coord = new TeamAutonomousCoordinator({
+      teamHub: hub,
+      isTeamModeEnabled: () => true,
+      listActiveSummaries: () => [
+        { id: "backend-fix", role: "backend", status: "done" },
+        { id: "verifier", role: "qa", status: "done" },
+      ],
+      canWakeAgent: () => true,
+      wakeAgent: async (agentId, prompt) => {
+        woke.push({ agentId, prompt });
+        return { ok: true };
+      },
+    });
+
+    // Dynamic roster appears in board summary for peer discovery
+    expect(hub.formatBoardSummary()).toContain("Active teammates: coordinator, backend-fix (backend, done), verifier (qa, done)");
+
+    // Peer-to-peer message with leading @ and mixed case still wakes `verifier`
+    hub.postMessage({ from: "backend-fix", to: "@Verifier", body: "修复完成，请验收" });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(woke).toHaveLength(1);
+    expect(woke[0]!.agentId).toBe("verifier");
+    expect(woke[0]!.prompt).toContain('teammate_id="backend-fix"');
+    coord.dispose();
+  });
 });

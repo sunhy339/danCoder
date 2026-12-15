@@ -62,7 +62,12 @@ export class TeamCollaborationHub {
   private readonly messages: TeamMessage[] = [];
   private readonly tasks = new Map<string, SharedTaskItem>();
   private readonly listeners = new Set<TeamHubListener>();
+  private rosterProvider: (() => Array<{ id: string; role: string; status: string }>) | null = null;
   private taskSeq = 0;
+
+  setRosterProvider(provider: () => Array<{ id: string; role: string; status: string }>): void {
+    this.rosterProvider = provider;
+  }
 
   subscribe(listener: TeamHubListener): () => void {
     this.listeners.add(listener);
@@ -89,8 +94,9 @@ export class TeamCollaborationHub {
     summary?: string;
     protocolType?: TeamProtocolType;
   }): TeamMessage {
-    const from = input.from.trim() || "unknown";
-    const to = input.to.trim() || "all";
+    const from = input.from.trim().replace(/^@+/, "") || "unknown";
+    const rawTo = input.to.trim().replace(/^@+/, "") || "all";
+    const to = rawTo === "*" ? "all" : rawTo;
     const protocolType: TeamProtocolType =
       input.protocolType ?? (to === "all" ? "broadcast" : "direct");
     const msg: TeamMessage = {
@@ -112,10 +118,11 @@ export class TeamCollaborationHub {
   readInbox(agentId: string, options?: { unreadOnly?: boolean; markAsRead?: boolean }): TeamMessage[] {
     const unreadOnly = options?.unreadOnly ?? false;
     const markAsRead = options?.markAsRead ?? true;
+    const lowerId = agentId.trim().replace(/^@+/, "").toLowerCase();
     const matched = this.messages.filter(
       (m) =>
-        (m.to === agentId || m.to === "all") &&
-        m.from !== agentId &&
+        (m.to.toLowerCase() === lowerId || m.to === "all" || m.to === "*") &&
+        m.from.toLowerCase() !== lowerId &&
         (!unreadOnly || !m.readBy.has(agentId)),
     );
     if (markAsRead) {
@@ -363,17 +370,23 @@ export class TeamCollaborationHub {
 
   formatBoardSummary(): string {
     const items = this.listTasks();
-    if (items.length === 0) return "(shared task board is empty)";
-    return items
-      .map((t) => {
-        const owner = t.owner ? ` @${t.owner}` : "";
-        const blocked = t.blockedBy.length > 0 ? ` [blocked by: ${t.blockedBy.join(", ")}]` : "";
-        const readyTag =
-          t.status === "pending" && t.blockedBy.length === 0 && !t.owner ? " [UNLOCKED/READY]" : "";
-        const note = t.note ? ` — ${t.note}` : "";
-        return `[${t.id}] (${t.status})${owner}${blocked}${readyTag} ${t.title}${note}`;
-      })
-      .join("\n");
+    const boardText =
+      items.length === 0
+        ? "(shared task board is empty)"
+        : items
+            .map((t) => {
+              const owner = t.owner ? ` @${t.owner}` : "";
+              const blocked = t.blockedBy.length > 0 ? ` [blocked by: ${t.blockedBy.join(", ")}]` : "";
+              const readyTag =
+                t.status === "pending" && t.blockedBy.length === 0 && !t.owner ? " [UNLOCKED/READY]" : "";
+              const note = t.note ? ` — ${t.note}` : "";
+              return `[${t.id}] (${t.status})${owner}${blocked}${readyTag} ${t.title}${note}`;
+            })
+            .join("\n");
+    const roster = this.rosterProvider?.() ?? [];
+    if (roster.length === 0) return boardText;
+    const rosterLine = roster.map((r) => `${r.id} (${r.role}, ${r.status})`).join(", ");
+    return `${boardText}\n\nActive teammates: coordinator, ${rosterLine}`;
   }
 
   clear(): void {

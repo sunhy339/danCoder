@@ -266,6 +266,7 @@ export const AgentTeamWorkbenchModal: React.FC<AgentTeamWorkbenchModalProps> = (
               <TeamRightDrawer
                 open={drawerOpen}
                 onToggleOpen={() => setDrawerOpen((v) => !v)}
+                members={displayedSnapshot.team.members}
                 selectedMember={drawerSelectedMember}
                 onClearMember={() => setDrawerMemberId(null)}
                 tasks={displayedSnapshot.tasks}

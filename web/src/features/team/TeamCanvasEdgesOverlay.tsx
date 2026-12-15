@@ -1,10 +1,22 @@
 import React, { useLayoutEffect, useState } from "react";
-import type { TeamWorkbenchSnapshot } from "./types";
+import type { AgentTeamColor, TeamWorkbenchSnapshot } from "./types";
+
+const COLOR_HEX: Record<AgentTeamColor, string> = {
+  blue: "#3B82F6",
+  purple: "#8B5CF6",
+  green: "#10B981",
+  orange: "#F59E0B",
+  pink: "#F43F5E",
+  cyan: "#06B6D4",
+  yellow: "#EAB308",
+  red: "#EF4444",
+};
 
 interface MeasuredEdge {
   id: string;
   d: string;
-  kind: "tree" | "tree-active" | "dep-unmet" | "dep-met" | "executing";
+  kind: "tree" | "tree-active" | "dep-unmet" | "dep-met" | "executing" | "peer-msg";
+  strokeOverride?: string;
   animatedDot?: boolean;
   endPoint?: { x: number; y: number; unlocked?: boolean };
 }
@@ -80,12 +92,19 @@ export const TeamCanvasEdgesOverlay: React.FC<TeamCanvasEdgesOverlayProps> = ({
         }
       }
 
-      // 2. Task -> Downstream Task dependency Bezier curves
+      // 2. Task -> Downstream Task dependency Bezier curves (colored by upstream owner when satisfied)
       const taskById = new Map(snapshot.tasks.map((t) => [t.id, t]));
+      const memberByKey = new Map(
+        snapshot.team.members.flatMap((m) => [
+          [m.agentId, m] as const,
+          [m.name, m] as const,
+        ]),
+      );
       for (const src of snapshot.tasks) {
         if (!src.blocks || src.blocks.length === 0) continue;
         const sBox = rectOf(`[data-team-task="${CSS.escape(src.id)}"]`);
         if (!sBox) continue;
+        const srcOwner = src.owner ? memberByKey.get(src.owner) : undefined;
         for (const targetId of src.blocks) {
           const dst = taskById.get(targetId);
           const dBox = rectOf(`[data-team-task="${CSS.escape(targetId)}"]`);
@@ -98,9 +117,38 @@ export const TeamCanvasEdgesOverlay: React.FC<TeamCanvasEdgesOverlayProps> = ({
             id: `dep-${src.id}-${targetId}`,
             d,
             kind: met ? "dep-met" : "dep-unmet",
+            strokeOverride: met && srcOwner ? COLOR_HEX[srcOwner.color] : undefined,
             endPoint: { x: dBox.left, y: dBox.cy, unlocked },
           });
         }
+      }
+
+      // 3. Peer-to-Peer Teammate Message Arcs (Agent A -> Agent B direct collaboration)
+      const peerPairsSeen = new Set<string>();
+      const recentMessages = snapshot.messages.slice(-12);
+      for (let i = recentMessages.length - 1; i >= 0; i -= 1) {
+        const msg = recentMessages[i]!;
+        if (msg.to === "*" || msg.from === "team-lead" || msg.from === "coordinator") continue;
+        if (msg.to === "team-lead" || msg.to === "coordinator") continue;
+        const fromM = memberByKey.get(msg.from);
+        const toM = memberByKey.get(msg.to);
+        if (!fromM || !toM || fromM.agentId === toM.agentId) continue;
+        const pairKey = `${fromM.agentId}->${toM.agentId}`;
+        if (peerPairsSeen.has(pairKey)) continue;
+        peerPairsSeen.add(pairKey);
+        const aBox = rectOf(`[data-team-member="${CSS.escape(fromM.agentId)}"]`);
+        const bBox = rectOf(`[data-team-member="${CSS.escape(toM.agentId)}"]`);
+        if (!aBox || !bBox) continue;
+        const midX = (aBox.cx + bBox.cx) / 2;
+        const archY = Math.min(aBox.top, bBox.top) - 24;
+        const d = `M ${aBox.cx} ${aBox.top + 6} Q ${midX} ${archY}, ${bBox.cx} ${bBox.top + 6}`;
+        next.push({
+          id: `peer-${pairKey}`,
+          d,
+          kind: "peer-msg",
+          strokeOverride: COLOR_HEX[fromM.color] ?? "#8B5CF6",
+          animatedDot: snapshot.stats.isRunning && i >= recentMessages.length - 3,
+        });
       }
 
       // 3. Active Member -> In-progress Task flowing blue dashed link (only when member is actually running)
@@ -147,17 +195,22 @@ export const TeamCanvasEdgesOverlay: React.FC<TeamCanvasEdgesOverlayProps> = ({
     >
       {edges.map((e) => {
         const stroke =
-          e.kind === "executing" || e.kind === "tree-active"
+          e.strokeOverride ??
+          (e.kind === "executing" || e.kind === "tree-active"
             ? "#3B82F6"
-            : e.kind === "dep-met"
-              ? "#64748B"
-              : "#CBD5E1";
+            : e.kind === "peer-msg"
+              ? "#8B5CF6"
+              : e.kind === "dep-met"
+                ? "#64748B"
+                : "#CBD5E1");
         const dash =
           e.kind === "dep-unmet"
             ? undefined
             : e.kind === "executing"
               ? "6 4"
-              : "4 4";
+              : e.kind === "peer-msg"
+                ? "3 3"
+                : "4 4";
         return (
           <g key={e.id}>
             <path

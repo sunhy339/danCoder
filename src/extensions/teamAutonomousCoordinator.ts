@@ -8,6 +8,25 @@ export interface AutonomousTeammateRuntime {
   wakeAgent(agentId: string, prompt: string): Promise<{ ok: boolean; output?: string }>;
 }
 
+export function buildTeammatePromptAddendum(
+  agentId: string,
+  siblings: Array<{ id: string; role: string; status: string }>,
+): string {
+  const peers = siblings.filter((s) => s.id !== agentId);
+  const peerList =
+    peers.length > 0
+      ? peers.map((p) => `${p.id} (${p.role})`).join(", ")
+      : "(call team_task_board action='list' anytime to discover newly joined teammates)";
+  return [
+    `\n# Agent Teammate Communication`,
+    `Your teammate identity is "${agentId}". Active peers: ${peerList}.`,
+    `- Use \`team_post_message(to="<teammate-name>", body="...")\` to collaborate directly peer-to-peer with specific teammates (e.g. handoff to verifier, ask backend/frontend, report fixes).`,
+    `- Use \`team_post_message(to="coordinator", body="...")\` to report completion or blockers to the team lead.`,
+    `- Use \`team_post_message(to="all", body="...")\` sparingly for team-wide broadcasts.`,
+    `Plain text output alone is NOT visible to teammates — always use \`team_post_message\` when coordinating.`,
+  ].join("\n");
+}
+
 function escapeAttr(value: string): string {
   return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
@@ -45,6 +64,7 @@ export class TeamAutonomousCoordinator {
   private readonly unsubscribe: () => void;
 
   constructor(private readonly runtime: AutonomousTeammateRuntime) {
+    this.runtime.teamHub.setRosterProvider(() => this.runtime.listActiveSummaries());
     this.unsubscribe = this.runtime.teamHub.subscribe((ev) => {
       if (!this.runtime.isTeamModeEnabled()) return;
 
@@ -62,12 +82,16 @@ export class TeamAutonomousCoordinator {
         ) {
           return;
         }
-        if (msg.to === "all") {
+        if (msg.to === "all" || msg.to === "*") {
           for (const s of this.runtime.listActiveSummaries()) {
-            if (s.id !== msg.from) void this.tryWakeForInbox(s.id);
+            if (s.id.toLowerCase() !== msg.from.toLowerCase()) void this.tryWakeForInbox(s.id);
           }
         } else {
-          void this.tryWakeForInbox(msg.to);
+          const targetLower = msg.to.replace(/^@+/, "").toLowerCase();
+          const matched = this.runtime
+            .listActiveSummaries()
+            .find((s) => s.id.toLowerCase() === targetLower);
+          void this.tryWakeForInbox(matched?.id ?? msg.to);
         }
         return;
       }
