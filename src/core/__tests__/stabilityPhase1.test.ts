@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { resumeFingerprint } from "../../workflow/resume.js";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -79,7 +80,9 @@ describe("Phase 1 Stability & Fault Tolerance", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-store-"));
     try {
       const store = new WorkflowStore(tmp);
+      const target = { goal: "Ship feature", nodes: ["plan", "code"].map(id => ({ id, name: id, agent: "dancoder", promptTemplate: id })) };
       const report = {
+        resumeFingerprint: resumeFingerprint(target),
         runId: "run_resume_1",
         workflowName: "Demo",
         goal: "Ship feature",
@@ -111,7 +114,7 @@ describe("Phase 1 Stability & Fault Tolerance", () => {
       store.persistRunReport(report);
       const loaded = store.getRunReport("run_resume_1");
       expect(loaded?.runId).toBe("run_resume_1");
-      const resume = store.buildResumePinnedMaps(loaded!);
+      const resume = store.buildResumePinnedMaps(loaded!, target);
       expect(resume.completedNodeIds).toEqual(["plan"]);
       expect(resume.pinnedOutputs).toEqual({ plan: "plan ok" });
       expect(resume.pinnedStructuredOutputs.plan).toEqual({ text: "plan ok", isSuccess: true });

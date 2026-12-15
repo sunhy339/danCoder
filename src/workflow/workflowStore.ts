@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { sanitizeWorkflowId, validateWorkflowDag } from "./dagValidator.js";
 import { BUILTIN_ACP_WORKFLOWS } from "./presets.js";
+import { buildResumePinnedMaps } from "./resume.js";
 import type { AcpPipelineRunReport, AcpWorkflowDefinition } from "./types.js";
 
 export class WorkflowStore {
@@ -114,29 +115,7 @@ export class WorkflowStore {
     }
   }
 
-  /**
-   * Builds pinnedOutputs & pinnedStructuredOutputs from a previous (crashed or partial)
-   * run report so completed nodes are reused cleanly on resume without re-running them.
-   */
-  buildResumePinnedMaps(report: AcpPipelineRunReport): {
-    pinnedOutputs: Record<string, string>;
-    pinnedStructuredOutputs: Record<string, Record<string, unknown>>;
-    completedNodeIds: string[];
-  } {
-    const pinnedOutputs: Record<string, string> = {};
-    const pinnedStructuredOutputs: Record<string, Record<string, unknown>> = {};
-    const completedNodeIds: string[] = [];
-    for (const node of report.nodes) {
-      if (node.status === "done") {
-        completedNodeIds.push(node.nodeId);
-        pinnedOutputs[node.nodeId] = node.output ?? "";
-        if (node.outputs && typeof node.outputs === "object") {
-          pinnedStructuredOutputs[node.nodeId] = { ...node.outputs };
-        }
-      }
-    }
-    return { pinnedOutputs, pinnedStructuredOutputs, completedNodeIds };
-  }
+  readonly buildResumePinnedMaps = buildResumePinnedMaps;
 
   listRunHistory(limit = 25): AcpPipelineRunReport[] {
     const dir = this.getRunsDir();

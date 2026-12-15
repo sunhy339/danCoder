@@ -1,4 +1,5 @@
 export * from "./types";
+export { confirmResume } from "./confirmResume";
 export * from "./nodeCatalog";
 export { DeletableEdge } from "./canvas/DeletableEdge";
 export { AcpRichNode } from "./canvas/AcpRichNode";

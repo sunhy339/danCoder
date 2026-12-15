@@ -1,7 +1,27 @@
 import fs from "node:fs";
+import type { ResumeTarget } from "../../workflow/resume.js";
 import path from "node:path";
 import { buildNodeTestOutputs, getWorkspaceGitSnapshot, previewNodePromptInput } from "../../workflow/index.js";
 import { PayloadTooLargeError, readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
+
+function checkResume(ctx: RouteContext, runId: string, target: ResumeTarget, confirmRerun: unknown) {
+  const harness = ctx.controller.acpHarness;
+  const prev = harness.getRunReport(runId);
+  if (!prev || prev.runId !== runId) {
+    sendJson(ctx.res, 404, { ok: false, error: "未找到原运行报告，不能续跑。" });
+    return;
+  }
+  const plan = harness.buildResumePinnedMaps(prev, target);
+  if (plan.error || (plan.confirmationRequired.length && confirmRerun !== true)) {
+    sendJson(ctx.res, 409, {
+      ok: false, error: plan.error ?? `以下已完成节点需要重新执行，可能重复产生副作用：${plan.confirmationRequired.join("、")}。请确认后再运行。`,
+      reusedNodeIds: [], reusableNodeIds: plan.completedNodeIds, invalidatedNodeIds: plan.invalidatedNodeIds,
+      confirmationRequired: plan.confirmationRequired,
+    });
+    return;
+  }
+  return plan;
+}
 
 /**
  * Handles all `/api/acp/*` routes (workflow CRUD, AI graph generation,
@@ -230,7 +250,6 @@ export async function handleAcpWorkflowRoutes(ctx: RouteContext): Promise<boolea
         sendJson(res, 404, { ok: false, error: `Run report "${runId}" not found.` });
         return true;
       }
-      const resumeMaps = controller.acpHarness.buildResumePinnedMaps(prev);
       const wfId = String(body.workflowId ?? prev.workflowId ?? "").trim();
       const wf = wfId ? controller.acpHarness.listWorkflows().find((w) => w.id === wfId) : undefined;
       const nodes = Array.isArray(body.nodes) && body.nodes.length > 0 ? body.nodes : wf?.nodes;
@@ -240,17 +259,19 @@ export async function handleAcpWorkflowRoutes(ctx: RouteContext): Promise<boolea
       }
       const goal = String(body.goal ?? prev.goal ?? "").trim();
       const inputs = (body.inputs && typeof body.inputs === "object" ? body.inputs : prev.inputs) as Record<string, string> | undefined;
+      const target = { workflowId: wfId || undefined, goal, inputs, nodes,
+        files: Array.isArray(body.files) ? body.files.map(String) : undefined,
+        chatSummary: typeof body.chatSummary === "string" ? body.chatSummary : undefined };
+      const resumeMaps = checkResume(ctx, runId, target, body.confirmRerun);
+      if (!resumeMaps) return true;
       const report = await controller.acpHarness.runPipeline({
-        workflowId: wf?.id ?? prev.workflowId,
+        ...target,
         workflowName: wf?.name ?? prev.workflowName,
-        goal,
-        inputs,
-        nodes,
         pinnedOutputs: resumeMaps.pinnedOutputs,
         pinnedStructuredOutputs: resumeMaps.pinnedStructuredOutputs,
         onProgress: (ev) => ctx.broadcast?.({ type: "acp_pipeline_event", event: ev }),
       });
-      sendJson(res, 200, { ok: report.ok, resumedFromRunId: runId, reusedNodeIds: resumeMaps.completedNodeIds, report });
+      sendJson(res, 200, { ok: report.ok, resumedFromRunId: runId, reusedNodeIds: report.nodes.filter(n => n.pinned).map(n => n.nodeId), invalidatedNodeIds: resumeMaps.invalidatedNodeIds, report });
     } catch (err) {
       sendJson(res, 500, { ok: false, error: (err as Error).message });
     }
@@ -359,6 +380,14 @@ export async function handleAcpWorkflowRoutes(ctx: RouteContext): Promise<boolea
       sendJson(res, 400, { ok: false, error: "goal and nodes (or valid workflowId) are required" });
       return true;
     }
+    let resumeMaps;
+    if (body.resumeFromRunId !== undefined) {
+      resumeMaps = checkResume(ctx, String(body.resumeFromRunId), {
+        workflowId: workflowId || undefined, goal, inputs, nodes, files, chatSummary,
+        rerunFromNodeId: String(body.rerunFromNodeId ?? ""),
+      }, body.confirmRerun);
+      if (!resumeMaps) return true;
+    }
     res.writeHead(200, {
       "Content-Type": "text/event-stream; charset=utf-8",
       "Cache-Control": "no-cache",
@@ -379,8 +408,8 @@ export async function handleAcpWorkflowRoutes(ctx: RouteContext): Promise<boolea
         workflowName,
         goal,
         inputs,
-        pinnedOutputs,
-        pinnedStructuredOutputs,
+        pinnedOutputs: resumeMaps?.pinnedOutputs ?? pinnedOutputs,
+        pinnedStructuredOutputs: resumeMaps?.pinnedStructuredOutputs ?? pinnedStructuredOutputs,
         files,
         chatSummary,
         nodes,
