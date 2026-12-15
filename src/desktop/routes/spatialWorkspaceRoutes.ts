@@ -120,6 +120,14 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
     let reasoning = "";
     try {
       const useFullNativeAgent = agent === "dancoder" && !provider;
+      const skillPrompt = controller.skillLoader?.buildPromptSection?.() ?? "";
+      const extraTools = useFullNativeAgent
+        ? [
+            ...(controller.skillLoader ? [controller.skillLoader.createTool()] : []),
+            ...(controller.pluginLoader?.getTools?.() ?? []),
+            ...(controller.mcpClient?.createToolDefinitions?.() ?? []),
+          ]
+        : [];
       const result = useFullNativeAgent
         ? await runSpatialFullAgentTurn({
             baseConfig: controller.config,
@@ -130,6 +138,8 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
             prompt: fullPrompt,
             model,
             isolateWorktree,
+            extraTools,
+            extraStableSections: skillPrompt ? [skillPrompt] : undefined,
             onEvent: (ev) => {
               if (ev.kind === "progress") {
                 toolLogs.push(ev.line);

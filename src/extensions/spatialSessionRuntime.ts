@@ -135,6 +135,7 @@ export async function runSpatialFullAgentTurn(input: {
   model?: string;
   isolateWorktree: boolean;
   extraTools?: ToolDefinition[];
+  extraStableSections?: string[];
   abortSignal?: AbortSignal;
   onEvent?: (ev: SpatialRuntimeStreamEvent) => void;
 }): Promise<SpatialFullAgentTurnResult> {
@@ -151,17 +152,24 @@ export async function runSpatialFullAgentTurn(input: {
 
   const localBus = new AgentEventBus();
   const profileSection = buildWorkspaceProfilePrompt(input.effectiveCwd, input.workspaceRoot);
-  const contextManager = new ContextManager(scopedCfg, [profileSection], sessionId);
+  const stableSections = [profileSection, ...(input.extraStableSections ?? []).filter((s) => s && s.trim())];
+  const contextManager = new ContextManager(scopedCfg, stableSections, sessionId);
   const sessionStore = new SessionStore(sessionsRoot, input.effectiveCwd, scopedCfg.model, sessionId);
 
   const sandbox = createSandboxBackend(scopedCfg);
   const gate = new PermissionGate(permMode, localBus, scopedCfg.permissions);
   const builtin = createBuiltinTools({ fileStateTracker: new FileStateTracker() });
-  const tools: ToolDefinition[] = [
+  const rawTools: ToolDefinition[] = [
     ...builtin,
     createImageGenTool(() => scopedCfg),
     ...(input.extraTools ?? []),
   ];
+  const seenToolNames = new Set<string>();
+  const tools = rawTools.filter((t) => {
+    if (seenToolNames.has(t.name)) return false;
+    seenToolNames.add(t.name);
+    return true;
+  });
   const pipeline = new ToolPipeline(
     scopedCfg,
     tools,

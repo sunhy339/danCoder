@@ -8,6 +8,7 @@ import type { AppState } from "../types";
 import { computePlanProgress, getBlockingStepIds } from "../lib/workbenchUtils";
 import { formatSubagentDisplayName, formatSubagentRoleLabel, formatSubagentStep } from "../lib/activityModel";
 import { MarkdownView } from "./MarkdownView";
+import { AgentTurnRichView } from "./chat/AgentTurnRichView";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Hint } from "./ui/tooltip";
@@ -39,14 +40,6 @@ interface SubagentDetailData {
   messages: SubagentMessage[];
 }
 
-const SUBAGENT_TOOL_LABELS: Record<string, string> = {
-  read_file: "读取文件", edit_file: "编辑文件", write_file: "写入文件", list_dir: "查看目录",
-  glob: "查找文件", grep: "搜索内容", search_files: "搜索文件", run_command: "运行命令",
-  run_shell: "运行命令", bash: "运行命令", powershell: "PowerShell",
-  team_task_board: "管理任务", team_post_message: "发送消息", team_read_messages: "读取消息",
-  delegate_subagent: "派发子代理",
-};
-
 type SubagentMessageBlock =
   | { kind: "message"; entry: SubagentMessage; index: number }
   | { kind: "tools"; entries: SubagentMessage[]; index: number };
@@ -68,47 +61,6 @@ function groupSubagentMessages(messages: SubagentMessage[]): SubagentMessageBloc
   }
   return blocks;
 }
-
-const SubagentToolSummaryRow: React.FC<{ entries: SubagentMessage[] }> = ({ entries }) => {
-  const [expanded, setExpanded] = useState(false);
-  const summary = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const e of entries) {
-      const label = SUBAGENT_TOOL_LABELS[(e.toolName || "tool").toLowerCase()] ?? e.toolName ?? "调用工具";
-      counts.set(label, (counts.get(label) ?? 0) + 1);
-    }
-    return [...counts.entries()].map(([label, n]) => (n > 1 ? `${label} (${n})` : label)).join("、");
-  }, [entries]);
-
-  return (
-    <div className="my-1.5">
-      <button
-        type="button"
-        onClick={() => setExpanded((v) => !v)}
-        className="group inline-flex max-w-full items-center gap-1.5 rounded-lg px-1 py-0.5 text-left text-[12px] text-zinc-500 hover:bg-[var(--dc-hover)] hover:text-zinc-800 cursor-pointer"
-      >
-        <span className="truncate">{summary}</span>
-        <span className="shrink-0 text-[11px] text-zinc-400 tabular-nums">· {entries.length} 步</span>
-        {expanded ? <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" />}
-      </button>
-      {expanded && (
-        <div className="mt-2 space-y-2 border-l-2 border-zinc-200 pl-3">
-          {entries.map((entry, idx) => (
-            <div key={idx} className="rounded-lg border border-zinc-200/70 bg-zinc-50/80 px-3 py-2 font-mono text-[11px] text-zinc-600">
-              <div className="mb-1 text-[10.5px] font-semibold text-zinc-500">
-                {SUBAGENT_TOOL_LABELS[(entry.toolName || "").toLowerCase()] ?? entry.toolName ?? "tool"}
-                {entry.toolName ? ` · ${entry.toolName}` : ""}
-              </div>
-              <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed">
-                {entry.content.length > 4000 ? `${entry.content.slice(0, 4000)}\n...(已截断，共 ${entry.content.length} 字)` : entry.content}
-              </pre>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-};
 
 interface SubagentWorktreeDiffData {
   available: boolean;
@@ -459,7 +411,15 @@ export const SubagentDetailView: React.FC<{
                 <div className="space-y-4">
                   {messageBlocks.map((block) =>
                     block.kind === "tools" ? (
-                      <SubagentToolSummaryRow key={`tools-${block.index}`} entries={block.entries} />
+                      <AgentTurnRichView
+                        key={`tools-${block.index}`}
+                        toolSteps={block.entries.map((entry, idx) => ({
+                          callId: `sub-${block.index}-${idx}`,
+                          toolName: entry.toolName || "tool",
+                          status: "done" as const,
+                          outputPreview: entry.content.slice(0, 4000),
+                        }))}
+                      />
                     ) : block.entry.role === "user" ? (
                       <div key={`msg-${block.index}`} className="flex justify-end">
                         <div className="max-w-[88%] rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-bubble)] px-4 py-3 text-[13px] leading-relaxed text-zinc-800">

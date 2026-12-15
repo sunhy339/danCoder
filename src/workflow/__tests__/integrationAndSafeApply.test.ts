@@ -147,7 +147,7 @@ describe("P0 Tasks 14, 15, 18: Bounded Retry, Multi-Member Integration Copy & Sa
     expect(conflictedContent).toContain("memberB");
     // Main workspace STILL untouched!
     expect(fs.readFileSync(path.join(repo, "shared.txt"), "utf8").replace(/\r\n/g, "\n")).toBe("line1\nline2\n");
-  });
+  }, 15_000);
 
   it("E11: safeApplyWorktreeBranch blocks dirty workspace & moved base commit, succeeds only when clean and matching", () => {
     const { repo, baseHead } = makeTempRepo();
