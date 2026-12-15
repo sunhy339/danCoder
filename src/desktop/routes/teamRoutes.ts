@@ -1,10 +1,13 @@
+import path from "node:path";
 import { defaultTeamWorkbenchService, type LiveTeamContext } from "../../extensions/teamWorkbenchService.js";
 import type { SharedTaskStatus } from "../../extensions/teamCollaboration.js";
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 
 function buildLiveContext(ctx: RouteContext): LiveTeamContext {
+  const sessionId = ctx.controller.getSessionId();
   return {
-    sessionId: ctx.controller.getSessionId(),
+    sessionId,
+    parentSessionDir: path.join(ctx.controller.config.sessionsDir, sessionId),
     model: ctx.controller.config.model,
     subagentRunner: ctx.controller.subagentRunner,
   };

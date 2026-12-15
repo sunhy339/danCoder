@@ -26,7 +26,10 @@ export function hashSeed(input: string): number {
   return Math.abs(h);
 }
 
-export function pickColor(key: string, idx: number): AgentTeamColor {
+export function pickColor(key: string, idx: number, sequential = false): AgentTeamColor {
+  if (sequential) {
+    return AGENT_TEAM_COLORS[idx % AGENT_TEAM_COLORS.length]!;
+  }
   return AGENT_TEAM_COLORS[(hashSeed(key) + idx) % AGENT_TEAM_COLORS.length]!;
 }
 

@@ -213,6 +213,13 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
                   const ownedTasks = snapshot.tasks.filter(
                     (t) => t.owner === m.name || t.owner === m.agentId,
                   );
+                  const sentCount = snapshot.messages.filter(
+                    (msg) => msg.from === m.name || msg.from === m.agentId,
+                  ).length;
+                  const recvCount = snapshot.messages.filter(
+                    (msg) =>
+                      msg.to === m.name || msg.to === m.agentId || msg.to === "*",
+                  ).length;
                   const barColor = MEMBER_BAR_COLORS[m.color] ?? MEMBER_BAR_COLORS.blue;
                   const chipColor = MEMBER_CHIP_COLORS[m.color] ?? MEMBER_CHIP_COLORS.blue;
 
@@ -222,7 +229,7 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
                       data-team-member={m.agentId}
                       type="button"
                       onClick={() => onSelectMember(m.agentId)}
-                      className={`group flex w-40 flex-col items-center rounded-2xl border px-3 py-2.5 transition-all cursor-pointer ${
+                      className={`group flex w-44 flex-col items-center rounded-2xl border px-3 py-2.5 transition-all cursor-pointer ${
                         selected
                           ? "border-sky-300 bg-sky-50/30 shadow-xs ring-2 ring-sky-100"
                           : "border-transparent bg-transparent hover:border-zinc-200 hover:bg-zinc-50/70"
@@ -234,7 +241,7 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
                           {m.name}
                         </span>
                         {m.model && (
-                          <span className="max-w-[54px] truncate rounded bg-zinc-100 px-1 py-0.5 font-mono text-[9.5px] text-zinc-500">
+                          <span className="max-w-[56px] truncate rounded bg-zinc-100 px-1 py-0.5 font-mono text-[9.5px] text-zinc-500">
                             {m.model}
                           </span>
                         )}
@@ -242,7 +249,20 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
                       <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-zinc-500">
                         <span className={`h-1.5 w-1.5 rounded-full ${st.dot}`} />
                         <span>{st.text}</span>
+                        {(sentCount > 0 || recvCount > 0) && (
+                          <span className="font-mono text-[10px] text-zinc-400 tabular-nums">
+                            · 收{recvCount}/发{sentCount}
+                          </span>
+                        )}
                       </div>
+                      {m.activity === "active" && m.lastStep && (
+                        <div
+                          className="mt-1 max-w-full truncate rounded bg-blue-50 px-1.5 py-0.5 text-[10px] text-blue-700"
+                          title={m.lastStep}
+                        >
+                          {m.lastStep}
+                        </div>
+                      )}
                       <div className={`mt-2 h-1 w-full rounded-full ${barColor} opacity-90`} />
                       {ownedTasks.length > 0 && (
                         <div className="mt-1.5 flex flex-wrap justify-center gap-1">
@@ -344,9 +364,17 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
                             }`}
                           >
                               <div className="flex items-center justify-between gap-2">
-                                <span className="font-mono text-[11px] font-semibold text-zinc-400">
-                                  #{t.id}
-                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="font-mono text-[11px] font-semibold text-zinc-400">
+                                    #{t.id}
+                                  </span>
+                                  {t.status === "pending" && t.blockedBy.length === 0 && !t.owner && (
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
+                                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                                      已解锁
+                                    </span>
+                                  )}
+                                </div>
                                 <span
                                   className={`rounded border px-1.5 py-0.5 text-[10.5px] font-medium ${badge.cls}`}
                                 >

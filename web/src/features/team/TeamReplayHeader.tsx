@@ -154,8 +154,8 @@ export const TeamReplayHeader: React.FC<TeamReplayHeaderProps> = ({
         <div className="min-w-0">
           <div className="text-[11px] text-zinc-400">智能体团队 · 共享任务列表</div>
           <div className="mt-0.5 flex items-center gap-2">
-            <span className="max-w-[220px] truncate text-[14px] font-semibold text-zinc-900">
-              {snapshot?.team.name ?? "当前会话团队"}
+            <span className="max-w-[260px] truncate text-[14px] font-semibold text-zinc-900">
+              {snapshot?.team.title || snapshot?.team.name || "当前会话团队"}
             </span>
             <span className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500">
               {snapshot?.source === "external-claude"

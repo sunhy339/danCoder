@@ -23,6 +23,7 @@ import type { HookEngine } from "../tools/hookEngine.js";
 import { PermissionGate } from "../tools/permissionGate.js";
 import { ToolPipeline } from "../tools/toolPipeline.js";
 import { TeamCollaborationHub } from "./teamCollaboration.js";
+import { TeamAutonomousCoordinator } from "./teamAutonomousCoordinator.js";
 import { recordUsageEntry } from "../core/usageLedger.js";
 
 export interface SubagentDependencies {
@@ -139,8 +140,14 @@ export class SubagentRunner {
   private limit = () => Math.max(1, Math.min(16, this.deps.config.maxConcurrentSubagents ?? 4));
   private queue = new SubagentQueue(() => this.runningCount() < this.limit());
   readonly teamHub = new TeamCollaborationHub();
-
-  constructor(private readonly deps: SubagentDependencies) {}
+  readonly autonomousCoordinator: TeamAutonomousCoordinator;
+  constructor(private readonly deps: SubagentDependencies) {
+    this.autonomousCoordinator = new TeamAutonomousCoordinator({
+      teamHub: this.teamHub, isTeamModeEnabled: () => Boolean(this.deps.isTeamModeEnabled?.()),
+      listActiveSummaries: () => [...this.agents.values()].map((a) => ({ id: a.id, role: a.role, status: a.status })),
+      canWakeAgent: (id) => { const r = this.agents.get(id); return Boolean(r && !r.activePromise && r.status !== "running"); },
+      wakeAgent: (id, prompt) => this.sendFollowUp(id, prompt, { background: true }),
+    }); }
 
   private createWorktree(agentId: string): { worktreePath: string; branchName: string } | { error: string } {
     const root = this.deps.config.workspaceRoot;
@@ -1054,11 +1061,8 @@ export class SubagentRunner {
                 "</task-notification>",
               ].join("\n");
               try {
-                this.deps.onBackgroundComplete(xml, {
-                  agentId,
-                  role: args.role,
-                  status: record.status,
-                });
+                this.deps.onBackgroundComplete(xml, { agentId, role: args.role, status: record.status });
+                void this.autonomousCoordinator.onTurnFinished({ agentId, role: args.role, status: record.status === "running" ? "done" : record.status, lastOutput: record.lastOutput });
               } catch {
                 // notification callback must not fail subagent cleanup
               }

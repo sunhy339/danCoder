@@ -36,8 +36,20 @@ export interface TeamWorkbenchServiceOptions {
 
 export interface LiveTeamContext {
   sessionId: string;
+  sessionTitle?: string;
+  parentSessionDir?: string;
   model?: string;
   subagentRunner: SubagentRunner;
+}
+
+function distillShortTaskTitle(raw: string, fallback: string): string {
+  const clean = (raw || "").replace(/\s+/g, " ").trim();
+  if (!clean) return fallback;
+  const firstClause = clean
+    .replace(/^(请|执行|只读)?\s*T\d+\s*[:：\-]?\s*/i, "")
+    .split(/[。；;\n]/)[0]
+    ?.trim() ?? clean;
+  return firstClause.length > 30 ? `${firstClause.slice(0, 29)}…` : firstClause;
 }
 
 const SNAPSHOT_VERSION = "1.0";
@@ -135,23 +147,25 @@ export class TeamWorkbenchService {
     const members: TeamMemberSnapshot[] = summaries.map((s, idx) => {
       const readableName = deriveReadableAgentName(s.role, s.task, usedNames, idx + 1);
       idToName.set(s.id, readableName);
-      const color = pickColor(`${readableName}:${s.id}`, idx + 1);
+      // Sequential high-contrast color assignment guarantees zero color collisions within a team
+      const color = pickColor(readableName, idx, true);
       colorMap.set(s.id, color);
       colorMap.set(readableName, color);
       const { status, activity } = mapSubagentStatus(s.status);
       const detail = ctx.subagentRunner.getDetail(s.id);
       const archivedMember = existingArchive?.team.members.find((am) => am.agentId === s.id);
       const modelOverride = this.getMemberModelOverride(teamName, s.id);
+      const isExited = Boolean(ctx.subagentRunner.autonomousCoordinator?.isAgentExited(s.id));
       return {
         agentId: s.id,
         name: readableName,
         role: s.role || "worker",
-        status,
-        activity,
+        status: isExited ? "completed" : status,
+        activity: isExited ? "exited" : activity,
         currentTask: s.task,
         lastStep: s.lastStep,
         color,
-        avatarSeed: hashSeed(`${readableName}:${s.id}`) % 8,
+        avatarSeed: idx % 8,
         sessionId: s.sessionId,
         model: modelOverride || archivedMember?.model || ctx.model,
         branchName: s.branchName,
@@ -205,7 +219,8 @@ export class TeamWorkbenchService {
             }))
           : members.map((m, i) => ({
               id: `M${i + 1}`,
-              subject: m.currentTask || `${m.name} 任务`,
+              subject: distillShortTaskTitle(m.currentTask ?? "", `${m.name} 任务`),
+              description: m.currentTask,
               owner: m.name,
               status:
                 m.status === "completed"
@@ -248,13 +263,17 @@ export class TeamWorkbenchService {
       (min, m) => (m.startedAt && m.startedAt < min ? m.startedAt : min),
       Date.now(),
     );
+    const readableTitle =
+      ctx.sessionTitle?.trim() ||
+      existingArchive?.team.title ||
+      `当前会话团队 (${members.length} 成员)`;
     const snapshot: TeamWorkbenchSnapshot = {
       version: SNAPSHOT_VERSION,
       generatedAt: new Date().toISOString(),
       source: "live",
       team: {
         name: teamName,
-        title: `当前会话团队 (${members.length} 成员)`,
+        title: readableTitle,
         leadAgentId: "coordinator",
         leadSessionId: ctx.sessionId,
         members,
@@ -438,6 +457,57 @@ export class TeamWorkbenchService {
     if (!snap) return null;
     const member = snap.team.members.find((m) => m.agentId === agentId || m.name === agentId);
     if (!member) return null;
+
+    // Restore full persisted subagent conversation from disk `session.jsonl` after process restart
+    if (liveCtx?.parentSessionDir) {
+      const subDirCandidates = [member.sessionId, member.agentId].filter(
+        (x): x is string => Boolean(x && x.trim()),
+      );
+      for (const dirName of subDirCandidates) {
+        const jsonlPath = path.join(liveCtx.parentSessionDir, "subagents", dirName, "session.jsonl");
+        if (!fs.existsSync(jsonlPath)) continue;
+        const rawEntries = readJsonlSafe<{
+          type?: string;
+          role?: string;
+          content?: unknown;
+          toolName?: string;
+          timestamp?: number | string;
+        }>(jsonlPath);
+        const restoredMsgs = rawEntries
+          .filter((e) => e.type === "message" || e.role === "user" || e.role === "assistant" || e.role === "tool")
+          .map((e) => {
+            const role: "user" | "assistant" | "tool" | "system" =
+              e.role === "user" || e.role === "assistant" || e.role === "tool" ? e.role : "system";
+            const content = typeof e.content === "string" ? e.content : "";
+            return {
+              role,
+              content,
+              toolName: e.toolName,
+              timestamp:
+                typeof e.timestamp === "number"
+                  ? new Date(e.timestamp).toISOString()
+                  : typeof e.timestamp === "string"
+                    ? e.timestamp
+                    : undefined,
+            };
+          })
+          .filter((m) => m.content.trim().length > 0);
+        if (restoredMsgs.length > 0) {
+          return {
+            teamName: snap.team.name,
+            agentId: member.agentId,
+            source: snap.source,
+            canFollowUp: false,
+            status: member.status,
+            activity: member.activity,
+            branchName: member.branchName,
+            lastOutput: member.lastStep,
+            trace: member.lastStep ? [member.lastStep] : [],
+            messages: restoredMsgs,
+          };
+        }
+      }
+    }
 
     const relatedMsgs = snap.messages.filter(
       (m) =>

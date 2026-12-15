@@ -1,0 +1,188 @@
+import type { SharedTaskItem, TeamCollaborationHub, TeamMessage } from "./teamCollaboration.js";
+
+export interface AutonomousTeammateRuntime {
+  readonly teamHub: TeamCollaborationHub;
+  isTeamModeEnabled(): boolean;
+  listActiveSummaries(): Array<{ id: string; role: string; status: string }>;
+  canWakeAgent(agentId: string): boolean;
+  wakeAgent(agentId: string, prompt: string): Promise<{ ok: boolean; output?: string }>;
+}
+
+function escapeAttr(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function formatMessagesAsXml(messages: TeamMessage[]): string {
+  return messages
+    .map(
+      (m) =>
+        `<teammate-message teammate_id="${escapeAttr(m.from)}" protocol="${escapeAttr(m.protocolType ?? "direct")}"${m.summary ? ` summary="${escapeAttr(m.summary)}"` : ""}>\n${m.body}\n</teammate-message>`,
+    )
+    .join("\n\n");
+}
+
+function formatClaimedTaskPrompt(task: SharedTaskItem): string {
+  return (
+    `[Team Auto-Claimed Task] 你已自动认领刚解锁的共享任务 ${task.id}「${task.title}」。` +
+    (task.description ? `\n任务说明：${task.description}` : "") +
+    `\n请立即执行该任务；完成后必须调用 team_task_board(action="update", task_id="${task.id}", status="done")，` +
+    `并通过 team_post_message(to="coordinator", ...) 汇报结果。`
+  );
+}
+
+/**
+ * Autonomous Teammate Loop Coordinator (modeled on cc-haha's `inProcessRunner.ts`):
+ * - Priority 1: On turn completion, seamlessly wake teammate if unread inbox messages arrived (shutdown_request first).
+ * - Priority 2: If inbox is empty and teammate is eligible, atomically claim the next unlocked ready task and continue.
+ * - Priority 3: Otherwise emit a structured `idle_notification` to `coordinator` (edge-triggered, no duplicates).
+ * - Reactive: New direct/task_assignment/shutdown_request messages wake idle teammates immediately;
+ *   upstream task completions wake idle teammates to claim newly unlocked downstream tasks.
+ */
+export class TeamAutonomousCoordinator {
+  private readonly exitedAgents = new Set<string>();
+  private readonly wakingAgents = new Set<string>();
+  private readonly idleNotifiedAgents = new Set<string>();
+  private readonly unsubscribe: () => void;
+
+  constructor(private readonly runtime: AutonomousTeammateRuntime) {
+    this.unsubscribe = this.runtime.teamHub.subscribe((ev) => {
+      if (!this.runtime.isTeamModeEnabled()) return;
+
+      if (ev.type === "message_posted") {
+        const msg = ev.message;
+        if (msg.protocolType === "shutdown_approved") {
+          this.exitedAgents.add(msg.from);
+          return;
+        }
+        // Ignore idle notifications and messages addressed to coordinator
+        if (
+          msg.protocolType === "idle_notification" ||
+          msg.to === "coordinator" ||
+          msg.to === "team-lead"
+        ) {
+          return;
+        }
+        if (msg.to === "all") {
+          for (const s of this.runtime.listActiveSummaries()) {
+            if (s.id !== msg.from) void this.tryWakeForInbox(s.id);
+          }
+        } else {
+          void this.tryWakeForInbox(msg.to);
+        }
+        return;
+      }
+
+      if (ev.type === "task_updated" && ev.newlyUnlocked.length > 0) {
+        // Upstream task completed & unlocked downstream tasks — wake idle teammates to claim them
+        for (const s of this.runtime.listActiveSummaries()) {
+          if (s.status !== "running") {
+            void this.tryAutoClaimAndWake(s.id);
+          }
+        }
+      }
+    });
+  }
+
+  isAgentExited(agentId: string): boolean {
+    return this.exitedAgents.has(agentId);
+  }
+
+  /**
+   * Called whenever a background subagent finishes a turn (done / error / aborted).
+   */
+  async onTurnFinished(info: {
+    agentId: string;
+    role: string;
+    status: "done" | "error" | "aborted";
+    lastOutput?: string;
+  }): Promise<void> {
+    if (!this.runtime.isTeamModeEnabled()) return;
+    const { agentId, status, lastOutput } = info;
+    if (this.exitedAgents.has(agentId)) return;
+
+    // 1. If unread mailbox messages arrived during the turn, seamlessly run the next turn without going idle
+    if (status === "done") {
+      const wokeByMail = await this.tryWakeForInbox(agentId);
+      if (wokeByMail) return;
+
+      // 2. Otherwise check if any unlocked ready task can be auto-claimed (only if agent already participated on board)
+      const wokeByTask = await this.tryAutoClaimAndWake(agentId);
+      if (wokeByTask) return;
+    }
+
+    // 3. Transition to idle and send edge-triggered idle_notification to coordinator
+    if (this.idleNotifiedAgents.has(agentId)) return;
+    this.idleNotifiedAgents.add(agentId);
+
+    const idleReason =
+      status === "error" ? "failed" : status === "aborted" ? "interrupted" : "available";
+    const snippet = (lastOutput ?? "").replace(/\s+/g, " ").trim().slice(0, 220);
+    this.runtime.teamHub.postMessage({
+      from: agentId,
+      to: "coordinator",
+      topic: "idle",
+      summary: `${idleReason}${snippet ? `: ${snippet.slice(0, 60)}` : ""}`,
+      protocolType: "idle_notification",
+      body:
+        idleReason === "available"
+          ? `进入待命，等待新任务 · available${snippet ? `\n摘要：${snippet}` : ""}`
+          : `回合结束 · ${idleReason}${snippet ? `\n详情：${snippet}` : ""}`,
+    });
+  }
+
+  private async tryWakeForInbox(agentId: string): Promise<boolean> {
+    if (this.exitedAgents.has(agentId) || this.wakingAgents.has(agentId)) return false;
+    if (!this.runtime.canWakeAgent(agentId)) return false;
+
+    const unread = this.runtime.teamHub.readInbox(agentId, {
+      unreadOnly: true,
+      markAsRead: false,
+    });
+    if (unread.length === 0) return false;
+
+    // Shutdown request gets highest priority & solo delivery (matches cc-haha `takeTeammateMailbox`)
+    const shutdownMsg = unread.find((m) => m.protocolType === "shutdown_request");
+    const batch = shutdownMsg ? [shutdownMsg] : unread;
+
+    this.wakingAgents.add(agentId);
+    this.idleNotifiedAgents.delete(agentId);
+    try {
+      for (const m of batch) m.readBy.add(agentId);
+      const prompt = shutdownMsg
+        ? `${formatMessagesAsXml(batch)}\n\n收到关闭请求，请评估当前工作是否已完成；若可结束，请调用 team_post_message(to="coordinator", protocol_type="shutdown_approved", body="同意结束工作") 后结束。`
+        : formatMessagesAsXml(batch);
+      const res = await this.runtime.wakeAgent(agentId, prompt);
+      return res.ok;
+    } finally {
+      this.wakingAgents.delete(agentId);
+    }
+  }
+
+  private async tryAutoClaimAndWake(agentId: string): Promise<boolean> {
+    if (this.exitedAgents.has(agentId) || this.wakingAgents.has(agentId)) return false;
+    if (!this.runtime.canWakeAgent(agentId)) return false;
+
+    // Safety gate (matches cc-haha `claimNextInProcessTask`): only auto-claim once this agent has been assigned/owned a task
+    const hasBoardHistory = this.runtime.teamHub
+      .listTasks()
+      .some((t) => t.owner === agentId);
+    if (!hasBoardHistory) return false;
+
+    const claimed = this.runtime.teamHub.claimNextAvailableTask(agentId);
+    if (!claimed.ok) return false;
+
+    this.wakingAgents.add(agentId);
+    this.idleNotifiedAgents.delete(agentId);
+    try {
+      const prompt = formatClaimedTaskPrompt(claimed.task);
+      const res = await this.runtime.wakeAgent(agentId, prompt);
+      return res.ok;
+    } finally {
+      this.wakingAgents.delete(agentId);
+    }
+  }
+
+  dispose(): void {
+    this.unsubscribe();
+  }
+}
