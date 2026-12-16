@@ -77,10 +77,7 @@ function findGitBash(): string | null {
 
 function hasCommand(cmd: string): boolean {
   try {
-    execFileSync(process.platform === "win32" ? "where" : "which", [cmd], {
-      stdio: "ignore",
-      timeout: 2000,
-    });
+    execFileSync(process.platform === "win32" ? "where" : "which", [cmd], { stdio: "ignore", timeout: 2000, windowsHide: true });
     return true;
   } catch {
     return false;
@@ -236,21 +233,13 @@ class NodePtyAdapter implements TerminalAdapter {
 
   write(data: string): void {
     if (!this._alive) return;
-    try {
-      this.pty.write(data);
-    } catch {
-      // ignore write to closed pty
-    }
+    try { this.pty.write(data); } catch { /* ignore write to closed pty */ }
   }
 
   resize(cols: number, rows: number): void {
     if (!this._alive) return;
     const dims = clampDims(cols, rows);
-    try {
-      this.pty.resize(dims.cols, dims.rows);
-    } catch {
-      // ignore resize race on exit
-    }
+    try { this.pty.resize(dims.cols, dims.rows); } catch { /* ignore resize race */ }
   }
 
   interrupt(): void {
@@ -260,12 +249,19 @@ class NodePtyAdapter implements TerminalAdapter {
   kill(): void {
     if (!this._alive) return;
     this._alive = false;
+    const pid = this.pty.pid;
     try { this.dataDisp.dispose(); } catch { /* already closed */ }
     try { this.exitDisp.dispose(); } catch { /* already closed */ }
+    if (process.platform === "win32") {
+      const terminal = this.pty as IPtyLike & { _agent?: { _conoutSocketWorker?: { dispose?(): void } } };
+      try { terminal._agent?._conoutSocketWorker?.dispose?.(); } catch { /* already closed */ }
+    }
     try {
       this.pty.kill();
     } catch {
-      // ignore kill errors on Windows ConPTY teardown
+      if (process.platform === "win32" && pid) {
+        try { execFileSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }); } catch { /* ignore */ }
+      }
     }
   }
 
@@ -353,11 +349,7 @@ class PipeChildAdapter implements TerminalAdapter {
     if (process.platform === "win32") {
       this.kill();
     } else {
-      try {
-        this.proc.kill("SIGINT");
-      } catch {
-        // ignore
-      }
+      try { this.proc.kill("SIGINT"); } catch { /* ignore */ }
     }
   }
 
@@ -366,17 +358,11 @@ class PipeChildAdapter implements TerminalAdapter {
     this._alive = false;
     if (process.platform === "win32" && this.proc.pid) {
       try {
-        execFileSync("taskkill", ["/PID", String(this.proc.pid), "/T", "/F"], { stdio: "ignore" });
+        execFileSync("taskkill", ["/PID", String(this.proc.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
         return;
-      } catch {
-        // fall through to proc.kill
-      }
+      } catch { /* fall through to proc.kill */ }
     }
-    try {
-      this.proc.kill();
-    } catch {
-      // ignore
-    }
+    try { this.proc.kill(); } catch { /* ignore */ }
   }
 
   onData(listener: (data: string) => void): () => void {
@@ -443,19 +429,18 @@ export class PtyManager {
     this.cwd = nextCwd;
   }
 
+  private static readonly MAX_SESSIONS = 16;
+
   private getOrCreateRecord(id: string, cols = 80, rows = 24): ManagedSession {
     let rec = this.sessions.get(id);
     if (!rec) {
+      if (this.sessions.size >= PtyManager.MAX_SESSIONS) {
+        const idleKey = [...this.sessions.entries()].find(([, s]) => s.dataListeners.size === 0)?.[0];
+        if (idleKey) this.dispose(idleKey);
+        else throw new Error(`Maximum concurrent PTY sessions (${PtyManager.MAX_SESSIONS}) reached`);
+      }
       const dims = clampDims(cols, rows);
-      rec = {
-        id,
-        adapter: null,
-        scrollback: [],
-        dataListeners: new Set(),
-        exitListeners: new Set(),
-        cols: dims.cols,
-        rows: dims.rows,
-      };
+      rec = { id, adapter: null, scrollback: [], dataListeners: new Set(), exitListeners: new Set(), cols: dims.cols, rows: dims.rows };
       this.sessions.set(id, rec);
     }
     return rec;
@@ -567,6 +552,10 @@ export class PtyManager {
     const rec = this.sessions.get(id);
     if (!rec || !rec.adapter) return;
     const wasPipeWin = rec.adapter.mode === "pipe" && process.platform === "win32";
+    if (wasPipeWin) {
+      rec.unsubAdapterData?.();
+      rec.unsubAdapterExit?.();
+    }
     rec.adapter.interrupt();
     if (wasPipeWin) {
       rec.adapter = null;

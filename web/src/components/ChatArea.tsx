@@ -39,11 +39,13 @@ import {
   useChatPlanFlow,
 } from "../features/chat";
 
+const EMPTY_TIMELINE: TimelineItem[] = [];
+
 interface ChatAreaProps {
   state: AppState;
   models: string[];
   workspaces?: WorkspaceEntry[];
-  timeline: TimelineItem[];
+  timeline?: TimelineItem[];
   busy: boolean;
   turnStartedAt?: number;
   tokensPerSec?: number;
@@ -79,10 +81,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   state,
   models,
   workspaces = [],
-  timeline,
+  timeline: timelineProp,
   busy,
   turnStartedAt = 0,
-  tokensPerSec = 0,
+  tokensPerSec,
   agentStatus,
   onSwitchWorkspace,
   onAddWorkspace,
@@ -110,14 +112,15 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   onResolvePlan,
   onResolveContinue,
 }) => {
-  const { activeGoal } = useChatStore();
+  const activeGoal = useChatStore((s) => s.activeGoal);
+  const storeTimeline = useChatStore((s) => s.timelinesBySession[state.sessionId] ?? EMPTY_TIMELINE);
+  const timeline = timelineProp ?? storeTimeline;
   const [viewMode, setViewMode] = useState<"chat" | "trace">("chat");
   const [popoverIdx, setPopoverIdx] = useState(0);
   const [slashMenuPinned, setSlashMenuPinned] = useState(false);
   const [textBeforeCaret, setTextBeforeCaret] = useState<string | null>(null);
   const popoverListRef = useRef<HTMLDivElement>(null);
   const [atFiles, setAtFiles] = useState<Array<{ path: string; isDir: boolean }>>([]);
-  const [elapsedSec, setElapsedSec] = useState(0);
   const [polishing, setPolishing] = useState(false);
   const [inlineError, setInlineError] = useState<string | null>(null);
   const [showPlusMenu, setShowPlusMenu] = useState(false);
@@ -432,7 +435,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       return;
     }
     const timer = setTimeout(() => {
-      fetch(`/api/files-search?q=${encodeURIComponent(q)}`)
+      fetch(`/api/search-files?q=${encodeURIComponent(q)}`)
         .then((r) => (r.ok ? r.json() : { items: [] }))
         .then((d: { items?: Array<{ path: string; isDir: boolean }> }) => setPlusFileHits((d.items ?? []).slice(0, 6)))
         .catch(() => setPlusFileHits([]));
@@ -511,19 +514,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       setPolishing(false);
     }
   };
-
-  useEffect(() => {
-    if (!busy) {
-      setElapsedSec(0);
-      return;
-    }
-    const start = turnStartedAt > 0 ? turnStartedAt : Date.now();
-    setElapsedSec(Math.max(0, (Date.now() - start) / 1000));
-    const timer = setInterval(() => {
-      setElapsedSec(Math.max(0, (Date.now() - start) / 1000));
-    }, 100);
-    return () => clearInterval(timer);
-  }, [busy, turnStartedAt]);
 
   const knownSkillNames = useMemo(
     () => new Set((state.skills ?? []).map((s) => s.name)),
@@ -914,7 +904,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           wsName={wsName}
           timeline={timeline}
           busy={busy}
-          elapsedSec={elapsedSec}
+          turnStartedAt={turnStartedAt}
           agentStatus={agentStatus}
           latestCheckpoint={latestCp}
           pendingApprovalCallIds={pendingApprovalCallIds}
@@ -1203,7 +1193,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   accept="image/*"
                   multiple
                   className="hidden"
-                  onChange={(e) => handleImageFiles(e.target.files)}
+                  onChange={(e) => {
+                    handleImageFiles(e.target.files);
+                    e.target.value = "";
+                  }}
                 />
                 <button
                   onClick={() => {

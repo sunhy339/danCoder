@@ -713,7 +713,7 @@ export class ReActLoop {
             isMaxOutputTokensFinish(stepResult.finishReason) &&
             maxOutputTokensRecoveryCount < MAX_OUTPUT_TOKENS_RECOVERY_LIMIT &&
             !abortSignal.aborted &&
-            step < stepLimit
+            (stepLimit === 0 || step < stepLimit)
           ) {
             maxOutputTokensRecoveryCount += 1;
             transitions.push("max_output_tokens_recovery");
@@ -738,7 +738,7 @@ export class ReActLoop {
               if (streamedAnyToUI) {
                 this.eventBus.emit({ type: "stream_reset", reason: "empty_retry" });
               }
-              await new Promise((r) => setTimeout(r, emptyRetryCount === 1 ? 800 : 2000));
+              await sleepWithAbort(emptyRetryCount === 1 ? 800 : 2000, abortSignal);
               step -= 1;
               continue;
             }
@@ -757,7 +757,7 @@ export class ReActLoop {
               if (streamedAnyToUI) {
                 this.eventBus.emit({ type: "stream_reset", reason: "model_fallback" });
               }
-              await new Promise((r) => setTimeout(r, 600));
+              await sleepWithAbort(600, abortSignal);
               step -= 1;
               continue;
             }
@@ -777,7 +777,7 @@ export class ReActLoop {
             codeFilesModified &&
             !verifiedAfterEdit &&
             !verificationNudged &&
-            step < stepLimit &&
+            (stepLimit === 0 || step < stepLimit) &&
             this.config.permissionMode !== "plan"
           ) {
             if (this.runAutoVerificationSensor) {
@@ -830,7 +830,7 @@ export class ReActLoop {
           if (
             this.getPlanStatus &&
             !planCompletionNudged &&
-            step < stepLimit &&
+            (stepLimit === 0 || step < stepLimit) &&
             this.config.permissionMode !== "plan" &&
             stepResult.text.trim().length > 0
           ) {
@@ -868,7 +868,7 @@ export class ReActLoop {
             this.runIndependentVerifier &&
             !verifierGateRan &&
             !abortSignal.aborted &&
-            step < stepLimit &&
+            (stepLimit === 0 || step < stepLimit) &&
             this.config.permissionMode !== "plan" &&
             modifiedCodePaths.size >= 2
           ) {
@@ -912,7 +912,7 @@ export class ReActLoop {
 
           // 3f. Stop Hook Gate (in-loop, guarded by stopHookActive to prevent infinite loops)
           // Note: deliberately do NOT reset emergencyCompacted here to prevent compact->error->stop_hook spirals.
-          if (this.onBeforeStop && !stopHookActive && !abortSignal.aborted && step < stepLimit) {
+          if (this.onBeforeStop && !stopHookActive && !abortSignal.aborted && (stepLimit === 0 || step < stepLimit)) {
             try {
               const stopRes = await this.onBeforeStop(stepResult.text, false, {
                 stopHookActive,
@@ -976,7 +976,7 @@ export class ReActLoop {
             this.config.turnTokenBudget &&
             this.config.turnTokenBudget > 0 &&
             !abortSignal.aborted &&
-            step < stepLimit &&
+            (stepLimit === 0 || step < stepLimit) &&
             this.config.permissionMode !== "plan" &&
             !this.hasActiveBackgroundWork?.()
           ) {

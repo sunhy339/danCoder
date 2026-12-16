@@ -112,10 +112,11 @@ export async function executeGoalSlashCommand(
     workspaceRoot: host.config.workspaceRoot,
     runTurn: async (prompt, signal, iteration) =>
       host.runGoalTurn(prompt, signal, iteration, targetRecord!.goal.slice(0, 80)),
-    runVerifyShell: async (cmd) => {
+    runVerifyShell: async (cmd, signal) => {
       const res = await host.sandbox.exec(cmd, {
         cwd: host.config.workspaceRoot,
         timeoutMs: Math.max(host.config.toolTimeoutMs, 120_000),
+        abortSignal: signal,
       });
       const out = [res.stdout.trimEnd(), res.stderr.trimEnd()].filter(Boolean).join("\n");
       return { exitCode: res.exitCode, output: out || "(no output)" };
@@ -123,9 +124,14 @@ export async function executeGoalSlashCommand(
     runIndependentVerifier: async (goalText, latestSummary, verifyOutput, signal) => {
       let gitStat = "";
       try {
-        const gRes = await host.sandbox.exec("git status --short && git diff --stat", {
+        const gitCmd =
+          process.platform === "win32"
+            ? "git status --short; git diff --stat"
+            : "git status --short && git diff --stat";
+        const gRes = await host.sandbox.exec(gitCmd, {
           cwd: host.config.workspaceRoot,
           timeoutMs: 8000,
+          abortSignal: signal,
         });
         if (gRes.exitCode === 0) {
           gitStat = gRes.stdout.trim().slice(0, 1500);
@@ -179,12 +185,12 @@ export async function executeGoalSlashCommand(
       const maxTokens = getEffectiveMaxContextTokens(host.config);
       return maxTokens > 0 ? built.estimatedTokens / maxTokens : 0;
     },
-    compactContext: async (focus) => {
+    compactContext: async (focus, signal?: AbortSignal) => {
       await host.contextManager.compact(
         host.session,
         host.provider,
         focus,
-        undefined,
+        signal,
         host.buildDurableProgressAnchor() ?? undefined,
         host.fileStateTracker.getRecentFilePaths(5),
       );

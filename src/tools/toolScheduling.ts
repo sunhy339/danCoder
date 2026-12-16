@@ -85,7 +85,8 @@ function acquire(group: Group, signal?: AbortSignal): Promise<Release> {
       resolve(release);
     } };
     function cancel() {
-      pending.splice(pending.indexOf(waiter), 1);
+      const idx = pending.indexOf(waiter);
+      if (idx >= 0) pending.splice(idx, 1);
       reject(new Error("Cancelled: tool execution aborted while queued."));
     }
     pending.push(waiter);

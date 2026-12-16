@@ -35,10 +35,13 @@ export default defineConfig({
           ) {
             return "vendor-markdown";
           }
+          if (id.includes("@xyflow") || /[\\/]node_modules[\\/]xyflow[\\/]/.test(id)) {
+            return "vendor-xyflow";
+          }
           if (id.includes("@radix-ui") || id.includes("lucide-react") || id.includes("sonner")) {
             return "vendor-ui";
           }
-          if (id.includes("react-dom") || id.includes("/react/") || id.includes("\\react\\") || id.includes("zustand")) {
+          if (/[\\/]node_modules[\\/](react|react-dom|scheduler|zustand)[\\/]/.test(id)) {
             return "vendor-react";
           }
           return undefined;

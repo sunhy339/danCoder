@@ -182,11 +182,15 @@ describe("GoalRunner & SessionStore.fork", () => {
       JSON.stringify({ name: "demo", scripts: { build: "tsc", test: "vitest run" } }),
       "utf8",
     );
-    expect(detectWorkspaceVerifyCommand(ws)).toBe("npm run build && npm test");
+    const expectedVerifyCmd =
+      process.platform === "win32"
+        ? "npm run build; if ($LASTEXITCODE -eq 0) { npm test }"
+        : "npm run build && npm test";
+    expect(detectWorkspaceVerifyCommand(ws)).toBe(expectedVerifyCmd);
 
     const runner = new GoalRunner(ws);
     const rec = runner.createRecord(parseGoalCommandArgs("补全音效系统 --max-iter 4"));
-    expect(rec.verifyCommand).toBe("npm run build && npm test");
+    expect(rec.verifyCommand).toBe(expectedVerifyCmd);
     expect(rec.autoDetectedVerify).toBe(true);
 
     const prompts: string[] = [];

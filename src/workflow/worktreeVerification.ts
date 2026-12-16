@@ -52,15 +52,17 @@ function cleanGitEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
-function safeGit(cwd: string, args: string[]): string | null {
+function safeGit(cwd: string, args: string[], trimLeading = true): string | null {
   try {
-    return execFileSync("git", args, {
+    const out = execFileSync("git", args, {
       cwd,
       env: cleanGitEnv(),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 5000,
-    }).trim();
+      windowsHide: true,
+    });
+    return trimLeading ? out.trim() : out.trimEnd();
   } catch {
     return null;
   }
@@ -72,13 +74,13 @@ export function computeWorktreeArtifactFingerprint(worktreePath: string): {
   fingerprint: string;
 } {
   const headSha = safeGit(worktreePath, ["rev-parse", "HEAD"]);
-  const porcelain = safeGit(worktreePath, ["status", "--porcelain"]) ?? "";
+  const porcelain = safeGit(worktreePath, ["status", "--porcelain"], false) ?? "";
   const diffStat = safeGit(worktreePath, ["diff", "--stat"]) ?? "";
   const changedFiles = porcelain
     .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0 && !line.includes(".dancoder/"))
-    .map((line) => line.replace(/^[MADRCU?!]{1,2}\s+/, "").trim())
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim().length > 0 && !line.includes(".dancoder/"))
+    .map((line) => line.slice(3).trim().replace(/^"(.*)"$/, "$1"))
     .slice(0, 80);
 
   const hash = crypto

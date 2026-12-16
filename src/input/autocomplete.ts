@@ -44,6 +44,7 @@ const BUILTIN_COMMANDS: SuggestionItem[] = [
   { value: "/cost", label: "/cost", description: "Show estimated USD cost, tokens & cache hit rate" },
   { value: "/config", label: "/config [set <k> <v>]", description: "View or persist runtime settings (context, steps, timeout...)" },
   { value: "/permissions", label: "/permissions [remove|clear]", description: "Inspect or revoke persisted/session allow rules" },
+  { value: "/trust", label: "/trust [status|on|off]", description: "Manage workspace trust for project hooks, plugins, MCP & .env" },
   { value: "/resume", label: "/resume [sessionId]", description: "List or resume saved sessions" },
   { value: "/rewind", label: "/rewind [checkpointId]", description: "Rewind files & conversation to a prior turn" },
   { value: "/tools", label: "/tools", description: "List registered tools" },

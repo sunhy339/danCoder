@@ -39,16 +39,13 @@ const BINARY_EXTENSIONS = new Set([
   ".sqlite", ".sqlite3", ".db", ".class", ".jar", ".pyc", ".pyd", ".node",
 ]);
 
+const WIN_RESERVED_DEVICE_RE = /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9]|LPT[1-9])(?:\.|$)/i;
+
 function isBlockedDevicePath(rawPath: string): boolean {
   const normalized = rawPath.replace(/\\/g, "/");
   if (BLOCKED_DEVICE_PATHS.has(normalized)) return true;
-  if (
-    normalized.startsWith("/proc/") &&
-    (normalized.endsWith("/fd/0") || normalized.endsWith("/fd/1") || normalized.endsWith("/fd/2"))
-  ) {
-    return true;
-  }
-  return false;
+  if (normalized.startsWith("/proc/") && /\/fd\/[012]$/.test(normalized)) return true;
+  return WIN_RESERVED_DEVICE_RE.test(normalized.split("/").pop() ?? "");
 }
 
 function hasBinaryNullBytes(buf: Buffer): boolean {
@@ -464,12 +461,16 @@ export function createBuiltinTools(options?: BuiltinToolsOptions): ToolDefinitio
       const hits: string[] = [];
 
       for (const rel of files) {
+        if (ctx.abortSignal?.aborted) return { output: "grep cancelled by user.", isError: true };
         if (fileRegex && !fileRegex.test(rel)) continue;
+        if (BINARY_EXTENSIONS.has(path.extname(rel).toLowerCase())) continue;
         const abs = path.join(searchRoot, rel);
         try {
           const stat = fs.statSync(abs);
           if (stat.size > 512 * 1024) continue; // skip huge/binary files
-          const lines = fs.readFileSync(abs, "utf8").split(/\r?\n/);
+          const buf = fs.readFileSync(abs);
+          if (hasBinaryNullBytes(buf)) continue;
+          const lines = buf.toString("utf8").split(/\r?\n/);
           for (let i = 0; i < lines.length; i++) {
             if (regex.test(lines[i])) {
               hits.push(`${rel}:${i + 1}: ${lines[i].trim()}`);

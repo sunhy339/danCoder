@@ -3,6 +3,7 @@ import { buildResumePreview, type ResumeTarget } from "../../workflow/resume.js"
 import path from "node:path";
 import { buildNodeTestOutputs, getWorkspaceGitSnapshot, previewNodePromptInput } from "../../workflow/index.js";
 import { PayloadTooLargeError, readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
+import { safeDecodeURIComponent } from "../bridgeSecurity.js";
 
 function checkResume(ctx: RouteContext, runId: string, target: ResumeTarget, confirmRerun: unknown) {
   const harness = ctx.controller.acpHarness;
@@ -127,7 +128,11 @@ export async function handleAcpWorkflowRoutes(ctx: RouteContext): Promise<boolea
   }
 
   if (method === "DELETE" && pathname.startsWith("/api/acp/workflows/")) {
-    const wfId = decodeURIComponent(pathname.slice("/api/acp/workflows/".length));
+    const wfId = safeDecodeURIComponent(pathname.slice("/api/acp/workflows/".length));
+    if (wfId === null) {
+      sendJson(res, 400, { ok: false, error: "Invalid workflow id encoding" });
+      return true;
+    }
     const result = controller.acpHarness.deleteWorkflow(wfId);
     sendJson(res, result.ok ? 200 : 400, {
       ...result,
@@ -417,12 +422,17 @@ export async function handleAcpWorkflowRoutes(ctx: RouteContext): Promise<boolea
     }
     let resumeMaps;
     if (body.resumeFromRunId !== undefined) {
+      const rerunFromNodeId =
+        typeof body.rerunFromNodeId === "string" && body.rerunFromNodeId.trim()
+          ? body.rerunFromNodeId.trim()
+          : undefined;
       resumeMaps = checkResume(ctx, String(body.resumeFromRunId), {
         workflowId: workflowId || undefined, goal, inputs, nodes, files, chatSummary,
-        rerunFromNodeId: String(body.rerunFromNodeId ?? ""),
+        rerunFromNodeId,
       }, body.confirmRerun);
       if (!resumeMaps) return true;
     }
+    ctx.trackSseResponse?.(res);
     res.writeHead(200, {
       "Content-Type": "text/event-stream; charset=utf-8",
       "Cache-Control": "no-cache",

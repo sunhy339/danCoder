@@ -4,6 +4,7 @@ import type { AppState } from "../../types";
 import type { DropdownOption } from "../Dropdown";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { BypassPermissionModal } from "../ui/ConfirmModal";
+import { useChatStore } from "../../stores/chatStore";
 
 export const SLASH_HINTS = [
   { cmd: "/goal", desc: "长任务自主闭环：持续推进直到验收通过（/goal 目标 --verify \"npm test\"）" },
@@ -189,9 +190,11 @@ export const ContextRing: React.FC<{
   tokensPerSec?: number;
   direction?: "up" | "down";
   onCompact: () => void;
-}> = ({ state, pct, tokensPerSec = 0, direction = "up", onCompact }) => {
+}> = ({ state, pct, tokensPerSec: tokensPerSecProp, direction = "up", onCompact }) => {
   const [open, setOpen] = useState(false);
   const [showBreakdown, setShowBreakdown] = useState(true);
+  const liveTokensPerSec = useChatStore((s) => (open ? s.tokensPerSec : 0));
+  const tokensPerSec = tokensPerSecProp ?? liveTokensPerSec;
 
   const r = 6.5;
   const c = 2 * Math.PI * r;

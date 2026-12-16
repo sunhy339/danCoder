@@ -10,9 +10,11 @@ import {
 import { computeWordDiff, type WordDiffSegment } from "../lib/wordDiff";
 import { ZoomableImage } from "./ui/ZoomableImage";
 
-let mermaidInitialized = false;
+let mermaidInitializedTheme: "dark" | "neutral" | null = null;
 const MERMAID_CACHE_MAX = 80;
 const mermaidSvgCache = new Map<string, string>();
+const getMermaidTheme = (): "dark" | "neutral" =>
+  typeof document !== "undefined" && document.documentElement.classList.contains("dark") ? "dark" : "neutral";
 
 function setMermaidCache(key: string, svg: string): void {
   if (mermaidSvgCache.size >= MERMAID_CACHE_MAX) {
@@ -25,40 +27,38 @@ function setMermaidCache(key: string, svg: string): void {
 const MermaidBlock: React.FC<{ code: string; streaming?: boolean }> = ({ code, streaming }) => {
   const uid = useId().replace(/[:]/g, "");
   const trimmed = code.trim();
-  const cached = !streaming && trimmed ? mermaidSvgCache.get(trimmed) ?? "" : "";
-  const [svg, setSvg] = useState<string>(cached);
+  const [theme, setTheme] = useState<"dark" | "neutral">(getMermaidTheme);
+  const cacheKey = `${theme}:${trimmed}`;
+  const [svg, setSvg] = useState<string>(() => (!streaming && trimmed ? mermaidSvgCache.get(cacheKey) ?? "" : ""));
   const [failed, setFailed] = useState(false);
   const [showSource, setShowSource] = useState(false);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
+    if (typeof MutationObserver === "undefined") return;
+    const obs = new MutationObserver(() => setTheme(getMermaidTheme()));
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    return () => obs.disconnect();
+  }, []);
+
+  useEffect(() => {
     if (streaming || !trimmed) return;
-    const hit = mermaidSvgCache.get(trimmed);
-    if (hit) {
-      setSvg(hit);
-      setFailed(false);
-      return;
-    }
+    const hit = mermaidSvgCache.get(cacheKey);
+    if (hit) { setSvg(hit); setFailed(false); return; }
 
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
         const mod = await import("mermaid");
         const mermaid = mod.default;
-        const isDark = document.documentElement.classList.contains("dark");
-        if (!mermaidInitialized) {
-          mermaid.initialize({
-            startOnLoad: false,
-            securityLevel: "strict",
-            theme: isDark ? "dark" : "neutral",
-            fontFamily: "var(--font-sans)",
-          });
-          mermaidInitialized = true;
+        if (mermaidInitializedTheme !== theme) {
+          mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme, fontFamily: "var(--font-sans)" });
+          mermaidInitializedTheme = theme;
         }
         const renderId = `dc-mermaid-${uid}-${Date.now().toString(36)}`;
         const { svg: rendered } = await mermaid.render(renderId, trimmed);
         if (!cancelled) {
-          setMermaidCache(trimmed, rendered);
+          setMermaidCache(cacheKey, rendered);
           setSvg(rendered);
           setFailed(false);
         }
@@ -66,11 +66,8 @@ const MermaidBlock: React.FC<{ code: string; streaming?: boolean }> = ({ code, s
         if (!cancelled) setFailed(true);
       }
     }, 120);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [trimmed, streaming, uid]);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [trimmed, streaming, uid, theme, cacheKey]);
 
   const onCopy = () => {
     navigator.clipboard?.writeText(code);
@@ -474,20 +471,18 @@ export const DiffView: React.FC<{
   viewMode?: "inline" | "split";
 }> = ({ diff, filePath, maxLines = 220, viewMode = "inline" }) => {
   const [copied, setCopied] = useState(false);
-  const all = diff.split(/\r?\n/);
-  const lines = all.slice(0, maxLines);
-
-  let added = 0;
-  let removed = 0;
-  for (const l of all) {
-    if (l.startsWith("+") && !l.startsWith("+++")) added++;
-    else if (l.startsWith("-") && !l.startsWith("---")) removed++;
-  }
-
-  const parsed = useMemo(() => {
+  const { all, added, removed, parsed } = useMemo(() => {
+    const allLines = diff.split(/\r?\n/);
+    const sliced = allLines.slice(0, maxLines);
+    let addCnt = 0;
+    let delCnt = 0;
+    for (const l of allLines) {
+      if (l.startsWith("+") && !l.startsWith("+++")) addCnt++;
+      else if (l.startsWith("-") && !l.startsWith("---")) delCnt++;
+    }
     let oldLn = 0;
     let newLn = 0;
-    return lines.map((ln) => {
+    const parsedRows = sliced.map((ln) => {
       const hunkMatch = ln.match(/^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/);
       if (hunkMatch) {
         oldLn = Number(hunkMatch[1]);
@@ -507,15 +502,10 @@ export const DiffView: React.FC<{
       }
       const o = oldLn > 0 ? String(oldLn++) : "";
       const n = newLn > 0 ? String(newLn++) : "";
-      return {
-        kind: "ctx" as const,
-        raw: ln,
-        oldNo: o,
-        newNo: n,
-        text: ln.startsWith(" ") ? ln.slice(1) : ln,
-      };
+      return { kind: "ctx" as const, raw: ln, oldNo: o, newNo: n, text: ln.startsWith(" ") ? ln.slice(1) : ln };
     });
-  }, [lines]);
+    return { all: allLines, added: addCnt, removed: delCnt, parsed: parsedRows };
+  }, [diff, maxLines]);
 
   const splitRows = useMemo(() => {
     if (viewMode !== "split") return [];

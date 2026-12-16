@@ -164,10 +164,17 @@ export class AutoMemoryExtractor {
       const remaining = deadline - Date.now();
       if (remaining <= 0) break;
       const batch = Array.from(this.inFlightPromises);
-      await Promise.race([
-        Promise.allSettled(batch),
-        new Promise<void>((resolve) => setTimeout(resolve, remaining)),
-      ]);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          Promise.allSettled(batch),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, remaining);
+          }),
+        ]);
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
+      }
     }
   }
 

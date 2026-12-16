@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { resolveSafePath } from "../tools/sandbox.js";
+import { buildSafeSpawnSpec } from "./winSpawnHelper.js";
 
 function runQuickCheck(
   command: string,
@@ -10,16 +11,20 @@ function runQuickCheck(
   timeoutMs = 8000,
 ): Promise<{ exitCode: number; output: string }> {
   return new Promise((resolve) => {
-    const useCmdShim = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(command);
-    const child = spawn(
-      useCmdShim ? "cmd.exe" : command,
-      useCmdShim ? ["/d", "/s", "/c", command, ...args] : args,
-      {
-        cwd,
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
-      },
-    );
+    let spec: ReturnType<typeof buildSafeSpawnSpec>;
+    try {
+      spec = buildSafeSpawnSpec(command, args);
+    } catch {
+      resolve({ exitCode: 0, output: "" });
+      return;
+    }
+    const child = spawn(spec.file, spec.args, {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+      windowsVerbatimArguments: spec.windowsVerbatimArguments,
+    });
+    const MAX_OUT = 256 * 1024;
     let out = "";
     const timer = setTimeout(() => {
       try {
@@ -34,8 +39,12 @@ function runQuickCheck(
       resolve({ exitCode: 124, output: "" });
     }, timeoutMs);
 
-    child.stdout?.on("data", (d: Buffer) => (out += d.toString("utf8")));
-    child.stderr?.on("data", (d: Buffer) => (out += d.toString("utf8")));
+    child.stdout?.on("data", (d: Buffer) => {
+      if (out.length < MAX_OUT) out += d.toString("utf8");
+    });
+    child.stderr?.on("data", (d: Buffer) => {
+      if (out.length < MAX_OUT) out += d.toString("utf8");
+    });
     child.on("error", () => {
       clearTimeout(timer);
       resolve({ exitCode: 0, output: "" });

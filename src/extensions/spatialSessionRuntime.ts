@@ -235,6 +235,34 @@ export async function runSpatialFullAgentTurn(input: {
     } else if (ev.type === "error" && ev.message) {
       lastErrorNotice = ev.message.trim();
       input.onEvent?.({ kind: "progress", line: `✗ ${lastErrorNotice.slice(0, 160)}` });
+    } else if (ev.type === "ask_continue") {
+      ev.resolve({ continueRunning: false });
+    } else if (ev.type === "ask_approval") {
+      const notice = input.isolateWorktree
+        ? `空间画布无交互式审批通道，已拒绝高风险操作 ${ev.request.toolName}，请在主对话中执行。`
+        : `空间画布未开启「独立工作副本 (Worktree)」，无法弹出交互式审批，已拒绝执行 ${ev.request.toolName}。请在窗口开启独立工作副本或在主对话中运行该操作。`;
+      input.onEvent?.({ kind: "progress", line: `✗ ${notice}` });
+      ev.resolve({
+        callId: ev.request.callId,
+        decision: "deny",
+        decisionSource: "dont_ask",
+        reason: notice,
+      });
+    } else if (ev.type === "ask_plan_approval") {
+      ev.resolve(
+        input.isolateWorktree
+          ? { decision: "approve_auto_edit" }
+          : {
+              decision: "keep_planning",
+              feedback: "空间画布未开启独立工作副本且无交互式计划审批，已取消提权。",
+            },
+      );
+    } else if (ev.type === "ask_user_question") {
+      ev.resolve({
+        selected: [],
+        cancelled: true,
+        customText: "空间画布为非交互模式，请基于上下文自主决策或说明阻塞原因。",
+      });
     }
   });
 
@@ -269,5 +297,6 @@ export async function runSpatialFullAgentTurn(input: {
     };
   } finally {
     unsubscribe();
+    sandbox.dispose?.();
   }
 }

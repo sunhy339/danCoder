@@ -43,12 +43,12 @@ function escapePsSingleQuoted(value: string): string {
   return value.replace(/'/g, "''");
 }
 
-async function runPowerShell(script: string, timeoutMs = 15_000): Promise<string> {
+async function runPowerShell(script: string, timeoutMs = 15_000, signal?: AbortSignal): Promise<string> {
   const encoded = Buffer.from(script, "utf16le").toString("base64");
   const { stdout, stderr } = await execFileAsync(
     "powershell.exe",
     ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-    { timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+    { timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024, signal },
   );
   if (stderr && !stdout) throw new Error(stderr.trim());
   return stdout.trim();
@@ -255,7 +255,7 @@ public class DanWindowCapture {
 
   private static void SaveJpeg(Bitmap bmp, string outPath, long quality) {
     ImageCodecInfo jpgEncoder = null;
-    foreach (ImageCodecInfo codec in ImageCodecInfo.GetImageDecoders()) {
+    foreach (ImageCodecInfo codec in ImageCodecInfo.GetImageEncoders()) {
       if (codec.FormatID == ImageFormat.Jpeg.Guid) {
         jpgEncoder = codec;
         break;
@@ -440,7 +440,7 @@ export function createWindowCaptureTools(): ToolDefinition[] {
         },
       },
     },
-    async execute(args) {
+    async execute(args, ctx) {
       if (process.platform !== "win32") {
         return {
           output: "list_windows is currently supported on Windows only.",
@@ -448,7 +448,7 @@ export function createWindowCaptureTools(): ToolDefinition[] {
         };
       }
       const script = buildListWindowsScript(args.filter);
-      const out = await runPowerShell(script, 12_000);
+      const out = await runPowerShell(script, 12_000, ctx.abortSignal);
       if (!out || out === "[]") {
         return {
           output: args.filter
@@ -562,7 +562,7 @@ export function createWindowCaptureTools(): ToolDefinition[] {
         outPngPath: outAbs,
       });
 
-      const rawOut = await runPowerShell(script, 15_000);
+      const rawOut = await runPowerShell(script, 15_000, ctx.abortSignal);
       const meta = parseCaptureOutputLine(rawOut);
       if (!meta.ok || !meta.savedPath) {
         return {

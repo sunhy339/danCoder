@@ -14,7 +14,7 @@ import { FileStateTracker } from "../tools/fileStateTracker.js";
 import { HookEngine } from "../tools/hookEngine.js";
 import { createImageGenTool } from "../tools/imageGenTool.js";
 import { PermissionGate } from "../tools/permissionGate.js";
-import { createSandboxBackend } from "../tools/sandbox.js";
+import { createSandboxBackend, isCatastrophicCommand } from "../tools/sandbox.js";
 import { ToolPipeline } from "../tools/toolPipeline.js";
 import { AcpHarnessManager } from "../extensions/acpHarnessManager.js";
 import { formatAdversarialReviewMarkdown, type AdversarialReviewReport } from "../extensions/adversarialReview.js";
@@ -26,6 +26,8 @@ export interface AcpHarnessFactoryHost {
   getToolPipeline: () => ToolPipeline;
   getSandbox: () => SandboxBackend;
   getEventBus: () => AgentEventBus;
+  getPermissionGate?: () => PermissionGate;
+  getHookEngine?: () => HookEngine;
   buildProviderFromParams: (params: {
     apiKey: string;
     baseUrl: string;
@@ -81,33 +83,35 @@ export function createAcpHarnessManagerForController(
           opts?.permissionMode === "auto" ||
           opts?.permissionMode === "workspace-write");
       let toolPipeline = host.getToolPipeline();
-      if (needsScopedPipeline) {
-        const scopedPermMode: PermissionMode =
-          opts?.permissionMode === "auto"
-            ? "bypass"
-            : opts?.permissionMode === "workspace-write"
-              ? "auto-edit"
-              : isReadOnly
-                ? "plan"
-                : cfg.permissionMode;
-        const scopedCfg: DanCoderConfig = { ...cfg, workspaceRoot: effectiveCwd, permissionMode: scopedPermMode };
-        const scopedSandbox = createSandboxBackend(scopedCfg);
-        const scopedGate = new PermissionGate(scopedPermMode, host.getEventBus(), cfg.permissions);
-        const scopedTools = [
-          ...createBuiltinTools({ fileStateTracker: new FileStateTracker() }),
-          createImageGenTool(() => scopedCfg),
-        ];
-        toolPipeline = new ToolPipeline(
-          scopedCfg,
-          scopedTools,
-          new HookEngine(effectiveCwd),
-          scopedGate,
-          scopedSandbox,
-          host.getEventBus(),
-          () => cfg.sessionsDir,
-          () => host.getSessionId(),
-        );
-      }
+      let scopedSandbox: SandboxBackend | null = null;
+      try {
+        if (needsScopedPipeline) {
+          const scopedPermMode: PermissionMode =
+            opts?.permissionMode === "auto"
+              ? "bypass"
+              : opts?.permissionMode === "workspace-write"
+                ? "auto-edit"
+                : isReadOnly
+                  ? "plan"
+                  : cfg.permissionMode;
+          const scopedCfg: DanCoderConfig = { ...cfg, workspaceRoot: effectiveCwd, permissionMode: scopedPermMode };
+          scopedSandbox = createSandboxBackend(scopedCfg);
+          const scopedGate = new PermissionGate(scopedPermMode, host.getEventBus(), cfg.permissions);
+          const scopedTools = [
+            ...createBuiltinTools({ fileStateTracker: new FileStateTracker() }),
+            createImageGenTool(() => scopedCfg),
+          ];
+          toolPipeline = new ToolPipeline(
+            scopedCfg,
+            scopedTools,
+            new HookEngine(effectiveCwd),
+            scopedGate,
+            scopedSandbox,
+            host.getEventBus(),
+            () => cfg.sessionsDir,
+            () => host.getSessionId(),
+          );
+        }
       const allowedToolDefs = isPureChat
         ? []
         : toolPipeline.listTools().filter((t) => {
@@ -337,18 +341,21 @@ export function createAcpHarnessManagerForController(
         executedSteps += 1;
         if (finalStep.text.trim()) lastText = finalStep.text.trim();
       }
-      return {
-        text: lastText,
-        sessionId: host.getSessionId(),
-        aborted: Boolean(abortSignal?.aborted),
-        usage: totalUsage.totalTokens > 0 ? totalUsage : undefined,
-        steps: executedSteps,
-        toolCalls: totalToolCalls,
-        toolErrors: totalToolErrors,
-        model: activeModel,
-        provider: opts?.provider || cfg.protocol || "default",
-        ttftMs: firstTtftMs,
-      };
+        return {
+          text: lastText,
+          sessionId: host.getSessionId(),
+          aborted: Boolean(abortSignal?.aborted),
+          usage: totalUsage.totalTokens > 0 ? totalUsage : undefined,
+          steps: executedSteps,
+          toolCalls: totalToolCalls,
+          toolErrors: totalToolErrors,
+          model: activeModel,
+          provider: opts?.provider || cfg.protocol || "default",
+          ttftMs: firstTtftMs,
+        };
+      } finally {
+        scopedSandbox?.dispose?.();
+      }
     },
     {
       runTool: async (toolName, args, abortSignal) => {
@@ -363,16 +370,90 @@ export function createAcpHarnessManagerForController(
             output: `Invalid arguments for "${toolName}": ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`,
           };
         }
+        let effectiveArgs = parsed.data as Record<string, unknown>;
+        if (
+          toolName === "run_shell" &&
+          typeof effectiveArgs.command === "string" &&
+          isCatastrophicCommand(effectiveArgs.command)
+        ) {
+          return { ok: false, output: "Blocked catastrophic command by security policy." };
+        }
+        const hookEngine = host.getHookEngine?.();
+        let hookPermission: { decision: "allow" | "ask"; reason?: string } | undefined;
+        if (hookEngine) {
+          const preHook = await hookEngine.runPreToolUse(toolName, effectiveArgs, abortSignal);
+          if (preHook.action === "block") {
+            return { ok: false, output: preHook.reason ?? `Blocked by PreToolUse hook for "${toolName}".` };
+          }
+          if (preHook.modifiedArgs) {
+            const reparsed = toolDef.schema.safeParse(preHook.modifiedArgs);
+            if (!reparsed.success) {
+              return {
+                ok: false,
+                output: `PreToolUse hook returned invalid arguments for "${toolName}".`,
+              };
+            }
+            effectiveArgs = reparsed.data as Record<string, unknown>;
+            if (
+              toolName === "run_shell" &&
+              typeof effectiveArgs.command === "string" &&
+              isCatastrophicCommand(effectiveArgs.command)
+            ) {
+              return { ok: false, output: "Blocked catastrophic command by security policy." };
+            }
+          }
+          if (preHook.permissionDecision === "deny") {
+            return {
+              ok: false,
+              output: preHook.permissionDecisionReason ?? `Permission denied by PreToolUse hook for "${toolName}".`,
+            };
+          }
+          if (preHook.permissionDecision === "allow" || preHook.permissionDecision === "ask") {
+            hookPermission = {
+              decision: preHook.permissionDecision,
+              reason: preHook.permissionDecisionReason,
+            };
+          }
+        }
+        const permissionGate = host.getPermissionGate?.();
+        if (permissionGate) {
+          const decision = await permissionGate.authorize(
+            { id: `wf_tool_${Date.now()}`, name: toolName, arguments: effectiveArgs },
+            toolDef,
+            effectiveArgs,
+            abortSignal,
+            hookPermission,
+          );
+          if (decision.decision === "deny") {
+            return {
+              ok: false,
+              output: decision.reason ?? `Permission denied for tool "${toolName}".`,
+            };
+          }
+        }
         try {
-          const res = await toolDef.execute(parsed.data, {
+          const res = await toolDef.execute(effectiveArgs, {
             workspaceRoot: host.getConfig().workspaceRoot,
             sessionId: host.getSessionId(),
             sandbox: host.getSandbox(),
             abortSignal,
           });
+          if (hookEngine) {
+            await hookEngine.runPostToolUse(toolName, effectiveArgs, res.output, Boolean(res.isError), abortSignal);
+          }
           return { ok: !res.isError, output: res.output };
         } catch (err) {
-          return { ok: false, output: (err as Error).message || String(err) };
+          const errMsg = (err as Error).message || String(err);
+          if (hookEngine) {
+            await hookEngine.runPostToolUseFailure(
+              toolName,
+              effectiveArgs,
+              errMsg,
+              Boolean(abortSignal?.aborted),
+              abortSignal,
+            );
+          }
+          return { ok: false, output: errMsg };
         }
       },
       runReview: async (opts) => {

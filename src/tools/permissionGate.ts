@@ -56,11 +56,21 @@ function splitShellSegments(command: string): string[] {
   return segments;
 }
 
+const LITERAL_VAR_ASSIGN_RE = /^\$[a-zA-Z_][a-zA-Z0-9_]*\s*=\s*(?:'[^']*'|"[^"$`]*"|-?\d+(?:\.\d+)?)\s*$/;
+const NAV_CMD_RE = /^(?:Set-Location|cd|sl|Push-Location|Pop-Location|pushd|popd)\b/i;
+
+function isHarmlessShellSegment(s: string): boolean {
+  return !s || NAV_CMD_RE.test(s) || LITERAL_VAR_ASSIGN_RE.test(s);
+}
+
 function segmentToScopeRule(segment: string): string {
-  const cleaned = segment.trim().replace(/^[&.]\s+/, "");
+  const cleaned = segment.trim().replace(/^\$[a-zA-Z_][a-zA-Z0-9_]*\s*=\s*/, "").replace(/^[&.]\s+/, "");
   const tokens = cleaned.split(/\s+/).filter(Boolean);
   const rawBin = (tokens[0] ?? "shell").replace(/^['"]|['"]$/g, "");
-  const baseBin = (rawBin.split(/[\\/]/).pop() ?? rawBin).toLowerCase().replace(/\.exe$/, "");
+  if (rawBin.includes("/") || rawBin.includes("\\")) {
+    return `run_shell:${rawBin.toLowerCase()}`;
+  }
+  const baseBin = rawBin.toLowerCase().replace(/\.exe$/, "");
   if (TWO_WORD_BINARIES.has(baseBin) && tokens[1] && !tokens[1].startsWith("-")) {
     return `run_shell:${baseBin} ${tokens[1].toLowerCase()}`;
   }
@@ -75,19 +85,9 @@ function segmentToScopeRule(segment: string): string {
  */
 export function deriveAllScopeRules(toolName: string, args: Record<string, unknown>): string[] {
   if (toolName === "run_shell" && typeof args.command === "string") {
-    const rawSegments = splitShellSegments(args.command);
-    const meaningful = rawSegments.filter(
-      (s) =>
-        s &&
-        !/^(Set-Location|cd|sl|Push-Location|Pop-Location|pushd|popd)\b/i.test(s) &&
-        !(/^\$[a-zA-Z_]+\s*=/.test(s) && !/\$\(|\b(?:iex|Invoke-Expression)\b/i.test(s)),
-    );
+    const meaningful = splitShellSegments(args.command).filter((s) => !isHarmlessShellSegment(s));
     const list = meaningful.length > 0 ? meaningful : [args.command.trim()];
-    const rules = new Set<string>();
-    for (const seg of list) {
-      rules.add(segmentToScopeRule(seg));
-    }
-    return [...rules];
+    return [...new Set(list.map(segmentToScopeRule))];
   }
   return [deriveScopeRule(toolName, args)];
 }
@@ -99,15 +99,8 @@ export function deriveAllScopeRules(toolName: string, args: Record<string, unkno
  */
 export function deriveScopeRule(toolName: string, args: Record<string, unknown>): string {
   if (toolName === "run_shell" && typeof args.command === "string") {
-    const rawSegments = splitShellSegments(args.command);
-    const segments = rawSegments.filter(
-      (s) =>
-        s &&
-        !/^(Set-Location|cd|sl|Push-Location|Pop-Location|pushd|popd)\b/i.test(s) &&
-        !(/^\$[a-zA-Z_]+\s*=/.test(s) && !/\$\(|\b(?:iex|Invoke-Expression)\b/i.test(s)),
-    );
-    const mainSeg = segments[0] ?? args.command.trim();
-    return segmentToScopeRule(mainSeg);
+    const segments = splitShellSegments(args.command).filter((s) => !isHarmlessShellSegment(s));
+    return segmentToScopeRule(segments[0] ?? args.command.trim());
   }
 
   if ((toolName === "edit_file" || toolName === "write_file") && typeof args.path === "string") {
@@ -238,7 +231,8 @@ export function isSafeReadOnlyShellCommand(command: string): boolean {
     const tokens = seg.trim().split(/\s+/).filter(Boolean);
     if (tokens.length === 0) return false;
     const rawBin = tokens[0]!.replace(/^['"]|['"]$/g, "");
-    const bin = (rawBin.split(/[\\/]/).pop() ?? rawBin).toLowerCase().replace(/\.exe$/, "");
+    if (rawBin.includes("/") || rawBin.includes("\\")) return false;
+    const bin = rawBin.toLowerCase().replace(/\.exe$/, "");
     const rest = tokens.slice(1);
 
     // Reject file-writing output flags across all commands
@@ -430,8 +424,8 @@ export class PermissionGate {
       if (isSafeReadOnlyShellCommand(args.command)) {
         return true;
       }
-      // Never auto-allow dangerous execution primitives or shell subexpressions via coarse prefix rules
-      if (hasDangerousShellPrimitive(args.command) || /\$\(/.test(args.command)) {
+      // Never auto-allow dangerous execution primitives or shell command/process substitutions via coarse prefix rules
+      if (hasDangerousShellPrimitive(args.command) || /\$\(|`|[<>]\(/.test(args.command)) {
         return false;
       }
     }
@@ -497,7 +491,7 @@ export class PermissionGate {
     const dangerousPrimitive =
       tool.name === "run_shell" && typeof validatedArgs.command === "string"
         ? hasDangerousShellPrimitive(validatedArgs.command) ||
-          (/\$\(/.test(validatedArgs.command) ? "Contains shell subexpression $()" : null)
+          (/\$\(|`|[<>]\(/.test(validatedArgs.command) ? "Contains shell command/process substitution" : null)
         : null;
 
     // 4b. PreToolUse hook 'ask' forces an interactive prompt (skipping auto-edit / allow-rule shortcuts)

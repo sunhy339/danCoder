@@ -114,24 +114,62 @@ function matchCronField(field: string, value: number, min: number, max: number):
   return false;
 }
 
+function getDatePartsInTimezone(
+  date: Date,
+  timeZone?: string,
+): { minute: number; hour: number; day: number; month: number; dow: number } {
+  if (timeZone && timeZone.trim()) {
+    try {
+      const fmt = new Intl.DateTimeFormat("en-US", {
+        timeZone: timeZone.trim(),
+        hour12: false,
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        weekday: "short",
+      });
+      const map = new Map(fmt.formatToParts(date).map((p) => [p.type, p.value]));
+      const dowMap: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+      const rawHour = Number(map.get("hour"));
+      const minute = Number(map.get("minute"));
+      const day = Number(map.get("day"));
+      const month = Number(map.get("month"));
+      const dow = dowMap[map.get("weekday") ?? ""];
+      if (Number.isInteger(minute) && Number.isInteger(rawHour) && Number.isInteger(day) && Number.isInteger(month) && dow !== undefined) {
+        return { minute, hour: rawHour === 24 ? 0 : rawHour, day, month, dow };
+      }
+    } catch {
+      // fall back to local time for invalid timezone
+    }
+  }
+  return {
+    minute: date.getMinutes(),
+    hour: date.getHours(),
+    day: date.getDate(),
+    month: date.getMonth() + 1,
+    dow: date.getDay(),
+  };
+}
+
 /**
  * Zero-dependency 5-field cron matcher:
  *   minute (0-59) hour (0-23) dayOfMonth (1-31) month (1-12) dayOfWeek (0-6, 0=Sun)
  * Supports `*`, `*\/N`, exact numbers, ranges (`1-5`), and comma lists (`0,15,30,45`).
  */
-export function matchesCron(expr: string, date: Date): boolean {
+export function matchesCron(expr: string, date: Date, timeZone?: string): boolean {
   const fields = expr.trim().split(/\s+/);
   if (fields.length !== 5) return false;
   const [minF, hourF, domF, monF, dowF] = fields;
-  const dow = date.getDay(); // 0..6
+  const parts = getDatePartsInTimezone(date, timeZone);
   // Normalize Sunday=7 to 0 if user wrote 7
   const normalizedDowF = dowF.replace(/\b7\b/g, "0");
   return (
-    matchCronField(minF, date.getMinutes(), 0, 59) &&
-    matchCronField(hourF, date.getHours(), 0, 23) &&
-    matchCronField(domF, date.getDate(), 1, 31) &&
-    matchCronField(monF, date.getMonth() + 1, 1, 12) &&
-    matchCronField(normalizedDowF, dow, 0, 6)
+    matchCronField(minF, parts.minute, 0, 59) &&
+    matchCronField(hourF, parts.hour, 0, 23) &&
+    matchCronField(domF, parts.day, 1, 31) &&
+    matchCronField(monF, parts.month, 1, 12) &&
+    matchCronField(normalizedDowF, parts.dow, 0, 6)
   );
 }
 
@@ -349,10 +387,13 @@ export class SchedulerEngine {
       if (task.runHistory.length > MAX_HISTORY_PER_TASK) {
         task.runHistory.length = MAX_HISTORY_PER_TASK;
       }
-      this.save();
+      const stillPresent = this.tasks.some((t) => t.id === task.id);
+      if (stillPresent) {
+        this.save();
+      }
 
       const notification =
-        task.notifyOnComplete !== false
+        stillPresent && task.notifyOnComplete !== false
           ? this.pushNotification(`定时任务完成: ${task.name}`, summary, "success", task.id)
           : {
               id: `notif_${crypto.randomBytes(4).toString("hex")}`,
@@ -380,14 +421,27 @@ export class SchedulerEngine {
       if (task.runHistory.length > MAX_HISTORY_PER_TASK) {
         task.runHistory.length = MAX_HISTORY_PER_TASK;
       }
-      this.save();
+      const stillPresent = this.tasks.some((t) => t.id === task.id);
+      if (stillPresent) {
+        this.save();
+      }
 
-      const notification = this.pushNotification(
-        `定时任务失败: ${task.name}`,
-        errMsg.slice(0, 200),
-        "error",
-        task.id,
-      );
+      const notification = stillPresent
+        ? this.pushNotification(
+            `定时任务失败: ${task.name}`,
+            errMsg.slice(0, 200),
+            "error",
+            task.id,
+          )
+        : {
+            id: `notif_${crypto.randomBytes(4).toString("hex")}`,
+            title: `定时任务失败: ${task.name}`,
+            body: errMsg.slice(0, 200),
+            level: "error" as const,
+            createdAt: Date.now(),
+            read: true,
+            taskId: task.id,
+          };
       return { task: { ...task, runHistory: [...task.runHistory] }, notification };
     } finally {
       this.runningTaskIds.delete(task.id);
@@ -419,7 +473,7 @@ export class SchedulerEngine {
         }
       } else if (task.scheduleType === "cron" && task.cronExpr) {
         const lastMinuteBucket = task.lastRunAt ? Math.floor(task.lastRunAt / 60_000) : -1;
-        if (lastMinuteBucket !== nowMinuteBucket && matchesCron(task.cronExpr, now)) {
+        if (lastMinuteBucket !== nowMinuteBucket && matchesCron(task.cronExpr, now, task.timezone)) {
           due = true;
         }
       }

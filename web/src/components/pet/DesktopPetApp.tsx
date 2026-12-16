@@ -53,6 +53,13 @@ export const DesktopPetApp: React.FC = () => {
   const [copied, setCopied] = useState(false);
   const quickAbortRef = useRef<AbortController | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const timersRef = useRef<Set<number>>(new Set());
+  const scheduleTimeout = useCallback((fn: () => void, ms: number) => {
+    const id = window.setTimeout(() => { timersRef.current.delete(id); fn(); }, ms);
+    timersRef.current.add(id);
+    return id;
+  }, []);
+  useEffect(() => () => { for (const id of timersRef.current) window.clearTimeout(id); timersRef.current.clear(); }, []);
 
   // L0 Pomodoro & Reminder
   const [timerSec, setTimerSec] = useState(0);
@@ -149,7 +156,7 @@ export const DesktopPetApp: React.FC = () => {
               setMood((prev) => (prev === "alert" ? prev : "busy"));
             } else {
               setMood((prev) => (prev === "busy" ? "happy" : prev));
-              window.setTimeout(() => setMood((p) => (p === "happy" ? "idle" : p)), 2200);
+              scheduleTimeout(() => setMood((p) => (p === "happy" ? "idle" : p)), 2200);
             }
           }
         } catch {
@@ -162,18 +169,18 @@ export const DesktopPetApp: React.FC = () => {
     return () => {
       es?.close();
     };
-  }, []);
+  }, [scheduleTimeout]);
 
   const flashNotice = useCallback(
     (text: string, kind: "info" | "warn" | "error" | "success" = "info", ms = 3200) => {
       setBubbleNotice(text);
       setPanelAlert({ kind, text });
-      window.setTimeout(() => {
+      scheduleTimeout(() => {
         setBubbleNotice((cur) => (cur === text ? "" : cur));
         setPanelAlert((cur) => (cur?.text === text ? null : cur));
       }, ms);
     },
-    [],
+    [scheduleTimeout],
   );
 
   const refreshClipboardPreview = useCallback(async () => {
@@ -220,10 +227,10 @@ export const DesktopPetApp: React.FC = () => {
       }
       if (next) {
         void refreshClipboardPreview();
-        window.setTimeout(() => inputRef.current?.focus(), 70);
+        scheduleTimeout(() => inputRef.current?.focus(), 70);
       }
     },
-    [refreshClipboardPreview],
+    [refreshClipboardPreview, scheduleTimeout],
   );
 
   // Live-sync clipboard preview while expanded on the quick tab (600ms lightweight polling + instant focus refresh)
@@ -261,12 +268,12 @@ export const DesktopPetApp: React.FC = () => {
       setExpanded(true);
       setTab(nextTab);
       void refreshClipboardPreview();
-      window.setTimeout(() => inputRef.current?.focus(), 60);
+      scheduleTimeout(() => inputRef.current?.focus(), 60);
     });
     return () => {
       off?.();
     };
-  }, [refreshClipboardPreview]);
+  }, [refreshClipboardPreview, scheduleTimeout]);
 
   // Escape collapses expanded panel
   useEffect(() => {
@@ -279,24 +286,20 @@ export const DesktopPetApp: React.FC = () => {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [expanded, toggleExpanded]);
 
-  // Pomodoro countdown tick
+  // Pomodoro countdown tick (interval independent of timerSec; completion side-effects run outside state updater)
   useEffect(() => {
-    if (!timerRunning || timerSec <= 0) return;
-    const id = window.setInterval(() => {
-      setTimerSec((prev) => {
-        if (prev <= 1) {
-          setTimerRunning(false);
-          setMood("alert");
-          playSoftChime();
-          flashNotice(`⏰ ${timerLabel}时间到！`, "warn", 8000);
-          window.setTimeout(() => setMood((m) => (m === "alert" ? "idle" : m)), 8000);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+    if (!timerRunning) return;
+    const id = window.setInterval(() => setTimerSec((prev) => (prev > 0 ? prev - 1 : 0)), 1000);
     return () => clearInterval(id);
-  }, [timerRunning, timerSec, timerLabel, flashNotice]);
+  }, [timerRunning]);
+  useEffect(() => {
+    if (!timerRunning || timerSec > 0) return;
+    setTimerRunning(false);
+    setMood("alert");
+    playSoftChime();
+    flashNotice(`⏰ ${timerLabel}时间到！`, "warn", 8000);
+    scheduleTimeout(() => setMood((m) => (m === "alert" ? "idle" : m)), 8000);
+  }, [timerRunning, timerSec, timerLabel, flashNotice, scheduleTimeout]);
 
   // L1 Fast-path streaming call
   const runQuick = useCallback(
@@ -382,7 +385,7 @@ export const DesktopPetApp: React.FC = () => {
           }
         }
         setMood("happy");
-        window.setTimeout(() => setMood((m) => (m === "happy" ? "idle" : m)), 2000);
+        scheduleTimeout(() => setMood((m) => (m === "happy" ? "idle" : m)), 2000);
       } catch (err) {
         if (!abort.signal.aborted) {
           const msg = err instanceof Error ? err.message : String(err);
@@ -394,7 +397,7 @@ export const DesktopPetApp: React.FC = () => {
         setStreaming(false);
       }
     },
-    [prompt, attachedImage, fastModelLabel, flashNotice],
+    [prompt, attachedImage, fastModelLabel, flashNotice, scheduleTimeout],
   );
 
   // Clipboard or input quick action (prefers typed input/attached image, otherwise checks clipboard image FIRST then text)
@@ -458,10 +461,7 @@ export const DesktopPetApp: React.FC = () => {
         setMemoText("");
         setMemoSavedMsg("已写入全局记忆库 (pet-memos)");
         setMood("happy");
-        window.setTimeout(() => {
-          setMemoSavedMsg("");
-          setMood((m) => (m === "happy" ? "idle" : m));
-        }, 2200);
+        scheduleTimeout(() => { setMemoSavedMsg(""); setMood((m) => (m === "happy" ? "idle" : m)); }, 2200);
       } else {
         setMemoSavedMsg(`失败：${data.error || "未知错误"}`);
       }
@@ -785,7 +785,7 @@ export const DesktopPetApp: React.FC = () => {
                   await navigator.clipboard.writeText(answer);
                 }
                 setCopied(true);
-                window.setTimeout(() => setCopied(false), 1500);
+                scheduleTimeout(() => setCopied(false), 1500);
               }}
               onDispatchToMain={handleDispatchToMain}
               flashNotice={flashNotice}

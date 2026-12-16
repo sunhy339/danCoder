@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useUnifiedRunStore } from "../../stores/unifiedRunStore";
 import type {
   TeamMemberTranscriptResponse,
@@ -39,11 +39,17 @@ export function useTeamWorkbench({
   const [timelineFrames, setTimelineFrames] = useState<TeamTimelineFrame[]>([]);
   const [actionBusy, setActionBusy] = useState(false);
 
+  const currentSeqRef = useRef(0);
+  const workbenchSeqRef = useRef(0);
+  const transcriptSeqRef = useRef(0);
+
   const fetchCurrent = useCallback(async () => {
+    const seq = ++currentSeqRef.current;
     try {
       const res = await fetch("/api/teams/current");
       if (!res.ok) return;
       const data = (await res.json()) as { snapshot: TeamWorkbenchSnapshot | null };
+      if (seq !== currentSeqRef.current) return;
       setLiveSnapshot(data.snapshot);
       useUnifiedRunStore.getState().syncTeamSnapshot(data.snapshot);
       if (data.snapshot && (!selectedTeamName || selectedTeamName === data.snapshot.team.name)) {
@@ -82,42 +88,50 @@ export function useTeamWorkbench({
   }, []);
 
   const fetchWorkbench = useCallback(async (teamName: string) => {
+    const seq = ++workbenchSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       const res = await fetch(`/api/teams/${encodeURIComponent(teamName)}/workbench`);
+      if (seq !== workbenchSeqRef.current) return;
       if (!res.ok) {
         const body = (await res.json().catch(() => ({}))) as { error?: string };
+        if (seq !== workbenchSeqRef.current) return;
         setError(body.error ?? `加载失败 (${res.status})`);
         return;
       }
       const data = (await res.json()) as { snapshot: TeamWorkbenchSnapshot };
+      if (seq !== workbenchSeqRef.current) return;
       setActiveSnapshot(data.snapshot);
       setSelectedTeamName(data.snapshot.team.name);
       void fetchTimeline(data.snapshot.team.name);
     } catch (err) {
+      if (seq !== workbenchSeqRef.current) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (seq === workbenchSeqRef.current) setLoading(false);
     }
   }, [fetchTimeline]);
 
   const fetchTranscript = useCallback(async (teamName: string, agentId: string) => {
+    const seq = ++transcriptSeqRef.current;
     setTranscriptLoading(true);
     try {
       const res = await fetch(
         `/api/teams/${encodeURIComponent(teamName)}/members/${encodeURIComponent(agentId)}/transcript`,
       );
+      if (seq !== transcriptSeqRef.current) return;
       if (!res.ok) {
         setTranscript(null);
         return;
       }
       const data = (await res.json()) as TeamMemberTranscriptResponse;
+      if (seq !== transcriptSeqRef.current) return;
       setTranscript(data);
     } catch {
-      setTranscript(null);
+      if (seq === transcriptSeqRef.current) setTranscript(null);
     } finally {
-      setTranscriptLoading(false);
+      if (seq === transcriptSeqRef.current) setTranscriptLoading(false);
     }
   }, []);
 
@@ -231,6 +245,10 @@ export function useTeamWorkbench({
         }
         await fetchTranscript(activeSnapshot.team.name, agentId);
         return { ok: res.ok && Boolean(data.ok), message: data.error ?? data.output };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setError(msg);
+        return { ok: false, message: msg };
       } finally {
         setActionBusy(false);
       }
@@ -259,6 +277,9 @@ export function useTeamWorkbench({
           setLiveSnapshot(data.snapshot);
         }
         return res.ok;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+        return false;
       } finally {
         setActionBusy(false);
       }
@@ -287,6 +308,9 @@ export function useTeamWorkbench({
           setLiveSnapshot(data.snapshot);
         }
         return res.ok;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+        return false;
       } finally {
         setActionBusy(false);
       }
@@ -315,6 +339,9 @@ export function useTeamWorkbench({
           setLiveSnapshot(data.snapshot);
         }
         return res.ok;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+        return false;
       } finally {
         setActionBusy(false);
       }
@@ -344,6 +371,9 @@ export function useTeamWorkbench({
           void fetchTimeline(data.snapshot.team.name);
         }
         return res.ok;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+        return false;
       } finally {
         setActionBusy(false);
       }
@@ -368,6 +398,9 @@ export function useTeamWorkbench({
         void fetchTimeline(data.snapshot.team.name);
       }
       return res.ok;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return false;
     } finally {
       setActionBusy(false);
     }
@@ -394,6 +427,9 @@ export function useTeamWorkbench({
           setLiveSnapshot(data.snapshot);
         }
         return res.ok;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+        return false;
       } finally {
         setActionBusy(false);
       }
@@ -417,6 +453,9 @@ export function useTeamWorkbench({
         setLiveSnapshot(data.snapshot);
       }
       return res.ok;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return false;
     } finally {
       setActionBusy(false);
     }
@@ -435,10 +474,14 @@ export function useTeamWorkbench({
 
   const openWorkbenchAtAgent = useCallback(
     (teamName: string, agentId: string) => {
-      openWorkbench(teamName);
-      selectAgent(agentId);
+      setModalOpen(true);
+      setSelectedTeamName(teamName);
+      setSelectedAgentId(agentId);
+      void fetchTeamList();
+      void fetchWorkbench(teamName);
+      void fetchTranscript(teamName, agentId);
     },
-    [openWorkbench, selectAgent],
+    [fetchTeamList, fetchWorkbench, fetchTranscript],
   );
 
   return {

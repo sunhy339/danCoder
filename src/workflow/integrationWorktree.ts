@@ -14,7 +14,12 @@ function cleanGitEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
-function runGit(cwd: string, args: string[], timeoutMs = 15_000): { ok: boolean; stdout: string; stderr: string } {
+function runGit(
+  cwd: string,
+  args: string[],
+  timeoutMs = 15_000,
+  trimLeading = true,
+): { ok: boolean; stdout: string; stderr: string } {
   try {
     const stdout = execFileSync("git", args, {
       cwd,
@@ -22,8 +27,9 @@ function runGit(cwd: string, args: string[], timeoutMs = 15_000): { ok: boolean;
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
       timeout: timeoutMs,
+      windowsHide: true,
     });
-    return { ok: true, stdout: stdout.trim(), stderr: "" };
+    return { ok: true, stdout: trimLeading ? stdout.trim() : stdout.trimEnd(), stderr: "" };
   } catch (err) {
     const e = err as { stdout?: Buffer | string; stderr?: Buffer | string; message?: string };
     return {
@@ -32,6 +38,75 @@ function runGit(cwd: string, args: string[], timeoutMs = 15_000): { ok: boolean;
       stderr: String(e.stderr ?? e.message ?? "").trim(),
     };
   }
+}
+
+function normalizeRealPath(p: string): string {
+  let resolved = path.resolve(p);
+  try {
+    resolved = fs.realpathSync(resolved);
+  } catch {
+    // keep lexical path if missing
+  }
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+/**
+ * Locate any linked worktree checked out on `branch` and auto-commit uncommitted edits
+ * so `git merge` never silently drops dirty working-tree changes.
+ */
+function snapshotDirtyBranchWorktree(repoRoot: string, branch: string): { ok: boolean; error?: string } {
+  const listRes = runGit(repoRoot, ["worktree", "list", "--porcelain"], 10_000, false);
+  if (!listRes.ok || !listRes.stdout) return { ok: true };
+
+  const targetRef = `refs/heads/${branch}`;
+  const repoKey = normalizeRealPath(repoRoot);
+  let matchedPath: string | null = null;
+  let currentPath: string | null = null;
+
+  for (const rawLine of listRes.stdout.split(/\r?\n/)) {
+    const line = rawLine.trimEnd();
+    if (!line) {
+      currentPath = null;
+      continue;
+    }
+    if (line.startsWith("worktree ")) {
+      currentPath = line.slice("worktree ".length).trim();
+    } else if (line.startsWith("branch ") && currentPath) {
+      const ref = line.slice("branch ".length).trim();
+      if (ref === targetRef) {
+        matchedPath = currentPath;
+        break;
+      }
+    }
+  }
+
+  if (!matchedPath || !fs.existsSync(matchedPath)) return { ok: true };
+  if (normalizeRealPath(matchedPath) === repoKey) return { ok: true };
+
+  const stRes = runGit(matchedPath, ["status", "--porcelain"], 10_000, false);
+  if (!stRes.ok || stRes.stdout.trimEnd().length === 0) return { ok: true };
+
+  const addRes = runGit(matchedPath, ["add", "-A"], 15_000);
+  if (!addRes.ok) {
+    return { ok: false, error: `自动暂存分支 ${branch} 的未提交改动失败：${addRes.stderr}` };
+  }
+  const commitRes = runGit(
+    matchedPath,
+    [
+      "-c",
+      "user.name=DanCoder",
+      "-c",
+      "user.email=dancoder@local",
+      "commit",
+      "-m",
+      `chore(worktree): snapshot uncommitted changes on ${branch}`,
+    ],
+    15_000,
+  );
+  if (!commitRes.ok && !/nothing to commit/i.test(`${commitRes.stdout}\n${commitRes.stderr}`)) {
+    return { ok: false, error: `自动提交分支 ${branch} 的未提交改动失败：${commitRes.stderr || commitRes.stdout}` };
+  }
+  return { ok: true };
 }
 
 export interface RetryDecision {
@@ -153,7 +228,23 @@ export function createIntegrationCopy(
       continue;
     }
 
-    const mergeRes = runGit(integrationPath, ["merge", "--no-ff", "--no-edit", branch]);
+    const snapRes = snapshotDirtyBranchWorktree(repoRoot, branch);
+    if (!snapRes.ok) {
+      hasConflict = true;
+      members.push({ branch, status: "conflicted", conflictFiles: [], message: snapRes.error || "自动快照失败" });
+      continue;
+    }
+
+    const mergeRes = runGit(integrationPath, [
+      "-c",
+      "user.name=DanCoder",
+      "-c",
+      "user.email=dancoder@local",
+      "merge",
+      "--no-ff",
+      "--no-edit",
+      branch,
+    ]);
     if (mergeRes.ok) {
       members.push({ branch, status: "merged", conflictFiles: [] });
       continue;
@@ -191,7 +282,7 @@ export function createIntegrationCopy(
 export interface SafeApplyResult {
   ok: boolean;
   code: number;
-  reason?: "base_moved" | "workspace_dirty" | "merge_conflict" | "invalid_branch";
+  reason?: "base_moved" | "workspace_dirty" | "merge_conflict" | "invalid_branch" | "no_changes";
   expectedBaseCommit?: string;
   currentHead?: string;
   dirtyFiles?: string[];
@@ -229,12 +320,12 @@ export function safeApplyWorktreeBranch(input: {
   }
 
   // 2. Recheck main workspace for local uncommitted changes (ignore .dancoder/)
-  const statusRes = runGit(input.repoRoot, ["status", "--porcelain"]);
+  const statusRes = runGit(input.repoRoot, ["status", "--porcelain"], 15_000, false);
   const dirtyFiles = (statusRes.ok ? statusRes.stdout : "")
     .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0 && !l.includes(".dancoder/"))
-    .map((l) => l.replace(/^[MADRCU?!]{1,2}\s+/, "").trim());
+    .map((l) => l.trimEnd())
+    .filter((l) => l.trim().length > 0 && !l.includes(".dancoder/"))
+    .map((l) => l.slice(3).trim().replace(/^"(.*)"$/, "$1"));
 
   if (dirtyFiles.length > 0) {
     return {
@@ -247,8 +338,50 @@ export function safeApplyWorktreeBranch(input: {
     };
   }
 
+  // 2.5 Auto-commit dirty changes in linked worktree checked out on `branch`, then verify ahead commits
+  const snapRes = snapshotDirtyBranchWorktree(input.repoRoot, branch);
+  if (!snapRes.ok) {
+    return {
+      ok: false,
+      code: 409,
+      reason: "merge_conflict",
+      currentHead,
+      error: snapRes.error || `无法自动快照分支 ${branch} 的工作副本改动`,
+    };
+  }
+
+  const aheadRes = runGit(input.repoRoot, ["rev-list", "--count", `HEAD..${branch}`]);
+  if (!aheadRes.ok) {
+    return {
+      ok: false,
+      code: 400,
+      reason: "invalid_branch",
+      currentHead,
+      error: `找不到待应用分支 ${branch}：${aheadRes.stderr}`,
+    };
+  }
+  const aheadCount = Number.parseInt(aheadRes.stdout.trim(), 10) || 0;
+  if (aheadCount === 0) {
+    return {
+      ok: false,
+      code: 409,
+      reason: "no_changes",
+      currentHead,
+      error: `分支 ${branch} 相对当前主分支没有任何新增提交或改动，已取消空合并。`,
+    };
+  }
+
   // 3. Perform merge; rollback cleanly if unexpected conflict happens
-  const mergeRes = runGit(input.repoRoot, ["merge", "--no-ff", "--no-edit", branch]);
+  const mergeRes = runGit(input.repoRoot, [
+    "-c",
+    "user.name=DanCoder",
+    "-c",
+    "user.email=dancoder@local",
+    "merge",
+    "--no-ff",
+    "--no-edit",
+    branch,
+  ]);
   if (!mergeRes.ok) {
     runGit(input.repoRoot, ["merge", "--abort"]);
     return {

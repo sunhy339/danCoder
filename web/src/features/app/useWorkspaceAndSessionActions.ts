@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { AppState, WorkspaceEntry } from "../../types";
 import { chatStore } from "../../stores/chatStore";
 import type { MainView } from "../../components/Sidebar";
@@ -30,6 +30,21 @@ export function useWorkspaceAndSessionActions({
   const [folderModalDirs, setFolderModalDirs] = useState<Array<{ name: string; path: string }>>([]);
   const [folderModalLoading, setFolderModalLoading] = useState(false);
 
+  const switchWsSeqRef = useRef(0);
+  const switchWsAbortRef = useRef<AbortController | null>(null);
+  const resumeSeqRef = useRef(0);
+  const resumeAbortRef = useRef<AbortController | null>(null);
+  const folderDirsSeqRef = useRef(0);
+  const folderDirsAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      switchWsAbortRef.current?.abort();
+      resumeAbortRef.current?.abort();
+      folderDirsAbortRef.current?.abort();
+    };
+  }, []);
+
   const refreshWorkspaces = async () => {
     try {
       const res = await fetch("/api/workspaces");
@@ -51,23 +66,34 @@ export function useWorkspaceAndSessionActions({
   };
 
   const loadFolderModalDirs = async (targetPath?: string) => {
+    folderDirsAbortRef.current?.abort();
+    const ac = new AbortController();
+    folderDirsAbortRef.current = ac;
+    const seq = ++folderDirsSeqRef.current;
     setFolderModalLoading(true);
     try {
       const q = targetPath ? `?path=${encodeURIComponent(targetPath)}` : "";
-      const res = await fetch(`/api/fs/dirs${q}`);
-      const data = (await res.json()) as {
+      const res = await fetch(`/api/fs/dirs${q}`, { signal: ac.signal });
+      const data = (await res.json().catch(() => ({}))) as {
         current?: string;
         parent?: string | null;
         entries?: Array<{ name: string; path: string }>;
         error?: string;
       };
+      if (seq !== folderDirsSeqRef.current || ac.signal.aborted) return;
       if (res.ok && data.current) {
         setFolderModalPath(data.current);
         setFolderModalParent(data.parent ?? null);
         setFolderModalDirs(data.entries ?? []);
+      } else if (!res.ok) {
+        setShellError(data.error || `读取目录失败 (HTTP ${res.status})`);
+      }
+    } catch (err) {
+      if ((err as Error).name !== "AbortError" && seq === folderDirsSeqRef.current) {
+        setShellError(`读取目录失败：${(err as Error).message}`);
       }
     } finally {
-      setFolderModalLoading(false);
+      if (seq === folderDirsSeqRef.current) setFolderModalLoading(false);
     }
   };
 
@@ -126,24 +152,31 @@ export function useWorkspaceAndSessionActions({
   };
 
   const handleSwitchWorkspace = async (dirPath: string) => {
+    switchWsAbortRef.current?.abort();
+    const ac = new AbortController();
+    switchWsAbortRef.current = ac;
+    const seq = ++switchWsSeqRef.current;
     try {
       const res = await fetch("/api/workspaces/switch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ path: dirPath }),
+        signal: ac.signal,
       });
-      const data = (await res.json()) as {
+      const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         error?: string;
         state?: AppState;
         workspaces?: WorkspaceEntry[];
       };
+      if (seq !== switchWsSeqRef.current || ac.signal.aborted) return;
       if (!res.ok || !data.ok || !data.state) {
         setShellError(data.error || "切换项目失败");
         return;
       }
       applySwitchedWorkspaceState(data.state, data.workspaces);
     } catch (err) {
+      if ((err as Error).name === "AbortError" || seq !== switchWsSeqRef.current) return;
       setShellError(`切换项目失败：${(err as Error).message}`);
     }
   };
@@ -206,28 +239,37 @@ export function useWorkspaceAndSessionActions({
   };
 
   const handleNewSession = async (workspacePath?: string) => {
-    if (
-      workspacePath &&
-      state?.workspaceRoot &&
-      workspacePath.replace(/\\/g, "/").toLowerCase() !== state.workspaceRoot.replace(/\\/g, "/").toLowerCase()
-    ) {
-      await handleSwitchWorkspace(workspacePath);
+    try {
+      if (
+        workspacePath &&
+        state?.workspaceRoot &&
+        workspacePath.replace(/\\/g, "/").toLowerCase() !== state.workspaceRoot.replace(/\\/g, "/").toLowerCase()
+      ) {
+        await handleSwitchWorkspace(workspacePath);
+      }
+      const res = await fetch("/api/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ command: "/clear" }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { state?: AppState; sessionId?: string; error?: string };
+      if (!res.ok) {
+        setShellError(data.error || `新建会话失败 (HTTP ${res.status})`);
+        return;
+      }
+      const targetSid = data.state?.sessionId ?? data.sessionId ?? state?.sessionId;
+      chatStore.setActiveTimeline([]);
+      setActiveView("chat");
+      setActiveSubagentId(null);
+      if (targetSid) chatStore.resetStreamCursors(targetSid);
+      if (data.state) {
+        chatStore.applyAuthoritativeState(data.state, { forceHydrate: true });
+        chatStore.setSessionTimeline(data.state.sessionId, []);
+      }
+      void refreshWorkspaces();
+    } catch (err) {
+      setShellError(`新建会话失败：${(err as Error).message}`);
     }
-    const res = await fetch("/api/action", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ command: "/clear" }),
-    });
-    const data = (await res.json()) as { state?: AppState };
-    chatStore.setActiveTimeline([]);
-    setActiveView("chat");
-    setActiveSubagentId(null);
-    chatStore.resetStreamCursors();
-    if (data.state) {
-      chatStore.applyAuthoritativeState(data.state, { forceHydrate: true });
-      chatStore.setSessionTimeline(data.state.sessionId, []);
-    }
-    void refreshWorkspaces();
   };
 
   const handleResumeSession = async (id: string, workspacePath?: string) => {
@@ -239,16 +281,32 @@ export function useWorkspaceAndSessionActions({
       if (activeView !== "chat") setActiveView("chat");
       return;
     }
+    resumeAbortRef.current?.abort();
+    const ac = new AbortController();
+    resumeAbortRef.current = ac;
+    const seq = ++resumeSeqRef.current;
     try {
       const res = await fetch("/api/sessions/resume", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sessionId: id, workspacePath }),
+        signal: ac.signal,
       });
       const data = (await res.json().catch(() => ({}))) as { ok?: boolean; state?: AppState };
+      if (seq !== resumeSeqRef.current || ac.signal.aborted) return;
       setActiveView("chat");
       setActiveSubagentId(null);
-      chatStore.resetStreamCursors();
+      const switchedWorkspace = Boolean(
+        data.state?.workspaceRoot &&
+          state?.workspaceRoot &&
+          data.state.workspaceRoot.replace(/\\/g, "/").toLowerCase() !==
+            state.workspaceRoot.replace(/\\/g, "/").toLowerCase(),
+      );
+      if (switchedWorkspace) {
+        chatStore.resetStreamCursors();
+      } else {
+        chatStore.resetStreamCursors(data.state?.sessionId ?? id);
+      }
       if (res.ok && data.state) {
         chatStore.applyAuthoritativeState(data.state, { forceHydrate: true });
         void refreshWorkspaces();
@@ -259,7 +317,8 @@ export function useWorkspaceAndSessionActions({
         }
         void refreshWorkspaces();
       }
-    } catch {
+    } catch (err) {
+      if ((err as Error).name === "AbortError" || seq !== resumeSeqRef.current) return;
       setShellError("切换会话失败，请确认 DanCoder 桌面端服务正在运行");
     }
   };

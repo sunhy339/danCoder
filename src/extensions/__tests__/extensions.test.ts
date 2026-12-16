@@ -1418,12 +1418,20 @@ describe("extensions: skill_loader, memory_store, mcp_client", () => {
 
     try {
       const [webSearch, webFetch] = createWebTools({ searxngUrl: `http://127.0.0.1:${port}` });
+      const [, webFetchAllowLoopback] = createWebTools(
+        { searxngUrl: `http://127.0.0.1:${port}` },
+        { allowLoopback: true },
+      );
       const ctx = { workspaceRoot: tmp, sessionId: "s1", sandbox: new LocalGuardedSandbox() };
       const ssrfRes = await webFetch.execute({ url: "http://169.254.169.254/latest/meta-data/" }, ctx);
       expect(ssrfRes.isError).toBe(true);
       expect(ssrfRes.output).toContain("Blocked cloud metadata");
 
-      const oomRes = await webFetch.execute({ url: `http://127.0.0.1:${port}/huge` }, ctx);
+      const loopbackBlockedRes = await webFetch.execute({ url: `http://127.0.0.1:${port}/huge` }, ctx);
+      expect(loopbackBlockedRes.isError).toBe(true);
+      expect(loopbackBlockedRes.output).toContain("Blocked loopback");
+
+      const oomRes = await webFetchAllowLoopback.execute({ url: `http://127.0.0.1:${port}/huge` }, ctx);
       expect(oomRes.isError).toBe(true);
       expect(oomRes.output).toContain("too large");
 

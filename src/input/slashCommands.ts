@@ -50,6 +50,7 @@ export interface SlashCommandContext {
   handleLspCommand(): string;
   handleConfigCommand(arg: string): string;
   handlePermissionsCommand(arg: string): string;
+  handleTrustCommand?(arg: string): Promise<string> | string;
   handleDiffCommand(arg: string): string;
   buildCommitPrompt(arg: string): string;
   executePluginCommand(name: string, arg: string): Promise<string | null>;
@@ -74,6 +75,7 @@ const BUILTIN_HELP = [
   "  /context | /cost            Show context size, token usage & estimated USD cost (or /context set <tokens> [ratio])",
   "  /config [set <k> <v>]       View or update runtime settings (maxContextTokens, compactThresholdRatio, maxStepsPerTurn, toolTimeoutMs...)",
   "  /permissions [remove|clear] View or revoke persisted/session tool allow rules",
+  "  /trust [status|on|off]      Manage workspace trust for project hooks, plugins, MCP & .env",
   "  /model [name]               Pick or switch active LLM model",
   "  /provider [use|set|save]    View, pick, or hot-swap LLM provider (baseUrl / apiKey)",
   "  /effort [none|low|medium|high|xhigh|max] Pick or switch reasoning effort",
@@ -164,6 +166,14 @@ export async function handleSlashCommand(
 
     case "permissions":
       return { handled: true, output: ctx.handlePermissionsCommand(arg) };
+
+    case "trust":
+      return {
+        handled: true,
+        output: ctx.handleTrustCommand
+          ? await ctx.handleTrustCommand(arg)
+          : "Workspace trust management (/trust) is not available in this runtime.",
+      };
 
     case "model":
       if (!arg) return { handled: true, output: `Current model: ${ctx.getModel()}` };
@@ -481,7 +491,7 @@ export async function handleSlashCommand(
             : templatePath.startsWith(commandsDir + path.sep);
         if (insideCommands && fs.existsSync(templatePath)) {
           const template = fs.readFileSync(templatePath, "utf8");
-          const expanded = template.replace(/\$ARGUMENTS/g, arg);
+          const expanded = template.replace(/\$ARGUMENTS/g, () => arg);
           return { handled: true, expandedPrompt: expanded };
         }
       }

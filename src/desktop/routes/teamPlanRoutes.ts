@@ -111,6 +111,7 @@ export async function handleTeamPlanRoutes(ctx: RouteContext, liveCtx: LiveTeamC
         idempotencyKey,
       },
       async (plan) => {
+        controller.subagentRunner.teamHub.setTeamIsolatedCopy(liveName, Boolean(plan.isolatedCopy));
         const idByStepId = new Map<string, string>();
         const createdIds: string[] = [];
 
@@ -159,7 +160,7 @@ export async function handleTeamPlanRoutes(ctx: RouteContext, liveCtx: LiveTeamC
                 task: prompt,
                 background: true,
                 read_only: step.role === "explore",
-                isolate_worktree: plan.isolatedCopy && step.role !== "explore",
+                use_worktree: plan.isolatedCopy && step.role !== "explore",
               },
               {
                 workspaceRoot: controller.config.workspaceRoot,
@@ -214,12 +215,15 @@ export async function handleTeamPlanRoutes(ctx: RouteContext, liveCtx: LiveTeamC
       const isStopped = Boolean(targetRec && targetRec.status !== "running");
 
       // Record mailbox message without auto-restarting already stopped members
-      const msg = hub.postMessage({
-        from: "coordinator",
-        to: normalizedTarget,
-        topic: "human-steer",
-        body: content,
-      });
+      const msg = hub.postMessage(
+        {
+          from: "coordinator",
+          to: normalizedTarget,
+          topic: "human-steer",
+          body: content,
+        },
+        { noAutoWake: true },
+      );
       if (!isStopped && targetRec) {
         await controller.subagentRunner.sendFollowUp(targetRec.id, `[补充指示] ${content}`).catch(() => {});
       }

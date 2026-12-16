@@ -317,6 +317,15 @@ export async function installPluginBundle(
     resolvedVars[field.key] = val;
   }
 
+  // Fetch/resolve all skill assets BEFORE uninstalling any prior version so network failures never wipe an installed bundle
+  const resolvedSkills: Array<{ name: string; content: string }> = [];
+  for (const sk of manifest.skills) {
+    const content = sk.content
+      ? substituteTemplateVars(sk.content, resolvedVars)
+      : await resolveSkillContent(parsed, resolvedBranch, sk.path!);
+    resolvedSkills.push({ name: sk.name, content });
+  }
+
   // If upgrading an existing bundle, uninstall its prior owned assets first for clean idempotency
   if (fs.existsSync(path.join(getBundlesDir(workspaceRoot), slug, "installed.json"))) {
     uninstallPluginBundle(workspaceRoot, slug);
@@ -328,14 +337,11 @@ export async function installPluginBundle(
   const ownedAgentIds: string[] = [];
 
   // 1. Install bundled Skills
-  for (const sk of manifest.skills) {
-    const content = sk.content
-      ? substituteTemplateVars(sk.content, resolvedVars)
-      : await resolveSkillContent(parsed, resolvedBranch, sk.path!);
+  for (const sk of resolvedSkills) {
     const skillFolder = `${slug}__${sk.name}`;
     const skillDir = path.join(workspaceRoot, ".dancoder", "skills", skillFolder);
     fs.mkdirSync(skillDir, { recursive: true });
-    fs.writeFileSync(path.join(skillDir, "SKILL.md"), content, "utf8");
+    fs.writeFileSync(path.join(skillDir, "SKILL.md"), sk.content, "utf8");
     ownedSkills.push(skillFolder);
   }
 
@@ -483,9 +489,19 @@ export function uninstallPluginBundle(
     return { ok: false, error: `插件包清单已损坏：${safeSlug}` };
   }
 
-  // 1. Remove owned Skills
+  const isStrictlyInside = (parentDir: string, candidate: string): boolean => {
+    const rootResolved = path.resolve(parentDir);
+    const targetResolved = path.resolve(candidate);
+    const rel = path.relative(rootResolved, targetResolved);
+    return Boolean(rel) && !rel.startsWith("..") && !path.isAbsolute(rel);
+  };
+
+  // 1. Remove owned Skills (strictly confined inside .dancoder/skills/)
+  const skillsRoot = path.join(workspaceRoot, ".dancoder", "skills");
   for (const skillFolder of record.ownedSkills ?? []) {
-    const skillDir = path.join(workspaceRoot, ".dancoder", "skills", skillFolder);
+    if (!skillFolder || !SAFE_SLUG_RE.test(skillFolder)) continue;
+    const skillDir = path.resolve(skillsRoot, skillFolder);
+    if (!isStrictlyInside(skillsRoot, skillDir)) continue;
     if (fs.existsSync(skillDir)) {
       fs.rmSync(skillDir, { recursive: true, force: true });
     }
@@ -509,9 +525,12 @@ export function uninstallPluginBundle(
     writeWorkspaceSettingsJson(workspaceRoot, settings);
   }
 
-  // 3. Remove owned SubAgent JSON files
+  // 3. Remove owned SubAgent JSON files (strictly confined inside .dancoder/agents/)
+  const agentsRoot = path.join(workspaceRoot, ".dancoder", "agents");
   for (const agentId of record.ownedAgentIds ?? []) {
-    const agentFile = path.join(workspaceRoot, ".dancoder", "agents", `${agentId}.json`);
+    if (!agentId || !SAFE_SLUG_RE.test(agentId)) continue;
+    const agentFile = path.resolve(agentsRoot, `${agentId}.json`);
+    if (!isStrictlyInside(agentsRoot, agentFile)) continue;
     if (fs.existsSync(agentFile)) {
       fs.rmSync(agentFile, { force: true });
     }

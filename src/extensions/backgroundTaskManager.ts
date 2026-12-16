@@ -121,6 +121,8 @@ export class BackgroundTaskManager {
   }
 
   setWorkspaceRoot(workspaceRoot: string): void {
+    if (path.resolve(this.workspaceRoot) === path.resolve(workspaceRoot)) return;
+    this.tasks.clear();
     this.workspaceRoot = workspaceRoot;
     this.loadPersistedTasks();
   }
@@ -273,7 +275,7 @@ export class BackgroundTaskManager {
 
     const child = spawn(file, args, {
       cwd: execCwd,
-      stdio: ["pipe", "pipe", "pipe"],
+      stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
       detached: !isWin,
     });
@@ -302,6 +304,7 @@ export class BackgroundTaskManager {
     child.on("close", (code) => {
       this.flushLineBuffer(rec, stdoutCarry);
       this.flushLineBuffer(rec, stderrCarry);
+      rec.child = undefined;
       rec.status = "exited";
       rec.exitCode = code ?? 0;
       rec.exitedAt = Date.now();
@@ -310,6 +313,7 @@ export class BackgroundTaskManager {
     child.on("error", (err) => {
       this.flushLineBuffer(rec, stdoutCarry);
       this.flushLineBuffer(rec, stderrCarry);
+      rec.child = undefined;
       this.pushLogLine(rec, `[process error] ${err.message}`);
       rec.status = "exited";
       rec.exitCode = 1;
@@ -338,7 +342,11 @@ export class BackgroundTaskManager {
           if (process.platform === "win32") {
             execFile("taskkill", ["/PID", String(rec.pid), "/T", "/F"], { windowsHide: true }, () => {});
           } else {
-            process.kill(rec.pid, "SIGTERM");
+            try {
+              process.kill(-rec.pid, "SIGTERM");
+            } catch {
+              process.kill(rec.pid, "SIGTERM");
+            }
           }
         } catch {
           // ignore

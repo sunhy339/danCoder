@@ -716,8 +716,8 @@ export function buildLocalSkillDetail(
     rawMd = "";
   }
   const files: SkillFileEntry[] = [];
-  const walk = (cur: string) => {
-    if (files.length >= 60) return;
+  const walk = (cur: string, depth: number) => {
+    if (depth > 16 || files.length >= 60) return;
     let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(cur, { withFileTypes: true });
@@ -726,10 +726,10 @@ export function buildLocalSkillDetail(
     }
     for (const e of entries) {
       if (files.length >= 60) break;
-      if (e.name === "node_modules" || e.name === ".git") continue;
+      if (e.isSymbolicLink() || e.name === "node_modules" || e.name === ".git") continue;
       const full = path.join(cur, e.name);
       if (e.isDirectory()) {
-        walk(full);
+        walk(full, depth + 1);
       } else if (e.isFile()) {
         let size = 0;
         try {
@@ -741,7 +741,7 @@ export function buildLocalSkillDetail(
       }
     }
   };
-  walk(dir);
+  walk(dir, 0);
 
   const { frontmatter, body } = parseSkillFrontmatter(rawMd);
   const localRisks = analyzeSkillStaticRisks(rawMd, files.map((f) => f.path));

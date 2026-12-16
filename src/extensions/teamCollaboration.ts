@@ -63,8 +63,21 @@ export class TeamCollaborationHub {
   private readonly tasks = new Map<string, SharedTaskItem>();
   private readonly listeners = new Set<TeamHubListener>();
   private readonly memberModels = new Map<string, string>();
+  private readonly teamIsolatedCopy = new Map<string, boolean>();
   private rosterProvider: (() => Array<{ id: string; role: string; status: string }>) | null = null;
   private taskSeq = 0;
+
+  private normalizeTeamKey(teamName: string): string {
+    return teamName.trim().replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64).toLowerCase() || "default";
+  }
+
+  setTeamIsolatedCopy(teamName: string, isolatedCopy: boolean): void {
+    this.teamIsolatedCopy.set(this.normalizeTeamKey(teamName), Boolean(isolatedCopy));
+  }
+
+  isTeamIsolatedCopy(teamName: string): boolean {
+    return this.teamIsolatedCopy.get(this.normalizeTeamKey(teamName)) === true;
+  }
 
   setMemberModel(agentId: string, model: string): void {
     const key = agentId.trim().replace(/^@+/, "").toLowerCase();
@@ -100,14 +113,18 @@ export class TeamCollaborationHub {
     }
   }
 
-  postMessage(input: {
-    from: string;
-    to: string;
-    body: string;
-    topic?: string;
-    summary?: string;
-    protocolType?: TeamProtocolType;
-  }): TeamMessage {
+  postMessage(
+    input: {
+      from: string;
+      to: string;
+      body: string;
+      topic?: string;
+      summary?: string;
+      protocolType?: TeamProtocolType;
+      noAutoWake?: boolean;
+    },
+    options?: { noAutoWake?: boolean },
+  ): TeamMessage {
     const from = input.from.trim().replace(/^@+/, "") || "unknown";
     const rawTo = input.to.trim().replace(/^@+/, "") || "all";
     const to = rawTo === "*" ? "all" : rawTo;
@@ -125,7 +142,9 @@ export class TeamCollaborationHub {
       readBy: new Set([from]),
     };
     this.messages.push(msg);
-    this.emit({ type: "message_posted", message: msg });
+    if (!(options?.noAutoWake ?? input.noAutoWake)) {
+      this.emit({ type: "message_posted", message: msg });
+    }
     return msg;
   }
 
@@ -430,17 +449,7 @@ export class TeamCollaborationHub {
         body: z.string().min(1),
         topic: z.string().optional(),
         summary: z.string().optional(),
-        protocol_type: z
-          .enum([
-            "direct",
-            "broadcast",
-            "task_assignment",
-            "idle_notification",
-            "shutdown_request",
-            "shutdown_approved",
-            "shutdown_rejected",
-          ])
-          .optional(),
+        protocol_type: z.enum(["direct", "broadcast", "task_assignment", "idle_notification", "shutdown_request", "shutdown_approved", "shutdown_rejected"]).optional(),
       }),
       jsonSchema: {
         type: "object",
@@ -451,15 +460,7 @@ export class TeamCollaborationHub {
           summary: { type: "string", description: "Optional 5-10 word UI preview summary" },
           protocol_type: {
             type: "string",
-            enum: [
-              "direct",
-              "broadcast",
-              "task_assignment",
-              "idle_notification",
-              "shutdown_request",
-              "shutdown_approved",
-              "shutdown_rejected",
-            ],
+            enum: ["direct", "broadcast", "task_assignment", "idle_notification", "shutdown_request", "shutdown_approved", "shutdown_rejected"],
             description: "Optional structured protocol type (defaults to direct/broadcast)",
           },
         },
@@ -570,27 +571,11 @@ export class TeamCollaborationHub {
           return { output: `Claimed ${res.task.id} (${res.task.title}) as "${agentId}".` };
         }
         if (!args.task_id) return { output: "task_id is required for update.", isError: true };
-        const res = this.updateTask(
-          args.task_id,
-          {
-            status: args.status,
-            owner: args.owner,
-            note: args.note,
-          },
-          agentId,
-        );
+        const res = this.updateTask(args.task_id, { status: args.status, owner: args.owner, note: args.note }, agentId);
         if (!res.ok) return { output: res.error, isError: true };
-        const unlockHint =
-          res.newlyUnlocked.length > 0
-            ? `\nNewly unlocked downstream tasks: ${res.newlyUnlocked.map((u) => `${u.id} (${u.title})`).join(", ")}.`
-            : "";
-        const nextHint =
-          res.task.status === "done" && agentId !== "coordinator"
-            ? "\nTask completed. Call team_task_board(action='list') to check if any unlocked tasks are ready to claim."
-            : "";
-        return {
-          output: `Updated ${res.task.id} -> ${res.task.status}${unlockHint}${nextHint}\n\n${this.formatBoardSummary()}`,
-        };
+        const unlockHint = res.newlyUnlocked.length > 0 ? `\nNewly unlocked downstream tasks: ${res.newlyUnlocked.map((u) => `${u.id} (${u.title})`).join(", ")}.` : "";
+        const nextHint = res.task.status === "done" && agentId !== "coordinator" ? "\nTask completed. Call team_task_board(action='list') to check if any unlocked tasks are ready to claim." : "";
+        return { output: `Updated ${res.task.id} -> ${res.task.status}${unlockHint}${nextHint}\n\n${this.formatBoardSummary()}` };
       },
     };
 

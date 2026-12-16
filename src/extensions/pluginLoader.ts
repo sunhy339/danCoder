@@ -5,12 +5,8 @@ import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import type { AgentEvent, RiskLevel, ToolDefinition } from "../contracts/types.js";
 import type { AgentEventBus } from "../core/eventBus.js";
-import type {
-  HookEngine,
-  PostToolMiddleware,
-  PreToolMiddleware,
-  StopMiddleware,
-} from "../tools/hookEngine.js";
+import { isWorkspaceTrusted } from "../core/workspaceTrust.js";
+import type { HookEngine, PostToolMiddleware, PreToolMiddleware, StopMiddleware } from "../tools/hookEngine.js";
 
 export interface PluginToolSpec {
   name: string;
@@ -156,10 +152,18 @@ export class PluginLoader {
   }
 
   private discoverPlugins(): DiscoveredPlugin[] {
+    const projectPluginsDir = path.join(this.workspaceRoot, ".dancoder", "plugins");
+    const trusted = isWorkspaceTrusted(this.workspaceRoot);
     const roots: Array<{ dir: string; scope: "user" | "project" }> = [
       { dir: path.join(os.homedir(), ".dancoder", "plugins"), scope: "user" },
-      { dir: path.join(this.workspaceRoot, ".dancoder", "plugins"), scope: "project" },
     ];
+    if (trusted) {
+      roots.push({ dir: projectPluginsDir, scope: "project" });
+    } else if (fs.existsSync(projectPluginsDir)) {
+      const msg = "当前工作区尚未受信任，已跳过加载项目级插件 (.dancoder/plugins/)。";
+      if (this.eventBus) this.eventBus.emit({ type: "system_notice", level: "warn", message: msg });
+      else console.warn(`[PluginLoader] ${msg}`);
+    }
 
     const byName = new Map<string, DiscoveredPlugin>();
 
@@ -248,20 +252,11 @@ export class PluginLoader {
       ...(this.pluginConfigs[disc.name] ?? {}),
     };
 
-    if (this.disabledSet.has(disc.name.toLowerCase())) {
+      if (this.disabledSet.has(disc.name.toLowerCase())) {
       const disabledInfo: LoadedPluginInfo = {
-        name: disc.name,
-        version: disc.manifest.version,
-        description: disc.manifest.description,
-        filePath: disc.filePath,
-        scope: disc.scope,
-        enabled: false,
-        toolNames: [],
-        commandNames: [],
-        providedServices: [],
-        injectedServices,
-        toolCount: 0,
-        commandCount: 0,
+        name: disc.name, version: disc.manifest.version, description: disc.manifest.description,
+        filePath: disc.filePath, scope: disc.scope, enabled: false,
+        toolNames: [], commandNames: [], providedServices: [], injectedServices, toolCount: 0, commandCount: 0,
       };
       this.scopes.set(disc.name, { info: disabledInfo, disposers: [] });
       return disabledInfo;

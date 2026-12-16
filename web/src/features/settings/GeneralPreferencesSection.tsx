@@ -84,15 +84,8 @@ export function applyGeneralPrefsToDom(cfg: Partial<GeneralPrefsConfig>): void {
     }
   }
   if (typeof cfg.keepAwake === "boolean") {
-    const desktopBridge = (
-      window as unknown as {
-        dancoderDesktop?: {
-          setPreventSleep?: (v: boolean) => Promise<unknown>;
-          setAutoLaunch?: (v: boolean) => Promise<unknown>;
-        };
-      }
-    ).dancoderDesktop;
-    void desktopBridge?.setPreventSleep?.(cfg.keepAwake)?.catch?.(() => {});
+    const desktopBridge = window.dancoderDesktop;
+    void desktopBridge?.setPreventSleep?.(cfg.keepAwake, "general")?.catch?.(() => {});
   }
   if (typeof cfg.autoLaunch === "boolean") {
     const desktopBridge = (

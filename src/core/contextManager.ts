@@ -154,7 +154,11 @@ export function buildPostCompactFileRestoreSection(
   const maxCharsPerFile = options?.maxCharsPerFile ?? POST_COMPACT_MAX_CHARS_PER_FILE;
   const maxTotalChars = options?.maxTotalChars ?? POST_COMPACT_MAX_TOTAL_FILE_CHARS;
 
-  const excludedBaseNames = new Set(["agents.md", "claude.md", "memory.md", "rules.md"]);
+  const excludedBaseNames = new Set(["dancoder.md", "agents.md", "claude.md", "memory.md", "rules.md"]);
+  const isSensitiveSecret = (base: string, relLower: string): boolean =>
+    base === ".env" || base.startsWith(".env.") || base.endsWith(".pem") || base.endsWith(".key") ||
+    base === "id_rsa" || base === "id_ed25519" || base.startsWith("id_rsa.") || base.startsWith("id_ed25519.") ||
+    base.includes("credentials") || relLower.includes("credentials");
   const blocks: string[] = [];
   let totalChars = 0;
 
@@ -162,8 +166,8 @@ export function buildPostCompactFileRestoreSection(
     if (blocks.length >= maxFiles || totalChars >= maxTotalChars) break;
     const abs = path.resolve(workspaceRoot, rawPath);
     const base = path.basename(abs).toLowerCase();
-    if (excludedBaseNames.has(base)) continue;
     const rel = path.relative(workspaceRoot, abs).replace(/\\/g, "/");
+    if (excludedBaseNames.has(base) || isSensitiveSecret(base, rel.toLowerCase())) continue;
     if (rel.startsWith(".dancoder/plans/") || rel.startsWith(".dancoder/memory/")) continue;
 
     let stat: fs.Stats;
@@ -334,6 +338,14 @@ export function getEffectiveMaxContextTokens(
   return config.maxContextTokens;
 }
 
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, maxSize = 64): void {
+  if (!map.has(key) && map.size >= maxSize) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
 /**
  * Node: core_transform_perceive
  * Cache-First Context Assembler & Non-Destructive Anchor Compactor.
@@ -366,7 +378,7 @@ export class ContextManager {
       return;
     }
     const existing = this.learnedContextLimits.get(key);
-    this.learnedContextLimits.set(key, existing ? Math.min(existing, limitTokens) : limitTokens);
+    setBoundedMap(this.learnedContextLimits, key, existing ? Math.min(existing, limitTokens) : limitTokens);
   }
 
   getLearnedContextLimit(model?: string): number | undefined {
@@ -390,7 +402,7 @@ export class ContextManager {
     if (!list.includes(clean)) {
       list.push(clean);
       if (list.length > 12) list.shift();
-      this.failureLedgers.set(sessionId, list);
+      setBoundedMap(this.failureLedgers, sessionId, list);
     }
   }
 
@@ -435,8 +447,8 @@ export class ContextManager {
     const osInfo = `Runtime Environment:\n- OS: ${process.platform} (${process.arch})\n- Workspace Root: ${this.config.workspaceRoot}\n- Is Git Repository: ${layout.isGitRepo ? "Yes" : "No"}\n- Sandbox Mode: ${this.config.sandboxMode}${layoutNote}${shellNote}${styleNote}`;
     sections.push(osInfo);
 
-    // Discover project instruction files (AGENTS.md or CLAUDE.md)
-    const ruleFiles = ["AGENTS.md", "CLAUDE.md", ".dancoder/RULES.md"];
+    // Discover project instruction files (DANCODER.md, AGENTS.md, CLAUDE.md)
+    const ruleFiles = ["DANCODER.md", "AGENTS.md", "CLAUDE.md", ".dancoder/RULES.md"];
     for (const rel of ruleFiles) {
       const full = path.join(this.config.workspaceRoot, rel);
       if (fs.existsSync(full)) {
@@ -464,7 +476,7 @@ export class ContextManager {
     if (cached !== undefined) return cached;
     const base = buildAdaptedBasePrompt({ model: activeModel });
     const full = this.stableEnvSuffix ? `${base}\n\n---\n\n${this.stableEnvSuffix}` : base;
-    this.stablePrefixByModel.set(activeModel, full);
+    setBoundedMap(this.stablePrefixByModel, activeModel, full, 32);
     return full;
   }
 
@@ -615,8 +627,9 @@ export class ContextManager {
       const latest = result[result.length - 1];
       if (latest && latest.role === "user" && msg.role === "user") {
         latest.content = `${latest.content}\n\n${msg.content}`;
+        if (msg.images && msg.images.length > 0) latest.images = [...(latest.images ?? []), ...msg.images];
       } else {
-        result.push({ ...msg });
+        result.push({ ...msg, ...(msg.images ? { images: [...msg.images] } : {}) });
       }
     }
     return result;
@@ -708,7 +721,7 @@ export class ContextManager {
           normalized.length,
         );
         if (micro.compactedCount > 0) {
-          this.frozenMaskStates.set(session.sessionId, {
+          setBoundedMap(this.frozenMaskStates, session.sessionId, {
             cutoff: candidateCutoff,
             scanLimit: normalized.length,
           });

@@ -144,10 +144,10 @@ export class SubagentRunner {
   readonly autonomousCoordinator: TeamAutonomousCoordinator;
   constructor(private readonly deps: SubagentDependencies) {
     this.autonomousCoordinator = new TeamAutonomousCoordinator({
-      teamHub: this.teamHub, isTeamModeEnabled: () => true,
+      teamHub: this.teamHub, isTeamModeEnabled: () => (this.deps.isTeamModeEnabled ? this.deps.isTeamModeEnabled() : true),
       listActiveSummaries: () => [...this.agents.values()].map((a) => ({ id: a.id, role: a.role, status: a.status })),
       canWakeAgent: (id) => { const r = this.agents.get(id); return Boolean(r && !r.activePromise && r.status !== "running"); }, wakeAgent: (id, prompt) => this.sendFollowUp(id, prompt, { background: true }),
-      spawnTeammate: async ({ name, role, task }) => { const t = this.createTools().find((x) => x.name === "delegate_subagent"); if (t) await t.execute({ name, role, task, background: true, read_only: false }, { workspaceRoot: this.deps.config.workspaceRoot, sessionId: "team-auto", abortSignal: new AbortController().signal, sandbox: undefined as never }); }, }); }
+      spawnTeammate: async ({ name, role, task }) => { const t = this.createTools().find((x) => x.name === "delegate_subagent"); if (!t) return; const teamName = `session-${path.basename(this.deps.getParentSessionDir()) || "current"}`; const matched = listAllAgentRoles(this.deps.config.workspaceRoot).find((r) => r.id.toLowerCase() === role.toLowerCase() || r.name.toLowerCase() === role.toLowerCase()); const isReadOnly = role.toLowerCase() === "explore" || Boolean(matched?.readOnly); const useWorktree = !isReadOnly && this.teamHub.isTeamIsolatedCopy(teamName); await t.execute({ name, role, task, background: true, read_only: isReadOnly, use_worktree: useWorktree }, { workspaceRoot: this.deps.config.workspaceRoot, sessionId: "team-auto", abortSignal: new AbortController().signal, sandbox: undefined as never }); }, }); }
 
   private createWorktree(agentId: string): { worktreePath: string; branchName: string } | { error: string } {
     const root = this.deps.config.workspaceRoot;
@@ -348,14 +348,13 @@ export class SubagentRunner {
     if (aheadCount === 0) {
       let cleaned = false;
       if (shouldCleanup) {
-        runGitSync(["worktree", "remove", "--force", worktreePath], root);
+        cleaned = this.safeRemoveWorktree(worktreePath, root);
         runGitSync(["branch", "-D", branchName], root);
         if (rec) {
-          rec.worktreePath = undefined;
+          if (cleaned) rec.worktreePath = undefined;
           rec.worktreeMerged = true;
           this.persistIndex();
         }
-        cleaned = true;
       }
       return {
         ok: true,
@@ -533,6 +532,7 @@ export class SubagentRunner {
         queueMicrotask(() => this.queue.drain());
         options?.abortSignal?.removeEventListener("abort", onAbort);
         this.persistIndex();
+        void this.autonomousCoordinator.onTurnFinished({ agentId, role: rec.role, status: rec.status === "running" ? "done" : rec.status, lastOutput: rec.lastOutput });
       }
     }));
     rec.activePromise = followUpPromise;
@@ -865,16 +865,8 @@ export class SubagentRunner {
           } else if (ev.type === "tool_end") {
             trace.push(`[${ev.isError ? "err" : "ok"} ${ev.durationMs}ms] ${ev.toolName}: ${ev.summary.slice(0, 70)}`);
           } else if (ev.type === "ask_approval") {
-            // Forward approval requests (including background dev subagents) to parent approval queue like cc-haha
-            void this.deps.parentEventBus
-              .requestApproval(
-                {
-                  ...ev.request,
-                  summary: `[subagent:${args.role}] ${ev.request.summary}`,
-                },
-                args.background ? ac.signal : ctx.abortSignal,
-              )
-              .then(ev.resolve);
+            const liveSignal = this.agents.get(agentId)?.abortController.signal ?? ac.signal;
+            void this.deps.parentEventBus.requestApproval({ ...ev.request, summary: `[subagent:${args.role}] ${ev.request.summary}` }, args.background ? liveSignal : ctx.abortSignal).then(ev.resolve);
           } else if (ev.type === "step_usage") { const r = this.agents.get(agentId); if (r) r.tokens = Math.max(r.tokens, ev.cumulative.totalTokens);
           } else if (ev.type === "ask_continue") { ev.resolve({ continueRunning: false }); }
         });

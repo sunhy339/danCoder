@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { LLMProvider } from "../contracts/types.js";
@@ -317,11 +318,7 @@ function parseJsonFromLlm(raw: string): Record<string, unknown> | null {
 }
 
 export class SelfEvolver {
-  private readonly workspaceRoot: string;
-
-  constructor(workspaceRoot: string) {
-    this.workspaceRoot = workspaceRoot;
-  }
+  constructor(private readonly workspaceRoot: string) {}
 
   listReports(limit = 15): EvolutionReport[] {
     const dir = getEvolutionsDir(this.workspaceRoot);
@@ -369,7 +366,7 @@ export class SelfEvolver {
       opts.minClusterCount ?? 1,
     );
 
-    const id = `evo_${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}`;
+    const id = `evo_${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}_${crypto.randomBytes(2).toString("hex")}`;
     let summary =
       audit.scannedSessions === 0
         ? "当前工作区暂无可分析的会话轨迹。"
@@ -408,6 +405,7 @@ export class SelfEvolver {
           stablePrefix: "You output strict JSON for trajectory analysis and controlled skill distillation.",
           messages: [{ role: "user", content: prompt }],
           tools: [],
+          abortSignal: AbortSignal.timeout(60_000),
         });
         for await (const chunk of stream) {
           if (chunk.type === "text_delta") raw += chunk.delta;

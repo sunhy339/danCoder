@@ -366,7 +366,7 @@ export interface DanCoderDesktopBridge {
   platform: string;
   pickFolder: () => Promise<string | null>;
   setTitleBarTheme: (dark: boolean) => Promise<void>;
-  setPreventSleep?: (enabled: boolean) => Promise<boolean>;
+  setPreventSleep?: (enabled: boolean, source?: string) => Promise<boolean>;
   getAutoLaunch?: () => Promise<boolean>;
   setAutoLaunch?: (enabled: boolean) => Promise<boolean>;
   readClipboardText?: () => Promise<string>;

@@ -1,6 +1,6 @@
-import { useSyncExternalStore } from "react";
 import { TimelineHistory } from "./timelineHistory";
 import { appendStreamText, updateTool } from "./streamText";
+import { createUseChatStore, shallowEqual } from "./useChatStore";
 import type { AppNotification, AppState, TimelineItem } from "../types";
 
 export type ConnectionStatus = "connecting" | "connected" | "reconnecting";
@@ -13,6 +13,7 @@ export interface AgentRuntimeStatus {
 
 export interface QueuedSteerItem {
   id: string;
+  sessionId?: string;
   text: string;
   images?: Array<{ path: string; mimeType: string; dataUrl: string }>;
 }
@@ -464,7 +465,8 @@ export class ChatStore {
       const now = Date.now();
       this.setSessionTimeline(activeSid, (prev) => sealRunningTimelineItems(prev, now));
     }
-    this.setSnapshot({ queuedSteers: [], turnStartedAt: 0 });
+    const nextSteers = activeSid ? this.snapshot.queuedSteers.filter((q) => q.sessionId && q.sessionId !== activeSid) : [];
+    this.setSnapshot({ queuedSteers: nextSteers, turnStartedAt: 0 });
   }
 
   /**
@@ -787,7 +789,5 @@ export class ChatStore {
 }
 
 export const chatStore = new ChatStore();
-
-export function useChatStore(): ChatStoreSnapshot {
-  return useSyncExternalStore(chatStore.subscribe, chatStore.getSnapshot, chatStore.getSnapshot);
-}
+export { shallowEqual };
+export const useChatStore = createUseChatStore(chatStore);

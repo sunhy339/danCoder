@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -95,9 +96,12 @@ export function loadSpatialWorkspaceDiskState(workspaceRoot: string): SpatialLoa
       recoveredInterruptedCount,
     };
   } catch {
-    const backupPath = `${filePath}.corrupt.${Date.now()}.bak`;
+    const contentHash = crypto.createHash("sha1").update(raw).digest("hex").slice(0, 8);
+    const backupPath = `${filePath}.corrupt.${contentHash}.bak`;
     try {
-      fs.copyFileSync(filePath, backupPath);
+      if (!fs.existsSync(backupPath)) {
+        fs.copyFileSync(filePath, backupPath);
+      }
     } catch {
       return { found: false, scene: null, recoveredInterruptedCount: 0, error: `画布损坏且无法备份，请检查 ${filePath}` };
     }
@@ -124,6 +128,7 @@ export function saveSpatialWorkspaceDiskState(
   }
   const filePath = getStateFilePath(workspaceRoot);
   const dir = path.dirname(filePath);
+  let tmpPath = "";
   try {
     fs.mkdirSync(dir, { recursive: true });
     const validIds = new Set(windows.map((w) => String(w.id)));
@@ -136,11 +141,18 @@ export function saveSpatialWorkspaceDiskState(
       windows,
       edges: cleanEdges,
     };
-    const tmpPath = `${filePath}.${process.pid}.${updatedAt}.tmp`;
+    tmpPath = `${filePath}.${process.pid}.${updatedAt}.tmp`;
     fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), "utf8");
     fs.renameSync(tmpPath, filePath);
     return { ok: true, updatedAt };
   } catch (err) {
+    if (tmpPath) {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // best-effort tmp cleanup
+      }
+    }
     return { ok: false, error: (err as Error).message || String(err) };
   }
 }

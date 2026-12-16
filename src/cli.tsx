@@ -177,8 +177,6 @@ async function main() {
     void exitAfterWrites(code);
   };
 
-  process.on("SIGTERM", () => cleanupAndExit(0));
-
   if (cli.acpMode) {
     const server = new AcpServer(process.stdin, process.stdout, {
       createSession: async (cwd) => {
@@ -221,10 +219,12 @@ async function main() {
       },
     });
     server.start();
-    process.on("SIGINT", () => {
+    const stopAcp = () => {
       server.dispose();
       cleanupAndExit(0);
-    });
+    };
+    process.on("SIGINT", stopAcp);
+    process.on("SIGTERM", stopAcp);
     return;
   }
 
@@ -241,6 +241,8 @@ async function main() {
     return;
   }
 
+  process.on("SIGTERM", () => cleanupAndExit(0));
+
   if (cli.watchCmd) {
     const watchAbort = new AbortController();
     process.on("SIGINT", () => watchAbort.abort());
@@ -252,6 +254,7 @@ async function main() {
         abortSignal: watchAbort.signal,
       });
       cleanupAndExit(0);
+      return;
     } catch (err) {
       if (!disposed) {
         disposed = true;
@@ -269,6 +272,7 @@ async function main() {
     try {
       const res = await runHeadless(controller, cli.prompt, { json: cli.json, outputSchema });
       cleanupAndExit(res.exitCode);
+      return;
     } catch (err) {
       if (!disposed) {
         disposed = true;

@@ -115,6 +115,7 @@ export async function executeAcpSlashCommand(
       workflowName: parsed.agents.join(" → "),
       goal: parsed.goal,
       nodes,
+      abortSignal: host.getActiveAbortSignal(),
     });
     return host.acpHarness.formatPipelineReportMarkdown(report);
   }

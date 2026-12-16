@@ -9,63 +9,39 @@ import type {
   SandboxExecResult,
 } from "../contracts/types.js";
 
-/**
- * Resolves a path strictly inside workspaceRoot, blocking path traversal escapes.
- */
-export function resolveSafePath(workspaceRoot: string, targetPath: string): string {
-  const root = path.resolve(workspaceRoot);
-  const resolved = path.resolve(root, targetPath);
-  const rel = path.relative(root, resolved);
-  if (rel.startsWith("..") || path.isAbsolute(rel)) {
-    throw new Error(`Path escape blocked: "${targetPath}" resolves outside workspace root.`);
-  }
-  return resolved;
-}
+export { getTrustedReadOnlyRoots, resolveSafePath, resolveSafeReadPath } from "./pathSafety.js";
 
-function isInsideRoot(rootDir: string, candidatePath: string): boolean {
-  const rel = path.relative(rootDir, candidatePath);
-  return !rel.startsWith("..") && !path.isAbsolute(rel);
-}
+const MAX_SANDBOX_STREAM_BYTES = 4 * 1024 * 1024;
 
-/**
- * Trusted read-only roots outside workspaceRoot that `read_file` may inspect
- * (installed global skill references and persisted DanCoder session transcripts).
- */
-export function getTrustedReadOnlyRoots(): string[] {
-  const home = os.homedir();
-  return [
-    path.resolve(home, ".agents", "skills"),
-    path.resolve(home, ".dancoder", "skills"),
-    path.resolve(home, ".claude", "skills"),
-    path.resolve(home, ".dancoder", "projects"),
-  ];
-}
-
-/**
- * Resolves a read-only file path inside `workspaceRoot` OR inside trusted read-only roots
- * (such as installed global skill `references/` directories). Write/edit/delete tools must
- * still use strict `resolveSafePath`.
- */
-export function resolveSafeReadPath(
-  workspaceRoot: string,
-  targetPath: string,
-  extraReadOnlyRoots: string[] = getTrustedReadOnlyRoots(),
-): string {
-  const root = path.resolve(workspaceRoot);
-  const resolved = path.resolve(root, targetPath);
-  if (isInsideRoot(root, resolved)) {
-    return resolved;
-  }
-  const canonicalCandidate = fs.existsSync(resolved) ? fs.realpathSync(resolved) : resolved;
-  for (const allowed of extraReadOnlyRoots) {
-    const allowedRoot = path.resolve(allowed);
-    if (!fs.existsSync(allowedRoot)) continue;
-    const canonicalAllowed = fs.realpathSync(allowedRoot);
-    if (isInsideRoot(allowedRoot, resolved) && isInsideRoot(canonicalAllowed, canonicalCandidate)) {
-      return resolved;
-    }
-  }
-  throw new Error(`Path escape blocked: "${targetPath}" resolves outside workspace root.`);
+function createBoundedStreamCollector(maxBytes: number, onOutput?: (chunk: string) => void) {
+  let content = "";
+  let bytes = 0;
+  let truncated = false;
+  return {
+    push(buf: Buffer) {
+      const text = buf.toString("utf8");
+      onOutput?.(text);
+      if (truncated) return;
+      if (bytes + buf.byteLength <= maxBytes) {
+        content += text;
+        bytes += buf.byteLength;
+      } else {
+        const remaining = Math.max(0, maxBytes - bytes);
+        if (remaining > 0) {
+          content += buf.subarray(0, remaining).toString("utf8");
+          bytes += remaining;
+        }
+        truncated = true;
+        content += `\n...[output truncated after ${maxBytes} bytes]`;
+      }
+    },
+    appendNote(note: string) {
+      content += note;
+    },
+    value() {
+      return content;
+    },
+  };
 }
 
 const CATASTROPHIC_PATTERNS: RegExp[] = [
@@ -196,9 +172,9 @@ export function interpretShellExitCode(
 function wrapPowerShellCommand(command: string, withChcp: boolean): string {
   // Use BOM-less UTF-8 (`UTF8Encoding($false)`) so Windows PowerShell 5.1 never injects `\ufeff` into Python/Node pipes
   const utf8Setup =
-    "$__dcUtf8 = New-Object System.Text.UTF8Encoding $false; [Console]::OutputEncoding = $__dcUtf8; $OutputEncoding = $__dcUtf8; $global:LASTEXITCODE = $null; ";
+    "$__dcUtf8 = New-Object System.Text.UTF8Encoding $false; [Console]::OutputEncoding = $__dcUtf8; $OutputEncoding = $__dcUtf8; $global:LASTEXITCODE = $null; $global:__dcOk = $true; ";
   const prefix = withChcp ? `chcp 65001 >$null; ${utf8Setup}` : utf8Setup;
-  return `${prefix}& { ${command} }; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }`;
+  return `${prefix}& {\n${command}\n$global:__dcOk = $?\n}; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE } elseif (-not $global:__dcOk) { exit 1 }`;
 }
 
 function runSpawned(
@@ -211,12 +187,29 @@ function runSpawned(
       cwd: options.cwd,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
+      detached: process.platform !== "win32",
     });
 
-    let stdout = "";
-    let stderr = "";
+    const stdoutBuf = createBoundedStreamCollector(MAX_SANDBOX_STREAM_BYTES, options.onOutput);
+    const stderrBuf = createBoundedStreamCollector(MAX_SANDBOX_STREAM_BYTES, options.onOutput);
     let timedOut = false;
     let settled = false;
+
+    const signalTree = (sig: NodeJS.Signals) => {
+      if (process.platform !== "win32" && child.pid) {
+        try {
+          process.kill(-child.pid, sig);
+          return;
+        } catch {
+          // fallback to direct child kill
+        }
+      }
+      try {
+        child.kill(sig);
+      } catch {
+        // ignore
+      }
+    };
 
     const killTree = (forceSettleCode?: number) => {
       if (process.platform === "win32" && child.pid) {
@@ -230,17 +223,9 @@ function runSpawned(
           // process may have already exited
         }
       }
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        // ignore
-      }
+      signalTree("SIGTERM");
       setTimeout(() => {
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          // ignore
-        }
+        signalTree("SIGKILL");
         // Guarantee promise settles even if a grandchild keeps stdio pipes open
         if (forceSettleCode !== undefined && !settled) {
           try {
@@ -268,24 +253,17 @@ function runSpawned(
       options.abortSignal?.addEventListener("abort", onAbort, { once: true });
     }
 
-    child.stdout?.on("data", (d: Buffer) => {
-      const text = d.toString("utf8");
-      stdout += text;
-      options.onOutput?.(text);
-    });
-    child.stderr?.on("data", (d: Buffer) => {
-      const text = d.toString("utf8");
-      stderr += text;
-      options.onOutput?.(text);
-    });
+    child.stdout?.on("data", (d: Buffer) => stdoutBuf.push(d));
+    child.stderr?.on("data", (d: Buffer) => stderrBuf.push(d));
 
     const finish = (code: number) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       options.abortSignal?.removeEventListener("abort", onAbort);
+      const stderr = stderrBuf.value();
       resolve({
-        stdout,
+        stdout: stdoutBuf.value(),
         stderr: timedOut ? `${stderr}\n[Command timed out after ${options.timeoutMs}ms]`.trim() : stderr,
         exitCode: timedOut ? 124 : code,
         timedOut,
@@ -293,7 +271,7 @@ function runSpawned(
     };
 
     child.on("error", (err) => {
-      stderr += `\n${err.message}`;
+      stderrBuf.appendNote(`\n${err.message}`);
       finish(1);
     });
     child.on("close", (code) => {
@@ -615,7 +593,8 @@ export class NativeOsSandbox implements SandboxBackend {
         command,
       ];
     } else if (process.platform === "darwin" && fs.existsSync("/usr/bin/sandbox-exec")) {
-      const profile = `(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath "${absCwd}") (subpath "${tmpDir}") (literal "/dev/null"))`;
+      const escSeatbelt = (p: string) => p.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+      const profile = `(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath "${escSeatbelt(absCwd)}") (subpath "${escSeatbelt(tmpDir)}") (literal "/dev/null"))`;
       bin = "/usr/bin/sandbox-exec";
       args = ["-p", profile, "/bin/sh", "-c", command];
     } else if (process.platform === "win32") {
@@ -631,12 +610,13 @@ export class NativeOsSandbox implements SandboxBackend {
       const child = spawn(bin, args, {
         cwd: absCwd,
         env,
+        stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
         detached: process.platform !== "win32",
       });
 
-      let stdout = "";
-      let stderr = "";
+      const stdoutBuf = createBoundedStreamCollector(MAX_SANDBOX_STREAM_BYTES, options.onOutput);
+      const stderrBuf = createBoundedStreamCollector(MAX_SANDBOX_STREAM_BYTES, options.onOutput);
       let timedOut = false;
       let finished = false;
 
@@ -645,18 +625,18 @@ export class NativeOsSandbox implements SandboxBackend {
         finished = true;
         clearTimeout(timer);
         options.abortSignal?.removeEventListener("abort", onAbort);
-        resolve({ stdout, stderr, exitCode: code, timedOut });
+        resolve({ stdout: stdoutBuf.value(), stderr: stderrBuf.value(), exitCode: code, timedOut });
       };
 
       const onAbort = () => {
-        stderr += "\n[Aborted by user]";
+        stderrBuf.appendNote("\n[Aborted by user]");
         killProcessTree(child.pid);
         finish(130);
       };
 
       const timer = setTimeout(() => {
         timedOut = true;
-        stderr += `\n[os-sandbox timed out after ${options.timeoutMs}ms]`;
+        stderrBuf.appendNote(`\n[os-sandbox timed out after ${options.timeoutMs}ms]`);
         killProcessTree(child.pid);
         finish(124);
       }, options.timeoutMs);
@@ -667,18 +647,10 @@ export class NativeOsSandbox implements SandboxBackend {
       }
       options.abortSignal?.addEventListener("abort", onAbort, { once: true });
 
-      child.stdout.on("data", (buf: Buffer) => {
-        const s = buf.toString("utf8");
-        stdout += s;
-        options.onOutput?.(s);
-      });
-      child.stderr.on("data", (buf: Buffer) => {
-        const s = buf.toString("utf8");
-        stderr += s;
-        options.onOutput?.(s);
-      });
+      child.stdout?.on("data", (buf: Buffer) => stdoutBuf.push(buf));
+      child.stderr?.on("data", (buf: Buffer) => stderrBuf.push(buf));
       child.on("error", (err) => {
-        stderr += `\n${err.message}`;
+        stderrBuf.appendNote(`\n${err.message}`);
         finish(1);
       });
       child.on("close", (code) => {

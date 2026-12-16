@@ -27,9 +27,19 @@ export interface WorktreeDiffSnapshot {
 
 const MAX_DIFF_BYTES = 120 * 1024;
 
+function cleanGitEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_INDEX_FILE;
+  delete env.GIT_COMMON_DIR;
+  return env;
+}
+
 function runGit(cwd: string, args: string[], timeoutMs = 15_000, trimLeading = true): string {
   const out = execFileSync("git", args, {
     cwd,
+    env: cleanGitEnv(),
     encoding: "utf8",
     timeout: timeoutMs,
     stdio: ["ignore", "pipe", "pipe"],
@@ -68,7 +78,10 @@ export function createWorkflowWorktree(
   fs.mkdirSync(path.dirname(worktreePath), { recursive: true });
 
   if (fs.existsSync(worktreePath)) {
-    const common = (cwd: string) => fs.realpathSync(path.resolve(cwd, runGit(cwd, ["rev-parse", "--git-common-dir"])));
+    const common = (cwd: string) => {
+      const rp = fs.realpathSync(path.resolve(cwd, runGit(cwd, ["rev-parse", "--git-common-dir"])));
+      return process.platform === "win32" ? rp.toLowerCase() : rp;
+    };
     if (fs.lstatSync(worktreePath).isSymbolicLink() ||
         !fs.statSync(path.join(worktreePath, '.git'), { throwIfNoEntry: false })?.isFile() ||
         common(worktreePath) !== common(repoRoot) ||
@@ -167,14 +180,56 @@ export function mergeWorktreeBranch(
     return { ok: false, message: "当前工作区不是 Git 仓库，无法合并分支。" };
   }
   try {
+    const mainDirty = runGit(repoRoot, ["status", "--porcelain"], 5000, false)
+      .split(/\r?\n/)
+      .map((l) => l.trimEnd())
+      .filter((l) => l.trim().length > 0 && !l.includes(".dancoder/"));
+    if (mainDirty.length > 0) {
+      return { ok: false, message: `主工作区存在 ${mainDirty.length} 项未提交改动，已中止合并以防覆盖。` };
+    }
     if (worktreePath && fs.existsSync(worktreePath)) {
-      const dirty = runGit(worktreePath, ["status", "--porcelain"], 5000);
-      if (dirty) {
+      const dirty = runGit(worktreePath, ["status", "--porcelain"], 5000, false);
+      if (dirty.trimEnd().length > 0) {
         runGit(worktreePath, ["add", "-A"], 8000);
-        runGit(worktreePath, ["commit", "-m", `chore(workflow): snapshot ${branch}`], 10_000);
+        runGit(
+          worktreePath,
+          [
+            "-c",
+            "user.name=DanCoder",
+            "-c",
+            "user.email=dancoder@local",
+            "commit",
+            "-m",
+            `chore(workflow): snapshot ${branch}`,
+          ],
+          10_000,
+        );
       }
     }
-    runGit(repoRoot, ["merge", "--no-ff", branch, "-m", `Merge workflow branch ${branch}`], 20_000);
+    try {
+      runGit(
+        repoRoot,
+        [
+          "-c",
+          "user.name=DanCoder",
+          "-c",
+          "user.email=dancoder@local",
+          "merge",
+          "--no-ff",
+          branch,
+          "-m",
+          `Merge workflow branch ${branch}`,
+        ],
+        20_000,
+      );
+    } catch (mergeErr) {
+      try {
+        runGit(repoRoot, ["merge", "--abort"], 8000);
+      } catch {
+        // ignore if not in merge state
+      }
+      throw mergeErr;
+    }
     return { ok: true, message: `已成功将分支 ${branch} 合并到当前主工作区。` };
   } catch (err) {
     return { ok: false, message: `合并分支 ${branch} 失败: ${(err as Error).message}` };
@@ -188,7 +243,17 @@ export function removeWorkflowWorktree(
 ): { ok: boolean; message: string } {
   try {
     if (worktreePath && fs.existsSync(worktreePath)) {
-      runGit(repoRoot, ["worktree", "remove", "--force", worktreePath], 15_000);
+      try {
+        runGit(repoRoot, ["worktree", "remove", "--force", worktreePath], 15_000);
+      } catch {
+        // Fallback for locked/stale worktree directories on Windows
+        fs.rmSync(worktreePath, { recursive: true, force: true });
+      }
+    }
+    try {
+      runGit(repoRoot, ["worktree", "prune"], 8000);
+    } catch {
+      // best-effort prune
     }
     if (branch) {
       try {

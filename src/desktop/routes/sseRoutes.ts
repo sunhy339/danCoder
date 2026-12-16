@@ -46,6 +46,7 @@ export class SseRoutes {
   }
 
   connect(req: IncomingMessage, res: ServerResponse, params: URLSearchParams, snapshot: () => unknown): void {
+    if (res.destroyed || res.writableEnded) return;
     const ids = new Set(params.getAll("sessionId").map(id => id.trim()).filter(Boolean));
     const checkpoints = params.get("checkpoints") === "1";
     const sub = { ids, checkpoints };

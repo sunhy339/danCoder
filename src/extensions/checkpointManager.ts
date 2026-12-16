@@ -128,14 +128,21 @@ export class CheckpointManager {
     if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return;
     if (entry.files[rel]) return; // already backed up before first edit in this turn
 
-    if (fs.existsSync(absPath) && fs.statSync(absPath).isFile()) {
+    let stat: fs.Stats | null = null;
+    try {
+      stat = fs.lstatSync(absPath);
+    } catch {
+      stat = null;
+    }
+    if (stat?.isSymbolicLink()) return;
+    if (stat?.isFile()) {
       fs.mkdirSync(this.getSnapshotsDir(), { recursive: true });
       const hash = crypto.createHash("sha1").update(rel).digest("hex").slice(0, 10);
       const snapName = `${entry.id}_${hash}.bak`;
       const snapPath = path.join(this.getSnapshotsDir(), snapName);
       fs.copyFileSync(absPath, snapPath);
       entry.files[rel] = { existed: true, snapshotFile: snapName };
-    } else {
+    } else if (!stat) {
       entry.files[rel] = { existed: false };
     }
     this.save();
@@ -164,16 +171,39 @@ export class CheckpointManager {
         if (rec.snapshotFile) discardedSnapFiles.add(rec.snapshotFile);
         const abs = path.resolve(this.workspaceRoot, rel);
         if (!this.isWithinWorkspace(abs)) continue;
+        let existingLstat: fs.Stats | null = null;
+        try {
+          existingLstat = fs.lstatSync(abs);
+        } catch {
+          existingLstat = null;
+        }
+        // Never follow symlinks when restoring or deleting checkpoint targets
+        if (existingLstat?.isSymbolicLink()) continue;
         if (rec.existed && rec.snapshotFile) {
           const snapPath = path.join(this.getSnapshotsDir(), path.basename(rec.snapshotFile));
           if (fs.existsSync(snapPath)) {
-            fs.mkdirSync(path.dirname(abs), { recursive: true });
+            const parentDir = path.dirname(abs);
+            let probe = parentDir;
+            while (!fs.existsSync(probe)) {
+              const up = path.dirname(probe);
+              if (up === probe) break;
+              probe = up;
+            }
+            try {
+              const realRoot = fs.realpathSync(this.workspaceRoot);
+              const realProbe = fs.existsSync(probe) ? fs.realpathSync(probe) : realRoot;
+              const relReal = path.relative(realRoot, realProbe);
+              if (relReal.startsWith("..") || path.isAbsolute(relReal)) continue;
+            } catch {
+              continue;
+            }
+            fs.mkdirSync(parentDir, { recursive: true });
             fs.copyFileSync(snapPath, abs);
             restoredSet.add(rel);
             deletedSet.delete(rel);
           }
         } else if (!rec.existed) {
-          if (fs.existsSync(abs)) {
+          if (existingLstat) {
             fs.unlinkSync(abs);
             deletedSet.add(rel);
             restoredSet.delete(rel);

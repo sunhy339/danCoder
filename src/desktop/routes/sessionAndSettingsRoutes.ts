@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { detectModelFamily } from "../../core/promptAdapter.js";
 import { SessionStore } from "../../core/sessionStore.js";
+import { isWorkspaceTrusted, trustWorkspace, untrustWorkspace } from "../../core/workspaceTrust.js";
 import {
   getProjectSessionsDir,
   removeProjectAllowRule,
@@ -9,8 +10,14 @@ import {
   saveProjectAllowRule,
   saveProjectDenyRule,
 } from "../../input/configLoader.js";
+import { safeDecodeURIComponent } from "../bridgeSecurity.js";
 import { compactTimeline, sendToolOutput } from './timelineOutput.js';
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
+
+const SESSION_ID_RE = /^[a-zA-Z0-9._-]+$/;
+function isValidSessionId(id: string): boolean {
+  return Boolean(id) && !id.includes("..") && SESSION_ID_RE.test(id);
+}
 
 const resumes = new WeakMap<RouteContext['controller'], AbortController>();
 
@@ -42,9 +49,9 @@ export async function handleSessionAndSettingsRoutes(ctx: RouteContext): Promise
     const sessionId = params.get("sessionId");
     const before = params.get("before");
     const limit = Number(params.get("limit") ?? 80);
-    if (!sessionId || !before || !/^hist_[1-9]\d*$/.test(before) ||
+    if (!sessionId || !isValidSessionId(sessionId) || !before || !/^hist_[1-9]\d*$/.test(before) ||
         !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
-      sendJson(res, 400, { error: "Expected sessionId, hist_N cursor and limit 1..100" });
+      sendJson(res, 400, { error: "Expected valid sessionId, hist_N cursor and limit 1..100" });
       return true;
     }
     const workspaceRoot = controller.config.workspaceRoot;
@@ -198,15 +205,18 @@ export async function handleSessionAndSettingsRoutes(ctx: RouteContext): Promise
     const body = await readJsonBody(req);
     const sessionId = String(body.sessionId ?? "").trim();
     const workspacePath = String(body.workspacePath ?? "").trim();
-    if (!sessionId) {
-      sendJson(res, 400, { error: "sessionId is required" });
+    if (!isValidSessionId(sessionId)) {
+      sendJson(res, 400, { error: "Valid sessionId is required" });
       return true;
     }
     await SessionStore.flushAll();
     if (workspacePath) {
       const absTarget = path.resolve(workspacePath);
       const absCurrent = path.resolve(controller.config.workspaceRoot);
-      if (absTarget.toLowerCase() !== absCurrent.toLowerCase() && fs.existsSync(absTarget)) {
+      const sameWorkspace = process.platform === "win32"
+        ? absTarget.toLowerCase() === absCurrent.toLowerCase()
+        : absTarget === absCurrent;
+      if (!sameWorkspace && fs.existsSync(absTarget)) {
         controller.switchWorkspace(absTarget);
         ptyManager.setCwd(absTarget);
         sessionContextTokens.delete(controller.getSessionId());
@@ -231,6 +241,7 @@ export async function handleSessionAndSettingsRoutes(ctx: RouteContext): Promise
         const sessionsDir = getProjectSessionsDir(ws.path);
         const found = SessionStore.hasSession(sessionsDir, sessionId);
         if (found) {
+          await SessionStore.flushAll();
           controller.switchWorkspace(ws.path);
           ptyManager.setCwd(ws.path);
           sessionContextTokens.delete(controller.getSessionId());
@@ -251,8 +262,8 @@ export async function handleSessionAndSettingsRoutes(ctx: RouteContext): Promise
     const body = await readJsonBody(req);
     const sessionId = String(body.sessionId ?? "").trim();
     const title = String(body.title ?? "").trim();
-    if (!sessionId || !title) {
-      sendJson(res, 400, { error: "sessionId and title are required" });
+    if (!isValidSessionId(sessionId) || !title) {
+      sendJson(res, 400, { error: "Valid sessionId and title are required" });
       return true;
     }
     const loc = resolveSessionLocation(sessionId);
@@ -268,27 +279,41 @@ export async function handleSessionAndSettingsRoutes(ctx: RouteContext): Promise
   if (method === "DELETE" && pathname === "/api/sessions") {
     const body = await readJsonBody(req);
     const sessionId = String(body.sessionId ?? "").trim();
-    if (!sessionId) {
-      sendJson(res, 400, { error: "sessionId is required" });
+    if (!isValidSessionId(sessionId)) {
+      sendJson(res, 400, { error: "Valid sessionId is required" });
+      return true;
+    }
+    if (sessionId === controller.getRunningSessionId()) {
+      sendJson(res, 409, { error: "Cannot delete a session while it is currently running" });
       return true;
     }
     await SessionStore.flushAll();
+    const wasActive = sessionId === controller.getSessionId();
     const loc = resolveSessionLocation(sessionId);
     const ok = loc ? await SessionStore.deleteSessionAsync(loc.sessionsDir, sessionId) : false;
     if (!ok) {
       sendJson(res, 404, { error: "Session not found" });
       return true;
     }
-    sendJson(res, 200, { ok: true, state: buildStateSnapshot() });
+    if (wasActive) {
+      sessionContextTokens.delete(sessionId);
+      await controller.submitInput("/clear");
+    }
+    const nextState = buildStateSnapshot();
+    if (wasActive) {
+      broadcast?.({ type: "state_snapshot", state: nextState, forceHydrate: true });
+    }
+    sendJson(res, 200, { ok: true, state: nextState });
     return true;
   }
 
   if (method === "GET" && pathname.startsWith("/api/sessions/") && pathname.endsWith("/export")) {
-    const sessionId = decodeURIComponent(
+    const decodedId = safeDecodeURIComponent(
       pathname.slice("/api/sessions/".length, -"/export".length),
-    ).trim();
-    if (!sessionId) {
-      sendJson(res, 400, { error: "sessionId is required" });
+    );
+    const sessionId = decodedId ? decodedId.trim() : "";
+    if (!isValidSessionId(sessionId)) {
+      sendJson(res, 400, { error: "Valid sessionId is required" });
       return true;
     }
     const loc = resolveSessionLocation(sessionId) ?? {
@@ -356,7 +381,12 @@ export async function handleSessionAndSettingsRoutes(ctx: RouteContext): Promise
   if (pathname.startsWith("/api/subagents/")) {
     const rest = pathname.slice("/api/subagents/".length);
     const slashIdx = rest.indexOf("/");
-    const subId = decodeURIComponent(slashIdx === -1 ? rest : rest.slice(0, slashIdx)).trim();
+    const decodedSubId = safeDecodeURIComponent(slashIdx === -1 ? rest : rest.slice(0, slashIdx));
+    if (decodedSubId === null) {
+      sendJson(res, 400, { error: "Invalid subagent id encoding" });
+      return true;
+    }
+    const subId = decodedSubId.trim();
     const subAction = slashIdx === -1 ? "" : rest.slice(slashIdx + 1);
 
     if (method === "GET" && !subAction) {
@@ -423,6 +453,26 @@ export async function handleSessionAndSettingsRoutes(ctx: RouteContext): Promise
     const knownMemories = controller.memoryStore.listTopics();
     const telemetry = controller.knowledgeTelemetry.summarize(knownSkills, knownMemories);
     sendJson(res, 200, { telemetry });
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/workspace/trust") {
+    const rawPath = (parsedUrl.searchParams.get("path") ?? "").trim();
+    const target = rawPath ? path.resolve(rawPath) : path.resolve(controller.config.workspaceRoot);
+    sendJson(res, 200, { ok: true, workspaceRoot: target, trusted: isWorkspaceTrusted(target) });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/workspace/trust") {
+    const body = await readJsonBody(req);
+    const rawPath = typeof body.path === "string" ? body.path.trim() : "";
+    const target = rawPath ? path.resolve(rawPath) : path.resolve(controller.config.workspaceRoot);
+    const trusted = body.trusted !== false;
+    if (trusted) trustWorkspace(target);
+    else untrustWorkspace(target);
+    const nowTrusted = isWorkspaceTrusted(target);
+    broadcast?.({ type: "workspace_trust_update", workspaceRoot: target, trusted: nowTrusted });
+    sendJson(res, 200, { ok: true, workspaceRoot: target, trusted: nowTrusted });
     return true;
   }
 

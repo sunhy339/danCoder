@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import type { HookCommandRule, HookEventName, ToolDefinition } from "../contracts/types.js";
+import { isWorkspaceTrusted } from "../core/workspaceTrust.js";
 import type { KnowledgeTelemetryStore } from "./knowledgeTelemetry.js";
 
 const VALID_HOOK_EVENTS = new Set<HookEventName>([
@@ -290,6 +291,7 @@ export class SkillLoader {
       { dir: path.join(this.workspaceRoot, ".dancoder", "skills"), scope: "project", source: ".dancoder/skills" },
     ];
 
+    const workspaceTrusted = isWorkspaceTrusted(this.workspaceRoot);
     for (const { dir, scope, source } of roots) {
       if (!fs.existsSync(dir)) continue;
       let entries: fs.Dirent[];
@@ -307,6 +309,7 @@ export class SkillLoader {
           const parsed = parseFrontmatter(raw);
           const name = (parsed.name || ent.name).toLowerCase();
           const description = parsed.description || `Skill from ${ent.name}/SKILL.md`;
+          const allowHooks = scope === "user" || workspaceTrusted;
           // Project skills override user skills with the same name
           this.skills.set(name, {
             name,
@@ -315,7 +318,7 @@ export class SkillLoader {
             scope,
             source,
             paths: parsed.paths,
-            hooks: parsed.hooks?.map((h) => ({ ...h, source: `skill:${name}` })),
+            hooks: allowHooks ? parsed.hooks?.map((h) => ({ ...h, source: `skill:${name}` })) : undefined,
           });
         } catch {
           // Skip unreadable skill

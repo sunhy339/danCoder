@@ -192,6 +192,25 @@ function saveSshRelayConfigToDisk(cfg: SshRelayConfig): void {
   fs.writeFileSync(filePath, JSON.stringify(cfg, null, 2), "utf8");
 }
 
+const SSH_HOST_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?$/;
+const SSH_USER_RE = /^[a-zA-Z0-9._-]+$/;
+const SSH_KEY_HEADER_RE = /-----BEGIN (?:OPENSSH |RSA |DSA |EC |ENCRYPTED )?PRIVATE KEY-----/;
+
+function validateSshRelayFields(host: string, username: string, sshPort: number, remotePort: number): void {
+  if (!host || host.startsWith("-") || /\s/.test(host) || (!SSH_HOST_RE.test(host) && net.isIP(host) === 0)) {
+    throw new Error("无效的服务器 IP 或域名");
+  }
+  if (!SSH_USER_RE.test(username) || username.startsWith("-")) {
+    throw new Error("无效的 SSH 用户名");
+  }
+  if (!Number.isInteger(sshPort) || sshPort < 1 || sshPort > 65535) {
+    throw new Error("SSH 端口必须在 1-65535 之间");
+  }
+  if (!Number.isInteger(remotePort) || remotePort < 1 || remotePort > 65535) {
+    throw new Error("远程端口必须在 1-65535 之间");
+  }
+}
+
 function prepareSshKeyPath(rawKeyPath: string): string {
   const trimmed = rawKeyPath.trim().replace(/^["']|["']$/g, "");
   if (!trimmed) return "";
@@ -200,6 +219,17 @@ function prepareSshKeyPath(rawKeyPath: string): string {
     : trimmed;
   if (!fs.existsSync(expanded)) {
     throw new Error(`找不到私钥文件: ${expanded}`);
+  }
+  const stat = fs.statSync(expanded);
+  if (!stat.isFile()) {
+    throw new Error(`私钥路径不是有效文件: ${expanded}`);
+  }
+  if (stat.size <= 0 || stat.size > 65_536) {
+    throw new Error("私钥文件大小超出允许范围（最大 64KB）");
+  }
+  const content = fs.readFileSync(expanded, "utf8");
+  if (!SSH_KEY_HEADER_RE.test(content)) {
+    throw new Error("私钥文件格式无效：缺少 PEM/OpenSSH 私钥头");
   }
   if (process.platform !== "win32") {
     return expanded;
@@ -305,7 +335,14 @@ export class MobileGateway {
     this.cloudflaredAvailable = checkCloudflaredAvailable();
 
     const server = http.createServer((req, res) => {
-      const parsedUrl = new URL(req.url ?? "/", `http://127.0.0.1`);
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(req.url ?? "/", `http://127.0.0.1`);
+      } catch {
+        res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+        res.end(JSON.stringify({ error: "Invalid request URL" }));
+        return;
+      }
       const pathname = parsedUrl.pathname;
       const method = req.method ?? "GET";
 
@@ -318,10 +355,12 @@ export class MobileGateway {
           return;
         }
 
+        const forwardedProto = String(req.headers["x-forwarded-proto"] ?? "").split(",")[0]?.trim().toLowerCase();
+        const secureAttr = forwardedProto === "https" ? "; Secure" : "";
         res.writeHead(200, {
           "Content-Type": "text/html; charset=utf-8",
           "Cache-Control": "no-store",
-          "Set-Cookie": `${COOKIE_NAME}=${encodeURIComponent(this.token)}; HttpOnly; SameSite=Lax; Path=/`,
+          "Set-Cookie": `${COOKIE_NAME}=${encodeURIComponent(this.token)}; HttpOnly; SameSite=Lax; Path=/${secureAttr}`,
         });
         res.end(renderMobileH5Html());
         return;
@@ -388,13 +427,13 @@ export class MobileGateway {
       "/api/workspaces/switch",
       "/api/files",
       "/api/file",
-      "/api/diff",
-      "/api/git/status",
+      "/api/search-files",
+      "/api/git-diff",
+      "/api/git-changes",
       "/api/acp/workflows",
     ]);
     if (exactAllowed.has(pathname)) return true;
     if (
-      pathname.startsWith("/api/session/") ||
       pathname.startsWith("/api/sessions/") ||
       pathname.startsWith("/api/acp/pipeline/")
     ) {
@@ -419,7 +458,7 @@ export class MobileGateway {
     }
     headers.host = `${this.localHost}:${localPort}`;
 
-    const isSse = parsedUrl.pathname === "/api/events" || parsedUrl.pathname === "/api/term/stream";
+    const isSse = parsedUrl.pathname === "/api/events";
 
     const proxyReq = http.request(
       {
@@ -439,6 +478,13 @@ export class MobileGateway {
         if (isSse && typeof res.flushHeaders === "function") {
           res.flushHeaders();
         }
+        proxyRes.on("error", () => {
+          try {
+            res.destroy();
+          } catch {
+            // ignore
+          }
+        });
         proxyRes.pipe(res);
       },
     );
@@ -462,6 +508,13 @@ export class MobileGateway {
       }
     });
 
+    req.on("error", () => {
+      try {
+        proxyReq.destroy();
+      } catch {
+        // ignore
+      }
+    });
     req.pipe(proxyReq);
   }
 
@@ -663,76 +716,6 @@ export class MobileGateway {
     return this.getStatus();
   }
 
-  private startSshFallbackTunnel(localPort: number): Promise<boolean> {
-    return new Promise<boolean>((resolve) => {
-      let settled = false;
-      let buf = "";
-      const finish = (ok: boolean) => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timer);
-          resolve(ok);
-        }
-      };
-
-      let child: ChildProcess;
-      try {
-        child = spawn(
-          "ssh",
-          [
-            "-o",
-            "StrictHostKeyChecking=no",
-            "-o",
-            "UserKnownHostsFile=/dev/null",
-            "-o",
-            "ServerAliveInterval=30",
-            "-R",
-            `80:127.0.0.1:${localPort}`,
-            "nokey@localhost.run",
-          ],
-          { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
-        );
-      } catch {
-        finish(false);
-        return;
-      }
-
-      this.tunnelProc = child;
-      const onData = (chunk: Buffer) => {
-        buf = (buf + chunk.toString("utf8")).slice(-8192);
-        const m = buf.match(/https:\/\/[a-zA-Z0-9.-]+\.lhr\.life/);
-        if (m && !this.tunnelBaseUrl) {
-          this.tunnelBaseUrl = m[0];
-          this.tunnelMode = "cloudflare";
-          this.tunnelError = null;
-          finish(true);
-        }
-      };
-      child.stdout?.on("data", onData);
-      child.stderr?.on("data", onData);
-      child.once("error", () => {
-        if (this.tunnelProc === child) this.tunnelProc = null;
-        finish(false);
-      });
-      child.once("exit", () => {
-        if (this.tunnelProc === child) this.tunnelProc = null;
-        if (!this.tunnelBaseUrl) finish(false);
-      });
-
-      const timer = setTimeout(() => {
-        if (!this.tunnelBaseUrl) {
-          try {
-            child.kill();
-          } catch {
-            // ignore
-          }
-          if (this.tunnelProc === child) this.tunnelProc = null;
-          finish(false);
-        }
-      }, 15_000);
-    });
-  }
-
   async saveSshRelayConfig(input: Partial<SshRelayConfig>): Promise<MobileGatewayStatus> {
     const host = String(input.host ?? "").trim();
     const username = String(input.username ?? "root").trim() || "root";
@@ -741,12 +724,7 @@ export class MobileGateway {
     const keyPath = String(input.keyPath ?? "").trim();
     const publicBaseUrl = String(input.publicBaseUrl ?? "").trim().replace(/\/+$/, "");
 
-    if (!host) {
-      throw new Error("请填写服务器 IP 或域名");
-    }
-    if (!Number.isInteger(remotePort) || remotePort < 1 || remotePort > 65535) {
-      throw new Error("远程端口必须在 1-65535 之间");
-    }
+    validateSshRelayFields(host, username, sshPort, remotePort);
 
     const cfg: SshRelayConfig = {
       host,
@@ -789,6 +767,7 @@ export class MobileGateway {
 
     let preparedKey = "";
     try {
+      validateSshRelayFields(cfg.host, cfg.username, cfg.sshPort || 22, cfg.remotePort);
       preparedKey = cfg.keyPath ? prepareSshKeyPath(cfg.keyPath) : "";
     } catch (err) {
       this.tunnelError = (err as Error).message;
@@ -819,7 +798,7 @@ export class MobileGateway {
     if (preparedKey) {
       args.push("-i", preparedKey);
     }
-    args.push("-R", `0.0.0.0:${cfg.remotePort}:127.0.0.1:${this.port}`, `${cfg.username}@${cfg.host}`);
+    args.push("-R", `0.0.0.0:${cfg.remotePort}:127.0.0.1:${this.port}`, "--", `${cfg.username}@${cfg.host}`);
 
     const started = await new Promise<boolean>((resolve) => {
       let settled = false;

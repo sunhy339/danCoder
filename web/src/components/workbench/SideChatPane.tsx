@@ -55,20 +55,10 @@ export const SideChatPane: React.FC<SideChatPaneProps> = ({
   const [showSidePlusMenu, setShowSidePlusMenu] = useState(false);
 
   const sideRecognitionRef = useRef<any>(null);
-  const sidePlusRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!sideModel) setSideModel(state.model);
   }, [state.model, sideModel]);
-
-  useEffect(() => {
-    if (!showSidePlusMenu) return;
-    const onDown = (e: MouseEvent) => {
-      if (sidePlusRef.current && !sidePlusRef.current.contains(e.target as Node)) setShowSidePlusMenu(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [showSidePlusMenu]);
 
   useEffect(() => {
     return () => {
@@ -182,10 +172,18 @@ export const SideChatPane: React.FC<SideChatPaneProps> = ({
           messages: [{ role: "user", content: raw }],
         }),
       });
-      const data = (await res.json()) as { reply?: string; error?: string };
+      const data = (await res.json().catch(() => ({}))) as { reply?: string; error?: string };
+      if (!res.ok) {
+        onReportError(data.error || `润色提示词失败 (HTTP ${res.status})`);
+        return;
+      }
       if (data.reply) {
         setSideInput(data.reply);
+      } else if (data.error) {
+        onReportError(data.error);
       }
+    } catch (err) {
+      onReportError(`润色提示词失败: ${(err as Error).message}`);
     } finally {
       setSidePolishing(false);
     }
@@ -243,7 +241,7 @@ export const SideChatPane: React.FC<SideChatPaneProps> = ({
             className="min-h-[44px] max-h-36 w-full resize-none bg-transparent text-[13.5px] leading-relaxed text-[var(--dc-text)] placeholder:text-[var(--dc-muted)] outline-none"
           />
           <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
-            <div className="relative flex items-center gap-1" ref={sidePlusRef}>
+            <div className="relative flex items-center gap-1">
               <DropdownMenu open={showSidePlusMenu} onOpenChange={setShowSidePlusMenu}>
                 <DropdownMenuTrigger asChild>
                   <button

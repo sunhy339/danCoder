@@ -341,6 +341,7 @@ export class AutoDreamConsolidator {
         stablePrefix: "You consolidate persistent developer memories into clean JSON.",
         messages: [{ role: "user", content: prompt }],
         tools: [],
+        abortSignal: AbortSignal.timeout(60_000),
       })) {
         if (chunk.type === "text_delta") {
           rawResponse += chunk.delta;

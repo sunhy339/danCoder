@@ -645,7 +645,7 @@ export async function runEvalSuite(
       c.setup(tmpDir);
 
       const cfg = loadConfig({ workspaceRoot: tmpDir, permissionMode: c.permissionMode ?? "bypass" });
-      const controller = new AgentController(cfg, { provider: options?.provider });
+      const controller = new AgentController(cfg, { provider: options?.provider, skipExternalMcp: options?.provider?.name === "eval-mock" });
 
       let steps = 0;
       let toolCalls = 0;

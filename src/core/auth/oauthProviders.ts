@@ -75,8 +75,21 @@ export const OFFICIAL_AUTH_PROVIDERS: OfficialAuthProviderMeta[] = [
 
 export function getOfficialAuthMeta(id: OfficialAuthProviderId): OfficialAuthProviderMeta {
   const found = OFFICIAL_AUTH_PROVIDERS.find((p) => p.id === id);
-  if (!found) throw new Error(`Unknown official auth provider: ${id}`);
-  return found;
+  if (found) return found;
+  if (id === "qwen") {
+    return {
+      id: "qwen",
+      name: "Qwen 官方账号",
+      subtitle: "Qwen OAuth Device Flow（已停止新登录，仅保留旧凭证兼容）",
+      flowType: "device-code",
+      protocol: "openai",
+      defaultBaseUrl: "https://portal.qwen.ai/v1",
+      defaultModel: "qwen3-coder-plus",
+      recommendedModels: ["qwen3-coder-plus"],
+      profileName: "Qwen 官方账号",
+    };
+  }
+  throw new Error(`Unknown official auth provider: ${id}`);
 }
 
 export interface PendingOAuthSession {
@@ -120,14 +133,25 @@ function decodeJwtEmail(token: string): string | undefined {
   }
 }
 
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function renderCallbackHtml(ok: boolean, providerName: string, message: string): string {
-  const title = ok ? `${providerName} 登录成功` : `${providerName} 登录失败`;
+  const safeProvider = escapeHtml(providerName);
+  const safeMessage = escapeHtml(message);
+  const title = ok ? `${safeProvider} 登录成功` : `${safeProvider} 登录失败`;
   const color = ok ? "#059669" : "#dc2626";
   return `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head>
 <body style="font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#fafafa;color:#18181b;">
   <div style="max-width:420px;padding:28px 32px;border-radius:16px;background:#fff;border:1px solid #e4e4e7;text-align:center;box-shadow:0 4px 20px rgba(0,0,0,0.05);">
     <div style="font-size:18px;font-weight:600;color:${color};margin-bottom:8px;">${title}</div>
-    <div style="font-size:13px;color:#52525b;line-height:1.6;">${message}</div>
+    <div style="font-size:13px;color:#52525b;line-height:1.6;">${safeMessage}</div>
     <div style="margin-top:16px;font-size:12px;color:#a1a1aa;">可以关闭此页面并返回 DanCoder</div>
   </div>
 </body></html>`;
@@ -273,15 +297,18 @@ export class OfficialAuthManager {
     onComplete?: (providerId: OfficialAuthProviderId, ok: boolean, error?: string) => void,
   ): Promise<PendingOAuthSession> {
     const { verifier, challenge } = generatePkce();
+    const state = crypto.randomBytes(16).toString("hex");
     return this.startLoopbackServer({
       providerId: "openrouter",
       providerName: "OpenRouter 官方",
       port: 0,
       callbackPath: "/oauth/openrouter/callback",
+      expectedState: state,
       buildAuthUrl: (actualPort) => {
-        const cb = `http://127.0.0.1:${actualPort}/oauth/openrouter/callback`;
+        const cb = new URL(`http://127.0.0.1:${actualPort}/oauth/openrouter/callback`);
+        cb.searchParams.set("state", state);
         const u = new URL(OPENROUTER_AUTH_URL);
-        u.searchParams.set("callback_url", cb);
+        u.searchParams.set("callback_url", cb.toString());
         u.searchParams.set("code_challenge", challenge);
         u.searchParams.set("code_challenge_method", "S256");
         return u.toString();
@@ -325,7 +352,21 @@ export class OfficialAuthManager {
     onComplete?: (providerId: OfficialAuthProviderId, ok: boolean, error?: string) => void;
   }): Promise<PendingOAuthSession> {
     let settled = false;
+    let handling = false;
+    const closeServer = () => {
+      try {
+        server.close();
+        server.closeAllConnections?.();
+      } catch {
+        // ignore
+      }
+    };
     const server = http.createServer(async (req, res) => {
+      if (settled) {
+        res.writeHead(410, { "Content-Type": "text/plain; charset=utf-8" });
+        res.end("OAuth flow already completed.");
+        return;
+      }
       try {
         const parsed = new URL(req.url ?? "/", "http://localhost");
         if (parsed.pathname !== opts.callbackPath) {
@@ -333,6 +374,12 @@ export class OfficialAuthManager {
           res.end("Not found");
           return;
         }
+        if (handling) {
+          res.writeHead(409, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end("OAuth callback already in progress.");
+          return;
+        }
+        handling = true;
         const errParam = parsed.searchParams.get("error");
         const code = parsed.searchParams.get("code");
         const state = parsed.searchParams.get("state");
@@ -340,14 +387,20 @@ export class OfficialAuthManager {
         if (opts.expectedState && state !== opts.expectedState) throw new Error("OAuth state 校验失败，请重试");
         if (!code) throw new Error("回调中缺少授权码 code");
         await opts.onCode(code);
+        if (settled) {
+          res.writeHead(410, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end("OAuth flow already cancelled or timed out.");
+          return;
+        }
         settled = true;
         clearTimeout(timeoutId);
         this.activeFlows.delete(opts.providerId);
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
         res.end(renderCallbackHtml(true, opts.providerName, "账号授权已完成，DanCoder 已保存凭证并可直接使用。"));
-        setTimeout(() => server.close(), 300);
+        setTimeout(closeServer, 300).unref?.();
         opts.onComplete?.(opts.providerId, true);
       } catch (err) {
+        if (settled) return;
         const msg = (err as Error).message || String(err);
         settled = true;
         clearTimeout(timeoutId);
@@ -358,7 +411,7 @@ export class OfficialAuthManager {
         }
         res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
         res.end(renderCallbackHtml(false, opts.providerName, msg));
-        setTimeout(() => server.close(), 300);
+        setTimeout(closeServer, 300).unref?.();
         opts.onComplete?.(opts.providerId, false, msg);
       }
     });
@@ -384,14 +437,11 @@ export class OfficialAuthManager {
     const timeoutId = setTimeout(() => {
       if (settled) return;
       settled = true;
-      try {
-        server.close();
-      } catch {
-        // ignore
-      }
+      closeServer();
       this.activeFlows.delete(opts.providerId);
       opts.onComplete?.(opts.providerId, false, "登录超时（5 分钟未完成回调）");
     }, 5 * 60 * 1000);
+    timeoutId.unref?.();
 
     this.activeFlows.set(opts.providerId, {
       session,
@@ -400,11 +450,7 @@ export class OfficialAuthManager {
         settled = true;
         clearTimeout(timeoutId);
         session.status = "cancelled";
-        try {
-          server.close();
-        } catch {
-          // ignore
-        }
+        closeServer();
       },
     });
     return { ...session };

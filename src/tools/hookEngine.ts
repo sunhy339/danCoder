@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import type { HookCommandRule, HookEventName } from "../contracts/types.js";
 
 export interface PreToolHookResult {
@@ -625,40 +625,33 @@ export class HookEngine {
         cwd: this.workspaceRoot,
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
+        detached: process.platform !== "win32",
       });
 
+      const MAX_HOOK_STREAM_BYTES = 512 * 1024;
       let stdout = "";
       let stderr = "";
+      let stdoutBytes = 0;
+      let stderrBytes = 0;
       let settled = false;
       let wasAborted = false;
 
       const killChild = () => {
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          try {
-            child.kill();
-          } catch {
-            // ignore
-          }
+        if (process.platform === "win32" && child.pid) {
+          try { execFileSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore", timeout: 3000, windowsHide: true }); } catch { /* exited */ }
+        } else if (child.pid) {
+          try { process.kill(-child.pid, "SIGKILL"); return; } catch { /* fallback */ }
         }
+        try { child.kill("SIGKILL"); } catch { try { child.kill(); } catch { /* ignore */ } }
       };
 
       const finish = (exitCode: number, errOverride?: string) => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        if (abortSignal) {
-          abortSignal.removeEventListener("abort", onAbort);
-        }
+        abortSignal?.removeEventListener("abort", onAbort);
         this.removeOneShotRuleIfNeeded(rule);
-        resolve({
-          exitCode,
-          stdout,
-          stderr: errOverride ?? stderr,
-          aborted: wasAborted,
-          durationMs: Date.now() - startedAt,
-        });
+        resolve({ exitCode, stdout, stderr: errOverride ?? stderr, aborted: wasAborted, durationMs: Date.now() - startedAt });
       };
 
       const onAbort = () => {
@@ -666,25 +659,28 @@ export class HookEngine {
         killChild();
         finish(130, stderr || "Hook execution aborted.");
       };
-
-      if (abortSignal) {
-        abortSignal.addEventListener("abort", onAbort, { once: true });
-      }
+      abortSignal?.addEventListener("abort", onAbort, { once: true });
 
       const timer = setTimeout(() => {
         killChild();
         finish(124, stderr || `Hook timed out after ${rule.timeoutMs ?? 10000}ms`);
       }, rule.timeoutMs ?? 10000);
 
-      child.stdout?.on("data", (d: Buffer) => (stdout += d.toString("utf8")));
-      child.stderr?.on("data", (d: Buffer) => (stderr += d.toString("utf8")));
+      child.stdout?.on("data", (d: Buffer) => {
+        if (stdoutBytes >= MAX_HOOK_STREAM_BYTES) return;
+        const take = Math.min(d.byteLength, MAX_HOOK_STREAM_BYTES - stdoutBytes);
+        stdout += d.subarray(0, take).toString("utf8");
+        stdoutBytes += take;
+      });
+      child.stderr?.on("data", (d: Buffer) => {
+        if (stderrBytes >= MAX_HOOK_STREAM_BYTES) return;
+        const take = Math.min(d.byteLength, MAX_HOOK_STREAM_BYTES - stderrBytes);
+        stderr += d.subarray(0, take).toString("utf8");
+        stderrBytes += take;
+      });
 
-      child.on("error", (err) => {
-        finish(1, err.message);
-      });
-      child.on("close", (code) => {
-        finish(code ?? 1);
-      });
+      child.on("error", (err) => finish(1, err.message));
+      child.on("close", (code) => finish(code ?? 1));
 
       child.stdin?.on("error", () => {
         // Ignore EPIPE / broken pipe when short-lived hook commands exit before reading stdin

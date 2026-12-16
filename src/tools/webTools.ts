@@ -1,8 +1,16 @@
+import dns from "node:dns/promises";
+import net from "node:net";
 import { z } from "zod";
 import type { ToolDefinition, WebSearchConfig } from "../contracts/types.js";
 import { proxyFetch } from "../core/proxyFetch.js";
 
 const MAX_WEB_FETCH_BYTES = 2 * 1024 * 1024; // 2 MB cap to prevent OOM on binary downloads
+const MAX_WEB_FETCH_REDIRECTS = 5;
+
+export interface WebFetchSecurityOptions {
+  /** Allow loopback hosts (127.0.0.0/8, ::1, localhost). Default false (blocked for SSRF protection). */
+  allowLoopback?: boolean;
+}
 
 function combineAbortAndTimeout(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
   const timeoutSig = AbortSignal.timeout(timeoutMs);
@@ -10,7 +18,68 @@ function combineAbortAndTimeout(signal: AbortSignal | undefined, timeoutMs: numb
   return AbortSignal.any([signal, timeoutSig]);
 }
 
-export function isBlockedWebFetchUrl(rawUrl: string): string | null {
+function isBlockedIpv4(ip: string, allowLoopback: boolean): string | null {
+  const parts = ip.split(".").map((n) => Number(n));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return `Invalid IPv4 address: "${ip}".`;
+  }
+  const [a, b] = parts;
+  if (a === 169 && b === 254) return `Blocked cloud metadata / link-local endpoint: "${ip}".`;
+  if (a === 127) return allowLoopback ? null : `Blocked loopback IP address: "${ip}".`;
+  if (a === 0) return `Blocked unspecified IP address: "${ip}".`;
+  if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) {
+    return `Blocked private RFC1918 IP address: "${ip}".`;
+  }
+  if (a === 100 && b >= 64 && b <= 127) return `Blocked CGNAT IP address: "${ip}".`;
+  return null;
+}
+
+function expandIpv6Hextets(rawIp: string): number[] | null {
+  const noZone = rawIp.split("%")[0]!.toLowerCase();
+  const mappedV4 = /^(.*):(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(noZone);
+  let normalized = noZone;
+  if (mappedV4) {
+    const octets = mappedV4[2]!.split(".").map(Number);
+    if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+    const hi = ((octets[0]! << 8) | octets[1]!).toString(16);
+    const lo = ((octets[2]! << 8) | octets[3]!).toString(16);
+    normalized = `${mappedV4[1]}:${hi}:${lo}`;
+  }
+  const halves = normalized.split("::");
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(":").filter(Boolean) : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(":").filter(Boolean) : [];
+  const missing = 8 - (left.length + right.length);
+  if ((halves.length === 1 && missing !== 0) || missing < 0) return null;
+  const full = [...left, ...Array<string>(missing).fill("0"), ...right];
+  const nums = full.map((h) => Number.parseInt(h, 16));
+  if (nums.length !== 8 || nums.some((n) => !Number.isInteger(n) || n < 0 || n > 0xffff)) return null;
+  return nums;
+}
+
+export function isBlockedIpAddress(rawIp: string, options: WebFetchSecurityOptions = {}): string | null {
+  const allowLoopback = Boolean(options.allowLoopback);
+  const ip = rawIp.toLowerCase().replace(/^\[|\]$/g, "").split("%")[0]!;
+  const kind = net.isIP(ip);
+  if (kind === 4) return isBlockedIpv4(ip, allowLoopback);
+  if (kind !== 6) return null;
+  const h = expandIpv6Hextets(ip);
+  if (!h) return `Invalid IPv6 address: "${rawIp}".`;
+  const allZero = h.every((x) => x === 0);
+  if (allZero) return `Blocked unspecified IPv6 address: "${rawIp}".`;
+  const isLoopback = h.slice(0, 7).every((x) => x === 0) && h[7] === 1;
+  if (isLoopback) return allowLoopback ? null : `Blocked loopback IPv6 address: "${rawIp}".`;
+  // IPv4-mapped IPv6 ::ffff:a.b.c.d
+  if (h.slice(0, 5).every((x) => x === 0) && h[5] === 0xffff) {
+    const v4 = `${(h[6]! >> 8) & 0xff}.${h[6]! & 0xff}.${(h[7]! >> 8) & 0xff}.${h[7]! & 0xff}`;
+    return isBlockedIpv4(v4, allowLoopback);
+  }
+  if ((h[0]! & 0xffc0) === 0xfe80) return `Blocked cloud metadata / link-local endpoint: "${rawIp}".`;
+  if ((h[0]! & 0xfe00) === 0xfc00) return `Blocked private IPv6 ULA address: "${rawIp}".`;
+  return null;
+}
+
+export function isBlockedWebFetchUrl(rawUrl: string, options: WebFetchSecurityOptions = {}): string | null {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -25,10 +94,40 @@ export function isBlockedWebFetchUrl(rawUrl: string): string | null {
     host === "169.254.169.254" ||
     host === "metadata.google.internal" ||
     host === "fd00:ec2::254" ||
-    host === "0.0.0.0" ||
     host.startsWith("169.254.")
   ) {
     return `Blocked cloud metadata / link-local endpoint: "${host}".`;
+  }
+  if ((host === "localhost" || host.endsWith(".localhost")) && !options.allowLoopback) {
+    return `Blocked loopback host: "${host}".`;
+  }
+  if (net.isIP(host)) {
+    return isBlockedIpAddress(host, options);
+  }
+  return null;
+}
+
+export async function validateWebFetchUrlWithDns(
+  rawUrl: string,
+  options: WebFetchSecurityOptions = {},
+): Promise<string | null> {
+  const staticBlocked = isBlockedWebFetchUrl(rawUrl, options);
+  if (staticBlocked) return staticBlocked;
+  const parsed = new URL(rawUrl);
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (net.isIP(host) !== 0) return null;
+  let records: Array<{ address: string }>;
+  try {
+    records = await dns.lookup(host, { all: true });
+  } catch (err) {
+    return `DNS lookup failed for "${host}": ${(err as Error).message}`;
+  }
+  if (records.length === 0) {
+    return `DNS lookup returned no addresses for "${host}".`;
+  }
+  for (const rec of records) {
+    const ipReason = isBlockedIpAddress(rec.address, options);
+    if (ipReason) return ipReason;
   }
   return null;
 }
@@ -36,10 +135,15 @@ export function isBlockedWebFetchUrl(rawUrl: string): string | null {
 async function readResponseTextBounded(res: Response, maxBytes: number): Promise<string> {
   const contentLen = Number(res.headers.get("content-length") ?? "0");
   if (Number.isFinite(contentLen) && contentLen > maxBytes) {
+    await res.body?.cancel?.().catch(() => {});
     throw new Error(`Response too large (${contentLen} bytes, limit ${maxBytes} bytes).`);
   }
   if (!res.body) {
-    return res.text();
+    const text = await res.text();
+    if (Buffer.byteLength(text, "utf8") > maxBytes) {
+      return `${Buffer.from(text, "utf8").subarray(0, maxBytes).toString("utf8")}\n... [response body capped at ${maxBytes} bytes]`;
+    }
+    return text;
   }
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -276,7 +380,10 @@ async function searchWikipedia(
  * Always-exposed read-only web research tools with 4-provider automatic fallback chain:
  * Tavily API -> Brave Search API -> SearXNG JSON -> DuckDuckGo HTML.
  */
-export function createWebTools(searchConfig: WebSearchConfig = {}): ToolDefinition<any>[] {
+export function createWebTools(
+  searchConfig: WebSearchConfig = {},
+  securityOptions: WebFetchSecurityOptions = {},
+): ToolDefinition<any>[] {
   const webSearchTool: ToolDefinition<{ query: string; max_results?: number }> = {
     name: "web_search",
     description:
@@ -384,21 +491,44 @@ export function createWebTools(searchConfig: WebSearchConfig = {}): ToolDefiniti
       required: ["url"],
     },
     async execute(args, ctx) {
-      const blockedReason = isBlockedWebFetchUrl(args.url);
-      if (blockedReason) {
-        return { output: blockedReason, isError: true };
-      }
       const maxChars = args.max_chars ?? 10000;
+      const signal = combineAbortAndTimeout(ctx.abortSignal, 15000);
+      let currentUrl = args.url;
       try {
-        const res = await proxyFetch(args.url, {
-          headers: {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) DanCoder/0.1",
-            Accept: "text/html,application/json,text/plain",
-          },
-          signal: combineAbortAndTimeout(ctx.abortSignal, 15000),
-        });
+        let res: Response | null = null;
+        for (let hop = 0; hop <= MAX_WEB_FETCH_REDIRECTS; hop++) {
+          const blockedReason = await validateWebFetchUrlWithDns(currentUrl, securityOptions);
+          if (blockedReason) {
+            return { output: blockedReason, isError: true };
+          }
+          res = await proxyFetch(currentUrl, {
+            headers: {
+              "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) DanCoder/0.1",
+              Accept: "text/html,application/json,text/plain",
+            },
+            redirect: "manual",
+            signal,
+          });
+          if (res.status >= 300 && res.status < 400) {
+            const loc = res.headers.get("location");
+            await res.body?.cancel?.().catch(() => {});
+            if (!loc) {
+              return { output: `web_fetch HTTP ${res.status} redirect without Location header for ${currentUrl}`, isError: true };
+            }
+            if (hop >= MAX_WEB_FETCH_REDIRECTS) {
+              return { output: `web_fetch exceeded maximum redirects (${MAX_WEB_FETCH_REDIRECTS}) for ${args.url}`, isError: true };
+            }
+            currentUrl = new URL(loc, currentUrl).toString();
+            continue;
+          }
+          break;
+        }
+        if (!res) {
+          return { output: `web_fetch failed: no response received for ${args.url}`, isError: true };
+        }
         if (!res.ok) {
-          return { output: `web_fetch HTTP ${res.status} for ${args.url}`, isError: true };
+          await res.body?.cancel?.().catch(() => {});
+          return { output: `web_fetch HTTP ${res.status} for ${currentUrl}`, isError: true };
         }
         const ct = res.headers.get("content-type") ?? "";
         const raw = await readResponseTextBounded(res, MAX_WEB_FETCH_BYTES);
@@ -407,7 +537,7 @@ export function createWebTools(searchConfig: WebSearchConfig = {}): ToolDefiniti
           text.length > maxChars
             ? `${text.slice(0, maxChars)}\n... [truncated ${text.length - maxChars} chars]`
             : text;
-        return { output: `URL: ${args.url}\n\n${clipped}` };
+        return { output: `URL: ${currentUrl}\n\n${clipped}` };
       } catch (err) {
         return { output: `web_fetch failed: ${(err as Error).message}`, isError: true };
       }

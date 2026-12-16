@@ -24,6 +24,7 @@ import { HistoryButton } from "./HistoryButton";
 import { ApprovalCard, QuestionCard, TurnChangedFilesCard, UserMessageContent } from "./ChatCards";
 import { SlashCommandCard } from "./SlashCommandCard";
 import { TimelineItemBoundary } from "./TimelineItemBoundary";
+import { TurnElapsedTimer } from "./TurnElapsedTimer";
 import { WelcomeHero } from "./WelcomeEmptyState";
 import {
   extractTurnChangedFiles,
@@ -83,7 +84,7 @@ interface MessageStreamProps {
   wsName: string;
   timeline: TimelineItem[];
   busy: boolean;
-  elapsedSec: number;
+  turnStartedAt?: number; elapsedSec?: number;
   agentStatus: { state: string; step: number };
   latestCheckpoint?: CheckpointEntry;
   pendingApprovalCallIds: Set<string>;
@@ -106,7 +107,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
   wsName,
   timeline,
   busy,
-  elapsedSec,
+  turnStartedAt = 0,
   agentStatus,
   latestCheckpoint,
   pendingApprovalCallIds,
@@ -204,7 +205,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
   // Ctrl+F / Cmd+F opens in-conversation search when messages exist
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f" && timeline.length > 0) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f" && timeline.length > 0 && !(e.target as HTMLElement | null)?.closest?.(".xterm, .cm-editor")) {
         e.preventDefault();
         setSearchOpen(true);
         requestAnimationFrame(() => searchInputRef.current?.focus());
@@ -846,9 +847,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                         ? "正在执行工具..."
                         : "DanCoder 正在思考与生成..."}
               </span>
-              <span className="shrink-0 font-mono text-[11px] text-[var(--dc-muted)] tabular-nums">
-                {elapsedSec.toFixed(1)}s
-              </span>
+              <TurnElapsedTimer startedAt={turnStartedAt} active={busy} />
             </div>
           )}
         </div>

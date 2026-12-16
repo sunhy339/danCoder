@@ -17,12 +17,14 @@ export function getWorkspaceGitSnapshot(cwd: string): WorkspaceGitSnapshot {
       encoding: "utf8",
       timeout: 2500,
       stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
     }).trim();
-    const statusRaw = execFileSync("git", ["status", "--porcelain"], {
+    const statusRaw = execFileSync("git", ["-c", "core.quotepath=false", "status", "--porcelain"], {
       cwd,
       encoding: "utf8",
       timeout: 2500,
       stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
     });
     const fileSignatures = new Map<string, string>();
     const changedFiles: string[] = [];
@@ -50,6 +52,7 @@ export function getWorkspaceGitSnapshot(cwd: string): WorkspaceGitSnapshot {
         timeout: 3000,
         maxBuffer: 256 * 1024,
         stdio: ["ignore", "pipe", "ignore"],
+        windowsHide: true,
       });
       diff = rawDiff.length > 12_000 ? budgetTextValue(rawDiff, 12_000) : rawDiff;
     }
@@ -84,6 +87,7 @@ export function getWorkspaceGitDelta(
       timeout: 3000,
       maxBuffer: 256 * 1024,
       stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
     });
     diff = rawDiff.length > 12_000 ? budgetTextValue(rawDiff, 12_000) : rawDiff;
   } catch {
@@ -104,6 +108,7 @@ export function runShellCommand(
       cwd: opts.cwd,
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
+      detached: !isWin,
     });
 
     const MAX_BUF = 64 * 1024;
@@ -122,13 +127,19 @@ export function runShellCommand(
     const killTree = () => {
       try {
         if (isWin && child.pid) {
-          execFileSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore", timeout: 2000 });
+          execFileSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], {
+            stdio: "ignore",
+            timeout: 2000,
+            windowsHide: true,
+          });
+        } else if (!isWin && child.pid) {
+          process.kill(-child.pid, "SIGKILL");
         } else {
           child.kill("SIGKILL");
         }
       } catch {
         try {
-          child.kill();
+          child.kill("SIGKILL");
         } catch {
           // ignore
         }

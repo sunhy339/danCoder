@@ -4,12 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { proxyFetch, setGlobalProxyUrl } from "../../core/proxyFetch.js";
 import { loadComputerUseConfig, saveComputerUseConfig } from "../../tools/computerUseTool.js";
-import {
-  detectAvailableShells,
-  loadTerminalConfig,
-  saveTerminalConfig,
-  type TerminalShellPref,
-} from "../ptyManager.js";
+import { detectAvailableShells, loadTerminalConfig, saveTerminalConfig, type TerminalShellPref } from "../ptyManager.js";
+import { getPackageVersion } from "../bridgeSecurity.js";
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 import {
   BUILTIN_AGENT_ROLES,
@@ -384,7 +380,7 @@ export async function handleStudioExtrasRoutes(ctx: RouteContext): Promise<boole
 
       // 4. GitHub Releases Update Check
       if (method === "GET" && pathname === "/api/app/check-update") {
-        const currentVersion = "0.1.0";
+        const currentVersion = getPackageVersion(import.meta.url);
         try {
           const resp = await proxyFetch("https://api.github.com/repos/sunhy339/danCoder/releases/latest", {
             headers: {
@@ -481,7 +477,7 @@ export async function handleStudioExtrasRoutes(ctx: RouteContext): Promise<boole
 
         // 2. Git CLI
         try {
-          const gitVer = execFileSync("git", ["--version"], { encoding: "utf8", timeout: 3000 }).trim();
+          const gitVer = execFileSync("git", ["--version"], { encoding: "utf8", timeout: 3000, windowsHide: true }).trim();
           checks.push({ id: "git", label: "Git 版本控制", status: "pass", detail: gitVer });
         } catch {
           checks.push({ id: "git", label: "Git 版本控制", status: "warn", detail: "未检测到 git 命令（分支与 Worktree 功能将受限）" });

@@ -252,7 +252,15 @@ export class BrowserController {
     };
   }
 
+  private async ensureActivePage(signal?: AbortSignal): Promise<Page> {
+    if (signal?.aborted) throw new Error("Browser action aborted.");
+    const page = await this.ensurePage();
+    if (signal?.aborted) throw new Error("Browser action aborted.");
+    return page;
+  }
+
   private async ensurePage(): Promise<Page> {
+    if (!this.enabled) throw new Error("Browser automation is disabled.");
     if (this.page && !this.page.isClosed() && this.browser?.isConnected()) {
       return this.page;
     }
@@ -266,6 +274,10 @@ export class BrowserController {
 
         if (this.cdpUrl) {
           const browser = await chromium.connectOverCDP(this.cdpUrl);
+          if (!this.enabled) {
+            await browser.close().catch(() => {});
+            throw new Error("Browser automation disabled during connect.");
+          }
           this.browser = browser;
           this.isCdpConnection = true;
           const existingContexts = browser.contexts();
@@ -280,16 +292,14 @@ export class BrowserController {
         const fallbackChannel: BrowserChannel = this.channel === "msedge" ? "chrome" : "msedge";
         let browser: Browser;
         try {
-          browser = await chromium.launch({
-            channel: this.channel,
-            headless: this.headless,
-          });
+          browser = await chromium.launch({ channel: this.channel, headless: this.headless });
         } catch {
-          browser = await chromium.launch({
-            channel: fallbackChannel,
-            headless: this.headless,
-          });
+          browser = await chromium.launch({ channel: fallbackChannel, headless: this.headless });
           this.channel = fallbackChannel;
+        }
+        if (!this.enabled) {
+          await browser.close().catch(() => {});
+          throw new Error("Browser automation disabled during launch.");
         }
 
         this.browser = browser;
@@ -318,22 +328,10 @@ export class BrowserController {
     this.isCdpConnection = false;
 
     if (!wasCdp) {
-      try {
-        if (pg && !pg.isClosed()) await pg.close();
-      } catch {
-        // ignore
-      }
-      try {
-        if (ctx) await ctx.close();
-      } catch {
-        // ignore
-      }
+      if (pg && !pg.isClosed()) await pg.close().catch(() => {});
+      if (ctx) await ctx.close().catch(() => {});
     }
-    try {
-      if (b) await b.close();
-    } catch {
-      // ignore
-    }
+    if (b) await b.close().catch(() => {});
   }
 
   async dispose(): Promise<void> {
@@ -356,12 +354,12 @@ export class BrowserController {
         },
         required: ["url"],
       },
-      execute: async (args) => {
+      execute: async (args, ctx) => {
         const checked = validateBrowserNavigationUrl(args.url);
         if (!checked.ok) {
           return { output: checked.error, isError: true };
         }
-        const page = await this.ensurePage();
+        const page = await this.ensureActivePage(ctx.abortSignal);
         await page.goto(checked.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
         const title = await page.title();
         return {
@@ -381,8 +379,8 @@ export class BrowserController {
         type: "object",
         properties: {},
       },
-      execute: async () => {
-        const page = await this.ensurePage();
+      execute: async (_args, ctx) => {
+        const page = await this.ensureActivePage(ctx.abortSignal);
         const title = await page.title();
         const url = page.url();
         const snap = await page.evaluate(() => {
@@ -444,8 +442,8 @@ export class BrowserController {
         },
         required: ["selector"],
       },
-      execute: async (args) => {
-        const page = await this.ensurePage();
+      execute: async (args, ctx) => {
+        const page = await this.ensureActivePage(ctx.abortSignal);
         await page.locator(args.selector).first().click({ timeout: 10_000 });
         const title = await page.title();
         return {
@@ -473,8 +471,8 @@ export class BrowserController {
         },
         required: ["selector", "text"],
       },
-      execute: async (args) => {
-        const page = await this.ensurePage();
+      execute: async (args, ctx) => {
+        const page = await this.ensureActivePage(ctx.abortSignal);
         const loc = page.locator(args.selector).first();
         await loc.fill(args.text, { timeout: 10_000 });
         if (args.submit) {
@@ -500,8 +498,8 @@ export class BrowserController {
           fullPage: { type: "boolean", description: "Capture full scrollable page (default false)" },
         },
       },
-      execute: async (args) => {
-        const page = await this.ensurePage();
+      execute: async (args, ctx) => {
+        const page = await this.ensureActivePage(ctx.abortSignal);
         const shotsDir = path.join(this.workspaceRoot, ".dancoder", "browser-shots");
         fs.mkdirSync(shotsDir, { recursive: true });
         const filename = `shot-${Date.now()}.png`;
@@ -542,8 +540,8 @@ export class BrowserController {
           errorsOnly: { type: "boolean", description: "If true, only return error/warning/pageerror entries" },
         },
       },
-      execute: async (args) => {
-        await this.ensurePage();
+      execute: async (args, ctx) => {
+        await this.ensureActivePage(ctx.abortSignal);
         const limit = args.limit ?? 30;
         const filtered = args.errorsOnly
           ? this.consoleLogs.filter((l) => l.level === "error" || l.level === "warning" || l.level === "pageerror")
@@ -575,8 +573,8 @@ export class BrowserController {
           failedOnly: { type: "boolean", description: "If true, only return HTTP 4xx/5xx responses" },
         },
       },
-      execute: async (args) => {
-        await this.ensurePage();
+      execute: async (args, ctx) => {
+        await this.ensureActivePage(ctx.abortSignal);
         const limit = args.limit ?? 30;
         const filtered = args.failedOnly
           ? this.networkLogs.filter((n) => n.status >= 400)
@@ -607,8 +605,8 @@ export class BrowserController {
         },
         required: ["expression"],
       },
-      execute: async (args) => {
-        const page = await this.ensurePage();
+      execute: async (args, ctx) => {
+        const page = await this.ensureActivePage(ctx.abortSignal);
         const result = await page.evaluate((expr: string) => {
           // eslint-disable-next-line no-eval
           const val = (0, eval)(expr);

@@ -368,7 +368,7 @@ export const InkApp: React.FC<{ controller: AgentController }> = ({ controller }
       return { mode: "file", items: fileCtx.suggestions, replaceStart: fileCtx.tokenStart };
     }
     return { mode: "none", items: [], replaceStart: 0 };
-  }, [input, activePicker, controller.config.workspaceRoot, availableModels]);
+  }, [input, activePicker, providerWizard, controller.config.workspaceRoot, availableModels]);
 
   useEffect(() => {
     setSuggestionIdx(0);

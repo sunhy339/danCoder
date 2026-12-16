@@ -1,4 +1,6 @@
+import os from "node:os";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import {
   createIntegrationCopy,
   initWorkspaceGitRepo,
@@ -11,14 +13,52 @@ import {
 } from "../../workflow/index.js";
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 
-function resolveSafeWorktreePath(workspaceRoot: string, rawPath?: string | null): string {
-  if (!rawPath || !rawPath.trim()) return workspaceRoot;
-  const resolved = path.resolve(workspaceRoot, rawPath.trim());
+function normalizeCmpPath(p: string): string {
+  const resolved = path.resolve(p);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
+
+function isWithinDir(candidate: string, baseDir: string): boolean {
+  const c = normalizeCmpPath(candidate);
+  const b = normalizeCmpPath(baseDir);
+  return c === b || c.startsWith(b + path.sep);
+}
+
+function listRegisteredGitWorktrees(workspaceRoot: string): string[] {
+  try {
+    const out = execFileSync("git", ["worktree", "list", "--porcelain"], {
+      cwd: workspaceRoot,
+      encoding: "utf8",
+      timeout: 2000,
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+    });
+    return out
+      .split(/\r?\n/)
+      .filter((ln) => ln.startsWith("worktree "))
+      .map((ln) => path.resolve(ln.slice("worktree ".length).trim()))
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function resolveSafeWorktreePath(workspaceRoot: string, rawPath?: string | null): string | null {
   const normalizedRoot = path.resolve(workspaceRoot);
-  if (resolved === normalizedRoot || resolved.startsWith(normalizedRoot + path.sep)) {
+  if (!rawPath || !rawPath.trim()) return normalizedRoot;
+  const resolved = path.resolve(normalizedRoot, rawPath.trim());
+  if (isWithinDir(resolved, normalizedRoot)) {
     return resolved;
   }
-  return workspaceRoot;
+  const managedWorktreesDir = path.join(os.homedir(), ".dancoder", "worktrees");
+  if (isWithinDir(resolved, managedWorktreesDir) && normalizeCmpPath(resolved) !== normalizeCmpPath(managedWorktreesDir)) {
+    return resolved;
+  }
+  const registered = listRegisteredGitWorktrees(normalizedRoot);
+  if (registered.some((wt) => isWithinDir(resolved, wt))) {
+    return resolved;
+  }
+  return null;
 }
 
 /**
@@ -32,6 +72,10 @@ export async function handleWorkflowWorktreeRoutes(ctx: RouteContext): Promise<b
   if (method === "GET" && pathname === "/api/workflow/worktree/diff") {
     const requestedPath = parsedUrl.searchParams.get("path");
     const targetDir = resolveSafeWorktreePath(workspaceRoot, requestedPath);
+    if (!targetDir) {
+      sendJson(res, 400, { ok: false, error: "Invalid or out-of-scope worktree path" });
+      return true;
+    }
     const snapshot = inspectWorktreeDiff(targetDir);
     sendJson(res, 200, { ok: true, ...snapshot });
     return true;
@@ -43,6 +87,10 @@ export async function handleWorkflowWorktreeRoutes(ctx: RouteContext): Promise<b
       workspaceRoot,
       typeof body.worktreePath === "string" ? body.worktreePath : "",
     );
+    if (!worktreePath) {
+      sendJson(res, 400, { ok: false, error: "Invalid or out-of-scope worktree path" });
+      return true;
+    }
     const rawCommands = Array.isArray(body.commands) ? (body.commands as Array<Record<string, unknown>>) : [];
     const commands: VerificationCommandSpec[] = rawCommands
       .filter((c) => typeof c?.command === "string" && c.command.trim().length > 0)
@@ -72,9 +120,12 @@ export async function handleWorkflowWorktreeRoutes(ctx: RouteContext): Promise<b
 
   if (method === "POST" && pathname === "/api/workflow/worktree/integrate") {
     const body = await readJsonBody(req);
-    const branches = Array.isArray(body.branches)
-      ? (body.branches as unknown[]).map((b) => String(b ?? "").trim()).filter(Boolean)
-      : [];
+    const rawBranches = Array.isArray(body.branches)
+      ? body.branches
+      : Array.isArray(body.memberBranches)
+        ? body.memberBranches
+        : [];
+    const branches = (rawBranches as unknown[]).map((b) => String(b ?? "").trim()).filter(Boolean);
     if (branches.length === 0) {
       sendJson(res, 400, { ok: false, error: "请至少提供一个待集成的成员分支" });
       return true;
@@ -102,6 +153,10 @@ export async function handleWorkflowWorktreeRoutes(ctx: RouteContext): Promise<b
     const body = await readJsonBody(req);
     const branch = String(body.branch ?? "").trim();
     const worktreePath = resolveSafeWorktreePath(workspaceRoot, typeof body.worktreePath === "string" ? body.worktreePath : "");
+    if (!worktreePath) {
+      sendJson(res, 400, { ok: false, error: "Invalid or out-of-scope worktree path" });
+      return true;
+    }
     if (!branch) {
       sendJson(res, 400, { ok: false, error: "branch is required" });
       return true;
@@ -115,7 +170,11 @@ export async function handleWorkflowWorktreeRoutes(ctx: RouteContext): Promise<b
     const body = await readJsonBody(req);
     const worktreePath = resolveSafeWorktreePath(workspaceRoot, typeof body.worktreePath === "string" ? body.worktreePath : "");
     const branch = typeof body.branch === "string" ? body.branch.trim() : undefined;
-    if (path.resolve(worktreePath) === path.resolve(workspaceRoot)) {
+    if (!worktreePath) {
+      sendJson(res, 400, { ok: false, error: "Invalid or out-of-scope worktree path" });
+      return true;
+    }
+    if (normalizeCmpPath(worktreePath) === normalizeCmpPath(workspaceRoot)) {
       sendJson(res, 400, { ok: false, error: "Refusing to remove the main workspace root" });
       return true;
     }

@@ -5,6 +5,7 @@ import path from "node:path";
 import type { AcpAgentConfig, ImageAttachment, LLMProvider, ToolDefinition } from "../contracts/types.js";
 import { estimateUsageCostUsd } from "../core/costEstimator.js";
 import { recordUsageEntry } from "../core/usageLedger.js";
+import { isCatastrophicCommand } from "../tools/sandbox.js";
 import { AcpClient, AcpTimeoutError, type AcpPromptResult, type AcpSessionUpdateEvent } from "./acpProtocol.js";
 import {
   BUILTIN_ACP_WORKFLOWS,
@@ -87,6 +88,7 @@ export class AcpHarnessManager {
   private readonly sessions = new Map<string, string>(); // agentId -> latest sessionId
   private readonly activeRunControllers = new Map<string, AbortController>();
   private readonly pendingApprovals = new Map<string, (decision: { approved: boolean; note?: string }) => void>();
+  private readonly byokDirs = new Set<string>();
   private readonly store: WorkflowStore;
   private readonly executorRegistry = new NodeExecutorRegistry();
 
@@ -200,6 +202,7 @@ export class AcpHarnessManager {
               { encoding: "utf8", mode: 0o600 },
             );
             byokEnv.CLAUDE_CONFIG_DIR = byokConfigDir;
+            this.byokDirs.add(byokConfigDir);
           } catch {
             // fallback to env-only injection if dir is not writable
           }
@@ -229,6 +232,7 @@ export class AcpHarnessManager {
               mode: 0o600,
             });
             byokEnv.CODEX_HOME = codexHome;
+            this.byokDirs.add(codexHome);
           } catch {
             // fallback to env-only injection if dir is not writable
           }
@@ -511,6 +515,9 @@ export class AcpHarnessManager {
                 loopIteration: iter,
                 loopLastError,
               });
+              if (isCatastrophicCommand(renderedVerifyCmd)) {
+                throw new Error("Loop 节点验证命令命中高危防护规则，已拦截执行");
+              }
               emitProgress(`第 ${iter}/${maxIter} 轮：验证命令 ${renderedVerifyCmd}`, {
                 iteration: iter,
                 maxIterations: maxIter,
@@ -1142,18 +1149,17 @@ export class AcpHarnessManager {
 
     const isWriteCapableNode = (n: AcpWorkflowNode): boolean => {
       const k: AcpWorkflowNodeKind = n.kind ?? "agent";
-      if (k === "loop" || k === "shell") return true;
-      if (k === "agent") {
+      if (k === "loop" || k === "shell" || k === "subworkflow") return true;
+      if (k === "agent" || k === "iteration") {
         const pm = n.permissionMode ?? "workspace-write";
         return pm === "workspace-write" || pm === "auto";
       }
       return false;
     };
 
-    // Event-driven ready-queue DAG scheduler: dispatches downstream nodes the instant their
-    // dependencies settle (eliminating wave-barrier head-of-line blocking) while preserving
-    // same-directory write serialization and bounded cross-node loopback.
-    const inFlight = new Map<string, Promise<AcpNodeRunResult>>();
+    // Event-driven ready-queue DAG scheduler with per-node generation guards against stale loopback results.
+    const nodeGeneration = new Map<string, number>();
+    const inFlight = new Map<string, Promise<{ nodeId: string; gen: number; res: AcpNodeRunResult }>>();
     const activeCwdChains = new Map<string, Promise<unknown>>();
     const executeReadyNode = async (node: AcpWorkflowNode): Promise<AcpNodeRunResult> => {
           const deps = node.dependsOn ?? [];
@@ -1267,6 +1273,8 @@ export class AcpHarnessManager {
     };
 
     const launchNode = (node: AcpWorkflowNode): void => {
+      const gen = nodeGeneration.get(node.id) ?? 0;
+      const flightKey = `${node.id}#${gen}`;
       const isPinned = Boolean(effectivePinnedOutputs && Object.prototype.hasOwnProperty.call(effectivePinnedOutputs, node.id));
       let task: Promise<AcpNodeRunResult>;
       if (!isPinned && isWriteCapableNode(node) && !node.isolateWorktree) {
@@ -1282,9 +1290,9 @@ export class AcpHarnessManager {
           if (activeCwdChains.get(dirKey) === tracked) activeCwdChains.delete(dirKey);
         });
         activeCwdChains.set(dirKey, tracked);
-        inFlight.set(node.id, tracked);
+        inFlight.set(flightKey, tracked.then((res) => ({ nodeId: node.id, gen, res })));
       } else {
-        inFlight.set(node.id, executeReadyNode(node));
+        inFlight.set(flightKey, executeReadyNode(node).then((res) => ({ nodeId: node.id, gen, res })));
       }
     };
 
@@ -1319,9 +1327,12 @@ export class AcpHarnessManager {
       if (inFlight.size === 0) break;
 
       const settled = await Promise.race(
-        [...inFlight.entries()].map(([id, p]) => p.then((res) => ({ id, res }))),
+        [...inFlight.entries()].map(([flightKey, p]) => p.then((payload) => ({ flightKey, ...payload }))),
       );
-      inFlight.delete(settled.id);
+      inFlight.delete(settled.flightKey);
+      if (settled.gen !== (nodeGeneration.get(settled.nodeId) ?? 0)) {
+        continue;
+      }
       const r = settled.res;
       resultsById.set(r.nodeId, r);
       const srcNode = opts.nodes.find((x) => x.id === r.nodeId);
@@ -1375,12 +1386,13 @@ export class AcpHarnessManager {
             const targetName = opts.nodes.find((n) => n.id === targetId)?.name ?? targetId;
             emit({ type: "node_progress", nodeId: condNode.id, message: `触发第 ${usedRounds + 1}/${maxRounds} 轮跨节点打回 → 回到「${targetName}」重新执行`, iteration: usedRounds + 1, maxIterations: maxRounds });
             for (const nid of resetSet) {
+              nodeGeneration.set(nid, (nodeGeneration.get(nid) ?? 0) + 1);
               resultsById.delete(nid);
               outputsById.delete(nid);
               structuredOutputsById.delete(nid);
               if (effectivePinnedOutputs) delete effectivePinnedOutputs[nid];
               const nodeDef = opts.nodes.find((n) => n.id === nid);
-              if (nodeDef && !inFlight.has(nid)) remaining.set(nid, nodeDef);
+              if (nodeDef) remaining.set(nid, nodeDef);
             }
           }
         }
@@ -1411,6 +1423,11 @@ export class AcpHarnessManager {
     const lastDone = [...orderedResults].reverse().find((r) => r.status === "done");
     const totalUsage = orderedResults.reduce((acc, n) => ({ promptTokens: acc.promptTokens + (n.usage?.promptTokens ?? 0), completionTokens: acc.completionTokens + (n.usage?.completionTokens ?? 0), totalTokens: acc.totalTokens + (n.usage?.totalTokens ?? 0), cachedTokens: acc.cachedTokens + (n.usage?.cachedTokens ?? 0) }), { promptTokens: 0, completionTokens: 0, totalTokens: 0, cachedTokens: 0 });
     const totalCostUsd = Number(orderedResults.reduce((sum, n) => sum + (n.costUsd ?? 0), 0).toFixed(6));
+    const hasUnhandledError = orderedResults.some((r) => {
+      if (r.status !== "error") return false;
+      const def = opts.nodes.find((x) => x.id === r.nodeId);
+      return !def?.continueOnError;
+    });
     const report: AcpPipelineRunReport = {
       runId,
       workflowId: opts.workflowId,
@@ -1420,7 +1437,7 @@ export class AcpHarnessManager {
       finalOutput: (endDone ?? lastDone)?.output || undefined,
       createdAt: startMs,
       durationMs: Date.now() - startMs,
-      ok: !orderedResults.some((r) => r.status === "error") && !runAbort.signal.aborted,
+      ok: !hasUnhandledError && remaining.size === 0 && !runAbort.signal.aborted,
       resumeFingerprint: fingerprint,
       inProgress: false,
       ...(totalUsage.totalTokens > 0 ? { totalUsage, totalCostUsd } : {}),
@@ -1481,5 +1498,13 @@ export class AcpHarnessManager {
     }
     this.clients.clear();
     this.sessions.clear();
+    for (const dir of this.byokDirs) {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true });
+      } catch {
+        // best-effort cleanup of temp BYOK credential dirs
+      }
+    }
+    this.byokDirs.clear();
   }
 }

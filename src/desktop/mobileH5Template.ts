@@ -463,8 +463,8 @@ export function renderMobileH5Html(): string {
   </div>
 
   <script>
-    const params = new URLSearchParams(location.search);
-    const token = params.get("token") || "";
+    const params = new URLSearchParams(location.search); const token = params.get("token") || "";
+    if (params.has("token") && typeof history !== "undefined" && history.replaceState) { params.delete("token"); history.replaceState(null, "", location.pathname + (params.toString() ? "?" + params.toString() : "") + location.hash); }
     const withToken = (url) => token ? url + (url.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(token) : url;
 
     const screens = {
@@ -645,7 +645,7 @@ export function renderMobileH5Html(): string {
     }
 
     function esc(s) {
-      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
     }
 
     function fmtRelTime(ts) {
@@ -824,7 +824,7 @@ export function renderMobileH5Html(): string {
       return { summary: text, raw: null };
     }
     function formatUserBubbleHtml(raw) {
-      const safe = escHtml(String(raw || ""));
+      const safe = esc(String(raw || ""));
       return safe
         .replace(/(^|\\s)@(?:skill|mcp):([a-zA-Z0-9._-]+)/g, '$1<span class="mention-chip">@$2</span>')
         .replace(/^(\\/(?:mcp:)?[a-zA-Z0-9._-]+)(?=$|\\s)/, '<span class="mention-chip">$1</span>');

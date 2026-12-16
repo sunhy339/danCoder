@@ -44,12 +44,29 @@ let controller = null;
 let shuttingDown = false;
 let isQuitting = false;
 let sleepBlockerId = null;
+const preventSleepSources = new Set();
+
+function assertTrustedSender(event) {
+  const baseUrl = bridgeHandle?.url;
+  const senderUrl = event?.senderFrame?.url || event?.sender?.getURL?.() || "";
+  if (!baseUrl || !senderUrl.startsWith(baseUrl)) {
+    throw new Error("Untrusted IPC sender");
+  }
+}
+
+function handleTrustedIpc(channel, handler) {
+  ipcMain.handle(channel, (event, ...args) => {
+    assertTrustedSender(event);
+    return handler(event, ...args);
+  });
+}
 
 const petController = createPetWindowController({
   getBridgeUrl: () => bridgeHandle?.url || null,
   getMainWindow: () => mainWindow,
   ensureTray: () => ensureTray(),
   updateTrayMenu: () => updateTrayMenu(),
+  assertTrustedSender,
 });
 
 function showOrCreateMainWindow() {
@@ -206,6 +223,28 @@ function createMainWindow(url) {
     return { action: "deny" };
   });
 
+  win.webContents.on("will-attach-webview", (event, webPreferences, params) => {
+    delete webPreferences.preload;
+    delete webPreferences.preloadURL;
+    webPreferences.nodeIntegration = false;
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
+    const src = typeof params?.src === "string" ? params.src : "";
+    if (src && !/^https?:\/\//i.test(src)) {
+      event.preventDefault();
+    }
+  });
+
+  win.webContents.on("will-navigate", (event, navUrl) => {
+    const allowedPrefix = bridgeHandle?.url || url;
+    if (!navUrl.startsWith(allowedPrefix)) {
+      event.preventDefault();
+      if (/^https?:\/\//i.test(navUrl)) {
+        void shell.openExternal(navUrl);
+      }
+    }
+  });
+
   win.on("close", (e) => {
     const petCfg = readPetConfigSync();
     const petRunning = petController.isAlive();
@@ -227,7 +266,7 @@ function createMainWindow(url) {
 }
 
 function registerIpcHandlers() {
-  ipcMain.handle("dancoder:pick-folder", async () => {
+  handleTrustedIpc("dancoder:pick-folder", async () => {
     const res = await dialog.showOpenDialog(mainWindow ?? undefined, {
       title: "选择项目文件夹",
       properties: ["openDirectory"],
@@ -238,7 +277,7 @@ function registerIpcHandlers() {
     return res.filePaths[0];
   });
 
-  ipcMain.handle("dancoder:set-titlebar-theme", (_event, dark) => {
+  handleTrustedIpc("dancoder:set-titlebar-theme", (_event, dark) => {
     if (
       process.platform !== "darwin" &&
       mainWindow &&
@@ -252,8 +291,14 @@ function registerIpcHandlers() {
     }
   });
 
-  ipcMain.handle("dancoder:set-prevent-sleep", (_event, enabled) => {
+  handleTrustedIpc("dancoder:set-prevent-sleep", (_event, enabled, source = "general") => {
+    const key = typeof source === "string" && source.trim() ? source.trim() : "general";
     if (enabled) {
+      preventSleepSources.add(key);
+    } else {
+      preventSleepSources.delete(key);
+    }
+    if (preventSleepSources.size > 0) {
       if (sleepBlockerId === null || !powerSaveBlocker.isStarted(sleepBlockerId)) {
         sleepBlockerId = powerSaveBlocker.start("prevent-app-suspension");
       }
@@ -266,7 +311,7 @@ function registerIpcHandlers() {
     return false;
   });
 
-  ipcMain.handle("dancoder:get-auto-launch", () => {
+  handleTrustedIpc("dancoder:get-auto-launch", () => {
     try {
       return Boolean(app.getLoginItemSettings().openAtLogin);
     } catch {
@@ -274,7 +319,7 @@ function registerIpcHandlers() {
     }
   });
 
-  ipcMain.handle("dancoder:set-auto-launch", (_event, enabled) => {
+  handleTrustedIpc("dancoder:set-auto-launch", (_event, enabled) => {
     try {
       app.setLoginItemSettings({ openAtLogin: Boolean(enabled) });
       return Boolean(app.getLoginItemSettings().openAtLogin);
@@ -283,7 +328,7 @@ function registerIpcHandlers() {
     }
   });
 
-  ipcMain.handle("dancoder:clipboard-read", async () => {
+  handleTrustedIpc("dancoder:clipboard-read", async () => {
     try {
       const text = await clipboard.readText();
       return typeof text === "string" ? text : "";
@@ -292,7 +337,7 @@ function registerIpcHandlers() {
     }
   });
 
-  ipcMain.handle("dancoder:clipboard-write", async (_event, text) => {
+  handleTrustedIpc("dancoder:clipboard-write", async (_event, text) => {
     try {
       await clipboard.writeText(typeof text === "string" ? text : String(text ?? ""));
       return true;
@@ -301,7 +346,7 @@ function registerIpcHandlers() {
     }
   });
 
-  ipcMain.handle("dancoder:clipboard-read-image", async () => {
+  handleTrustedIpc("dancoder:clipboard-read-image", async () => {
     try {
       // Legacy Electron (< 45) sync API
       if (typeof clipboard.readImage === "function") {
@@ -356,7 +401,7 @@ function registerIpcHandlers() {
   });
 
   // Ultra-lightweight clipboard preview (no PNG/base64 encoding) for real-time live polling
-  ipcMain.handle("dancoder:clipboard-preview", async () => {
+  handleTrustedIpc("dancoder:clipboard-preview", async () => {
     try {
       // Legacy Electron (< 45)
       if (typeof clipboard.availableFormats === "function" && typeof clipboard.readImage === "function") {
@@ -391,12 +436,12 @@ function registerIpcHandlers() {
 
   petController.registerIpcHandlers();
 
-  ipcMain.handle("dancoder:show-main-window", () => {
+  handleTrustedIpc("dancoder:show-main-window", () => {
     showOrCreateMainWindow();
     return true;
   });
 
-  ipcMain.handle("dancoder:quit-app", () => {
+  handleTrustedIpc("dancoder:quit-app", () => {
     isQuitting = true;
     app.quit();
     return true;
@@ -438,11 +483,34 @@ app.on("before-quit", (e) => {
   } catch {
     // ignore
   }
+  if (sleepBlockerId !== null && powerSaveBlocker.isStarted(sleepBlockerId)) {
+    try {
+      powerSaveBlocker.stop(sleepBlockerId);
+    } catch {
+      // ignore
+    }
+  }
+  sleepBlockerId = null;
+  preventSleepSources.clear();
+  if (tray) {
+    try {
+      tray.destroy();
+    } catch {
+      // ignore
+    }
+    tray = null;
+  }
   if (!shuttingDown && (bridgeHandle || controller)) {
     e.preventDefault();
-    void shutdownBackend().finally(() => {
+    let finished = false;
+    const finishQuit = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(quitTimer);
       app.quit();
-    });
+    };
+    const quitTimer = setTimeout(finishQuit, 3000);
+    void shutdownBackend().finally(finishQuit);
   }
 });
 

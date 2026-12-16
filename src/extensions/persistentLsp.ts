@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { z } from "zod";
 import type { LspServerConfig, ToolDefinition } from "../contracts/types.js";
 import { resolveSafePath } from "../tools/sandbox.js";
+import { attachBoundedStderr, buildSafeSpawnSpec } from "./winSpawnHelper.js";
 
 function killLspProcessTree(proc: ChildProcessWithoutNullStreams | null): void {
   if (!proc) return;
@@ -27,134 +28,17 @@ function killLspProcessTree(proc: ChildProcessWithoutNullStreams | null): void {
   }
 }
 
-export interface LspLocation {
-  file: string;
-  line: number; // 1-based
-  column: number; // 1-based
-  preview?: string;
-}
-
-export interface LspDiagnosticItem {
-  file: string;
-  line: number;
-  column: number;
-  severity: "error" | "warning" | "info";
-  message: string;
-  code?: string;
-  preview?: string;
-}
-
-export interface LspTextEdit {
-  startLine: number; // 1-based
-  startCol: number; // 1-based
-  endLine: number; // 1-based
-  endCol: number; // 1-based
-  newText: string;
-}
-
-export interface LspFileEdits {
-  file: string; // workspace-relative
-  absPath: string;
-  edits: LspTextEdit[];
-}
-
-export interface LspRenameResult {
-  engine: string;
-  applied: boolean;
-  dryRun: boolean;
-  totalEdits: number;
-  files: Array<{ file: string; editCount: number; previewLines: string[] }>;
-  error?: string;
-}
-
-export interface LspSymbolItem {
-  name: string;
-  kind: string;
-  file: string;
-  line: number; // 1-based
-  endLine?: number; // 1-based
-  containerName?: string;
-}
-
-const LSP_SYMBOL_KIND_MAP: Record<number, string> = {
-  1: "file",
-  2: "module",
-  3: "namespace",
-  4: "package",
-  5: "class",
-  6: "method",
-  7: "property",
-  8: "field",
-  9: "constructor",
-  10: "enum",
-  11: "interface",
-  12: "function",
-  13: "variable",
-  14: "constant",
-  15: "string",
-  16: "number",
-  17: "boolean",
-  18: "array",
-  19: "object",
-  20: "key",
-  21: "null",
-  22: "enumMember",
-  23: "struct",
-  24: "event",
-  25: "operator",
-  26: "typeParameter",
-};
-
-const DEFAULT_LSP_SERVERS: LspServerConfig[] = [
-  {
-    languageId: "typescript",
-    extensions: [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"],
-    command: "typescript-language-server",
-    args: ["--stdio"],
-  },
-  {
-    languageId: "python",
-    extensions: [".py"],
-    command: "pyright-langserver",
-    args: ["--stdio"],
-  },
-  {
-    languageId: "go",
-    extensions: [".go"],
-    command: "gopls",
-    args: [],
-  },
-  {
-    languageId: "rust",
-    extensions: [".rs"],
-    command: "rust-analyzer",
-    args: [],
-  },
-  {
-    languageId: "cpp",
-    extensions: [".c", ".h", ".cpp", ".hpp", ".cc", ".cxx"],
-    command: "clangd",
-    args: [],
-  },
-  {
-    languageId: "java",
-    extensions: [".java"],
-    command: "jdtls",
-    args: [],
-  },
-  {
-    languageId: "csharp",
-    extensions: [".cs"],
-    command: "csharp-ls",
-    args: [],
-  },
-  {
-    languageId: "lua",
-    extensions: [".lua"],
-    command: "lua-language-server",
-    args: [],
-  },
-];
+import {
+  DEFAULT_LSP_SERVERS,
+  LSP_SYMBOL_KIND_MAP,
+  type LspDiagnosticItem,
+  type LspFileEdits,
+  type LspLocation,
+  type LspRenameResult,
+  type LspSymbolItem,
+  type LspTextEdit,
+} from "./lspTypes.js";
+export type { LspDiagnosticItem, LspFileEdits, LspLocation, LspRenameResult, LspSymbolItem, LspTextEdit };
 
 function readLinePreview(absPath: string, line1Based: number): string {
   try {
@@ -199,32 +83,29 @@ export class StdioLspClient {
 
     this.startingPromise = (async () => {
       try {
-        const useCmdShim =
-          process.platform === "win32" &&
-          (!path.isAbsolute(this.config.command) || /\.(?:cmd|bat)$/i.test(this.config.command));
-        const rawArgs = this.config.args ?? [];
-        const child = spawn(
-          useCmdShim ? "cmd.exe" : this.config.command,
-          useCmdShim ? ["/d", "/s", "/c", this.config.command, ...rawArgs] : rawArgs,
-          {
-            cwd: this.workspaceRoot,
-            stdio: ["pipe", "pipe", "pipe"],
-            windowsHide: true,
-          },
-        );
-        this.proc = child;
-
-        child.stdin.on("error", () => {
-          // Prevent unhandled EPIPE if LSP server closes early
+        const spec = buildSafeSpawnSpec(this.config.command, this.config.args ?? []);
+        const child = spawn(spec.file, spec.args, {
+          cwd: this.workspaceRoot,
+          stdio: ["pipe", "pipe", "pipe"],
+          windowsHide: true,
+          windowsVerbatimArguments: spec.windowsVerbatimArguments,
         });
+        this.proc = child;
+        attachBoundedStderr(child.stderr, 4096);
+
+        child.stdin.on("error", () => {});
         child.stdout.on("data", (chunk: Buffer) => this.onData(chunk));
         child.on("error", () => {
           this.failed = true;
           this.rejectAll(new Error(`LSP server "${this.config.command}" failed to start.`));
         });
         child.on("exit", () => {
-          this.initialized = false;
-          this.proc = null;
+          if (this.proc === child) {
+            this.initialized = false;
+            this.proc = null;
+          }
+          this.openedDocs.clear();
+          this.flushDiagWaiters();
           this.rejectAll(new Error(`LSP server "${this.config.command}" exited.`));
         });
 
@@ -267,6 +148,11 @@ export class StdioLspClient {
   }
 
   private onData(chunk: Buffer): void {
+    const MAX_LSP_BUF_BYTES = 16 * 1024 * 1024;
+    if (this.readBuf.length + chunk.length > MAX_LSP_BUF_BYTES) {
+      this.readBuf = Buffer.alloc(0);
+      return;
+    }
     this.readBuf = Buffer.concat([this.readBuf, chunk]);
     while (true) {
       const headerEnd = this.readBuf.indexOf("\r\n\r\n");
@@ -278,6 +164,10 @@ export class StdioLspClient {
         continue;
       }
       const contentLen = Number(match[1]);
+      if (!Number.isFinite(contentLen) || contentLen < 0 || contentLen > MAX_LSP_BUF_BYTES) {
+        this.readBuf = Buffer.alloc(0);
+        break;
+      }
       const msgStart = headerEnd + 4;
       if (this.readBuf.length < msgStart + contentLen) break;
 
@@ -628,10 +518,21 @@ export class StdioLspClient {
     return out;
   }
 
+  private flushDiagWaiters(): void {
+    for (const [uri, waiters] of this.diagWaiters) {
+      const cached = this.diagnosticsByUri.get(uri) ?? [];
+      for (const resolve of waiters) resolve(cached);
+    }
+    this.diagWaiters.clear();
+  }
+
   dispose(): void {
     const proc = this.proc;
     this.proc = null;
     this.initialized = false;
+    this.openedDocs.clear();
+    this.readBuf = Buffer.alloc(0);
+    this.flushDiagWaiters();
     if (proc) {
       try {
         if (proc.stdin.writable) {

@@ -69,9 +69,9 @@ export const MobileConnectView: React.FC = () => {
   };
 
   useEffect(() => {
-    const desk = (window as unknown as { dancoderDesktop?: { setPreventSleep?: (v: boolean) => Promise<boolean> } }).dancoderDesktop;
+    const desk = window.dancoderDesktop;
     if (desk?.setPreventSleep) {
-      void desk.setPreventSleep(Boolean(status?.tunnelRunning && sshPreventSleep));
+      void desk.setPreventSleep(Boolean(status?.tunnelRunning && sshPreventSleep), "mobile");
     }
   }, [status?.tunnelRunning, sshPreventSleep]);
 

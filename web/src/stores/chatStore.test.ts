@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ChatStore } from "./chatStore";
+import { ChatStore, shallowEqual } from "./chatStore";
 import type { AppState } from "../types";
 
 function makeAppState(overrides?: Partial<AppState>): AppState {
@@ -353,5 +353,28 @@ describe("Block 6: Frontend ChatStore & Authoritative State Sync", () => {
     );
     expect(sealedTool?.kind === "tool" && sealedTool.status).toBe("error");
     expect(sealedTool?.kind === "tool" && sealedTool.output).toContain("[Interrupted]");
+  });
+
+  it("scopes queuedSteers and resetStreamCursors(sid) per session without wiping other sessions", () => {
+    const store = new ChatStore();
+    store.applyAuthoritativeState(makeAppState({ sessionId: "sess_a", timeline: [] }));
+    store.setQueuedSteers([
+      { id: "qa", sessionId: "sess_a", text: "steer A" },
+      { id: "qb", sessionId: "sess_b", text: "steer B" },
+    ]);
+    store.applyServerEvent({ type: "text_delta", sessionId: "sess_a", delta: "A1" });
+    store.applyServerEvent({ type: "text_delta", sessionId: "sess_b", delta: "B1" });
+
+    store.markImmediateStop();
+    expect(store.getSnapshot().queuedSteers).toEqual([{ id: "qb", sessionId: "sess_b", text: "steer B" }]);
+
+    // Background sess_b cursor must survive sess_a reset
+    store.applyServerEvent({ type: "text_delta", sessionId: "sess_b", delta: "B2" });
+    const tlB = store.getSnapshot().timelinesBySession["sess_b"] ?? [];
+    expect(tlB).toHaveLength(1);
+    expect(tlB[0]?.kind === "assistant" && tlB[0].text).toBe("B1B2");
+
+    expect(shallowEqual({ a: 1, b: "x" }, { a: 1, b: "x" })).toBe(true);
+    expect(shallowEqual({ a: 1, b: "x" }, { a: 1, b: "y" })).toBe(false);
   });
 });

@@ -150,14 +150,14 @@ export function handleConfigCommand(ctx: ControllerCommandContext, arg: string):
       "Current Runtime Settings:",
       `  maxContextTokens      : ${effectiveMaxCtx.toLocaleString()} (for model "${ctx.config.model}"; micro-compact @ 65% = ${microTokens.toLocaleString()}, full-compact @ ${Math.round(ctx.config.compactThresholdRatio * 100)}% = ${fullTokens.toLocaleString()})`,
       `  compactThresholdRatio : ${ctx.config.compactThresholdRatio} (${Math.round(ctx.config.compactThresholdRatio * 100)}%)`,
-      `  maxStepsPerTurn       : ${ctx.config.maxStepsPerTurn}`,
+      `  maxStepsPerTurn       : ${ctx.config.maxStepsPerTurn}${ctx.config.maxStepsPerTurn === 0 ? " (unlimited)" : ""}`,
       `  toolTimeoutMs         : ${ctx.config.toolTimeoutMs}ms (${(ctx.config.toolTimeoutMs / 1000).toFixed(1)}s)`,
       `  toolOutputMaxLines    : ${ctx.config.toolOutputMaxLines}`,
       `  toolOutputMaxBytes    : ${ctx.config.toolOutputMaxBytes} bytes`,
       `  dockerImage           : ${ctx.config.dockerImage}`,
       `  model / effort        : ${ctx.config.model} / ${ctx.config.reasoningEffort}`,
       `  fastModel             : ${ctx.config.fastModel ?? "(inherit main model)"}`,
-      `  fallbackModel         : ${ctx.config.fallbackModel ?? "(auto: fastModel if set)"}`,
+      `  fallbackModel         : ${ctx.config.fallbackModel ?? "(disabled)"}`,
       `  autoVerify            : ${ctx.config.autoVerify ? "on" : "off"}`,
       `  streamIdleTimeoutMs   : ${ctx.config.streamIdleTimeoutMs ?? 90000}ms`,
       `  maxConcurrentSubagents: ${ctx.config.maxConcurrentSubagents ?? 4}`,
@@ -277,12 +277,12 @@ export function handleConfigCommand(ctx: ControllerCommandContext, arg: string):
       displayVal = `${rounded} (${Math.round(rounded * 100)}%)`;
     } else if (canonical === "maxStepsPerTurn") {
       const n = Math.round(Number(rawVal));
-      if (!Number.isFinite(n) || n < 1 || n > 200) {
-        return `Invalid maxStepsPerTurn "${rawVal}". Must be between 1 and 200.`;
+      if (!Number.isFinite(n) || n < 0 || n > 200) {
+        return `Invalid maxStepsPerTurn "${rawVal}". Must be between 0 (unlimited) and 200.`;
       }
       ctx.config.maxStepsPerTurn = n;
       patch.maxStepsPerTurn = n;
-      displayVal = String(n);
+      displayVal = n === 0 ? "0 (unlimited)" : String(n);
     } else if (canonical === "toolTimeoutMs") {
       const n = parseShorthandInt(rawVal);
       if (!Number.isFinite(n) || n < 1000 || n > 600_000) {

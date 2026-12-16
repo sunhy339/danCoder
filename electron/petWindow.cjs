@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { BrowserWindow, dialog, globalShortcut, ipcMain, screen } = require("electron");
+const { BrowserWindow, dialog, globalShortcut, ipcMain, screen, shell } = require("electron");
 
 const PET_COLLAPSED_W = 128;
 const PET_COLLAPSED_H = 136;
@@ -167,6 +167,21 @@ function createPetWindowController(host) {
     });
 
     win.setAlwaysOnTop(true, "floating");
+    win.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
+      if (/^https?:\/\//i.test(targetUrl)) {
+        void shell.openExternal(targetUrl);
+      }
+      return { action: "deny" };
+    });
+    win.webContents.on("will-navigate", (event, navUrl) => {
+      const allowedPrefix = host.getBridgeUrl() || bridgeUrl;
+      if (!navUrl.startsWith(allowedPrefix)) {
+        event.preventDefault();
+        if (/^https?:\/\//i.test(navUrl)) {
+          void shell.openExternal(navUrl);
+        }
+      }
+    });
     win.on("closed", () => {
       stopDragLoop(false);
       if (petWindow === win) {
@@ -209,15 +224,24 @@ function createPetWindowController(host) {
     }
   }
 
+  function dispatchPetSummon(win, tab) {
+    const emit = () => {
+      if (isAlive() && petWindow === win) {
+        win.webContents.send("dancoder:pet-summon", { tab });
+      }
+    };
+    if (win.webContents.isLoading()) {
+      win.webContents.once("did-finish-load", emit);
+    } else {
+      setTimeout(emit, 60);
+    }
+  }
+
   function summon(tab = "quick") {
     const win = createWindow();
     if (!win) return;
     setExpandedState(true);
-    setTimeout(() => {
-      if (isAlive()) {
-        petWindow.webContents.send("dancoder:pet-summon", { tab });
-      }
-    }, 60);
+    dispatchPetSummon(win, tab);
   }
 
   function registerHotkey() {
@@ -233,23 +257,28 @@ function createPetWindowController(host) {
           return;
         }
         setExpandedState(true);
-        setTimeout(() => {
-          if (isAlive()) {
-            petWindow.webContents.send("dancoder:pet-summon", { tab: "quick" });
-          }
-        }, 60);
+        dispatchPetSummon(win, "quick");
       });
     } catch {
       // ignore shortcut collision with other apps
     }
   }
 
+  function handleTrusted(channel, handler) {
+    ipcMain.handle(channel, (event, ...args) => {
+      if (typeof host.assertTrustedSender === "function") {
+        host.assertTrustedSender(event);
+      }
+      return handler(event, ...args);
+    });
+  }
+
   function registerIpcHandlers() {
-    ipcMain.handle("dancoder:pet-get-enabled", () => {
+    handleTrusted("dancoder:pet-get-enabled", () => {
       return Boolean(readPetConfigSync().enabled);
     });
 
-    ipcMain.handle("dancoder:pet-set-enabled", (_event, enabled) => {
+    handleTrusted("dancoder:pet-set-enabled", (_event, enabled) => {
       const next = Boolean(enabled);
       writePetConfigSync({ enabled: next });
       if (next) {
@@ -262,19 +291,19 @@ function createPetWindowController(host) {
       return next;
     });
 
-    ipcMain.handle("dancoder:pet-set-expanded", (_event, expanded, w, h) => {
+    handleTrusted("dancoder:pet-set-expanded", (_event, expanded, w, h) => {
       return setExpandedState(Boolean(expanded), w, h);
     });
 
-    ipcMain.handle("dancoder:pet-start-drag", () => {
+    handleTrusted("dancoder:pet-start-drag", () => {
       return startDragLoop();
     });
 
-    ipcMain.handle("dancoder:pet-stop-drag", () => {
+    handleTrusted("dancoder:pet-stop-drag", () => {
       return { moved: stopDragLoop(true) };
     });
 
-    ipcMain.handle("dancoder:pet-move-by", (_event, dx, dy) => {
+    handleTrusted("dancoder:pet-move-by", (_event, dx, dy) => {
       if (!isAlive()) return false;
       const cur = petWindow.getBounds();
       const next = clampRectToWorkArea(cur.x + dx, cur.y + dy, petTargetW, petTargetH);
@@ -284,7 +313,7 @@ function createPetWindowController(host) {
       return true;
     });
 
-    ipcMain.handle("dancoder:pet-save-position", () => {
+    handleTrusted("dancoder:pet-save-position", () => {
       if (!isAlive()) return false;
       const cur = petWindow.getBounds();
       const collapsedX = (petAnchorRight ?? cur.x + cur.width) - PET_COLLAPSED_W;
@@ -293,7 +322,7 @@ function createPetWindowController(host) {
       return true;
     });
 
-    ipcMain.handle("dancoder:pick-pet-skin", async () => {
+    handleTrusted("dancoder:pick-pet-skin", async () => {
       const mainWin = host.getMainWindow();
       const parent = mainWin && !mainWin.isDestroyed() ? mainWin : isAlive() ? petWindow : undefined;
       const res = await dialog.showOpenDialog(parent, {

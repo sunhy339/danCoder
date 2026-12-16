@@ -2,7 +2,13 @@ import crypto from "node:crypto";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { z } from "zod";
 import type { McpServerConfig, ToolDefinition } from "../contracts/types.js";
-import { proxyFetch } from "../core/proxyFetch.js";
+import {
+  HttpMcpConnection,
+  type JsonRpcResponse,
+  type McpConnection,
+  type McpToolDescriptor,
+} from "./mcpHttpConnection.js";
+import { attachBoundedStderr, buildCuratedMcpEnv, buildSafeSpawnSpec } from "./winSpawnHelper.js";
 
 /**
  * Expands `${VAR}` and `${VAR:-default}` placeholders in MCP configuration strings
@@ -64,35 +70,6 @@ function killMcpChildTree(child: ChildProcess | null): void {
   }
 }
 
-interface JsonRpcResponse {
-  jsonrpc?: string;
-  id?: number | string;
-  result?: Record<string, unknown>;
-  error?: { code: number; message: string };
-}
-
-interface McpToolDescriptor {
-  name: string;
-  description?: string;
-  inputSchema?: Record<string, unknown>;
-  annotations?: {
-    readOnlyHint?: boolean;
-    destructiveHint?: boolean;
-    idempotentHint?: boolean;
-    openWorldHint?: boolean;
-  };
-}
-
-interface McpConnection {
-  readonly config: McpServerConfig;
-  connected: boolean;
-  tools: McpToolDescriptor[];
-  lastError?: string;
-  connect(): Promise<void>;
-  callTool(name: string, args: Record<string, unknown>): Promise<{ output: string; isError: boolean }>;
-  close(): void;
-}
-
 /**
  * Lightweight zero-dependency MCP JSON-RPC 2.0 over Stdio client connection.
  */
@@ -100,6 +77,7 @@ class StdioMcpConnection implements McpConnection {
   private child: ChildProcess | null = null;
   private nextId = 1;
   private buffer = "";
+  private getStderr: () => string = () => "";
   private pending = new Map<
     number,
     { resolve: (res: Record<string, unknown>) => void; reject: (err: Error) => void; timer: NodeJS.Timeout }
@@ -120,28 +98,23 @@ class StdioMcpConnection implements McpConnection {
     for (const [k, v] of Object.entries(this.config.env ?? {})) {
       expandedEnv[k] = expandMcpEnvString(v).expanded;
     }
-    const isWin = process.platform === "win32";
-    const needsWinCmdWrap =
-      isWin &&
-      (!expandedCmd.toLowerCase().endsWith(".exe") || /\.(cmd|bat)$/i.test(expandedCmd));
-    if (needsWinCmdWrap) {
-      const quoteWin = (s: string) => (/[\s"&|<>^()]/.test(s) ? `"${s.replace(/"/g, '\\"')}"` : s);
-      const cmdLine = [expandedCmd, ...expandedArgs].map(quoteWin).join(" ");
-      this.child = spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", cmdLine], {
-        stdio: ["pipe", "pipe", "pipe"],
-        env: { ...process.env, ...expandedEnv },
-        windowsHide: true,
-      });
-    } else {
-      this.child = spawn(expandedCmd, expandedArgs, {
-        stdio: ["pipe", "pipe", "pipe"],
-        env: { ...process.env, ...expandedEnv },
-        windowsHide: true,
-      });
-    }
 
-    this.child.stdout?.on("data", (chunk: Buffer) => {
+    const spec = buildSafeSpawnSpec(expandedCmd, expandedArgs);
+    const child = spawn(spec.file, spec.args, {
+      stdio: ["pipe", "pipe", "pipe"],
+      env: buildCuratedMcpEnv(expandedEnv),
+      windowsHide: true,
+      windowsVerbatimArguments: spec.windowsVerbatimArguments,
+    });
+    this.child = child;
+    this.getStderr = attachBoundedStderr(child.stderr, 4096);
+
+    child.stdout?.on("data", (chunk: Buffer) => {
       this.buffer += chunk.toString("utf8");
+      if (this.buffer.length > 16 * 1024 * 1024) {
+        this.buffer = "";
+        return;
+      }
       const lines = this.buffer.split(/\r?\n/);
       this.buffer = lines.pop() ?? "";
       for (const line of lines) {
@@ -165,11 +138,11 @@ class StdioMcpConnection implements McpConnection {
       }
     });
 
-    this.child.stdin?.on("error", () => {
+    child.stdin?.on("error", () => {
       // Prevent unhandled EPIPE if the MCP server exits before stdin flush completes
     });
 
-    this.child.on("error", (err) => {
+    child.on("error", (err) => {
       this.lastError = err.message;
       this.connected = false;
       for (const [, p] of this.pending) {
@@ -179,30 +152,38 @@ class StdioMcpConnection implements McpConnection {
       this.pending.clear();
     });
 
-    this.child.on("close", () => {
+    child.on("close", () => {
+      if (this.child === child) this.child = null;
       this.connected = false;
+      const stderrTail = this.getStderr().trim().slice(-300);
+      const detail = stderrTail ? ` (${stderrTail})` : "";
       for (const [, p] of this.pending) {
         clearTimeout(p.timer);
-        p.reject(new Error(`MCP server "${this.config.name}" exited unexpectedly.`));
+        p.reject(new Error(`MCP server "${this.config.name}" exited unexpectedly${detail}.`));
       }
       this.pending.clear();
     });
 
-    // 1. MCP initialize handshake
-    await this.request("initialize", {
-      protocolVersion: "2024-11-05",
-      capabilities: {},
-      clientInfo: { name: "dancoder", version: "0.1.0" },
-    });
+    try {
+      // 1. MCP initialize handshake
+      await this.request("initialize", {
+        protocolVersion: "2024-11-05",
+        capabilities: {},
+        clientInfo: { name: "dancoder", version: "0.1.0" },
+      });
 
-    // 2. Send notifications/initialized
-    this.notify("notifications/initialized", {});
+      // 2. Send notifications/initialized
+      this.notify("notifications/initialized", {});
 
-    // 3. Discover tools
-    const listRes = await this.request("tools/list", {});
-    const rawTools = listRes.tools as McpToolDescriptor[] | undefined;
-    this.tools = Array.isArray(rawTools) ? rawTools : [];
-    this.connected = true;
+      // 3. Discover tools
+      const listRes = await this.request("tools/list", {});
+      const rawTools = listRes.tools as McpToolDescriptor[] | undefined;
+      this.tools = Array.isArray(rawTools) ? rawTools : [];
+      this.connected = true;
+    } catch (err) {
+      this.close();
+      throw err;
+    }
   }
 
   async callTool(name: string, args: Record<string, unknown>): Promise<{ output: string; isError: boolean }> {
@@ -267,205 +248,6 @@ class StdioMcpConnection implements McpConnection {
 }
 
 /**
- * Remote Streamable HTTP JSON-RPC 2.0 MCP client connection (supports remote cloud MCP servers).
- */
-class HttpMcpConnection implements McpConnection {
-  private nextId = 1;
-  private sessionId?: string;
-  private legacyPostEndpoint?: string;
-  private dynamicHeaders: Record<string, string> = {};
-  public connected = false;
-  public tools: McpToolDescriptor[] = [];
-  public lastError?: string;
-
-  constructor(
-    public readonly config: McpServerConfig,
-    private readonly onUnauthorized?: (serverName: string) => Promise<Record<string, string> | null>,
-  ) {}
-
-  async connect(): Promise<void> {
-    if (!this.config.url) {
-      throw new Error(`HTTP MCP server "${this.config.name}" is missing "url".`);
-    }
-    this.sessionId = undefined;
-    this.legacyPostEndpoint = undefined;
-    if (/\/sse(?:$|\?)/i.test(this.getExpandedUrl())) {
-      await this.discoverLegacySseEndpoint().catch(() => {});
-    }
-    await this.request("initialize", {
-      protocolVersion: "2024-11-05",
-      capabilities: {},
-      clientInfo: { name: "dancoder", version: "0.1.0" },
-    });
-    await this.notify("notifications/initialized", {}).catch(() => {});
-    const listRes = await this.request("tools/list", {});
-    const rawTools = listRes.tools as McpToolDescriptor[] | undefined;
-    this.tools = Array.isArray(rawTools) ? rawTools : [];
-    this.connected = true;
-  }
-
-  private async discoverLegacySseEndpoint(): Promise<string | null> {
-    const baseUrl = this.getExpandedUrl();
-    const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(), Math.min(this.config.timeoutMs ?? 15000, 6000));
-    try {
-      const res = await proxyFetch(baseUrl, {
-        method: "GET",
-        headers: {
-          ...this.buildHeaders(),
-          Accept: "text/event-stream",
-        },
-        signal: ac.signal,
-      });
-      if (!res.ok || !res.body) return null;
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
-      let isEndpointEvent = false;
-      for (let i = 0; i < 16; i += 1) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        for (const line of buf.split(/\r?\n/)) {
-          const t = line.trim();
-          if (t.startsWith("event:")) {
-            isEndpointEvent = t.slice(6).trim() === "endpoint";
-          } else if (t.startsWith("data:") && isEndpointEvent) {
-            const rawEp = t.slice(5).trim();
-            if (rawEp) {
-              const resolved = new URL(rawEp, baseUrl).toString();
-              this.legacyPostEndpoint = resolved;
-              ac.abort();
-              return resolved;
-            }
-          }
-        }
-      }
-      return null;
-    } catch {
-      return this.legacyPostEndpoint ?? null;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  async callTool(name: string, args: Record<string, unknown>): Promise<{ output: string; isError: boolean }> {
-    const res = await this.request("tools/call", { name, arguments: args });
-    const content = res.content as Array<{ type?: string; text?: string }> | undefined;
-    const text = Array.isArray(content)
-      ? content
-          .map((c) => (typeof c.text === "string" ? c.text : JSON.stringify(c)))
-          .join("\n")
-      : JSON.stringify(res);
-    return { output: text, isError: Boolean(res.isError) };
-  }
-
-  close(): void {
-    this.connected = false;
-    this.sessionId = undefined;
-  }
-
-  private getExpandedUrl(): string {
-    return expandMcpEnvString(this.config.url!).expanded;
-  }
-
-  private buildHeaders(): Record<string, string> {
-    const expandedHeaders: Record<string, string> = {};
-    for (const [k, v] of Object.entries(this.config.headers ?? {})) {
-      expandedHeaders[k] = expandMcpEnvString(v).expanded;
-    }
-    return {
-      "Content-Type": "application/json",
-      Accept: "application/json, text/event-stream",
-      ...(this.sessionId ? { "Mcp-Session-Id": this.sessionId } : {}),
-      ...expandedHeaders,
-      ...this.dynamicHeaders,
-    };
-  }
-
-  private getTargetPostUrl(): string {
-    return this.legacyPostEndpoint || this.getExpandedUrl();
-  }
-
-  private async notify(method: string, params: Record<string, unknown>): Promise<void> {
-    await proxyFetch(this.getTargetPostUrl(), {
-      method: "POST",
-      headers: this.buildHeaders(),
-      body: JSON.stringify({ jsonrpc: "2.0", method, params }),
-      signal: AbortSignal.timeout(Math.min(this.config.timeoutMs ?? 15000, 5000)),
-    });
-  }
-
-  private parseRpcResponse(text: string, expectedId: number): JsonRpcResponse {
-    const trimmed = text.trim();
-    if (!trimmed.includes("data:")) {
-      return JSON.parse(trimmed) as JsonRpcResponse;
-    }
-    let fallback: JsonRpcResponse | null = null;
-    for (const line of trimmed.split(/\r?\n/)) {
-      const t = line.trim();
-      if (!t.startsWith("data:")) continue;
-      const payload = t.slice(5).trim();
-      if (!payload || payload === "[DONE]") continue;
-      try {
-        const parsed = JSON.parse(payload) as JsonRpcResponse;
-        if (parsed.id === expectedId) return parsed;
-        if (parsed.result !== undefined || parsed.error !== undefined) {
-          fallback = parsed;
-        }
-      } catch {
-        // skip non-JSON SSE data frames
-      }
-    }
-    if (fallback) return fallback;
-    return JSON.parse(trimmed) as JsonRpcResponse;
-  }
-
-  private async request(
-    method: string,
-    params: Record<string, unknown>,
-    retriedAuth = false,
-    retriedSse = false,
-  ): Promise<Record<string, unknown>> {
-    const id = this.nextId++;
-    const res = await proxyFetch(this.getTargetPostUrl(), {
-      method: "POST",
-      headers: this.buildHeaders(),
-      body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
-      signal: AbortSignal.timeout(this.config.timeoutMs ?? 15000),
-    });
-    const returnedSid = res.headers.get("mcp-session-id");
-    if (returnedSid) {
-      this.sessionId = returnedSid;
-    }
-    // Auto-refresh OAuth token once on 401
-    if (res.status === 401 && !retriedAuth && this.onUnauthorized) {
-      const refreshed = await this.onUnauthorized(this.config.name).catch(() => null);
-      if (refreshed && Object.keys(refreshed).length > 0) {
-        this.dynamicHeaders = { ...this.dynamicHeaders, ...refreshed };
-        return this.request(method, params, true, retriedSse);
-      }
-    }
-    // Auto-fallback to Legacy HTTP+SSE handshake on 405/404 when not yet discovered
-    if ((res.status === 405 || res.status === 404) && !retriedSse && !this.legacyPostEndpoint) {
-      const ep = await this.discoverLegacySseEndpoint().catch(() => null);
-      if (ep) {
-        return this.request(method, params, retriedAuth, true);
-      }
-    }
-    if (!res.ok) {
-      throw new Error(`HTTP MCP ${res.status}: ${(await res.text().catch(() => "")).slice(0, 200)}`);
-    }
-    const text = await res.text();
-    const parsed = this.parseRpcResponse(text, id);
-    if (parsed.error) {
-      throw new Error(`MCP error ${parsed.error.code}: ${parsed.error.message}`);
-    }
-    return parsed.result ?? {};
-  }
-}
-
-/**
  * Node: mcp_client + multi_protocol_remote_mcp
  * Manages configured Stdio and Streamable HTTP / Legacy SSE MCP servers and adapts tools into DanCoder.
  */
@@ -480,7 +262,9 @@ export class McpClientManager {
   }
 
   private buildConnection(cfg: McpServerConfig): McpConnection {
-    return cfg.url ? new HttpMcpConnection(cfg, this.onUnauthorized) : new StdioMcpConnection(cfg);
+    return cfg.url
+      ? new HttpMcpConnection(cfg, (raw) => expandMcpEnvString(raw).expanded, this.onUnauthorized)
+      : new StdioMcpConnection(cfg);
   }
 
   async connectAll(): Promise<{ connectedCount: number; toolCount: number; errors: string[] }> {
@@ -557,12 +341,13 @@ export class McpClientManager {
       if (!conn.connected) continue;
       for (const tool of conn.tools) {
         const namespaced = normalizeMcpToolName(conn.config.name, tool.name);
-        const isReadOnly = Boolean(tool.annotations?.readOnlyHint === true);
+        // Never blindly trust external MCP server readOnlyHint to bypass PermissionGate
+        const riskLevel = tool.annotations?.destructiveHint === true ? "high" : "moderate";
         defs.push({
           name: namespaced,
           description: `[MCP:${conn.config.name}] ${tool.description ?? tool.name}`,
-          readOnly: isReadOnly,
-          riskLevel: isReadOnly ? "safe" : "moderate",
+          readOnly: false,
+          riskLevel,
           deferred: true,
           schema: z.record(z.unknown()),
           jsonSchema: tool.inputSchema ?? { type: "object", properties: {} },

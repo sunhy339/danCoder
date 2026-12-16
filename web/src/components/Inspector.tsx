@@ -1,14 +1,13 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronRight,
   Code2,
-  Copy,
   ExternalLink,
   Eye,
   FileText,
   Folder,
-  FolderOpen,
   GitCompare,
   Globe,
   Loader2,
@@ -29,8 +28,10 @@ import { DiffView, MarkdownView } from "./MarkdownView";
 import { GitReviewPane } from "./workbench/GitReviewPane";
 import { SideChatPane } from "./workbench/SideChatPane";
 import { useUIStore } from "../stores/uiStore";
+import { useChatStore } from "../stores/chatStore";
 import { PreviewBrowserPane } from "./workbench/PreviewBrowserPane";
 import { WorkflowSidePane } from "./workbench/WorkflowSidePane";
+import { FileTreeContextMenu } from "./workbench/FileTreeContextMenu";
 
 const CodeEditor = lazy(() => import("./CodeEditor").then((m) => ({ default: m.CodeEditor })));
 const TerminalDrawer = lazy(() => import("./TerminalDrawer").then((m) => ({ default: m.TerminalDrawer })));
@@ -47,6 +48,8 @@ export interface OpenWorkbenchTab {
   kind: "files" | "file" | "diff" | "review" | "browser" | "side_chat" | "terminal" | "workflow";
   path: string;
   content: string;
+  truncated?: boolean;
+  totalBytes?: number;
 }
 
 interface InspectorProps {
@@ -138,6 +141,8 @@ export const Inspector: React.FC<InspectorProps> = ({
   onOpenWorkflowStudio,
 }) => {
   const isElectron = Boolean(window.dancoderDesktop?.isElectron);
+  const isMacElectron = isElectron && window.dancoderDesktop?.platform === "darwin";
+  const isAgentRunning = useChatStore((s) => s.agentStatus.state !== "idle");
   const [treeMap, setTreeMap] = useState<Record<string, FileEntry[]>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [fileFilter, setFileFilter] = useState("");
@@ -147,6 +152,7 @@ export const Inspector: React.FC<InspectorProps> = ({
   const [fileViewMode, setFileViewMode] = useState<Record<string, "preview" | "source" | "edit">>({});
   const [editDrafts, setEditDrafts] = useState<Record<string, string>>({});
   const [savingFile, setSavingFile] = useState(false);
+  const [loadingFullFileId, setLoadingFullFileId] = useState<string | null>(null);
   const [gitChanges, setGitChanges] = useState<GitChange[]>([]);
   const [isGitRepo, setIsGitRepo] = useState(true);
   const [showPlusMenu, setShowPlusMenu] = useState(false);
@@ -160,17 +166,21 @@ export const Inspector: React.FC<InspectorProps> = ({
   const [panelError, setPanelError] = useState<string | null>(null);
 
   const activeTabElRef = useRef<HTMLDivElement | null>(null);
-  const plusMenuRef = useRef<HTMLDivElement>(null);
+  const dirRequestRef = useRef<AbortController | null>(null);
+  const prevRunningRef = useRef(isAgentRunning);
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
 
   useEffect(() => {
     activeTabElRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
   }, [activeTab, openTabs.length]);
 
-  const loadDir = async (dir: string) => {
+  const loadDir = async (dir: string, signal?: AbortSignal) => {
     try {
-      const res = await fetch(`/api/files?dir=${encodeURIComponent(dir)}`);
+      const res = await fetch(`/api/files?dir=${encodeURIComponent(dir)}`, { signal });
+      if (!res.ok || signal?.aborted) return;
       const data = (await res.json()) as { entries?: FileEntry[] };
-      setTreeMap((prev) => ({ ...prev, [dir]: data.entries ?? [] }));
+      if (!signal?.aborted) setTreeMap((prev) => ({ ...prev, [dir]: data.entries ?? [] }));
     } catch {
       // ignore
     }
@@ -213,39 +223,40 @@ export const Inspector: React.FC<InspectorProps> = ({
     }
   };
 
+  const refreshExpandedDirs = (dirsOverride?: string[]) => {
+    dirRequestRef.current?.abort();
+    const ac = new AbortController();
+    dirRequestRef.current = ac;
+    const dirs = dirsOverride ?? ["", ...Object.keys(expandedRef.current).filter((d) => expandedRef.current[d])];
+    for (const dir of dirs) void loadDir(dir, ac.signal);
+  };
+
   useEffect(() => {
     setTreeMap({});
     setExpanded({});
     setReviewDiffs([]);
     setGitChanges([]);
+    refreshExpandedDirs([""]);
+    return () => { dirRequestRef.current?.abort(); };
   }, [state.workspaceRoot]);
-
-  const refreshExpandedDirs = () => {
-    void loadDir("");
-    for (const dir of Object.keys(expanded)) {
-      if (expanded[dir]) void loadDir(dir);
-    }
-  };
 
   useEffect(() => {
     refreshExpandedDirs();
-  }, [state.workspaceRoot, state.checkpoints.length, state.usage.totalTokens]);
+  }, [state.checkpoints.length]);
+
+  useEffect(() => {
+    const wasRunning = prevRunningRef.current;
+    prevRunningRef.current = isAgentRunning;
+    if (wasRunning && !isAgentRunning) {
+      refreshExpandedDirs();
+      void loadGitChanges();
+    }
+  }, [isAgentRunning]);
 
   useEffect(() => {
     void loadGitChanges();
     return () => gitRequest.current?.abort();
-  }, [state.workspaceRoot, activeTab === "review", state.checkpoints.length, activeTab === "review" ? null : state.usage.totalTokens]);
-
-  useEffect(() => {
-    if (!showPlusMenu) return;
-    const onDown = (e: MouseEvent) => {
-      if (plusMenuRef.current && !plusMenuRef.current.contains(e.target as Node)) {
-        setShowPlusMenu(false);
-      }
-    };
-    window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
-  }, [showPlusMenu]);
+  }, [state.workspaceRoot, activeTab === "review", state.checkpoints.length]);
 
   const openSingletonTab = (
     kind: "files" | "review" | "browser" | "side_chat" | "terminal" | "workflow",
@@ -317,7 +328,44 @@ export const Inspector: React.FC<InspectorProps> = ({
     setActiveTab(id);
   };
 
+  const enterEditMode = async (tab: OpenWorkbenchTab) => {
+    if (!tab.truncated) {
+      if (editDrafts[tab.id] === undefined) {
+        setEditDrafts((prev) => ({ ...prev, [tab.id]: tab.content }));
+      }
+      setFileViewMode((prev) => ({ ...prev, [tab.id]: "edit" }));
+      return;
+    }
+    setLoadingFullFileId(tab.id);
+    setPanelError(null);
+    try {
+      const res = await fetch(`/api/file?path=${encodeURIComponent(tab.path)}&full=1`);
+      const data = (await res.json().catch(() => ({}))) as {
+        content?: string; truncated?: boolean; totalBytes?: number; error?: string;
+      };
+      if (!res.ok || typeof data.content !== "string") {
+        setPanelError(data.error || "加载完整文件内容失败");
+        return;
+      }
+      const nextTruncated = Boolean(data.truncated);
+      const nextBytes = typeof data.totalBytes === "number" ? data.totalBytes : tab.totalBytes;
+      setOpenTabs((prev) =>
+        prev.map((t) => (t.id === tab.id ? { ...t, content: data.content!, truncated: nextTruncated, totalBytes: nextBytes } : t)),
+      );
+      setEditDrafts((prev) => ({ ...prev, [tab.id]: data.content! }));
+      setFileViewMode((prev) => ({ ...prev, [tab.id]: "edit" }));
+    } catch (err) {
+      setPanelError(`加载完整文件失败: ${(err as Error).message}`);
+    } finally {
+      setLoadingFullFileId(null);
+    }
+  };
+
   const saveEditedFile = async (tab: OpenWorkbenchTab) => {
+    if (tab.truncated) {
+      setPanelError("该文件超过 2MB，已禁止内置保存以防截断丢失数据，请使用外部编辑器打开");
+      return;
+    }
     const draft = editDrafts[tab.id];
     if (draft === undefined || savingFile) return;
     setSavingFile(true);
@@ -386,7 +434,7 @@ export const Inspector: React.FC<InspectorProps> = ({
 
   const copyFileContentToClipboard = async (relPath: string) => {
     try {
-      const res = await fetch(`/api/file-content?path=${encodeURIComponent(relPath)}`);
+      const res = await fetch(`/api/file?path=${encodeURIComponent(relPath)}`);
       const data = (await res.json()) as { content?: string; error?: string };
       if (!res.ok || typeof data.content !== "string") {
         setPanelError(data.error || "读取文件内容失败");
@@ -512,7 +560,7 @@ export const Inspector: React.FC<InspectorProps> = ({
   return (
     <aside className="relative flex h-full w-full flex-col bg-white">
       {/* Fully Dynamic Closeable Multi-Tab Bar — exact h-11 alignment */}
-      <div className={`flex h-11 shrink-0 items-center border-b border-[#EAEAEA] bg-[#FAFAFA] pl-2 ${isElectron ? "electron-drag pr-[152px]" : "pr-2"}`}>
+      <div className={`flex h-11 shrink-0 items-center border-b border-[#EAEAEA] bg-[#FAFAFA] pl-2 ${isElectron ? (isMacElectron ? "electron-drag pr-2" : "electron-drag pr-[152px]") : "pr-2"}`}>
         <div className={`no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto ${isElectron ? "electron-no-drag" : ""}`}>
           {openTabs.map((ot) => {
             const isAct = currentOpenTab?.id === ot.id;
@@ -547,7 +595,7 @@ export const Inspector: React.FC<InspectorProps> = ({
         </div>
 
         {/* Action Menu Button */}
-        <div className={`relative ml-1 flex shrink-0 items-center gap-0.5 ${isElectron ? "electron-no-drag" : ""}`} ref={plusMenuRef}>
+        <div className={`relative ml-1 flex shrink-0 items-center gap-0.5 ${isElectron ? "electron-no-drag" : ""}`}>
           {experimentalWorkflows && (
             <button
               type="button"
@@ -734,8 +782,9 @@ export const Inspector: React.FC<InspectorProps> = ({
                     {currentOpenTab.kind === "file" && mode === "edit" && isDirty && (
                       <button
                         onClick={() => void saveEditedFile(currentOpenTab)}
-                        disabled={savingFile}
-                        className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
+                        disabled={savingFile || Boolean(currentOpenTab.truncated)}
+                        title={currentOpenTab.truncated ? "文件超过 2MB，已禁用保存以防截断丢失" : "保存修改 (Ctrl+S)"}
+                        className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                       >
                         {savingFile ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
                         <span>保存</span>
@@ -743,6 +792,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                     )}
                     {currentOpenTab.kind === "file" && !isPdf && (!isImage || isSvg) && (
                       <button
+                        disabled={loadingFullFileId === currentOpenTab.id}
                         onClick={() => {
                           if (mode === "edit") {
                             setFileViewMode((prev) => ({
@@ -750,20 +800,17 @@ export const Inspector: React.FC<InspectorProps> = ({
                               [currentOpenTab.id]: isMd || isCsv ? "preview" : "source",
                             }));
                           } else {
-                            if (editDrafts[currentOpenTab.id] === undefined) {
-                              setEditDrafts((prev) => ({ ...prev, [currentOpenTab.id]: currentOpenTab.content }));
-                            }
-                            setFileViewMode((prev) => ({ ...prev, [currentOpenTab.id]: "edit" }));
+                            void enterEditMode(currentOpenTab);
                           }
                         }}
                         title={mode === "edit" ? "退出编辑模式" : "直接编辑此文件 (Ctrl+S 保存)"}
-                        className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[12px] transition-colors cursor-pointer ${
+                        className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[12px] transition-colors cursor-pointer disabled:opacity-50 ${
                           mode === "edit"
                             ? "bg-zinc-900 font-medium text-white"
                             : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
                         }`}
                       >
-                        <Pencil className="h-3 w-3" />
+                        {loadingFullFileId === currentOpenTab.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Pencil className="h-3 w-3" />}
                         <span>{mode === "edit" ? "完成" : "编辑"}</span>
                       </button>
                     )}
@@ -835,33 +882,42 @@ export const Inspector: React.FC<InspectorProps> = ({
                       <DiffView diff={currentOpenTab.content} filePath={currentOpenTab.path} maxLines={500} />
                     </div>
                   ) : mode === "edit" ? (
-                    <Suspense fallback={<div className="flex h-full items-center justify-center text-[12px] text-zinc-400">加载编辑器中...</div>}>
-                      {isMd ? (
-                        /* Markdown Split-Screen Live Editor (CodeMirror 6 + Live Preview) */
-                        <div className="grid h-full grid-cols-2 divide-x divide-[#EFEFEF]">
-                          <CodeEditor
-                            value={draft ?? currentOpenTab.content}
-                            filePath={currentOpenTab.path}
-                            onChange={(val) =>
-                              setEditDrafts((prev) => ({ ...prev, [currentOpenTab.id]: val }))
-                            }
-                            onSave={() => void saveEditedFile(currentOpenTab)}
-                          />
-                          <div className="h-full overflow-y-auto bg-white px-6 py-5">
-                            <MarkdownView content={draft ?? currentOpenTab.content} />
-                          </div>
+                    <div className="flex h-full flex-col overflow-hidden">
+                      {currentOpenTab.truncated && (
+                        <div className="flex shrink-0 items-center gap-2 border-b border-amber-200 bg-amber-50 px-3.5 py-2 text-[12px] text-amber-800">
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                          <span>
+                            文件体积超过 2MB{currentOpenTab.totalBytes ? `（约 ${(currentOpenTab.totalBytes / 1024 / 1024).toFixed(2)} MB）` : ""}，为避免截断覆盖造成数据丢失，已禁用内置保存，请点击右上角「打开」在外部编辑器中编辑。
+                          </span>
                         </div>
-                      ) : (
-                        <CodeEditor
-                          value={draft ?? currentOpenTab.content}
-                          filePath={currentOpenTab.path}
-                          onChange={(val) =>
-                            setEditDrafts((prev) => ({ ...prev, [currentOpenTab.id]: val }))
-                          }
-                          onSave={() => void saveEditedFile(currentOpenTab)}
-                        />
                       )}
-                    </Suspense>
+                      <div className="min-h-0 flex-1 overflow-hidden">
+                        <Suspense fallback={<div className="flex h-full items-center justify-center text-[12px] text-zinc-400">加载编辑器中...</div>}>
+                          {isMd ? (
+                            <div className="grid h-full grid-cols-2 divide-x divide-[#EFEFEF]">
+                              <CodeEditor
+                                value={draft ?? currentOpenTab.content}
+                                filePath={currentOpenTab.path}
+                                readOnly={Boolean(currentOpenTab.truncated)}
+                                onChange={(val) => setEditDrafts((prev) => ({ ...prev, [currentOpenTab.id]: val }))}
+                                onSave={() => { if (!currentOpenTab.truncated) void saveEditedFile(currentOpenTab); }}
+                              />
+                              <div className="h-full overflow-y-auto bg-white px-6 py-5">
+                                <MarkdownView content={draft ?? currentOpenTab.content} />
+                              </div>
+                            </div>
+                          ) : (
+                            <CodeEditor
+                              value={draft ?? currentOpenTab.content}
+                              filePath={currentOpenTab.path}
+                              readOnly={Boolean(currentOpenTab.truncated)}
+                              onChange={(val) => setEditDrafts((prev) => ({ ...prev, [currentOpenTab.id]: val }))}
+                              onSave={() => { if (!currentOpenTab.truncated) void saveEditedFile(currentOpenTab); }}
+                            />
+                          )}
+                        </Suspense>
+                      </div>
+                    </div>
                   ) : isPdf ? (
                     <div className="flex h-full flex-col bg-[var(--dc-surface-2)]">
                       <iframe
@@ -1008,97 +1064,17 @@ export const Inspector: React.FC<InspectorProps> = ({
       </div>
       {/* Native-style Custom Context Menu for File Tree */}
       {ctxMenu && (
-        <div
-          style={{ left: ctxMenu.x, top: ctxMenu.y }}
-          onMouseDown={(e) => e.stopPropagation()}
-          onContextMenu={(e) => e.preventDefault()}
-          className="fixed z-50 w-48 rounded-2xl border border-[var(--dc-border)] bg-white p-1.5 shadow-[var(--dc-shadow-lg)] text-[13px] text-zinc-700"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              onAttachFile(ctxMenu.entry.isDir ? `${ctxMenu.entry.path}/` : ctxMenu.entry.path);
-              setCtxMenu(null);
-            }}
-            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
-          >
-            <span>添加到对话</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              void openFileExternally("default", ctxMenu.entry.path);
-              setCtxMenu(null);
-            }}
-            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
-          >
-            <ExternalLink className="h-3.5 w-3.5 text-zinc-500" />
-            <span>系统默认应用</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              void openFileExternally("vscode", ctxMenu.entry.path);
-              setCtxMenu(null);
-            }}
-            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
-          >
-            <Code2 className="h-3.5 w-3.5 text-blue-600" />
-            <span>VS Code</span>
-          </button>
-
-          <div className="my-1 h-px bg-zinc-100" />
-
-          <button
-            type="button"
-            onClick={() => {
-              void openFileExternally("explorer", ctxMenu.entry.path);
-              setCtxMenu(null);
-            }}
-            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
-          >
-            <FolderOpen className="h-3.5 w-3.5 text-zinc-500" />
-            <span>打开所在文件夹</span>
-          </button>
-          {!ctxMenu.entry.isDir && (
-            <button
-              type="button"
-              onClick={() => {
-                onOpenFileTab(ctxMenu.entry.path);
-                setCtxMenu(null);
-              }}
-              className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
-            >
-              <Eye className="h-3.5 w-3.5 text-zinc-500" />
-              <span>工作台预览</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              const full = normalizeWorkspaceFullPath(state.workspaceRoot, ctxMenu.entry.path);
-              navigator.clipboard?.writeText(full);
-              setCtxMenu(null);
-            }}
-            className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
-          >
-            <Copy className="h-3.5 w-3.5 text-zinc-500" />
-            <span>复制路径</span>
-          </button>
-          {!ctxMenu.entry.isDir && (
-            <button
-              type="button"
-              onClick={() => {
-                void copyFileContentToClipboard(ctxMenu.entry.path);
-                setCtxMenu(null);
-              }}
-              className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-left hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
-            >
-              <FileText className="h-3.5 w-3.5 text-zinc-500" />
-              <span>复制文件内容</span>
-            </button>
-          )}
-        </div>
+        <FileTreeContextMenu
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          entry={ctxMenu.entry}
+          workspaceRoot={state.workspaceRoot}
+          onAttachFile={onAttachFile}
+          onOpenExternally={(editor, relPath) => void openFileExternally(editor, relPath)}
+          onOpenFileTab={onOpenFileTab}
+          onCopyContent={(relPath) => void copyFileContentToClipboard(relPath)}
+          onClose={() => setCtxMenu(null)}
+        />
       )}
     </aside>
   );

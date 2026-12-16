@@ -34,6 +34,8 @@ export const PreviewBrowserPane: React.FC<PreviewBrowserPaneProps> = ({
   const [browserRefreshKey, setBrowserRefreshKey] = useState(0);
   const webviewRef = useRef<ElectronWebviewElement | null>(null);
   const lastInitialUrlRef = useRef(initialUrl);
+  const onTitleChangeRef = useRef(onTitleChange);
+  onTitleChangeRef.current = onTitleChange;
 
   const navigate = (rawTarget: string) => {
     const resolved = resolveBrowserTarget(rawTarget);
@@ -72,7 +74,7 @@ export const PreviewBrowserPane: React.FC<PreviewBrowserPaneProps> = ({
     };
     const onTitle = (e: Event) => {
       const title = (e as unknown as { title?: string }).title?.trim();
-      if (title && onTitleChange) onTitleChange(title);
+      if (title) onTitleChangeRef.current?.(title);
     };
     wv.addEventListener("did-navigate", onNav);
     wv.addEventListener("did-navigate-in-page", onNav);
@@ -82,7 +84,7 @@ export const PreviewBrowserPane: React.FC<PreviewBrowserPaneProps> = ({
       wv.removeEventListener("did-navigate-in-page", onNav);
       wv.removeEventListener("page-title-updated", onTitle);
     };
-  }, [isElectron, browserUrl, browserRefreshKey, onTitleChange]);
+  }, [isElectron, browserUrl, browserRefreshKey]);
 
   const handleBack = () => {
     const wv = webviewRef.current;
@@ -204,14 +206,29 @@ export const PreviewBrowserPane: React.FC<PreviewBrowserPaneProps> = ({
             src={browserUrl.startsWith("/") ? `${window.location.origin}${browserUrl}` : browserUrl}
             className="h-full w-full flex-1 bg-white"
           />
-        ) : (
-          <iframe
-            key={`${browserUrl}:${browserRefreshKey}`}
-            src={browserUrl}
-            title="DanCoder Preview Browser"
-            className="h-full w-full flex-1 border-0 bg-white"
-          />
-        )
+        ) : (() => {
+          const isLocalPreview = (() => {
+            if (/^\/(?:api\/preview|workspace-preview)\//i.test(browserUrl)) return true;
+            try {
+              const parsed = new URL(browserUrl, window.location.origin);
+              return (
+                parsed.origin === window.location.origin &&
+                /^\/(?:api\/preview|workspace-preview)\//i.test(parsed.pathname)
+              );
+            } catch {
+              return false;
+            }
+          })();
+          return (
+            <iframe
+              key={`${browserUrl}:${browserRefreshKey}`}
+              src={browserUrl}
+              title="DanCoder Preview Browser"
+              sandbox={isLocalPreview ? "allow-scripts allow-forms allow-popups" : undefined}
+              className="h-full w-full flex-1 border-0 bg-white"
+            />
+          );
+        })()
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
           <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--dc-surface-2)] text-[var(--dc-muted)]">

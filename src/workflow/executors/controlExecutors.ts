@@ -86,7 +86,28 @@ export function registerControlExecutors(registry: NodeExecutorRegistry, depsHos
       if (relCheck.startsWith("..") || path.isAbsolute(relCheck)) {
         throw new Error(`End 节点输出路径不允许越出工作区：${outRel}`);
       }
+      const realRoot = fs.realpathSync(depsHost.workspaceRoot);
+      const isInsideRealRoot = (candidate: string): boolean => {
+        const rel = path.relative(realRoot, candidate);
+        return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+      };
+      // Walk up to deepest existing ancestor and verify realpath does not escape workspace via symlink
+      let probe = path.dirname(targetPath);
+      while (!fs.existsSync(probe)) {
+        const parent = path.dirname(probe);
+        if (parent === probe) break;
+        probe = parent;
+      }
+      if (fs.existsSync(probe) && !isInsideRealRoot(fs.realpathSync(probe))) {
+        throw new Error(`End 节点输出路径通过符号链接越出工作区：${outRel}`);
+      }
+      if (fs.existsSync(targetPath) && fs.lstatSync(targetPath).isSymbolicLink()) {
+        throw new Error(`End 节点拒绝写入符号链接目标：${outRel}`);
+      }
       fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+      if (!isInsideRealRoot(fs.realpathSync(path.dirname(targetPath)))) {
+        throw new Error(`End 节点输出父目录越出工作区：${outRel}`);
+      }
       fs.writeFileSync(targetPath, finalOutput, "utf8");
       fileNote = `\n\n[已写入文件: ${outRel}]`;
     }
@@ -135,11 +156,21 @@ export function registerControlExecutors(registry: NodeExecutorRegistry, depsHos
       } else if (mode === "not_equals") {
         matched = targetVal.trim().toLowerCase() !== pattern.toLowerCase();
       } else if (mode === "gt") {
-        matched = Number(targetVal.trim()) > Number(pattern);
+        const raw = targetVal.trim();
+        const n = Number(raw);
+        const p = Number(pattern);
+        matched = raw !== "" && Number.isFinite(n) && Number.isFinite(p) && n > p;
       } else if (mode === "lt") {
-        matched = Number(targetVal.trim()) < Number(pattern);
+        const raw = targetVal.trim();
+        const n = Number(raw);
+        const p = Number(pattern);
+        matched = raw !== "" && Number.isFinite(n) && Number.isFinite(p) && n < p;
       } else if (mode === "regex") {
-        matched = new RegExp(pattern, "i").test(targetVal);
+        try {
+          matched = new RegExp(pattern, "i").test(targetVal);
+        } catch (err) {
+          throw new Error(`Condition 节点正则表达式无效 ("${pattern}"): ${(err as Error).message}`);
+        }
       }
     }
     const branchResult: "true" | "false" = matched ? "true" : "false";

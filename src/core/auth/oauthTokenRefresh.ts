@@ -105,15 +105,52 @@ export async function fetchGitHubLogin(
   }
 }
 
+type ResolvedOfficialToken = { token: string; baseUrl: string; extraHeaders?: Record<string, string> };
+
+/** Per-store single-flight refresh lock to prevent concurrent refresh-token rotation races. */
+const inFlightRefreshes = new WeakMap<
+  OAuthCredentialStore,
+  Map<OfficialAuthProviderId, Promise<ResolvedOfficialToken>>
+>();
+
+function getStoreRefreshMap(
+  store: OAuthCredentialStore,
+): Map<OfficialAuthProviderId, Promise<ResolvedOfficialToken>> {
+  let map = inFlightRefreshes.get(store);
+  if (!map) {
+    map = new Map();
+    inFlightRefreshes.set(store, map);
+  }
+  return map;
+}
+
 /**
  * Resolves a fresh bearer token + baseUrl for an OfficialAuthProviderId,
- * proactively refreshing expired OAuth or Copilot session tokens.
+ * proactively refreshing expired OAuth or Copilot session tokens with single-flight locking.
  */
 export async function resolveFreshOfficialToken(
   providerId: OfficialAuthProviderId,
   store: OAuthCredentialStore = defaultOAuthStore,
   proxy?: { proxyMode?: ProxyMode; proxyUrl?: string },
-): Promise<{ token: string; baseUrl: string; extraHeaders?: Record<string, string> }> {
+): Promise<ResolvedOfficialToken> {
+  const lockMap = getStoreRefreshMap(store);
+  const existing = lockMap.get(providerId);
+  if (existing) return existing;
+
+  const task = resolveFreshOfficialTokenUncached(providerId, store, proxy).finally(() => {
+    if (lockMap.get(providerId) === task) {
+      lockMap.delete(providerId);
+    }
+  });
+  lockMap.set(providerId, task);
+  return task;
+}
+
+async function resolveFreshOfficialTokenUncached(
+  providerId: OfficialAuthProviderId,
+  store: OAuthCredentialStore,
+  proxy?: { proxyMode?: ProxyMode; proxyUrl?: string },
+): Promise<ResolvedOfficialToken> {
   const cred = store.get(providerId);
   if (!cred?.accessToken) {
     throw new Error(`尚未登录 ${DISPLAY_NAMES[providerId]}，请先在「设置 → 官方账号」中完成授权。`);

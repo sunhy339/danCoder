@@ -1,10 +1,10 @@
-import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { CalendarClock, PanelLeft, PanelRight, Settings, Smartphone, Store, Terminal, Workflow, X } from "lucide-react";
 import { Toaster } from "sonner";
 import { InlineFeedbackBanner } from "./components/ui/ConfirmModal";
 import type { AppNotification, AppState, ImageChip, TimelineItem, WorkspaceEntry } from "./types";
-import { chatStore, useChatStore } from "./stores/chatStore";
+import { chatStore, useChatStore, type QueuedSteerItem } from "./stores/chatStore";
 import { useUIStore } from "./stores/uiStore";
 import { useWorkbenchStore } from "./stores/workbenchStore";
 import { useWorkflowLiveStore } from "./stores/workflowLiveStore";
@@ -17,8 +17,9 @@ import { applyGeneralPrefsToDom, playSoftNotificationTone, type GeneralPrefsConf
 import { ActivityPopoverButton, OpenInEditorButton, SubagentDetailView } from "./components/TopBarExtras";
 import { StatusDot } from "./components/ui/Badge";
 import { TooltipProvider, Hint } from "./components/ui/tooltip";
+import { FolderPickerModal } from "./components/FolderPickerModal";
 
-const CommandPalette = lazy(() => import("./components/StudioViews").then((m) => ({ default: m.CommandPalette })));
+const CommandPalette = lazy(() => import("./components/CommandPalette").then((m) => ({ default: m.CommandPalette })));
 const ConnectorsView = lazy(() => import("./components/StudioViews").then((m) => ({ default: m.ConnectorsView })));
 const SettingsView = lazy(() => import("./components/StudioViews").then((m) => ({ default: m.SettingsView })));
 const SchedulesView = lazy(() => import("./components/SchedulesView").then((m) => ({ default: m.SchedulesView })));
@@ -28,20 +29,35 @@ const TerminalDrawer = lazy(() => import("./components/TerminalDrawer").then((m)
 
 export const App: React.FC = () => {
   const isElectron = Boolean(window.dancoderDesktop?.isElectron);
+  const isMacElectron = isElectron && window.dancoderDesktop?.platform === "darwin";
   const [targetWorkflowId, setTargetWorkflowId] = useState<string | undefined>(undefined);
-  const {
-    appState: state,
-    timelinesBySession,
-    agentStatus,
-    turnStartedAt,
-    tokensPerSec,
-    queuedSteers,
-    openSessionTabs,
-    notifications,
-  } = useChatStore();
+  const state = useChatStore((s) => s.appState);
+  const agentStatus = useChatStore((s) => s.agentStatus);
+  const turnStartedAt = useChatStore((s) => s.turnStartedAt);
+  const queuedSteers = useChatStore((s) => s.queuedSteers);
+  const openSessionTabs = useChatStore((s) => s.openSessionTabs);
+  const notifications = useChatStore((s) => s.notifications);
   const [workspaces, setWorkspaces] = useState<WorkspaceEntry[]>([]);
   const [models, setModels] = useState<string[]>([]);
   const [shellError, setShellError] = useState<string | null>(null);
+  const fileTabSeqRef = useRef(0);
+  const diffTabSeqRef = useRef(0);
+  const quickCmdSeqRef = useRef(0);
+
+  const attentionSessionIds = useMemo(
+    () =>
+      new Set([
+        ...(state?.pendingApprovals ?? []).map((p) => p.sessionId),
+        ...(state?.pendingQuestions ?? []).map((q) => q.sessionId),
+        ...(state?.pendingPlanApprovals ?? []).map((p) => p.sessionId),
+        ...(state?.pendingContinues ?? []).map((c) => c.sessionId),
+      ]),
+    [state?.pendingApprovals, state?.pendingQuestions, state?.pendingPlanApprovals, state?.pendingContinues],
+  );
+  const sessionQueuedSteers = useMemo(
+    () => queuedSteers.filter((q) => !q.sessionId || q.sessionId === state?.sessionId),
+    [queuedSteers, state?.sessionId],
+  );
 
   const notifyUserIfEnabled = useCallback((title: string, body: string, onlyWhenHidden = false) => {
     try {
@@ -64,15 +80,11 @@ export const App: React.FC = () => {
       })
       .catch(() => {});
   }, []);
-  const timeline = state ? (timelinesBySession[state.sessionId] ?? []) : [];
-
   const setTimeline = (updater: TimelineItem[] | ((prev: TimelineItem[]) => TimelineItem[])) =>
     chatStore.setActiveTimeline(updater);
 
   const setQueuedSteers = (
-    updater:
-      | Array<{ id: string; text: string }>
-      | ((prev: Array<{ id: string; text: string }>) => Array<{ id: string; text: string }>),
+    updater: QueuedSteerItem[] | ((prev: QueuedSteerItem[]) => QueuedSteerItem[]),
   ) => chatStore.setQueuedSteers(updater);
 
   const setNotifications = (
@@ -188,17 +200,18 @@ export const App: React.FC = () => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
       if (!mod) return;
+      const inEditorOrTerminal = Boolean((e.target as HTMLElement | null)?.closest?.(".xterm, .cm-editor"));
       const k = e.key.toLowerCase();
-      if (k === "k") {
+      if (k === "k" && !inEditorOrTerminal) {
         e.preventDefault();
         setShowPalette((v) => !v);
       } else if (e.key === "`") {
         e.preventDefault();
         setShowTerminal((v) => !v);
-      } else if (k === "t") {
+      } else if (k === "t" && !inEditorOrTerminal) {
         e.preventDefault();
         openWorkbenchSingleton("browser", "新标签页");
-      } else if (k === "p") {
+      } else if (k === "p" && !inEditorOrTerminal) {
         e.preventDefault();
         openWorkbenchSingleton("files", "文件");
       }
@@ -208,25 +221,38 @@ export const App: React.FC = () => {
   }, []);
 
   const handleQuickCommand = async (command: string) => {
-    const res = await fetch("/api/action", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ command }),
-    });
-    const data = (await res.json()) as { output?: string; state?: AppState };
-    const isSessionMutatingCmd = /^\/(rewind|undo|branch|fork|handoff)\b/i.test(command.trim());
-    const isSilentStateCmd = /^\/(mode|model|effort|sandbox|status|compact|rewind|config|resume)\b/.test(
-      command.trim(),
-    );
-    if (data.state) {
-      chatStore.applyAuthoritativeState(data.state, { forceHydrate: isSessionMutatingCmd });
-    }
-    if (data.output && activeView === "chat" && !isSilentStateCmd) {
-      setTimeline((prev) => {
-        const last = prev[prev.length - 1];
-        if (last && last.kind === "notice" && last.text === data.output) return prev;
-        return [...prev, { id: nextId(), kind: "notice", text: data.output! }];
+    const seq = ++quickCmdSeqRef.current;
+    try {
+      const res = await fetch("/api/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ command }),
       });
+      const data = (await res.json().catch(() => ({}))) as { output?: string; state?: AppState; error?: string };
+      if (!res.ok) {
+        if (seq === quickCmdSeqRef.current) {
+          setShellError(data.error || `执行命令失败 (HTTP ${res.status})`);
+        }
+        return;
+      }
+      const isSessionMutatingCmd = /^\/(rewind|undo|branch|fork|handoff)\b/i.test(command.trim());
+      const isSilentStateCmd = /^\/(mode|model|effort|sandbox|status|compact|rewind|config|resume)\b/.test(
+        command.trim(),
+      );
+      if (data.state && seq === quickCmdSeqRef.current) {
+        chatStore.applyAuthoritativeState(data.state, { forceHydrate: isSessionMutatingCmd });
+      }
+      if (data.output && activeView === "chat" && !isSilentStateCmd) {
+        setTimeline((prev) => {
+          const last = prev[prev.length - 1];
+          if (last && last.kind === "notice" && last.text === data.output) return prev;
+          return [...prev, { id: nextId(), kind: "notice", text: data.output! }];
+        });
+      }
+    } catch (err) {
+      if (seq === quickCmdSeqRef.current) {
+        setShellError(`执行命令失败：${(err as Error).message}`);
+      }
     }
   };
 
@@ -319,7 +345,7 @@ export const App: React.FC = () => {
       // so editing/deleting queued items never leaks into the backend steer queue.
       setQueuedSteers((prev) => [
         ...prev,
-        { id: nextId(), text, images: imgs.length > 0 ? imgs : undefined },
+        { id: nextId(), sessionId: liveSessionId, text, images: imgs.length > 0 ? imgs : undefined },
       ]);
       return;
     }
@@ -351,18 +377,18 @@ export const App: React.FC = () => {
         void refreshWorkspaces();
       } else {
         const errData = (await res.json().catch(() => ({}))) as { error?: string };
-        chatStore.applyServerEvent({ type: "agent_status", state: "idle", step: 0, sessionId: state?.sessionId });
+        chatStore.applyServerEvent({ type: "agent_status", state: "idle", step: 0, sessionId: liveSessionId });
         chatStore.applyServerEvent({
           type: "error",
-          sessionId: state?.sessionId,
+          sessionId: liveSessionId,
           message: errData.error || `请求失败 (HTTP ${res.status})`,
         });
       }
     } catch (err) {
-      chatStore.applyServerEvent({ type: "agent_status", state: "idle", step: 0, sessionId: state?.sessionId });
+      chatStore.applyServerEvent({ type: "agent_status", state: "idle", step: 0, sessionId: liveSessionId });
       chatStore.applyServerEvent({
         type: "error",
-        sessionId: state?.sessionId,
+        sessionId: liveSessionId,
         message: `无法连接到本地 DanCoder 服务: ${(err as Error).message}`,
       });
     }
@@ -413,32 +439,53 @@ export const App: React.FC = () => {
 
   // Auto-dispatch the next queued follow-up message once the active turn finishes cleanly.
   useEffect(() => {
-    if (agentStatus.state !== "idle") return;
-    if (queuedSteers.length === 0) return;
-    const [nextItem, ...rest] = queuedSteers;
+    const activeSid = state?.sessionId;
+    if (!activeSid) return;
+    const activeBusy = agentStatus.state !== "idle" && (!agentStatus.sessionId || agentStatus.sessionId === activeSid);
+    if (activeBusy) return;
+    const nextItem = queuedSteers.find((q) => !q.sessionId || q.sessionId === activeSid);
     if (!nextItem) return;
-    setQueuedSteers(rest);
+    setQueuedSteers((prev) => prev.filter((q) => q.id !== nextItem.id));
     void handleSend(nextItem.text, { forceImmediate: true, images: nextItem.images });
-  }, [agentStatus.state, queuedSteers]);
+  }, [agentStatus.state, agentStatus.sessionId, state?.sessionId, queuedSteers]);
 
   const handleOpenFileTab = async (relPath: string) => {
     const tabId = `file:${relPath}`;
-    const res = await fetch(`/api/file?path=${encodeURIComponent(relPath)}`);
-    const data = (await res.json()) as { content?: string; error?: string };
-    const title = relPath.split("/").pop() || relPath;
-    setOpenTabs((prev) => {
-      const exists = prev.some((t) => t.id === tabId);
-      const nextTab: OpenWorkbenchTab = {
-        id: tabId,
-        title,
-        kind: "file",
-        path: relPath,
-        content: data.content ?? data.error ?? "(empty)",
+    const seq = ++fileTabSeqRef.current;
+    try {
+      const res = await fetch(`/api/file?path=${encodeURIComponent(relPath)}`);
+      const data = (await res.json().catch(() => ({}))) as {
+        content?: string;
+        truncated?: boolean;
+        totalBytes?: number;
+        error?: string;
       };
-      return exists ? prev.map((t) => (t.id === tabId ? nextTab : t)) : [...prev, nextTab];
-    });
-    setShowRight(true);
-    setRightTab(tabId);
+      if (seq !== fileTabSeqRef.current) return;
+      if (!res.ok) {
+        setShellError(data.error || `打开文件失败 (HTTP ${res.status})`);
+        return;
+      }
+      const title = relPath.split("/").pop() || relPath;
+      setOpenTabs((prev) => {
+        const exists = prev.some((t) => t.id === tabId);
+        const nextTab: OpenWorkbenchTab = {
+          id: tabId,
+          title,
+          kind: "file",
+          path: relPath,
+          content: data.content ?? data.error ?? "(empty)",
+          truncated: Boolean(data.truncated),
+          totalBytes: typeof data.totalBytes === "number" ? data.totalBytes : undefined,
+        };
+        return exists ? prev.map((t) => (t.id === tabId ? nextTab : t)) : [...prev, nextTab];
+      });
+      setShowRight(true);
+      setRightTab(tabId);
+    } catch (err) {
+      if (seq === fileTabSeqRef.current) {
+        setShellError(`打开文件失败：${(err as Error).message}`);
+      }
+    }
   };
 
   useEffect(() => {
@@ -508,46 +555,60 @@ export const App: React.FC = () => {
 
   const handleOpenDiffTab = async (relPath: string) => {
     const tabId = `diff:${relPath || "all"}`;
-    const res = await fetch(`/api/git-diff?path=${encodeURIComponent(relPath)}`);
-    const data = (await res.json()) as { diff?: string; synthetic?: boolean };
+    const seq = ++diffTabSeqRef.current;
+    try {
+      const res = await fetch(`/api/git-diff?path=${encodeURIComponent(relPath)}`);
+      const data = (await res.json().catch(() => ({}))) as { diff?: string; synthetic?: boolean; error?: string };
+      if (seq !== diffTabSeqRef.current) return;
+      if (!res.ok) {
+        setShellError(data.error || `读取 Diff 失败 (HTTP ${res.status})`);
+        return;
+      }
 
-    // Also look up the latest tool-captured diff for this file in the current timeline
-    const normTarget = relPath.replace(/\\/g, "/").replace(/^\.\//, "");
-    let timelineDiff = "";
-    if (normTarget) {
-      for (let i = timeline.length - 1; i >= 0; i--) {
-        const it = timeline[i];
-        if (it.kind !== "tool" || !it.diff) continue;
-        const a = it.args || {};
-        const p = String(a.path || a.file_path || a.filePath || a.target_file || "")
-          .replace(/\\/g, "/")
-          .replace(/^\.\//, "");
-        if (p === normTarget || p.endsWith(`/${normTarget}`) || normTarget.endsWith(`/${p}`)) {
-          timelineDiff = it.diff;
-          break;
+      // Also look up the latest tool-captured diff for this file in the current timeline
+      const snap = chatStore.getSnapshot();
+      const liveTimeline = snap.appState ? (snap.timelinesBySession[snap.appState.sessionId] ?? []) : [];
+      const normTarget = relPath.replace(/\\/g, "/").replace(/^\.\//, "");
+      let timelineDiff = "";
+      if (normTarget) {
+        for (let i = liveTimeline.length - 1; i >= 0; i--) {
+          const it = liveTimeline[i];
+          if (it.kind !== "tool" || !it.diff) continue;
+          const a = it.args || {};
+          const p = String(a.path || a.file_path || a.filePath || a.target_file || "")
+            .replace(/\\/g, "/")
+            .replace(/^\.\//, "");
+          if (p === normTarget || p.endsWith(`/${normTarget}`) || normTarget.endsWith(`/${p}`)) {
+            timelineDiff = it.diff;
+            break;
+          }
         }
       }
+
+      const bestDiff =
+        data.diff?.trim() && !data.synthetic
+          ? data.diff
+          : timelineDiff.trim() || data.diff?.trim() || "(暂无未暂存改动)";
+
+      const title = relPath ? relPath.split("/").pop() || relPath : "All Diff";
+      setOpenTabs((prev) => {
+        const exists = prev.some((t) => t.id === tabId);
+        const nextTab: OpenWorkbenchTab = {
+          id: tabId,
+          title,
+          kind: "diff",
+          path: relPath,
+          content: bestDiff,
+        };
+        return exists ? prev.map((t) => (t.id === tabId ? nextTab : t)) : [...prev, nextTab];
+      });
+      setShowRight(true);
+      setRightTab(tabId);
+    } catch (err) {
+      if (seq === diffTabSeqRef.current) {
+        setShellError(`读取 Diff 失败：${(err as Error).message}`);
+      }
     }
-
-    const bestDiff =
-      data.diff?.trim() && !data.synthetic
-        ? data.diff
-        : timelineDiff.trim() || data.diff?.trim() || "(暂无未暂存改动)";
-
-    const title = relPath ? relPath.split("/").pop() || relPath : "All Diff";
-    setOpenTabs((prev) => {
-      const exists = prev.some((t) => t.id === tabId);
-      const nextTab: OpenWorkbenchTab = {
-        id: tabId,
-        title,
-        kind: "diff",
-        path: relPath,
-        content: bestDiff,
-      };
-      return exists ? prev.map((t) => (t.id === tabId ? nextTab : t)) : [...prev, nextTab];
-    });
-    setShowRight(true);
-    setRightTab(tabId);
   };
 
   const handleCloseTab = (id: string) => {
@@ -580,14 +641,7 @@ export const App: React.FC = () => {
                 workspaces={workspaces}
                 activeSessionId={state.sessionId}
                 runningSessionId={state.runningSessionId}
-                attentionSessionIds={
-                  new Set([
-                    ...(state.pendingApprovals ?? []).map((p) => p.sessionId),
-                    ...(state.pendingQuestions ?? []).map((q) => q.sessionId),
-                    ...(state.pendingPlanApprovals ?? []).map((p) => p.sessionId),
-                    ...(state.pendingContinues ?? []).map((c) => c.sessionId),
-                  ])
-                }
+                attentionSessionIds={attentionSessionIds}
                 sessions={state.sessions}
                 notifications={notifications}
                 activeView={activeView}
@@ -614,9 +668,11 @@ export const App: React.FC = () => {
           <div className="flex h-full flex-col overflow-hidden">
             {/* CC-Haha Top Multi-Tab Strip */}
             <header
-              className={`flex h-11 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-[#EAEAEA] bg-[#FAFAFA] pl-3 ${
+              className={`flex h-11 shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-[#EAEAEA] bg-[#FAFAFA] ${
+                !showLeft && isMacElectron ? "pl-[76px]" : "pl-3"
+              } ${
                 isElectron
-                  ? showRight && activeView === "chat"
+                  ? isMacElectron || (showRight && activeView === "chat")
                     ? "electron-drag pr-3"
                     : "electron-drag pr-[152px]"
                   : "pr-3"
@@ -872,15 +928,13 @@ export const App: React.FC = () => {
                         state={state}
                         models={models}
                         workspaces={workspaces}
-                        timeline={timeline}
                         busy={busy}
                         turnStartedAt={turnStartedAt}
-                        tokensPerSec={tokensPerSec}
                         agentStatus={agentStatus}
                         onSwitchWorkspace={(p) => void handleSwitchWorkspace(p)}
                         onAddWorkspace={() => void handleAddWorkspace()}
                         onCreateWorkspace={(name) => void handleCreateWorkspace(name)}
-                        queuedSteers={queuedSteers}
+                        queuedSteers={sessionQueuedSteers}
                         onEditQueuedSteer={(id, text, imgs) => {
                           setQueuedSteers((prev) => prev.filter((q) => q.id !== id));
                           setInput(text);
@@ -1070,83 +1124,17 @@ export const App: React.FC = () => {
       )}
 
       {/* Fallback in-app Folder Picker Modal (when native OS dialog is unavailable) */}
-      {folderModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 backdrop-blur-[1px] p-4"
-          onClick={() => setFolderModalOpen(false)}
-        >
-          <div
-            className="w-full max-w-[460px] rounded-2xl border border-[#E5E5E5] bg-white shadow-2xl overflow-hidden dc-pop"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between px-4 py-3 border-b border-[#EFEFEF]">
-              <span className="text-[14px] font-semibold text-[#111]">选择项目文件夹</span>
-              <button
-                onClick={() => setFolderModalOpen(false)}
-                className="w-6 h-6 rounded-md flex items-center justify-center text-[#777] hover:bg-[#F3F3F3]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-4 space-y-3">
-              <div className="flex items-center gap-1.5">
-                <input
-                  value={folderModalPath}
-                  onChange={(e) => setFolderModalPath(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && folderModalPath.trim()) {
-                      void loadFolderModalDirs(folderModalPath.trim());
-                    }
-                  }}
-                  placeholder="输入绝对路径，回车浏览..."
-                  className="flex-1 h-8 rounded-lg border border-[#E5E5E5] bg-[#FAFAFA] px-2.5 text-[12px] font-mono text-[#222] outline-none focus:border-[#111] focus:bg-white"
-                />
-                {folderModalParent && (
-                  <button
-                    onClick={() => void loadFolderModalDirs(folderModalParent)}
-                    className="h-8 px-2.5 rounded-lg border border-[#E5E5E5] text-[12px] text-[#555] hover:bg-[#F5F5F5]"
-                  >
-                    上级
-                  </button>
-                )}
-              </div>
-              <div className="h-[220px] overflow-y-auto rounded-xl border border-[#ECECEC] divide-y divide-[#F4F4F4]">
-                {folderModalLoading ? (
-                  <div className="py-10 text-center text-[12px] text-[#999]">加载目录中...</div>
-                ) : folderModalDirs.length === 0 ? (
-                  <div className="py-10 text-center text-[12px] text-[#999]">当前目录下没有子文件夹</div>
-                ) : (
-                  folderModalDirs.map((d) => (
-                    <button
-                      key={d.path}
-                      onClick={() => void loadFolderModalDirs(d.path)}
-                      className="w-full flex items-center gap-2 px-3 py-2 text-left text-[12.5px] text-[#222] hover:bg-[#F7F7F7]"
-                    >
-                      <span className="text-[#888]">📁</span>
-                      <span className="truncate flex-1">{d.name}</span>
-                    </button>
-                  ))
-                )}
-              </div>
-              <div className="flex items-center justify-end gap-2 pt-1">
-                <button
-                  onClick={() => setFolderModalOpen(false)}
-                  className="h-8 px-3 rounded-lg border border-[#E5E5E5] text-[12px] text-[#555] hover:bg-[#F5F5F5]"
-                >
-                  取消
-                </button>
-                <button
-                  disabled={!folderModalPath.trim()}
-                  onClick={() => void addAndSwitchWorkspace(folderModalPath.trim())}
-                  className="h-8 px-4 rounded-lg bg-[#111] text-[12px] font-medium text-white hover:bg-[#2B2B2B] disabled:opacity-40"
-                >
-                  打开此文件夹
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <FolderPickerModal
+        open={folderModalOpen}
+        path={folderModalPath}
+        parent={folderModalParent}
+        dirs={folderModalDirs}
+        loading={folderModalLoading}
+        onPathChange={setFolderModalPath}
+        onLoadDirs={(target) => void loadFolderModalDirs(target)}
+        onConfirm={(dirPath) => void addAndSwitchWorkspace(dirPath)}
+        onClose={() => setFolderModalOpen(false)}
+      />
       <Toaster
         position="top-center"
         duration={2200}

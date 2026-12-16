@@ -29,6 +29,7 @@ const PREVIEW_MIME_MAP: Record<string, string> = {
   ".bmp": "image/bmp",
   ".ico": "image/x-icon",
   ".txt": "text/plain; charset=utf-8",
+  ".pdf": "application/pdf",
 };
 
 /**
@@ -60,8 +61,9 @@ export async function handleFileAndPreviewRoutes(ctx: RouteContext): Promise<boo
   if (method === "GET" && pathname === "/api/search-files") {
     const q = (parsedUrl.searchParams.get("q") ?? "").toLowerCase();
     const matches: Array<{ path: string; isDir: boolean }> = [];
-    const walk = (dir: string) => {
-      if (matches.length >= 30) return;
+    const MAX_DEPTH = 16;
+    const walk = (dir: string, depth: number) => {
+      if (depth > MAX_DEPTH || matches.length >= 30) return;
       let ents: fs.Dirent[];
       try {
         ents = fs.readdirSync(dir, { withFileTypes: true });
@@ -70,6 +72,7 @@ export async function handleFileAndPreviewRoutes(ctx: RouteContext): Promise<boo
       }
       for (const e of ents) {
         if (matches.length >= 30) break;
+        if (e.isSymbolicLink()) continue;
         if (e.isDirectory() && IGNORED_TREE_DIRS.has(e.name)) continue;
         const full = path.join(dir, e.name);
         const rel = path.relative(controller.config.workspaceRoot, full).replace(/\\/g, "/");
@@ -77,10 +80,10 @@ export async function handleFileAndPreviewRoutes(ctx: RouteContext): Promise<boo
         if (!q || display.toLowerCase().includes(q)) {
           matches.push({ path: display, isDir: e.isDirectory() });
         }
-        if (e.isDirectory()) walk(full);
+        if (e.isDirectory()) walk(full, depth + 1);
       }
     };
-    walk(controller.config.workspaceRoot);
+    walk(controller.config.workspaceRoot, 0);
     sendJson(res, 200, { items: matches });
     return true;
   }
@@ -91,9 +94,46 @@ export async function handleFileAndPreviewRoutes(ctx: RouteContext): Promise<boo
       sendJson(res, 400, { error: "path required" });
       return true;
     }
-    const abs = resolveSafePath(controller.config.workspaceRoot, relPath);
-    const content = fs.readFileSync(abs, "utf8").slice(0, 40_000);
-    sendJson(res, 200, { path: relPath, content });
+    const wantFull = parsedUrl.searchParams.get("full") === "1";
+    const maxChars = wantFull ? 2 * 1024 * 1024 : 40_000;
+    const maxReadBytes = wantFull ? 2 * 1024 * 1024 : 160_000;
+    let abs: string;
+    try {
+      abs = resolveSafePath(controller.config.workspaceRoot, relPath);
+    } catch (err) {
+      sendJson(res, 403, { error: (err as Error).message });
+      return true;
+    }
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(abs);
+    } catch {
+      sendJson(res, 404, { error: "File not found" });
+      return true;
+    }
+    if (!stat.isFile()) {
+      sendJson(res, 400, { error: "Path is a directory, not a file" });
+      return true;
+    }
+    const totalBytes = stat.size;
+    let rawText: string;
+    let truncatedByBytes = false;
+    if (totalBytes <= maxReadBytes) {
+      rawText = fs.readFileSync(abs, "utf8");
+    } else {
+      const fd = fs.openSync(abs, "r");
+      try {
+        const buf = Buffer.alloc(maxReadBytes);
+        const bytesRead = fs.readSync(fd, buf, 0, maxReadBytes, 0);
+        rawText = buf.subarray(0, bytesRead).toString("utf8");
+        truncatedByBytes = bytesRead < totalBytes;
+      } finally {
+        fs.closeSync(fd);
+      }
+    }
+    const truncated = truncatedByBytes || rawText.length > maxChars;
+    const content = rawText.length > maxChars ? rawText.slice(0, maxChars) : rawText;
+    sendJson(res, 200, { path: relPath, content, truncated, totalBytes });
     return true;
   }
 
@@ -106,9 +146,15 @@ export async function handleFileAndPreviewRoutes(ctx: RouteContext): Promise<boo
       return true;
     }
     const root = path.resolve(controller.config.workspaceRoot);
-    const abs = path.resolve(root, rel);
-    if (abs !== root && !abs.startsWith(root + path.sep)) {
-      sendJson(res, 403, { error: "Path escapes workspace root" });
+    let abs: string;
+    try {
+      abs = resolveSafePath(root, rel);
+    } catch (err) {
+      sendJson(res, 403, { error: (err as Error).message });
+      return true;
+    }
+    if (abs === root) {
+      sendJson(res, 400, { error: "Cannot overwrite workspace root directory" });
       return true;
     }
     try {
@@ -127,8 +173,23 @@ export async function handleFileAndPreviewRoutes(ctx: RouteContext): Promise<boo
       typeof (body as Record<string, unknown>).path === "string"
         ? String((body as Record<string, unknown>).path).trim()
         : "";
-    const target =
-      requested && fs.existsSync(requested) ? path.resolve(requested) : controller.config.workspaceRoot;
+    if (requested.startsWith("\\\\") || requested.startsWith("//")) {
+      sendJson(res, 403, { error: "UNC paths are not allowed" });
+      return true;
+    }
+    let target = path.resolve(controller.config.workspaceRoot);
+    if (requested) {
+      try {
+        target = resolveSafePath(controller.config.workspaceRoot, requested);
+      } catch (err) {
+        sendJson(res, 403, { error: (err as Error).message });
+        return true;
+      }
+      if (!fs.existsSync(target)) {
+        sendJson(res, 404, { error: "Target path not found" });
+        return true;
+      }
+    }
     try {
       const isFile = fs.existsSync(target) && fs.statSync(target).isFile();
       if (process.platform === "win32") {
@@ -154,7 +215,7 @@ export async function handleFileAndPreviewRoutes(ctx: RouteContext): Promise<boo
   if (method === "GET" && pathname === "/api/git-changes") {
     const cwd = controller.config.workspaceRoot;
     try {
-      const { stdout: out } = await runFile("git", ["status", "-s"], {
+      const { stdout: out } = await runFile("git", ["-c", "core.quotepath=false", "status", "-s"], {
         cwd, encoding: "utf8", timeout: 4000, windowsHide: true,
       });
       if (cwd !== controller.config.workspaceRoot) {
@@ -164,10 +225,14 @@ export async function handleFileAndPreviewRoutes(ctx: RouteContext): Promise<boo
       const files = out
         .split(/\r?\n/)
         .filter(Boolean)
-        .map((ln) => ({
-          status: ln.slice(0, 2).trim() || "M",
-          path: ln.slice(3).trim(),
-        }));
+        .map((ln) => {
+          const status = ln.slice(0, 2).trim() || "M";
+          let filePath = ln.slice(3).trim();
+          if ((status.startsWith("R") || status.startsWith("C")) && filePath.includes(" -> ")) {
+            filePath = filePath.split(" -> ").pop()!.trim();
+          }
+          return { status, path: filePath };
+        });
       sendJson(res, 200, { isGitRepo: true, files });
     } catch {
       if (cwd !== controller.config.workspaceRoot) sendJson(res, 409, { error: "Active workspace changed" });
@@ -195,7 +260,14 @@ export async function handleFileAndPreviewRoutes(ctx: RouteContext): Promise<boo
         "Content-Type": PREVIEW_MIME_MAP[ext] ?? "application/octet-stream",
         "Cache-Control": "no-store",
       });
-      fs.createReadStream(abs).pipe(res);
+      const stream = fs.createReadStream(abs);
+      stream.on("error", () => {
+        if (!res.headersSent) {
+          res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+        }
+        try { res.end(); } catch { /* ignore */ }
+      });
+      stream.pipe(res);
     } catch (err) {
       res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
       res.end((err as Error).message);

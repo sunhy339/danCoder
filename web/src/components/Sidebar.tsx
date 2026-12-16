@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import {
   Bell,
   CalendarClock,
@@ -136,6 +136,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCollapse,
 }) => {
   const isElectron = Boolean(window.dancoderDesktop?.isElectron);
+  const isMacElectron = isElectron && window.dancoderDesktop?.platform === "darwin";
   const wsName = workspaceRoot.split(/[\\/]/).filter(Boolean).pop() || workspaceRoot;
   const workspaceList: WorkspaceEntry[] =
     workspaces.length > 0
@@ -147,23 +148,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [openSessionMenuId, setOpenSessionMenuId] = useState<string | null>(null);
-  const projMenuRef = useRef<HTMLDivElement>(null);
-  const notifRef = useRef<HTMLDivElement>(null);
   const unreadCount = notifications.filter((n) => !n.read).length;
-
-  useEffect(() => {
-    if (!openMenuPath && !showNotifPopover) return;
-    const onDown = (e: MouseEvent) => {
-      if (openMenuPath && projMenuRef.current && !projMenuRef.current.contains(e.target as Node)) {
-        setOpenMenuPath(null);
-      }
-      if (showNotifPopover && notifRef.current && !notifRef.current.contains(e.target as Node)) {
-        setShowNotifPopover(false);
-      }
-    };
-    window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
-  }, [openMenuPath, showNotifPopover]);
 
   const [pinnedSessions, setPinnedSessions] = useState<string[]>(() => {
     try {
@@ -206,7 +191,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <aside className="flex h-full w-full flex-col bg-[var(--dc-sidebar)] select-none">
       {/* Brand Row */}
-      <div className={`flex h-11 items-center justify-between px-3.5 ${isElectron ? "electron-drag" : ""}`}>
+      <div className={`flex h-11 items-center justify-between ${isMacElectron ? "pl-[76px] pr-3.5" : "px-3.5"} ${isElectron ? "electron-drag" : ""}`}>
         <button
           onClick={() => onSelectView("chat")}
           className={`text-[15px] font-bold tracking-tight text-zinc-900 cursor-pointer ${isElectron ? "electron-no-drag" : ""}`}

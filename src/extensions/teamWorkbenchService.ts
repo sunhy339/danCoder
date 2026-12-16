@@ -341,13 +341,12 @@ export class TeamWorkbenchService {
         source: "archive",
       });
 
-      // Append frame to timeline.jsonl for Replay Scrubber (bounded to 120 frames)
+      // Append frame to timeline.jsonl for Replay Scrubber (bounded to 120 frames when > 180 lines)
       const timelinePath = path.join(teamDir, "timeline.jsonl");
-      const frameLine = JSON.stringify({
-        at: snapshot.generatedAt,
-        snapshot: { ...snapshot, source: "archive" as const },
-      });
+      const frameLine = JSON.stringify({ at: snapshot.generatedAt, snapshot: { ...snapshot, source: "archive" as const } });
       fs.appendFileSync(timelinePath, `${frameLine}\n`, "utf8");
+      const tLines = fs.readFileSync(timelinePath, "utf8").split(/\r?\n/).filter(Boolean);
+      if (tLines.length > 180) fs.writeFileSync(timelinePath, `${tLines.slice(-120).join("\n")}\n`, "utf8");
     } catch {
       /* persistence must never break runtime */
     }
@@ -486,23 +485,24 @@ export class TeamWorkbenchService {
           content?: unknown;
           toolName?: string;
           timestamp?: number | string;
+          message?: { role?: string; content?: unknown; toolName?: string; timestamp?: number | string };
         }>(jsonlPath);
         const restoredMsgs = rawEntries
-          .filter((e) => e.type === "message" || e.role === "user" || e.role === "assistant" || e.role === "tool")
+          .filter((e) => {
+            const msg = e.message && typeof e.message === "object" ? e.message : e;
+            return e.type === "message" || msg.role === "user" || msg.role === "assistant" || msg.role === "tool";
+          })
           .map((e) => {
+            const msg = e.message && typeof e.message === "object" ? e.message : e;
             const role: "user" | "assistant" | "tool" | "system" =
-              e.role === "user" || e.role === "assistant" || e.role === "tool" ? e.role : "system";
-            const content = typeof e.content === "string" ? e.content : "";
+              msg.role === "user" || msg.role === "assistant" || msg.role === "tool" ? msg.role : "system";
+            const content = typeof msg.content === "string" ? msg.content : "";
+            const rawTs = e.timestamp ?? msg.timestamp;
             return {
               role,
               content,
-              toolName: e.toolName,
-              timestamp:
-                typeof e.timestamp === "number"
-                  ? new Date(e.timestamp).toISOString()
-                  : typeof e.timestamp === "string"
-                    ? e.timestamp
-                    : undefined,
+              toolName: msg.toolName,
+              timestamp: typeof rawTs === "number" ? new Date(rawTs).toISOString() : typeof rawTs === "string" ? rawTs : undefined,
             };
           })
           .filter((m) => m.content.trim().length > 0);

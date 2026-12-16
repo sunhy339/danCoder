@@ -321,4 +321,56 @@ describe("Code Mode (run_code_tools)", () => {
       deniedBlocked: true,
     });
   });
+
+  it("blocks console/listTools/tools constructor escapes, prototype traps, and terminates async infinite loops cleanly", async () => {
+    const bridge: CodeModeHostBridge = {
+      listReadOnlyTools: () => [{ name: "ping", description: "Ping", requiredArgs: [] }],
+      executeReadOnlySubcall: async () => ({ content: "pong", isError: false }),
+    };
+
+    const escapeOutcome = await executeCodeModeScript(bridge, {
+      code: `
+        const attempt = (fn) => {
+          try {
+            const v = fn();
+            return v === undefined ? "UNDEFINED" : "ESCAPED:" + typeof v;
+          } catch (e) {
+            return "BLOCKED:" + (e && e.name ? e.name : "Error");
+          }
+        };
+        const out = {
+          consoleCtor: attempt(() => console.log.constructor("return process")()),
+          listToolsCtor: attempt(() => listTools.constructor("return process")()),
+          toolsProxyCtor: attempt(() => tools.ping.constructor("return process")()),
+          hostLogLeak: attempt(() => typeof __hostLog !== "undefined" ? __hostLog.constructor("return process")() : undefined),
+        };
+        // Prototype pollution attempt must not reach host Promise or crash bridge
+        const r = await callTool("ping", {});
+        out.pingOk = r.ok && r.content === "pong";
+        return out;
+      `,
+    });
+
+    expect(escapeOutcome.ok).toBe(true);
+    const parsed = JSON.parse(escapeOutcome.valueText);
+    expect(parsed.consoleCtor).toMatch(/^BLOCKED:/);
+    expect(parsed.listToolsCtor).toMatch(/^BLOCKED:/);
+    expect(parsed.toolsProxyCtor).toMatch(/^BLOCKED:/);
+    expect(parsed.hostLogLeak).toBe("UNDEFINED");
+    expect(parsed.pingOk).toBe(true);
+
+    // Async infinite loop AFTER an await (previously bypassed vm sync timeout and froze host event loop)
+    const t0 = Date.now();
+    const asyncLoopRes = await executeCodeModeScript(bridge, {
+      timeoutMs: 600,
+      code: `
+        await Promise.resolve();
+        while (true) {}
+      `,
+    });
+    const elapsed = Date.now() - t0;
+    expect(asyncLoopRes.ok).toBe(false);
+    expect(asyncLoopRes.error?.toLowerCase()).toMatch(/timeout|timed out/);
+    expect(elapsed).toBeLessThan(3000);
+  });
 });

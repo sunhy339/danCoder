@@ -49,6 +49,24 @@ export function getPetSkinsDir(): string {
   return path.join(os.homedir(), ".dancoder", "pet-skins");
 }
 
+function sanitizeSkinPath(rawPath: string | undefined): string | undefined {
+  if (!rawPath) return undefined;
+  const trimmed = rawPath.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.includes("\0") || /(?:^|[\\/])\.\.(?:[\\/]|$)/.test(trimmed)) {
+    throw new Error("Invalid skinPath: path traversal is not allowed");
+  }
+  const ext = path.extname(trimmed).toLowerCase();
+  if (!ALLOWED_SKIN_EXTS[ext]) {
+    throw new Error("Invalid skinPath: only PNG/JPG/GIF/WebP/SVG image files are allowed");
+  }
+  const resolved = path.resolve(trimmed);
+  if (fs.existsSync(resolved) && !fs.statSync(resolved).isFile()) {
+    throw new Error("Invalid skinPath: target is not a file");
+  }
+  return resolved;
+}
+
 export function loadPetConfig(): DesktopPetConfig {
   const filePath = getPetConfigPath();
   try {
@@ -90,7 +108,7 @@ export function savePetConfig(patch: Partial<DesktopPetConfig>): DesktopPetConfi
     ...(patch.skinType === "orange-cat" || patch.skinType === "sprite" || patch.skinType === "custom"
       ? { skinType: patch.skinType }
       : {}),
-    ...(patch.skinPath !== undefined ? { skinPath: patch.skinPath?.trim() || undefined } : {}),
+    ...(patch.skinPath !== undefined ? { skinPath: sanitizeSkinPath(patch.skinPath) } : {}),
     ...(patch.skinName !== undefined ? { skinName: patch.skinName?.trim() || undefined } : {}),
     ...(patch.model !== undefined ? { model: patch.model?.trim() || undefined } : {}),
     ...(typeof patch.hotkey === "string" && patch.hotkey.trim() ? { hotkey: patch.hotkey.trim() } : {}),
@@ -169,7 +187,14 @@ export async function handlePetRoutes(ctx: RouteContext): Promise<boolean> {
 
   if (method === "GET" && pathname === "/api/pet/skin") {
     const cfg = loadPetConfig();
-    const skinPath = cfg.skinPath;
+    let skinPath: string | undefined;
+    try {
+      skinPath = sanitizeSkinPath(cfg.skinPath);
+    } catch {
+      res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("Invalid custom pet skin path.");
+      return true;
+    }
     if (!skinPath || !fs.existsSync(skinPath)) {
       res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
       res.end("No custom pet skin configured.");
@@ -192,8 +217,17 @@ export async function handlePetRoutes(ctx: RouteContext): Promise<boolean> {
       res.writeHead(200, {
         "Content-Type": mime,
         "Cache-Control": "no-store",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+        "X-Content-Type-Options": "nosniff",
       });
-      fs.createReadStream(skinPath).pipe(res);
+      const stream = fs.createReadStream(skinPath);
+      stream.on("error", () => {
+        if (!res.headersSent) {
+          res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+        }
+        try { res.end(); } catch { /* ignore */ }
+      });
+      stream.pipe(res);
     } catch (err) {
       res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
       res.end(err instanceof Error ? err.message : String(err));
@@ -332,6 +366,7 @@ export async function handlePetRoutes(ctx: RouteContext): Promise<boolean> {
       if (!res.writableEnded) abortCtrl.abort();
     });
 
+    ctx.trackSseResponse?.(res);
     res.writeHead(200, {
       "Content-Type": "text/event-stream; charset=utf-8",
       "Cache-Control": "no-cache, no-transform",

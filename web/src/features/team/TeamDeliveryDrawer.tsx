@@ -69,15 +69,16 @@ export const TeamDeliveryDrawer: React.FC<TeamDeliveryDrawerProps> = ({
         setNotice({ ok: false, text: data.error || "验收执行失败" });
         return;
       }
+      const report = data.report ?? data;
       setVerifyMap((prev) => ({
         ...prev,
         [key]: {
-          status: data.status as DeliveryStatus,
-          checks: Array.isArray(data.checks) ? data.checks : [],
-          changedFiles: Array.isArray(data.changedFiles) ? data.changedFiles : [],
-          artifactFingerprint: data.artifactFingerprint,
-          unverifiedItems: data.unverifiedItems,
-          ranAt: data.ranAt,
+          status: report.status as DeliveryStatus,
+          checks: Array.isArray(report.checks) ? report.checks : [],
+          changedFiles: Array.isArray(report.changedFiles) ? report.changedFiles : [],
+          artifactFingerprint: report.artifactFingerprint,
+          unverifiedItems: report.unverifiedItems,
+          ranAt: report.ranAt,
         },
       }));
     } catch (err) {
@@ -126,7 +127,7 @@ export const TeamDeliveryDrawer: React.FC<TeamDeliveryDrawerProps> = ({
       const res = await fetch("/api/workflow/worktree/integrate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ memberBranches: branches }),
+        body: JSON.stringify({ branches }),
       });
       const data = await res.json();
       if (!data.integrationPath) {

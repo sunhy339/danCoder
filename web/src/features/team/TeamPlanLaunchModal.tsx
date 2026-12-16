@@ -90,20 +90,28 @@ export const TeamPlanLaunchModal: React.FC<TeamPlanLaunchModalProps> = ({
     setSubmitting(true);
     setError(null);
     try {
+      const indexMap = new Map<number, number>();
+      const keptRows: PlannedTeamTaskRow[] = [];
+      rows.forEach((r, oldIdx) => {
+        if (r.title.trim().length > 0) {
+          indexMap.set(oldIdx, keptRows.length);
+          keptRows.push(r);
+        }
+      });
       const res = await fetch("/api/teams/current/launch-plan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          tasks: rows
-            .filter((r) => r.title.trim().length > 0)
-            .map((r) => ({
-              title: r.title.trim(),
-              description: r.description.trim() || undefined,
-              owner: r.owner.trim() || undefined,
-              role: r.role.trim() || "general-purpose",
-              model: r.model.trim() || undefined,
-              dependsOnIndices: r.dependsOnIndices,
-            })),
+          tasks: keptRows.map((r) => ({
+            title: r.title.trim(),
+            description: r.description.trim() || undefined,
+            owner: r.owner.trim() || undefined,
+            role: r.role.trim() || "general-purpose",
+            model: r.model.trim() || undefined,
+            dependsOnIndices: r.dependsOnIndices
+              .map((d) => indexMap.get(d))
+              .filter((d): d is number => d !== undefined),
+          })),
         }),
       });
       const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };

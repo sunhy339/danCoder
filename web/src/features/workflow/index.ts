@@ -1,6 +1,5 @@
 export * from "./types";
 export { confirmResume } from "./confirmResume";
-export { ResumePreviewModal, type ResumePreviewModalProps, type ResumePreviewNodeItem } from "./ResumePreviewModal";
 export * from "./nodeCatalog";
 export { DeletableEdge } from "./canvas/DeletableEdge";
 export { AcpRichNode } from "./canvas/AcpRichNode";

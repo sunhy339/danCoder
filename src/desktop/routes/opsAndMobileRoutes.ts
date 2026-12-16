@@ -1,3 +1,5 @@
+import { safeDecodeURIComponent } from "../bridgeSecurity.js";
+import { SseWriter } from "../sseWriter.js";
 import { PayloadTooLargeError, readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 
 /**
@@ -21,25 +23,31 @@ export async function handleOpsAndMobileRoutes(ctx: RouteContext): Promise<boole
   // Terminal PTY endpoints
   if (method === "GET" && pathname === "/api/term/stream") {
     const termId = parsedUrl.searchParams.get("id") || "bottom";
+    if (res.destroyed || res.writableEnded) return true;
+    ctx.trackSseResponse?.(res);
     res.writeHead(200, {
       "Content-Type": "text/event-stream; charset=utf-8",
       "Cache-Control": "no-cache",
       Connection: "keep-alive",
     });
-    res.write(`: connected\n\n`);
-    const attached = ptyManager.attach(termId, {
+    let attached: ReturnType<typeof ptyManager.attach> | null = null;
+    let cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      attached?.unsubscribe();
+    };
+    const writer = new SseWriter(res, cleanup);
+    res.on("close", cleanup);
+    writer.write(`: connected\n\n`);
+    attached = ptyManager.attach(termId, {
       onData: (chunk) => {
-        try {
-          res.write(`data: ${JSON.stringify({ type: "data", chunk })}\n\n`);
-        } catch {
-          attached.unsubscribe();
-        }
+        writer.write(`data: ${JSON.stringify({ type: "data", chunk })}\n\n`);
       },
     });
     for (const chunk of attached.scrollback) {
-      res.write(`data: ${JSON.stringify({ type: "data", chunk })}\n\n`);
+      writer.write(`data: ${JSON.stringify({ type: "data", chunk })}\n\n`);
     }
-    req.on("close", () => attached.unsubscribe());
     return true;
   }
 
@@ -121,7 +129,11 @@ export async function handleOpsAndMobileRoutes(ctx: RouteContext): Promise<boole
 
     const scheduleRunMatch = pathname.match(/^\/api\/schedules\/([^/]+)\/run$/);
     if (method === "POST" && scheduleRunMatch) {
-      const taskId = decodeURIComponent(scheduleRunMatch[1]);
+      const taskId = safeDecodeURIComponent(scheduleRunMatch[1]);
+      if (taskId === null) {
+        sendJson(res, 400, { error: "Invalid schedule id encoding" });
+        return true;
+      }
       const result = await schedulerEngine.runNow(taskId);
       if (!result) {
         sendJson(res, 404, { error: "Scheduled task not found" });
@@ -133,12 +145,20 @@ export async function handleOpsAndMobileRoutes(ctx: RouteContext): Promise<boole
 
     const scheduleItemMatch = pathname.match(/^\/api\/schedules\/([^/]+)$/);
     if (scheduleItemMatch) {
-      const taskId = decodeURIComponent(scheduleItemMatch[1]);
+      const taskId = safeDecodeURIComponent(scheduleItemMatch[1]);
+      if (taskId === null) {
+        sendJson(res, 400, { error: "Invalid schedule id encoding" });
+        return true;
+      }
       if (method === "PATCH") {
         const body = await readJsonBody(req);
         const patch: Record<string, unknown> = {};
         if (typeof body.name === "string") patch.name = body.name;
+        if (typeof body.description === "string") patch.description = body.description;
         if (typeof body.prompt === "string") patch.prompt = body.prompt;
+        if (typeof body.model === "string") patch.model = body.model;
+        if (typeof body.timezone === "string") patch.timezone = body.timezone;
+        if (body.notifyOnComplete !== undefined) patch.notifyOnComplete = Boolean(body.notifyOnComplete);
         if (body.scheduleType === "interval" || body.scheduleType === "cron") {
           patch.scheduleType = body.scheduleType;
         }
@@ -309,9 +329,14 @@ export async function handleOpsAndMobileRoutes(ctx: RouteContext): Promise<boole
   }
 
   if (method === "GET" && pathname.startsWith("/api/background-tasks/") && pathname.endsWith("/output")) {
-    const taskId = decodeURIComponent(
+    const decoded = safeDecodeURIComponent(
       pathname.slice("/api/background-tasks/".length, -"/output".length),
-    ).trim();
+    );
+    if (decoded === null) {
+      sendJson(res, 400, { error: "Invalid task id encoding" });
+      return true;
+    }
+    const taskId = decoded.trim();
     const tailParam = Number(parsedUrl.searchParams.get("tail") ?? "80");
     const detail = controller.backgroundTasks.getTaskOutput(
       taskId,
@@ -326,9 +351,14 @@ export async function handleOpsAndMobileRoutes(ctx: RouteContext): Promise<boole
   }
 
   if (method === "POST" && pathname.startsWith("/api/background-tasks/") && pathname.endsWith("/stop")) {
-    const taskId = decodeURIComponent(
+    const decoded = safeDecodeURIComponent(
       pathname.slice("/api/background-tasks/".length, -"/stop".length),
-    ).trim();
+    );
+    if (decoded === null) {
+      sendJson(res, 400, { error: "Invalid task id encoding" });
+      return true;
+    }
+    const taskId = decoded.trim();
     const stopped = controller.backgroundTasks.stopTask(taskId);
     if (!stopped) {
       sendJson(res, 404, { error: `Background task "${taskId}" not found` });

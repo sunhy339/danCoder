@@ -139,6 +139,7 @@ export const useWorkflowLiveStore = create<WorkflowLiveStoreState>((set) => ({
       running: false,
       liveStates: {},
       liveProgress: {},
+      liveProgressLogs: {},
       liveResults: {},
       pendingApproval: null,
     }),

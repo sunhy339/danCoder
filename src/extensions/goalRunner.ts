@@ -83,7 +83,11 @@ export function detectWorkspaceVerifyCommand(workspaceRoot: string): string | un
       const scripts = pkg.scripts ?? {};
       const hasBuild = Boolean(scripts.build);
       const hasTest = Boolean(scripts.test) && !/no test specified/i.test(scripts.test ?? "");
-      if (hasBuild && hasTest) return "npm run build && npm test";
+      if (hasBuild && hasTest) {
+        return process.platform === "win32"
+          ? "npm run build; if ($LASTEXITCODE -eq 0) { npm test }"
+          : "npm run build && npm test";
+      }
       if (hasTest) return "npm test";
       if (hasBuild) return "npm run build";
       if (scripts.typecheck) return "npm run typecheck";
@@ -324,9 +328,19 @@ export class GoalRunner {
       deps.onProgress(snap);
     };
 
+    const stopAborted = (summary: string, iterStart?: number, costDelta = 0): GoalRecord => {
+      record.status = "stopped";
+      if (iterStart !== undefined) {
+        record.history.push({ iteration: record.iteration, startedAt: iterStart, finishedAt: Date.now(), summary, agentDeclaredDone: false, costDeltaUsd: costDelta });
+      }
+      this.saveRecord(record);
+      emit("stopped", "已停止");
+      return record;
+    };
+
     try {
       while (record.iteration < record.maxIterations) {
-        if (this.activeAbort.signal.aborted) break;
+        if (this.activeAbort.signal.aborted) return stopAborted("用户立即中止执行");
 
         if (this.pauseRequested) {
           record.status = "paused";
@@ -368,18 +382,7 @@ export class GoalRunner {
         record.totalCostUsd = Number((record.totalCostUsd + costDelta).toFixed(6));
 
         if (turn.aborted || this.activeAbort.signal.aborted) {
-          record.status = "stopped";
-          record.history.push({
-            iteration: record.iteration,
-            startedAt: iterStart,
-            finishedAt: Date.now(),
-            summary: "用户立即中止执行",
-            agentDeclaredDone: false,
-            costDeltaUsd: costDelta,
-          });
-          this.saveRecord(record);
-          emit("stopped", "已停止");
-          return record;
+          return stopAborted("用户立即中止执行", iterStart, costDelta);
         }
 
         const agentDeclaredDone = /<goal_complete\s*\/?>|\[GOAL_COMPLETE\]/i.test(turn.finalText);
@@ -396,6 +399,7 @@ export class GoalRunner {
         if (record.verifyCommand) {
           emit("verifying", `正在运行验收命令：${record.verifyCommand}`);
           const vRes = await deps.runVerifyShell(record.verifyCommand, this.activeAbort.signal);
+          if (this.activeAbort.signal.aborted) return stopAborted("验收阶段被用户中止", iterStart, costDelta);
           verifyPassed = vRes.exitCode === 0;
           verifyOutput = vRes.output.slice(0, 2000);
         }
@@ -406,16 +410,12 @@ export class GoalRunner {
         if (agentDeclaredDone && shellGateOk && deps.runIndependentVerifier) {
           emit("reviewing", "独立验收官正在对照原始目标逐条终审...");
           try {
-            const vReview = await deps.runIndependentVerifier(
-              record.goal,
-              cleanSummary,
-              verifyOutput,
-              this.activeAbort.signal,
-            );
+            const vReview = await deps.runIndependentVerifier(record.goal, cleanSummary, verifyOutput, this.activeAbort.signal);
+            if (this.activeAbort.signal.aborted) return stopAborted("独立验收阶段被用户中止", iterStart, costDelta);
             verifierPassed = vReview.passed;
             verifierFeedback = vReview.feedback.slice(0, 1200);
           } catch {
-            // If verifier call fails transiently, fall back to shell gate result
+            if (this.activeAbort.signal.aborted) return stopAborted("独立验收阶段被用户中止", iterStart, costDelta);
             verifierPassed = true;
           }
         }
@@ -472,6 +472,7 @@ export class GoalRunner {
       }
       return record;
     } catch (err) {
+      if (this.activeAbort?.signal.aborted) return stopAborted("用户立即中止执行");
       record.status = "failed";
       record.lastError = err instanceof Error ? err.message : String(err);
       this.saveRecord(record);
@@ -589,12 +590,7 @@ export class GoalRunner {
     if (recent.length > 0) {
       lines.push("", "**最近迭代**：");
       for (const h of recent) {
-        const badge =
-          h.verifyPassed === false || h.verifierPassed === false
-            ? "❌"
-            : h.verifyPassed === true || h.verifierPassed === true
-              ? "✅"
-              : "•";
+        const badge = h.verifyPassed === false || h.verifierPassed === false ? "❌" : h.verifyPassed === true || h.verifierPassed === true ? "✅" : "•";
         lines.push(`- ${badge} 第 ${h.iteration} 轮：${h.summary.replace(/\s+/g, " ").slice(0, 120)}`);
       }
     }

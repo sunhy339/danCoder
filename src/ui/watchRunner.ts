@@ -142,6 +142,7 @@ export async function runWatchLoop(
       lastExitCode = res.exitCode;
 
       if (res.exitCode === 0) {
+        fixAttempts = 0;
         log(`[watch] PASS (exit 0). Watching for changes...`);
         return;
       }

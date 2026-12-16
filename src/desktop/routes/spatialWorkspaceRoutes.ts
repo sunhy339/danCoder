@@ -118,6 +118,11 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
     const toolLogs: string[] = [];
     let toolSteps: SpatialToolStep[] = [];
     let reasoning = "";
+    const ac = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) ac.abort();
+    };
+    res.on("close", onClose);
     try {
       const useFullNativeAgent = agent === "dancoder" && !provider;
       const skillPrompt = controller.skillLoader?.buildPromptSection?.() ?? "";
@@ -140,6 +145,7 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
             isolateWorktree,
             extraTools,
             extraStableSections: skillPrompt ? [skillPrompt] : undefined,
+            abortSignal: ac.signal,
             onEvent: (ev) => {
               if (ev.kind === "progress") {
                 toolLogs.push(ev.line);
@@ -223,15 +229,19 @@ export async function handleSpatialWorkspaceRoutes(ctx: RouteContext): Promise<b
         durationMs,
       });
     } catch (err) {
-      sendJson(res, 500, {
-        ok: false,
-        runId,
-        attempt,
-        error: (err as Error).message || String(err),
-        worktreePath,
-        worktreeBranch,
-        durationMs: Date.now() - startedAt,
-      });
+      if (!res.writableEnded) {
+        sendJson(res, 500, {
+          ok: false,
+          runId,
+          attempt,
+          error: (err as Error).message || String(err),
+          worktreePath,
+          worktreeBranch,
+          durationMs: Date.now() - startedAt,
+        });
+      }
+    } finally {
+      res.off("close", onClose);
     }
     return true;
   }

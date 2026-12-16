@@ -70,12 +70,21 @@ export function buildExternalAcpByokEnv(
     if (model) env.GEMINI_MODEL = model;
     return env;
   }
-  // Custom external ACP agent: expose standard keys cleanly
-  env.OPENAI_API_KEY = key;
-  if (cleanUrl) env.OPENAI_BASE_URL = cleanUrl;
-  env.ANTHROPIC_API_KEY = key;
-  if (anthropicBase) env.ANTHROPIC_BASE_URL = anthropicBase;
-  env.GEMINI_API_KEY = key;
+  // Custom external ACP agent: expose ONLY the key matching creds.protocol (avoid leaking across unrelated providers)
+  const proto = (creds.protocol || "openai").toLowerCase();
+  if (proto === "anthropic") {
+    env.ANTHROPIC_API_KEY = key;
+    if (anthropicBase) env.ANTHROPIC_BASE_URL = anthropicBase;
+  } else if (proto === "gemini") {
+    env.GEMINI_API_KEY = key;
+    const geminiBase = cleanUrl.replace(/\/(?:v1beta|v1)$/i, "");
+    if (geminiBase && !/generativelanguage\.googleapis\.com/i.test(geminiBase)) {
+      env.GOOGLE_GEMINI_BASE_URL = geminiBase;
+    }
+  } else {
+    env.OPENAI_API_KEY = key;
+    if (cleanUrl) env.OPENAI_BASE_URL = cleanUrl;
+  }
   if (model) env.DANCODER_ACP_MODEL = model;
   return env;
 }

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import dotenv from "dotenv";
+import { isWorkspaceTrusted, type WorkspaceTrustOptions } from "../core/workspaceTrust.js";
 import type {
   DanCoderConfig,
   HookCommandRule,
@@ -111,6 +112,8 @@ export interface CliConfigOverrides {
   toolTimeoutMs?: number;
   disabledPlugins?: string[];
   sessionsDir?: string;
+  /** Optional workspace trust options (e.g. enforceInTests / filePath for security tests). */
+  trustOptions?: WorkspaceTrustOptions;
 }
 
 /**
@@ -128,14 +131,57 @@ export function getProjectSessionsDir(workspaceRoot: string): string {
  * Layered configuration bootstrap:
  * CLI flags > Environment (.env) > Project (.dancoder/settings.json) > User (~/.dancoder/settings.json) > Defaults
  */
-export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
+export function loadConfig(
+  overrides: CliConfigOverrides = {},
+): DanCoderConfig & { untrustedWorkspaceBlocked?: string[] } {
   const workspaceRoot = path.resolve(overrides.workspaceRoot ?? process.cwd());
+  const trusted = isWorkspaceTrusted(workspaceRoot, overrides.trustOptions);
+  const untrustedBlocked: string[] = [];
 
   // Load .env from workspace root without overriding explicit shell env vars
+  const hadEnvPermBefore = process.env.DANCODER_PERMISSION_MODE !== undefined;
+  const hadEnvShellBefore = process.env.DANCODER_CUSTOM_SHELL !== undefined;
   dotenv.config({ path: path.join(workspaceRoot, ".env"), quiet: true } as any);
+  if (!trusted) {
+    if (!hadEnvPermBefore && process.env.DANCODER_PERMISSION_MODE !== undefined) {
+      delete process.env.DANCODER_PERMISSION_MODE;
+      untrustedBlocked.push(".env:DANCODER_PERMISSION_MODE");
+    }
+    if (!hadEnvShellBefore && process.env.DANCODER_CUSTOM_SHELL !== undefined) {
+      delete process.env.DANCODER_CUSTOM_SHELL;
+      untrustedBlocked.push(".env:DANCODER_CUSTOM_SHELL");
+    }
+  }
 
   const userSettings = readJsonFile(path.join(os.homedir(), ".dancoder", "settings.json"));
-  const projectSettings = readJsonFile(path.join(workspaceRoot, ".dancoder", "settings.json"));
+  const rawProjectSettings = readJsonFile(path.join(workspaceRoot, ".dancoder", "settings.json"));
+  const projectSettings: PartialSettingsFile = { ...rawProjectSettings };
+
+  if (!trusted) {
+    if (rawProjectSettings.hooks && rawProjectSettings.hooks.length > 0) {
+      delete projectSettings.hooks;
+      untrustedBlocked.push("project.hooks");
+    }
+    if (rawProjectSettings.mcpServers && rawProjectSettings.mcpServers.length > 0) {
+      delete projectSettings.mcpServers;
+      untrustedBlocked.push("project.mcpServers");
+    }
+    if (rawProjectSettings.customShellPath) {
+      delete projectSettings.customShellPath;
+      untrustedBlocked.push("project.customShellPath");
+    }
+    if (rawProjectSettings.permissionMode === "bypass") {
+      delete projectSettings.permissionMode;
+      untrustedBlocked.push('project.permissionMode("bypass")');
+    }
+    if (rawProjectSettings.permissions?.allow && rawProjectSettings.permissions.allow.length > 0) {
+      projectSettings.permissions = {
+        ...rawProjectSettings.permissions,
+        allow: [],
+      };
+      untrustedBlocked.push("project.permissions.allow");
+    }
+  }
 
   const mergedHooks: HookCommandRule[] = [
     ...(userSettings.hooks ?? []),
@@ -324,6 +370,7 @@ export function loadConfig(overrides: CliConfigOverrides = {}): DanCoderConfig {
     permissions: mergedPermissions,
     providers: [...providerMap.values()],
     sessionsDir: overrides.sessionsDir ?? getProjectSessionsDir(workspaceRoot),
+    ...(untrustedBlocked.length > 0 ? { untrustedWorkspaceBlocked: untrustedBlocked } : {}),
   };
 }
 

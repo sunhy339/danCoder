@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type React from "react";
 
 /**
@@ -29,15 +29,18 @@ export function isPlainEnter(e: React.KeyboardEvent): boolean {
  * Closes modals/drawers cleanly when the user presses Escape.
  */
 export function useEscapeKey(active: boolean, onEscape: () => void): void {
+  const onEscapeRef = useRef(onEscape);
+  onEscapeRef.current = onEscape;
+
   useEffect(() => {
     if (!active) return;
     const handler = (ev: KeyboardEvent) => {
       if (ev.key === "Escape" && !isImeComposing(ev)) {
         ev.preventDefault();
-        onEscape();
+        onEscapeRef.current();
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [active, onEscape]);
+  }, [active]);
 }

@@ -1,7 +1,67 @@
+import dns from "node:dns/promises";
+import net from "node:net";
+import { isCatastrophicCommand } from "../../tools/sandbox.js";
 import type { NodeExecutorRegistry } from "../executorRegistry.js";
 import { budgetTextValue, isBlockedPrivateHost, renderNodePrompt } from "../templateResolver.js";
 import type { AcpHarnessHooks } from "../types.js";
 import { runShellCommand } from "../workspaceGit.js";
+
+const MAX_HTTP_BODY_BYTES = 1024 * 1024;
+const SENSITIVE_REDIRECT_HEADERS = new Set(["authorization", "cookie", "proxy-authorization"]);
+
+async function assertPublicHostOrAllowed(hostname: string, allowLocal: boolean): Promise<void> {
+  if (allowLocal) return;
+  if (isBlockedPrivateHost(hostname)) {
+    throw new Error(`HTTP 节点默认拦截内网/本机地址 (${hostname})，如需调试请开启「允许本机/内网」`);
+  }
+  const bareHost = hostname.replace(/^\[|\]$/g, "");
+  if (net.isIP(bareHost)) return;
+  let records: Array<{ address: string }>;
+  try {
+    records = await dns.lookup(bareHost, { all: true, verbatim: true });
+  } catch (err) {
+    throw new Error(`HTTP 节点 DNS 解析失败 (${hostname}): ${(err as Error).message}`);
+  }
+  if (!records || records.length === 0) {
+    throw new Error(`HTTP 节点无法解析主机地址：${hostname}`);
+  }
+  for (const rec of records) {
+    if (isBlockedPrivateHost(rec.address)) {
+      throw new Error(`HTTP 节点拦截解析到内网/本机 IP (${rec.address}) 的域名 (${hostname})`);
+    }
+  }
+}
+
+async function readResponseTextCapped(resp: Response, maxBytes = MAX_HTTP_BODY_BYTES): Promise<string> {
+  if (!resp.body) {
+    const fallback = await resp.text();
+    return fallback.length > maxBytes ? `${fallback.slice(0, maxBytes)}\n...[响应体超过 1MB 已截断]` : fallback;
+  }
+  const reader = resp.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  let truncated = false;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      if (total + value.byteLength > maxBytes) {
+        const remaining = maxBytes - total;
+        if (remaining > 0) chunks.push(Buffer.from(value.buffer, value.byteOffset, remaining));
+        truncated = true;
+        await reader.cancel().catch(() => {});
+        break;
+      }
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+      total += value.byteLength;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = Buffer.concat(chunks).toString("utf8");
+  return truncated ? `${merged}\n...[响应体超过 1MB 已截断]` : merged;
+}
 
 export interface IoExecutorDeps {
   resolveNodeCwd: (rawCwd?: string) => string;
@@ -13,6 +73,9 @@ export function registerIoExecutors(registry: NodeExecutorRegistry, host: IoExec
     const cmdTemplate = (ctx.node.shellCommand ?? ctx.node.promptTemplate ?? "").trim();
     if (!cmdTemplate) throw new Error("Shell 节点未配置执行命令");
     const renderedCmd = renderNodePrompt(cmdTemplate, ctx.goal, ctx.outputsById, ctx.deps, ctx.renderExtra);
+    if (isCatastrophicCommand(renderedCmd)) {
+      throw new Error("Shell 节点命令命中高危防护规则，已拦截执行");
+    }
     const cwd = host.resolveNodeCwd(ctx.node.cwd);
     ctx.setRenderedInput(`$ ${renderedCmd}\n(工作目录: ${cwd})`);
     const res = await runShellCommand(renderedCmd, {
@@ -202,9 +265,8 @@ export function registerIoExecutors(registry: NodeExecutorRegistry, host: IoExec
     if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
       throw new Error(`HTTP 节点仅支持 http/https 协议，不支持：${parsedUrl.protocol}`);
     }
-    if (!ctx.node.httpAllowLocal && isBlockedPrivateHost(parsedUrl.hostname)) {
-      throw new Error(`HTTP 节点默认拦截内网/本机地址 (${parsedUrl.hostname})，如需调试请开启「允许本机/内网」`);
-    }
+    const allowLocal = Boolean(ctx.node.httpAllowLocal);
+    await assertPublicHostOrAllowed(parsedUrl.hostname, allowLocal);
     const headers: Record<string, string> = {};
     if (ctx.node.httpHeadersJson?.trim()) {
       const renderedHeaders = renderNodePrompt(ctx.node.httpHeadersJson, ctx.goal, ctx.outputsById, ctx.deps, ctx.renderExtra);
@@ -231,18 +293,26 @@ export function registerIoExecutors(registry: NodeExecutorRegistry, host: IoExec
     const timer = setTimeout(() => reqAbort.abort(), timeoutMs);
     try {
       let currentUrl = renderedUrl;
+      let prevOrigin = parsedUrl.origin;
+      let hopHeaders: Record<string, string> = { ...headers };
       let resp: Response | null = null;
       for (let hop = 0; hop <= 5; hop += 1) {
         const hopUrl = new URL(currentUrl);
         if (hopUrl.protocol !== "http:" && hopUrl.protocol !== "https:") {
           throw new Error(`HTTP 重定向协议非法：${hopUrl.protocol}`);
         }
-        if (!ctx.node.httpAllowLocal && isBlockedPrivateHost(hopUrl.hostname)) {
-          throw new Error(`HTTP 节点拦截重定向至内网/本机地址 (${hopUrl.hostname})`);
+        if (hop > 0) {
+          await assertPublicHostOrAllowed(hopUrl.hostname, allowLocal);
+          if (hopUrl.origin !== prevOrigin) {
+            for (const k of Object.keys(hopHeaders)) {
+              if (SENSITIVE_REDIRECT_HEADERS.has(k.toLowerCase())) delete hopHeaders[k];
+            }
+          }
+          prevOrigin = hopUrl.origin;
         }
         resp = await fetch(currentUrl, {
           method: hop === 0 ? method : "GET",
-          headers,
+          headers: hopHeaders,
           body: hop === 0 ? renderedBody : undefined,
           redirect: "manual",
           signal: reqAbort.signal,
@@ -251,13 +321,14 @@ export function registerIoExecutors(registry: NodeExecutorRegistry, host: IoExec
           const loc = resp.headers.get("location");
           if (!loc) break;
           if (hop === 5) throw new Error("HTTP 节点重定向次数超过上限 (5)");
+          await resp.body?.cancel().catch(() => {});
           currentUrl = new URL(loc, currentUrl).toString();
           continue;
         }
         break;
       }
       if (!resp) throw new Error("HTTP 请求未收到响应");
-      const rawText = await resp.text();
+      const rawText = await readResponseTextCapped(resp, MAX_HTTP_BODY_BYTES);
       const bodyClipped = rawText.length > 16_000 ? budgetTextValue(rawText, 16_000) : rawText;
       const ok = resp.status >= 200 && resp.status < 300;
       if (!ok) {

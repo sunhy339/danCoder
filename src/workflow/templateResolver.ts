@@ -80,17 +80,20 @@ export function extractWorkspaceImages(
 }
 
 export function isBlockedPrivateHost(hostname: string): boolean {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
   if (
     !h ||
     h === "localhost" ||
     h === "::1" ||
     h === "::" ||
+    h === "0:0:0:0:0:0:0:1" ||
+    h === "0:0:0:0:0:0:0:0" ||
     h === "0.0.0.0" ||
     h === "metadata.google.internal" ||
     h === "metadata" ||
     h.endsWith(".local") ||
-    h.endsWith(".internal")
+    h.endsWith(".internal") ||
+    h.endsWith(".localhost")
   ) {
     return true;
   }

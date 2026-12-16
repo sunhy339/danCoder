@@ -27,10 +27,10 @@ export class OAuthRefreshingProvider implements LLMProvider {
 
   private async createFreshInner(): Promise<LLMProvider> {
     const fresh = await resolveFreshOfficialToken(this.providerId, this.store, this.proxy);
-    const baseUrl = this.fallbackBaseUrl?.trim() ? this.fallbackBaseUrl : fresh.baseUrl;
+    const baseUrl = fresh.baseUrl?.trim() || this.fallbackBaseUrl.trim();
     return this.factory({
       apiKey: fresh.token,
-      baseUrl: fresh.baseUrl || baseUrl,
+      baseUrl,
       extraHeaders: fresh.extraHeaders,
     });
   }

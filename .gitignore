@@ -3,7 +3,12 @@ web/node_modules/
 dist/
 release/
 .env
+.env.*
+!.env.example
+.dancoder/
 .dancoder/sessions/
 .dancoder/worktrees/
 .arch/shadow.git/
+*.pem
+*.key
 *.log

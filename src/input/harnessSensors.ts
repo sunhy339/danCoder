@@ -3,8 +3,24 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import type { DanCoderConfig, PermissionMode, SandboxBackend } from "../contracts/types.js";
 
-function quoteShellArg(arg: string): string {
-  return /\s/.test(arg) ? `"${arg.replace(/"/g, '\\"')}"` : arg;
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f\u2028\u2029]/;
+
+export function quoteShellArg(arg: string, platform: NodeJS.Platform = process.platform): string {
+  if (CONTROL_CHAR_RE.test(arg)) {
+    throw new Error("Shell argument contains forbidden control characters.");
+  }
+  if (platform === "win32") {
+    return `'${arg.replace(/'/g, "''")}'`;
+  }
+  return `'${arg.replace(/'/g, "'\\''")}'`;
+}
+
+function safeQuoteShellArg(arg: string): string | null {
+  try {
+    return quoteShellArg(arg);
+  } catch {
+    return null;
+  }
 }
 
 export interface AutoVerificationSensorResult {
@@ -74,7 +90,8 @@ export async function runAutoVerificationSensor(
       }
     }
     for (const t of [...candidateNodeTests].slice(0, 2)) {
-      cmds.push(`node ${quoteShellArg(t)}`);
+      const q = safeQuoteShellArg(t);
+      if (q) cmds.push(`node ${q}`);
     }
   }
 
@@ -108,7 +125,8 @@ export async function runAutoVerificationSensor(
       // ignore
     }
     if (hasVitest && candidateTsTests.size > 0) {
-      cmds.push(`npx vitest run ${[...candidateTsTests].slice(0, 2).map(quoteShellArg).join(" ")}`);
+      const quoted = [...candidateTsTests].slice(0, 2).map(safeQuoteShellArg).filter(Boolean);
+      if (quoted.length > 0) cmds.push(`npx vitest run ${quoted.join(" ")}`);
     } else if (fs.existsSync(path.join(root, "tsconfig.json"))) {
       cmds.push("npx tsc --noEmit");
     }
@@ -133,8 +151,10 @@ export async function runAutoVerificationSensor(
       }
     }
     if (candidatePyTests.size > 0) {
-      const pyTarget = [...candidatePyTests].slice(0, 2).map(quoteShellArg).join(" ");
-      cmds.push(`python -m pytest -q ${pyTarget}`);
+      const quoted = [...candidatePyTests].slice(0, 2).map(safeQuoteShellArg).filter(Boolean);
+      if (quoted.length > 0) {
+        cmds.push(`python -m pytest -q ${quoted.join(" ")}`);
+      }
     }
   }
 

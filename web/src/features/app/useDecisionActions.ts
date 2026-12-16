@@ -1,3 +1,4 @@
+import { toast } from "sonner";
 import { chatStore } from "../../stores/chatStore";
 
 export function useDecisionActions(refreshState: (forceHydrate?: boolean) => Promise<unknown>) {
@@ -5,11 +6,20 @@ export function useDecisionActions(refreshState: (forceHydrate?: boolean) => Pro
     chatStore.setActiveTimeline((prev) =>
       prev.filter((it) => !(it.kind === "approval" && it.request.callId === callId)),
     );
-    await fetch("/api/approval", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ callId, decision, reason }),
-    });
+    try {
+      const res = await fetch("/api/approval", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ callId, decision, reason }),
+      });
+      if (!res.ok) {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(d.error || `HTTP ${res.status}`);
+      }
+    } catch (err) {
+      toast.error(`提交审批失败：${(err as Error).message}`);
+      void refreshState(true);
+    }
   };
 
   const handleResolveQuestion = async (
@@ -25,23 +35,41 @@ export function useDecisionActions(refreshState: (forceHydrate?: boolean) => Pro
           : it,
       ),
     );
-    await fetch("/api/question", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, selected, customText, cancelled }),
-    });
+    try {
+      const res = await fetch("/api/question", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, selected, customText, cancelled }),
+      });
+      if (!res.ok) {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(d.error || `HTTP ${res.status}`);
+      }
+    } catch (err) {
+      toast.error(`提交回复失败：${(err as Error).message}`);
+      void refreshState(true);
+    }
   };
 
   const handleResolvePlan = async (id: string, decision: string) => {
     chatStore.setActiveTimeline((prev) =>
       prev.map((it) => (it.kind === "plan_approval" && it.planId === id ? { ...it, resolved: decision } : it)),
     );
-    await fetch("/api/plan-approval", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, decision }),
-    });
-    void refreshState();
+    try {
+      const res = await fetch("/api/plan-approval", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, decision }),
+      });
+      if (!res.ok) {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(d.error || `HTTP ${res.status}`);
+      }
+      void refreshState();
+    } catch (err) {
+      toast.error(`提交计划审批失败：${(err as Error).message}`);
+      void refreshState(true);
+    }
   };
 
   const handleResolveContinue = async (id: string, continueRunning: boolean, extraSteps = 20) => {
@@ -52,11 +80,20 @@ export function useDecisionActions(refreshState: (forceHydrate?: boolean) => Pro
           : it,
       ),
     );
-    await fetch("/api/continue", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id, continueRunning, extraSteps }),
-    });
+    try {
+      const res = await fetch("/api/continue", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, continueRunning, extraSteps }),
+      });
+      if (!res.ok) {
+        const d = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(d.error || `HTTP ${res.status}`);
+      }
+    } catch (err) {
+      toast.error(`提交继续确认失败：${(err as Error).message}`);
+      void refreshState(true);
+    }
   };
 
   const handleMarkAllRead = async () => {

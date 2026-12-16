@@ -1,6 +1,7 @@
-import vm from "node:vm";
+import { Worker } from "node:worker_threads";
 import { z } from "zod";
 import type { ToolDefinition } from "../contracts/types.js";
+import { CODE_MODE_WORKER_SOURCE } from "./codeModeWorkerSource.js";
 
 export const CODE_MODE_TOOL_NAME = "run_code_tools";
 
@@ -137,23 +138,10 @@ function tryParseJson(text: string): unknown {
   }
 }
 
-function safeJsonStringify(value: unknown, maxBytes: number): string {
-  let text: string;
-  if (typeof value === "string") {
-    text = value;
-  } else if (value === undefined) {
-    text = "";
-  } else {
-    try {
-      text = JSON.stringify(value, null, 2);
-    } catch {
-      text = String(value);
-    }
-  }
+function truncateUtf8Bytes(text: string, maxBytes: number): string {
   if (Buffer.byteLength(text, "utf8") <= maxBytes) {
     return text;
   }
-  // Truncate cleanly by UTF-8 byte budget
   let sliceLen = Math.min(text.length, maxBytes);
   let clipped = text.slice(0, sliceLen);
   while (Buffer.byteLength(clipped, "utf8") > maxBytes && sliceLen > 0) {
@@ -161,6 +149,14 @@ function safeJsonStringify(value: unknown, maxBytes: number): string {
     clipped = text.slice(0, sliceLen);
   }
   return `${clipped}\n...(result truncated at ${maxBytes} bytes)`;
+}
+
+function formatWorkerError(message: string, stack?: string): string {
+  const stackLines = (stack || "")
+    .split(/\r?\n/)
+    .filter((l) => l.includes("dancoder-code-mode.js"))
+    .slice(0, 4);
+  return stackLines.length > 0 ? `${message}\n${stackLines.join("\n")}` : message;
 }
 
 function formatLogLine(level: string, rawArgsJson: string): string {
@@ -179,13 +175,14 @@ function formatLogLine(level: string, rawArgsJson: string): string {
 }
 
 /**
- * Executes an async JavaScript snippet inside a hardened Node `vm` realm.
+ * Executes an async JavaScript snippet inside an isolated `worker_threads` Worker + V8 `vm` realm.
  *
  * Isolation guarantees:
- * 1. `codeGeneration: { strings: false, wasm: false }` blocks `eval` and `new Function` in the VM realm.
- * 2. Host bridge functions are passed only into a trusted bootstrap closure and never exposed to user code.
- * 3. All values crossing host -> VM are serialized as JSON primitive strings so no host object,
- *    host prototype, host Promise, or host Error reference ever enters user scope.
+ * 1. Separate OS thread with empty `env: {}` and memory limits; `worker.terminate()` immediately kills
+ *    both synchronous and async infinite loops without freezing the host event loop.
+ * 2. `codeGeneration: { strings: false, wasm: false }` blocks `eval` and `new Function` in the VM realm.
+ * 3. ZERO host functions, ZERO host objects, and ZERO host Promises enter the VM realm — all traffic
+ *    crosses structured `MessagePort` messages as plain JSON strings.
  */
 export async function executeCodeModeScript(
   bridge: CodeModeHostBridge,
@@ -256,14 +253,13 @@ export async function executeCodeModeScript(
     logBytes += bytes;
   };
 
-  const hostListTools = (query?: string): string => {
-    try {
-      const items = bridge.listReadOnlyTools(query);
-      return JSON.stringify(items);
-    } catch (err) {
-      return JSON.stringify({ __bridgeError: (err as Error).message });
-    }
-  };
+  let catalogJson = "[]";
+  let catalogError = "";
+  try {
+    catalogJson = JSON.stringify(bridge.listReadOnlyTools());
+  } catch (err) {
+    catalogError = (err as Error).message || String(err);
+  }
 
   const hostCallTool = async (toolName: string, rawArgsJson: string): Promise<string> => {
     const cleanName = String(toolName || "").trim();
@@ -355,141 +351,113 @@ export async function executeCodeModeScript(
     }
   };
 
-  // Build sandbox context with code generation disabled at V8 realm level.
-  // One-time bootstrap tuple is deleted on line 1 before any user code executes.
-  const BOOTSTRAP_KEY = "__dc_bootstrap__";
-  const sandbox: Record<string, unknown> = Object.create(null);
-  sandbox[BOOTSTRAP_KEY] = [hostCallTool, hostListTools, hostLog];
-  const context = vm.createContext(sandbox, {
-    name: "dancoder-code-mode",
-    codeGeneration: {
-      strings: false,
-      wasm: false,
+  const worker = new Worker(CODE_MODE_WORKER_SOURCE, {
+    eval: true,
+    env: {},
+    resourceLimits: {
+      maxOldGenerationSizeMb: 128,
+      maxYoungGenerationSizeMb: 32,
+      codeRangeSizeMb: 16,
+    },
+    workerData: {
+      code,
+      syncTimeoutMs,
+      catalogJson,
+      catalogError,
     },
   });
 
-  // Trusted VM-side wrapper: hides host callbacks inside closure, deletes bootstrap key immediately,
-  // exchanges only JSON strings, and invokes __userMain() inside runInContext so top-level sync loops
-  // are bounded by V8's `timeout`.
-  const wrappedSource = `(function() {
-  "use strict";
-  const __boot = this.${BOOTSTRAP_KEY};
-  delete this.${BOOTSTRAP_KEY};
-  const __hostCallTool = __boot[0];
-  const __hostListTools = __boot[1];
-  const __hostLog = __boot[2];
-  const callTool = async function callTool(name, args) {
-    const argsJson = args === undefined ? "undefined" : JSON.stringify(args);
-    const raw = await __hostCallTool(String(name), argsJson);
-    const parsed = JSON.parse(raw);
-    return parsed;
+  const terminateWorker = () => {
+    void worker.terminate().catch(() => {});
   };
-  const listTools = function listTools(query) {
-    const raw = __hostListTools(query === undefined ? undefined : String(query));
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === "object" && parsed.__bridgeError) {
-      throw new Error(String(parsed.__bridgeError));
-    }
-    return parsed;
-  };
-  const __emitLog = function(level, items) {
-    try {
-      __hostLog(level, JSON.stringify(items));
-    } catch {
-      __hostLog(level, JSON.stringify(items.map((x) => String(x))));
-    }
-  };
-  const console = Object.freeze({
-    log: (...items) => __emitLog("log", items),
-    info: (...items) => __emitLog("info", items),
-    warn: (...items) => __emitLog("warn", items),
-    error: (...items) => __emitLog("error", items),
-  });
-  const tools = new Proxy(Object.create(null), {
-    get(_target, prop) {
-      if (typeof prop !== "string" || prop === "then" || prop === "toJSON") return undefined;
-      return (args) => callTool(prop, args === undefined ? {} : args);
-    },
-  });
-  return (async function __userMain() {
-${code}
-  })();
-}).call(globalThis)`;
 
   try {
-    let script: vm.Script;
-    try {
-      const wrapperHeaderLines = wrappedSource.split("\n").findIndex((l) => l.includes("return (async () => {"));
-      script = new vm.Script(wrappedSource, {
-        filename: "dancoder-code-mode.js",
-        lineOffset: wrapperHeaderLines > 0 ? -(wrapperHeaderLines + 1) : 0,
-      });
-    } catch (err) {
-      return {
-        ok: false,
-        valueText: "",
-        logs,
-        subcalls,
-        durationMs: Date.now() - startMs,
-        error: `CodeMode SyntaxError: ${(err as Error).message}`,
+    const outcome = await new Promise<CodeModeRunOutcome>((resolve) => {
+      let settled = false;
+      const fail = (error: string) =>
+        finish({ ok: false, valueText: "", logs, subcalls, durationMs: Date.now() - startMs, error });
+      const finish = (res: CodeModeRunOutcome) => {
+        if (settled) return;
+        settled = true;
+        terminateWorker();
+        resolve(res);
       };
-    }
 
-    let vmPromise: Promise<unknown>;
-    try {
-      vmPromise = script.runInContext(context, { timeout: syncTimeoutMs }) as Promise<unknown>;
-    } finally {
-      delete sandbox[BOOTSTRAP_KEY];
-    }
-
-    // Wrap VM promise in host promise and prevent unhandled rejection if abort/timeout wins the race
-    const runPromise = Promise.resolve(vmPromise);
-    runPromise.catch(() => {});
-
-    const abortPromise = new Promise<never>((_, reject) => {
-      const onAbort = () => {
-        reject(
-          new Error(
-            timedOut
-              ? `CodeMode timeout: script exceeded ${timeoutMs}ms limit.`
-              : "Cancelled: CodeMode execution aborted.",
-          ),
-        );
-      };
+      const onAbort = () =>
+        fail(timedOut ? `CodeMode timeout: script exceeded ${timeoutMs}ms limit.` : "Cancelled: CodeMode execution aborted.");
       if (controller.signal.aborted) {
         onAbort();
-      } else {
-        controller.signal.addEventListener("abort", onAbort, { once: true });
+        return;
       }
-    });
+      controller.signal.addEventListener("abort", onAbort, { once: true });
 
-    const result = await Promise.race([runPromise, abortPromise]);
-    const valueText = safeJsonStringify(result, MAX_SERIALIZED_RESULT_BYTES);
-    return {
-      ok: true,
-      valueText,
-      logs,
-      subcalls,
-      durationMs: Date.now() - startMs,
-    };
-  } catch (err) {
-    const rawMsg = (err as Error)?.message || String(err);
-    const stackLines = ((err as Error)?.stack || "")
-      .split(/\r?\n/)
-      .filter((l) => l.includes("dancoder-code-mode.js"))
-      .slice(0, 4);
-    const detail = stackLines.length > 0 ? `${rawMsg}\n${stackLines.join("\n")}` : rawMsg;
-    return {
-      ok: false,
-      valueText: "",
-      logs,
-      subcalls,
-      durationMs: Date.now() - startMs,
-      error: detail,
-    };
+      worker.on("message", (msg: unknown) => {
+        if (settled || !msg || typeof msg !== "object") return;
+        const ev = msg as Record<string, unknown>;
+        if (ev.type === "log") {
+          hostLog(String(ev.level ?? "log"), String(ev.argsJson ?? "[]"));
+          return;
+        }
+        if (ev.type === "call") {
+          const id = Number(ev.id);
+          void hostCallTool(String(ev.name ?? ""), String(ev.argsJson ?? "undefined")).then((resultJson) => {
+            if (!settled) {
+              try {
+                worker.postMessage({ type: "call_result", id, resultJson });
+              } catch {
+                // worker already terminated
+              }
+            }
+          });
+          return;
+        }
+        if (ev.type === "syntax_error") return fail(`CodeMode SyntaxError: ${String(ev.message ?? "Syntax error")}`);
+        if (ev.type === "error") return fail(formatWorkerError(String(ev.message ?? "CodeMode error"), String(ev.stack ?? "")));
+        if (ev.type === "done") {
+          if (ev.ok) {
+            let valueText = "";
+            try {
+              const parsed = JSON.parse(String(ev.payload ?? "{}")) as { kind?: string; value?: string };
+              if (parsed.kind === "string" && typeof parsed.value === "string") {
+                valueText = truncateUtf8Bytes(parsed.value, MAX_SERIALIZED_RESULT_BYTES);
+              }
+            } catch {
+              valueText = "";
+            }
+            finish({ ok: true, valueText, logs, subcalls, durationMs: Date.now() - startMs });
+          } else {
+            let msgText = "Unknown CodeMode error";
+            let stackText = "";
+            try {
+              const parsed = JSON.parse(String(ev.payload ?? "{}")) as { message?: string; stack?: string };
+              msgText = parsed.message || msgText;
+              stackText = parsed.stack || "";
+            } catch {
+              msgText = String(ev.payload ?? msgText);
+            }
+            fail(formatWorkerError(msgText, stackText));
+          }
+        }
+      });
+
+      worker.on("error", (err) => fail(formatWorkerError(err?.message || String(err), err?.stack)));
+      worker.on("exit", (exitCode) => {
+        if (!settled) {
+          fail(
+            timedOut
+              ? `CodeMode timeout: script exceeded ${timeoutMs}ms limit.`
+              : controller.signal.aborted
+                ? "Cancelled: CodeMode execution aborted."
+                : `CodeMode worker exited unexpectedly (code ${exitCode}).`,
+          );
+        }
+      });
+    });
+    return outcome;
   } finally {
     clearTimeout(timer);
     options.abortSignal?.removeEventListener("abort", onParentAbort);
+    terminateWorker();
   }
 }
 

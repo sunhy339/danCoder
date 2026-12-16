@@ -1,5 +1,5 @@
 export { MemorySettingsSection } from "./MemorySettingsSection";
-export { AgentsSettingsSection } from "./AgentsSettingsSection";
+export { AgentsSettingsSection } from "../../components/AgentsSettingsSection";
 export { UsageHistorySection, UpdateCheckCard } from "./UsageAndUpdateSection";
 export { TerminalSettingsCard, DoctorDiagnosticsCard } from "./TerminalAndDoctorSection";
 export { OfficialAuthSection } from "./OfficialAuthSection";

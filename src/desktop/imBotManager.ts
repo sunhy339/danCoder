@@ -131,7 +131,7 @@ export function parseImApprovalReply(
  * coalesces bursts sent within `windowMs` into a single newline-joined prompt.
  */
 export class ImMessageBuffer {
-  private buckets = new Map<string, { texts: string[]; timer: NodeJS.Timeout }>();
+  private buckets = new Map<string, { texts: string[]; onFlush: (merged: string) => void; timer: NodeJS.Timeout }>();
 
   constructor(private readonly windowMs = 1200) {}
 
@@ -140,18 +140,14 @@ export class ImMessageBuffer {
     if (existing) {
       clearTimeout(existing.timer);
       existing.texts.push(text);
-      existing.timer = setTimeout(() => {
-        this.buckets.delete(key);
-        onFlush(existing.texts.join("\n"));
-      }, this.windowMs);
+      existing.onFlush = onFlush;
+      existing.timer = setTimeout(() => { this.buckets.delete(key); existing.onFlush(existing.texts.join("\n")); }, this.windowMs);
       return;
     }
     const entry = {
       texts: [text],
-      timer: setTimeout(() => {
-        this.buckets.delete(key);
-        onFlush(entry.texts.join("\n"));
-      }, this.windowMs),
+      onFlush,
+      timer: setTimeout(() => { this.buckets.delete(key); entry.onFlush(entry.texts.join("\n")); }, this.windowMs),
     };
     this.buckets.set(key, entry);
   }
@@ -189,18 +185,7 @@ export class ImBotManager {
   private feishuBotRunning = false;
   private feishuBotLastError: string | null = null;
   private feishuWsClient: { close?: (params?: { force?: boolean }) => void } | null = null;
-  private feishuApiClient: {
-    im: {
-      v1: {
-        message: {
-          create: (args: {
-            params: { receive_id_type: "chat_id" };
-            data: { receive_id: string; msg_type: "text"; content: string };
-          }) => Promise<unknown>;
-        };
-      };
-    };
-  } | null = null;
+  private feishuApiClient: { im: { v1: { message: { create: (args: { params: { receive_id_type: "chat_id" }; data: { receive_id: string; msg_type: "text"; content: string } }) => Promise<unknown> } } } } | null = null;
   private activeFeishuChatId: string | null = null;
   private feishuSeenMsgIds = new Set<string>();
   private logs: ImLogEntry[] = [];
@@ -284,7 +269,7 @@ export class ImBotManager {
     if (incoming === undefined) return existing;
     const trimmed = incoming.trim();
     if (!trimmed) return "";
-    if (trimmed.includes("...") || /^\*+$/.test(trimmed)) return existing;
+    if (trimmed.includes("...") || trimmed.includes("••••") || /^\*+$/.test(trimmed) || (existing && trimmed === maskSecret(existing))) return existing;
     return incoming;
   }
 
@@ -491,7 +476,15 @@ export class ImBotManager {
         },
       });
 
-      wsClient.start({ eventDispatcher: dispatcher });
+      Promise.resolve(wsClient.start({ eventDispatcher: dispatcher })).catch((err: unknown) => {
+        if (this.feishuWsClient === (wsClient as unknown)) {
+          this.feishuBotRunning = false;
+          this.feishuWsClient = null;
+          this.feishuApiClient = null;
+          this.feishuBotLastError = (err as Error)?.message || String(err);
+          this.pushLog("feishu", "error", `长连接异常中断: ${this.feishuBotLastError}`);
+        }
+      });
       this.feishuWsClient = wsClient as unknown as { close?: (params?: { force?: boolean }) => void };
       this.feishuApiClient = client as unknown as typeof this.feishuApiClient;
       this.feishuBotRunning = true;
@@ -509,12 +502,10 @@ export class ImBotManager {
 
   stopFeishuBot(): void {
     this.feishuBotRunning = false;
+    this.feishuApiClient = null;
+    this.activeFeishuChatId = null;
     if (this.feishuWsClient) {
-      try {
-        this.feishuWsClient.close?.({ force: true });
-      } catch {
-        // ignore
-      }
+      try { this.feishuWsClient.close?.({ force: true }); } catch { /* ignore */ }
       this.feishuWsClient = null;
     }
   }

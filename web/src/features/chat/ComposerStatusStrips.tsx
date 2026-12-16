@@ -1,11 +1,15 @@
-import React, { useMemo, useState } from "react";
+import React, { Suspense, lazy, useMemo, useState } from "react";
 import { CornerDownRight, Image as ImageIcon, Pause, Pencil, Repeat, Square, Target, Trash2 } from "lucide-react";
 import type { AppState, ImageChip, TimelineItem } from "../../types";
 import { ApprovalCard, QuestionCard } from "../../components/chat/ChatCards";
 import { BackgroundTasksStrip } from "../../components/chat/BackgroundTasksStrip";
-import { AgentTeamWorkbenchModal, ChatPlanConfirmCard, ChatRunProgressCard, type TeamPlanDraftView, useTeamWorkbench } from "../team";
+import { ChatPlanConfirmCard, ChatRunProgressCard, type TeamPlanDraftView, useTeamWorkbench } from "../team";
 import { aggregatePendingItems, PendingCenterDrawer } from "../pending";
 import { useWorkflowLiveStore } from "../../stores/workflowLiveStore";
+
+const AgentTeamWorkbenchModal = lazy(() =>
+  import("../team/AgentTeamWorkbenchModal").then((m) => ({ default: m.AgentTeamWorkbenchModal })),
+);
 
 export interface ActiveGoalInfo {
   goal: string;
@@ -135,32 +139,36 @@ export const ComposerStatusStrips: React.FC<ComposerStatusStripsProps> = ({
         />
       )}
 
-      <AgentTeamWorkbenchModal
-        open={team.modalOpen}
-        onClose={() => team.setModalOpen(false)}
-        snapshot={team.activeSnapshot}
-        timelineFrames={team.timelineFrames}
-        teams={team.teams}
-        selectedTeamName={team.selectedTeamName}
-        selectedAgentId={team.selectedAgentId}
-        transcript={team.transcript}
-        transcriptLoading={team.transcriptLoading}
-        loading={team.loading}
-        error={team.error}
-        actionBusy={team.actionBusy}
-        pendingApprovals={pendingApprovals}
-        onResolveApproval={onResolveApproval}
-        onSelectTeam={team.selectTeam}
-        onSelectAgent={team.selectAgent}
-        onSendMemberMessage={team.sendMemberMessage}
-        onBroadcastMessage={team.broadcastMessage}
-        onCreateTask={team.createTask}
-        onUpdateTaskStatus={team.updateTaskStatus}
-        onAssignTask={team.assignTask}
-        onStopTeam={team.stopTeam}
-        onResumeTeam={team.resumeTeam}
-        onRefresh={team.refresh}
-      />
+      {team.modalOpen && (
+        <Suspense fallback={null}>
+          <AgentTeamWorkbenchModal
+            open={team.modalOpen}
+            onClose={() => team.setModalOpen(false)}
+            snapshot={team.activeSnapshot}
+            timelineFrames={team.timelineFrames}
+            teams={team.teams}
+            selectedTeamName={team.selectedTeamName}
+            selectedAgentId={team.selectedAgentId}
+            transcript={team.transcript}
+            transcriptLoading={team.transcriptLoading}
+            loading={team.loading}
+            error={team.error}
+            actionBusy={team.actionBusy}
+            pendingApprovals={pendingApprovals}
+            onResolveApproval={onResolveApproval}
+            onSelectTeam={team.selectTeam}
+            onSelectAgent={team.selectAgent}
+            onSendMemberMessage={team.sendMemberMessage}
+            onBroadcastMessage={team.broadcastMessage}
+            onCreateTask={team.createTask}
+            onUpdateTaskStatus={team.updateTaskStatus}
+            onAssignTask={team.assignTask}
+            onStopTeam={team.stopTeam}
+            onResumeTeam={team.resumeTeam}
+            onRefresh={team.refresh}
+          />
+        </Suspense>
+      )}
 
       {/* Docked Active Goal Loop Strip */}
     {activeGoal &&

@@ -5,8 +5,7 @@ import fs from "node:fs";
 import http from "node:http";
 import { SseRoutes } from "./routes/sseRoutes.js";
 import path from "node:path";
-import { execFileSync, spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
 import { WebSocket, WebSocketServer } from "ws";
 import type {
   AgentEvent,
@@ -22,6 +21,15 @@ import { renderDesktopHtml } from "./desktopHtml.js";
 import { PtyManager } from "./ptyManager.js";
 import { SchedulerEngine } from "./schedulerEngine.js";
 import { MobileGateway, isProxiedRequest } from "./mobileGateway.js";
+import {
+  getMimeType,
+  getStaticUiDir,
+  isValidLoopbackHostHeader,
+  isValidLoopbackOriginHeader,
+  openUrlSafely,
+  resolveStaticUiAsset,
+  sanitizeDisplayMessage,
+} from "./bridgeSecurity.js";
 import { ImBotManager } from "./imBotManager.js";
 import { WorkspaceRegistry } from "./workspaceRegistry.js";
 import { readJsonBody, sendJson, validateImageAttachments, PayloadTooLargeError, type RouteContext } from "./routes/routeContext.js";
@@ -39,32 +47,6 @@ import { handleWorkflowWorktreeRoutes } from "./routes/workflowWorktreeRoutes.js
 import { handleSpatialWorkspaceRoutes } from "./routes/spatialWorkspaceRoutes.js";
 import { handleObservabilityRoutes } from "./routes/observabilityRoutes.js";
 import { handleTeamRoutes } from "./routes/teamRoutes.js";
-
-function getStaticUiDir(): string | null {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    path.resolve(here, "../desktop-ui"), // dist/desktop/bridgeServer.js -> dist/desktop-ui
-    path.resolve(here, "../../dist/desktop-ui"), // src/desktop/bridgeServer.ts -> dist/desktop-ui
-  ];
-  for (const dir of candidates) {
-    if (fs.existsSync(path.join(dir, "index.html"))) return dir;
-  }
-  return null;
-}
-
-function getMimeType(filePath: string): string {
-  const ext = path.extname(filePath).toLowerCase();
-  if (ext === ".html") return "text/html; charset=utf-8";
-  if (ext === ".js" || ext === ".mjs") return "application/javascript; charset=utf-8";
-  if (ext === ".css") return "text/css; charset=utf-8";
-  if (ext === ".svg") return "image/svg+xml";
-  if (ext === ".png") return "image/png";
-  if (ext === ".gif") return "image/gif";
-  if (ext === ".webp") return "image/webp";
-  if (ext === ".jpg" || ext === ".jpeg") return "image/jpeg";
-  if (ext === ".json") return "application/json; charset=utf-8";
-  return "application/octet-stream";
-}
 
 export interface DesktopBridgeHandle {
   url: string;
@@ -159,49 +141,6 @@ export async function startDesktopBridgeServer(
     sse.broadcast(payload, controller.getRunningSessionId() ?? controller.getSessionId());
   };
 
-  const sanitizeDisplayMessage = (raw: string): string => {
-    const mcpMatch = raw.match(
-      /^<mcp_directive\s+server="([^"]+)">[\s\S]*?<\/mcp_directive>\s*([\s\S]*)$/i,
-    );
-    if (mcpMatch) {
-      const serverName = mcpMatch[1].trim();
-      const tail = mcpMatch[2].trim();
-      const reqMatch = tail.match(/^User request:\s*([\s\S]*)$/i);
-      const userReq = reqMatch ? reqMatch[1].trim() : tail;
-      return userReq ? `/mcp:${serverName} ${userReq}` : `/mcp:${serverName}`;
-    }
-    const skillMatch = raw.match(
-      /^Follow the instructions of skill "\/?([^"]+)" below:\s*<skill\s+name="[^"]+">[\s\S]*?<\/skill>\s*([\s\S]*)$/i,
-    );
-    if (skillMatch) {
-      const skillName = skillMatch[1].trim();
-      const tail = skillMatch[2].trim();
-      const reqMatch = tail.match(/^User request:\s*([\s\S]*)$/i);
-      const userReq = reqMatch ? reqMatch[1].trim() : "";
-      return userReq ? `/${skillName} ${userReq}` : `/${skillName}`;
-    }
-    const steerMatch = raw.match(
-      /<system-reminder>\s*User sent mid-turn steering update\(s\):\s*([\s\S]*?)\s*<\/system-reminder>/i,
-    );
-    if (steerMatch) {
-      return steerMatch[1]
-        .split(/\r?\n/)
-        .map((ln) => ln.replace(/^\s*-\s+/, "").trim())
-        .filter(Boolean)
-        .join("\n");
-    }
-    return raw
-      .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "")
-      .replace(/<relevant-memories>[\s\S]*?<\/relevant-memories>/gi, "")
-      .replace(/<hook-context>[\s\S]*?<\/hook-context>/gi, "")
-      .replace(/<subagent-hook-context>[\s\S]*?<\/subagent-hook-context>/gi, "")
-      .replace(/<agent_team_directive>[\s\S]*?<\/agent_team_directive>/gi, "")
-      .replace(/<skill-activated\b[\s\S]*?<\/skill-activated>/gi, "")
-      .replace(/<mcp_directive\b[\s\S]*?<\/mcp_directive>/gi, "")
-      .replace(/<task-notification>[\s\S]*?<\/task-notification>/gi, "")
-      .trim();
-  };
-
   let cachedGitBranch = { root: "", branch: "", at: 0 };
 
   const buildStateSnapshot = (sessions = controller.listSavedSessions()) => {
@@ -226,6 +165,7 @@ export async function startDesktopBridgeServer(
           encoding: "utf8",
           timeout: 800,
           stdio: ["ignore", "pipe", "ignore"],
+          windowsHide: true,
         }).trim();
       } catch {
         gitBranch = "";
@@ -507,7 +447,7 @@ export async function startDesktopBridgeServer(
   await controller.start();
 
   const html = renderDesktopHtml();
-  const staticUiDir = getStaticUiDir();
+  const staticUiDir = getStaticUiDir(import.meta.url);
 
   // Multi-instance native ConPTY / PTY terminal manager with graceful pipe fallback
   const ptyManager = new PtyManager({ cwd: controller.config.workspaceRoot });
@@ -579,9 +519,37 @@ export async function startDesktopBridgeServer(
     localHost: host,
   });
 
+  const extraSseResponses = new Set<http.ServerResponse>();
+  const trackSseResponse = (res: http.ServerResponse) => {
+    extraSseResponses.add(res);
+    const cleanup = () => { extraSseResponses.delete(res); };
+    res.once("close", cleanup);
+    res.once("finish", cleanup);
+  };
+
   const server = http.createServer(async (req, res) => {
     const method = req.method ?? "GET";
-    const parsedUrl = new URL(req.url ?? "/", `http://${host}`);
+    if (!isValidLoopbackHostHeader(req.headers.host)) {
+      sendJson(res, 403, { error: "Forbidden host header" });
+      return;
+    }
+    const upperMethod = method.toUpperCase();
+    if (
+      upperMethod !== "GET" &&
+      upperMethod !== "HEAD" &&
+      upperMethod !== "OPTIONS" &&
+      !isValidLoopbackOriginHeader(req.headers.origin)
+    ) {
+      sendJson(res, 403, { error: "Forbidden cross-origin request" });
+      return;
+    }
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(req.url ?? "/", `http://${host}`);
+    } catch {
+      sendJson(res, 400, { error: "Invalid request URL" });
+      return;
+    }
     const pathname = parsedUrl.pathname;
 
     try {
@@ -610,9 +578,8 @@ export async function startDesktopBridgeServer(
       }
 
       if (method === "GET" && staticUiDir && !pathname.startsWith("/api/")) {
-        const relAsset = pathname.replace(/^\/+/, "");
-        const absAsset = path.resolve(staticUiDir, relAsset);
-        if (absAsset.startsWith(staticUiDir) && fs.existsSync(absAsset) && fs.statSync(absAsset).isFile()) {
+        const absAsset = resolveStaticUiAsset(staticUiDir, pathname);
+        if (absAsset && fs.existsSync(absAsset) && fs.statSync(absAsset).isFile()) {
           res.writeHead(200, { "Content-Type": getMimeType(absAsset) });
           res.end(fs.readFileSync(absAsset));
           return;
@@ -634,6 +601,8 @@ export async function startDesktopBridgeServer(
         sessionContextTokens,
         buildStateSnapshot,
         broadcast,
+        clearPendingPrompts,
+        trackSseResponse,
       };
       if (await handleFileAndPreviewRoutes(routeCtx) || await handleMarketplaceRoutes(routeCtx)) return;
       if (await handleGitAndWorkspaceRoutes(routeCtx) || await handleStudioExtrasRoutes(routeCtx)) return;
@@ -932,7 +901,23 @@ export async function startDesktopBridgeServer(
   const wss = new WebSocketServer({ noServer: true });
 
   server.on("upgrade", (req, socket, head) => {
-    const parsedUrl = new URL(req.url ?? "/", `http://${host}`);
+    if (
+      isProxiedRequest(req.headers) ||
+      !isValidLoopbackHostHeader(req.headers.host) ||
+      !isValidLoopbackOriginHeader(req.headers.origin)
+    ) {
+      socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(req.url ?? "/", `http://${host}`);
+    } catch {
+      socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
     if (parsedUrl.pathname !== "/api/term/ws") {
       socket.destroy();
       return;
@@ -1013,14 +998,23 @@ export async function startDesktopBridgeServer(
   });
 
   await new Promise<void>((resolve, reject) => {
-    server.once("error", (err: NodeJS.ErrnoException) => {
+    const onError = (err: NodeJS.ErrnoException) => {
       if (err.code === "EADDRINUSE" && desiredPort !== 0) {
-        server.listen(0, host, () => resolve());
+        const onFallbackErr = (e2: Error) => reject(e2);
+        server.once("error", onFallbackErr);
+        server.listen(0, host, () => {
+          server.off("error", onFallbackErr);
+          resolve();
+        });
       } else {
         reject(err);
       }
+    };
+    server.once("error", onError);
+    server.listen(desiredPort, host, () => {
+      server.off("error", onError);
+      resolve();
     });
-    server.listen(desiredPort, host, () => resolve());
   });
 
   const addr = server.address() as { port: number };
@@ -1033,20 +1027,22 @@ export async function startDesktopBridgeServer(
     port: addr.port,
     close: async () => {
       unsubscribe();
+      clearPendingPrompts();
       imBotManager.dispose();
       await mobileGateway.stop();
       schedulerEngine.stop();
       ptyManager.disposeAll();
       for (const client of wss.clients) {
-        try {
-          client.terminate();
-        } catch {
-          // ignore
-        }
+        try { client.terminate(); } catch { /* ignore */ }
       }
+      for (const extraRes of extraSseResponses) {
+        try { extraRes.end(); } catch { /* ignore */ }
+      }
+      extraSseResponses.clear();
       clearInterval(sseHeartbeatTimer);
       wss.close();
       sse.close();
+      server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await SessionStore.flushAll();
     },
@@ -1058,36 +1054,5 @@ export async function startDesktopBridgeServer(
  * (or the default browser when `appWindow` is false).
  */
 export function launchDesktopWindow(url: string, appWindow = true): void {
-  if (process.platform === "win32") {
-    if (appWindow) {
-      const candidates = [
-        "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-        "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-        "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-        "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
-      ];
-      const browser = candidates.find((p) => fs.existsSync(p));
-      if (browser) {
-        const child = spawn(browser, [`--app=${url}`, "--window-size=1420,900"], {
-          detached: true,
-          stdio: "ignore",
-          windowsHide: false,
-        });
-        child.unref();
-        return;
-      }
-    }
-    const child = spawn("cmd", ["/c", "start", "", url], {
-      detached: true,
-      stdio: "ignore",
-      windowsHide: true,
-    });
-    child.unref();
-  } else if (process.platform === "darwin") {
-    const child = spawn("open", [url], { detached: true, stdio: "ignore" });
-    child.unref();
-  } else {
-    const child = spawn("xdg-open", [url], { detached: true, stdio: "ignore" });
-    child.unref();
-  }
+  openUrlSafely(url, { appWindow });
 }

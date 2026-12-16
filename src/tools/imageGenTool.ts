@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { DanCoderConfig, ImageGenProtocol, ToolDefinition } from "../contracts/types.js";
 import { proxyFetch } from "../core/proxyFetch.js";
 import { isBlockedWebFetchUrl } from "./webTools.js";
+import { resolveSafePath } from "./sandbox.js";
 
 function combineAbortAndTimeout(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
   const timeoutSig = AbortSignal.timeout(timeoutMs);
@@ -13,16 +14,17 @@ function combineAbortAndTimeout(signal: AbortSignal | undefined, timeoutMs: numb
 export function sanitizeImageOutputPath(workspaceRoot: string, rawPath?: string): { abs: string; rel: string } {
   const defaultRel = `assets/generated-${Date.now()}.png`;
   const targetRel = (rawPath && rawPath.trim() ? rawPath.trim() : defaultRel).replace(/\\/g, "/");
-  const abs = path.resolve(workspaceRoot, targetRel);
-  const rootResolved = path.resolve(workspaceRoot);
-  const inside =
-    process.platform === "win32"
-      ? abs.toLowerCase().startsWith(rootResolved.toLowerCase() + path.sep)
-      : abs.startsWith(rootResolved + path.sep);
-  if (!inside) {
+  let abs: string;
+  try {
+    abs = resolveSafePath(workspaceRoot, targetRel);
+  } catch {
     throw new Error(`Refusing to write image outside workspace: ${targetRel}`);
   }
+  const rootResolved = path.resolve(workspaceRoot);
   const rel = path.relative(rootResolved, abs).replace(/\\/g, "/");
+  if (!rel || rel === ".") {
+    throw new Error(`Refusing to write image outside workspace: ${targetRel}`);
+  }
   return { abs, rel };
 }
 

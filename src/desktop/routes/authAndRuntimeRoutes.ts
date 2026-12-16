@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import {
   defaultOAuthStore,
   defaultOfficialAuthManager,
@@ -15,6 +14,7 @@ import {
   type LocalRuntimeId,
 } from "../../extensions/localRuntimeAuth.js";
 import { saveUserProviderProfile, saveUserSettings } from "../../input/configLoader.js";
+import { openUrlSafely } from "../bridgeSecurity.js";
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 
 function isOfficialProviderId(raw: string): raw is OfficialAuthProviderId {
@@ -27,16 +27,7 @@ function isLocalRuntimeId(raw: string): raw is LocalRuntimeId {
 
 function openExternalBrowser(url: string): void {
   try {
-    if (process.platform === "win32") {
-      const child = spawn("cmd.exe", ["/c", "start", "", url], { detached: true, stdio: "ignore", windowsHide: true });
-      child.unref();
-    } else if (process.platform === "darwin") {
-      const child = spawn("open", [url], { detached: true, stdio: "ignore" });
-      child.unref();
-    } else {
-      const child = spawn("xdg-open", [url], { detached: true, stdio: "ignore" });
-      child.unref();
-    }
+    openUrlSafely(url, { appWindow: false });
   } catch {
     // Non-fatal: UI also exposes the URL for manual click
   }

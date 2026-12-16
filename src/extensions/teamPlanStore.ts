@@ -257,9 +257,47 @@ export function diffTeamPlans(
   };
 }
 
+const MAX_CACHED_PLANS = 100;
+
+function removeStepsAndRewire(
+  steps: TeamPlanStep[],
+  shouldRemove: (s: TeamPlanStep) => boolean,
+): TeamPlanStep[] {
+  const removedMap = new Map<string, TeamPlanStep>();
+  for (const s of steps) {
+    if (shouldRemove(s)) removedMap.set(s.id, s);
+  }
+  if (removedMap.size === 0) return steps;
+  const resolveDeps = (deps: string[], seen = new Set<string>()): string[] => {
+    const out: string[] = [];
+    for (const d of deps) {
+      if (seen.has(d)) continue;
+      seen.add(d);
+      const rem = removedMap.get(d);
+      if (rem) {
+        out.push(...resolveDeps(rem.dependsOn, seen));
+      } else {
+        out.push(d);
+      }
+    }
+    return [...new Set(out)];
+  };
+  return steps
+    .filter((s) => !removedMap.has(s.id))
+    .map((s) => ({ ...s, dependsOn: resolveDeps(s.dependsOn) }));
+}
+
 export class TeamPlanStore {
   private readonly plans = new Map<string, TeamPlanDraft>();
   private readonly idempotencyMap = new Map<string, TeamPlanLaunchReceipt>();
+
+  private capMap<K, V>(map: Map<K, V>, maxEntries = MAX_CACHED_PLANS): void {
+    while (map.size > maxEntries) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey === undefined) break;
+      map.delete(oldestKey);
+    }
+  }
 
   createDraft(input: {
     projectRoot: string;
@@ -311,6 +349,7 @@ export class TeamPlanStore {
     };
 
     this.plans.set(planId, draft);
+    this.capMap(this.plans);
     return draft;
   }
 
@@ -346,10 +385,7 @@ export class TeamPlanStore {
     const wantShared = /(?:直接改原项目|共享目录|不用独立副本|不用副本)/i.test(clean);
 
     if (noBackend) {
-      const removedIds = new Set(nextSteps.filter((s) => s.scope === "backend").map((s) => s.id));
-      nextSteps = nextSteps
-        .filter((s) => s.scope !== "backend")
-        .map((s) => ({ ...s, dependsOn: s.dependsOn.filter((d) => !removedIds.has(d)) }));
+      nextSteps = removeStepsAndRewire(nextSteps, (s) => s.scope === "backend");
       nextWriteScope = nextWriteScope.filter((w) => !w.includes("后端"));
       if (nextWriteScope.length === 0) nextWriteScope.push("前端源码");
       excludedScopes.add("后端源码");
@@ -359,20 +395,14 @@ export class TeamPlanStore {
     }
 
     if (noFrontend) {
-      const removedIds = new Set(nextSteps.filter((s) => s.scope === "frontend").map((s) => s.id));
-      nextSteps = nextSteps
-        .filter((s) => s.scope !== "frontend")
-        .map((s) => ({ ...s, dependsOn: s.dependsOn.filter((d) => !removedIds.has(d)) }));
+      nextSteps = removeStepsAndRewire(nextSteps, (s) => s.scope === "frontend");
       nextWriteScope = nextWriteScope.filter((w) => !w.includes("前端"));
       if (nextWriteScope.length === 0) nextWriteScope.push("后端源码");
       excludedScopes.add("前端源码");
     }
 
     if (noTest) {
-      const removedIds = new Set(nextSteps.filter((s) => s.scope === "test").map((s) => s.id));
-      nextSteps = nextSteps
-        .filter((s) => s.scope !== "test")
-        .map((s) => ({ ...s, dependsOn: s.dependsOn.filter((d) => !removedIds.has(d)) }));
+      nextSteps = removeStepsAndRewire(nextSteps, (s) => s.scope === "test");
       nextWriteScope = nextWriteScope.filter((w) => !w.includes("测试"));
     }
 
@@ -498,6 +528,7 @@ export class TeamPlanStore {
       launchedAt: draft.updatedAt,
     };
     this.idempotencyMap.set(dedupKey, pendingReceipt);
+    this.capMap(this.idempotencyMap);
     draft.launchedReceipt = pendingReceipt;
 
     try {

@@ -1,7 +1,7 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { AcpAgentConfig } from "../contracts/types.js";
+import { attachBoundedStderr, buildSafeSpawnSpec } from "./winSpawnHelper.js";
 import {
   ACP_PROTOCOL_VERSION,
   AcpTimeoutError,
@@ -70,8 +70,9 @@ export class AcpClient {
   private proc: ChildProcessWithoutNullStreams | null = null;
   private nextId = 1;
   private readBuf = "";
-  private stderrBuf = "";
+  private getStderr: () => string = () => "";
   private initialized = false;
+  private connectingPromise: Promise<void> | null = null;
   private pending = new Map<
     string | number,
     { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
@@ -99,76 +100,75 @@ export class AcpClient {
 
   async connect(timeoutMs = 60_000): Promise<void> {
     if (this.isAlive()) return;
+    if (this.connectingPromise) return this.connectingPromise;
     if (!this.config.command) {
       throw new Error(`ACP agent "${this.config.id}" has no command configured.`);
     }
 
-    if (this.proc) {
-      killAcpProcessTree(this.proc);
-      this.proc = null;
-    }
+    const doConnect = async (): Promise<void> => {
+      if (this.proc) {
+        killAcpProcessTree(this.proc);
+        this.proc = null;
+      }
 
-    const useCmdShim =
-      process.platform === "win32" &&
-      (!path.isAbsolute(this.config.command) || /\.(?:cmd|bat)$/i.test(this.config.command));
-    const rawArgs = this.config.args ?? [];
-    const child = spawn(
-      useCmdShim ? "cmd.exe" : this.config.command,
-      useCmdShim ? ["/d", "/s", "/c", this.config.command, ...rawArgs] : rawArgs,
-      {
+      const spec = buildSafeSpawnSpec(this.config.command!, this.config.args ?? []);
+      const child = spawn(spec.file, spec.args, {
         cwd: this.workspaceRoot,
         env: { ...process.env, ...(this.config.env ?? {}) },
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
-      },
-    );
-    this.proc = child;
-    this.readBuf = "";
-    this.stderrBuf = "";
+        windowsVerbatimArguments: spec.windowsVerbatimArguments,
+      });
+      this.proc = child;
+      this.readBuf = "";
+      this.getStderr = attachBoundedStderr(child.stderr, 4096);
 
-    child.stdin.on("error", () => {
-      // suppress EPIPE if external agent exits early
-    });
-    child.stdout.on("data", (chunk: Buffer) => this.onStdoutData(chunk.toString("utf8")));
-    child.stderr.on("data", (chunk: Buffer) => {
-      this.stderrBuf += chunk.toString("utf8");
-      if (this.stderrBuf.length > 4096) {
-        this.stderrBuf = this.stderrBuf.slice(this.stderrBuf.length - 4096);
+      child.stdin.on("error", () => {});
+      child.stdout.on("data", (chunk: Buffer) => this.onStdoutData(chunk.toString("utf8")));
+      child.on("error", (err) => {
+        this.initialized = false;
+        this.rejectAll(new Error(`ACP agent "${this.config.id}" failed to start: ${err.message}`));
+      });
+      child.on("exit", (code) => {
+        this.initialized = false;
+        if (this.proc === child) this.proc = null;
+        const tail = this.getStderr()
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean)
+          .slice(-6)
+          .join(" | ")
+          .slice(-400);
+        const detail = tail ? ` — ${tail}` : "";
+        this.rejectAll(new Error(`ACP agent "${this.config.id}" exited (code=${code ?? "null"})${detail}`));
+      });
+
+      try {
+        const initRes = (await this.request(
+          "initialize",
+          {
+            protocolVersion: ACP_PROTOCOL_VERSION,
+            clientInfo: { name: "dancoder", version: "0.1.0" },
+            clientCapabilities: {
+              fs: { readTextFile: true, writeTextFile: true },
+              terminal: true,
+            },
+          },
+          timeoutMs,
+        )) as { agentInfo?: { name?: string; version?: string } } | null;
+
+        this.agentInfo = initRes?.agentInfo ?? {};
+        this.initialized = true;
+      } catch (err) {
+        this.dispose();
+        throw err;
       }
-    });
-    child.on("error", (err) => {
-      this.initialized = false;
-      this.rejectAll(new Error(`ACP agent "${this.config.id}" failed to start: ${err.message}`));
-    });
-    child.on("exit", (code) => {
-      this.initialized = false;
-      if (this.proc === child) this.proc = null;
-      const tail = this.stderrBuf
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean)
-        .slice(-6)
-        .join(" | ")
-        .slice(-400);
-      const detail = tail ? ` — ${tail}` : "";
-      this.rejectAll(new Error(`ACP agent "${this.config.id}" exited (code=${code ?? "null"})${detail}`));
-    });
+    };
 
-    const initRes = (await this.request(
-      "initialize",
-      {
-        protocolVersion: ACP_PROTOCOL_VERSION,
-        clientInfo: { name: "dancoder", version: "0.1.0" },
-        clientCapabilities: {
-          fs: { readTextFile: true, writeTextFile: true },
-          terminal: true,
-        },
-      },
-      timeoutMs,
-    )) as { agentInfo?: { name?: string; version?: string } } | null;
-
-    this.agentInfo = initRes?.agentInfo ?? {};
-    this.initialized = true;
+    this.connectingPromise = doConnect().finally(() => {
+      this.connectingPromise = null;
+    });
+    return this.connectingPromise;
   }
 
   async createSession(cwd = this.workspaceRoot, mcpServers: unknown[] = []): Promise<string> {
@@ -210,8 +210,17 @@ export class AcpClient {
       opts?.onUpdate?.(ev);
     });
 
+    let abortGraceTimer: ReturnType<typeof setTimeout> | undefined;
+    let resolveAbortGrace: ((v: { stopReason: string }) => void) | null = null;
+    const abortGracePromise = new Promise<{ stopReason: string }>((resolve) => {
+      resolveAbortGrace = resolve;
+    });
     const onAbort = () => {
       this.notify("session/cancel", { sessionId });
+      abortGraceTimer = setTimeout(() => {
+        resolveAbortGrace?.({ stopReason: "cancelled" });
+      }, 3000);
+      abortGraceTimer.unref?.();
     };
     if (opts?.abortSignal) {
       if (opts.abortSignal.aborted) {
@@ -229,21 +238,23 @@ export class AcpClient {
     }
 
     try {
-      const res = (await this.request(
+      const reqPromise = this.request(
         "session/prompt",
-        {
-          sessionId,
-          prompt: [{ type: "text", text }],
-        },
+        { sessionId, prompt: [{ type: "text", text }] },
         timeoutMs,
-      )) as { stopReason?: string; output?: string; text?: string } | null;
+      );
+      const res = (await (opts?.abortSignal ? Promise.race([reqPromise, abortGracePromise]) : reqPromise)) as {
+        stopReason?: string;
+        output?: string;
+        text?: string;
+      } | null;
 
       if (!accText && typeof res?.text === "string") accText = res.text;
       if (!accText && typeof res?.output === "string") accText = res.output;
 
       return {
         sessionId,
-        stopReason: String(res?.stopReason ?? "end_turn"),
+        stopReason: String(res?.stopReason ?? (opts?.abortSignal?.aborted ? "cancelled" : "end_turn")),
         text: accText.trim(),
         thoughts: accThoughts.trim(),
         toolEvents,
@@ -252,7 +263,6 @@ export class AcpClient {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (/timed out/i.test(msg)) {
-        // Immediately notify external ACP agent to stop mutating the workspace
         try {
           this.notify("session/cancel", { sessionId });
         } catch {
@@ -266,6 +276,7 @@ export class AcpClient {
       }
       throw err;
     } finally {
+      if (abortGraceTimer) clearTimeout(abortGraceTimer);
       off();
       opts?.abortSignal?.removeEventListener("abort", onAbort);
     }

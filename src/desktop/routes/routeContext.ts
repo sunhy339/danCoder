@@ -21,6 +21,8 @@ export interface RouteContext {
   sessionContextTokens: Map<string, number>;
   buildStateSnapshot: () => Record<string, unknown>;
   broadcast?: (ev: Record<string, unknown>) => void;
+  clearPendingPrompts?: (sessionId?: string) => void;
+  trackSseResponse?: (res: http.ServerResponse) => void;
 }
 
 const MAX_JSON_BODY_BYTES = 20 * 1024 * 1024; // 20 MB hard cap
