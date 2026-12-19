@@ -86,7 +86,7 @@ export const PermissionModePopover: React.FC<{
   const current = PERMISSION_ITEMS.find((p) => p.value === value) ?? PERMISSION_ITEMS[0];
   const renderIcon = (v: string) => {
     if (v === "auto-edit") return <Zap className="h-3.5 w-3.5 text-[var(--dc-ok)]" />;
-    if (v === "plan") return <Sparkles className="h-3.5 w-3.5 text-purple-600" />;
+    if (v === "plan") return <Sparkles className="h-3.5 w-3.5 text-[var(--dc-brand)]" />;
     if (v === "dontAsk") return <ShieldOff className="h-3.5 w-3.5 text-[var(--dc-wn)]" />;
     if (v === "bypass") return <Gavel className="h-3.5 w-3.5 text-[var(--dc-er)]" />;
     return <Shield className="h-3.5 w-3.5 text-[var(--dc-muted)]" />;
@@ -98,22 +98,24 @@ export const PermissionModePopover: React.FC<{
       <PopoverTrigger asChild>
         <button
           type="button"
-          className={`inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[12px] font-medium cursor-pointer outline-none ${
+          className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[12px] font-medium transition-colors cursor-pointer outline-none ${
             value === "bypass"
               ? "border-[var(--dc-er-border)] bg-[var(--dc-er-soft)] text-[var(--dc-er-ink)] hover:opacity-90"
               : value === "dontAsk"
                 ? "border-[var(--dc-wn-border)] bg-[var(--dc-wn-soft)] text-[var(--dc-wn-ink)] hover:opacity-90"
-                : "border-[var(--dc-border)] bg-[var(--dc-surface)] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)]"
+                : value === "plan"
+                  ? "border-[var(--dc-brand-border)] bg-[var(--dc-brand-soft)] text-[var(--dc-brand-ink)] hover:opacity-90"
+                  : "border-transparent bg-transparent text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
           }`}
         >
           {renderIcon(value)}
           <span>{current.shortLabel}</span>
-          <ChevronDown className="h-3 w-3 text-zinc-400" />
+          <ChevronDown className="h-3 w-3 opacity-60" />
         </button>
       </PopoverTrigger>
 
-      <PopoverContent side={direction === "down" ? "bottom" : "top"} align="end" className="w-[310px] p-2">
-        <div className="px-2.5 pt-1 pb-1.5 text-[11.5px] font-medium text-zinc-400">执行权限</div>
+      <PopoverContent side={direction === "down" ? "bottom" : "top"} align="start" className="w-[310px] p-2">
+        <div className="px-2.5 pt-1 pb-1.5 text-[11px] font-medium text-[var(--dc-muted)]">执行权限</div>
         <div className="space-y-0.5">
           {PERMISSION_ITEMS.map((item) => {
             const active = item.value === value;
@@ -129,7 +131,7 @@ export const PermissionModePopover: React.FC<{
                   }
                   onChange(item.value);
                 }}
-                className={`flex w-full items-start justify-between gap-2 rounded-xl px-2.5 py-2 text-left cursor-pointer ${
+                className={`flex w-full items-start justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer ${
                   active ? "bg-[var(--dc-active)]" : "hover:bg-[var(--dc-hover)]"
                 }`}
               >
@@ -137,17 +139,17 @@ export const PermissionModePopover: React.FC<{
                   <span className="mt-0.5 shrink-0">{renderIcon(item.value)}</span>
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[13px] font-medium text-zinc-900">{item.label}</span>
+                      <span className="text-[13px] font-medium text-[var(--dc-text)]">{item.label}</span>
                       {item.riskTag && (
-                        <span className="rounded bg-rose-50 px-1.5 py-0.2 text-[10.5px] font-medium text-rose-600">
+                        <span className="rounded bg-[var(--dc-er-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--dc-er-ink)]">
                           {item.riskTag}
                         </span>
                       )}
                     </div>
-                    <div className="mt-0.5 text-[11.5px] text-zinc-500">{item.desc}</div>
+                    <div className="mt-0.5 text-[12px] text-[var(--dc-muted)]">{item.desc}</div>
                   </div>
                 </div>
-                {active && <Check className="mt-1 h-4 w-4 shrink-0 text-blue-600" />}
+                {active && <Check className="mt-1 h-4 w-4 shrink-0 text-[var(--dc-brand)]" />}
               </button>
             );
           })}
@@ -233,11 +235,11 @@ export const ContextRing: React.FC<{
       <PopoverTrigger asChild>
         <button
           type="button"
-          className={`inline-flex h-7 items-center gap-1.5 rounded-full px-2 text-[12px] cursor-pointer outline-none ${
-            open ? "bg-[var(--dc-active)] text-zinc-900" : "text-zinc-600 hover:bg-[var(--dc-hover)]"
+          className={`inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-[12px] transition-colors cursor-pointer outline-none ${
+            open ? "bg-[var(--dc-active)] text-[var(--dc-text)]" : "text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
           }`}
         >
-          <svg className="h-4 w-4 -rotate-90" viewBox="0 0 18 18">
+          <svg className="h-3.5 w-3.5 -rotate-90" viewBox="0 0 18 18">
             <circle cx="9" cy="9" r={r} fill="none" stroke="currentColor" strokeOpacity="0.2" strokeWidth="2" />
             <circle
               cx="9"
@@ -251,59 +253,59 @@ export const ContextRing: React.FC<{
               strokeLinecap="round"
             />
           </svg>
-          <span className="font-mono text-[11.5px] tabular-nums">{clamped}%</span>
+          <span className="font-mono text-[11px] tabular-nums">{clamped}%</span>
         </button>
       </PopoverTrigger>
 
       <PopoverContent side={direction === "down" ? "bottom" : "top"} align="end" className="w-[330px] p-4">
           {/* Header */}
           <div className="space-y-0.5">
-            <div className="text-[12px] text-zinc-400">上下文</div>
-            <div className="truncate font-mono text-[13.5px] font-medium text-zinc-900">{state.model}</div>
+            <div className="text-[11px] text-[var(--dc-muted)]">上下文</div>
+            <div className="truncate font-mono text-[13px] font-medium text-[var(--dc-text)]">{state.model}</div>
           </div>
 
           {/* Remaining hero metric + progress bar */}
           <div className="mt-3.5">
             <div className="flex items-baseline justify-between">
-              <span className="text-[12.5px] text-zinc-500">剩余</span>
-              <span className="font-mono text-[26px] font-semibold leading-none tracking-tight text-zinc-900 tabular-nums">
+              <span className="text-[12px] text-[var(--dc-muted)]">剩余</span>
+              <span className="font-mono text-[24px] font-semibold leading-none tracking-tight text-[var(--dc-text)] tabular-nums">
                 {remainPct}%
               </span>
             </div>
-            <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-100">
+            <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--dc-surface-2)]">
               <div
                 className={`h-full rounded-full transition-all duration-300 ${barColor}`}
                 style={{ width: `${Math.max(clamped > 0 ? 3 : 0, clamped)}%` }}
               />
             </div>
-            <div className="mt-2 font-mono text-[11.5px] text-zinc-400">
+            <div className="mt-2 font-mono text-[11px] text-[var(--dc-muted)]">
               已使用 {usedTokens.toLocaleString()} · 窗口 {maxTokens.toLocaleString()}
             </div>
           </div>
 
           {/* 3-Column Metrics */}
-          <div className="mt-3.5 grid grid-cols-3 gap-2 border-t border-zinc-100 pt-3">
+          <div className="mt-3.5 grid grid-cols-3 gap-2 border-t border-[var(--dc-border)] pt-3">
             <div>
-              <div className="text-[11.5px] text-zinc-400">生成速度</div>
-              <div className="mt-0.5 font-mono text-[13.5px] font-medium text-zinc-900">
+              <div className="text-[11px] text-[var(--dc-muted)]">生成速度</div>
+              <div className="mt-0.5 font-mono text-[13px] font-medium text-[var(--dc-text)]">
                 {tokensPerSec > 0 ? (
                   <>
-                    {tokensPerSec} <span className="text-[11px] font-normal text-zinc-400">tok/s</span>
+                    {tokensPerSec} <span className="text-[11px] font-normal text-[var(--dc-muted)]">tok/s</span>
                   </>
                 ) : (
-                  <span className="text-zinc-400">--</span>
+                  <span className="text-[var(--dc-subtle)]">--</span>
                 )}
               </div>
             </div>
             <div>
-              <div className="text-[11.5px] text-zinc-400">缓存命中</div>
-              <div className="mt-0.5 font-mono text-[13.5px] font-medium text-zinc-900">
+              <div className="text-[11px] text-[var(--dc-muted)]">缓存命中</div>
+              <div className="mt-0.5 font-mono text-[13px] font-medium text-[var(--dc-text)]">
                 {state.cacheHitRate.toFixed(1)}%
               </div>
             </div>
             <div>
-              <div className="text-[11.5px] text-zinc-400">会话费用</div>
-              <div className="mt-0.5 font-mono text-[13.5px] font-medium text-zinc-900">
+              <div className="text-[11px] text-[var(--dc-muted)]">会话费用</div>
+              <div className="mt-0.5 font-mono text-[13px] font-medium text-[var(--dc-text)]">
                 ${state.estimatedCostUsd.toFixed(state.estimatedCostUsd > 0 && state.estimatedCostUsd < 0.01 ? 4 : 2)}
               </div>
             </div>
@@ -311,25 +313,25 @@ export const ContextRing: React.FC<{
 
           {/* Cost Attribution & Budget Guardrail */}
           {state.costAttribution && (state.costAttribution.budgetUsd > 0 || state.costAttribution.subagentsUsd > 0) && (
-            <div className="mt-3 border-t border-zinc-100 pt-2.5 space-y-1.5">
-              <div className="flex items-center justify-between text-[11.5px] text-zinc-500">
+            <div className="mt-3 border-t border-[var(--dc-border)] pt-2.5 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px] text-[var(--dc-muted)]">
                 <span>主代理 / 子代理费用</span>
-                <span className="font-mono tabular-nums text-zinc-700">
+                <span className="font-mono tabular-nums text-[var(--dc-text-2)]">
                   ${state.costAttribution.mainUsd.toFixed(3)} / ${state.costAttribution.subagentsUsd.toFixed(3)}
                 </span>
               </div>
               {state.costAttribution.budgetUsd > 0 && (() => {
                 const pct = Math.min(100, Math.round((state.costAttribution!.totalUsd / state.costAttribution!.budgetUsd) * 100));
-                const barColor = pct >= 100 ? "bg-rose-500" : pct >= 80 ? "bg-amber-500" : "bg-emerald-500";
+                const barColor = pct >= 100 ? "bg-[var(--dc-er)]" : pct >= 80 ? "bg-[var(--dc-wn)]" : "bg-[var(--dc-ok)]";
                 return (
                   <div className="space-y-1">
-                    <div className="flex items-center justify-between text-[11.5px]">
-                      <span className="text-zinc-500">预算上限</span>
-                      <span className={`font-mono tabular-nums ${pct >= 100 ? "text-rose-600 font-semibold" : "text-zinc-700"}`}>
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-[var(--dc-muted)]">预算上限</span>
+                      <span className={`font-mono tabular-nums ${pct >= 100 ? "text-[var(--dc-er-ink)] font-semibold" : "text-[var(--dc-text-2)]"}`}>
                         ${state.costAttribution!.totalUsd.toFixed(3)} / ${state.costAttribution!.budgetUsd.toFixed(2)} ({pct}%)
                       </span>
                     </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-100">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--dc-surface-2)]">
                       <div className={`h-full rounded-full transition-all ${barColor}`} style={{ width: `${Math.max(2, pct)}%` }} />
                     </div>
                   </div>
@@ -339,31 +341,31 @@ export const ContextRing: React.FC<{
           )}
 
           {/* Collapsible Breakdown */}
-          <div className="mt-3 border-t border-zinc-100 pt-2.5">
+          <div className="mt-3 border-t border-[var(--dc-border)] pt-2.5">
             <button
               onClick={() => setShowBreakdown((v) => !v)}
-              className="flex w-full items-center justify-between text-[12px] text-zinc-500 hover:text-zinc-800 cursor-pointer"
+              className="flex w-full items-center justify-between text-[12px] text-[var(--dc-muted)] hover:text-[var(--dc-text)] cursor-pointer"
             >
               <span className="inline-flex items-center gap-1">
                 {showBreakdown ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                 <span>构成明细</span>
               </span>
-              <span className="font-mono text-[11.5px] text-zinc-400">{fmtK(usedTokens).toUpperCase()}</span>
+              <span className="font-mono text-[11px] text-[var(--dc-muted)]">{fmtK(usedTokens).toUpperCase()}</span>
             </button>
 
             {showBreakdown && (
-              <div className="mt-2.5 space-y-2.5">
+              <div className="mt-2.5 space-y-2">
                 {breakdownRows.map((row) => {
                   const ratio = Math.min(100, Math.round((row.value / maxTokens) * 100));
                   return (
                     <div key={row.label} className="space-y-1">
-                      <div className="flex items-center justify-between text-[12.5px]">
-                        <span className="text-zinc-800">{row.label}</span>
-                        <span className="font-mono text-[12px] text-zinc-500 tabular-nums">
+                      <div className="flex items-center justify-between text-[12px]">
+                        <span className="text-[var(--dc-text-2)]">{row.label}</span>
+                        <span className="font-mono text-[12px] text-[var(--dc-muted)] tabular-nums">
                           {row.value.toLocaleString()}
                         </span>
                       </div>
-                      <div className="h-1 w-full overflow-hidden rounded-full bg-zinc-100">
+                      <div className="h-1 w-full overflow-hidden rounded-full bg-[var(--dc-surface-2)]">
                         <div
                           className={`h-full rounded-full ${row.color}`}
                           style={{ width: `${row.value > 0 ? Math.max(2, ratio) : 0}%` }}
@@ -377,13 +379,13 @@ export const ContextRing: React.FC<{
           </div>
 
           {/* Footer Quick Actions */}
-          <div className="mt-3.5 flex items-center justify-end gap-2 border-t border-zinc-100 pt-2.5">
+          <div className="mt-3.5 flex items-center justify-end gap-2 border-t border-[var(--dc-border)] pt-2.5">
             <button
               onClick={() => {
                 setOpen(false);
                 onCompact();
               }}
-              className="rounded-lg border border-[var(--dc-border)] bg-white px-2.5 py-1 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+              className="rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-2.5 py-1 text-[12px] font-medium text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
             >
               压缩上下文
             </button>

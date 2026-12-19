@@ -29,17 +29,17 @@ import { MessageStream } from "./chat/MessageStream";
 import { WelcomeFooterPills } from "./chat/WelcomeEmptyState";
 import { useWorkflowLiveStore } from "../stores/workflowLiveStore";
 import { WorkspaceBranchBar } from "./chat/WorkspaceBranchBar";
-import { TraceView } from "./TraceView";
 import { chatStore, useChatStore } from "../stores/chatStore";
 import {
   ComposerStatusStrips,
   ExecutionModeSelector,
+  LiveTraceView,
   MentionSlashPopover,
   MountedWorkflowStrip,
+  readSessionTimelineSnapshot,
   useChatPlanFlow,
+  useSessionChatMeta,
 } from "../features/chat";
-
-const EMPTY_TIMELINE: TimelineItem[] = [];
 
 interface ChatAreaProps {
   state: AppState;
@@ -113,8 +113,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   onResolveContinue,
 }) => {
   const activeGoal = useChatStore((s) => s.activeGoal);
-  const storeTimeline = useChatStore((s) => s.timelinesBySession[state.sessionId] ?? EMPTY_TIMELINE);
-  const timeline = timelineProp ?? storeTimeline;
+  const { hasMessages, pendingApprovals, pendingQuestions, pendingContinues } = useSessionChatMeta(
+    state.sessionId,
+    timelineProp,
+  );
   const [viewMode, setViewMode] = useState<"chat" | "trace">("chat");
   const [popoverIdx, setPopoverIdx] = useState(0);
   const [slashMenuPinned, setSlashMenuPinned] = useState(false);
@@ -290,8 +292,9 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       seen.add(s);
       out.push(s);
     };
-    for (let i = timeline.length - 1; i >= 0; i--) {
-      const it = timeline[i];
+    const currentTimeline = readSessionTimelineSnapshot(state.sessionId, timelineProp);
+    for (let i = currentTimeline.length - 1; i >= 0; i--) {
+      const it = currentTimeline[i];
       if (it.kind === "user" && it.text) pushUnique(it.text);
     }
     try {
@@ -356,27 +359,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     });
   };
 
-  const pendingApprovals = useMemo(
-    () =>
-      timeline.filter(
-        (it): it is Extract<TimelineItem, { kind: "approval" }> => it.kind === "approval" && !it.resolved,
-      ),
-    [timeline],
-  );
-  const pendingQuestions = useMemo(
-    () =>
-      timeline.filter(
-        (it): it is Extract<TimelineItem, { kind: "question" }> => it.kind === "question" && !it.resolved,
-      ),
-    [timeline],
-  );
-  const pendingContinues = useMemo(
-    () =>
-      timeline.filter(
-        (it): it is Extract<TimelineItem, { kind: "continue" }> => it.kind === "continue" && !it.resolved,
-      ),
-    [timeline],
-  );
   const pendingApprovalCallIds = useMemo(
     () => new Set(pendingApprovals.map((a) => a.request.callId)),
     [pendingApprovals],
@@ -813,96 +795,104 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           handleImageFiles(files);
         }
       }}
-      className="relative flex flex-1 flex-col overflow-hidden bg-white"
+      className="relative flex flex-1 flex-col overflow-hidden bg-[var(--dc-bg)]"
     >
       {dragOver && (
-        <div className="pointer-events-none absolute inset-3 z-50 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-blue-400 bg-blue-50/75 backdrop-blur-[2px]">
-          <Paperclip className="mb-2 h-7 w-7 text-blue-600" />
-          <div className="text-[14px] font-medium text-blue-700">松开即可附加图片到当前对话</div>
+        <div className="pointer-events-none absolute inset-3 z-50 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[var(--dc-brand)] bg-[var(--dc-brand-soft)] backdrop-blur-[2px]">
+          <Paperclip className="mb-2 h-7 w-7 text-[var(--dc-brand)]" />
+          <div className="text-[14px] font-medium text-[var(--dc-brand-ink)]">松开即可附加图片到当前对话</div>
         </div>
       )}
 
-      {/* Conversation Header */}
-      <div className="flex shrink-0 items-center justify-between border-b border-[#EFEFEF] px-8 py-3">
-        <div className="min-w-0 pr-4">
-          <div className="truncate text-[14.5px] font-semibold text-zinc-900">{sessionTitle}</div>
-          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12px] text-zinc-500">
-            <span className="inline-flex items-center gap-1">
-              <Folder className="h-3.5 w-3.5 text-zinc-400" /> {wsName}
-            </span>
-            {busy && (
-              <>
-                <span>·</span>
-                <span className="font-medium text-blue-600">会话活跃中</span>
-              </>
-            )}
-            {state.usage.totalTokens > 0 && (
-              <>
-                <span>·</span>
-                <span className="font-mono text-[11.5px] text-zinc-400">
-                  {fmtK(state.usage.totalTokens)} tokens
-                  {state.cacheHitRate > 0 ? ` (缓存 ${state.cacheHitRate}%)` : ""}
-                </span>
-              </>
+      {/* Conversation Header (slim in active chat, borderless on welcome screen) */}
+      {hasMessages ? (
+        <div className="flex shrink-0 items-center justify-between border-b border-[var(--dc-border)] px-8 py-2.5">
+          <div className="min-w-0 pr-4">
+            <div className="truncate text-[14px] font-semibold text-[var(--dc-text)]">{sessionTitle}</div>
+            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--dc-muted)]">
+              <span className="inline-flex items-center gap-1">
+                <Folder className="h-3.5 w-3.5 text-[var(--dc-subtle)]" /> {wsName}
+              </span>
+              {busy && (
+                <>
+                  <span>·</span>
+                  <span className="font-medium text-[var(--dc-brand)]">会话活跃中</span>
+                </>
+              )}
+              {state.usage.totalTokens > 0 && (
+                <>
+                  <span>·</span>
+                  <span className="font-mono text-[11px] text-[var(--dc-subtle)]">
+                    {fmtK(state.usage.totalTokens)} tokens
+                    {state.cacheHitRate > 0 ? ` · 缓存 ${state.cacheHitRate}%` : ""}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="relative flex shrink-0 items-center gap-1.5">
+            <div className="inline-flex rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] p-0.5 text-[12px]">
+              <button
+                onClick={() => setViewMode("chat")}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-all cursor-pointer ${
+                  viewMode === "chat"
+                    ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-2xs"
+                    : "text-[var(--dc-muted)] hover:text-[var(--dc-text)]"
+                }`}
+              >
+                <MessageSquare className="h-3.5 w-3.5" /> 对话
+              </button>
+              <button
+                onClick={() => setViewMode("trace")}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-all cursor-pointer ${
+                  viewMode === "trace"
+                    ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-2xs"
+                    : "text-[var(--dc-muted)] hover:text-[var(--dc-text)]"
+                }`}
+              >
+                <Activity className="h-3.5 w-3.5" /> 轨迹
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleExportMarkdown()}
+              title="导出当前对话为 Markdown"
+              className="rounded-lg p-1.5 text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
+            >
+              <Download className="h-4 w-4" />
+            </button>
+            {onOpenSideChat && (
+              <button
+                onClick={onOpenSideChat}
+                title="打开右侧临时侧边聊天（不污染主会话）"
+                className="rounded-lg p-1.5 text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
+              >
+                <MessageCircleQuestion className="h-4 w-4" />
+              </button>
             )}
           </div>
         </div>
-
-        <div className="relative flex shrink-0 items-center gap-1.5">
-          {timeline.length > 0 && (
-            <>
-              <div className="inline-flex rounded-lg border border-zinc-200/80 bg-[#F4F4F5] p-0.5 text-[12px]">
-                <button
-                  onClick={() => setViewMode("chat")}
-                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-all cursor-pointer ${
-                    viewMode === "chat"
-                      ? "bg-white font-medium text-zinc-900 shadow-2xs"
-                      : "text-zinc-500 hover:text-zinc-800"
-                  }`}
-                >
-                  <MessageSquare className="h-3.5 w-3.5" /> 对话
-                </button>
-                <button
-                  onClick={() => setViewMode("trace")}
-                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 transition-all cursor-pointer ${
-                    viewMode === "trace"
-                      ? "bg-white font-medium text-zinc-900 shadow-2xs"
-                      : "text-zinc-500 hover:text-zinc-800"
-                  }`}
-                >
-                  <Activity className="h-3.5 w-3.5" /> 轨迹
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={() => void handleExportMarkdown()}
-                title="导出当前对话为 Markdown"
-                className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
-              >
-                <Download className="h-4 w-4" />
-              </button>
-            </>
-          )}
-          {onOpenSideChat && (
-            <button
-              onClick={onOpenSideChat}
-              title="打开右侧临时侧边聊天（不污染主会话）"
-              className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 cursor-pointer"
-            >
-              <MessageCircleQuestion className="h-4 w-4" />
-            </button>
-          )}
+      ) : onOpenSideChat ? (
+        <div className="flex shrink-0 items-center justify-end px-6 pt-2.5">
+          <button
+            onClick={onOpenSideChat}
+            title="打开右侧临时侧边聊天（不污染主会话）"
+            className="rounded-lg p-1.5 text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
+          >
+            <MessageCircleQuestion className="h-4 w-4" />
+          </button>
         </div>
-      </div>
+      ) : null}
 
       {/* Trace View Mode vs Modular Message Stream */}
-      {viewMode === "trace" && timeline.length > 0 ? (
-        <TraceView timeline={timeline} />
+      {viewMode === "trace" && hasMessages ? (
+        <LiveTraceView sessionId={state.sessionId} timelineProp={timelineProp} />
       ) : (
         <MessageStream
           sessionId={state.sessionId}
           wsName={wsName}
-          timeline={timeline}
+          timeline={timelineProp}
           busy={busy}
           turnStartedAt={turnStartedAt}
           agentStatus={agentStatus}
@@ -928,10 +918,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       )}
 
       {/* Floating Rounded Composer */}
-      <div className={timeline.length === 0 ? "relative z-10 flex-1 overflow-y-auto px-8 pt-2 pb-10" : "relative z-10 px-8 pb-5 pt-2"}>
+      <div className={!hasMessages ? "relative z-10 flex-1 overflow-y-auto px-8 pt-2 pb-10" : "relative z-10 px-8 pb-5 pt-2"}>
         <div className="relative mx-auto max-w-[780px]">
           {inlineError && (
-            <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-[12px] text-rose-700">
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-[var(--dc-er-border)] bg-[var(--dc-er-soft)] px-3 py-1.5 text-[12px] text-[var(--dc-er-ink)]">
               <span className="inline-flex min-w-0 items-center gap-1.5">
                 <AlertCircle className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">{inlineError}</span>
@@ -939,7 +929,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               <button
                 type="button"
                 onClick={() => setInlineError(null)}
-                className="rounded p-0.5 text-rose-500 hover:bg-rose-100 cursor-pointer"
+                className="rounded p-0.5 text-[var(--dc-er)] hover:bg-[var(--dc-er-soft)] cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -1165,7 +1155,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
             {/* Subtle cc-haha-style ghost suggestion bar (Tab to fill, click to send) */}
             {!busy && !input.trim() && state.promptSuggestion && (
-              <div className="mt-1 flex items-center justify-between gap-2 text-[11.5px] text-zinc-400">
+              <div className="mt-1 flex items-center justify-between gap-2 text-[12px] text-[var(--dc-muted)]">
                 <button
                   type="button"
                   onClick={() => {
@@ -1175,58 +1165,59 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     onSend(sug, { agentTeam: agentTeamEnabled });
                   }}
                   title="点击直接发送此建议，或按 Tab 填入编辑"
-                  className="inline-flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 transition-colors cursor-pointer"
+                  className="inline-flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] transition-colors cursor-pointer"
                 >
-                  <CornerDownRight className="h-3 w-3 shrink-0 text-zinc-400" />
+                  <CornerDownRight className="h-3 w-3 shrink-0 text-[var(--dc-subtle)]" />
                   <span className="truncate">{state.promptSuggestion}</span>
                 </button>
-                <span className="shrink-0 select-none text-[10.5px] text-zinc-400">Tab 填入</span>
+                <span className="shrink-0 select-none text-[11px] text-[var(--dc-subtle)]">Tab 填入</span>
               </div>
             )}
 
-            {/* Bottom Controls */}
+            {/* Bottom Controls: Left (actions + mode/permission), Right (model/effort + context + send) */}
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-              <div ref={plusMenuRef} className="relative flex items-center gap-1">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  className="hidden"
-                  onChange={(e) => {
-                    handleImageFiles(e.target.files);
-                    e.target.value = "";
-                  }}
-                />
-                <button
-                  onClick={() => {
-                    setPlusSearch("");
-                    setShowPlusMenu((v) => !v);
-                  }}
-                  title="添加文件、运行方式与斜杠命令"
-                  className={`relative flex h-7 w-7 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
-                    showPlusMenu
-                      ? "border-zinc-300 bg-zinc-100 text-zinc-900"
-                      : "border-zinc-200/80 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
-                  }`}
-                >
-                  <Plus className="h-4 w-4" />
-                  {(browserEnabled || agentTeamEnabled || computerUseEnabled) && (
-                    <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-blue-500 ring-2 ring-white" />
-                  )}
-                </button>
-                {agentTeamEnabled && (
+              <div className="flex flex-wrap items-center gap-1">
+                <div ref={plusMenuRef} className="relative flex items-center gap-1">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      handleImageFiles(e.target.files);
+                      e.target.value = "";
+                    }}
+                  />
                   <button
-                    type="button"
-                    onClick={toggleAgentTeam}
-                    title="智能体团队已开启（点击关闭）"
-                    className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 ring-1 ring-blue-200/80 hover:bg-blue-100 cursor-pointer whitespace-nowrap"
+                    onClick={() => {
+                      setPlusSearch("");
+                      setShowPlusMenu((v) => !v);
+                    }}
+                    title="添加文件、运行方式与斜杠命令"
+                    className={`relative flex h-7 w-7 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
+                      showPlusMenu
+                        ? "border-[var(--dc-border)] bg-[var(--dc-active)] text-[var(--dc-text)]"
+                        : "border-transparent text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
+                    }`}
                   >
-                    <Users className="h-3 w-3 shrink-0" />
-                    <span>智能体团队</span>
-                    <X className="h-2.5 w-2.5 opacity-60" />
+                    <Plus className="h-4 w-4" />
+                    {(browserEnabled || agentTeamEnabled || computerUseEnabled) && (
+                      <span className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-[var(--dc-brand)]" />
+                    )}
                   </button>
-                )}
+                  {agentTeamEnabled && planFlow.executionMode !== "team" && (
+                    <button
+                      type="button"
+                      onClick={toggleAgentTeam}
+                      title="智能体团队已开启（点击关闭）"
+                      className="inline-flex items-center gap-1 rounded-full bg-[var(--dc-brand-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--dc-brand-ink)] ring-1 ring-[var(--dc-brand-border)] hover:opacity-90 cursor-pointer whitespace-nowrap"
+                    >
+                      <Users className="h-3 w-3 shrink-0" />
+                      <span>智能体团队</span>
+                      <X className="h-2.5 w-2.5 opacity-60" />
+                    </button>
+                  )}
 
                 {showPlusMenu && (() => {
                   const q = plusSearch.trim().toLowerCase();
@@ -1237,20 +1228,20 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     : [];
                   return (
                     <div
-                      className={`absolute left-0 z-50 w-[290px] overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-[0_12px_36px_rgba(0,0,0,0.12)] ${
-                        timeline.length === 0 ? "top-full mt-2" : "bottom-full mb-2"
+                      className={`absolute left-0 z-50 w-[290px] overflow-hidden rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] shadow-[0_12px_36px_rgba(0,0,0,0.12)] ${
+                        !hasMessages ? "top-full mt-2" : "bottom-full mb-2"
                       }`}
                     >
-                      <div className="flex items-center gap-2 border-b border-zinc-100 px-3 py-2.5">
-                        <Search className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                      <div className="flex items-center gap-2 border-b border-[var(--dc-border-subtle)] px-3 py-2.5">
+                        <Search className="h-3.5 w-3.5 shrink-0 text-[var(--dc-text-3)]" />
                         <input
                           autoFocus
                           value={plusSearch}
                           onChange={(e) => setPlusSearch(e.target.value)}
                           placeholder="搜索技能、文件、斜杠命令..."
-                          className="min-w-0 flex-1 bg-transparent text-[13px] text-zinc-800 placeholder-zinc-400 outline-none"
+                          className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--dc-text-1)] placeholder:text-[var(--dc-text-3)] outline-none"
                         />
-                        <kbd className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                        <kbd className="rounded border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--dc-text-3)]">
                           Esc
                         </kbd>
                       </div>
@@ -1258,12 +1249,12 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       {q ? (
                         <div className="max-h-64 overflow-y-auto p-1.5 space-y-1">
                           {allCmds.length === 0 && plusFileHits.length === 0 ? (
-                            <div className="px-2.5 py-3 text-center text-[12px] text-zinc-400">无匹配项</div>
+                            <div className="px-2.5 py-3 text-center text-[12px] text-[var(--dc-text-3)]">无匹配项</div>
                           ) : (
                             <>
                               {plusFileHits.length > 0 && (
                                 <div>
-                                  <div className="px-2 py-0.5 text-[10.5px] font-medium text-zinc-400">工作区文件</div>
+                                  <div className="px-2 py-0.5 text-[11px] font-medium text-[var(--dc-text-3)]">工作区文件</div>
                                   {plusFileHits.map((f) => (
                                     <button
                                       key={f.path}
@@ -1272,12 +1263,12 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                                         setShowPlusMenu(false);
                                         requestAnimationFrame(() => composerRef.current?.focus(true));
                                       }}
-                                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-zinc-700 hover:bg-zinc-100 cursor-pointer"
+                                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-[var(--dc-text-1)] hover:bg-[var(--dc-surface-2)] cursor-pointer"
                                     >
                                       {f.isDir ? (
-                                        <Folder className="h-3.5 w-3.5 shrink-0 text-blue-500" />
+                                        <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--dc-brand)]" />
                                       ) : (
-                                        <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                                        <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[var(--dc-text-3)]" />
                                       )}
                                       <span className="truncate font-mono">{f.path}</span>
                                     </button>
@@ -1286,7 +1277,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                               )}
                               {allCmds.length > 0 && (
                                 <div>
-                                  <div className="px-2 py-0.5 text-[10.5px] font-medium text-zinc-400">命令与技能</div>
+                                  <div className="px-2 py-0.5 text-[11px] font-medium text-[var(--dc-text-3)]">命令与技能</div>
                                   {allCmds.map((h) => (
                                     <button
                                       key={h.cmd}
@@ -1294,10 +1285,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                                         applySlashCommand(h.cmd, h.kind);
                                         setShowPlusMenu(false);
                                       }}
-                                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] hover:bg-zinc-100 cursor-pointer"
+                                      className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] hover:bg-[var(--dc-surface-2)] cursor-pointer"
                                     >
-                                      <span className="font-medium text-zinc-900">{h.cmd}</span>
-                                      <span className="truncate text-[11.5px] text-zinc-400">{h.desc}</span>
+                                      <span className="font-medium text-[var(--dc-text-1)]">{h.cmd}</span>
+                                      <span className="truncate text-[11px] text-[var(--dc-text-3)]">{h.desc}</span>
                                     </button>
                                   ))}
                                 </div>
@@ -1308,32 +1299,32 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                       ) : (
                         <>
                           <div className="p-2">
-                            <div className="px-2 pb-1 text-[11px] font-medium text-zinc-400">给这次任务用</div>
+                            <div className="px-2 pb-1 text-[11px] font-medium text-[var(--dc-text-3)]">给这次任务用</div>
                             <button
                               onClick={() => {
                                 setShowPlusMenu(false);
                                 fileInputRef.current?.click();
                               }}
-                              className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] text-zinc-800 hover:bg-zinc-100 transition-colors cursor-pointer"
+                              className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] text-[var(--dc-text-1)] hover:bg-[var(--dc-surface-2)] transition-colors cursor-pointer"
                             >
-                              <Paperclip className="h-4 w-4 text-zinc-500" />
+                              <Paperclip className="h-4 w-4 text-[var(--dc-text-2)]" />
                               <span>添加文件或图片</span>
                             </button>
                           </div>
 
-                          <div className="border-t border-zinc-100 p-2">
-                            <div className="px-2 pb-1 text-[11px] font-medium text-zinc-400">运行方式</div>
+                          <div className="border-t border-[var(--dc-border-subtle)] p-2">
+                            <div className="px-2 pb-1 text-[11px] font-medium text-[var(--dc-text-3)]">运行方式</div>
                             <button
                               onClick={toggleAgentTeam}
-                              className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] text-zinc-800 hover:bg-zinc-100 transition-colors cursor-pointer"
+                              className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] text-[var(--dc-text-1)] hover:bg-[var(--dc-surface-2)] transition-colors cursor-pointer"
                             >
                               <span className="inline-flex items-center gap-2.5">
-                                <Users className="h-4 w-4 text-zinc-500" />
+                                <Users className="h-4 w-4 text-[var(--dc-text-2)]" />
                                 <span>智能体团队</span>
                               </span>
                               <span
                                 className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                                  agentTeamEnabled ? "bg-blue-600" : "bg-zinc-200"
+                                  agentTeamEnabled ? "bg-[var(--dc-brand)]" : "bg-[var(--dc-border-strong)]"
                                 }`}
                               >
                                 <span
@@ -1346,15 +1337,15 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                             <button
                               onClick={() => void toggleBrowserControl()}
                               disabled={browserToggling}
-                              className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] text-zinc-800 hover:bg-zinc-100 transition-colors cursor-pointer"
+                              className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] text-[var(--dc-text-1)] hover:bg-[var(--dc-surface-2)] transition-colors cursor-pointer"
                             >
                               <span className="inline-flex items-center gap-2.5">
-                                <Globe className="h-4 w-4 text-zinc-500" />
+                                <Globe className="h-4 w-4 text-[var(--dc-text-2)]" />
                                 <span>浏览器操控</span>
                               </span>
                               <span
                                 className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                                  browserEnabled ? "bg-blue-600" : "bg-zinc-200"
+                                  browserEnabled ? "bg-[var(--dc-brand)]" : "bg-[var(--dc-border-strong)]"
                                 }`}
                               >
                                 <span
@@ -1367,15 +1358,15 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                             <button
                               onClick={() => void toggleComputerUse()}
                               disabled={computerUseToggling}
-                              className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] text-zinc-800 hover:bg-zinc-100 transition-colors cursor-pointer"
+                              className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] text-[var(--dc-text-1)] hover:bg-[var(--dc-surface-2)] transition-colors cursor-pointer"
                             >
                               <span className="inline-flex items-center gap-2.5">
-                                <Monitor className="h-4 w-4 text-zinc-500" />
+                                <Monitor className="h-4 w-4 text-[var(--dc-text-2)]" />
                                 <span>操作电脑</span>
                               </span>
                               <span
                                 className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                                  computerUseEnabled ? "bg-blue-600" : "bg-zinc-200"
+                                  computerUseEnabled ? "bg-[var(--dc-brand)]" : "bg-[var(--dc-border-strong)]"
                                 }`}
                               >
                                 <span
@@ -1387,7 +1378,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                             </button>
                           </div>
 
-                          <div className="border-t border-zinc-100 p-1.5">
+                          <div className="border-t border-[var(--dc-border-subtle)] p-1.5">
                             <button
                               onClick={() => {
                                 setShowPlusMenu(false);
@@ -1401,15 +1392,15 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                                   composerRef.current?.focusAfterLeadingSlash();
                                 }, 0);
                               }}
-                              className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] text-zinc-700 hover:bg-zinc-100 transition-colors cursor-pointer"
+                              className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] text-[var(--dc-text-1)] hover:bg-[var(--dc-surface-2)] transition-colors cursor-pointer"
                             >
                               <span className="inline-flex items-center gap-2.5">
-                                <span className="inline-flex h-4 w-4 items-center justify-center font-mono text-[13px] text-zinc-500">
+                                <span className="inline-flex h-4 w-4 items-center justify-center font-mono text-[13px] text-[var(--dc-text-2)]">
                                   /
                                 </span>
                                 <span>斜杠命令</span>
                               </span>
-                              <kbd className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[11px] text-zinc-400">
+                              <kbd className="rounded border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--dc-text-3)]">
                                 /
                               </kbd>
                             </button>
@@ -1419,9 +1410,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     </div>
                   );
                 })()}
-              </div>
+                </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
                 <ExecutionModeSelector
                   mode={planFlow.executionMode}
                   onChangeMode={(next) => {
@@ -1432,7 +1422,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     }
                     setAgentTeamEnabled(next === "team");
                   }}
-                  direction={timeline.length === 0 ? "down" : "up"}
+                  direction={!hasMessages ? "down" : "up"}
                   mountedWorkflow={mountedWorkflow}
                   mountedAcpAgent={mountedAcpAgent}
                   workflowOptions={workflowOptions}
@@ -1449,22 +1439,16 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
                 <PermissionModePopover
                   value={state.permissionMode}
-                  direction={timeline.length === 0 ? "down" : "up"}
+                  direction={!hasMessages ? "down" : "up"}
                   workspaceRoot={state.workspaceRoot}
                   onChange={(v) => onQuickCommand(`/mode ${v}`)}
                 />
+              </div>
 
-                <ContextRing
-                  state={state}
-                  pct={ctxPct}
-                  tokensPerSec={tokensPerSec}
-                  direction={timeline.length === 0 ? "down" : "up"}
-                  onCompact={() => onQuickCommand("/compact")}
-                />
-
+              <div className="flex flex-wrap items-center gap-1">
                 <Dropdown
                   ghost
-                  direction={timeline.length === 0 ? "down" : "up"}
+                  direction={!hasMessages ? "down" : "up"}
                   align="right"
                   searchable
                   maxWidthClass="max-w-[180px]"
@@ -1475,27 +1459,37 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
                 <Dropdown
                   ghost
-                  direction={timeline.length === 0 ? "down" : "up"}
+                  direction={!hasMessages ? "down" : "up"}
                   align="right"
                   value={state.reasoningEffort}
                   options={EFFORT_OPTIONS}
                   onChange={(v) => onQuickCommand(`/effort ${v}`)}
                 />
 
-                <button
-                  onClick={() => void handlePolishPrompt()}
-                  disabled={!input.trim() || polishing || busy}
-                  title="AI 润色当前输入提示词"
-                  className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 disabled:opacity-35 cursor-pointer"
-                >
-                  {polishing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
-                </button>
+                <ContextRing
+                  state={state}
+                  pct={ctxPct}
+                  tokensPerSec={tokensPerSec}
+                  direction={!hasMessages ? "down" : "up"}
+                  onCompact={() => onQuickCommand("/compact")}
+                />
+
+                {(input.trim().length > 0 || polishing) && !busy && (
+                  <button
+                    onClick={() => void handlePolishPrompt()}
+                    disabled={!input.trim() || polishing}
+                    title="AI 润色当前输入提示词"
+                    className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] disabled:opacity-40 cursor-pointer"
+                  >
+                    {polishing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />}
+                  </button>
+                )}
 
                 {busy ? (
                   <button
                     onClick={onStop}
                     title="停止生成"
-                    className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 cursor-pointer"
+                    className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--dc-text)] text-[var(--dc-bg)] hover:opacity-90 transition-opacity cursor-pointer"
                   >
                     <Square className="h-3 w-3 fill-current" />
                   </button>
@@ -1508,7 +1502,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     }}
                     disabled={!input.trim() && images.length === 0}
                     title={sendKey === "ctrl-enter" ? "发送 (Ctrl+Enter)" : "发送 (Enter)"}
-                    className="flex h-8 w-8 items-center justify-center rounded-lg bg-zinc-900 text-white hover:bg-zinc-800 disabled:bg-zinc-200 disabled:text-zinc-400 cursor-pointer"
+                    className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--dc-text)] text-[var(--dc-bg)] hover:opacity-90 disabled:bg-[var(--dc-surface-2)] disabled:text-[var(--dc-subtle)] transition-colors cursor-pointer"
                   >
                     <ArrowUp className="h-4 w-4" />
                   </button>
@@ -1523,7 +1517,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             workspaceRoot={state.workspaceRoot}
             gitBranch={state.gitBranch}
             workspaces={workspaces}
-            isEmptyTimeline={timeline.length === 0}
+            isEmptyTimeline={!hasMessages}
             onSwitchWorkspace={onSwitchWorkspace}
             onAddWorkspace={onAddWorkspace}
             onCreateWorkspace={onCreateWorkspace}
@@ -1532,7 +1526,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           />
 
           {/* Empty-state Quick Pills & Recent Sessions (hidden while plan confirmation card is active) */}
-          {timeline.length === 0 && !planFlow.draftPlan && (
+          {!hasMessages && !planFlow.draftPlan && (
             <WelcomeFooterPills
               wsName={wsName}
               gitBranch={state.gitBranch}

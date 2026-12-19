@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import type { AppState, CheckpointEntry, TimelineItem } from "../../types";
+import { useChatStore } from "../../stores/chatStore";
 import { StatusDot } from "../ui/Badge";
 import { ZoomableImage } from "../ui/ZoomableImage";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
@@ -42,6 +43,7 @@ import {
   VIRTUALIZATION_THRESHOLD,
 } from "../../lib/virtualHeightCache";
 
+const EMPTY_TIMELINE: TimelineItem[] = [];
 const useScrollLayout = typeof window === "undefined" ? useEffect : React.useLayoutEffect;
 
 function formatMsgTime(ts?: number): string {
@@ -80,10 +82,7 @@ const MeasuredVirtualRow: React.FC<{
 };
 
 interface MessageStreamProps {
-  sessionId: string;
-  wsName: string;
-  timeline: TimelineItem[];
-  busy: boolean;
+  sessionId: string; wsName: string; timeline?: TimelineItem[]; busy: boolean;
   turnStartedAt?: number; elapsedSec?: number;
   agentStatus: { state: string; step: number };
   latestCheckpoint?: CheckpointEntry;
@@ -103,13 +102,7 @@ interface MessageStreamProps {
 }
 
 export const MessageStream: React.FC<MessageStreamProps> = ({
-  sessionId,
-  wsName,
-  timeline,
-  busy,
-  turnStartedAt = 0,
-  agentStatus,
-  latestCheckpoint,
+  sessionId, wsName, timeline: timelineProp, busy, turnStartedAt = 0, agentStatus, latestCheckpoint,
   pendingApprovalCallIds,
   subagents,
   onSend,
@@ -124,6 +117,8 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
   onResolveQuestion,
   onResolvePlan,
 }) => {
+  const storeTimeline = useChatStore((s) => s.timelinesBySession[sessionId] ?? EMPTY_TIMELINE);
+  const timeline = timelineProp ?? storeTimeline;
   const [isNearBottom, setIsNearBottom] = useState(true);
   const [activeTurnId, setActiveTurnId] = useState<string | null>(null);
   const [scrollTop, setScrollTop] = useState(0);

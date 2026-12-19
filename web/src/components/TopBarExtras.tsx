@@ -620,12 +620,12 @@ export const OpenInEditorButton: React.FC = () => {
   ];
 
   return (
-    <div className="inline-flex h-7 items-center overflow-hidden rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] shadow-[var(--dc-shadow-sm)]">
+    <div className="inline-flex h-7 items-center overflow-hidden rounded-lg border border-transparent hover:border-[var(--dc-border)] hover:bg-[var(--dc-hover)] transition-colors">
       <Hint label={`在 ${primaryTarget.label} 中打开工作区`}>
         <button
           type="button"
           onClick={() => void launch(primaryTarget.id)}
-          className="inline-flex h-full items-center gap-1.5 px-2 text-[12px] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer outline-none"
+          className="inline-flex h-full items-center gap-1.5 px-2 text-[12px] text-[var(--dc-muted)] hover:text-[var(--dc-text)] cursor-pointer outline-none"
         >
           {renderTargetIcon(primaryTarget)}
         </button>
@@ -635,7 +635,7 @@ export const OpenInEditorButton: React.FC = () => {
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              className="inline-flex h-full items-center border-l border-[var(--dc-border)] px-1 text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer outline-none"
+              className="inline-flex h-full items-center pr-1.5 pl-0.5 text-[var(--dc-subtle)] hover:text-[var(--dc-text)] cursor-pointer outline-none"
             >
               <ChevronDown className="h-3 w-3" />
             </button>
@@ -705,13 +705,15 @@ export const ActivityPopoverButton: React.FC<{
   };
 
   const statusMeta = (status: string) => {
-    if (status === "running") return { dot: "bg-blue-500", label: "运行中" };
+    if (status === "running") return { dot: "bg-[var(--dc-brand)]", label: "运行中" };
     if (status === "completed" || status === "done" || status === "exited") {
-      return { dot: "bg-emerald-500", label: "已完成" };
+      return { dot: "bg-[var(--dc-ok)]", label: "已完成" };
     }
-    if (status === "failed" || status === "error") return { dot: "bg-rose-500", label: "已停止" };
-    return { dot: "bg-zinc-400", label: status };
+    if (status === "failed" || status === "error") return { dot: "bg-[var(--dc-er)]", label: "已停止" };
+    return { dot: "bg-[var(--dc-subtle)]", label: status };
   };
+
+  const hasAnyActiveItems = steps.length > 0 || subagents.length > 0 || bgTasks.length > 0;
 
   return (
     <>
@@ -726,13 +728,13 @@ export const ActivityPopoverButton: React.FC<{
           <PopoverTrigger asChild>
             <button
               type="button"
-              className={`relative flex h-7 w-7 items-center justify-center rounded-lg cursor-pointer outline-none ${
-                open ? "bg-[var(--dc-active)] text-zinc-900" : "text-zinc-500 hover:bg-[var(--dc-hover)] hover:text-zinc-900"
+              className={`relative flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer outline-none ${
+                open ? "bg-[var(--dc-active)] text-[var(--dc-text)]" : "text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
               }`}
             >
               <ListChecks className="h-4 w-4" />
               {hasRunning && (
-                <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-blue-600 animate-pulse" />
+                <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-[var(--dc-brand)] animate-pulse" />
               )}
             </button>
           </PopoverTrigger>
@@ -740,105 +742,105 @@ export const ActivityPopoverButton: React.FC<{
 
         <PopoverContent align="end" className="w-[344px] max-h-[75vh] overflow-y-auto p-0">
           {/* Header */}
-          <div className="flex items-center justify-between border-b border-[var(--dc-border)] px-4 py-3">
-            <span className="text-[13.5px] font-semibold text-zinc-900">活动</span>
+          <div className="flex items-center justify-between border-b border-[var(--dc-border)] px-4 py-2.5">
+            <span className="text-[13px] font-semibold text-[var(--dc-text)]">活动</span>
             <button
               onClick={() => setOpen(false)}
-              className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
+              className="rounded-lg p-1 text-[var(--dc-subtle)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          <div className="divide-y divide-zinc-100">
+          <div className="divide-y divide-[var(--dc-border)]">
+            {!hasAnyActiveItems && (
+              <div className="px-4 py-4 text-[12px] text-[var(--dc-muted)]">
+                当前会话暂无计划步骤、子代理或后台任务。可输入 <span className="font-mono text-[var(--dc-text-2)]">/plan</span> 拆解任务。
+              </div>
+            )}
+
             {/* Section 1: Plan Tasks */}
-            <div className="px-4 py-3.5 space-y-2.5">
-              <div className="flex items-center justify-between text-[12.5px]">
-                <div className="inline-flex items-center gap-2 font-medium text-zinc-700">
-                  <span>任务</span>
-                  <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] text-zinc-500">
-                    {steps.length}
-                  </span>
-                </div>
-                {steps.length > 0 && (
+            {steps.length > 0 && (
+              <div className="px-4 py-3 space-y-2.5">
+                <div className="flex items-center justify-between text-[12px]">
+                  <div className="inline-flex items-center gap-2 font-medium text-[var(--dc-text-2)]">
+                    <span>任务</span>
+                    <span className="rounded-md bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--dc-muted)]">
+                      {steps.length}
+                    </span>
+                  </div>
                   <div className="flex items-center gap-2">
-                    <div className="h-1.5 w-16 overflow-hidden rounded-full bg-zinc-100">
+                    <div className="h-1.5 w-16 overflow-hidden rounded-full bg-[var(--dc-surface-2)]">
                       <div
-                        className="h-full rounded-full bg-emerald-500 transition-all"
+                        className="h-full rounded-full bg-[var(--dc-ok)] transition-all"
                         style={{ width: `${Math.round((doneSteps / steps.length) * 100)}%` }}
                       />
                     </div>
-                    <span className="font-mono text-[11.5px] text-zinc-400">
+                    <span className="font-mono text-[11px] text-[var(--dc-muted)]">
                       {doneSteps}/{steps.length}
                     </span>
                   </div>
-                )}
-              </div>
+                </div>
 
-              {steps.length === 0 ? (
-                <div className="text-[12px] text-zinc-400">暂无活动计划步骤（可输入 /plan 拆解任务）</div>
-              ) : (
                 <div className="space-y-2">
                   {steps.map((s) => {
                     const blockedBy = getBlockingStepIds(s, steps);
                     return (
-                      <div key={s.id} className="flex items-start gap-2.5 text-[12.5px]">
+                      <div key={s.id} className="flex items-start gap-2.5 text-[12px]">
                         {s.status === "done" ? (
-                          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500" />
+                          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--dc-ok)]" />
                         ) : s.status === "in_progress" ? (
-                          <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-blue-600" />
+                          <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-[var(--dc-brand)]" />
                         ) : s.status === "failed" ? (
-                          <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" />
+                          <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--dc-er)]" />
                         ) : (
-                          <Circle className="mt-0.5 h-4 w-4 shrink-0 text-zinc-300" />
+                          <Circle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--dc-subtle)]" />
                         )}
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <span
                               className={`truncate ${
-                                s.status === "done" ? "text-zinc-400 line-through" : "text-zinc-800"
+                                s.status === "done" ? "text-[var(--dc-subtle)] line-through" : "text-[var(--dc-text)]"
                               }`}
                             >
                               {s.title}
                             </span>
                             {blockedBy.length > 0 && (
-                              <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.2 font-mono text-[10px] text-amber-700">
+                              <span className="shrink-0 rounded bg-[var(--dc-wn-soft)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--dc-wn-ink)]">
                                 等待 {blockedBy.join(",")}
                               </span>
                             )}
                           </div>
                           {s.description && s.status !== "done" && (
-                            <div className="mt-0.5 truncate text-[11px] text-zinc-400">{s.description}</div>
+                            <div className="mt-0.5 truncate text-[11px] text-[var(--dc-muted)]">{s.description}</div>
                           )}
                         </div>
                       </div>
                     );
                   })}
                 </div>
-              )}
-            </div>
+              </div>
+            )}
 
             {/* Section 2: SubAgents */}
-            <div className="px-4 py-3.5 space-y-2.5">
-              <div className="inline-flex items-center gap-2 text-[12.5px] font-medium text-zinc-700">
-                <span>SubAgent</span>
-                <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] text-zinc-500">
-                  {subagents.length}
-                </span>
-              </div>
+            {subagents.length > 0 && (
+              <div className="px-4 py-3 space-y-2.5">
+                <div className="inline-flex items-center gap-2 text-[12px] font-medium text-[var(--dc-text-2)]">
+                  <span>SubAgent</span>
+                  <span className="rounded-md bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--dc-muted)]">
+                    {subagents.length}
+                  </span>
+                </div>
 
-              {subagents.length === 0 ? (
-                <div className="text-[12px] text-zinc-400">当前会话尚未派发子代理</div>
-              ) : (
                 <div className="space-y-1">
                   {subagents.map((a) => {
                     const m = statusMeta(a.status);
                     const ringCls =
                       a.status === "running"
-                        ? "border-blue-300 bg-blue-50/70 text-blue-700"
+                        ? "border-[var(--dc-brand-border)] bg-[var(--dc-brand-soft)] text-[var(--dc-brand-ink)]"
                         : a.status === "done" || a.status === "completed"
-                          ? "border-emerald-300 bg-emerald-50/70 text-emerald-700"
-                          : "border-rose-300 bg-rose-50/70 text-rose-700";
+                          ? "border-[var(--dc-ok-border)] bg-[var(--dc-ok-soft)] text-[var(--dc-ok-ink)]"
+                          : "border-[var(--dc-er-border)] bg-[var(--dc-er-soft)] text-[var(--dc-er-ink)]";
                     return (
                       <button
                         key={a.id}
@@ -851,7 +853,7 @@ export const ActivityPopoverButton: React.FC<{
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
                           <span
-                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 ${ringCls}`}
+                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border ${ringCls}`}
                           >
                             <Bot className="h-3.5 w-3.5" />
                           </span>
@@ -876,44 +878,42 @@ export const ActivityPopoverButton: React.FC<{
                             )}
                           </div>
                         </div>
-                        <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] text-zinc-500">
+                        <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--dc-muted)]">
                           {a.status === "running" ? (
                             <StatusDot tone="brand" pulse />
                           ) : (
                             <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />
                           )}
                           <span>{m.label}</span>
-                          <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />
+                          <ChevronRight className="h-3.5 w-3.5 text-[var(--dc-subtle)]" />
                         </span>
                       </button>
                     );
                   })}
                 </div>
-              )}
-            </div>
+              </div>
+            )}
 
             {/* Section 3: Background Tasks */}
-            <div className="px-4 py-3.5 space-y-2.5">
-              <div className="flex items-center justify-between text-[12.5px]">
-                <div className="inline-flex items-center gap-2 font-medium text-zinc-700">
-                  <span>后台任务</span>
-                  <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] text-zinc-500">
-                    {bgTasks.length}
-                  </span>
+            {bgTasks.length > 0 && (
+              <div className="px-4 py-3 space-y-2.5">
+                <div className="flex items-center justify-between text-[12px]">
+                  <div className="inline-flex items-center gap-2 font-medium text-[var(--dc-text-2)]">
+                    <span>后台任务</span>
+                    <span className="rounded-md bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--dc-muted)]">
+                      {bgTasks.length}
+                    </span>
+                  </div>
+                  {bgTasks.some((t) => t.status !== "running") && (
+                    <button
+                      onClick={() => void clearDoneTasks()}
+                      className="text-[11px] text-[var(--dc-muted)] hover:text-[var(--dc-text)] cursor-pointer"
+                    >
+                      清除已完成
+                    </button>
+                  )}
                 </div>
-                {bgTasks.some((t) => t.status !== "running") && (
-                  <button
-                    onClick={() => void clearDoneTasks()}
-                    className="text-[11.5px] text-zinc-400 hover:text-zinc-700 cursor-pointer"
-                  >
-                    清除已完成
-                  </button>
-                )}
-              </div>
 
-              {bgTasks.length === 0 ? (
-                <div className="text-[12px] text-zinc-400">暂无后台守护任务</div>
-              ) : (
                 <div className="space-y-1.5">
                   {bgTasks.map((t) => {
                     const m = statusMeta(t.status);
@@ -923,12 +923,12 @@ export const ActivityPopoverButton: React.FC<{
                         className="flex w-full items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left"
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
-                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-zinc-200 bg-[#FAFAFA] text-zinc-500">
+                          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[var(--dc-border)] bg-[var(--dc-surface-2)] text-[var(--dc-muted)]">
                             <Terminal className="h-3.5 w-3.5" />
                           </span>
-                          <span className="truncate font-mono text-[12px] text-zinc-800">{t.label || t.id}</span>
+                          <span className="truncate font-mono text-[12px] text-[var(--dc-text)]">{t.label || t.id}</span>
                         </div>
-                        <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] text-zinc-500">
+                        <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-[var(--dc-muted)]">
                           <span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />
                           <span>{m.label}</span>
                           {t.status === "running" && (
@@ -937,7 +937,7 @@ export const ActivityPopoverButton: React.FC<{
                               disabled={stoppingTaskId === t.id}
                               onClick={() => void stopBackgroundTask(t.id)}
                               title="停止后台进程"
-                              className="ml-1 inline-flex items-center gap-0.5 rounded border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10.5px] text-rose-700 hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+                              className="ml-1 inline-flex items-center gap-0.5 rounded border border-[var(--dc-er-border)] bg-[var(--dc-er-soft)] px-1.5 py-0.5 text-[11px] text-[var(--dc-er-ink)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
                             >
                               <Square className="h-2.5 w-2.5 fill-current" />
                               <span>停止</span>
@@ -948,14 +948,14 @@ export const ActivityPopoverButton: React.FC<{
                     );
                   })}
                 </div>
-              )}
-            </div>
+              </div>
+            )}
             {/* Section 4: Runtime Capabilities & Active Skills */}
             {state.runtimeCapabilities && (
-              <div className="px-4 py-3.5 space-y-2.5">
-                <div className="flex items-center justify-between text-[12.5px]">
-                  <div className="inline-flex items-center gap-2 font-medium text-zinc-700">
-                    <Cpu className="h-3.5 w-3.5 text-zinc-500" />
+              <div className="px-4 py-3 space-y-2.5">
+                <div className="flex items-center justify-between text-[12px]">
+                  <div className="inline-flex items-center gap-2 font-medium text-[var(--dc-text-2)]">
+                    <Cpu className="h-3.5 w-3.5 text-[var(--dc-muted)]" />
                     <span>运行态与 Skills</span>
                   </div>
                   <div className="inline-flex items-center gap-1.5">
@@ -984,7 +984,7 @@ export const ActivityPopoverButton: React.FC<{
                       setOpen(false);
                       useUIStore.getState().openSettingsSection("permissions");
                     }}
-                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--dc-wn-border)] bg-[var(--dc-wn-soft)] px-2.5 py-1.5 text-left text-[11.5px] text-[var(--dc-wn-ink)] hover:opacity-90 cursor-pointer"
+                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--dc-wn-border)] bg-[var(--dc-wn-soft)] px-2.5 py-1.5 text-left text-[11px] text-[var(--dc-wn-ink)] hover:opacity-90 cursor-pointer"
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--dc-wn)]" />
@@ -997,7 +997,7 @@ export const ActivityPopoverButton: React.FC<{
                 )}
 
                 {state.runtimeCapabilities.activeSkills.length === 0 ? (
-                  <div className="text-[12px] text-zinc-400">
+                  <div className="text-[12px] text-[var(--dc-muted)]">
                     已发现 {state.runtimeCapabilities.totalSkillsCount} 个 Skill（按需或路径匹配自动激活）
                   </div>
                 ) : (
@@ -1022,11 +1022,11 @@ export const ActivityPopoverButton: React.FC<{
             )}
             {/* Section 5: Time Machine Checkpoints (/rewind) */}
             {state.checkpoints.length > 0 && (
-              <div className="px-4 py-3.5 space-y-2.5">
-                <div className="inline-flex items-center gap-2 text-[12.5px] font-medium text-zinc-700">
-                  <History className="h-3.5 w-3.5 text-amber-600" />
+              <div className="px-4 py-3 space-y-2.5">
+                <div className="inline-flex items-center gap-2 text-[12px] font-medium text-[var(--dc-text-2)]">
+                  <History className="h-3.5 w-3.5 text-[var(--dc-wn)]" />
                   <span>时光机快照</span>
-                  <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] text-zinc-500">
+                  <span className="rounded-md bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--dc-muted)]">
                     {state.checkpoints.length}
                   </span>
                 </div>
@@ -1040,13 +1040,13 @@ export const ActivityPopoverButton: React.FC<{
                     return (
                       <div
                         key={cp.id}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-[#FAFAFA] px-2.5 py-2"
+                        className="flex items-center justify-between gap-2 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-2.5 py-2"
                       >
                         <div className="min-w-0">
-                          <div className="truncate text-[12px] text-zinc-800">
-                            <span className="font-mono text-zinc-400">T{cp.turnIndex}</span> {cleanTitle}
+                          <div className="truncate text-[12px] text-[var(--dc-text)]">
+                            <span className="font-mono text-[var(--dc-muted)]">T{cp.turnIndex}</span> {cleanTitle}
                           </div>
-                          <div className="font-mono text-[10.5px] text-zinc-400">
+                          <div className="font-mono text-[11px] text-[var(--dc-muted)]">
                             {Object.keys(cp.files || {}).length} 个文件快照
                           </div>
                         </div>
@@ -1055,7 +1055,7 @@ export const ActivityPopoverButton: React.FC<{
                             setOpen(false);
                             onQuickCommand(`/rewind ${cp.id}`);
                           }}
-                          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+                          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2 py-1 text-[11px] font-medium text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
                         >
                           <RotateCcw className="h-3 w-3" /> 回退
                         </button>

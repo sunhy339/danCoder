@@ -108,10 +108,10 @@ export const ExecutionModeSelector: React.FC<ExecutionModeSelectorProps> = ({
           if (next && experimentalWorkflows) onLoadWorkflows();
         }}
         title={experimentalWorkflows ? "选择执行方式：单个 AI / 团队协作 / 工作流" : "切换单个 AI 或团队协作"}
-        className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11.5px] font-medium transition-colors cursor-pointer ${
+        className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[12px] font-medium transition-colors cursor-pointer ${
           highlighted
-            ? "border border-indigo-200 bg-indigo-50 text-indigo-700"
-            : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900"
+            ? "border-[var(--dc-brand-border)] bg-[var(--dc-brand-soft)] text-[var(--dc-brand-ink)]"
+            : "border-transparent text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
         }`}
       >
         <ActiveIcon className="h-3.5 w-3.5 shrink-0" />
@@ -121,11 +121,11 @@ export const ExecutionModeSelector: React.FC<ExecutionModeSelectorProps> = ({
 
       {open && (
         <div
-          className={`absolute left-0 z-40 w-[308px] overflow-hidden rounded-2xl border border-zinc-200 bg-white p-1.5 shadow-2xl ${
+          className={`absolute left-0 z-40 w-[308px] overflow-hidden rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] p-1.5 shadow-[var(--dc-shadow-popover)] ${
             direction === "down" ? "top-8" : "bottom-8"
           }`}
         >
-          <div className="px-2.5 py-1 text-[10.5px] font-semibold text-zinc-400">执行方式</div>
+          <div className="px-2.5 py-1 text-[11px] font-medium text-[var(--dc-muted)]">执行方式</div>
           <div className="space-y-0.5">
             {visibleModes.map((m) => {
               const meta = MODE_META[m];
@@ -153,25 +153,25 @@ export const ExecutionModeSelector: React.FC<ExecutionModeSelectorProps> = ({
                     setOpen(false);
                   }}
                   className={`flex w-full items-start justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
-                    selected ? "bg-indigo-50 text-indigo-900" : "hover:bg-zinc-50 text-zinc-800"
+                    selected ? "bg-[var(--dc-brand-soft)] text-[var(--dc-brand-ink)]" : "hover:bg-[var(--dc-hover)] text-[var(--dc-text)]"
                   }`}
                 >
                   <div className="flex min-w-0 items-start gap-2">
-                    <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                    <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--dc-brand)]" />
                     <div className="min-w-0">
-                      <div className="text-[12px] font-semibold leading-tight">{meta.label}</div>
-                      <div className="mt-0.5 text-[10.5px] text-zinc-500">{meta.desc}</div>
+                      <div className="text-[13px] font-medium leading-tight">{meta.label}</div>
+                      <div className="mt-0.5 text-[11px] text-[var(--dc-muted)]">{meta.desc}</div>
                     </div>
                   </div>
-                  {selected && <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-indigo-600" />}
+                  {selected && <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--dc-brand)]" />}
                 </button>
               );
             })}
           </div>
 
           {experimentalWorkflows && (showWorkflows || mode === "workflow" || Boolean(mountedWorkflow) || Boolean(mountedAcpAgent)) && (
-            <div className="mt-1.5 border-t border-zinc-100 pt-1.5">
-              <div className="flex items-center justify-between px-2.5 py-1 text-[10.5px] font-semibold text-zinc-400">
+            <div className="mt-1.5 border-t border-[var(--dc-border)] pt-1.5">
+              <div className="flex items-center justify-between px-2.5 py-1 text-[11px] font-medium text-[var(--dc-muted)]">
                 <span>选择已有工作流</span>
                 {onOpenWorkflowStudio && (
                   <button
@@ -180,7 +180,7 @@ export const ExecutionModeSelector: React.FC<ExecutionModeSelectorProps> = ({
                       setOpen(false);
                       onOpenWorkflowStudio();
                     }}
-                    className="font-medium text-indigo-600 hover:underline cursor-pointer"
+                    className="font-medium text-[var(--dc-brand)] hover:underline cursor-pointer"
                   >
                     打开画布
                   </button>
@@ -188,7 +188,7 @@ export const ExecutionModeSelector: React.FC<ExecutionModeSelectorProps> = ({
               </div>
               <div className="max-h-44 space-y-1 overflow-y-auto px-0.5">
                 {workflowOptions.length === 0 ? (
-                  <div className="py-3 text-center text-[11px] text-zinc-400">暂无已保存工作流</div>
+                  <div className="py-3 text-center text-[11px] text-[var(--dc-muted)]">暂无已保存工作流</div>
                 ) : (
                   workflowOptions.map((wf) => (
                     <button
@@ -200,23 +200,23 @@ export const ExecutionModeSelector: React.FC<ExecutionModeSelectorProps> = ({
                         setOpen(false);
                       }}
                       className={`block w-full rounded-xl px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
-                        mountedWorkflow?.id === wf.id ? "bg-indigo-50 text-indigo-800" : "hover:bg-zinc-50"
+                        mountedWorkflow?.id === wf.id ? "bg-[var(--dc-brand-soft)] text-[var(--dc-brand-ink)]" : "hover:bg-[var(--dc-hover)]"
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-[11.5px] font-semibold text-zinc-800">{wf.name}</span>
-                        <span className="shrink-0 font-mono text-[10px] text-zinc-400">{wf.nodes.length} 步</span>
+                        <span className="truncate text-[12px] font-medium text-[var(--dc-text)]">{wf.name}</span>
+                        <span className="shrink-0 font-mono text-[11px] text-[var(--dc-muted)]">{wf.nodes.length} 步</span>
                       </div>
                       {wf.description && (
-                        <p className="mt-0.5 line-clamp-1 text-[10.5px] text-zinc-500">{wf.description}</p>
+                        <p className="mt-0.5 line-clamp-1 text-[11px] text-[var(--dc-muted)]">{wf.description}</p>
                       )}
                     </button>
                   ))
                 )}
               </div>
               {acpAgentOptions.length > 0 && (
-                <div className="mt-1.5 border-t border-zinc-100 pt-1.5">
-                  <div className="px-2.5 py-1 text-[10.5px] font-semibold text-zinc-400">外部 ACP 助手</div>
+                <div className="mt-1.5 border-t border-[var(--dc-border)] pt-1.5">
+                  <div className="px-2.5 py-1 text-[11px] font-medium text-[var(--dc-muted)]">外部 ACP 助手</div>
                   <div className="grid grid-cols-2 gap-1 px-1">
                     {acpAgentOptions.map((ag) => (
                       <button
@@ -226,10 +226,10 @@ export const ExecutionModeSelector: React.FC<ExecutionModeSelectorProps> = ({
                           onSelectAcpAgent({ id: ag.id, name: ag.name });
                           setOpen(false);
                         }}
-                        className="flex items-center gap-1.5 rounded-lg border border-zinc-200/80 bg-zinc-50/70 px-2 py-1 text-left text-[11px] text-zinc-700 hover:border-amber-300 hover:bg-amber-50/50 cursor-pointer"
+                        className="flex items-center gap-1.5 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-2 py-1 text-left text-[11px] text-[var(--dc-text-2)] hover:border-[var(--dc-border-strong)] hover:text-[var(--dc-text)] cursor-pointer"
                       >
                         <span
-                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${ag.available ? "bg-emerald-500" : "bg-zinc-300"}`}
+                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${ag.available ? "bg-[var(--dc-ok)]" : "bg-[var(--dc-subtle)]"}`}
                         />
                         <span className="truncate font-medium">{ag.id}</span>
                       </button>

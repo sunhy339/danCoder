@@ -746,10 +746,10 @@ export const App: React.FC = () => {
                 {openCenterTabs.includes("schedules") && (
                   <div
                     onClick={() => setActiveView("schedules")}
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] transition-colors cursor-pointer ${
                       activeView === "schedules"
-                        ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
-                        : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
+                        ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-2xs ring-1 ring-[var(--dc-border)]"
+                        : "text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
                     }`}
                   >
                     <CalendarClock className="h-3.5 w-3.5" />
@@ -760,7 +760,7 @@ export const App: React.FC = () => {
                         closeCenterTab("schedules");
                       }}
                       title="关闭标签页"
-                      className="rounded p-0.5 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 cursor-pointer"
+                      className="rounded p-0.5 text-[var(--dc-subtle)] hover:bg-[var(--dc-active)] hover:text-[var(--dc-text)] cursor-pointer"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -770,10 +770,10 @@ export const App: React.FC = () => {
                 {openCenterTabs.includes("mobile") && (
                   <div
                     onClick={() => setActiveView("mobile")}
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
+                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] transition-colors cursor-pointer ${
                       activeView === "mobile"
-                        ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
-                        : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
+                        ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-2xs ring-1 ring-[var(--dc-border)]"
+                        : "text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
                     }`}
                   >
                     <Smartphone className="h-3.5 w-3.5" />
@@ -784,7 +784,7 @@ export const App: React.FC = () => {
                         closeCenterTab("mobile");
                       }}
                       title="关闭标签页"
-                      className="rounded p-0.5 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 cursor-pointer"
+                      className="rounded p-0.5 text-[var(--dc-subtle)] hover:bg-[var(--dc-active)] hover:text-[var(--dc-text)] cursor-pointer"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -794,10 +794,10 @@ export const App: React.FC = () => {
                 {openCenterTabs.includes("connectors") && (
                   <div
                     onClick={() => setActiveView("connectors")}
-                    className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
+                    className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] transition-colors cursor-pointer ${
                       activeView === "connectors"
-                        ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
-                        : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
+                        ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-2xs ring-1 ring-[var(--dc-border)]"
+                        : "text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
                     }`}
                   >
                     <Store className="h-3.5 w-3.5 shrink-0" />
@@ -808,7 +808,7 @@ export const App: React.FC = () => {
                         closeCenterTab("connectors");
                       }}
                       title="关闭标签页"
-                      className="rounded p-0.5 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 cursor-pointer"
+                      className="rounded p-0.5 text-[var(--dc-subtle)] hover:bg-[var(--dc-active)] hover:text-[var(--dc-text)] cursor-pointer"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -818,10 +818,10 @@ export const App: React.FC = () => {
                 {openCenterTabs.includes("workflows") && (
                   <div
                     onClick={() => setActiveView("workflows")}
-                    className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
+                    className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] transition-colors cursor-pointer ${
                       activeView === "workflows"
-                        ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
-                        : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
+                        ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-2xs ring-1 ring-[var(--dc-border)]"
+                        : "text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
                     }`}
                   >
                     <Workflow className="h-3.5 w-3.5 shrink-0" />
@@ -832,7 +832,7 @@ export const App: React.FC = () => {
                         closeCenterTab("workflows");
                       }}
                       title="关闭标签页"
-                      className="rounded p-0.5 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 cursor-pointer"
+                      className="rounded p-0.5 text-[var(--dc-subtle)] hover:bg-[var(--dc-active)] hover:text-[var(--dc-text)] cursor-pointer"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -842,10 +842,10 @@ export const App: React.FC = () => {
                 {openCenterTabs.includes("settings") && (
                   <div
                     onClick={() => setActiveView("settings")}
-                    className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
+                    className={`inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px] transition-colors cursor-pointer ${
                       activeView === "settings"
-                        ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
-                        : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
+                        ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-2xs ring-1 ring-[var(--dc-border)]"
+                        : "text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
                     }`}
                   >
                     <Settings className="h-3.5 w-3.5 shrink-0" />
@@ -856,7 +856,7 @@ export const App: React.FC = () => {
                         closeCenterTab("settings");
                       }}
                       title="关闭标签页"
-                      className="rounded p-0.5 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 cursor-pointer"
+                      className="rounded p-0.5 text-[var(--dc-subtle)] hover:bg-[var(--dc-active)] hover:text-[var(--dc-text)] cursor-pointer"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -866,7 +866,7 @@ export const App: React.FC = () => {
                 <button
                   onClick={() => void handleNewSession()}
                   title="新建对话标签"
-                  className="ml-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-200/60 hover:text-zinc-800 transition-colors cursor-pointer"
+                  className="ml-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] transition-colors cursor-pointer"
                 >
                   <span className="text-[16px] leading-none font-normal">+</span>
                 </button>
@@ -886,8 +886,8 @@ export const App: React.FC = () => {
                 <Hint label="切换底部内置终端">
                   <button
                     onClick={() => setShowTerminal((v) => !v)}
-                    className={`flex h-7 w-7 items-center justify-center rounded-lg cursor-pointer ${
-                      showTerminal ? "bg-[var(--dc-active)] text-zinc-900" : "text-zinc-500 hover:bg-[var(--dc-hover)] hover:text-zinc-900"
+                    className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                      showTerminal ? "bg-[var(--dc-active)] text-[var(--dc-text)]" : "text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
                     }`}
                   >
                     <Terminal className="h-4 w-4" />
@@ -896,8 +896,8 @@ export const App: React.FC = () => {
                 <Hint label="切换右侧工作区">
                   <button
                     onClick={() => setShowRight((v) => !v)}
-                    className={`flex h-7 w-7 items-center justify-center rounded-lg cursor-pointer ${
-                      showRight ? "bg-[var(--dc-active)] text-zinc-900" : "text-zinc-500 hover:bg-[var(--dc-hover)] hover:text-zinc-900"
+                    className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                      showRight ? "bg-[var(--dc-active)] text-[var(--dc-text)]" : "text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
                     }`}
                   >
                     <PanelRight className="h-4 w-4" />
@@ -907,7 +907,7 @@ export const App: React.FC = () => {
             </header>
 
             {shellError && (
-              <div className="border-b border-[#EAEAEA] bg-white px-4 py-2">
+              <div className="border-b border-[var(--dc-border)] bg-[var(--dc-surface)] px-4 py-2">
                 <InlineFeedbackBanner message={shellError} onDismiss={() => setShellError(null)} />
               </div>
             )}

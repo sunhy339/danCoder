@@ -99,28 +99,28 @@ const ShellToolCard: React.FC<{
 
   const badgeTone = !isError
     ? exitCode === 0
-      ? "bg-emerald-50 text-emerald-700"
-      : "bg-zinc-100 text-zinc-600"
+      ? "bg-[var(--dc-ok-soft)] text-[var(--dc-ok-ink)]"
+      : "bg-[var(--dc-surface)] text-[var(--dc-muted)]"
     : severity === "recovered"
-      ? "bg-amber-50 text-amber-700"
-      : "bg-rose-50 text-rose-700";
+      ? "bg-[var(--dc-wn-soft)] text-[var(--dc-wn-ink)]"
+      : "bg-[var(--dc-er-soft)] text-[var(--dc-er-ink)]";
 
   return (
-    <div className="overflow-hidden rounded-xl border border-[var(--dc-border)] bg-white shadow-[var(--dc-shadow-sm)]">
-      <div className="flex items-center justify-between border-b border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-1.5 text-[11.5px] text-zinc-500">
+    <div className="overflow-hidden rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)]">
+      <div className="flex items-center justify-between border-b border-[var(--dc-border)] px-3 py-1.5 text-[12px] text-[var(--dc-muted)]">
         <span className="inline-flex items-center gap-1.5 font-mono">
-          <Terminal className="h-3.5 w-3.5 text-zinc-400" />
+          <Terminal className="h-3.5 w-3.5 text-[var(--dc-subtle)]" />
           <span>{shellLabel}</span>
         </span>
         <div className="flex items-center gap-2">
           {!running && (
-            <span className={`rounded-md px-1.5 py-0.5 font-mono text-[10.5px] font-medium ${badgeTone}`}>
+            <span className={`rounded px-1.5 py-0.5 font-mono text-[11px] font-medium ${badgeTone}`}>
               退出码 {exitCode}
               {!isError && note ? ` · ${note}` : ""}
               {isError && severity === "recovered" ? " · 已恢复" : ""}
             </span>
           )}
-          {durationMs ? <span className="font-mono text-[11px] text-zinc-400">{fmtDuration(durationMs)}</span> : null}
+          {durationMs ? <span className="font-mono text-[11px] text-[var(--dc-subtle)]">{fmtDuration(durationMs)}</span> : null}
           <button
             type="button"
             onClick={() => {
@@ -128,38 +128,38 @@ const ShellToolCard: React.FC<{
               setCopied(true);
               setTimeout(() => setCopied(false), 1400);
             }}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-zinc-500 hover:bg-[var(--dc-hover)] hover:text-zinc-900 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
           >
-            {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+            {copied ? <Check className="h-3 w-3 text-[var(--dc-ok)]" /> : <Copy className="h-3 w-3" />}
             <span>{copied ? "已复制" : "复制"}</span>
           </button>
         </div>
       </div>
-      <div className="p-3 font-mono text-[12px] leading-relaxed">
+      <div className="bg-[var(--dc-surface)] px-3 py-2.5 font-mono text-[12px] leading-[1.6]">
         {command && (
-          <div className="mb-2 flex items-start gap-1.5 text-zinc-800 whitespace-pre-wrap break-words">
-            <span className="select-none font-semibold text-zinc-400">$</span>
+          <div className="mb-2 flex items-start gap-1.5 text-[var(--dc-text)] whitespace-pre-wrap break-words">
+            <span className="select-none font-semibold text-[var(--dc-subtle)]">$</span>
             <span className="min-w-0 flex-1">{command}</span>
           </div>
         )}
         {visibleOutput ? (
-          <pre className="max-h-72 overflow-auto border-t border-zinc-100 pt-2 whitespace-pre-wrap break-words text-zinc-600">
+          <pre className="max-h-72 overflow-auto border-t border-[var(--dc-border)] pt-2 whitespace-pre-wrap break-words text-[var(--dc-text-2)]">
             {visibleOutput}
           </pre>
         ) : running ? (
-          <div className="flex items-center gap-1.5 text-blue-600">
+          <div className="flex items-center gap-1.5 text-[var(--dc-brand)]">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
             <span>命令执行中...</span>
           </div>
         ) : (
-          <div className="border-t border-zinc-100 pt-2 text-zinc-400">(无输出)</div>
+          <div className="border-t border-[var(--dc-border)] pt-2 text-[var(--dc-subtle)]">(无输出)</div>
         )}
       </div>
       {isLong && (
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="w-full border-t border-[var(--dc-border)] bg-[var(--dc-surface-2)] py-1.5 text-center text-[11.5px] font-medium text-zinc-500 hover:text-zinc-900 cursor-pointer"
+          className="w-full border-t border-[var(--dc-border)] bg-[var(--dc-surface-2)] py-1.5 text-center text-[12px] font-medium text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
         >
           {expanded ? "收起输出" : `展开其余 ${hiddenCount} 行`}
         </button>
@@ -190,22 +190,22 @@ const GenericToolCard: React.FC<{
 
   const borderCls =
     severity === "blocking"
-      ? "border-rose-200"
+      ? "border-[var(--dc-er-border)]"
       : severity === "recovered"
-        ? "border-amber-200"
+        ? "border-[var(--dc-wn-border)]"
         : "border-[var(--dc-border)]";
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-1.5">
       {showArgsCard && <JsonCodeCard title="工具输入" data={args} defaultOpen={false} />}
-      <div className={`overflow-hidden rounded-xl border bg-white shadow-[var(--dc-shadow-sm)] ${borderCls}`}>
-        <div className="flex items-center justify-between border-b border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-1.5 text-[11.5px] text-zinc-500">
+      <div className={`overflow-hidden rounded-lg border bg-[var(--dc-surface)] ${borderCls}`}>
+        <div className="flex items-center justify-between border-b border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-1.5 text-[12px] text-[var(--dc-muted)]">
           <span
             className={
               severity === "blocking"
-                ? "font-medium text-rose-600"
+                ? "font-medium text-[var(--dc-er-ink)]"
                 : severity === "recovered"
-                  ? "font-medium text-amber-700"
+                  ? "font-medium text-[var(--dc-wn-ink)]"
                   : ""
             }
           >
@@ -214,8 +214,8 @@ const GenericToolCard: React.FC<{
               : severity === "recovered"
                 ? "中间报错（后续已恢复）"
                 : filePath
-                  ? `工具输出 · ${filePath}`
-                  : "工具输出"}
+                  ? `输出 · ${filePath}`
+                  : "输出"}
           </span>
           <button
             type="button"
@@ -224,9 +224,9 @@ const GenericToolCard: React.FC<{
               setCopied(true);
               setTimeout(() => setCopied(false), 1400);
             }}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-zinc-500 hover:bg-[var(--dc-hover)] hover:text-zinc-900 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
           >
-            {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+            {copied ? <Check className="h-3 w-3 text-[var(--dc-ok)]" /> : <Copy className="h-3 w-3" />}
             <span>{copied ? "已复制" : "复制"}</span>
           </button>
         </div>
@@ -235,7 +235,7 @@ const GenericToolCard: React.FC<{
             {lines.map((line, idx) => {
               if (idx === 0 && /^File:\s+/i.test(line)) {
                 return (
-                  <div key={idx} className="px-3 pb-1 text-[11px] text-zinc-400">
+                  <div key={idx} className="px-3 pb-1 text-[11px] text-[var(--dc-subtle)]">
                     {line}
                   </div>
                 );
@@ -244,17 +244,17 @@ const GenericToolCard: React.FC<{
               if (m) {
                 const html = highlightCodeLine(m[2], lang);
                 return (
-                  <div key={idx} className="flex px-2 hover:bg-zinc-50/80">
-                    <span className="mr-3 w-9 shrink-0 select-none text-right text-[11px] tabular-nums text-zinc-400">
+                  <div key={idx} className="flex px-2 hover:bg-[var(--dc-hover)]">
+                    <span className="mr-3 w-9 shrink-0 select-none text-right text-[11px] tabular-nums text-[var(--dc-subtle)]">
                       {m[1]}
                     </span>
                     {html ? (
                       <span
-                        className="whitespace-pre-wrap break-all text-zinc-800"
+                        className="whitespace-pre-wrap break-all text-[var(--dc-text)] hljs"
                         dangerouslySetInnerHTML={{ __html: html }}
                       />
                     ) : (
-                      <span className="whitespace-pre-wrap break-all text-zinc-800">{m[2]}</span>
+                      <span className="whitespace-pre-wrap break-all text-[var(--dc-text)]">{m[2]}</span>
                     )}
                   </div>
                 );
@@ -263,16 +263,16 @@ const GenericToolCard: React.FC<{
               return (
                 <div key={idx} className="px-3">
                   {html ? (
-                    <span className="whitespace-pre-wrap break-all" dangerouslySetInnerHTML={{ __html: html }} />
+                    <span className="whitespace-pre-wrap break-all hljs" dangerouslySetInnerHTML={{ __html: html }} />
                   ) : (
-                    <span className="whitespace-pre-wrap break-all text-zinc-700">{line}</span>
+                    <span className="whitespace-pre-wrap break-all text-[var(--dc-text-2)]">{line}</span>
                   )}
                 </div>
               );
             })}
           </div>
         ) : (
-          <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-[12px] leading-relaxed text-zinc-700">
+          <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-[12px] leading-[1.6] text-[var(--dc-text-2)]">
             {visible || "(无输出)"}
           </pre>
         )}
@@ -280,7 +280,7 @@ const GenericToolCard: React.FC<{
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
-            className="w-full border-t border-[var(--dc-border)] bg-[var(--dc-surface-2)] py-1.5 text-center text-[11.5px] font-medium text-zinc-500 hover:text-zinc-900 cursor-pointer"
+            className="w-full border-t border-[var(--dc-border)] bg-[var(--dc-surface-2)] py-1.5 text-center text-[12px] font-medium text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
           >
             {expanded ? "收起输出" : `展开其余 ${hiddenCount} 行`}
           </button>
@@ -295,17 +295,17 @@ const ThinkingProse: React.FC<{ raw: string }> = ({ raw }) => {
     .replace(/\*\*(\S[^\n*]*?)\*\*(?=\*\*)/g, "**$1**\n\n")
     .trim();
   if (!cleaned) {
-    return <div className="text-[12.5px] text-zinc-400">(无推理正文)</div>;
+    return <div className="text-[12px] text-[var(--dc-subtle)]">(无推理正文)</div>;
   }
   const paragraphs = cleaned.split(/\n{2,}/);
   return (
-    <div className="space-y-2 text-[13px] leading-[1.68] text-zinc-500">
+    <div className="space-y-2 text-[13px] leading-[1.68] text-[var(--dc-muted)]">
       {paragraphs.map((para, idx) => {
         const trimmed = para.trim();
         const headingMatch = /^\*\*([^\n*]+)\*\*$/.exec(trimmed);
         if (headingMatch) {
           return (
-            <div key={idx} className="text-[13px] font-medium text-zinc-600">
+            <div key={idx} className="text-[13px] font-medium text-[var(--dc-text-2)]">
               {headingMatch[1]}
             </div>
           );
@@ -317,7 +317,7 @@ const ThinkingProse: React.FC<{ raw: string }> = ({ raw }) => {
               const m = /^\*\*([^*\n]+)\*\*$/.exec(part);
               if (m) {
                 return (
-                  <span key={pIdx} className="font-medium text-zinc-600">
+                  <span key={pIdx} className="font-medium text-[var(--dc-text-2)]">
                     {m[1]}
                   </span>
                 );
@@ -342,8 +342,8 @@ interface ActivityGroupProps {
 }
 
 const CategoryIcon: React.FC<{ category: ToolCategory; running?: boolean }> = ({ category, running }) => {
-  if (running) return <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-600" />;
-  const cls = "h-3.5 w-3.5 shrink-0 text-zinc-400";
+  if (running) return <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--dc-brand)]" />;
+  const cls = "h-3.5 w-3.5 shrink-0 text-[var(--dc-subtle)]";
   switch (category) {
     case "edit":
       return <FilePenLine className={cls} />;
@@ -354,7 +354,7 @@ const CategoryIcon: React.FC<{ category: ToolCategory; running?: boolean }> = ({
     case "search":
       return <Search className={cls} />;
     case "memory":
-      return <BookmarkCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600/80" />;
+      return <BookmarkCheck className="h-3.5 w-3.5 shrink-0 text-[var(--dc-ok)]" />;
     case "plan":
       return <ListChecks className={cls} />;
     case "web":
@@ -448,19 +448,19 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
       <div className="my-1.5">
         <button
           onClick={toggleGroup}
-          className="group inline-flex items-center gap-1.5 py-0.5 text-[13px] text-zinc-500 hover:text-zinc-800 transition-colors cursor-pointer"
+          className="group inline-flex items-center gap-1.5 py-0.5 text-[13px] text-[var(--dc-muted)] hover:text-[var(--dc-text)] transition-colors cursor-pointer"
         >
-          {only.streaming && <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />}
+          {only.streaming && <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--dc-brand)]" />}
           <span>{only.streaming ? "思考中..." : "已思考"}</span>
-          {durationText && <span className="font-mono text-[11.5px] text-zinc-400">{durationText}</span>}
+          {durationText && <span className="font-mono text-[12px] text-[var(--dc-subtle)]">{durationText}</span>}
           {groupOpen ? (
-            <ChevronDown className="h-3.5 w-3.5 text-zinc-400 group-hover:text-zinc-600" />
+            <ChevronDown className="h-3.5 w-3.5 text-[var(--dc-subtle)] group-hover:text-[var(--dc-text-2)]" />
           ) : (
-            <ChevronRight className="h-3.5 w-3.5 text-zinc-400 group-hover:text-zinc-600" />
+            <ChevronRight className="h-3.5 w-3.5 text-[var(--dc-subtle)] group-hover:text-[var(--dc-text-2)]" />
           )}
         </button>
         {groupOpen && (
-          <div className="mt-2 pl-0.5">
+          <div className="mt-2 border-l border-[var(--dc-border)] pl-3">
             <ThinkingProse raw={only.text} />
           </div>
         )}
@@ -473,58 +473,58 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
       {/* Summary Header */}
       <button
         onClick={toggleGroup}
-        className="group inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-[13px] text-zinc-500 hover:bg-zinc-100/80 hover:text-zinc-800 transition-colors cursor-pointer"
+        className="group inline-flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-[13px] text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] transition-colors cursor-pointer"
       >
         {hasActivelyRunning ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--dc-brand)]" />
         ) : hasWaitingApproval ? (
-          <span className="h-2 w-2 rounded-full bg-amber-500" />
+          <span className="h-2 w-2 rounded-full bg-[var(--dc-wn)]" />
         ) : hasBlockingError ? (
-          <span className="h-2 w-2 rounded-full bg-rose-500" />
+          <span className="h-2 w-2 rounded-full bg-[var(--dc-er)]" />
         ) : null}
         <span>{title}</span>
-        {durationText && <span className="font-mono text-[12px] text-zinc-400">{durationText}</span>}
+        {durationText && <span className="font-mono text-[12px] text-[var(--dc-subtle)]">{durationText}</span>}
         {groupOpen ? (
-          <ChevronDown className="h-3.5 w-3.5 text-zinc-400 group-hover:text-zinc-600" />
+          <ChevronDown className="h-3.5 w-3.5 text-[var(--dc-subtle)] group-hover:text-[var(--dc-text-2)]" />
         ) : (
-          <ChevronRight className="h-3.5 w-3.5 text-zinc-400 group-hover:text-zinc-600" />
+          <ChevronRight className="h-3.5 w-3.5 text-[var(--dc-subtle)] group-hover:text-[var(--dc-text-2)]" />
         )}
       </button>
 
       {/* Expanded Step List with Subtle Vertical Guide Line */}
       {groupOpen && (
-        <div className="relative mt-1 ml-2.5 space-y-0.5 pl-4 before:absolute before:left-[2px] before:top-2.5 before:bottom-2.5 before:w-[1px] before:bg-zinc-200/80">
+        <div className="relative mt-1 ml-2.5 space-y-0.5 pl-4 before:absolute before:left-[2px] before:top-2.5 before:bottom-2.5 before:w-[1px] before:bg-[var(--dc-border)]">
           {items.map((item, itemIdx) => {
             const isRowOpen = Boolean(openRowIds[item.id]);
 
             if (item.kind === "thinking") {
               return (
                 <div key={item.id} className="relative">
-                  <span className="pointer-events-none absolute -left-[15px] top-[9px] flex h-3.5 w-3.5 items-center justify-center bg-white">
+                  <span className="pointer-events-none absolute -left-[15px] top-[9px] flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[var(--dc-bg)]">
                     {item.streaming ? (
-                      <Loader2 className="h-3 w-3 animate-spin text-blue-600" />
+                      <Loader2 className="h-3 w-3 animate-spin text-[var(--dc-brand)]" />
                     ) : (
-                      <Circle className="h-2 w-2 text-zinc-300 fill-white" />
+                      <Circle className="h-2 w-2 text-[var(--dc-border-strong)] fill-[var(--dc-bg)]" />
                     )}
                   </span>
                   <button
                     onClick={() => toggleRow(item.id)}
-                    className="group flex w-full items-center justify-between gap-2 rounded-lg px-1.5 py-1 text-left text-[13px] text-zinc-500 hover:text-zinc-800 transition-colors cursor-pointer"
+                    className="group flex w-full items-center justify-between gap-2 rounded-lg px-1.5 py-1 text-left text-[13px] text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] transition-colors cursor-pointer"
                   >
                     <span className="inline-flex items-center gap-1.5 min-w-0">
                       <span>{item.streaming ? "思考中..." : "已思考"}</span>
                       <ChevronRight
-                        className={`h-3.5 w-3.5 text-zinc-400 transition-transform ${isRowOpen ? "rotate-90" : ""}`}
+                        className={`h-3.5 w-3.5 text-[var(--dc-subtle)] transition-transform ${isRowOpen ? "rotate-90" : ""}`}
                       />
                     </span>
                     {item.durationMs ? (
-                      <span className="shrink-0 font-mono text-[11.5px] text-zinc-400">
+                      <span className="shrink-0 font-mono text-[12px] text-[var(--dc-subtle)]">
                         {fmtDuration(item.durationMs)}
                       </span>
                     ) : null}
                   </button>
                   {isRowOpen && (
-                    <div className="mt-1.5 mb-2 pl-1.5">
+                    <div className="mt-1.5 mb-2 border-l border-[var(--dc-border)] pl-3">
                       <ThinkingProse raw={item.text} />
                     </div>
                   )}
@@ -544,16 +544,16 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
                 : fmtDuration(item.durationMs ?? 0);
 
             const labelTone =
-              severity === "recovered" ? "text-zinc-500" : "text-[var(--dc-text)]";
+              severity === "recovered" ? "text-[var(--dc-muted)]" : "text-[var(--dc-text)]";
 
             const durTone =
               severity === "recovered"
-                ? "text-amber-600"
+                ? "text-[var(--dc-wn)]"
                 : isAwaitingApproval
-                  ? "text-amber-600 font-sans font-medium"
+                  ? "text-[var(--dc-wn)] font-sans font-medium"
                   : item.status === "running"
-                    ? "text-blue-600"
-                    : "text-zinc-400";
+                    ? "text-[var(--dc-brand)]"
+                    : "text-[var(--dc-subtle)]";
 
             return (
               <div key={item.id} className="relative">
@@ -564,19 +564,19 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
                   <div className="flex min-w-0 items-center gap-2.5">
                     <span className="-ml-[17px] flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--dc-bg)]">
                       {isAwaitingApproval ? (
-                        <span className="h-2 w-2 rounded-full bg-amber-500" />
+                        <span className="h-2 w-2 rounded-full bg-[var(--dc-wn)]" />
                       ) : (
                         <CategoryIcon category={info.category} running={item.status === "running"} />
                       )}
                     </span>
                     <span className={`truncate ${labelTone}`}>{info.label}</span>
                     {severity === "recovered" && (
-                      <span className="shrink-0 rounded bg-amber-50 px-1.5 py-0.2 text-[10.5px] text-amber-700">
+                      <span className="shrink-0 rounded bg-[var(--dc-wn-soft)] px-1.5 py-0.5 text-[11px] text-[var(--dc-wn-ink)]">
                         已重试恢复
                       </span>
                     )}
                     {severity === "blocking" && (
-                      <span className="shrink-0 rounded bg-rose-50 px-1.5 py-0.2 text-[10.5px] text-rose-600">
+                      <span className="shrink-0 rounded bg-[var(--dc-er-soft)] px-1.5 py-0.5 text-[11px] text-[var(--dc-er-ink)]">
                         失败
                       </span>
                     )}
@@ -585,8 +585,8 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
                   <div className="flex shrink-0 items-center gap-2 text-[12px]">
                     {diffStats && (
                       <span className="inline-flex min-w-[78px] justify-end gap-1.5 font-mono text-[12px] tabular-nums">
-                        <span className="text-emerald-600">+{diffStats.added}</span>
-                        <span className="text-rose-600">-{diffStats.removed}</span>
+                        <span className="text-[var(--dc-ok)]">+{diffStats.added}</span>
+                        <span className="text-[var(--dc-er)]">-{diffStats.removed}</span>
                       </span>
                     )}
                     {info.filePath && info.category === "edit" && onOpenDiffTab && (
@@ -596,7 +596,7 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
                           e.stopPropagation();
                           onOpenDiffTab(info.filePath!);
                         }}
-                        className="rounded p-0.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-700 cursor-pointer"
+                        className="rounded p-0.5 text-[var(--dc-subtle)] hover:bg-[var(--dc-active)] hover:text-[var(--dc-text)] cursor-pointer"
                       >
                         <Columns2 className="h-3.5 w-3.5" />
                       </button>
@@ -608,19 +608,19 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
                           e.stopPropagation();
                           onOpenFileTab(info.filePath!);
                         }}
-                        className="rounded p-0.5 text-zinc-400 opacity-0 group-hover:opacity-100 hover:bg-zinc-200/70 hover:text-zinc-700 cursor-pointer"
+                        className="rounded p-0.5 text-[var(--dc-subtle)] opacity-0 group-hover:opacity-100 hover:bg-[var(--dc-active)] hover:text-[var(--dc-text)] cursor-pointer"
                       >
                         <FileCode2 className="h-3.5 w-3.5" />
                       </button>
                     )}
-                    {info.metaRight && <span className="min-w-[60px] text-right text-zinc-400">{info.metaRight}</span>}
+                    {info.metaRight && <span className="min-w-[60px] text-right text-[var(--dc-subtle)]">{info.metaRight}</span>}
                     {dur && info.category !== "plan" && (
-                      <span className={`min-w-[44px] text-right font-mono text-[11.5px] tabular-nums ${durTone}`}>
+                      <span className={`min-w-[44px] text-right font-mono text-[12px] tabular-nums ${durTone}`}>
                         {dur}
                       </span>
                     )}
                     <ChevronRight
-                      className={`h-3.5 w-3.5 text-zinc-400 transition-transform ${isRowOpen ? "rotate-90" : ""}`}
+                      className={`h-3.5 w-3.5 text-[var(--dc-subtle)] transition-transform ${isRowOpen ? "rotate-90" : ""}`}
                     />
                   </div>
                 </div>
@@ -632,21 +632,21 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
                         <DiffView diff={item.diff} filePath={info.filePath} maxLines={Infinity} />
                       </DeferredOutput>
                     ) : info.category === "plan" && Array.isArray(item.args?.steps) ? (
-                      <div className="rounded-xl border border-zinc-200/80 bg-[#FAFAFA] px-3.5 py-2.5 space-y-1.5">
+                      <div className="rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3.5 py-2.5 space-y-1.5">
                         {(item.args.steps as Array<{ id?: string; title?: string; status?: string }>).map((st, sIdx) => (
-                          <div key={st.id || sIdx} className="flex items-start gap-2 text-[12.5px]">
+                          <div key={st.id || sIdx} className="flex items-start gap-2 text-[13px]">
                             {st.status === "done" ? (
-                              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--dc-ok)]" />
                             ) : st.status === "in_progress" ? (
                               running ? (
-                                <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-blue-600" />
+                                <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-[var(--dc-brand)]" />
                               ) : (
-                                <span className="mt-1.5 ml-0.5 h-2.5 w-2.5 shrink-0 rounded-full bg-blue-500 ring-2 ring-blue-100" />
+                                <span className="mt-1.5 ml-0.5 h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--dc-brand)] ring-2 ring-[var(--dc-brand-soft)]" />
                               )
                             ) : (
-                              <Circle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-300" />
+                              <Circle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--dc-border-strong)]" />
                             )}
-                            <span className={st.status === "done" ? "text-zinc-400 line-through" : "text-zinc-700"}>
+                            <span className={st.status === "done" ? "text-[var(--dc-subtle)] line-through" : "text-[var(--dc-text-2)]"}>
                               {st.title || String(st)}
                             </span>
                           </div>
@@ -664,7 +664,7 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
                         args={item.args || {}}
                       />
                     ) : item.status === "running" && !item.output ? (
-                      <div className="flex items-center gap-2 rounded-xl border border-blue-100 bg-blue-50/40 px-3.5 py-2.5 text-[12px] text-blue-700">
+                      <div className="flex items-center gap-2 rounded-lg border border-[var(--dc-brand-border)] bg-[var(--dc-brand-soft)] px-3.5 py-2 text-[12px] text-[var(--dc-brand-ink)]">
                         <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
                         <span className="truncate">
                           {info.category === "subagent"

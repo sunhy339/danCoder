@@ -8,3 +8,11 @@ export {
   type ChatAcpAgentSummary,
 } from "./ExecutionModeSelector";
 export { useChatPlanFlow } from "./useChatPlanFlow";
+export { LiveTraceView } from "./LiveTraceView";
+export {
+  useSessionChatMeta,
+  extractChatMeta,
+  readSessionTimelineSnapshot,
+  isSessionChatMetaEqual,
+  type SessionChatMeta,
+} from "./useSessionChatMeta";

@@ -42,12 +42,12 @@ export const UserMessageContent: React.FC<{
     nodes.push(
       <span
         key="leading-cmd"
-        className="inline-flex items-center gap-1 align-baseline rounded-[5px] bg-[#EAF3FF] px-1.5 py-[1px] mx-[1px] text-[13px] font-medium text-[#1456A8]"
+        className="inline-flex items-center gap-1 align-baseline rounded-[5px] bg-[var(--dc-brand-soft)] px-1.5 py-[1px] mx-[1px] text-[13px] font-medium text-[var(--dc-brand-ink)]"
       >
         {isMcp ? (
-          <Globe className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
+          <Globe className="h-3.5 w-3.5 shrink-0 text-[var(--dc-brand)]" />
         ) : (
-          <Box className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
+          <Box className="h-3.5 w-3.5 shrink-0 text-[var(--dc-brand)]" />
         )}
         <span>{full}</span>
       </span>,
@@ -79,12 +79,12 @@ export const UserMessageContent: React.FC<{
         <span
           key={`m-${keyIdx++}`}
           title={token}
-          className="inline-flex items-center gap-1 align-baseline rounded-[5px] bg-[#EAF3FF] px-1.5 py-[1px] mx-[1px] text-[13px] font-medium text-[#1456A8]"
+          className="inline-flex items-center gap-1 align-baseline rounded-[5px] bg-[var(--dc-brand-soft)] px-1.5 py-[1px] mx-[1px] text-[13px] font-medium text-[var(--dc-brand-ink)]"
         >
           {isMcp ? (
-            <Globe className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
+            <Globe className="h-3.5 w-3.5 shrink-0 text-[var(--dc-brand)]" />
           ) : (
-            <Box className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
+            <Box className="h-3.5 w-3.5 shrink-0 text-[var(--dc-brand)]" />
           )}
           <span>@{displayName}</span>
         </span>,
@@ -98,14 +98,14 @@ export const UserMessageContent: React.FC<{
             if (!isDir) onOpenFileTab?.(raw);
           }}
           title={isDir ? `目录：${raw}` : `点击在右侧打开：${raw}`}
-          className={`inline-flex max-w-full items-center gap-1 align-baseline rounded-[5px] bg-[#F1F5F9] px-1.5 py-[1px] mx-[1px] text-[12.5px] font-medium text-[#334155] transition-colors ${
-            isDir ? "cursor-default" : "hover:bg-[#E2E8F0] hover:text-zinc-950 cursor-pointer"
+          className={`inline-flex max-w-full items-center gap-1 align-baseline rounded-[5px] bg-[var(--dc-surface-2)] px-1.5 py-[1px] mx-[1px] text-[12px] font-medium text-[var(--dc-text-2)] transition-colors ${
+            isDir ? "cursor-default" : "hover:bg-[var(--dc-active)] hover:text-[var(--dc-text)] cursor-pointer"
           }`}
         >
           {isDir ? (
-            <Folder className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
+            <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--dc-muted)]" />
           ) : (
-            <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#64748B]" />
+            <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[var(--dc-muted)]" />
           )}
           <span className="truncate max-w-[220px]">@{raw}</span>
         </button>,

@@ -76,17 +76,17 @@ const MermaidBlock: React.FC<{ code: string; streaming?: boolean }> = ({ code, s
   };
 
   return (
-    <div className="my-3 overflow-hidden rounded-xl border border-zinc-200/90 bg-white shadow-[var(--dc-shadow-sm)]">
-      <div className="flex items-center justify-between border-b border-zinc-200/80 bg-[#F7F7F8] px-3 py-1.5 text-[11.5px] font-mono text-zinc-500">
+    <div className="my-3 overflow-hidden rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)]">
+      <div className="flex items-center justify-between border-b border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-1.5 text-[12px] font-mono text-[var(--dc-muted)]">
         <span className="inline-flex items-center gap-1.5">
-          <GitBranch className="h-3.5 w-3.5 text-blue-600" />
-          <span className="font-medium text-zinc-700">mermaid</span>
+          <GitBranch className="h-3.5 w-3.5 text-[var(--dc-brand)]" />
+          <span className="font-medium text-[var(--dc-text-2)]">mermaid</span>
           {streaming ? (
-            <span className="inline-flex items-center gap-1 rounded bg-zinc-100 px-1.5 py-0.2 text-[10px] font-sans text-zinc-500">
+            <span className="inline-flex items-center gap-1 rounded bg-[var(--dc-surface)] px-1.5 py-0.5 text-[11px] font-sans text-[var(--dc-muted)]">
               <Loader2 className="h-2.5 w-2.5 animate-spin" /> 生成中
             </span>
           ) : (
-            svg && !failed && <span className="rounded bg-blue-50 px-1.5 py-0.2 text-[10px] text-blue-600">图表</span>
+            svg && !failed && <span className="rounded bg-[var(--dc-brand-soft)] px-1.5 py-0.5 text-[11px] text-[var(--dc-brand-ink)]">图表</span>
           )}
         </span>
         <div className="flex items-center gap-1">
@@ -94,7 +94,7 @@ const MermaidBlock: React.FC<{ code: string; streaming?: boolean }> = ({ code, s
             <button
               type="button"
               onClick={() => setShowSource((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-md border border-zinc-200/80 bg-white px-2 py-0.5 text-[11px] text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
             >
               {showSource ? <Eye className="h-3 w-3" /> : <Code2 className="h-3 w-3" />}
               {showSource ? "图表" : "源码"}
@@ -103,25 +103,25 @@ const MermaidBlock: React.FC<{ code: string; streaming?: boolean }> = ({ code, s
           <button
             type="button"
             onClick={onCopy}
-            className="inline-flex items-center gap-1 rounded-md border border-zinc-200/80 bg-white px-2 py-0.5 text-[11px] text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
           >
-            {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+            {copied ? <Check className="h-3 w-3 text-[var(--dc-ok)]" /> : <Copy className="h-3 w-3" />}
             {copied ? "已复制" : "复制"}
           </button>
         </div>
       </div>
       {streaming ? (
-        <div className="flex items-center gap-2 bg-[#FAFAFA] px-4 py-3 text-[12px] text-zinc-500">
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-500" />
+        <div className="flex items-center gap-2 bg-[var(--dc-surface)] px-4 py-3 text-[12px] text-[var(--dc-muted)]">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--dc-brand)]" />
           <span>Mermaid 图表流式生成中，完成后自动渲染...</span>
         </div>
       ) : svg && !failed && !showSource ? (
         <div
-          className="overflow-x-auto bg-white p-5 flex justify-center [&>svg]:max-w-full [&>svg]:h-auto"
+          className="overflow-x-auto bg-[var(--dc-surface)] p-5 flex justify-center [&>svg]:max-w-full [&>svg]:h-auto"
           dangerouslySetInnerHTML={{ __html: svg }}
         />
       ) : (
-        <pre className="overflow-x-auto bg-[#FAFAFA] p-3.5 font-mono text-[12.5px] leading-relaxed text-zinc-800">
+        <pre className="overflow-x-auto bg-[var(--dc-surface)] p-3.5 font-mono text-[13px] leading-[1.6] text-[var(--dc-text)]">
           {code}
         </pre>
       )}
@@ -170,35 +170,35 @@ const PreBlock: React.FC<{ children?: React.ReactNode; streaming?: boolean }> = 
   };
 
   return (
-    <div className="my-3 overflow-hidden rounded-xl border border-zinc-200/90 bg-[#FAFAFA]">
-      <div className="flex items-center justify-between border-b border-zinc-200/80 bg-[#F4F4F5]/70 px-3 py-1.5 text-[11.5px] font-mono text-zinc-500">
+    <div className="my-3 overflow-hidden rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)]">
+      <div className="flex items-center justify-between border-b border-[var(--dc-border)] px-3 py-1.5 text-[12px] font-mono text-[var(--dc-muted)]">
         <span className="inline-flex items-center gap-1.5">
-          <FileCode2 className="h-3.5 w-3.5 text-zinc-400" />
+          <FileCode2 className="h-3.5 w-3.5 text-[var(--dc-subtle)]" />
           <span>{lang}</span>
-          {lineCount > 1 && <span className="text-zinc-400">· {lineCount} 行</span>}
+          {lineCount > 1 && <span className="text-[var(--dc-subtle)]">· {lineCount} 行</span>}
         </span>
         <div className="flex items-center gap-1">
           <button
             onClick={() => setWrapped((v) => !v)}
             title={wrapped ? "取消自动换行" : "自动换行"}
             className={`rounded-md p-1 transition-colors cursor-pointer ${
-              wrapped ? "bg-zinc-200/80 text-zinc-900" : "text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-800"
+              wrapped ? "bg-[var(--dc-active)] text-[var(--dc-text)]" : "text-[var(--dc-subtle)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
             }`}
           >
             <WrapText className="h-3.5 w-3.5" />
           </button>
           <button
             onClick={onCopy}
-            className="inline-flex items-center gap-1 rounded-md border border-zinc-200/80 bg-white px-2 py-0.5 text-[11px] text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] transition-colors cursor-pointer"
           >
-            {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+            {copied ? <Check className="h-3 w-3 text-[var(--dc-ok)]" /> : <Copy className="h-3 w-3" />}
             {copied ? "已复制" : "复制"}
           </button>
         </div>
       </div>
       <div className={isLong && !expanded ? "max-h-[410px] overflow-hidden" : ""}>
         <pre
-          className={`m-0 overflow-x-auto px-3.5 py-2.5 font-mono text-[12.5px] leading-[1.6] text-zinc-800 ${
+          className={`m-0 overflow-x-auto bg-[var(--dc-surface)] px-3.5 py-2.5 font-mono text-[13px] leading-[1.6] text-[var(--dc-text)] ${
             wrapped ? "whitespace-pre-wrap break-all" : ""
           }`}
         >
@@ -208,7 +208,7 @@ const PreBlock: React.FC<{ children?: React.ReactNode; streaming?: boolean }> = 
       {isLong && (
         <button
           onClick={() => setExpanded((v) => !v)}
-          className="flex w-full items-center justify-center border-t border-zinc-200/80 bg-[#F4F4F5]/60 py-1.5 text-[11.5px] text-zinc-500 hover:bg-zinc-200/60 hover:text-zinc-800 transition-colors cursor-pointer"
+          className="flex w-full items-center justify-center border-t border-[var(--dc-border)] bg-[var(--dc-surface-2)] py-1.5 text-[12px] text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] transition-colors cursor-pointer"
         >
           {expanded ? "收起代码" : `显示其余 ${hiddenLines} 行`}
         </button>
@@ -275,7 +275,7 @@ export const MarkdownView: React.FC<{ content: string; streaming?: boolean }> = 
       a: ({ href, children, ...props }: React.AnchorHTMLAttributes<HTMLAnchorElement>) => {
         const classified = sanitizeMarkdownHref(href);
         if (classified.kind === "unsafe") {
-          return <span className="text-zinc-700">{children}</span>;
+          return <span className="text-[var(--dc-text-2)]">{children}</span>;
         }
         if (classified.kind === "workspace_file") {
           return (
@@ -286,7 +286,7 @@ export const MarkdownView: React.FC<{ content: string; streaming?: boolean }> = 
                 window.dispatchEvent(new CustomEvent("dancoder:open-file", { detail: { path: classified.href } }));
               }}
               title={`在工作台打开 ${classified.href}`}
-              className="text-blue-600 underline decoration-blue-300 underline-offset-2 hover:text-blue-700 hover:decoration-blue-500 cursor-pointer"
+              className="text-[var(--dc-brand)] underline decoration-[var(--dc-brand)]/35 underline-offset-2 hover:text-[var(--dc-brand-ink)] hover:decoration-[var(--dc-brand)] cursor-pointer"
               {...props}
             >
               {children}
@@ -424,17 +424,17 @@ export const JsonCodeCard: React.FC<{
   const highlighted = useMemo(() => open ? highlightCodeLine(formatted, "json") : null, [formatted, open]);
 
   return (
-    <div className="overflow-hidden rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)]">
+    <div className="overflow-hidden rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)]">
       <div
         onClick={() => setOpen((v) => !v)}
-        className="flex items-center justify-between border-b border-[var(--dc-border)] px-3 py-1.5 text-[11.5px] text-zinc-500 cursor-pointer select-none"
+        className="flex items-center justify-between px-3 py-1.5 text-[12px] text-[var(--dc-muted)] hover:text-[var(--dc-text)] cursor-pointer select-none"
       >
         <span className="inline-flex items-center gap-1.5 font-mono">
-          <FileCode2 className="h-3.5 w-3.5 text-zinc-400" />
+          <FileCode2 className="h-3.5 w-3.5 text-[var(--dc-subtle)]" />
           <span>{title}</span>
-          <span className="text-zinc-300">·</span>
+          <span className="text-[var(--dc-border-strong)]">·</span>
           <span>json</span>
-          <span className="text-zinc-300">·</span>
+          <span className="text-[var(--dc-border-strong)]">·</span>
           <span>{lineCount} 行</span>
         </span>
         <button
@@ -445,16 +445,16 @@ export const JsonCodeCard: React.FC<{
             setCopied(true);
             setTimeout(() => setCopied(false), 1400);
           }}
-          className="inline-flex items-center gap-1 rounded-md border border-[var(--dc-border)] bg-white px-2 py-0.5 text-[11px] text-zinc-600 hover:text-zinc-900 cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
         >
-          {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+          {copied ? <Check className="h-3 w-3 text-[var(--dc-ok)]" /> : <Copy className="h-3 w-3" />}
           <span>{copied ? "已复制" : "复制"}</span>
         </button>
       </div>
       {open && (
-        <pre className="max-h-56 overflow-auto bg-white p-3 font-mono text-[12px] leading-relaxed text-zinc-700">
+        <pre className="max-h-56 overflow-auto border-t border-[var(--dc-border)] bg-[var(--dc-surface)] p-3 font-mono text-[12px] leading-[1.6] text-[var(--dc-text-2)]">
           {highlighted ? (
-            <code className="block bg-transparent p-0" dangerouslySetInnerHTML={{ __html: highlighted }} />
+            <code className="block bg-transparent p-0 hljs" dangerouslySetInnerHTML={{ __html: highlighted }} />
           ) : (
             <code className="block bg-transparent p-0">{formatted}</code>
           )}
@@ -593,24 +593,24 @@ export const DiffView: React.FC<{
   };
 
   return (
-    <div className="overflow-hidden rounded-xl border border-[var(--dc-border)] bg-white shadow-[var(--dc-shadow-sm)]">
+    <div className="overflow-hidden rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)]">
       {filePath && (
         <div className="flex items-center justify-between border-b border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-1.5 text-[12px]">
           <div className="flex min-w-0 items-center gap-2 font-mono">
-            <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-            <span className="truncate text-zinc-700">{filePath}</span>
+            <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[var(--dc-subtle)]" />
+            <span className="truncate text-[var(--dc-text-2)]">{filePath}</span>
             {(added > 0 || removed > 0) && (
-              <span className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px] font-medium tabular-nums">
-                <span className="text-emerald-600">+{added}</span>
-                <span className="text-rose-600">-{removed}</span>
+              <span className="inline-flex shrink-0 items-center gap-1.5 text-[12px] font-medium tabular-nums">
+                <span className="text-[var(--dc-ok)]">+{added}</span>
+                <span className="text-[var(--dc-er)]">-{removed}</span>
               </span>
             )}
           </div>
           <button
             onClick={onCopyPath}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] text-zinc-500 hover:bg-[var(--dc-hover)] hover:text-zinc-900 cursor-pointer"
+            className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
           >
-            {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+            {copied ? <Check className="h-3 w-3 text-[var(--dc-ok)]" /> : <Copy className="h-3 w-3" />}
             {copied ? "已复制" : "复制路径"}
           </button>
         </div>
@@ -673,7 +673,7 @@ export const DiffView: React.FC<{
                 return null;
               }
               return (
-                <div key={idx} className="bg-[var(--dc-surface-2)] px-3 py-0.5 text-[11px] text-zinc-400">
+                <div key={idx} className="bg-[var(--dc-surface-2)] px-3 py-0.5 text-[11px] text-[var(--dc-subtle)]">
                   {row.raw}
                 </div>
               );
@@ -682,7 +682,7 @@ export const DiffView: React.FC<{
               return (
                 <div
                   key={idx}
-                  className="border-y border-[var(--dc-border)] bg-[var(--dc-surface-2)]/80 px-3 py-0.5 text-[11px] text-zinc-400"
+                  className="border-y border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-0.5 text-[11px] text-[var(--dc-muted)]"
                 >
                   {row.text}
                 </div>
@@ -696,13 +696,13 @@ export const DiffView: React.FC<{
                   : "";
             const numColor =
               row.kind === "add"
-                ? "text-emerald-700/65"
+                ? "text-[var(--dc-ok-ink)]/70"
                 : row.kind === "del"
-                  ? "text-rose-600/65"
-                  : "text-zinc-400/75";
+                  ? "text-[var(--dc-er-ink)]/70"
+                  : "text-[var(--dc-subtle)]";
             const sign = row.kind === "add" ? "+" : row.kind === "del" ? "-" : " ";
             const signCls =
-              row.kind === "add" ? "text-emerald-600 font-medium" : row.kind === "del" ? "text-rose-500 font-medium" : "text-zinc-300";
+              row.kind === "add" ? "text-[var(--dc-ok)] font-medium" : row.kind === "del" ? "text-[var(--dc-er)] font-medium" : "text-[var(--dc-border-strong)]";
             const html = highlightCodeLine(row.text, lang);
             return (
               <div key={idx} className={`flex px-2.5 ${rowBg}`}>
@@ -726,7 +726,7 @@ export const DiffView: React.FC<{
             );
           })}
           {all.length > maxLines && (
-            <div className="border-t border-zinc-200 bg-zinc-50 px-3 py-1.5 text-[11px] text-zinc-500">
+            <div className="border-t border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-1.5 text-[11px] text-[var(--dc-muted)]">
               ... 省略其余 {all.length - maxLines} 行，点击右侧工作台「审查」查看完整 Diff
             </div>
           )}
