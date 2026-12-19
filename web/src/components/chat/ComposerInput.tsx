@@ -46,15 +46,15 @@ const ICON_SVG: Record<ComposerChipKind, string> = {
 
 const CHIP_CLASS: Record<ComposerChipKind, string> = {
   skill:
-    "dc-inline-chip inline-flex items-center gap-1 align-baseline rounded-[5px] bg-[#EAF3FF] px-1.5 py-[1px] mx-[1px] text-[13.5px] font-medium leading-[1.35] text-[#1456A8] select-none",
+    "dc-inline-chip inline-flex items-center gap-1 align-baseline rounded-[5px] bg-[var(--dc-brand-soft)] px-1.5 py-[1px] mx-[1px] text-[13px] font-medium leading-[1.35] text-[var(--dc-brand-ink)] select-none",
   mcp:
-    "dc-inline-chip inline-flex items-center gap-1 align-baseline rounded-[5px] bg-[#EAF3FF] px-1.5 py-[1px] mx-[1px] text-[13.5px] font-medium leading-[1.35] text-[#1456A8] select-none",
+    "dc-inline-chip inline-flex items-center gap-1 align-baseline rounded-[5px] bg-[var(--dc-brand-soft)] px-1.5 py-[1px] mx-[1px] text-[13px] font-medium leading-[1.35] text-[var(--dc-brand-ink)] select-none",
   file:
-    "dc-inline-chip inline-flex items-center gap-1 align-baseline rounded-[5px] bg-[#F1F5F9] px-1.5 py-[1px] mx-[1px] text-[13px] font-medium leading-[1.35] text-[#334155] hover:bg-[#E2E8F0] select-none cursor-pointer",
+    "dc-inline-chip inline-flex items-center gap-1 align-baseline rounded-[5px] bg-[var(--dc-surface-2)] px-1.5 py-[1px] mx-[1px] text-[13px] font-medium leading-[1.35] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] select-none cursor-pointer",
   folder:
-    "dc-inline-chip inline-flex items-center gap-1 align-baseline rounded-[5px] bg-[#F1F5F9] px-1.5 py-[1px] mx-[1px] text-[13px] font-medium leading-[1.35] text-[#334155] select-none",
+    "dc-inline-chip inline-flex items-center gap-1 align-baseline rounded-[5px] bg-[var(--dc-surface-2)] px-1.5 py-[1px] mx-[1px] text-[13px] font-medium leading-[1.35] text-[var(--dc-text-2)] select-none",
   command:
-    "dc-inline-chip inline-flex items-center gap-1 align-baseline rounded-[5px] bg-[#F4F4F5] px-1.5 py-[1px] mx-[1px] text-[13.5px] font-medium leading-[1.35] text-[#18181B] select-none",
+    "dc-inline-chip inline-flex items-center gap-1 align-baseline rounded-[5px] bg-[var(--dc-surface-2)] px-1.5 py-[1px] mx-[1px] text-[13px] font-medium leading-[1.35] text-[var(--dc-text)] select-none",
 };
 
 function createChipElement(token: string, label: string, kind: ComposerChipKind): HTMLSpanElement {

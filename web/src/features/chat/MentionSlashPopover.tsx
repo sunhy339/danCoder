@@ -14,6 +14,7 @@ export interface SlashPopoverEntry {
 
 export interface MentionSlashPopoverProps {
   activePopoverMode: "at" | "slash";
+  direction?: "up" | "down";
   popoverListRef: React.RefObject<HTMLDivElement | null>;
   atEntries: AtPopoverEntry[];
   slashMatches: SlashPopoverEntry[];
@@ -24,6 +25,7 @@ export interface MentionSlashPopoverProps {
 
 export const MentionSlashPopover: React.FC<MentionSlashPopoverProps> = ({
   activePopoverMode,
+  direction = "up",
   popoverListRef,
   atEntries,
   slashMatches,
@@ -33,7 +35,9 @@ export const MentionSlashPopover: React.FC<MentionSlashPopoverProps> = ({
 }) => (
   <div
     onMouseDown={(e) => e.preventDefault()}
-    className="absolute bottom-full left-0 right-0 z-40 mb-2 overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-xl"
+    className={`absolute left-0 right-0 z-50 overflow-hidden rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] shadow-[var(--dc-shadow-popover)] ${
+      direction === "down" ? "top-full mt-2" : "bottom-full mb-2"
+    }`}
   >
     <div ref={popoverListRef} className="max-h-72 overflow-y-auto p-1.5">
       {activePopoverMode === "at"
@@ -46,8 +50,8 @@ export const MentionSlashPopover: React.FC<MentionSlashPopoverProps> = ({
               <React.Fragment key={entry.key}>
                 {showHeader && (
                   <div
-                    className={`px-2.5 pb-1 text-[11px] font-medium text-zinc-400 ${
-                      idx > 0 ? "mt-1.5 border-t border-zinc-100 pt-2" : "pt-1"
+                    className={`px-2.5 pb-1 text-[11px] font-medium text-[var(--dc-muted)] ${
+                      idx > 0 ? "mt-1.5 border-t border-[var(--dc-border)] pt-2" : "pt-1"
                     }`}
                   >
                     {headerLabel}
@@ -58,33 +62,35 @@ export const MentionSlashPopover: React.FC<MentionSlashPopoverProps> = ({
                   data-popover-idx={idx}
                   onMouseEnter={() => setPopoverIdx(idx)}
                   onClick={() => acceptPopoverItem(idx)}
-                  className={`flex w-full items-center justify-between gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] cursor-pointer transition-colors ${
-                    idx === popoverIdx ? "bg-zinc-100 text-zinc-900" : "text-zinc-700 hover:bg-zinc-50"
+                  className={`flex w-full items-center justify-between gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-[12px] cursor-pointer transition-colors ${
+                    idx === popoverIdx
+                      ? "bg-[var(--dc-active)] text-[var(--dc-text)]"
+                      : "text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)]"
                   }`}
                 >
                   {entry.kind === "skill" ? (
                     <span className="inline-flex min-w-0 items-center gap-2">
-                      <Box className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                      <span className="shrink-0 font-medium text-zinc-900">{entry.name}</span>
-                      <span className="truncate text-[12px] text-zinc-400">{entry.desc}</span>
+                      <Box className="h-3.5 w-3.5 shrink-0 text-[var(--dc-muted)]" />
+                      <span className="shrink-0 font-medium text-[var(--dc-text)]">{entry.name}</span>
+                      <span className="truncate text-[12px] text-[var(--dc-muted)]">{entry.desc}</span>
                     </span>
                   ) : entry.kind === "mcp" ? (
                     <span className="inline-flex min-w-0 items-center gap-2">
-                      <Globe className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                      <span className="shrink-0 font-medium text-zinc-900">{entry.name}</span>
-                      <span className="truncate text-[12px] text-zinc-400">{entry.desc}</span>
+                      <Globe className="h-3.5 w-3.5 shrink-0 text-[var(--dc-muted)]" />
+                      <span className="shrink-0 font-medium text-[var(--dc-text)]">{entry.name}</span>
+                      <span className="truncate text-[12px] text-[var(--dc-muted)]">{entry.desc}</span>
                     </span>
                   ) : (
                     <>
                       <span className="inline-flex min-w-0 items-center gap-2 truncate font-mono">
                         {entry.isDir ? (
-                          <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                          <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--dc-muted)]" />
                         ) : (
-                          <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                          <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[var(--dc-subtle)]" />
                         )}
-                        <span className="truncate text-zinc-800">{entry.path}</span>
+                        <span className="truncate text-[var(--dc-text)]">{entry.path}</span>
                       </span>
-                      <span className="shrink-0 text-[11px] text-zinc-400">
+                      <span className="shrink-0 text-[11px] text-[var(--dc-subtle)]">
                         {entry.isDir ? "folder" : "file"}
                       </span>
                     </>
@@ -101,10 +107,12 @@ export const MentionSlashPopover: React.FC<MentionSlashPopoverProps> = ({
               onMouseEnter={() => setPopoverIdx(idx)}
               onClick={() => acceptPopoverItem(idx)}
               className={`flex w-full items-start gap-2.5 rounded-lg px-2.5 py-1.5 text-left cursor-pointer transition-colors ${
-                idx === popoverIdx ? "bg-zinc-100 text-zinc-900" : "text-zinc-700 hover:bg-zinc-50"
+                idx === popoverIdx
+                  ? "bg-[var(--dc-active)] text-[var(--dc-text)]"
+                  : "text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)]"
               }`}
             >
-              <span className="mt-0.5 shrink-0 text-zinc-400">
+              <span className="mt-0.5 shrink-0 text-[var(--dc-muted)]">
                 {h.kind === "skill" ? (
                   <Command className="h-3.5 w-3.5" />
                 ) : h.kind === "mcp" ? (
@@ -114,13 +122,13 @@ export const MentionSlashPopover: React.FC<MentionSlashPopoverProps> = ({
                 )}
               </span>
               <div className="min-w-0 flex-1">
-                <div className="truncate text-[12.5px] font-medium text-zinc-900">{h.cmd}</div>
-                <div className="truncate text-[11.5px] text-zinc-400">{h.desc}</div>
+                <div className="truncate text-[13px] font-medium text-[var(--dc-text)]">{h.cmd}</div>
+                <div className="truncate text-[11px] text-[var(--dc-muted)]">{h.desc}</div>
               </div>
             </button>
           ))}
     </div>
-    <div className="flex items-center gap-3 border-t border-zinc-100 bg-[#FAFAFA] px-3 py-1.5 text-[11px] text-zinc-400">
+    <div className="flex items-center gap-3 border-t border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-1.5 text-[11px] text-[var(--dc-muted)]">
       <span>↑/↓ 导航</span>
       <span>Enter / Tab 选择</span>
       <span>Esc 关闭</span>

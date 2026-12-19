@@ -961,21 +961,21 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             onOpenWorkflowStudio={() => onOpenWorkflowStudio?.()}
           />
 
-          {/* Keyboard-First Popover for @files or /commands */}
-          {activePopoverMode && (
-            <MentionSlashPopover
-              activePopoverMode={activePopoverMode}
-              popoverListRef={popoverListRef}
-              atEntries={atEntries}
-              slashMatches={slashMatches}
-              popoverIdx={popoverIdx}
-              setPopoverIdx={setPopoverIdx}
-              acceptPopoverItem={acceptPopoverItem}
-            />
-          )}
-
-          {/* Composer Dock Card */}
-          <div className="rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-4 py-3 shadow-[var(--dc-shadow-composer)] focus-within:border-[var(--dc-border-strong)] transition-[border-color,box-shadow] duration-150">
+          {/* Composer Dock Card (relative anchor for @ and / popover) */}
+          <div className="relative rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-4 py-3 shadow-[var(--dc-shadow-composer)] focus-within:border-[var(--dc-border-strong)] transition-[border-color,box-shadow] duration-150">
+            {/* Keyboard-First Popover for @files or /commands */}
+            {activePopoverMode && (
+              <MentionSlashPopover
+                activePopoverMode={activePopoverMode}
+                direction={!hasMessages ? "down" : "up"}
+                popoverListRef={popoverListRef}
+                atEntries={atEntries}
+                slashMatches={slashMatches}
+                popoverIdx={popoverIdx}
+                setPopoverIdx={setPopoverIdx}
+                acceptPopoverItem={acceptPopoverItem}
+              />
+            )}
             {images.length > 0 && (
               <div className="mb-2.5 flex flex-wrap gap-2">
                 {images.map((img, i) => (
