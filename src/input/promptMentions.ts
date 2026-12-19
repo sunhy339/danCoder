@@ -39,8 +39,8 @@ export function expandInlineSkillAndMcpMentions(
       .map((t) => t.name);
     const hint =
       tools.length > 0
-        ? `Available tools on MCP server "${srv}": ${tools.join(", ")}. Use tool_search if needed and invoke these tools to satisfy the user request.`
-        : `MCP server "${srv}" is referenced. Use tool_search for "${srv}" and invoke its tools to satisfy the user request.`;
+        ? `Available tools on MCP server "${srv}": ${tools.join(", ")}. Use tool_search to inspect schemas and invoke them via call_deferred_tool to satisfy the user request.`
+        : `MCP server "${srv}" is referenced. Use tool_search for "${srv}" and invoke its tools via call_deferred_tool to satisfy the user request.`;
     inlineDirectives.push(`<mcp_directive server="${srv}">\n${hint}\n</mcp_directive>`);
   }
 

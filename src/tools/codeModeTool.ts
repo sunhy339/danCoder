@@ -22,6 +22,8 @@ export const MAX_CODE_BYTES = 32_768;
  */
 export const CODE_MODE_DISALLOWED_TOOLS = new Set([
   CODE_MODE_TOOL_NAME,
+  "call_deferred_tool",
+  "invoke_deferred_tool",
   "ask_user_question",
   "enter_plan_mode",
   "exit_plan_mode",

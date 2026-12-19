@@ -98,6 +98,10 @@ export function describeToolCall(
     const q = (typeof args.query === "string" && args.query) || "";
     return { category: "search", label: q ? `发现扩展工具 · ${q.slice(0, 40)}` : "列出可用扩展工具" };
   }
+  if (n === "call_deferred_tool" || n === "invoke_deferred_tool") {
+    const target = (typeof args.name === "string" && args.name) || "";
+    return { category: "other", label: target ? `调用扩展工具 · ${target.slice(0, 36)}` : "调用扩展工具" };
+  }
   if (n === "list_sessions") {
     const q = (typeof args.query === "string" && args.query) || "";
     return { category: "read", label: q ? `检索历史会话 · ${q.slice(0, 36)}` : "列出历史会话" };

@@ -263,13 +263,16 @@ describe("Code Mode (run_code_tools)", () => {
       permissions: { allow: [], deny: ["secret_read"] },
     });
 
-    // Verify run_code_tools is deferred by default (0 base token bloat) and activates via tool_search
+    // Verify run_code_tools is deferred by default (0 base token bloat) and stays out of top-level
+    // schemas after tool_search so prompt KV-cache prefix remains frozen (callable via call_deferred_tool)
+    const schemasBefore = JSON.stringify(pipeline.getToolSchemas());
     expect(pipeline.getToolSchemas().some((s) => s.name === CODE_MODE_TOOL_NAME)).toBe(false);
     const activated = pipeline.searchAndActivateDeferred("batch read-only");
     expect(activated.some((t) => t.name === CODE_MODE_TOOL_NAME)).toBe(true);
-    expect(pipeline.getToolSchemas().some((s) => s.name === CODE_MODE_TOOL_NAME)).toBe(true);
+    expect(JSON.stringify(pipeline.getToolSchemas())).toBe(schemasBefore);
     pipeline.setCoordinatorMode(true);
-    expect(pipeline.getToolSchemas().some((s) => s.name === CODE_MODE_TOOL_NAME)).toBe(true);
+    expect(pipeline.searchAndActivateDeferred("batch read-only").some((t) => t.name === CODE_MODE_TOOL_NAME)).toBe(true);
+    expect(pipeline.getToolSchemas().some((s) => s.name === "call_deferred_tool")).toBe(true);
     pipeline.setCoordinatorMode(false);
 
     const batch = await pipeline.executeBatch({

@@ -252,7 +252,7 @@ describe("tool_pipeline subsystem", () => {
     expect(updated).toContain("const c = 30;");
   });
 
-  it("hides deferred tools from initial schemas and activates them via tool_search", async () => {
+  it("hides deferred tools from top-level schemas, returns full schema via tool_search without busting KV cache, and executes via call_deferred_tool", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-defer-"));
     const cfg = makeConfig(tmp);
     const bus = new AgentEventBus();
@@ -280,15 +280,16 @@ describe("tool_pipeline subsystem", () => {
         riskLevel: "moderate",
         deferred: true,
         schema: z.object({ title: z.string() }),
-        jsonSchema: { type: "object", properties: { title: { type: "string" } } },
-        execute: async () => ({ output: "created" }),
+        jsonSchema: { type: "object", properties: { title: { type: "string" } }, required: ["title"] },
+        execute: async (args) => ({ output: `created:${args.title}` }),
       },
     ]);
 
-    // Hidden before search
+    const schemasBefore = JSON.stringify(pipeline.getToolSchemas());
     expect(pipeline.getToolSchemas().some((s) => s.name === "mcp__github__create_issue")).toBe(false);
+    expect(pipeline.getToolSchemas().some((s) => s.name === "call_deferred_tool")).toBe(true);
 
-    // Search activates it
+    // Search returns full schema in append-only tool_result WITHOUT mutating top-level tool schemas
     const res = await pipeline.executeBatch({
       turnId: "t1",
       step: 1,
@@ -296,9 +297,27 @@ describe("tool_pipeline subsystem", () => {
     });
     expect(res.results[0].isError).toBe(false);
     expect(res.results[0].content).toContain("mcp__github__create_issue");
+    expect(res.results[0].content).toContain('"title"');
+    expect(res.results[0].content).toContain("call_deferred_tool");
 
-    // Now visible in schemas for next step!
-    expect(pipeline.getToolSchemas().some((s) => s.name === "mcp__github__create_issue")).toBe(true);
+    // Top-level schemas stay 100% byte-identical -> zero prompt KV-cache invalidation!
+    expect(JSON.stringify(pipeline.getToolSchemas())).toBe(schemasBefore);
+
+    // Invoke via call_deferred_tool seamlessly
+    const execRes = await pipeline.executeBatch({
+      turnId: "t1",
+      step: 2,
+      calls: [
+        {
+          id: "c2",
+          name: "call_deferred_tool",
+          arguments: { name: "mcp__github__create_issue", arguments: { title: "Fix cache" } },
+        },
+      ],
+    });
+    expect(execRes.results[0].isError).toBe(false);
+    expect(execRes.results[0].toolName).toBe("mcp__github__create_issue");
+    expect(execRes.results[0].content).toBe("created:Fix cache");
   });
 
   it("supports indentation-tolerant edit_file matching and transactional syntax rollback on broken JSON/JS", async () => {

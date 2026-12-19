@@ -1574,8 +1574,8 @@ export class AgentController {
           if (matchedTools.length === 0 && !hasConfigured) return null;
           const toolsHint =
             matchedTools.length > 0
-              ? `Available tools on MCP server "${serverName}": ${matchedTools.join(", ")}. Use tool_search if needed to activate deferred schemas, then invoke these tools to complete the user request.`
-              : `MCP server "${serverName}" is configured. Inspect available MCP tools via tool_search for "${serverName}" and use them to complete the user request.`;
+              ? `Available tools on MCP server "${serverName}": ${matchedTools.join(", ")}. Use tool_search to inspect deferred schemas, then invoke them via call_deferred_tool to complete the user request.`
+              : `MCP server "${serverName}" is configured. Inspect available MCP tools via tool_search for "${serverName}" and invoke them via call_deferred_tool to complete the user request.`;
           return [
             `<mcp_directive server="${serverName}">\n${toolsHint}\n</mcp_directive>`,
             arg ? `User request: ${arg}` : `Use MCP server "${serverName}" to inspect available capabilities or assist with the current workspace.`,

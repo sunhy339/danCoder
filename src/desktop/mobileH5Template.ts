@@ -599,7 +599,7 @@ export function renderMobileH5Html(): string {
       if (n === "codebase_search") return a.query ? "语义检索 · " + String(a.query).slice(0, 30) : "语义检索代码库";
       if (n === "symbol_graph") return (a.file || a.symbol) ? "符号依赖图 · " + String(a.file || a.symbol).slice(0, 26) : "分析符号依赖图";
       if (n === "find_symbol") return a.name ? "定位符号 · " + String(a.name).slice(0, 28) : "定位符号定义";
-      if (n === "search_tools" || n === "tool_search") return a.query ? "发现工具 · " + String(a.query).slice(0, 28) : "列出可用扩展工具";
+      if (n === "search_tools" || n === "tool_search") return a.query ? "发现工具 · " + String(a.query).slice(0, 28) : "列出可用扩展工具"; if (n === "call_deferred_tool" || n === "invoke_deferred_tool") return a.name ? "调用扩展工具 · " + String(a.name).slice(0, 24) : "调用扩展工具";
       if (n === "delegate_acp_agent") return a.agent ? "ACP 委派 · " + String(a.agent).slice(0, 24) : "ACP 委派外部 Harness";
       if (n === "run_acp_pipeline") return "ACP 跨 Harness 节点流水线";
       if (n === "adversarial_review") return a.mode === "ultrareview" ? "多模型对抗审查" : "多视角代码审查";

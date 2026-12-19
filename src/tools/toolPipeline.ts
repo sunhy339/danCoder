@@ -1,4 +1,3 @@
-import { z } from "zod";
 import type {
   DanCoderConfig,
   ImageAttachment,
@@ -22,6 +21,16 @@ import {
   type CodeModeSubcallResult,
   type CodeModeToolInfo,
 } from "./codeModeTool.js";
+import {
+  CALL_DEFERRED_TOOL_NAME,
+  createCallDeferredToolDefinition,
+  createToolSearchToolDefinition,
+  isCallDeferredToolName,
+  resolveEffectiveSchedulingCall,
+  searchDeferredTools,
+  TOOL_SEARCH_NAME,
+  unwrapDeferredToolCall,
+} from "./deferredToolBridge.js";
 import { guardToolOutput } from "./outputGuard.js";
 import { StreamingToolExecutor, type StreamingToolRunner } from "./streamingToolExecutor.js";
 import {
@@ -69,6 +78,7 @@ export const COORDINATOR_MODE_ALLOWED_TOOLS = new Set([
   "grep",
   "codebase_search",
   "tool_search",
+  CALL_DEFERRED_TOOL_NAME,
   CODE_MODE_TOOL_NAME,
   "verify_changes",
   "list_sessions",
@@ -100,9 +110,9 @@ export function partitionToolCallBatch(
   let editClaimedPaths = new Set<string>();
 
   for (const call of calls) {
-    const canonicalName = resolveCanonicalToolName(call.name);
-    const def = registry.get(call.name) ?? registry.get(canonicalName);
-    const effectiveName = def ? (registry.has(call.name) ? call.name : canonicalName) : call.name;
+    const { effectiveCall, canonicalName } = resolveEffectiveSchedulingCall(call, registry);
+    const def = registry.get(effectiveCall.name) ?? registry.get(canonicalName);
+    const effectiveName = def ? (registry.has(effectiveCall.name) ? effectiveCall.name : canonicalName) : effectiveCall.name;
     const isParallelRead = Boolean(def?.readOnly && !SEQUENTIAL_SAFE_TOOLS.has(effectiveName));
     if (isParallelRead) {
       const prev = partitions[partitions.length - 1];
@@ -117,8 +127,8 @@ export function partitionToolCallBatch(
 
     const isFileEdit = effectiveName === "edit_file" || effectiveName === "write_file";
     const rawArgsObj =
-      isFileEdit && call.arguments && typeof call.arguments === "object"
-        ? (call.arguments as Record<string, unknown>)
+      isFileEdit && effectiveCall.arguments && typeof effectiveCall.arguments === "object"
+        ? (effectiveCall.arguments as Record<string, unknown>)
         : null;
     const rawPath = rawArgsObj
       ? String(rawArgsObj.path ?? rawArgsObj.file_path ?? rawArgsObj.filepath ?? rawArgsObj.filePath ?? "")
@@ -175,7 +185,18 @@ export class ToolPipeline implements ToolPipelineExecutor {
     for (const t of tools) {
       this.registry.set(t.name, t);
     }
-    this.registry.set("tool_search", this.createToolSearchTool());
+    this.registry.set(
+      TOOL_SEARCH_NAME,
+      createToolSearchToolDefinition({
+        searchDeferred: (query, limit) => this.searchAndActivateDeferred(query, limit),
+        listVisibleDeferredNames: () =>
+          [...this.registry.values()]
+            .filter((t) => t.deferred && this.isToolVisibleInCurrentMode(t))
+            .map((t) => t.name)
+            .sort(),
+      }),
+    );
+    this.registry.set(CALL_DEFERRED_TOOL_NAME, createCallDeferredToolDefinition());
     this.registry.set(
       CODE_MODE_TOOL_NAME,
       createCodeModeTool({
@@ -186,68 +207,8 @@ export class ToolPipeline implements ToolPipelineExecutor {
     );
   }
 
-  private createToolSearchTool(): ToolDefinition<{ query: string; limit?: number }> {
-    return {
-      name: "tool_search",
-      description:
-        "Search deferred/MCP tools by keyword and activate their full schemas for immediate use in the next step.",
-      readOnly: true,
-      riskLevel: "safe",
-      schema: z.object({
-        query: z.string().min(1),
-        limit: z.number().int().positive().max(15).optional(),
-      }),
-      jsonSchema: {
-        type: "object",
-        properties: {
-          query: { type: "string", description: "Keywords to search tool names and descriptions" },
-          limit: { type: "integer", description: "Max tools to activate (default 8)" },
-        },
-        required: ["query"],
-      },
-      execute: async (args) => {
-        const matched = this.searchAndActivateDeferred(args.query, args.limit ?? 8);
-        if (matched.length === 0) {
-          const allDeferred = [...this.registry.values()]
-            .filter((t) => t.deferred)
-            .map((t) => t.name);
-          return {
-            output:
-              allDeferred.length === 0
-                ? "No deferred tools are currently registered."
-                : `No deferred tools matched "${args.query}". Available deferred tools: ${allDeferred.slice(0, 20).join(", ")}`,
-          };
-        }
-        const lines = matched.map((t) => `- ${t.name}: ${t.description}`);
-        return {
-          output: `Activated ${matched.length} deferred tool(s) for this session (now callable):\n${lines.join("\n")}`,
-        };
-      },
-    };
-  }
-
   searchAndActivateDeferred(query: string, limit = 8): ToolDefinition<any>[] {
-    const tokens = query
-      .toLowerCase()
-      .split(/\s+/)
-      .filter(Boolean);
-    const scored: Array<{ tool: ToolDefinition<any>; score: number }> = [];
-
-    for (const tool of this.registry.values()) {
-      if (!tool.deferred) continue;
-      const hay = `${tool.name} ${tool.description}`.toLowerCase();
-      let score = 0;
-      for (const tok of tokens) {
-        if (tool.name.toLowerCase().includes(tok)) score += 3;
-        else if (hay.includes(tok)) score += 1;
-      }
-      if (score > 0 || query.trim() === "*") {
-        scored.push({ tool, score: Math.max(1, score) });
-      }
-    }
-
-    scored.sort((a, b) => b.score - a.score);
-    const top = scored.slice(0, limit).map((s) => s.tool);
+    const top = searchDeferredTools(this.registry, query, limit, (t) => this.isToolVisibleInCurrentMode(t));
     for (const t of top) {
       if (!this.activatedDeferred.has(t.name)) {
         this.activatedDeferred.add(t.name);
@@ -457,44 +418,40 @@ export class ToolPipeline implements ToolPipelineExecutor {
     return { content: rawOutput, isError };
   }
 
+  private isToolVisibleInCurrentMode(t: ToolDefinition<any>): boolean {
+    const isPlanMode = this.permissionGate.getMode() === "plan";
+    if (this.coordinatorMode && !COORDINATOR_MODE_ALLOWED_TOOLS.has(t.name)) {
+      return false;
+    }
+    if (isPlanMode) {
+      if (t.name === "enter_plan_mode") return false;
+      if (t.name === "exit_plan_mode" || t.name === CALL_DEFERRED_TOOL_NAME) return true;
+      return Boolean(t.readOnly);
+    }
+    if (t.name === "exit_plan_mode") return false;
+    return true;
+  }
+
   /**
-   * Returns KV-cache-stable, capability-gated tool schemas:
-   * 1) In `plan` mode, physically strips all non-readOnly tools (and hides `enter_plan_mode`,
-   *    always exposes `exit_plan_mode`) so weaker models cannot drift into edits/shell calls.
-   * 2) In execution modes, hides `exit_plan_mode` and keeps always-on tools in alphabetical order,
-   *    with activated deferred tools appended strictly in activation order (append-only).
+   * Returns 100% KV-cache-frozen, capability-gated top-level tool schemas:
+   * 1) In `plan` mode, physically strips all non-readOnly tools (keeping `exit_plan_mode`,
+   *    `tool_search`, and `call_deferred_tool`; non-readOnly targets are still blocked at runtime).
+   * 2) In execution modes, hides `exit_plan_mode` and keeps always-on tools in alphabetical order.
+   * 3) Deferred tools NEVER mutate top-level `payload.tools` — `tool_search` emits their full JSON
+   *    schemas into append-only conversation history and `call_deferred_tool` dispatches them cleanly,
+   *    preventing mid-session prompt KV-cache invalidation.
    */
   getToolSchemas(): LLMToolSchema[] {
     const isPlanMode = this.permissionGate.getMode() === "plan";
-    const isVisibleInCurrentMode = (t: ToolDefinition<any>): boolean => {
-      if (this.coordinatorMode && !COORDINATOR_MODE_ALLOWED_TOOLS.has(t.name)) {
-        return false;
-      }
-      if (isPlanMode) {
-        if (t.name === "enter_plan_mode") return false;
-        if (t.name === "exit_plan_mode") return true;
-        return Boolean(t.readOnly);
-      }
-      if (t.name === "exit_plan_mode") return false;
-      return true;
-    };
-
     const baseTools = [...this.registry.values()]
       .filter((t) => {
-        if (!isVisibleInCurrentMode(t)) return false;
+        if (!this.isToolVisibleInCurrentMode(t)) return false;
         if (isPlanMode && t.name === "exit_plan_mode") return true;
         return !t.deferred;
       })
       .sort((a, b) => a.name.localeCompare(b.name));
-    const baseNames = new Set(baseTools.map((t) => t.name));
 
-    const deferredTools: ToolDefinition<any>[] = [];
-    for (const name of this.activatedDeferredOrder) {
-      if (baseNames.has(name)) continue;
-      const t = this.registry.get(name);
-      if (t && t.deferred && isVisibleInCurrentMode(t)) deferredTools.push(t);
-    }
-    return [...baseTools, ...deferredTools].map((t) => ({
+    return baseTools.map((t) => ({
       name: t.name,
       description: t.description,
       parameters: t.jsonSchema,
@@ -543,10 +500,11 @@ export class ToolPipeline implements ToolPipelineExecutor {
    * - Risk level is "safe" and PermissionGate immediately allows it without interactive approval
    */
   canRunSpeculatively(call: ToolCall): boolean {
-    const def = this.lookupTool(call.name);
+    const { effectiveCall } = resolveEffectiveSchedulingCall(call, this.registry);
+    const def = this.lookupTool(effectiveCall.name);
     if (!def || !def.readOnly || def.riskLevel !== "safe") return false;
     if (SEQUENTIAL_SAFE_TOOLS.has(def.name)) return false;
-    const prepared = this.prepareCallArguments(def.name, call);
+    const prepared = this.prepareCallArguments(def.name, effectiveCall);
     if (!prepared.ok) return false;
     try {
       const parsed = def.schema.safeParse(prepared.args);
@@ -654,9 +612,10 @@ export class ToolPipeline implements ToolPipelineExecutor {
           // Interactive rejection cascade: if the user explicitly rejected an approval dialog in this batch,
           // don't bombard them with more approval prompts for remaining approval-gated tools in the same batch.
           if (batchUserRejected) {
-            const def = this.lookupTool(call.name);
+            const { effectiveCall } = resolveEffectiveSchedulingCall(call, this.registry);
+            const def = this.lookupTool(effectiveCall.name);
             const autoAllowed = def
-              ? this.permissionGate.wouldAutoAllow(def, normalizeToolArguments(def.name, call.arguments ?? {}))
+              ? this.permissionGate.wouldAutoAllow(def, normalizeToolArguments(def.name, effectiveCall.arguments ?? {}))
               : false;
             if (!autoAllowed) {
               const skipped = emitSyntheticSkip(
@@ -705,13 +664,40 @@ export class ToolPipeline implements ToolPipelineExecutor {
   }
 
   private async runSingle(
-    call: ToolCall,
+    rawCall: ToolCall,
     scope: { write?: WriteReservation },
     abortSignal?: AbortSignal,
     opts?: SingleOptions,
   ): Promise<ToolResult> {
     const startMs = Date.now();
     const isSuppressed = () => Boolean(opts?.isDiscarded?.());
+    let call = rawCall;
+    if (isCallDeferredToolName(rawCall.name)) {
+      const unwrapped = unwrapDeferredToolCall(rawCall);
+      if (!unwrapped.ok) {
+        if (!isSuppressed()) {
+          this.eventBus.emit({ type: "tool_start", callId: rawCall.id, toolName: rawCall.name, args: rawCall.arguments });
+          this.eventBus.emit({
+            type: "tool_end",
+            callId: rawCall.id,
+            toolName: rawCall.name,
+            isError: true,
+            summary: unwrapped.error.slice(0, 120),
+            output: unwrapped.error,
+            durationMs: Date.now() - startMs,
+          });
+        }
+        return {
+          callId: rawCall.id,
+          toolName: rawCall.name,
+          content: unwrapped.error,
+          isError: true,
+          durationMs: Date.now() - startMs,
+        };
+      }
+      call = unwrapped.unwrapped;
+    }
+
     if (!isSuppressed()) {
       this.eventBus.emit({
         type: "tool_start",
@@ -795,7 +781,7 @@ export class ToolPipeline implements ToolPipelineExecutor {
       const formattedErr = formatZodValidationErrorForLLM(tool.name, parsed.error, tool.jsonSchema);
       const deferredHint =
         tool.deferred && !this.activatedDeferred.has(tool.name)
-          ? `\n\nThis tool is deferred and its full schema has not been loaded into your prompt yet. Call tool_search with query "${tool.name}" first to load its schema, then retry.`
+          ? `\n\nThis tool is deferred and its full schema has not been inspected yet. Call ${TOOL_SEARCH_NAME} with query "${tool.name}" to inspect its schema, then invoke it via ${CALL_DEFERRED_TOOL_NAME}.`
           : "";
       return emitAndReturn({
         callId: call.id,

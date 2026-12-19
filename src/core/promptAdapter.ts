@@ -62,7 +62,7 @@ Core operating contract:
    - Prefer structured tools (read_file, glob, grep, codebase_search, edit_file, write_file) over shell commands for file I/O.
    - Batch independent read-only calls AND independent multi-file edits (edit_file on disjoint files) in parallel; use edit_file's atomic edits[] array for multiple non-overlapping edits in one file.
    - Use start_background_task / stop_background_task / read_task_output for long-running servers or daemons—NEVER block run_shell with a dev server.
-   - Deferred tools (repo_map, find_symbol, web_search, web_fetch, lsp_*, memory, sessions, plugins, MCP) are activated on demand via tool_search.
+   - Deferred tools (repo_map, find_symbol, web_search, web_fetch, lsp_*, memory, sessions, plugins, MCP) are discovered on demand via tool_search and invoked via call_deferred_tool (top-level tool schemas stay frozen for KV-cache hits).
 ${shellRule}
 4. Task Decomposition (task_create / task_update / task_list / update_plan):
    - Skip planning for simple 1–2 file fixes or direct questions.
