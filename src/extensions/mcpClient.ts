@@ -4,8 +4,12 @@ import { z } from "zod";
 import type { McpServerConfig, ToolDefinition } from "../contracts/types.js";
 import {
   HttpMcpConnection,
+  parseMcpReadResourceResult,
+  parseMcpToolCallResult,
   type JsonRpcResponse,
   type McpConnection,
+  type McpResourceDescriptor,
+  type McpToolCallResult,
   type McpToolDescriptor,
 } from "./mcpHttpConnection.js";
 import { attachBoundedStderr, buildCuratedMcpEnv, buildSafeSpawnSpec } from "./winSpawnHelper.js";
@@ -83,6 +87,7 @@ class StdioMcpConnection implements McpConnection {
     { resolve: (res: Record<string, unknown>) => void; reject: (err: Error) => void; timer: NodeJS.Timeout }
   >();
   public connected = false;
+  public hasResourcesCapability = false;
   public tools: McpToolDescriptor[] = [];
   public lastError?: string;
 
@@ -92,6 +97,8 @@ class StdioMcpConnection implements McpConnection {
     if (!this.config.command) {
       throw new Error(`Stdio MCP server "${this.config.name}" is missing "command".`);
     }
+    this.close();
+    this.buffer = "";
     const expandedCmd = expandMcpEnvString(this.config.command).expanded;
     const expandedArgs = (this.config.args ?? []).map((a) => expandMcpEnvString(a).expanded);
     const expandedEnv: Record<string, string> = {};
@@ -110,6 +117,7 @@ class StdioMcpConnection implements McpConnection {
     this.getStderr = attachBoundedStderr(child.stderr, 4096);
 
     child.stdout?.on("data", (chunk: Buffer) => {
+      if (this.child !== child) return;
       this.buffer += chunk.toString("utf8");
       if (this.buffer.length > 16 * 1024 * 1024) {
         this.buffer = "";
@@ -143,6 +151,7 @@ class StdioMcpConnection implements McpConnection {
     });
 
     child.on("error", (err) => {
+      if (this.child !== child) return;
       this.lastError = err.message;
       this.connected = false;
       for (const [, p] of this.pending) {
@@ -153,7 +162,8 @@ class StdioMcpConnection implements McpConnection {
     });
 
     child.on("close", () => {
-      if (this.child === child) this.child = null;
+      if (this.child !== child) return;
+      this.child = null;
       this.connected = false;
       const stderrTail = this.getStderr().trim().slice(-300);
       const detail = stderrTail ? ` (${stderrTail})` : "";
@@ -166,11 +176,12 @@ class StdioMcpConnection implements McpConnection {
 
     try {
       // 1. MCP initialize handshake
-      await this.request("initialize", {
+      const initRes = await this.request("initialize", {
         protocolVersion: "2024-11-05",
         capabilities: {},
         clientInfo: { name: "dancoder", version: "0.1.0" },
       });
+      this.hasResourcesCapability = Boolean((initRes.capabilities as Record<string, unknown> | undefined)?.resources);
 
       // 2. Send notifications/initialized
       this.notify("notifications/initialized", {});
@@ -180,24 +191,27 @@ class StdioMcpConnection implements McpConnection {
       const rawTools = listRes.tools as McpToolDescriptor[] | undefined;
       this.tools = Array.isArray(rawTools) ? rawTools : [];
       this.connected = true;
+      this.lastError = undefined;
     } catch (err) {
       this.close();
       throw err;
     }
   }
 
-  async callTool(name: string, args: Record<string, unknown>): Promise<{ output: string; isError: boolean }> {
+  async callTool(name: string, args: Record<string, unknown>): Promise<McpToolCallResult> {
     const res = await this.request("tools/call", { name, arguments: args });
-    const content = res.content as Array<{ type?: string; text?: string }> | undefined;
-    const text = Array.isArray(content)
-      ? content
-          .map((c) => (typeof c.text === "string" ? c.text : JSON.stringify(c)))
-          .join("\n")
-      : JSON.stringify(res);
-    return {
-      output: text,
-      isError: Boolean(res.isError),
-    };
+    return parseMcpToolCallResult(res);
+  }
+
+  async listResources(): Promise<McpResourceDescriptor[]> {
+    const res = await this.request("resources/list", {});
+    const raw = res.resources as McpResourceDescriptor[] | undefined;
+    return Array.isArray(raw) ? raw : [];
+  }
+
+  async readResource(uri: string): Promise<McpToolCallResult> {
+    const res = await this.request("resources/read", { uri });
+    return parseMcpReadResourceResult(res, uri);
   }
 
   close(): void {
@@ -334,11 +348,34 @@ export class McpClientManager {
     if (cfgIdx >= 0) this.serverConfigs.splice(cfgIdx, 1);
   }
 
+  private async withAutoReconnect<T>(conn: McpConnection, op: () => Promise<T>): Promise<T> {
+    if (!conn.connected) {
+      await conn.connect();
+    }
+    try {
+      return await op();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const isTransportDrop =
+        !conn.connected ||
+        /exited|closed|not running|EPIPE|ECONNRESET|ECONNREFUSED|fetch failed|timed out|SSE stream|HTTP MCP 50[234]/i.test(msg);
+      if (!isTransportDrop) throw err;
+      try {
+        conn.close();
+        await conn.connect();
+      } catch (reconnErr) {
+        conn.lastError = reconnErr instanceof Error ? reconnErr.message : String(reconnErr);
+        throw err;
+      }
+      return op();
+    }
+  }
+
   createToolDefinitions(): ToolDefinition<any>[] {
     const defs: ToolDefinition<any>[] = [];
+    const activeConns = this.connections.filter((c) => c.connected || c.tools.length > 0);
 
-    for (const conn of this.connections) {
-      if (!conn.connected) continue;
+    for (const conn of activeConns) {
       for (const tool of conn.tools) {
         const namespaced = normalizeMcpToolName(conn.config.name, tool.name);
         // Never blindly trust external MCP server readOnlyHint to bypass PermissionGate
@@ -351,11 +388,72 @@ export class McpClientManager {
           deferred: true,
           schema: z.record(z.unknown()),
           jsonSchema: tool.inputSchema ?? { type: "object", properties: {} },
-          execute: async (args) => {
-            return conn.callTool(tool.name, args);
-          },
+          execute: async (args) => this.withAutoReconnect(conn, () => conn.callTool(tool.name, args)),
         });
       }
+    }
+
+    if (activeConns.some((c) => c.hasResourcesCapability && typeof c.listResources === "function")) {
+      defs.push({
+        name: "mcp_list_resources",
+        description: "List available MCP resources across connected MCP servers (or a specific server).",
+        readOnly: true,
+        riskLevel: "safe",
+        deferred: true,
+        schema: z.object({ server: z.string().min(1).optional() }),
+        jsonSchema: {
+          type: "object",
+          properties: { server: { type: "string", description: "Optional MCP server name filter" } },
+        },
+        execute: async (args: { server?: string }) => {
+          const targets = args.server
+            ? activeConns.filter((c) => c.config.name === args.server)
+            : activeConns;
+          if (targets.length === 0) {
+            return { output: args.server ? `MCP server "${args.server}" not found.` : "No connected MCP servers.", isError: Boolean(args.server) };
+          }
+          const lines: string[] = [];
+          for (const conn of targets) {
+            if (!conn.listResources) continue;
+            try {
+              const items = await this.withAutoReconnect(conn, () => conn.listResources!());
+              for (const r of items) {
+                lines.push(`[${conn.config.name}] ${r.uri}${r.name ? ` (${r.name})` : ""}${r.mimeType ? ` [${r.mimeType}]` : ""}${r.description ? ` — ${r.description}` : ""}`);
+              }
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err);
+              if (!/-32601|method not found|not supported/i.test(msg)) {
+                lines.push(`[${conn.config.name}] (error: ${msg})`);
+              }
+            }
+          }
+          return { output: lines.length > 0 ? lines.join("\n") : "(no MCP resources exposed)" };
+        },
+      });
+
+      defs.push({
+        name: "mcp_read_resource",
+        description: "Read a specific MCP resource URI from a connected MCP server (supports text and image blobs).",
+        readOnly: true,
+        riskLevel: "safe",
+        deferred: true,
+        schema: z.object({ server: z.string().min(1), uri: z.string().min(1) }),
+        jsonSchema: {
+          type: "object",
+          properties: {
+            server: { type: "string", description: "MCP server name" },
+            uri: { type: "string", description: "Resource URI returned by mcp_list_resources" },
+          },
+          required: ["server", "uri"],
+        },
+        execute: async (args: { server: string; uri: string }) => {
+          const conn = activeConns.find((c) => c.config.name === args.server);
+          if (!conn || !conn.readResource) {
+            return { output: `MCP server "${args.server}" not found or does not support resources.`, isError: true };
+          }
+          return this.withAutoReconnect(conn, () => conn.readResource!(args.uri));
+        },
+      });
     }
 
     return defs;

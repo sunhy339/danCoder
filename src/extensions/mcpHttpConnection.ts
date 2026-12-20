@@ -1,4 +1,4 @@
-import type { McpServerConfig } from "../contracts/types.js";
+import type { ImageAttachment, McpServerConfig } from "../contracts/types.js";
 import { proxyFetch } from "../core/proxyFetch.js";
 
 export interface JsonRpcResponse {
@@ -20,13 +20,93 @@ export interface McpToolDescriptor {
   };
 }
 
+export interface McpResourceDescriptor {
+  uri: string;
+  name?: string;
+  description?: string;
+  mimeType?: string;
+}
+
+export interface McpToolCallResult {
+  output: string;
+  isError: boolean;
+  images?: ImageAttachment[];
+}
+
+export function parseMcpToolCallResult(res: Record<string, unknown>): McpToolCallResult {
+  const content = res.content as Array<Record<string, unknown>> | undefined;
+  if (!Array.isArray(content)) {
+    return { output: JSON.stringify(res), isError: Boolean(res.isError) };
+  }
+  const parts: string[] = [];
+  const images: ImageAttachment[] = [];
+  for (const item of content) {
+    if (!item || typeof item !== "object") continue;
+    if (item.type === "image" && typeof item.data === "string" && item.data.length > 0) {
+      const mimeType = typeof item.mimeType === "string" && item.mimeType ? item.mimeType : "image/png";
+      const dataUrl = item.data.startsWith("data:") ? item.data : `data:${mimeType};base64,${item.data}`;
+      images.push({ path: `mcp-image-${images.length + 1}`, mimeType, dataUrl });
+      parts.push(`[image: ${mimeType}]`);
+    } else if (typeof item.text === "string") {
+      parts.push(item.text);
+    } else if (item.type === "resource" && item.resource && typeof item.resource === "object") {
+      const r = item.resource as Record<string, unknown>;
+      const uri = typeof r.uri === "string" ? r.uri : "resource";
+      if (typeof r.text === "string") parts.push(`[resource: ${uri}]\n${r.text}`);
+      else parts.push(`[resource: ${uri}]`);
+    } else {
+      parts.push(JSON.stringify(item));
+    }
+  }
+  return {
+    output: parts.join("\n"),
+    isError: Boolean(res.isError),
+    ...(images.length > 0 ? { images } : {}),
+  };
+}
+
+export function parseMcpReadResourceResult(res: Record<string, unknown>, uri: string): McpToolCallResult {
+  const contents = res.contents as Array<Record<string, unknown>> | undefined;
+  if (!Array.isArray(contents) || contents.length === 0) {
+    return { output: JSON.stringify(res), isError: false };
+  }
+  const parts: string[] = [];
+  const images: ImageAttachment[] = [];
+  for (const item of contents) {
+    if (!item || typeof item !== "object") continue;
+    const itemUri = typeof item.uri === "string" ? item.uri : uri;
+    const mimeType = typeof item.mimeType === "string" ? item.mimeType : "application/octet-stream";
+    if (typeof item.text === "string") {
+      parts.push(item.text);
+    } else if (typeof item.blob === "string" && item.blob.length > 0) {
+      if (mimeType.startsWith("image/")) {
+        const dataUrl = item.blob.startsWith("data:") ? item.blob : `data:${mimeType};base64,${item.blob}`;
+        images.push({ path: itemUri, mimeType, dataUrl });
+        parts.push(`[image resource: ${itemUri} (${mimeType})]`);
+      } else {
+        parts.push(`[binary resource: ${itemUri} (${mimeType}, ${item.blob.length} base64 chars)]`);
+      }
+    } else {
+      parts.push(JSON.stringify(item));
+    }
+  }
+  return {
+    output: parts.join("\n\n"),
+    isError: false,
+    ...(images.length > 0 ? { images } : {}),
+  };
+}
+
 export interface McpConnection {
   readonly config: McpServerConfig;
   connected: boolean;
+  hasResourcesCapability?: boolean;
   tools: McpToolDescriptor[];
   lastError?: string;
   connect(): Promise<void>;
-  callTool(name: string, args: Record<string, unknown>): Promise<{ output: string; isError: boolean }>;
+  callTool(name: string, args: Record<string, unknown>): Promise<McpToolCallResult>;
+  listResources?(): Promise<McpResourceDescriptor[]>;
+  readResource?(uri: string): Promise<McpToolCallResult>;
   close(): void;
 }
 
@@ -46,6 +126,7 @@ export class HttpMcpConnection implements McpConnection {
   >();
   private dynamicHeaders: Record<string, string> = {};
   public connected = false;
+  public hasResourcesCapability = false;
   public tools: McpToolDescriptor[] = [];
   public lastError?: string;
 
@@ -66,16 +147,18 @@ export class HttpMcpConnection implements McpConnection {
       if (/\/sse(?:$|\?)/i.test(this.getExpandedUrl())) {
         await this.discoverLegacySseEndpoint().catch(() => {});
       }
-      await this.request("initialize", {
+      const initRes = await this.request("initialize", {
         protocolVersion: "2024-11-05",
         capabilities: {},
         clientInfo: { name: "dancoder", version: "0.1.0" },
       });
+      this.hasResourcesCapability = Boolean((initRes.capabilities as Record<string, unknown> | undefined)?.resources);
       await this.notify("notifications/initialized", {}).catch(() => {});
       const listRes = await this.request("tools/list", {});
       const rawTools = listRes.tools as McpToolDescriptor[] | undefined;
       this.tools = Array.isArray(rawTools) ? rawTools : [];
       this.connected = true;
+      this.lastError = undefined;
     } catch (err) {
       this.close();
       throw err;
@@ -224,13 +307,20 @@ export class HttpMcpConnection implements McpConnection {
     }
   }
 
-  async callTool(name: string, args: Record<string, unknown>): Promise<{ output: string; isError: boolean }> {
+  async callTool(name: string, args: Record<string, unknown>): Promise<McpToolCallResult> {
     const res = await this.request("tools/call", { name, arguments: args });
-    const content = res.content as Array<{ type?: string; text?: string }> | undefined;
-    const text = Array.isArray(content)
-      ? content.map((c) => (typeof c.text === "string" ? c.text : JSON.stringify(c))).join("\n")
-      : JSON.stringify(res);
-    return { output: text, isError: Boolean(res.isError) };
+    return parseMcpToolCallResult(res);
+  }
+
+  async listResources(): Promise<McpResourceDescriptor[]> {
+    const res = await this.request("resources/list", {});
+    const raw = res.resources as McpResourceDescriptor[] | undefined;
+    return Array.isArray(raw) ? raw : [];
+  }
+
+  async readResource(uri: string): Promise<McpToolCallResult> {
+    const res = await this.request("resources/read", { uri });
+    return parseMcpReadResourceResult(res, uri);
   }
 
   close(): void {
@@ -334,6 +424,8 @@ export class HttpMcpConnection implements McpConnection {
       });
     } catch (err) {
       cancelWaiter();
+      this.connected = false;
+      this.lastError = err instanceof Error ? err.message : String(err);
       throw err;
     }
 

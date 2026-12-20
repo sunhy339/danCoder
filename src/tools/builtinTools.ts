@@ -6,13 +6,12 @@ import type { ToolDefinition } from "../contracts/types.js";
 import { interpretShellExitCode, resolveSafePath, resolveSafeReadPath } from "./sandbox.js";
 import type { FileStateTracker } from "./fileStateTracker.js";
 import { checkMinifiedSourceGuard, formatStaticQualityDiagnostics } from "./codeQualityGuards.js";
+import { fastGlobFiles, fastGrepFiles } from "./fastSearch.js";
 
 export interface BuiltinToolsOptions {
   /** Optional session-scoped file state & write-lock guard (read-before-edit, mtime/sha1 staleness, path locks). */
   fileStateTracker?: FileStateTracker;
 }
-
-const IGNORED_DIRS = new Set(["node_modules", ".git", "dist", ".arch", ".dancoder"]);
 
 const MAX_READ_FILE_BYTES = 10 * 1024 * 1024; // 10 MiB hard guard against OOM on huge logs/bundles
 
@@ -163,55 +162,6 @@ function preserveMatchedIndentation(oldStr: string, actualOld: string, newStr: s
       return line;
     })
     .join("\n");
-}
-
-function walkFiles(dir: string, root: string, results: string[] = [], limit = 2000): string[] {
-  if (results.length >= limit) return results;
-  let entries: fs.Dirent[];
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return results;
-  }
-  for (const ent of entries) {
-    if (results.length >= limit) break;
-    if (ent.isDirectory()) {
-      if (IGNORED_DIRS.has(ent.name)) continue;
-      walkFiles(path.join(dir, ent.name), root, results, limit);
-    } else if (ent.isFile()) {
-      results.push(path.relative(root, path.join(dir, ent.name)).replace(/\\/g, "/"));
-    }
-  }
-  return results;
-}
-
-function globToRegExp(pattern: string): RegExp {
-  const normalized = pattern.replace(/\\/g, "/");
-  let re = "^";
-  for (let i = 0; i < normalized.length; i++) {
-    const ch = normalized[i];
-    if (ch === "*") {
-      if (normalized[i + 1] === "*") {
-        i += 1;
-        if (normalized[i + 1] === "/") {
-          i += 1;
-          re += "(?:.*/)?";
-        } else {
-          re += ".*";
-        }
-      } else {
-        re += "[^/]*";
-      }
-    } else if (ch === "?") {
-      re += "[^/]";
-    } else if (".+^${}()|[]\\".includes(ch)) {
-      re += "\\" + ch;
-    } else {
-      re += ch;
-    }
-  }
-  re += "$";
-  return new RegExp(re, "i");
 }
 
 function buildSimpleDiff(filePath: string, oldStr: string, newStr: string): string {
@@ -396,7 +346,7 @@ export function createBuiltinTools(options?: BuiltinToolsOptions): ToolDefinitio
   const globTool: ToolDefinition<{ pattern: string; dir?: string }> = {
     name: "glob",
     description:
-      "Find files in the workspace matching a glob pattern (e.g. '**/*.ts', 'src/*.json').",
+      "Find files in the workspace matching a glob pattern (e.g. '**/*.ts', 'src/*.json'), respecting .gitignore.",
     readOnly: true,
     riskLevel: "safe",
     schema: z.object({
@@ -415,25 +365,33 @@ export function createBuiltinTools(options?: BuiltinToolsOptions): ToolDefinitio
       const searchRoot = args.dir
         ? resolveSafePath(ctx.workspaceRoot, args.dir)
         : path.resolve(ctx.workspaceRoot);
-      const files = walkFiles(searchRoot, searchRoot);
-      const regex = globToRegExp(args.pattern);
-      const matched = files.filter((f) => regex.test(f));
-      if (matched.length === 0) {
-        return { output: `No files matched pattern "${args.pattern}".` };
-      }
-      return { output: matched.slice(0, 200).join("\n") };
+      const res = await fastGlobFiles({ searchRoot, pattern: args.pattern, maxResults: 200, abortSignal: ctx.abortSignal });
+      if (res.aborted) return { output: "glob cancelled by user.", isError: true };
+      if (res.files.length === 0) return { output: `No files matched pattern "${args.pattern}".` };
+      return { output: res.files.join("\n") };
     },
   };
 
-  const grepTool: ToolDefinition<{ pattern: string; dir?: string; file_pattern?: string }> = {
+  const grepTool: ToolDefinition<{
+    pattern: string;
+    dir?: string;
+    file_pattern?: string;
+    files_only?: boolean;
+    context_lines?: number;
+    case_sensitive?: boolean;
+  }> = {
     name: "grep",
-    description: "Search workspace files for a regular expression pattern and return matching lines.",
+    description:
+      "Fast ripgrep-powered regex search across workspace files (respects .gitignore). Use files_only=true to save tokens when locating files, or context_lines=2 for surrounding lines.",
     readOnly: true,
     riskLevel: "safe",
     schema: z.object({
       pattern: z.string().min(1),
       dir: z.string().optional(),
       file_pattern: z.string().optional(),
+      files_only: z.boolean().optional(),
+      context_lines: z.number().int().min(0).max(5).optional(),
+      case_sensitive: z.boolean().optional(),
     }),
     jsonSchema: {
       type: "object",
@@ -441,54 +399,32 @@ export function createBuiltinTools(options?: BuiltinToolsOptions): ToolDefinitio
         pattern: { type: "string", description: "Regular expression to search for" },
         dir: { type: "string", description: "Optional subdirectory" },
         file_pattern: { type: "string", description: "Optional glob filter like '*.ts'" },
+        files_only: { type: "boolean", description: "Return only matching file paths (saves tokens)" },
+        context_lines: { type: "integer", description: "Include N surrounding context lines (0-5)" },
+        case_sensitive: { type: "boolean", description: "Case-sensitive search (default false)" },
       },
       required: ["pattern"],
     },
     async execute(args, ctx) {
-      let regex: RegExp;
-      let fellBackToLiteral = false;
-      try {
-        regex = new RegExp(args.pattern, "i");
-      } catch {
-        const escaped = args.pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        regex = new RegExp(escaped, "i");
-        fellBackToLiteral = true;
-      }
       const searchRoot = args.dir
         ? resolveSafePath(ctx.workspaceRoot, args.dir)
         : path.resolve(ctx.workspaceRoot);
-      const files = walkFiles(searchRoot, searchRoot);
-      const fileRegex = args.file_pattern ? globToRegExp(args.file_pattern) : null;
-      const hits: string[] = [];
-
-      for (const rel of files) {
-        if (ctx.abortSignal?.aborted) return { output: "grep cancelled by user.", isError: true };
-        if (fileRegex && !fileRegex.test(rel)) continue;
-        if (BINARY_EXTENSIONS.has(path.extname(rel).toLowerCase())) continue;
-        const abs = path.join(searchRoot, rel);
-        try {
-          const stat = fs.statSync(abs);
-          if (stat.size > 512 * 1024) continue; // skip huge/binary files
-          const buf = fs.readFileSync(abs);
-          if (hasBinaryNullBytes(buf)) continue;
-          const lines = buf.toString("utf8").split(/\r?\n/);
-          for (let i = 0; i < lines.length; i++) {
-            if (regex.test(lines[i])) {
-              hits.push(`${rel}:${i + 1}: ${lines[i].trim()}`);
-              if (hits.length >= 100) break;
-            }
-          }
-        } catch {
-          // ignore unreadable files
-        }
-        if (hits.length >= 100) break;
-      }
-
-      const header = fellBackToLiteral
+      const res = await fastGrepFiles({
+        searchRoot,
+        pattern: args.pattern,
+        filePattern: args.file_pattern,
+        filesOnly: Boolean(args.files_only),
+        contextLines: args.context_lines,
+        caseSensitive: Boolean(args.case_sensitive),
+        maxMatches: 100,
+        abortSignal: ctx.abortSignal,
+      });
+      if (res.aborted) return { output: "grep cancelled by user.", isError: true };
+      const header = res.fellBackToLiteral
         ? `(Note: "${args.pattern}" was not a valid regex; fell back to literal substring search.)\n`
         : "";
-      if (hits.length === 0) return { output: `${header}No matches for /${args.pattern}/.` };
-      return { output: `${header}${hits.join("\n")}` };
+      if (res.hits.length === 0) return { output: `${header}No matches for /${args.pattern}/.` };
+      return { output: `${header}${res.hits.join("\n")}` };
     },
   };
 

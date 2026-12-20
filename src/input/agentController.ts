@@ -228,6 +228,7 @@ export class AgentController {
     );
     this.diagnosticsEngine = new DiagnosticsEngine(config.workspaceRoot);
     this.backgroundTasks = new BackgroundTaskManager(config.workspaceRoot);
+    this.backgroundTasks.setOnUnexpectedExit((r) => { this.steerQueue.push({ text: `<task-notification><task-id>${r.id}</task-id><status>crashed</status><exit-code>${r.exitCode}</exit-code><summary>${r.label}: ${r.logs.slice(-6).join(" | ").slice(0, 400)}</summary></task-notification>` }); this.scheduleBackgroundWakeup(); });
     this.persistentLsp = new PersistentLspManager(config.workspaceRoot, config.lspServers ?? []);
     this.acpHarness = this.createAcpHarnessManager(config.workspaceRoot);
     this.goalRunner = new GoalRunner(config.workspaceRoot);

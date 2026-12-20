@@ -4,6 +4,7 @@ import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { z } from "zod";
 import type { ToolDefinition } from "../contracts/types.js";
 import { isCatastrophicCommand, resolveSafePath } from "../tools/sandbox.js";
+import { buildSafeLocalShellEnv, getHardBlockedShellReason } from "../tools/securityPolicies.js";
 
 export interface BackgroundTaskRecord {
   id: string;
@@ -15,6 +16,7 @@ export interface BackgroundTaskRecord {
   startedAt: number;
   exitedAt?: number;
   previewUrl?: string;
+  manualStopped?: boolean;
   logs: string[];
   child?: ChildProcess;
 }
@@ -71,38 +73,23 @@ function isPidAlive(pid?: number): boolean {
 
 function killProcessTree(child: ChildProcess, force = false): void {
   const pid = child.pid;
+  const sig = force ? "SIGKILL" : "SIGTERM";
   if (!pid) {
-    try {
-      child.kill(force ? "SIGKILL" : "SIGTERM");
-    } catch {
-      // ignore
-    }
+    try { child.kill(sig); } catch { /* ignore */ }
     return;
   }
   if (process.platform === "win32") {
     try {
-      const args = ["/PID", String(pid), "/T", "/F"];
-      const killer = execFile("taskkill", args, { windowsHide: true }, () => {
-        // best-effort process tree termination
-      });
-      killer.unref();
+      execFile("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true }, () => {}).unref();
     } catch {
-      try {
-        child.kill(force ? "SIGKILL" : "SIGTERM");
-      } catch {
-        // ignore
-      }
+      try { child.kill(sig); } catch { /* ignore */ }
     }
     return;
   }
   try {
-    process.kill(-pid, force ? "SIGKILL" : "SIGTERM");
+    process.kill(-pid, sig);
   } catch {
-    try {
-      child.kill(force ? "SIGKILL" : "SIGTERM");
-    } catch {
-      // ignore
-    }
+    try { child.kill(sig); } catch { /* ignore */ }
   }
 }
 
@@ -114,10 +101,15 @@ function killProcessTree(child: ChildProcess, force = false): void {
 export class BackgroundTaskManager {
   private tasks = new Map<string, BackgroundTaskRecord>();
   private workspaceRoot: string;
+  private onUnexpectedExit?: (rec: BackgroundTaskRecord) => void;
 
   constructor(workspaceRoot: string) {
     this.workspaceRoot = workspaceRoot;
     this.loadPersistedTasks();
+  }
+
+  setOnUnexpectedExit(cb: (rec: BackgroundTaskRecord) => void): void {
+    this.onUnexpectedExit = cb;
   }
 
   setWorkspaceRoot(workspaceRoot: string): void {
@@ -251,6 +243,8 @@ export class BackgroundTaskManager {
     if (isCatastrophicCommand(command)) {
       throw new Error("Blocked catastrophic shell command by security guard.");
     }
+    const hardBlocked = getHardBlockedShellReason(command);
+    if (hardBlocked) throw new Error(hardBlocked);
 
     let execCwd = this.workspaceRoot;
     if (cwd) {
@@ -275,7 +269,7 @@ export class BackgroundTaskManager {
 
     const child = spawn(file, args, {
       cwd: execCwd,
-      env: { ...process.env, PYTHONUTF8: process.env.PYTHONUTF8 || "1", PYTHONIOENCODING: process.env.PYTHONIOENCODING || "utf-8" },
+      env: buildSafeLocalShellEnv({ ...process.env, PYTHONUTF8: process.env.PYTHONUTF8 || "1", PYTHONIOENCODING: process.env.PYTHONIOENCODING || "utf-8" }),
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
       detached: !isWin,
@@ -296,12 +290,8 @@ export class BackgroundTaskManager {
     const stdoutCarry = { value: "" };
     const stderrCarry = { value: "" };
 
-    child.stdout?.on("data", (d: Buffer) =>
-      this.appendChunkWithLineBuffer(rec, d.toString("utf8"), stdoutCarry),
-    );
-    child.stderr?.on("data", (d: Buffer) =>
-      this.appendChunkWithLineBuffer(rec, d.toString("utf8"), stderrCarry),
-    );
+    child.stdout?.on("data", (d: Buffer) => this.appendChunkWithLineBuffer(rec, d.toString("utf8"), stdoutCarry));
+    child.stderr?.on("data", (d: Buffer) => this.appendChunkWithLineBuffer(rec, d.toString("utf8"), stderrCarry));
     child.on("close", (code) => {
       this.flushLineBuffer(rec, stdoutCarry);
       this.flushLineBuffer(rec, stderrCarry);
@@ -310,6 +300,7 @@ export class BackgroundTaskManager {
       rec.exitCode = code ?? 0;
       rec.exitedAt = Date.now();
       this.savePersistedTasks();
+      if (!rec.manualStopped && rec.exitCode !== 0) this.onUnexpectedExit?.(rec);
     });
     child.on("error", (err) => {
       this.flushLineBuffer(rec, stdoutCarry);
@@ -320,6 +311,7 @@ export class BackgroundTaskManager {
       rec.exitCode = 1;
       rec.exitedAt = Date.now();
       this.savePersistedTasks();
+      if (!rec.manualStopped) this.onUnexpectedExit?.(rec);
     });
 
     this.tasks.set(id, rec);
@@ -327,9 +319,33 @@ export class BackgroundTaskManager {
     return rec;
   }
 
+  async waitForReady(id: string, timeoutMs: number, readyPattern?: string): Promise<{ ready: boolean; exited: boolean; matchedLine?: string }> {
+    const rec = this.tasks.get(id);
+    const clamped = Math.max(0, Math.min(15000, Math.floor(timeoutMs)));
+    if (!rec || clamped <= 0) return { ready: Boolean(rec?.previewUrl), exited: rec?.status === "exited" };
+    let re: RegExp | null = null;
+    if (readyPattern) {
+      try { re = new RegExp(readyPattern, "i"); } catch { re = null; }
+    }
+    const deadline = Date.now() + clamped;
+    while (true) {
+      if (readyPattern) {
+        const hit = rec.logs.find((line) => (re ? re.test(line) : line.toLowerCase().includes(readyPattern.toLowerCase())));
+        if (hit !== undefined) return { ready: true, exited: rec.status === "exited", matchedLine: hit };
+      } else if (rec.previewUrl) {
+        return { ready: true, exited: rec.status === "exited", matchedLine: rec.previewUrl };
+      }
+      if (rec.status === "exited") return { ready: false, exited: true };
+      const left = deadline - Date.now();
+      if (left <= 0) return { ready: false, exited: false };
+      await new Promise((r) => setTimeout(r, Math.min(50, left)));
+    }
+  }
+
   stopTask(id: string): boolean {
     const rec = this.tasks.get(id);
     if (!rec) return false;
+    rec.manualStopped = true;
     if (rec.status === "running") {
       if (rec.child) {
         killProcessTree(rec.child, false);
@@ -464,16 +480,18 @@ export class BackgroundTaskManager {
   }
 
   createTools(): ToolDefinition<any>[] {
-    const startTool: ToolDefinition<{ command: string; cwd?: string; label?: string }> = {
+    const startTool: ToolDefinition<{ command: string; cwd?: string; label?: string; wait_for_ready_ms?: number; ready_pattern?: string }> = {
       name: "start_background_task",
       description:
-        "Start a long-running background shell process (e.g. dev server, watcher) and immediately return its task_id and PID.",
+        "Start a long-running background shell process (e.g. dev server, watcher) and return its task_id/PID. Optionally wait up to 15000ms for a local preview URL or ready_pattern log line.",
       readOnly: false,
       riskLevel: "high",
       schema: z.object({
         command: z.string().min(1),
         cwd: z.string().min(1).optional(),
         label: z.string().optional(),
+        wait_for_ready_ms: z.number().int().min(0).max(15000).optional(),
+        ready_pattern: z.string().min(1).optional(),
       }),
       jsonSchema: {
         type: "object",
@@ -481,14 +499,25 @@ export class BackgroundTaskManager {
           command: { type: "string", description: "Shell command to run in background" },
           cwd: { type: "string", description: "Optional working directory relative to workspace root" },
           label: { type: "string", description: "Optional short label (e.g. 'Vite dev server')" },
+          wait_for_ready_ms: { type: "integer", description: "Optional ms (0-15000) to wait for preview URL or ready_pattern before returning" },
+          ready_pattern: { type: "string", description: "Optional regex/substring to wait for in stdout/stderr (implies wait_for_ready_ms=5000 if unset)" },
         },
         required: ["command"],
       },
       execute: async (args) => {
         const rec = this.startTask(args.command, args.label, args.cwd);
-        return {
-          output: `Started background task ${rec.id} (pid=${rec.pid ?? "?"}): ${rec.label}. Use read_task_output("${rec.id}") to inspect logs or stop_background_task("${rec.id}") to stop it.`,
-        };
+        const waitMs = args.wait_for_ready_ms ?? (args.ready_pattern ? 5000 : 0);
+        const lines = [`Started background task ${rec.id} (pid=${rec.pid ?? "?"}): ${rec.label}.`];
+        if (waitMs > 0) {
+          const w = await this.waitForReady(rec.id, waitMs, args.ready_pattern);
+          if (rec.previewUrl) lines.push(`Detected preview URL: ${rec.previewUrl}`);
+          if (w.ready && w.matchedLine && w.matchedLine !== rec.previewUrl) lines.push(`Ready match: ${w.matchedLine}`);
+          if (w.exited) lines.push(`Process exited early (exit=${rec.exitCode ?? 0}).`);
+          else if (!w.ready) lines.push(`Not ready within ${waitMs}ms (still running).`);
+          if (rec.logs.length > 0) lines.push(`--- Initial Output ---\n${rec.logs.slice(-10).join("\n")}`);
+        }
+        lines.push(`Use read_task_output("${rec.id}") to inspect logs or stop_background_task("${rec.id}") to stop it.`);
+        return { output: lines.join("\n"), isError: rec.status === "exited" && (rec.exitCode ?? 0) !== 0 };
       },
     };
 
