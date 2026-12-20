@@ -37,6 +37,7 @@ describe("HarnessSensors eval-driven friction fixes", () => {
 
     const block = buildPreflightContext(dir, "Fix the bug in math.js using edit_file.", [], tracker);
     expect(block).toContain("<preflight-files");
+    expect(block).toContain("Do NOT call read_file");
     expect(block).toContain("math.js");
 
     // After preflight, FileStateTracker knows the exact mtime/hash so edit_file passes immediately

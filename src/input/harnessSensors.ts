@@ -326,7 +326,7 @@ export function buildPreflightContext(
     }
   }
   if (blocks.length === 0) return "";
-  return `\n\n<preflight-files note="Preloaded referenced workspace files to save initial read turns">\n${blocks.join("\n\n")}\n</preflight-files>`;
+  return `\n\n<preflight-files note="Complete contents of referenced workspace files are preloaded below and ALREADY registered as read in this session. Do NOT call read_file on these files again — proceed directly to edit_file or analysis.">\n${blocks.join("\n\n")}\n</preflight-files>`;
 }
 
 /**
