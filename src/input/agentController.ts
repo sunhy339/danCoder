@@ -2095,7 +2095,7 @@ export class AgentController {
   }
 
   private buildPreflightContext(promptText: string, alreadyAttached: string[]): string {
-    return buildPreflightContext(this.config.workspaceRoot, promptText, alreadyAttached);
+    return buildPreflightContext(this.config.workspaceRoot, promptText, alreadyAttached, this.fileStateTracker);
   }
 
   private async enqueueOrRunPrompt(rawPrompt: string, extraImages?: ImageAttachment[]): Promise<void> {

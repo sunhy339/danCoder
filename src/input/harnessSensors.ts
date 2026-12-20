@@ -166,6 +166,33 @@ export async function runAutoVerificationSensor(
     cmds.push("cargo check --quiet");
   }
 
+  // 5. Deterministic 0-LLM-turn JSON syntax check for modified .json config/data files
+  const jsonPaths = modifiedPaths.filter((p) => /\.json$/i.test(p));
+  if (jsonPaths.length > 0) {
+    for (const rel of jsonPaths) {
+      const abs = path.isAbsolute(rel) ? rel : path.resolve(root, rel);
+      if (!fs.existsSync(abs)) continue;
+      try {
+        JSON.parse(fs.readFileSync(abs, "utf8"));
+      } catch (err) {
+        return {
+          ran: true,
+          command: `json-parse ${rel}`,
+          passed: false,
+          output: `Invalid JSON in ${rel}: ${(err as Error).message}`,
+        };
+      }
+    }
+    if (cmds.length === 0 && jsonPaths.length === modifiedPaths.length) {
+      return {
+        ran: true,
+        command: `json-parse (${jsonPaths.join(", ")})`,
+        passed: true,
+        output: "All modified JSON file(s) parsed cleanly.",
+      };
+    }
+  }
+
   if (cmds.length === 0) {
     return { ran: false, passed: true };
   }
@@ -215,14 +242,27 @@ export async function runAutoVerificationSensor(
   };
 }
 
+export interface PreflightReadRecorder {
+  recordRead(
+    absPath: string,
+    content: string,
+    mtimeMs: number,
+    isPartial?: boolean,
+    readRange?: { startLine: number; endLine: number },
+    totalLines?: number,
+  ): void;
+}
+
 /**
  * Pre-flight deterministic context assembly (zero LLM cost):
- * Preloads up to 4 small workspace files explicitly referenced in the user's prompt.
+ * Preloads up to 4 small workspace files explicitly referenced in the user's prompt
+ * and registers them with FileStateTracker so immediate edit_file calls do not hit a false read-before-edit block.
  */
 export function buildPreflightContext(
   workspaceRoot: string,
   promptText: string,
   alreadyAttached: string[],
+  fileStateTracker?: PreflightReadRecorder,
 ): string {
   const attachedSet = new Set(alreadyAttached.map((p) => p.replace(/\\/g, "/").toLowerCase()));
   const candidates = new Set<string>();
@@ -262,15 +302,23 @@ export function buildPreflightContext(
         : abs.startsWith(rootAbs + path.sep);
     if (!inside) continue;
     try {
-      if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) continue;
-      const size = fs.statSync(abs).size;
+      if (!fs.existsSync(abs)) continue;
+      const stat = fs.statSync(abs);
+      if (!stat.isFile()) continue;
+      const size = stat.size;
       if (size === 0 || size > 8_192 || totalBytes + size > 20_000) continue;
       const raw = fs.readFileSync(abs, "utf8");
       if (raw.includes("\u0000")) continue;
-      const numbered = raw
-        .split(/\r?\n/)
-        .map((ln, idx) => `${idx + 1}: ${ln}`)
-        .join("\n");
+      const lines = raw.split(/\r?\n/);
+      fileStateTracker?.recordRead(
+        abs,
+        raw,
+        stat.mtimeMs,
+        false,
+        { startLine: 1, endLine: lines.length },
+        lines.length,
+      );
+      const numbered = lines.map((ln, idx) => `${idx + 1}: ${ln}`).join("\n");
       blocks.push(`--- ${rel} ---\n${numbered}`);
       totalBytes += size;
     } catch {
