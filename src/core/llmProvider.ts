@@ -535,7 +535,7 @@ export async function collectAssistantStep(
   callbacks: {
     onThinking?: (delta: string) => void;
     onText?: (delta: string) => void;
-    onToolCallReady?: (call: ToolCall) => void;
+    onToolCallReady?: (call: ToolCall) => void; onToolCallDelta?: () => void;
   },
   abortSignal?: AbortSignal,
 ): Promise<AssistantStepResult> {
@@ -583,7 +583,7 @@ export async function collectAssistantStep(
           if (chunk.id) entry.id = chunk.id;
           if (chunk.name) entry.name += chunk.name;
           if (chunk.argumentsDelta) entry.rawArgs += chunk.argumentsDelta;
-          toolAcc.set(chunk.index, entry);
+          toolAcc.set(chunk.index, entry); callbacks.onToolCallDelta?.();
           break;
         }
         case "tool_call_done":

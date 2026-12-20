@@ -537,7 +537,7 @@ export class ReActLoop {
                 if (delta) { streamedAnyToUI = true; if (firstTokenAt === undefined) firstTokenAt = Date.now(); }
                 this.eventBus.emit({ type: "text_delta", delta });
               },
-              onToolCallReady: (call) => {
+              onToolCallDelta: () => { if (firstTokenAt === undefined) firstTokenAt = Date.now(); }, onToolCallReady: (call) => {
                 const key = computeSingleCallKey(call);
                 if ((consecutiveCallFailures.get(key) ?? 0) >= REPEAT_FAILURE_CIRCUIT_BREAKER_THRESHOLD) {
                   return;

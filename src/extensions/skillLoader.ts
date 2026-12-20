@@ -217,6 +217,8 @@ export class SkillLoader {
   }
   /** Ordered list of all skill names activated in the current session (via load_skill or path match), preserved across compactions. */
   private invokedSkillOrder: string[] = [];
+  /** Skills whose full body is currently present in active (uncompacted) conversation context. */
+  private loadedInActiveContext = new Set<string>();
 
   constructor(private readonly workspaceRoot: string) {
     this.reload();
@@ -225,6 +227,7 @@ export class SkillLoader {
   resetSessionActivations(): void {
     this.activatedConditionalSkills.clear();
     this.invokedSkillOrder = [];
+    this.loadedInActiveContext.clear();
   }
 
   recordSkillInvoked(name: string): void {
@@ -233,6 +236,18 @@ export class SkillLoader {
     if (!this.invokedSkillOrder.includes(key)) {
       this.invokedSkillOrder.push(key);
     }
+  }
+
+  /** Marks a skill as both invoked in this session AND fully loaded in the current uncompacted context. */
+  recordSkillLoadedInContext(name: string): void {
+    const key = name.toLowerCase();
+    if (!this.skills.has(key)) return;
+    this.recordSkillInvoked(key);
+    this.loadedInActiveContext.add(key);
+  }
+
+  isSkillLoadedInContext(name: string): boolean {
+    return this.loadedInActiveContext.has(name.toLowerCase());
   }
 
   getInvokedSkillNames(): string[] {
@@ -258,15 +273,22 @@ export class SkillLoader {
     let total = 0;
 
     for (const name of this.invokedSkillOrder) {
-      if (total >= maxTotal) break;
+      if (total >= maxTotal) {
+        this.loadedInActiveContext.delete(name);
+        continue;
+      }
       const body = this.readSkillBody(name);
       if (!body) continue;
       const cap = Math.min(maxPer, maxTotal - total);
-      if (cap < 200) break;
-      const snippet =
-        body.length > cap
-          ? `${body.slice(0, cap)}\n... [truncated; call load_skill("${name}") if full text is needed]`
-          : body;
+      if (cap < 200) {
+        this.loadedInActiveContext.delete(name);
+        continue;
+      }
+      const truncated = body.length > cap;
+      if (truncated) this.loadedInActiveContext.delete(name);
+      const snippet = truncated
+        ? `${body.slice(0, cap)}\n... [truncated; call load_skill("${name}") if full text is needed]`
+        : body;
       blocks.push(`<restored-skill name="${name}">\n${snippet}\n</restored-skill>`);
       total += snippet.length;
     }
@@ -277,8 +299,6 @@ export class SkillLoader {
 
   reload(): void {
     this.skills.clear();
-    this.activatedConditionalSkills.clear();
-    this.invokedSkillOrder = [];
 
     const home = os.homedir();
     const roots: Array<{ dir: string; scope: "user" | "project"; source: string }> = [
@@ -324,6 +344,15 @@ export class SkillLoader {
           // Skip unreadable skill
         }
       }
+    }
+
+    // Prune stale session activation records for skills removed from disk
+    this.invokedSkillOrder = this.invokedSkillOrder.filter((k) => this.skills.has(k));
+    for (const k of this.loadedInActiveContext) {
+      if (!this.skills.has(k)) this.loadedInActiveContext.delete(k);
+    }
+    for (const k of this.activatedConditionalSkills) {
+      if (!this.skills.has(k)) this.activatedConditionalSkills.delete(k);
     }
   }
 
@@ -441,11 +470,16 @@ export class SkillLoader {
             isError: true,
           };
         }
+        if (this.isSkillLoadedInContext(meta.name)) {
+          return {
+            output: `Skill "${meta.name}" is already loaded in the current conversation context above. Follow those instructions directly without calling load_skill again.`,
+          };
+        }
         const body = this.readSkillBody(args.name);
         if (!body) {
           return { output: `Skill "${args.name}" has empty or unreadable SKILL.md.`, isError: true };
         }
-        this.recordSkillInvoked(meta.name);
+        this.recordSkillLoadedInContext(meta.name);
         this.telemetry?.recordHit("skill", meta.name, "load_skill");
         onSkillActivated?.(meta);
         return {

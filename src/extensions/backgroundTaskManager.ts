@@ -275,6 +275,7 @@ export class BackgroundTaskManager {
 
     const child = spawn(file, args, {
       cwd: execCwd,
+      env: { ...process.env, PYTHONUTF8: process.env.PYTHONUTF8 || "1", PYTHONIOENCODING: process.env.PYTHONIOENCODING || "utf-8" },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
       detached: !isWin,

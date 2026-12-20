@@ -172,7 +172,7 @@ export function interpretShellExitCode(
 function wrapPowerShellCommand(command: string, withChcp: boolean): string {
   // Use BOM-less UTF-8 (`UTF8Encoding($false)`) so Windows PowerShell 5.1 never injects `\ufeff` into Python/Node pipes
   const utf8Setup =
-    "$__dcUtf8 = New-Object System.Text.UTF8Encoding $false; [Console]::OutputEncoding = $__dcUtf8; $OutputEncoding = $__dcUtf8; $global:LASTEXITCODE = $null; $global:__dcOk = $true; ";
+    "$__dcUtf8 = New-Object System.Text.UTF8Encoding $false; [Console]::InputEncoding = $__dcUtf8; [Console]::OutputEncoding = $__dcUtf8; $OutputEncoding = $__dcUtf8; $global:LASTEXITCODE = $null; $global:__dcOk = $true; ";
   const prefix = withChcp ? `chcp 65001 >$null; ${utf8Setup}` : utf8Setup;
   return `${prefix}& {\n${command}\n$global:__dcOk = $?\n}; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE } elseif (-not $global:__dcOk) { exit 1 }`;
 }
@@ -184,9 +184,8 @@ function runSpawned(
 ): Promise<SandboxExecResult> {
   return new Promise((resolve) => {
     const child = spawn(file, args, {
-      cwd: options.cwd,
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
+      cwd: options.cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
+      env: { ...process.env, PYTHONUTF8: process.env.PYTHONUTF8 || "1", PYTHONIOENCODING: process.env.PYTHONIOENCODING || "utf-8" },
       detached: process.platform !== "win32",
     });
 

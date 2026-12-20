@@ -1557,10 +1557,10 @@ export class AgentController {
         resolveSkillPrompt: (name: string, arg: string) => {
           this.skillLoader.reload();
           const body = this.skillLoader.readSkillBody(name);
-          if (!body) return null;
+          if (!body) return null; this.skillLoader.recordSkillLoadedInContext(name);
           return [
             `Follow the instructions of skill "/${name}" below:`,
-            `<skill name="${name}">\n${body}\n</skill>`,
+            `<skill name="${name}">\n${body}\n\n[Note: Full instructions for skill "${name}" are already loaded inline above. Do NOT call load_skill("${name}") again.]\n</skill>`,
             arg ? `User request: ${arg}` : "Apply this skill to the current workspace.",
           ].join("\n\n");
         },
