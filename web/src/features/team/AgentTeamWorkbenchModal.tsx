@@ -199,7 +199,7 @@ export const AgentTeamWorkbenchModal: React.FC<AgentTeamWorkbenchModalProps> = (
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-white">
+    <div className="fixed inset-0 z-50 flex flex-col overflow-hidden bg-[var(--dc-bg)]">
       {focusedMemberView && displayedSnapshot && activeMember ? (
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <TeamMemberChatView
@@ -260,7 +260,7 @@ export const AgentTeamWorkbenchModal: React.FC<AgentTeamWorkbenchModalProps> = (
 
           {/* Inline Subagent Approval Strip inside Fullscreen Team Workbench */}
           {pendingApprovals.length > 0 && onResolveApproval && (
-            <div className="border-b border-amber-200/80 bg-amber-50/70 px-5 py-2 space-y-2">
+            <div className="border-b border-[var(--dc-wn-border)] bg-[var(--dc-wn-soft)] px-5 py-2 space-y-2">
               {pendingApprovals.map((item) => (
                 <ApprovalCard key={item.id} item={item} onResolve={onResolveApproval} />
               ))}
@@ -268,11 +268,11 @@ export const AgentTeamWorkbenchModal: React.FC<AgentTeamWorkbenchModalProps> = (
           )}
 
           {error ? (
-            <div className="flex flex-1 items-center justify-center p-8 text-[13px] text-rose-600">
+            <div className="flex flex-1 items-center justify-center p-8 text-[13px] text-[var(--dc-er)]">
               {error}
             </div>
           ) : !displayedSnapshot ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-zinc-400">
+            <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-[var(--dc-muted)]">
               <Users className="h-8 w-8 opacity-40" />
               <p className="text-[13px]">当前会话尚无多 Agent 团队运行记录</p>
             </div>

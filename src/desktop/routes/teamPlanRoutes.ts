@@ -22,7 +22,7 @@ export async function handleTeamPlanRoutes(ctx: RouteContext, liveCtx: LiveTeamC
     return true;
   }
 
-  // POST /api/teams/plans/draft — create a versioned draft plan (zero side effects)
+  // POST /api/teams/plans/draft — create a versioned draft plan via real LLM (fallback to heuristics offline)
   if (method === "POST" && pathname === "/api/teams/plans/draft") {
     const body = await readJsonBody(req);
     const prompt = String(body.prompt ?? "").trim();
@@ -34,15 +34,22 @@ export async function handleTeamPlanRoutes(ctx: RouteContext, liveCtx: LiveTeamC
     const recommendReason = typeof body.recommendReason === "string" ? body.recommendReason : undefined;
     const isolatedCopy = typeof body.isolatedCopy === "boolean" ? body.isolatedCopy : undefined;
     const budgetLimitUsd = typeof body.budgetLimitUsd === "number" ? body.budgetLimitUsd : undefined;
-    const plan = defaultTeamPlanStore.createDraft({
-      projectRoot: controller.config.workspaceRoot,
-      prompt,
-      model: controller.config.model,
-      executionMode,
-      recommendReason,
-      isolatedCopy,
-      budgetLimitUsd,
-    });
+    const llmDeps =
+      controller.config.apiKey
+        ? { provider: controller.getProvider(), model: controller.config.fastModel || controller.config.model }
+        : undefined;
+    const plan = await defaultTeamPlanStore.createDraftAsync(
+      {
+        projectRoot: controller.config.workspaceRoot,
+        prompt,
+        model: controller.config.model,
+        executionMode,
+        recommendReason,
+        isolatedCopy,
+        budgetLimitUsd,
+      },
+      llmDeps,
+    );
     sendJson(res, 200, { ok: true, plan });
     return true;
   }
@@ -60,13 +67,17 @@ export async function handleTeamPlanRoutes(ctx: RouteContext, liveCtx: LiveTeamC
     return true;
   }
 
-  // POST /api/teams/plans/:planId/revise — natural language revision with diff & version bump
+  // POST /api/teams/plans/:planId/revise — natural language revision via real LLM (fallback to heuristics offline)
   const reviseMatch = pathname.match(/^\/api\/teams\/plans\/([^/]+)\/revise$/);
   if (method === "POST" && reviseMatch) {
     const planId = decodeURIComponent(reviseMatch[1]!);
     const body = await readJsonBody(req);
     const instruction = String(body.instruction ?? "").trim();
-    const result = defaultTeamPlanStore.revise(planId, instruction);
+    const llmDeps =
+      controller.config.apiKey
+        ? { provider: controller.getProvider(), model: controller.config.fastModel || controller.config.model }
+        : undefined;
+    const result = await defaultTeamPlanStore.reviseAsync(planId, instruction, llmDeps);
     if (!result.ok) {
       sendJson(res, result.code, { error: result.error });
       return true;
@@ -111,7 +122,9 @@ export async function handleTeamPlanRoutes(ctx: RouteContext, liveCtx: LiveTeamC
         idempotencyKey,
       },
       async (plan) => {
-        controller.subagentRunner.teamHub.setTeamIsolatedCopy(liveName, Boolean(plan.isolatedCopy));
+        const writableStepCount = plan.steps.filter((s) => s.role !== "explore").length;
+        const useIsolated = Boolean(plan.isolatedCopy) || writableStepCount >= 2;
+        controller.subagentRunner.teamHub.setTeamIsolatedCopy(liveName, useIsolated);
         const idByStepId = new Map<string, string>();
         const createdIds: string[] = [];
 
@@ -144,7 +157,7 @@ export async function handleTeamPlanRoutes(ctx: RouteContext, liveCtx: LiveTeamC
             if (blockers.length > 0) continue;
             if (step.model) {
               service.setMemberModelOverride(liveName, step.owner, step.model);
-              controller.subagentRunner.teamHub.setMemberModel(step.owner, step.model);
+              controller.subagentRunner.switchModel(step.owner, step.model);
             }
             const scopeNote =
               plan.excludedScopes.length > 0
@@ -160,7 +173,8 @@ export async function handleTeamPlanRoutes(ctx: RouteContext, liveCtx: LiveTeamC
                 task: prompt,
                 background: true,
                 read_only: step.role === "explore",
-                use_worktree: plan.isolatedCopy && step.role !== "explore",
+                use_worktree: useIsolated && step.role !== "explore",
+                fork_context: true,
               },
               {
                 workspaceRoot: controller.config.workspaceRoot,

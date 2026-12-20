@@ -141,15 +141,47 @@ export function useTeamWorkbench({
     void fetchTeamList();
   }, [subagentCount, hasRunningSubagent, fetchCurrent, fetchTeamList]);
 
-  // Poll live snapshot every 2s while a team is running, chat is busy, or modal is open on a live team
+  // Real-time SSE stream when team is active/open, with low-frequency 8s safety fallback
   useEffect(() => {
-    const shouldPoll =
+    const shouldStream =
       hasRunningSubagent ||
       chatBusy ||
       Boolean(liveSnapshot?.stats.isRunning) ||
       (modalOpen && activeSnapshot?.source === "live");
-    if (!shouldPoll) return;
-    const timer = window.setInterval(() => {
+    if (!shouldStream) return;
+
+    let es: EventSource | null = null;
+    if (typeof EventSource !== "undefined") {
+      try {
+        es = new EventSource("/api/teams/events");
+        es.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data) as {
+              type?: string;
+              snapshot?: TeamWorkbenchSnapshot | null;
+            };
+            if (msg.type === "team_snapshot") {
+              const snap = msg.snapshot ?? null;
+              setLiveSnapshot(snap);
+              useUnifiedRunStore.getState().syncTeamSnapshot(snap);
+              if (snap && (!selectedTeamName || selectedTeamName === snap.team.name)) {
+                setActiveSnapshot((prev) => (!prev || prev.team.name === snap.team.name ? snap : prev));
+              }
+              if (modalOpen && selectedTeamName) {
+                void fetchTimeline(selectedTeamName);
+                if (selectedAgentId) void fetchTranscript(selectedTeamName, selectedAgentId);
+              }
+            }
+          } catch {
+            // ignore malformed SSE chunk
+          }
+        };
+      } catch {
+        es = null;
+      }
+    }
+
+    const fallbackTimer = window.setInterval(() => {
       void fetchCurrent();
       if (modalOpen && selectedTeamName) {
         void fetchTimeline(selectedTeamName);
@@ -157,8 +189,11 @@ export function useTeamWorkbench({
           void fetchTranscript(selectedTeamName, selectedAgentId);
         }
       }
-    }, 2000);
-    return () => window.clearInterval(timer);
+    }, es ? 8000 : 2000);
+    return () => {
+      es?.close();
+      window.clearInterval(fallbackTimer);
+    };
   }, [
     hasRunningSubagent,
     chatBusy,

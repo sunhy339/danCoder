@@ -7,6 +7,7 @@ import { SubagentQueue } from "./subagentQueue.js";
 import { execFileSync } from "node:child_process";
 import { z } from "zod";
 import type {
+  ChatMessage,
   DanCoderConfig,
   LLMProvider,
   SandboxBackend,
@@ -26,6 +27,7 @@ import { ToolPipeline } from "../tools/toolPipeline.js";
 import { initWorkspaceGitRepo } from "../workflow/integrationWorktree.js";
 import { TeamCollaborationHub } from "./teamCollaboration.js";
 import { buildTeammatePromptAddendum, TeamAutonomousCoordinator } from "./teamAutonomousCoordinator.js";
+import { buildForkedContextSummary, revivePersistedSubagent, switchSubagentModel } from "./subagentLifecycle.js";
 import { recordUsageEntry } from "../core/usageLedger.js";
 
 export interface SubagentDependencies {
@@ -36,6 +38,7 @@ export interface SubagentDependencies {
   parentPermissionGate: PermissionGate;
   parentEventBus: AgentEventBus;
   getParentSessionDir: () => string;
+  getParentMessages?: () => ChatMessage[];
   fileStateTracker?: FileStateTracker;
   /** Returns true when Agent Team collaboration mode is explicitly enabled. */
   isTeamModeEnabled?: () => boolean;
@@ -60,6 +63,7 @@ export interface SubagentRecord {
   tokens: number;
   trace: string[];
   lastOutput: string;
+  childConfig: DanCoderConfig;
   session: SessionStore;
   loop: ReActLoop;
   abortController: AbortController;
@@ -472,22 +476,32 @@ export class SubagentRunner {
     );
   }
 
+  switchModel(agentId: string, model: string): { ok: boolean; liveUpdated: boolean } {
+    this.teamHub.setMemberModel(agentId, model);
+    const rec = this.agents.get(agentId);
+    const liveUpdated = rec ? switchSubagentModel(rec, model) : false;
+    return { ok: true, liveUpdated };
+  }
+
+  canRevivePersisted(agentId: string): boolean {
+    if (this.agents.has(agentId)) return true;
+    const p = this.loadPersistedSummaries().find((s) => s.id === agentId);
+    return Boolean(p?.sessionId && fs.existsSync(path.join(this.deps.getParentSessionDir(), "subagents", p.sessionId, "session.jsonl")));
+  }
+
   async sendFollowUp(
     agentId: string,
     message: string,
     options?: { background?: boolean; abortSignal?: AbortSignal; source?: string },
   ): Promise<{ ok: boolean; output: string; isError?: boolean }> {
-    const rec = this.agents.get(agentId);
+    let rec = this.agents.get(agentId);
     if (!rec) {
       const persisted = this.loadPersistedSummaries().find((s) => s.id === agentId);
       if (persisted) {
-        return {
-          ok: false,
-          isError: true,
-          output: `Subagent "${agentId}" (${persisted.role}) belongs to a previous process run and is no longer active. Start a new subagent to continue.`,
-        };
+        const revived = revivePersistedSubagent({ deps: this.deps, teamHub: this.teamHub, persisted, siblings: this.listSummaries(), onTraceEvent: (id, tok) => { const r = this.agents.get(id); if (r) r.tokens = Math.max(r.tokens, tok); } });
+        if (revived) { this.agents.set(agentId, revived); rec = revived; }
       }
-      return { ok: false, isError: true, output: `Subagent "${agentId}" not found.` };
+      if (!rec) return { ok: false, isError: true, output: `Subagent "${agentId}" not found.` };
     }
     const ready = () => !rec.activePromise && rec.status !== "running";
     if (this.pendingFollowUps.has(agentId) || (options?.background && !ready())) {
@@ -750,50 +764,30 @@ export class SubagentRunner {
     const roleNamesList = availableRoles.map((r) => r.name).join(", ");
 
     const delegateTool: ToolDefinition<{
-      name?: string;
-      role: string;
-      task: string;
-      read_only?: boolean;
-      max_steps?: number;
-      background?: boolean;
-      use_worktree?: boolean;
+      name?: string; role: string; task: string; read_only?: boolean;
+      max_steps?: number; background?: boolean; use_worktree?: boolean; fork_context?: boolean;
     }> = {
       name: "delegate_subagent",
       description:
-        `Delegate a self-contained subtask to an isolated subagent ONLY when it genuinely adds value. Direct-First rule: for single-stream coding slices, bug fixes, or targeted 1-5 file edits, do the work directly yourself to reuse the main prompt cache and avoid handoff overhead. Use delegate_subagent ONLY when: (1) 2+ independent workstreams can genuinely run in parallel, (2) broad noisy read-only exploration would bloat the main context (use Explore), or (3) independent adversarial Verification or an explicit user/team request calls for it. NEVER spawn a single subagent for a sequential coding task and immediately block waiting on check_subagent. Always pass a short readable \`name\` (e.g. 'core', 'frontend', 'tester', matching the task board owner) so teammates have consistent human-readable IDs. Set use_worktree=true (with read_only=false) to isolate parallel edits in a dedicated git worktree.\n\nAvailable agent roles (prefer exact role names so their specialized prompts, tool guardrails, and model overrides apply):\n${roleCatalogLines}`,
+        `Delegate a self-contained subtask to an isolated subagent ONLY when it genuinely adds value. Direct-First rule: for single-stream coding slices, bug fixes, or targeted 1-5 file edits, do the work directly yourself to reuse the main prompt cache and avoid handoff overhead. Use delegate_subagent ONLY when: (1) 2+ independent workstreams can genuinely run in parallel, (2) broad noisy read-only exploration would bloat the main context (use Explore), or (3) independent adversarial Verification or an explicit user/team request calls for it. NEVER spawn a single subagent for a sequential coding task and immediately block waiting on check_subagent. Always pass a short readable \`name\` (e.g. 'core', 'frontend', 'tester', matching the task board owner) so teammates have consistent human-readable IDs. Set use_worktree=true (with read_only=false) to isolate parallel edits in a dedicated git worktree, and fork_context=true to pass the coordinator's recent codebase findings without redundant file reads.\n\nAvailable agent roles (prefer exact role names so their specialized prompts, tool guardrails, and model overrides apply):\n${roleCatalogLines}`,
       readOnly: true,
       riskLevel: "safe",
       schema: z.object({
-        name: z.string().min(1).max(32).optional(),
-        role: z.string().min(1).max(60),
-        task: z.string().min(1),
-        read_only: z.boolean().optional(),
-        max_steps: z.number().int().positive().max(25).optional(),
-        background: z.boolean().optional(),
-        use_worktree: z.boolean().optional(),
+        name: z.string().min(1).max(32).optional(), role: z.string().min(1).max(60), task: z.string().min(1),
+        read_only: z.boolean().optional(), max_steps: z.number().int().positive().max(25).optional(),
+        background: z.boolean().optional(), use_worktree: z.boolean().optional(), fork_context: z.boolean().optional(),
       }),
       jsonSchema: {
         type: "object",
         properties: {
           name: { type: "string", description: "Short unique teammate name (e.g. 'core', 'frontend', 'tester'; letters/digits/hyphens/underscores). Match the task board owner so tasks & messages link cleanly." },
-          role: {
-            type: "string",
-            description: `Agent role name. Prefer a configured role (${roleNamesList}) or provide a concise custom title.`,
-          },
+          role: { type: "string", description: `Agent role name. Prefer a configured role (${roleNamesList}) or provide a concise custom title.` },
           task: { type: "string", description: "Self-contained task description" },
-          read_only: {
-            type: "boolean",
-            description: "Optional override; defaults to the matched role's readOnly setting (or true for ad-hoc roles)",
-          },
-          max_steps: { type: "integer", description: "Max ReAct steps (default 10, max 20)" },
-          background: {
-            type: "boolean",
-            description: "If true, returns agent_id once a slot opens and execution starts. Requests wait up to 60s when busy.",
-          },
-          use_worktree: {
-            type: "boolean",
-            description: "If true (requires read_only=false), creates an isolated git worktree branch",
-          },
+          read_only: { type: "boolean", description: "Optional override; defaults to the matched role's readOnly setting (or true for ad-hoc roles)" },
+          max_steps: { type: "integer", description: "Max ReAct steps (default 10 read-only / 15 writable, max 25)" },
+          background: { type: "boolean", description: "If true, returns agent_id once a slot opens and execution starts. Requests wait up to 60s when busy." },
+          use_worktree: { type: "boolean", description: "If true (requires read_only=false), creates an isolated git worktree branch" },
+          fork_context: { type: "boolean", description: "If true, inherits a compact summary of the coordinator's inspected files & recent findings to skip redundant reads" },
         },
         required: ["role", "task"],
       },
@@ -950,6 +944,7 @@ export class SubagentRunner {
           tokens: 0,
           trace,
           lastOutput: "",
+          childConfig,
           session: childSession,
           loop: childLoop,
           abortController: ac,
@@ -990,10 +985,8 @@ export class SubagentRunner {
               },
               ac.signal,
             );
-            const effectiveTask =
-              startHookNotes.length > 0
-                ? `${args.task}\n\n<subagent-hook-context>\n${startHookNotes.join("\n")}\n</subagent-hook-context>`
-                : args.task;
+            const forkedBlock = args.fork_context ? buildForkedContextSummary(this.deps.getParentMessages?.()) : "";
+            const effectiveTask = [args.task, forkedBlock, startHookNotes.length > 0 ? `<subagent-hook-context>\n${startHookNotes.join("\n")}\n</subagent-hook-context>` : ""].filter(Boolean).join("\n\n");
 
             const result = await childLoop.runTurn(childSession, effectiveTask, ac.signal);
             record.tokens = Math.max(record.tokens, result.usage.totalTokens);

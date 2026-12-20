@@ -1,6 +1,7 @@
 import path from "node:path";
 import { defaultTeamWorkbenchService, type LiveTeamContext } from "../../extensions/teamWorkbenchService.js";
 import type { SharedTaskStatus } from "../../extensions/teamCollaboration.js";
+import { resolveWorkspaceVerifyCommands } from "../../core/verificationGates.js";
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 import { handleTeamPlanRoutes } from "./teamPlanRoutes.js";
 
@@ -47,7 +48,73 @@ export async function handleTeamRoutes(ctx: RouteContext): Promise<boolean> {
 
   if (method === "GET" && pathname === "/api/teams/current") {
     const snapshot = service.buildLiveSnapshot(liveCtx);
-    sendJson(res, 200, { snapshot });
+    const resolvedVerify = resolveWorkspaceVerifyCommands(
+      controller.config.workspaceRoot,
+      controller.config.verifyCommands,
+    );
+    sendJson(res, 200, {
+      snapshot,
+      defaultVerifyCommands: resolvedVerify.commands,
+    });
+    return true;
+  }
+
+  // GET /api/teams/events — Real-time SSE stream for Team Hub mutations & subagent lifecycle
+  if (method === "GET" && pathname === "/api/teams/events") {
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache, no-transform",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+    ctx.trackSseResponse?.(res);
+    let closed = false;
+    let pushTimer: ReturnType<typeof setTimeout> | null = null;
+    const writeSnapshot = (reason: string) => {
+      if (closed || res.writableEnded) return;
+      try {
+        const currentCtx = buildLiveContext(ctx);
+        const snapshot = service.buildLiveSnapshot(currentCtx);
+        res.write(`data: ${JSON.stringify({ type: "team_snapshot", reason, snapshot })}\n\n`);
+      } catch {
+        // ignore broken pipe
+      }
+    };
+    const schedulePush = (reason: string) => {
+      if (closed || pushTimer) return;
+      pushTimer = setTimeout(() => {
+        pushTimer = null;
+        writeSnapshot(reason);
+      }, 120);
+    };
+    writeSnapshot("init");
+    const unsubHub = controller.subagentRunner.teamHub.subscribe((ev) => schedulePush(ev.type));
+    const unsubBus = controller.eventBus.subscribe((ev) => {
+      if (
+        (ev.type === "system_notice" && ev.message.includes("[subagent:")) ||
+        ev.type === "tool_start" ||
+        ev.type === "tool_end" ||
+        ev.type === "turn_end"
+      ) {
+        schedulePush(ev.type);
+      }
+    });
+    const heartbeat = setInterval(() => {
+      if (!closed && !res.writableEnded) {
+        try { res.write(": keepalive\n\n"); } catch { /* ignore */ }
+      }
+    }, 20_000);
+    heartbeat.unref?.();
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      if (pushTimer) clearTimeout(pushTimer);
+      clearInterval(heartbeat);
+      unsubHub();
+      unsubBus();
+    };
+    req.on("close", cleanup);
+    res.on("close", cleanup);
     return true;
   }
 
@@ -199,6 +266,11 @@ export async function handleTeamRoutes(ctx: RouteContext): Promise<boolean> {
     const delegateTool = controller.subagentRunner
       .createTools()
       .find((t) => t.name === "delegate_subagent");
+    const writableCount = items.filter((it) => String(it.role ?? "general-purpose").trim().toLowerCase() !== "explore").length;
+    const useIsolatedWorktrees = body.isolatedCopy === true || (body.isolatedCopy !== false && writableCount >= 2);
+    if (useIsolatedWorktrees) {
+      controller.subagentRunner.teamHub.setTeamIsolatedCopy(liveName, true);
+    }
     let spawned = 0;
     if (delegateTool) {
       for (let i = 0; i < items.length && i < createdIds.length; i += 1) {
@@ -208,16 +280,25 @@ export async function handleTeamRoutes(ctx: RouteContext): Promise<boolean> {
         if (blockers.length > 0) continue;
         const owner = typeof item.owner === "string" && item.owner.trim() ? item.owner.trim() : `worker-${i + 1}`;
         const role = typeof item.role === "string" && item.role.trim() ? item.role.trim() : "general-purpose";
+        const isReadOnly = role.toLowerCase() === "explore";
         if (typeof item.model === "string" && item.model.trim()) {
           service.setMemberModelOverride(liveName, owner, item.model.trim());
-          controller.subagentRunner.teamHub.setMemberModel(owner, item.model.trim());
+          controller.subagentRunner.switchModel(owner, item.model.trim());
         }
         const prompt =
           `负责任务 ${taskId}「${String(item.title ?? "")}」` +
           (typeof item.description === "string" && item.description.trim() ? `\n说明：${item.description.trim()}` : "") +
           `\n完成后请用 team_task_board 将 ${taskId} 更新为 done，并用 team_post_message 向 coordinator 或下游队友汇报结果。`;
         await delegateTool.execute(
-          { role, name: owner, task: prompt, background: true, read_only: false },
+          {
+            role,
+            name: owner,
+            task: prompt,
+            background: true,
+            read_only: isReadOnly,
+            use_worktree: !isReadOnly && useIsolatedWorktrees,
+            fork_context: true,
+          },
           {
             workspaceRoot: controller.config.workspaceRoot,
             sessionId: liveCtx.sessionId,
@@ -442,9 +523,9 @@ export async function handleTeamRoutes(ctx: RouteContext): Promise<boolean> {
     }
     const resolvedName = teamName === "current" ? service.getLiveTeamName(liveCtx.sessionId) : teamName;
     service.setMemberModelOverride(resolvedName, agentId, model);
-    controller.subagentRunner.teamHub.setMemberModel(agentId, model);
+    const switched = controller.subagentRunner.switchModel(agentId, model);
     const snapshot = service.buildLiveSnapshot(liveCtx);
-    sendJson(res, 200, { ok: true, agentId, model, snapshot });
+    sendJson(res, 200, { ok: true, agentId, model, liveUpdated: switched.liveUpdated, snapshot });
     return true;
   }
 

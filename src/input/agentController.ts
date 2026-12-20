@@ -277,6 +277,7 @@ export class AgentController {
       parentPermissionGate: this.permissionGate,
       parentEventBus: this.eventBus,
       getParentSessionDir: () => this.session.sessionDir,
+      getParentMessages: () => this.session.getActiveViewMessages(),
       fileStateTracker: this.fileStateTracker,
       isTeamModeEnabled: () => this.agentTeamEnabled,
       onBackgroundComplete: (notificationXml) => {

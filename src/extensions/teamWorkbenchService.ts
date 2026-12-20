@@ -182,7 +182,7 @@ export class TeamWorkbenchService {
         traceCount: s.traceCount,
         startedAt: s.startedAt,
         finishedAt: s.finishedAt,
-        canFollowUp: Boolean(detail?.canFollowUp),
+        canFollowUp: Boolean(detail?.canFollowUp || ctx.subagentRunner.canRevivePersisted?.(s.id)),
       };
     });
 

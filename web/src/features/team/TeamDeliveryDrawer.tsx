@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { GitMerge, Loader2, ShieldCheck, X } from "lucide-react";
 import { DeliveryCard, type DeliveryCheckEvidence, type DeliveryStatus } from "../spatial/DeliveryCard";
 import type { TeamMemberSnapshot } from "./types";
@@ -45,6 +45,20 @@ export const TeamDeliveryDrawer: React.FC<TeamDeliveryDrawerProps> = ({
     () => members.filter((m) => Boolean(m.branchName && m.worktreePath && !m.worktreeMerged)),
     [members],
   );
+
+  // Auto-prefill project verifyCommands / resolved manifest verify command when drawer opens
+  useEffect(() => {
+    if (!open || commandInput.trim()) return;
+    let cancelled = false;
+    void fetch("/api/teams/current")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { defaultVerifyCommands?: string[] } | null) => {
+        if (cancelled || !data?.defaultVerifyCommands?.length) return;
+        setCommandInput((prev) => (prev.trim() ? prev : data.defaultVerifyCommands!.join(" && ")));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [open, commandInput]);
 
   if (!open) return null;
 
@@ -158,48 +172,48 @@ export const TeamDeliveryDrawer: React.FC<TeamDeliveryDrawerProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/25 backdrop-blur-[1px]">
-      <div className="flex h-full w-full max-w-[540px] flex-col border-l border-zinc-200 bg-zinc-50 shadow-2xl">
-        <div className={`flex items-center justify-between border-b border-zinc-200 bg-white px-4 pb-3 ${isElectron ? "pt-10" : "pt-3"}`}>
+      <div className="flex h-full w-full max-w-[540px] flex-col border-l border-[var(--dc-border)] bg-[var(--dc-surface-2)] shadow-[var(--dc-shadow-lg)]">
+        <div className={`flex items-center justify-between border-b border-[var(--dc-border)] bg-[var(--dc-surface)] px-4 pb-3 ${isElectron ? "pt-10" : "pt-3"}`}>
           <div className="flex items-center gap-2">
-            <ShieldCheck className="h-4 w-4 text-emerald-600" />
+            <ShieldCheck className="h-4 w-4 text-[var(--dc-ok)]" />
             <div>
-              <div className="text-[13.5px] font-semibold text-zinc-900">团队成果验收与安全合入</div>
-              <div className="text-[11px] text-zinc-500">所有成员改动先在隔离副本验证，确认无误再安全合入主分支</div>
+              <div className="text-[14px] font-semibold text-[var(--dc-text)]">团队成果验收与安全合入</div>
+              <div className="text-[11px] text-[var(--dc-muted)]">所有成员改动先在隔离副本验证，确认无误再安全合入主分支</div>
             </div>
           </div>
-          <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer">
+          <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer">
             <X className="h-4 w-4" />
           </button>
         </div>
 
         <div className="flex-1 space-y-3 overflow-y-auto p-4">
-          <div className="rounded-xl border border-zinc-200 bg-white p-3">
-            <label className="block text-[11.5px] font-medium text-zinc-700">工程验收命令（可选，留空则标为「未验证」）</label>
+          <div className="rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] p-3">
+            <label className="block text-[12px] font-medium text-[var(--dc-text-2)]">工程验收命令（已自动探测项目默认命令，可按需修改）</label>
             <input
               type="text"
               value={commandInput}
               onChange={(e) => setCommandInput(e.target.value)}
               placeholder="例如：npm run typecheck && npx vitest run"
-              className="mt-1.5 w-full rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 font-mono text-[11.5px] text-zinc-800 outline-none focus:border-zinc-400 focus:bg-white"
+              className="mt-1.5 w-full rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--dc-text)] outline-none focus:border-[var(--dc-border-strong)] focus:bg-[var(--dc-surface)]"
             />
           </div>
 
           {notice && (
-            <div className={`rounded-xl border px-3 py-2 text-[12px] ${notice.ok ? "border-emerald-200 bg-emerald-50 text-emerald-800" : "border-rose-200 bg-rose-50 text-rose-800"}`}>
+            <div className={`rounded-xl border px-3 py-2 text-[12px] ${notice.ok ? "border-[var(--dc-ok-border)] bg-[var(--dc-ok-soft)] text-[var(--dc-ok-ink)]" : "border-[var(--dc-er-border)] bg-[var(--dc-er-soft)] text-[var(--dc-er-ink)]"}`}>
               {notice.text}
             </div>
           )}
 
           {isolatedMembers.length >= 2 && (
-            <div className="flex items-center justify-between rounded-xl border border-indigo-200/80 bg-indigo-50/70 px-3 py-2.5">
-              <div className="text-[11.5px] text-indigo-900">
+            <div className="flex items-center justify-between rounded-xl border border-[var(--dc-brand-border)] bg-[var(--dc-brand-soft)] px-3 py-2.5">
+              <div className="text-[12px] text-[var(--dc-brand-ink)]">
                 检测到 <strong>{isolatedMembers.length}</strong> 个成员隔离分支，可先在隔离集成副本中联合验证
               </div>
               <button
                 type="button"
                 disabled={integrating}
                 onClick={() => void runIntegrate()}
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-[11.5px] font-medium text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[var(--dc-brand)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--dc-accent-fg)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
               >
                 {integrating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <GitMerge className="h-3.5 w-3.5" />}
                 <span>多成员隔离集成</span>
@@ -227,7 +241,7 @@ export const TeamDeliveryDrawer: React.FC<TeamDeliveryDrawerProps> = ({
           )}
 
           {isolatedMembers.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-zinc-300 bg-white px-4 py-8 text-center text-[12px] text-zinc-500">
+            <div className="rounded-xl border border-dashed border-[var(--dc-border-strong)] bg-[var(--dc-surface)] px-4 py-8 text-center text-[12px] text-[var(--dc-muted)]">
               当前团队暂无待合入的隔离工作树分支（所有成员改动可能已合入，或成员直接在主工作区运行）。
             </div>
           ) : (

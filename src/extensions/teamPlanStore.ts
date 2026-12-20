@@ -1,6 +1,10 @@
 import crypto from "node:crypto";
 import { formatEstimatedPlanCost } from "../core/costEstimator.js";
 import type { ExecutionMode } from "./executionRouter.js";
+import {
+  applyLlmDraftResult, applyLlmRevisionResult, draftTeamPlanWithLlm,
+  loadPersistedTeamPlanDraft, persistTeamPlanDraft, reviseTeamPlanWithLlm, type TeamPlanLlmDeps,
+} from "./teamPlanLlm.js";
 
 export interface TeamPlanStep {
   id: string;
@@ -350,11 +354,23 @@ export class TeamPlanStore {
 
     this.plans.set(planId, draft);
     this.capMap(this.plans);
+    persistTeamPlanDraft(draft);
     return draft;
   }
 
+  async createDraftAsync(input: Parameters<TeamPlanStore["createDraft"]>[0], llm?: TeamPlanLlmDeps): Promise<TeamPlanDraft> {
+    const draft = this.createDraft(input);
+    const llmPlan = llm ? await draftTeamPlanWithLlm({ llm, projectRoot: input.projectRoot, prompt: input.prompt, isolatedCopy: input.isolatedCopy }) : null;
+    if (!llmPlan) return draft;
+    return applyLlmDraftResult(draft, llmPlan, formatEstimatedPlanCost(input.model, llmPlan.steps.length * 18_000), buildConfirmations(llmPlan.isolatedCopy, llmPlan.writeScope));
+  }
+
   get(planId: string): TeamPlanDraft | null {
-    return this.plans.get(planId) ?? null;
+    const mem = this.plans.get(planId);
+    if (mem) return mem;
+    const loaded = loadPersistedTeamPlanDraft(planId);
+    if (loaded) { this.plans.set(planId, loaded); this.capMap(this.plans); }
+    return loaded;
   }
 
   revise(planId: string, instruction: string): { ok: true; plan: TeamPlanDraft } | { ok: false; code: number; error: string } {
@@ -463,17 +479,32 @@ export class TeamPlanStore {
       updatedAt: now,
     });
 
+    persistTeamPlanDraft(draft);
     return { ok: true, plan: draft };
   }
 
+  async reviseAsync(planId: string, instruction: string, llm?: TeamPlanLlmDeps): Promise<{ ok: true; plan: TeamPlanDraft } | { ok: false; code: number; error: string }> {
+    const draft = this.get(planId);
+    if (!draft) return { ok: false, code: 404, error: `计划 ${planId} 不存在` };
+    if (draft.status !== "draft") return { ok: false, code: 409, error: `计划当前状态为 ${draft.status}，无法修改` };
+    const clean = instruction.trim();
+    if (!clean) return { ok: false, code: 400, error: "请输入修改要求" };
+    const revised = llm ? await reviseTeamPlanWithLlm({ llm, draft, instruction: clean }) : null;
+    if (!revised) return this.revise(planId, clean);
+    const prevSnap = { version: draft.version, steps: draft.steps.map((s) => ({ ...s, dependsOn: [...s.dependsOn] })), writeScope: [...draft.writeScope] };
+    const diff = diffTeamPlans(prevSnap, { version: draft.version + 1, steps: revised.steps, writeScope: revised.writeScope }, clean);
+    return { ok: true, plan: applyLlmRevisionResult(draft, revised, formatEstimatedPlanCost(draft.model, Math.max(1, revised.steps.length) * 18_000), buildConfirmations(revised.isolatedCopy, revised.writeScope), diff) };
+  }
+
   cancel(planId: string): { ok: true; plan: TeamPlanDraft } | { ok: false; code: number; error: string } {
-    const draft = this.plans.get(planId);
+    const draft = this.get(planId);
     if (!draft) return { ok: false, code: 404, error: `计划 ${planId} 不存在` };
     if (draft.status === "launched") {
       return { ok: false, code: 409, error: "该计划已经启动，无法取消草案" };
     }
     draft.status = "cancelled";
     draft.updatedAt = Date.now();
+    persistTeamPlanDraft(draft);
     return { ok: true, plan: draft };
   }
 
@@ -485,7 +516,7 @@ export class TeamPlanStore {
     | { ok: true; receipt: TeamPlanLaunchReceipt; plan: TeamPlanDraft }
     | { ok: false; code: number; reason: string; error: string }
   > {
-    const draft = this.plans.get(planId);
+    const draft = this.get(planId);
     if (!draft) {
       return { ok: false, code: 404, reason: "not_found", error: `计划 ${planId} 不存在` };
     }
@@ -535,6 +566,7 @@ export class TeamPlanStore {
       const launched = await launcher(draft);
       pendingReceipt.createdIds = launched.createdIds;
       pendingReceipt.spawned = launched.spawned;
+      persistTeamPlanDraft(draft);
       return { ok: true, receipt: pendingReceipt, plan: draft };
     } catch (err) {
       // Roll back draft status on launcher failure so user can retry cleanly

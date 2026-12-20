@@ -1,4 +1,5 @@
 import type { SharedTaskItem, TeamCollaborationHub, TeamMessage } from "./teamCollaboration.js";
+import { hasBlockingOrUnfinishedOutput } from "./subagentLifecycle.js";
 
 export interface AutonomousTeammateRuntime {
   readonly teamHub: TeamCollaborationHub;
@@ -149,19 +150,25 @@ export class TeamAutonomousCoordinator {
     const ownedInProgress = this.runtime.teamHub
       .listTasks()
       .filter((t) => t.owner === agentId && t.status === "in_progress");
+    const looksBlockedOrIncomplete = status === "done" && hasBlockingOrUnfinishedOutput(lastOutput);
     if (ownedInProgress.length > 0) {
       const brief = (lastOutput ?? "").replace(/\s+/g, " ").trim().slice(0, 140);
       for (const t of ownedInProgress) {
-        if (status === "done") {
+        if (status === "done" && !looksBlockedOrIncomplete) {
           this.runtime.teamHub.updateTask(
             t.id,
             { status: "done", note: t.note || brief || "子代理执行完成（自动同步）" },
             agentId,
           );
-        } else if (status === "error") {
+        } else if (status === "error" || looksBlockedOrIncomplete) {
           this.runtime.teamHub.updateTask(
             t.id,
-            { status: "blocked", note: brief || "子代理执行出错" },
+            {
+              status: "blocked",
+              note: looksBlockedOrIncomplete
+                ? `子代理输出含阻塞/未完成信号，已拒绝自动标为 done：${brief || "(empty)"}`
+                : brief || "子代理执行出错",
+            },
             agentId,
           );
         } else {
