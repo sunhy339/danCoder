@@ -602,7 +602,7 @@ export function renderMobileH5Html(): string {
       if (n === "search_tools" || n === "tool_search") return a.query ? "发现工具 · " + String(a.query).slice(0, 28) : "列出可用扩展工具"; if (n === "call_deferred_tool" || n === "invoke_deferred_tool") return a.name ? "调用扩展工具 · " + String(a.name).slice(0, 24) : "调用扩展工具";
       if (n === "delegate_acp_agent") return a.agent ? "ACP 委派 · " + String(a.agent).slice(0, 24) : "ACP 委派外部 Harness";
       if (n === "run_acp_pipeline") return "ACP 跨 Harness 节点流水线";
-      if (n === "adversarial_review") return a.mode === "ultrareview" ? "多模型对抗审查" : "多视角代码审查";
+      if (n === "adversarial_review") return a.mode === "ultrareview" ? "多模型对抗审查" : "多视角代码审查"; if (n === "verify_work") return a.model ? "独立验收 (" + String(a.model).slice(0, 20) + ")" : "独立只读验收"; if (n === "web_smoke_check") return a.url ? "浏览器冒烟 · " + String(a.url).slice(0, 26) : "无头浏览器冒烟验证"; if (n === "mcp_list_resources") return "列出 MCP 资源"; if (n === "mcp_read_resource") return a.uri ? "读取 MCP 资源 · " + String(a.uri).slice(0, 24) : "读取 MCP 资源"; if (n === "start_background_task") return a.label ? "启动后台 · " + String(a.label).slice(0, 24) : "启动后台任务"; if (n === "read_task_output") return "查看后台日志"; if (n === "stop_background_task") return "停止后台任务";
       if (n === "run_code_tools") return "批量执行只读工具脚本";
       if (n === "lsp_definition") return file ? "LSP 跳转定义 · " + file : "LSP 跳转定义";
       if (n === "lsp_references") return file ? "LSP 查找引用 · " + file : "LSP 查找语义引用";

@@ -102,6 +102,37 @@ export function describeToolCall(
     const target = (typeof args.name === "string" && args.name) || "";
     return { category: "other", label: target ? `调用扩展工具 · ${target.slice(0, 36)}` : "调用扩展工具" };
   }
+  if (n === "verify_work") {
+    const m = typeof args.model === "string" && args.model ? ` (${args.model})` : "";
+    return { category: "other", label: `独立只读验收${m}` };
+  }
+  if (n === "web_smoke_check") {
+    const url = typeof args.url === "string" ? args.url : "";
+    return { category: "web", label: url ? `无头浏览器冒烟验证 · ${url.slice(0, 40)}` : "无头浏览器冒烟验证" };
+  }
+  if (n === "mcp_list_resources") return { category: "read", label: "列出 MCP 资源目录" };
+  if (n === "mcp_read_resource") {
+    const uri = typeof args.uri === "string" ? args.uri : "";
+    return { category: "read", label: uri ? `读取 MCP 资源 · ${uri.slice(0, 38)}` : "读取 MCP 资源" };
+  }
+  if (n === "start_background_task") {
+    const lbl = (typeof args.label === "string" && args.label) || (typeof args.command === "string" ? args.command : "");
+    return { category: "shell", label: lbl ? `启动后台任务 · ${lbl.slice(0, 40)}` : "启动后台任务" };
+  }
+  if (n === "read_task_output") {
+    const id = typeof args.task_id === "string" ? args.task_id : "";
+    return { category: "read", label: id ? `查看后台日志 · ${id.slice(0, 24)}` : "查看后台任务日志" };
+  }
+  if (n === "stop_background_task") {
+    const id = typeof args.task_id === "string" ? args.task_id : "";
+    return { category: "shell", label: id ? `停止后台任务 · ${id.slice(0, 24)}` : "停止后台任务" };
+  }
+  if (n === "lsp_definition") return { category: "search", label: file ? `LSP 跳转定义 · ${file}` : "LSP 跳转定义" };
+  if (n === "lsp_references") return { category: "search", label: file ? `LSP 查找引用 · ${file}` : "LSP 查找引用" };
+  if (n === "lsp_hover") return { category: "read", label: file ? `LSP 类型签名 · ${file}` : "LSP 类型签名" };
+  if (n === "lsp_diagnostics") return { category: "other", label: "LSP 实时编译器诊断" };
+  if (n === "lsp_symbols") return { category: "search", label: file ? `LSP 符号树 · ${file}` : "LSP 符号树" };
+  if (n === "lsp_rename") return { category: "edit", label: "LSP 语义重命名" };
   if (n === "list_sessions") {
     const q = (typeof args.query === "string" && args.query) || "";
     return { category: "read", label: q ? `检索历史会话 · ${q.slice(0, 36)}` : "列出历史会话" };

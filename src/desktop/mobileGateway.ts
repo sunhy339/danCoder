@@ -411,35 +411,14 @@ export class MobileGateway {
 
   private isAllowedMobileApiPath(pathname: string): boolean {
     const exactAllowed = new Set([
-      "/api/state",
-      "/api/events",
-      "/api/chat",
-      "/api/btw",
-      "/api/action",
-      "/api/interrupt",
-      "/api/retry",
-      "/api/approval",
-      "/api/question",
-      "/api/plan-approval",
-      "/api/continue",
-      "/api/models",
-      "/api/workspaces",
-      "/api/workspaces/switch",
-      "/api/files",
-      "/api/file",
-      "/api/search-files",
-      "/api/git-diff",
-      "/api/git-changes",
-      "/api/acp/workflows",
+      "/api/state", "/api/events", "/api/chat", "/api/btw", "/api/action",
+      "/api/interrupt", "/api/retry", "/api/approval", "/api/question", "/api/plan-approval",
+      "/api/continue", "/api/models", "/api/workspaces", "/api/workspaces/switch",
+      "/api/files", "/api/file", "/api/search-files", "/api/git-diff", "/api/git-changes",
+      "/api/git/log", "/api/doctor", "/api/lsp/status", "/api/teams", "/api/teams/events", "/api/acp/workflows",
     ]);
     if (exactAllowed.has(pathname)) return true;
-    if (
-      pathname.startsWith("/api/sessions/") ||
-      pathname.startsWith("/api/acp/pipeline/")
-    ) {
-      return true;
-    }
-    return false;
+    return pathname.startsWith("/api/sessions/") || pathname.startsWith("/api/acp/pipeline/");
   }
 
   private proxyToLocalBridge(req: http.IncomingMessage, res: http.ServerResponse, parsedUrl: URL): void {
@@ -458,7 +437,7 @@ export class MobileGateway {
     }
     headers.host = `${this.localHost}:${localPort}`;
 
-    const isSse = parsedUrl.pathname === "/api/events";
+    const isSse = parsedUrl.pathname === "/api/events" || parsedUrl.pathname === "/api/teams/events";
 
     const proxyReq = http.request(
       {
