@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { ToolDefinition } from "../contracts/types.js";
 import { interpretShellExitCode, resolveSafePath, resolveSafeReadPath } from "./sandbox.js";
 import type { FileStateTracker } from "./fileStateTracker.js";
+import { checkMinifiedSourceGuard, formatStaticQualityDiagnostics } from "./codeQualityGuards.js";
 
 export interface BuiltinToolsOptions {
   /** Optional session-scoped file state & write-lock guard (read-before-edit, mtime/sha1 staleness, path locks). */
@@ -558,38 +559,26 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
     async execute(args, ctx) {
       const abs = resolveSafePath(ctx.workspaceRoot, args.path);
       const run = () => {
+        const minifyErr = checkMinifiedSourceGuard(args.path, args.content);
+        if (minifyErr) return { output: minifyErr, isError: true };
         if (fileStateTracker) {
           const guard = fileStateTracker.assertSafeToMutate(abs, args.path, "overwrite");
-          if (!guard.ok) {
-            return { output: guard.reason || `Cannot overwrite ${args.path} before reading it.`, isError: true };
-          }
+          if (!guard.ok) return { output: guard.reason || `Cannot overwrite ${args.path} before reading it.`, isError: true };
         }
         const existed = fs.existsSync(abs);
         let prevContent = "";
         if (existed) {
-          try {
-            const stat = fs.statSync(abs);
-            if (stat.size <= 120_000) prevContent = fs.readFileSync(abs, "utf8");
-          } catch {
-            prevContent = "";
-          }
+          try { const stat = fs.statSync(abs); if (stat.size <= 120_000) prevContent = fs.readFileSync(abs, "utf8"); } catch { prevContent = ""; }
         }
         fs.mkdirSync(path.dirname(abs), { recursive: true });
         fs.writeFileSync(abs, args.content, "utf8");
         fileStateTracker?.recordWrite(abs, args.content);
         const lines = args.content.split(/\r?\n/).length;
-        const diff =
-          args.content.length <= 120_000
-            ? buildSimpleDiff(args.path, prevContent, args.content)
-            : undefined;
+        const diff = args.content.length <= 120_000 ? buildSimpleDiff(args.path, prevContent, args.content) : undefined;
         const syntaxErr = quickSyntaxCheck(abs, args.content);
-        const syntaxNote = syntaxErr
-          ? `\n\n[SYNTAX ERROR detected by post-edit check — fix immediately]:\n${syntaxErr}`
-          : "";
-        return {
-          output: `Wrote ${args.path} (${lines} lines, ${Buffer.byteLength(args.content)} bytes).${syntaxNote}`,
-          diff,
-        };
+        const syntaxNote = syntaxErr ? `\n\n[SYNTAX ERROR detected by post-edit check — fix immediately]:\n${syntaxErr}` : "";
+        const qualityNote = formatStaticQualityDiagnostics(args.path, args.content);
+        return { output: `Wrote ${args.path} (${lines} lines, ${Buffer.byteLength(args.content)} bytes).${syntaxNote}${qualityNote}`, diff };
       };
       return fileStateTracker ? fileStateTracker.withPathLock(abs, run) : run();
     },
@@ -914,8 +903,9 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
         skippedNoOps.length > 0
           ? ` (skipped ${skippedNoOps.length} no-op edit${skippedNoOps.length > 1 ? "s" : ""}: #${skippedNoOps.join(", #")})`
           : "";
+      const qualityNote = formatStaticQualityDiagnostics(args.path, updated);
       return {
-        output: `Edited ${args.path} successfully (${located.length} edit${located.length > 1 ? "s" : ""}, now ${updated.split(/\r?\n/).length} lines)${skippedNote}.\n${diff}`,
+        output: `Edited ${args.path} successfully (${located.length} edit${located.length > 1 ? "s" : ""}, now ${updated.split(/\r?\n/).length} lines)${skippedNote}.\n${diff}${qualityNote}`,
         diff,
       };
       };

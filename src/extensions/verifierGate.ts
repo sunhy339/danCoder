@@ -8,6 +8,8 @@ import type {
   ToolDefinition,
 } from "../contracts/types.js";
 import { collectAssistantStep } from "../core/llmProvider.js";
+import { collectStaticQualityDiagnostics } from "../tools/codeQualityGuards.js";
+import { formatWebSmokeReport, runHeadlessWebSmoke } from "./webSmokeVerifier.js";
 
 export interface VerifierVerdict {
   passed: boolean;
@@ -22,6 +24,7 @@ export interface VerifierRunContext {
   modifiedPaths: string[];
   planSnapshot?: string | null;
   finalAssistantText?: string;
+  smokeUrl?: string;
 }
 
 const MAX_DIFF_CHARS = 8000;
@@ -147,13 +150,36 @@ function collectWorkspaceDiff(workspaceRoot: string, modifiedPaths: string[]): s
   return sections.join("\n\n") || "(No diff or file excerpts available)";
 }
 
-export function buildVerifierPrompt(ctx: VerifierRunContext, diffText: string): string {
+function collectStaticFindingsSummary(workspaceRoot: string, modifiedPaths: string[]): string {
+  const lines: string[] = [];
+  for (const rel of modifiedPaths.slice(0, 12)) {
+    const abs = path.isAbsolute(rel) ? rel : path.resolve(workspaceRoot, rel);
+    if (!fs.existsSync(abs)) continue;
+    try {
+      const stat = fs.statSync(abs);
+      if (!stat.isFile() || stat.size > 200_000) continue;
+      const content = fs.readFileSync(abs, "utf8");
+      for (const f of collectStaticQualityDiagnostics(rel, content)) {
+        lines.push(`- [${f.code}] ${f.message}`);
+      }
+    } catch {
+      // ignore unreadable file
+    }
+  }
+  return lines.join("\n");
+}
+
+export function buildVerifierPrompt(
+  ctx: VerifierRunContext,
+  diffText: string,
+  extraEvidence?: { staticFindings?: string; webSmokeReport?: string },
+): string {
   return [
     "You are an independent, strictly read-only Verifier auditing another coding agent's changes.",
     "Evaluate whether the actual code changes satisfy the user's goal and active plan with zero regressions.",
     "",
     "Rules:",
-    "1. Only report REAL blocking defects in `blockingIssues`: missing requirements, unfinished TODO/placeholder stubs, broken imports/types, unhandled edge cases that break core behavior, or unwired code.",
+    "1. Only report REAL blocking defects in `blockingIssues`: missing requirements, unfinished TODO/placeholder stubs, broken imports/types, unhandled edge cases, browser auth mismatches (e.g. location.href navigating to Bearer-protected /api/*), DOM XSS sinks, failed headless web smoke checks, or unwired code.",
     "2. Do NOT fail verification for minor style nitpicks, naming preferences, or optional refactors (put those in `suggestions`).",
     "3. Output ONLY a JSON object matching:",
     '   { "passed": boolean, "summary": "1-sentence verdict", "blockingIssues": ["..."], "suggestions": ["..."] }',
@@ -163,6 +189,12 @@ export function buildVerifierPrompt(ctx: VerifierRunContext, diffText: string): 
     `\nModified Files (${ctx.modifiedPaths.length}):\n${ctx.modifiedPaths.map((p) => `- ${p}`).join("\n") || "(none specified)"}`,
     ctx.finalAssistantText
       ? `\nMain Agent's Claimed Summary:\n${ctx.finalAssistantText.slice(0, 1200)}`
+      : "",
+    extraEvidence?.staticFindings
+      ? `\nStatic Security & Quality Guard Findings (auto-scanned):\n${extraEvidence.staticFindings}`
+      : "",
+    extraEvidence?.webSmokeReport
+      ? `\nHeadless Browser Smoke Evidence:\n${extraEvidence.webSmokeReport}`
       : "",
     `\nActual Workspace Diff / File Excerpts:\n\`\`\`diff\n${diffText}\n\`\`\``,
   ]
@@ -183,7 +215,13 @@ export class VerifierGate {
     abortSignal?: AbortSignal,
   ): Promise<VerifierVerdict> {
     const diffText = collectWorkspaceDiff(ctx.workspaceRoot, ctx.modifiedPaths);
-    const prompt = buildVerifierPrompt(ctx, diffText);
+    const staticFindings = collectStaticFindingsSummary(ctx.workspaceRoot, ctx.modifiedPaths);
+    let webSmokeReport: string | undefined;
+    if (ctx.smokeUrl) {
+      const smoke = await runHeadlessWebSmoke({ url: ctx.smokeUrl });
+      webSmokeReport = formatWebSmokeReport(smoke);
+    }
+    const prompt = buildVerifierPrompt(ctx, diffText, { staticFindings, webSmokeReport });
     const model = (config.fastModel || config.model).trim() || config.model;
 
     const step = await collectAssistantStep(
@@ -207,17 +245,18 @@ export class VerifierGate {
     config: DanCoderConfig;
     getProvider: () => LLMProvider;
     getPlanSnapshot: () => string | null;
-  }): ToolDefinition<{ goal: string; modified_files?: string[]; summary?: string }> {
+  }): ToolDefinition<{ goal: string; modified_files?: string[]; summary?: string; smoke_url?: string }> {
     return {
       name: "verify_work",
       description:
-        "Invoke an independent read-only Verifier to audit current workspace diffs against the user goal and active plan before finalizing significant changes.",
+        "Invoke an independent read-only Verifier to audit current workspace diffs (with automatic static security checks and optional headless browser smoke verification on a loopback smoke_url) against the user goal and active plan.",
       readOnly: true,
       riskLevel: "safe",
       schema: z.object({
         goal: z.string().min(1),
         modified_files: z.array(z.string()).optional(),
         summary: z.string().optional(),
+        smoke_url: z.string().optional(),
       }),
       jsonSchema: {
         type: "object",
@@ -229,6 +268,10 @@ export class VerifierGate {
             description: "Optional list of modified file paths to inspect",
           },
           summary: { type: "string", description: "Optional brief summary of implemented changes" },
+          smoke_url: {
+            type: "string",
+            description: "Optional loopback URL (e.g. http://127.0.0.1:3000/) for headless browser console/HTTP smoke check",
+          },
         },
         required: ["goal"],
       },
@@ -242,6 +285,7 @@ export class VerifierGate {
             modifiedPaths: args.modified_files ?? [],
             planSnapshot: deps.getPlanSnapshot(),
             finalAssistantText: args.summary,
+            smokeUrl: args.smoke_url,
           },
           toolCtx.abortSignal,
         );
