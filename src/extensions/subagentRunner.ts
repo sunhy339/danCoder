@@ -39,6 +39,7 @@ export interface SubagentDependencies {
   parentEventBus: AgentEventBus;
   getParentSessionDir: () => string;
   getParentMessages?: () => ChatMessage[];
+  getReadOnlyLspTools?: () => ToolDefinition<any>[];
   fileStateTracker?: FileStateTracker;
   /** Returns true when Agent Team collaboration mode is explicitly enabled. */
   isTeamModeEnabled?: () => boolean;
@@ -891,6 +892,7 @@ export class SubagentRunner {
             if (allowedSet && !allowedSet.has(lower)) return false;
             return true;
           }),
+          ...(this.deps.getReadOnlyLspTools?.() ?? []),
           ...this.teamHub.createTools(agentId),
         ];
         const parentMode = this.deps.parentPermissionGate.getMode();

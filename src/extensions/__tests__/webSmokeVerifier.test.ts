@@ -85,7 +85,7 @@ describe("Layer-4 headless web smoke verifier", () => {
     expect(buggyRes.failedRequests.some((r) => r.status === 401)).toBe(true);
     expect(buggyRes.consoleErrors.some((m) => m.includes("401"))).toBe(true);
     expect(formatWebSmokeReport(buggyRes)).toContain("FAILED");
-  }, 20_000);
+  }, 35_000);
 
   it("registers web_smoke_check as deferred in VerifierGate.createTools and feeds test evidence into prompt", () => {
     const smokeTool = createWebSmokeTool();

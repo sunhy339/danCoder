@@ -10,6 +10,7 @@ import type {
 } from "../contracts/types.js";
 
 export { getTrustedReadOnlyRoots, resolveSafePath, resolveSafeReadPath } from "./pathSafety.js";
+import { buildSafeLocalShellEnv } from "./securityPolicies.js";
 
 const MAX_SANDBOX_STREAM_BYTES = 4 * 1024 * 1024;
 
@@ -185,7 +186,7 @@ function runSpawned(
   return new Promise((resolve) => {
     const child = spawn(file, args, {
       cwd: options.cwd, stdio: ["ignore", "pipe", "pipe"], windowsHide: true,
-      env: { ...process.env, PYTHONUTF8: process.env.PYTHONUTF8 || "1", PYTHONIOENCODING: process.env.PYTHONIOENCODING || "utf-8" },
+      env: buildSafeLocalShellEnv(process.env),
       detached: process.platform !== "win32",
     });
 

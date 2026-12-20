@@ -165,6 +165,7 @@ export function revivePersistedSubagent(params: {
   const allBuiltin = createBuiltinTools({ fileStateTracker: childFileTracker });
   const childTools = [
     ...allBuiltin.filter((t) => (!readOnly || t.readOnly)),
+    ...(deps.getReadOnlyLspTools?.() ?? []),
     ...teamHub.createTools(persisted.id),
   ];
   const parentMode = deps.parentPermissionGate.getMode();

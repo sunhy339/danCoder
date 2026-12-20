@@ -117,6 +117,22 @@ export class DiagnosticsEngine {
       }
     }
 
+    // 4. Go fallback check via `go vet`
+    if (ext === ".go" && fs.existsSync(path.join(this.workspaceRoot, "go.mod"))) {
+      const res = await runQuickCheck("go", ["vet", "./..."], this.workspaceRoot, 8000);
+      if (res.exitCode !== 0 && res.output) {
+        return [`[Diagnostics:Go]\n${res.output.slice(0, 1200)}`];
+      }
+    }
+
+    // 5. Rust fallback check via `cargo check`
+    if (ext === ".rs" && fs.existsSync(path.join(this.workspaceRoot, "Cargo.toml"))) {
+      const res = await runQuickCheck("cargo", ["check", "--quiet", "--message-format=short"], this.workspaceRoot, 10000);
+      if (res.exitCode !== 0 && res.output) {
+        return [`[Diagnostics:Rust]\n${res.output.slice(0, 1200)}`];
+      }
+    }
+
     return [];
   }
 }

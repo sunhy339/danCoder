@@ -17,5 +17,10 @@ export async function handleObservabilityRoutes(ctx: RouteContext): Promise<bool
     return true;
   }
 
+  if (method === "GET" && pathname === "/api/lsp/status") {
+    sendJson(res, 200, { ok: true, ...controller.persistentLsp.getStatusReport() });
+    return true;
+  }
+
   return false;
 }

@@ -278,6 +278,7 @@ export class AgentController {
       parentEventBus: this.eventBus,
       getParentSessionDir: () => this.session.sessionDir,
       getParentMessages: () => this.session.getActiveViewMessages(),
+      getReadOnlyLspTools: () => this.persistentLsp.createReadOnlyTools(),
       fileStateTracker: this.fileStateTracker,
       isTeamModeEnabled: () => this.agentTeamEnabled,
       onBackgroundComplete: (notificationXml) => {
@@ -376,10 +377,9 @@ export class AgentController {
 
       if ((toolName === "write_file" || toolName === "edit_file") && typeof args.path === "string") {
         try {
-          const lspNotes = await this.persistentLsp.diagnoseFile(args.path);
-          if (lspNotes.length > 0) {
-            extraNotes.push(...lspNotes);
-          } else {
+          const lspRes = await this.persistentLsp.diagnoseFileWithEngine(args.path);
+          if (lspRes.notes.length > 0) extraNotes.push(...lspRes.notes);
+          else if (lspRes.engine === "none") {
             const notes = await this.diagnosticsEngine.diagnoseFile(args.path);
             if (notes.length > 0) extraNotes.push(...notes);
           }

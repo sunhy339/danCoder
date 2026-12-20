@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { listForDisplay } from '../../core/sessionListing.js';
 import { SessionStore } from "../../core/sessionStore.js";
 import { getProjectSessionsDir } from "../../input/configLoader.js";
+import { getProtectedWritePathReason } from "../../tools/securityPolicies.js";
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 import { detectInstalledOpenTargets, handleOpenInEditorRoute, handlePickFolderRoute } from "./workspaceOsActions.js";
 
@@ -55,6 +56,78 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
             windowsHide: true,
           });
           sendJson(res, 200, { ok: true, state: buildStateSnapshot() });
+        } catch (err) {
+          sendJson(res, 500, { error: (err as Error).message });
+        }
+        return true;
+      }
+
+      if (method === "POST" && pathname === "/api/git-branch/create") {
+        const body = await readJsonBody(req);
+        const branch = String(body.branch ?? "").trim();
+        if (!branch || branch.startsWith("-") || branch.includes("..") || !/^[a-zA-Z0-9._/-]+$/.test(branch)) {
+          sendJson(res, 400, { error: "Invalid branch name" });
+          return true;
+        }
+        try {
+          execFileSync("git", ["checkout", "-b", branch], {
+            cwd: controller.config.workspaceRoot,
+            encoding: "utf8",
+            timeout: 5000,
+            windowsHide: true,
+          });
+          sendJson(res, 200, { ok: true, branch, state: buildStateSnapshot() });
+        } catch (err) {
+          sendJson(res, 500, { error: (err as Error).message });
+        }
+        return true;
+      }
+
+      if (method === "GET" && pathname === "/api/git/log") {
+        const cwd = controller.config.workspaceRoot;
+        const limit = Math.max(1, Math.min(40, Number(parsedUrl.searchParams.get("limit") || 15)));
+        try {
+          const currentBranch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
+            cwd, encoding: "utf8", timeout: 2500, windowsHide: true,
+          }).trim();
+          const branchesOut = execFileSync("git", ["branch", "--format=%(refname:short)"], {
+            cwd, encoding: "utf8", timeout: 2500, windowsHide: true,
+          });
+          const branches = branchesOut.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+          const stagedOut = execFileSync("git", ["-c", "core.quotepath=false", "diff", "--cached", "--name-only"], {
+            cwd, encoding: "utf8", timeout: 2500, windowsHide: true,
+          });
+          const stagedPaths = stagedOut.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+          let commits: Array<{ hash: string; shortHash: string; subject: string; author: string; relTime: string }> = [];
+          try {
+            const logOut = execFileSync("git", ["log", `-n`, String(limit), "--pretty=format:%H%x1f%h%x1f%s%x1f%an%x1f%ar"], {
+              cwd, encoding: "utf8", timeout: 3000, windowsHide: true,
+            });
+            commits = logOut.split(/\r?\n/).filter(Boolean).map((line) => {
+              const [hash = "", shortHash = "", subject = "", author = "", relTime = ""] = line.split("\x1f");
+              return { hash, shortHash, subject, author, relTime };
+            });
+          } catch {
+            commits = [];
+          }
+          sendJson(res, 200, { ok: true, isGitRepo: true, currentBranch, branches, stagedPaths, commits });
+        } catch {
+          sendJson(res, 200, { ok: true, isGitRepo: false, currentBranch: "", branches: [], stagedPaths: [], commits: [] });
+        }
+        return true;
+      }
+
+      if (method === "POST" && pathname === "/api/git/stash") {
+        const body = await readJsonBody(req);
+        const action = String(body.action ?? "push").trim();
+        const cwd = controller.config.workspaceRoot;
+        try {
+          const args =
+            action === "pop" ? ["stash", "pop"]
+              : action === "list" ? ["stash", "list"]
+                : ["stash", "push", "-m", String(body.message ?? "DanCoder WIP").slice(0, 80)];
+          const out = execFileSync("git", args, { cwd, encoding: "utf8", timeout: 8000, windowsHide: true }).trim();
+          sendJson(res, 200, { ok: true, output: out });
         } catch (err) {
           sendJson(res, 500, { error: (err as Error).message });
         }
@@ -158,6 +231,9 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
             timeout: 10000,
             windowsHide: true,
           });
+          try {
+            execFileSync("git", ["worktree", "prune"], { cwd: controller.config.workspaceRoot, stdio: "ignore", timeout: 5000, windowsHide: true });
+          } catch { /* ignore */ }
           workspaceRegistry.remove(resolvedTarget);
           sendJson(res, 200, { ok: true });
         } catch (err) {
@@ -404,19 +480,42 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
       if (method === "POST" && pathname === "/api/git/commit") {
         const body = await readJsonBody(req);
         const message = String(body.message ?? "").trim();
+        const stageAll = Boolean(body.stageAll);
+        const allowSecrets = Boolean(body.allowSecrets);
         if (!message) {
           sendJson(res, 400, { error: "Commit message is required" });
           return true;
         }
         const cwd = controller.config.workspaceRoot;
         try {
-          const cached = execFileSync("git", ["diff", "--cached", "--name-only"], {
+          let stagedList = execFileSync("git", ["-c", "core.quotepath=false", "diff", "--cached", "--name-only"], {
             cwd,
             encoding: "utf8",
             windowsHide: true,
-          }).trim();
-          if (!cached) {
+          }).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+
+          if (stagedList.length === 0) {
+            if (!stageAll) {
+              sendJson(res, 400, { error: "暂存区为空：请先点击 + 暂存要提交的文件，或勾选「提交全部改动」后再提交。" });
+              return true;
+            }
+            const statusOut = execFileSync("git", ["-c", "core.quotepath=false", "status", "--porcelain"], {
+              cwd, encoding: "utf8", windowsHide: true,
+            });
+            const allChanged = statusOut.split(/\r?\n/).filter(Boolean).map((ln) => ln.slice(3).trim().replace(/^"(.*)"$/, "$1"));
+            const risky = allowSecrets ? [] : allChanged.filter((p) => Boolean(getProtectedWritePathReason(p)));
+            if (risky.length > 0) {
+              sendJson(res, 400, { error: `已阻止一键全部暂存：检测到敏感文件（${risky.slice(0, 4).join(", ")}），请逐个手动暂存安全文件。` });
+              return true;
+            }
             execFileSync("git", ["add", "-A"], { cwd, encoding: "utf8", windowsHide: true });
+            stagedList = allChanged;
+          } else if (!allowSecrets) {
+            const risky = stagedList.filter((p) => Boolean(getProtectedWritePathReason(p)));
+            if (risky.length > 0) {
+              sendJson(res, 400, { error: `暂存区包含受保护敏感文件（${risky.slice(0, 4).join(", ")}），请先取消暂存后再提交。` });
+              return true;
+            }
           }
           const out = execFileSync("git", ["commit", "-m", message], {
             cwd,

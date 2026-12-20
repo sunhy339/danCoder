@@ -7,11 +7,12 @@ import type {
 } from "../contracts/types.js";
 import type { AgentEventBus } from "../core/eventBus.js";
 import {
-  getDestructiveCommandWarning,
-  hasDangerousShellPrimitive,
-  isCatastrophicCommand,
-  normalizePowerShellAltDashes,
+  getDestructiveCommandWarning, hasDangerousShellPrimitive,
+  isCatastrophicCommand, normalizePowerShellAltDashes,
 } from "./sandbox.js";
+import {
+  getHardBlockedShellReason, getNonAutoAllowableShellReason, getProtectedWritePathReason,
+} from "./securityPolicies.js";
 
 const TWO_WORD_BINARIES = new Set(["git", "npm", "npx", "pnpm", "yarn", "docker", "pip", "winget", "cargo"]);
 
@@ -409,25 +410,20 @@ export class PermissionGate {
    */
   wouldAutoAllow(tool: ToolDefinition, args: Record<string, unknown>): boolean {
     if (tool.name === "run_shell" && typeof args.command === "string") {
-      if (isCatastrophicCommand(args.command)) return false;
+      if (isCatastrophicCommand(args.command) || getHardBlockedShellReason(args.command)) return false;
     }
     const allScopeRules = deriveAllScopeRules(tool.name, args);
-    if (this.isDeniedByStaticRules(allScopeRules)) {
-      return false;
-    }
+    if (this.isDeniedByStaticRules(allScopeRules)) return false;
     if (tool.readOnly) return true;
-    // Internal isolated memory store (.dancoder/memory/*.md) is safe to auto-allow without prompting
     if (tool.name === "memory_write" && tool.riskLevel === "safe") return true;
     if (this.mode === "plan") return false;
     if (this.mode === "bypass") return true;
+    if ((tool.name === "edit_file" || tool.name === "write_file") && getProtectedWritePathReason(String(args.path ?? ""))) {
+      return false;
+    }
     if (tool.name === "run_shell" && typeof args.command === "string") {
-      if (isSafeReadOnlyShellCommand(args.command)) {
-        return true;
-      }
-      // Never auto-allow dangerous execution primitives or shell command/process substitutions via coarse prefix rules
-      if (hasDangerousShellPrimitive(args.command) || /\$\(|`|[<>]\(/.test(args.command)) {
-        return false;
-      }
+      if (isSafeReadOnlyShellCommand(args.command)) return true;
+      if (hasDangerousShellPrimitive(args.command) || getNonAutoAllowableShellReason(args.command) || /\$\(|`|[<>]\(/.test(args.command)) return false;
     }
     if (this.mode === "auto-edit" && tool.riskLevel === "moderate") return true;
     const combinedAllow = [...this.staticRules.allow, ...this.sessionAllowedRules];
@@ -442,15 +438,14 @@ export class PermissionGate {
     abortSignal?: AbortSignal,
     hookPermission?: { decision: "allow" | "ask"; reason?: string },
   ): Promise<ApprovalDecision> {
-    // Hard block catastrophic commands regardless of mode or hook approval
+    // Hard block catastrophic & safety-policy-blocked commands regardless of mode or hook approval
     if (tool.name === "run_shell" && typeof validatedArgs.command === "string") {
       if (isCatastrophicCommand(validatedArgs.command)) {
-        return {
-          callId: call.id,
-          decision: "deny",
-          decisionSource: "catastrophic",
-          reason: "Blocked catastrophic command by security policy.",
-        };
+        return { callId: call.id, decision: "deny", decisionSource: "catastrophic", reason: "Blocked catastrophic command by security policy." };
+      }
+      const hardBlock = getHardBlockedShellReason(validatedArgs.command);
+      if (hardBlock) {
+        return { callId: call.id, decision: "deny", decisionSource: "catastrophic", reason: `Blocked by security policy: ${hardBlock}.` };
       }
     }
 
@@ -460,12 +455,7 @@ export class PermissionGate {
     // 1. Explicit deny rules always win across ALL segments — PreToolUse hook 'allow' MUST NEVER bypass static deny rules
     const deniedRule = this.isDeniedByStaticRules(allScopeRules);
     if (deniedRule) {
-      return {
-        callId: call.id,
-        decision: "deny",
-        decisionSource: "static_deny",
-        reason: `Blocked by configured deny rule matching "${deniedRule}".`,
-      };
+      return { callId: call.id, decision: "deny", decisionSource: "static_deny", reason: `Blocked by configured deny rule matching "${deniedRule}".` };
     }
 
     // 2. Read-only tools (and isolated internal memory_write) are safe to auto-allow unless a PreToolUse hook explicitly forces confirmation
@@ -475,66 +465,41 @@ export class PermissionGate {
 
     // 3. Plan mode forbids all side-effect tools (never bypassed by hook 'allow')
     if (this.mode === "plan" && !tool.readOnly) {
-      return {
-        callId: call.id,
-        decision: "deny",
-        decisionSource: "plan_mode",
-        reason: "Currently in read-only 'plan' mode. Side-effect tools are disabled.",
-      };
+      return { callId: call.id, decision: "deny", decisionSource: "plan_mode", reason: "Currently in read-only 'plan' mode. Side-effect tools are disabled." };
     }
 
-    // 4. Bypass mode always allows
+    // 4. Bypass mode always allows (after passing catastrophic & hard git-safety guards above)
     if (this.mode === "bypass") {
       return { callId: call.id, decision: "allow", decisionSource: "bypass" };
     }
 
+    const protectedPathReason =
+      tool.name === "edit_file" || tool.name === "write_file"
+        ? getProtectedWritePathReason(String(validatedArgs.path ?? ""))
+        : null;
     const dangerousPrimitive =
       tool.name === "run_shell" && typeof validatedArgs.command === "string"
         ? hasDangerousShellPrimitive(validatedArgs.command) ||
+          getNonAutoAllowableShellReason(validatedArgs.command) ||
           (/\$\(|`|[<>]\(/.test(validatedArgs.command) ? "Contains shell command/process substitution" : null)
         : null;
 
-    // 4b. PreToolUse hook 'ask' forces an interactive prompt (skipping auto-edit / allow-rule shortcuts)
-    if (hookPermission?.decision !== "ask") {
-      // PreToolUse hook 'allow' skips the interactive prompt after passing catastrophic + static deny + plan checks
+    // 4b. PreToolUse hook 'ask' (and protected write paths) force explicit interactive confirmation
+    if (hookPermission?.decision !== "ask" && !protectedPathReason) {
       if (hookPermission?.decision === "allow") {
-        return this.finalizeDecision({
-          callId: call.id,
-          decision: "allow",
-          decisionSource: "hook_allow",
-        });
+        return this.finalizeDecision({ callId: call.id, decision: "allow", decisionSource: "hook_allow" });
       }
-
       if (this.mode === "auto-edit" && tool.riskLevel === "moderate") {
-        return this.finalizeDecision({
-          callId: call.id,
-          decision: "allow",
-          decisionSource: "auto_edit",
-        });
+        return this.finalizeDecision({ callId: call.id, decision: "allow", decisionSource: "auto_edit" });
       }
-
       if (!dangerousPrimitive) {
         const combinedAllow = [...this.staticRules.allow, ...this.sessionAllowedRules];
         if (this.isAllAllowedByRules(allScopeRules, combinedAllow)) {
-          return this.finalizeDecision({
-            callId: call.id,
-            decision: "allow",
-            decisionSource: "allow_rule",
-          });
+          return this.finalizeDecision({ callId: call.id, decision: "allow", decisionSource: "allow_rule" });
         }
       }
-
-      // Strictly read-only shell commands (e.g. `git status`, `git diff`, `ls`, `node --version`) auto-allow safely
-      if (
-        tool.name === "run_shell" &&
-        typeof validatedArgs.command === "string" &&
-        isSafeReadOnlyShellCommand(validatedArgs.command)
-      ) {
-        return this.finalizeDecision({
-          callId: call.id,
-          decision: "allow",
-          decisionSource: "read_only",
-        });
+      if (tool.name === "run_shell" && typeof validatedArgs.command === "string" && isSafeReadOnlyShellCommand(validatedArgs.command)) {
+        return this.finalizeDecision({ callId: call.id, decision: "allow", decisionSource: "read_only" });
       }
     }
 
@@ -549,10 +514,13 @@ export class PermissionGate {
     }
 
     const baseSummary = this.formatSummary(tool.name, validatedArgs);
-    const summary =
-      hookPermission?.decision === "ask" && hookPermission.reason
-        ? `${baseSummary} (Hook requires confirmation: ${hookPermission.reason})`
-        : baseSummary;
+    const suffix =
+      protectedPathReason
+        ? ` (Protected path: ${protectedPathReason})`
+        : hookPermission?.decision === "ask" && hookPermission.reason
+          ? ` (Hook requires confirmation: ${hookPermission.reason})`
+          : "";
+    const summary = `${baseSummary}${suffix}`;
     const decision = await this.eventBus.requestApproval(
       {
         callId: call.id,

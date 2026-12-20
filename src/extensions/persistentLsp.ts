@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { LspServerConfig, ToolDefinition } from "../contracts/types.js";
 import { resolveSafePath } from "../tools/sandbox.js";
 import { attachBoundedStderr, buildSafeSpawnSpec } from "./winSpawnHelper.js";
+import { buildLspStatusReport, getLspInitTimeoutMs, LspRestartPolicy, resolveLspServerLaunch } from "./lspDiscovery.js";
 
 function killLspProcessTree(proc: ChildProcessWithoutNullStreams | null): void {
   if (!proc) return;
@@ -64,7 +65,7 @@ export class StdioLspClient {
   private diagnosticsByUri = new Map<string, LspDiagnosticItem[]>();
   private diagWaiters = new Map<string, Array<(items: LspDiagnosticItem[]) => void>>();
   private initialized = false;
-  private failed = false;
+  private restartPolicy = new LspRestartPolicy(3, 10_000);
   private startingPromise: Promise<boolean> | null = null;
 
   constructor(
@@ -73,70 +74,48 @@ export class StdioLspClient {
   ) {}
 
   isAlive(): boolean {
-    return this.initialized && !this.failed && this.proc !== null && !this.proc.killed;
+    return this.initialized && this.proc !== null && !this.proc.killed;
   }
 
   async ensureStarted(): Promise<boolean> {
     if (this.initialized && this.proc && !this.proc.killed) return true;
-    if (this.failed) return false;
+    if (!this.restartPolicy.canAttempt()) return false;
     if (this.startingPromise) return this.startingPromise;
 
     this.startingPromise = (async () => {
       try {
-        const spec = buildSafeSpawnSpec(this.config.command, this.config.args ?? []);
-        const child = spawn(spec.file, spec.args, {
-          cwd: this.workspaceRoot,
-          stdio: ["pipe", "pipe", "pipe"],
-          windowsHide: true,
-          windowsVerbatimArguments: spec.windowsVerbatimArguments,
-        });
+        const launch = resolveLspServerLaunch(this.config, this.workspaceRoot);
+        if (!launch.available) { this.restartPolicy.recordFailure(); return false; }
+        const spec = buildSafeSpawnSpec(launch.command, launch.args);
+        const child = spawn(spec.file, spec.args, { cwd: this.workspaceRoot, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, windowsVerbatimArguments: spec.windowsVerbatimArguments });
         this.proc = child;
         attachBoundedStderr(child.stderr, 4096);
-
         child.stdin.on("error", () => {});
         child.stdout.on("data", (chunk: Buffer) => this.onData(chunk));
         child.on("error", () => {
-          this.failed = true;
-          this.rejectAll(new Error(`LSP server "${this.config.command}" failed to start.`));
+          this.restartPolicy.recordFailure();
+          this.rejectAll(new Error(`LSP server "${launch.command}" failed to start.`));
         });
         child.on("exit", () => {
-          if (this.proc === child) {
-            this.initialized = false;
-            this.proc = null;
-          }
+          if (this.proc === child) { this.initialized = false; this.proc = null; }
           this.openedDocs.clear();
           this.flushDiagWaiters();
-          this.rejectAll(new Error(`LSP server "${this.config.command}" exited.`));
+          this.rejectAll(new Error(`LSP server "${launch.command}" exited.`));
         });
-
         const rootUri = pathToFileURL(this.workspaceRoot).href;
-        await this.request(
-          "initialize",
-          {
-            processId: process.pid,
-            rootUri,
-            workspaceFolders: [{ uri: rootUri, name: path.basename(this.workspaceRoot) }],
-            capabilities: {
-              textDocument: {
-                hover: { contentFormat: ["markdown", "plaintext"] },
-                definition: {},
-                references: {},
-                rename: { prepareSupport: false },
-                documentSymbol: { hierarchicalDocumentSymbolSupport: true },
-                publishDiagnostics: {},
-              },
-              workspace: {
-                symbol: {},
-              },
-            },
+        await this.request("initialize", {
+          processId: process.pid, rootUri, workspaceFolders: [{ uri: rootUri, name: path.basename(this.workspaceRoot) }],
+          capabilities: {
+            textDocument: { hover: { contentFormat: ["markdown", "plaintext"] }, definition: {}, references: {}, rename: { prepareSupport: false }, documentSymbol: { hierarchicalDocumentSymbolSupport: true }, publishDiagnostics: {} },
+            workspace: { symbol: {} },
           },
-          5000,
-        );
+        }, getLspInitTimeoutMs(this.config.languageId));
         this.notify("initialized", {});
         this.initialized = true;
+        this.restartPolicy.recordSuccess();
         return true;
       } catch {
-        this.failed = true;
+        this.restartPolicy.recordFailure();
         this.dispose();
         return false;
       } finally {
@@ -944,17 +923,17 @@ export class PersistentLspManager {
     return { engine: "none", info: null };
   }
 
-  async diagnoseFile(relPath: string): Promise<string[]> {
+  async diagnoseFileWithEngine(relPath: string): Promise<{ engine: string; notes: string[] }> {
     const res = await this.diagnoseFiles([relPath], false);
-    const tag =
-      res.engine === "ts-language-service"
-        ? "LSP:TS"
-        : res.engine.startsWith("lsp:")
-          ? `LSP:${res.engine.slice(4)}`
-          : res.engine;
-    return res.diagnostics
-      .slice(0, 8)
-      .map((d) => `[${tag}] ${d.file}:${d.line}:${d.column}${d.code ? ` [${d.code}]` : ""} ${d.message}`);
+    const tag = res.engine === "ts-language-service" ? "LSP:TS" : res.engine.startsWith("lsp:") ? `LSP:${res.engine.slice(4)}` : res.engine;
+    return {
+      engine: res.engine,
+      notes: res.diagnostics.slice(0, 8).map((d) => `[${tag}] ${d.file}:${d.line}:${d.column}${d.code ? ` [${d.code}]` : ""} ${d.message}`),
+    };
+  }
+
+  async diagnoseFile(relPath: string): Promise<string[]> {
+    return (await this.diagnoseFileWithEngine(relPath)).notes;
   }
 
   async diagnoseFiles(
@@ -971,7 +950,7 @@ export class PersistentLspManager {
         const client = await this.getClientForFile(abs);
         if (client) {
           engines.add(`lsp:${client.config.languageId}`);
-          const diags = await client.waitForDiagnostics(abs, 600);
+          const diags = await client.waitForDiagnostics(abs, 1500);
           for (const d of diags) {
             if (d.severity === "error" || (includeWarnings && d.severity === "warning")) {
               all.push(d);
@@ -1233,6 +1212,15 @@ export class PersistentLspManager {
       return { engine: "ts-language-service", symbols: tsSyms };
     }
     return { engine: this.tsEngine.isReady() ? "ts-language-service" : "none", symbols: [] };
+  }
+
+  getStatusReport() {
+    const active = new Set([...this.clients.values()].filter((c) => c.isAlive()).map((c) => c.config.languageId));
+    return buildLspStatusReport(this.configs, this.workspaceRoot, active, this.tsEngine.isReady());
+  }
+
+  createReadOnlyTools(): ToolDefinition<any>[] {
+    return this.createTools().filter((t) => t.readOnly);
   }
 
   getStatusSummary(): string {
