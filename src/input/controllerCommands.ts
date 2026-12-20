@@ -159,6 +159,8 @@ export function handleConfigCommand(ctx: ControllerCommandContext, arg: string):
       `  fastModel             : ${ctx.config.fastModel ?? "(inherit main model)"}`,
       `  fallbackModel         : ${ctx.config.fallbackModel ?? "(disabled)"}`,
       `  autoVerify            : ${ctx.config.autoVerify ? "on" : "off"}`,
+      `  verifierModel         : ${ctx.config.verifierModel ?? "(inherit main model)"}`,
+      `  verifierProvider      : ${ctx.config.verifierProvider ?? "(inherit active provider)"}`,
       `  streamIdleTimeoutMs   : ${ctx.config.streamIdleTimeoutMs ?? 90000}ms`,
       `  maxConcurrentSubagents: ${ctx.config.maxConcurrentSubagents ?? 4}`,
       `  maxSessionCostUsd: ${ctx.config.maxSessionCostUsd ?? 0} (0 = unlimited)`,
@@ -217,6 +219,10 @@ export function handleConfigCommand(ctx: ControllerCommandContext, arg: string):
       fallback_model: "fallbackModel",
       autoverify: "autoVerify",
       auto_verify: "autoVerify",
+      verifiermodel: "verifierModel",
+      verifier_model: "verifierModel",
+      verifierprovider: "verifierProvider",
+      verifier_provider: "verifierProvider",
       streamidletimeoutms: "streamIdleTimeoutMs",
       stream_timeout: "streamIdleTimeoutMs",
       maxconcurrentsubagents: "maxConcurrentSubagents",
@@ -348,6 +354,26 @@ export function handleConfigCommand(ctx: ControllerCommandContext, arg: string):
         displayVal = "off";
       } else {
         return `Invalid autoVerify "${rawVal}". Use on or off.`;
+      }
+    } else if (canonical === "verifierModel") {
+      const lower = rawVal.toLowerCase();
+      if (lower === "off" || lower === "none" || lower === "inherit" || lower === "clear") {
+        ctx.config.verifierModel = undefined;
+        patch.verifierModel = undefined;
+        displayVal = "(inherit main model)";
+      } else {
+        ctx.config.verifierModel = rawVal;
+        patch.verifierModel = rawVal;
+      }
+    } else if (canonical === "verifierProvider") {
+      const lower = rawVal.toLowerCase();
+      if (lower === "off" || lower === "none" || lower === "inherit" || lower === "clear") {
+        ctx.config.verifierProvider = undefined;
+        patch.verifierProvider = undefined;
+        displayVal = "(inherit active provider)";
+      } else {
+        ctx.config.verifierProvider = rawVal;
+        patch.verifierProvider = rawVal;
       }
     } else if (canonical === "streamIdleTimeoutMs") {
       const n = parseShorthandInt(rawVal);

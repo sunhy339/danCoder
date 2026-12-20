@@ -6,6 +6,7 @@ import type {
   ChatMessage,
   DanCoderConfig,
   LLMProvider,
+  ProviderProfile,
   ToolDefinition,
 } from "../contracts/types.js";
 import { collectAssistantStep } from "../core/llmProvider.js";
@@ -17,6 +18,8 @@ export interface VerifierVerdict {
   summary: string;
   blockingIssues: string[];
   suggestions: string[];
+  modelUsed?: string;
+  providerUsed?: string;
 }
 
 export interface VerifierRunContext {
@@ -27,6 +30,40 @@ export interface VerifierRunContext {
   finalAssistantText?: string;
   smokeUrl?: string;
   recentMessages?: ChatMessage[];
+  modelOverride?: string;
+}
+
+export type VerifierProviderResolver = (profile: ProviderProfile) => LLMProvider;
+
+export function resolveVerifierTarget(
+  config: DanCoderConfig,
+  primaryProvider: LLMProvider,
+  modelOverride?: string,
+  resolveProvider?: VerifierProviderResolver,
+): { provider: LLMProvider; model: string; providerLabel: string } {
+  let provider = primaryProvider;
+  let providerLabel = primaryProvider.name;
+  let matchedProfile: ProviderProfile | undefined;
+
+  const targetProfileName = config.verifierProvider?.trim();
+  if (targetProfileName && resolveProvider) {
+    matchedProfile = (config.providers ?? []).find(
+      (p) => p.name.toLowerCase() === targetProfileName.toLowerCase(),
+    );
+    if (matchedProfile) {
+      provider = resolveProvider(matchedProfile);
+      providerLabel = matchedProfile.name;
+    }
+  }
+
+  const model =
+    modelOverride?.trim() ||
+    config.verifierModel?.trim() ||
+    matchedProfile?.defaultModel?.trim() ||
+    config.fastModel?.trim() ||
+    config.model;
+
+  return { provider, model, providerLabel };
 }
 
 const MAX_DIFF_CHARS = 20_000;
@@ -266,6 +303,7 @@ export class VerifierGate {
     provider: LLMProvider,
     ctx: VerifierRunContext,
     abortSignal?: AbortSignal,
+    resolveProvider?: VerifierProviderResolver,
   ): Promise<VerifierVerdict> {
     const diffText = collectWorkspaceDiff(ctx.workspaceRoot, ctx.modifiedPaths);
     const staticFindings = collectStaticFindingsSummary(ctx.workspaceRoot, ctx.modifiedPaths);
@@ -280,11 +318,11 @@ export class VerifierGate {
       webSmokeReport,
       recentTestEvidence,
     });
-    const model = (config.fastModel || config.model).trim() || config.model;
+    const target = resolveVerifierTarget(config, provider, ctx.modelOverride, resolveProvider);
 
     const step = await collectAssistantStep(
-      provider.stream({
-        model,
+      target.provider.stream({
+        model: target.model,
         reasoningEffort: config.reasoningEffort === "none" ? "none" : "medium",
         stablePrefix:
           "You are DanCoder Independent Verifier. You strictly audit code diffs for correctness and completeness and reply with JSON.",
@@ -296,19 +334,21 @@ export class VerifierGate {
       abortSignal,
     );
 
-    return parseVerifierVerdict(step.text);
+    const verdict = parseVerifierVerdict(step.text);
+    return { ...verdict, modelUsed: target.model, providerUsed: target.providerLabel };
   }
 
   createTool(deps: {
     config: DanCoderConfig;
     getProvider: () => LLMProvider;
+    resolveProvider?: VerifierProviderResolver;
     getPlanSnapshot: () => string | null;
     getRecentMessages?: () => ChatMessage[];
-  }): ToolDefinition<{ goal: string; modified_files?: string[]; summary?: string; smoke_url?: string }> {
+  }): ToolDefinition<{ goal: string; modified_files?: string[]; summary?: string; smoke_url?: string; model?: string }> {
     return {
       name: "verify_work",
       description:
-        "Invoke an independent read-only Verifier to audit current workspace diffs (with automatic static security checks and optional headless browser smoke verification on a loopback smoke_url) against the user goal and active plan.",
+        "Invoke an independent read-only Verifier (optionally using a different verifierModel/verifierProvider) to audit current workspace diffs with static security checks and optional headless browser smoke verification.",
       readOnly: true,
       riskLevel: "safe",
       schema: z.object({
@@ -316,6 +356,7 @@ export class VerifierGate {
         modified_files: z.array(z.string()).optional(),
         summary: z.string().optional(),
         smoke_url: z.string().optional(),
+        model: z.string().min(1).optional(),
       }),
       jsonSchema: {
         type: "object",
@@ -330,6 +371,10 @@ export class VerifierGate {
           smoke_url: {
             type: "string",
             description: "Optional loopback URL (e.g. http://127.0.0.1:3000/) for headless browser console/HTTP smoke check",
+          },
+          model: {
+            type: "string",
+            description: "Optional model ID override for cross-model independent verification",
           },
         },
         required: ["goal"],
@@ -346,12 +391,14 @@ export class VerifierGate {
             finalAssistantText: args.summary,
             smokeUrl: args.smoke_url,
             recentMessages: deps.getRecentMessages?.(),
+            modelOverride: args.model,
           },
           toolCtx.abortSignal,
+          deps.resolveProvider,
         );
 
         const lines = [
-          `Independent Verifier Verdict: ${verdict.passed ? "PASSED" : "FAILED"}`,
+          `Independent Verifier Verdict: ${verdict.passed ? "PASSED" : "FAILED"} (model=${verdict.modelUsed ?? deps.config.model}${verdict.providerUsed ? `, provider=${verdict.providerUsed}` : ""})`,
           `Summary: ${verdict.summary}`,
         ];
         if (verdict.blockingIssues.length > 0) {
@@ -374,6 +421,7 @@ export class VerifierGate {
   createTools(deps: {
     config: DanCoderConfig;
     getProvider: () => LLMProvider;
+    resolveProvider?: VerifierProviderResolver;
     getPlanSnapshot: () => string | null;
     getRecentMessages?: () => ChatMessage[];
   }): ToolDefinition<any>[] {

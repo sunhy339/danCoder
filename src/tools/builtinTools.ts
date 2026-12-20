@@ -314,8 +314,9 @@ export function createBuiltinTools(options?: BuiltinToolsOptions): ToolDefinitio
       const rawText = rawBuf.toString("utf8");
       if (rawText.length === 0) {
         fileStateTracker?.recordRead(abs, rawText, afterStat.mtimeMs, false, { startLine: 1, endLine: 0 });
+        const nestedRules = fileStateTracker?.consumeNestedRuleNotices(ctx.workspaceRoot, abs) ?? "";
         return {
-          output: `File: ${args.path} (empty file)\n<system-reminder>Warning: the file exists but the contents are empty.</system-reminder>`,
+          output: `File: ${args.path} (empty file)\n<system-reminder>Warning: the file exists but the contents are empty.</system-reminder>${nestedRules}`,
         };
       }
 
@@ -339,7 +340,8 @@ export function createBuiltinTools(options?: BuiltinToolsOptions): ToolDefinitio
       const slice = lines.slice(start - 1, end).map((line, i) => `${start + i}: ${line}`);
       const header = `File: ${args.path} (lines ${start}-${end} of ${lines.length})`;
       const outline = buildRemainingOutline(abs, lines, end);
-      return { output: `${header}\n${slice.join("\n")}${outline}` };
+      const nestedRules = fileStateTracker?.consumeNestedRuleNotices(ctx.workspaceRoot, abs) ?? "";
+      return { output: `${header}\n${slice.join("\n")}${outline}${nestedRules}` };
     },
   };
 

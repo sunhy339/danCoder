@@ -34,6 +34,8 @@ interface PartialSettingsFile {
   fastModel?: string;
   fallbackModel?: string;
   autoVerify?: boolean;
+  verifierModel?: string;
+  verifierProvider?: string;
   verifyCommands?: string[];
   streamIdleTimeoutMs?: number;
   maxConcurrentSubagents?: number;
@@ -92,6 +94,8 @@ export interface CliConfigOverrides {
   fastModel?: string;
   fallbackModel?: string;
   autoVerify?: boolean;
+  verifierModel?: string;
+  verifierProvider?: string;
   verifyCommands?: string[];
   streamIdleTimeoutMs?: number;
   maxConcurrentSubagents?: number;
@@ -291,6 +295,18 @@ export function loadConfig(
       projectSettings.autoVerify ??
       userSettings.autoVerify ??
       false,
+    verifierModel:
+      overrides.verifierModel ??
+      process.env.DANCODER_VERIFIER_MODEL ??
+      projectSettings.verifierModel ??
+      userSettings.verifierModel ??
+      undefined,
+    verifierProvider:
+      overrides.verifierProvider ??
+      process.env.DANCODER_VERIFIER_PROVIDER ??
+      projectSettings.verifierProvider ??
+      userSettings.verifierProvider ??
+      undefined,
     verifyCommands: (() => {
       const raw =
         overrides.verifyCommands ??

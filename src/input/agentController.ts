@@ -95,7 +95,9 @@ import { expandFileMentions } from "./mentionExpander.js";
 import { classifyUserInputIntent } from "./inputIntent.js";
 import { handleSlashCommand } from "./slashCommands.js";
 import {
-  buildDoctorSummary,
+  buildDoctorReport,
+  formatDoctorReport,
+  type DoctorReport,
   buildPreflightContext,
   runAutoVerificationSensor,
 } from "./harnessSensors.js";
@@ -517,6 +519,7 @@ export class AgentController {
       ...this.subagentRunner.createTools(),
       ...this.verifierGate.createTools({
         config: this.config, getProvider: () => this.provider,
+        resolveProvider: (p) => this.buildProviderFromParams({ apiKey: p.apiKey || this.config.apiKey, baseUrl: p.baseUrl, protocol: p.protocol, apiVersion: p.apiVersion, proxyMode: p.proxyMode ?? this.config.proxyMode, proxyUrl: p.proxyUrl ?? this.config.proxyUrl }),
         getRecentMessages: () => this.session.getActiveViewMessages(),
         getPlanSnapshot: () => { const plan = this.planTracker.getPlan(); return plan && plan.steps.length > 0 ? this.planTracker.formatSnapshot() : null; },
       }),
@@ -678,19 +681,14 @@ export class AgentController {
         }),
       (userGoal, modifiedPaths, finalText, abortSignal) =>
         this.verifierGate.verify(
-          this.config,
-          this.provider,
+          this.config, this.provider,
           {
-            workspaceRoot: this.config.workspaceRoot,
-            userGoal,
-            modifiedPaths,
-            planSnapshot: (() => {
-              const plan = this.planTracker.getPlan();
-              return plan && plan.steps.length > 0 ? this.planTracker.formatSnapshot() : null;
-            })(),
+            workspaceRoot: this.config.workspaceRoot, userGoal, modifiedPaths,
+            planSnapshot: (() => { const plan = this.planTracker.getPlan(); return plan && plan.steps.length > 0 ? this.planTracker.formatSnapshot() : null; })(),
             finalAssistantText: finalText, recentMessages: this.session.getActiveViewMessages(),
           },
           abortSignal,
+          (p) => this.buildProviderFromParams({ apiKey: p.apiKey || this.config.apiKey, baseUrl: p.baseUrl, protocol: p.protocol, apiVersion: p.apiVersion, proxyMode: p.proxyMode ?? this.config.proxyMode, proxyUrl: p.proxyUrl ?? this.config.proxyUrl }),
         ),
       () => this.subagentRunner.hasRunningSubagents(),
       () => this.fileStateTracker.getRecentFilePaths(5),
@@ -2082,17 +2080,17 @@ export class AgentController {
     this.toolPipeline.setCoordinatorMode(enabled);
   }
 
-  private runDoctorSummary(): string {
+  getDoctorReport(): DoctorReport {
     const tools = this.toolPipeline.listTools();
     const activeToolsCount = tools.filter((t) => !t.deferred).length;
-    return buildDoctorSummary({
-      config: this.config,
-      providerName: this.provider.name,
-      activeToolsCount,
-      deferredToolsCount: tools.length - activeToolsCount,
-      agentTeamEnabled: this.agentTeamEnabled,
+    return buildDoctorReport({
+      config: this.config, providerName: this.provider.name, activeToolsCount, deferredToolsCount: tools.length - activeToolsCount,
+      agentTeamEnabled: this.agentTeamEnabled, permissionMode: this.permissionGate.getMode(),
+      lspServers: this.persistentLsp.getStatusReport().servers, mcpSummary: this.mcpClient.getStatusSummary(),
     });
   }
+
+  private runDoctorSummary(): string { return formatDoctorReport(this.getDoctorReport()); }
 
   private buildPreflightContext(promptText: string, alreadyAttached: string[]): string {
     return buildPreflightContext(this.config.workspaceRoot, promptText, alreadyAttached, this.fileStateTracker);

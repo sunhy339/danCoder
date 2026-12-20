@@ -32,9 +32,13 @@ function sha1Of(content: string): string {
  * - Detects external on-disk modifications using mtimeMs + SHA-1 fallback (avoids Windows AV/sync false positives)
  * - Serializes concurrent writes targeting the exact same normalized file path
  */
+const NESTED_RULE_FILENAMES = ["DANCODER.md", "AGENTS.md", "CLAUDE.md"] as const;
+const MAX_NESTED_RULE_CHARS = 4000;
+
 export class FileStateTracker {
   private readonly states = new Map<string, TrackedFileState>();
   private readonly pathLocks = new Map<string, Promise<void>>();
+  private readonly seenRuleFiles = new Set<string>();
 
   recordRead(
     absPath: string,
@@ -134,6 +138,61 @@ export class FileStateTracker {
 
   clear(): void {
     this.states.clear();
+    this.seenRuleFiles.clear();
+  }
+
+  /**
+   * Walks ancestor subdirectories strictly inside `workspaceRoot` (excluding the root itself,
+   * whose rules are already embedded in `stablePrefix`) to discover nested monorepo rule files
+   * (`DANCODER.md`, `AGENTS.md`, `CLAUDE.md`). Each rule file is returned at most once per session
+   * so dynamic tool_result injection never mutates `stablePrefix` or busts KV-Cache.
+   */
+  consumeNestedRuleNotices(workspaceRoot: string, targetAbsPath: string): string {
+    const root = path.resolve(workspaceRoot);
+    const target = path.resolve(targetAbsPath);
+    const relTarget = path.relative(root, target);
+    if (!relTarget || relTarget.startsWith("..") || path.isAbsolute(relTarget)) return "";
+
+    const dirs: string[] = [];
+    let cur = path.dirname(target);
+    const normRoot = normalizeFileKey(root);
+    while (normalizeFileKey(cur) !== normRoot) {
+      const relCur = path.relative(root, cur);
+      if (!relCur || relCur.startsWith("..") || path.isAbsolute(relCur)) break;
+      dirs.push(cur);
+      const parent = path.dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
+    }
+    if (dirs.length === 0) return "";
+    dirs.reverse(); // outermost subdirectory first, innermost last
+
+    const targetKey = normalizeFileKey(target);
+    const blocks: string[] = [];
+    for (const dir of dirs) {
+      for (const name of NESTED_RULE_FILENAMES) {
+        const rulePath = path.join(dir, name);
+        const key = normalizeFileKey(rulePath);
+        if (this.seenRuleFiles.has(key)) continue;
+        if (!fs.existsSync(rulePath)) continue;
+        this.seenRuleFiles.add(key);
+        if (key === targetKey) continue; // agent is directly reading this rule file
+        try {
+          const stat = fs.statSync(rulePath);
+          if (!stat.isFile() || stat.size === 0) continue;
+          const raw = fs.readFileSync(rulePath, "utf8").trim();
+          if (!raw) continue;
+          const relRule = path.relative(root, rulePath).replace(/\\/g, "/");
+          const snippet = raw.length > MAX_NESTED_RULE_CHARS
+            ? `${raw.slice(0, MAX_NESTED_RULE_CHARS)}\n... [truncated]`
+            : raw;
+          blocks.push(`<directory-rules path="${relRule}">\n${snippet}\n</directory-rules>`);
+        } catch {
+          // ignore unreadable rule file
+        }
+      }
+    }
+    return blocks.length > 0 ? `\n\n${blocks.join("\n\n")}` : "";
   }
 
   /**
