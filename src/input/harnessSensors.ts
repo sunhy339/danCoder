@@ -132,6 +132,25 @@ export async function runAutoVerificationSensor(
     }
   }
 
+  // 2b. Fast package.json `node --test` / `vitest run` fallback for small JS/TS projects
+  if ((hasJs || hasTs) && cmds.length === 0) {
+    try {
+      const pkgPath = path.join(root, "package.json");
+      if (fs.existsSync(pkgPath)) {
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { scripts?: Record<string, string> };
+        const testScript = String(pkg.scripts?.test ?? "").trim();
+        const isFastNonInteractiveTest =
+          /^(?:node\s+--test\b|npx\s+vitest\s+run\b|vitest\s+run\b)/i.test(testScript) &&
+          !/\b(watch|dev|serve)\b/i.test(testScript);
+        if (isFastNonInteractiveTest) {
+          cmds.push("npm test");
+        }
+      }
+    } catch {
+      // ignore invalid package.json here (JSON check below will report syntax errors if modified)
+    }
+  }
+
   // 3. Targeted Python tests (pytest / unittest)
   if (hasPy && cmds.length === 0) {
     const candidatePyTests = new Set<string>();

@@ -194,9 +194,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className={`flex h-11 items-center justify-between ${isMacElectron ? "pl-[76px] pr-3.5" : "px-3.5"} ${isElectron ? "electron-drag" : ""}`}>
         <button
           onClick={() => onSelectView("chat")}
-          className={`text-[15px] font-bold tracking-tight text-zinc-900 cursor-pointer ${isElectron ? "electron-no-drag" : ""}`}
+          className={`text-[14px] font-bold tracking-tight text-[var(--dc-text)] cursor-pointer ${isElectron ? "electron-no-drag" : ""}`}
         >
-          dan<span className="text-blue-600">coder</span>
+          dan<span className="text-[var(--dc-brand)]">coder</span>
         </button>
         <div className={`flex items-center gap-0.5 ${isElectron ? "electron-no-drag" : ""}`}>
           <Popover open={showNotifPopover} onOpenChange={setShowNotifPopover}>
@@ -204,13 +204,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <PopoverTrigger asChild>
                 <button
                   type="button"
-                  className={`relative flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer outline-none ${
-                    showNotifPopover ? "bg-[var(--dc-hover)] text-zinc-900" : ""
+                  className={`relative flex h-7 w-7 items-center justify-center rounded-lg text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer outline-none ${
+                    showNotifPopover ? "bg-[var(--dc-active)] text-[var(--dc-text)]" : ""
                   }`}
                 >
                   <Bell className="h-3.5 w-3.5" />
                   {unreadCount > 0 && (
-                    <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-blue-600 ring-2 ring-[var(--dc-sidebar)]" />
+                    <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-[var(--dc-brand)] ring-2 ring-[var(--dc-sidebar)]" />
                   )}
                 </button>
               </PopoverTrigger>
@@ -218,10 +218,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
             <PopoverContent align="start" className="w-76 p-0 overflow-hidden">
               <div className="flex items-center justify-between border-b border-[var(--dc-border)] px-3.5 py-2.5">
-                <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-zinc-900">
+                <div className="flex items-center gap-1.5 text-[13px] font-medium text-[var(--dc-text)]">
                   <span>通知</span>
                   {unreadCount > 0 && (
-                    <span className="rounded-full bg-blue-50 px-1.5 py-0.5 text-[10.5px] font-medium text-blue-600">
+                    <span className="rounded-full bg-[var(--dc-brand-soft)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--dc-brand-ink)]">
                       {unreadCount}
                     </span>
                   )}
@@ -231,7 +231,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     onMarkAllRead();
                   }}
                   disabled={unreadCount === 0}
-                  className="inline-flex items-center gap-1 text-[11.5px] text-blue-600 hover:text-blue-700 disabled:text-zinc-300 cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[12px] text-[var(--dc-brand)] hover:opacity-80 disabled:text-[var(--dc-subtle)] cursor-pointer"
                 >
                   <CheckCheck className="h-3.5 w-3.5" />
                   <span>全部已读</span>
@@ -239,7 +239,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </div>
               <div className="max-h-72 overflow-y-auto p-1.5">
                 {notifications.length === 0 ? (
-                  <div className="px-3 py-6 text-center text-[12px] text-zinc-400">暂无通知</div>
+                  <div className="px-3 py-6 text-center text-[12px] text-[var(--dc-muted)]">暂无通知</div>
                 ) : (
                   notifications.map((n) => (
                     <div
@@ -251,28 +251,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         }
                       }}
                       className={`rounded-xl px-3 py-2 text-left transition-colors ${
-                        n.taskId ? "cursor-pointer hover:bg-zinc-50" : ""
-                      } ${!n.read ? "bg-blue-50/40" : ""}`}
+                        n.taskId ? "cursor-pointer hover:bg-[var(--dc-hover)]" : ""
+                      } ${!n.read ? "bg-[var(--dc-brand-soft)]" : ""}`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-1.5">
                           <span
                             className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                               n.level === "error"
-                                ? "bg-rose-500"
+                                ? "bg-[var(--dc-er)]"
                                 : n.level === "success"
-                                  ? "bg-emerald-500"
-                                  : "bg-blue-500"
+                                  ? "bg-[var(--dc-ok)]"
+                                  : "bg-[var(--dc-brand)]"
                             }`}
                           />
-                          <span className="truncate text-[12px] font-medium text-zinc-800">{n.title}</span>
+                          <span className="truncate text-[12px] font-medium text-[var(--dc-text)]">{n.title}</span>
                         </div>
-                        <span className="shrink-0 text-[10.5px] text-zinc-400">
+                        <span className="shrink-0 text-[11px] text-[var(--dc-muted)]">
                           {formatRelTime(n.createdAt)}
                         </span>
                       </div>
                       {n.body && (
-                        <div className="mt-0.5 pl-3 text-[11.5px] text-zinc-500 line-clamp-2">{n.body}</div>
+                        <div className="mt-0.5 pl-3 text-[12px] text-[var(--dc-muted)] line-clamp-2">{n.body}</div>
                       )}
                     </div>
                   ))
@@ -284,7 +284,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <Hint label="收起侧边栏">
             <button
               onClick={onCollapse}
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
             >
               <ChevronLeft className="h-4 w-4" />
             </button>
@@ -296,13 +296,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
       <div className="flex items-center gap-1.5 px-3 pb-2.5">
         <button
           onClick={onOpenCommandPalette}
-          className="flex h-8 min-w-0 flex-1 items-center justify-between rounded-xl border border-[var(--dc-border)] bg-white px-2.5 text-[12.5px] text-zinc-400 shadow-[var(--dc-shadow-sm)] hover:border-[var(--dc-border-strong)] cursor-pointer"
+          className="flex h-8 min-w-0 flex-1 items-center justify-between rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2.5 text-[12px] text-[var(--dc-muted)] shadow-[var(--dc-shadow-sm)] hover:border-[var(--dc-border-strong)] hover:text-[var(--dc-text-2)] cursor-pointer"
         >
           <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
             <Search className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">搜索聊天</span>
           </span>
-          <span className="ml-1 shrink-0 rounded-md bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+          <span className="ml-1 shrink-0 rounded-md bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--dc-muted)]">
             Ctrl+K
           </span>
         </button>
@@ -310,7 +310,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <Hint label="新建对话">
           <button
             onClick={() => onNewSession()}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--dc-border)] bg-white text-zinc-600 shadow-[var(--dc-shadow-sm)] hover:border-[var(--dc-border-strong)] hover:text-zinc-900 cursor-pointer"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] text-[var(--dc-text-2)] shadow-[var(--dc-shadow-sm)] hover:border-[var(--dc-border-strong)] hover:text-[var(--dc-text)] cursor-pointer"
           >
             <Plus className="h-4 w-4" />
           </button>
@@ -323,41 +323,41 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onClick={() => onSelectView("schedules")}
           className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-all cursor-pointer ${
             activeView === "schedules"
-              ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/70"
-              : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900"
+              ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-[var(--dc-shadow-sm)] ring-1 ring-[var(--dc-border)]"
+              : "text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
           }`}
         >
-          <CalendarClock className="h-4 w-4 text-zinc-500" />
+          <CalendarClock className="h-4 w-4 text-[var(--dc-muted)]" />
           <span>定时任务</span>
         </button>
         <button
           onClick={() => onSelectView("mobile")}
           className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-all cursor-pointer ${
             activeView === "mobile"
-              ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/70"
-              : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900"
+              ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-[var(--dc-shadow-sm)] ring-1 ring-[var(--dc-border)]"
+              : "text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
           }`}
         >
-          <Smartphone className="h-4 w-4 text-zinc-500" />
+          <Smartphone className="h-4 w-4 text-[var(--dc-muted)]" />
           <span>手机连接</span>
         </button>
         <button
           onClick={() => onSelectView("connectors")}
           className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-all cursor-pointer ${
             activeView === "connectors"
-              ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/70"
-              : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900"
+              ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-[var(--dc-shadow-sm)] ring-1 ring-[var(--dc-border)]"
+              : "text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
           }`}
         >
-          <Store className="h-4 w-4 text-zinc-500" />
+          <Store className="h-4 w-4 text-[var(--dc-muted)]" />
           <span>技能·连接器</span>
         </button>
         {useUIStore((s) => s.experimentalWorkflows) && (
           <button
             onClick={() => onSelectView("workflows")}
-            className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-all cursor-pointer ${activeView === "workflows" ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/70" : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900"}`}
+            className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-all cursor-pointer ${activeView === "workflows" ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-[var(--dc-shadow-sm)] ring-1 ring-[var(--dc-border)]" : "text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"}`}
           >
-            <Workflow className="h-4 w-4 text-zinc-500" />
+            <Workflow className="h-4 w-4 text-[var(--dc-muted)]" />
             <span>节点编排</span>
           </button>
         )}
@@ -366,11 +366,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Projects & Sessions */}
       <div className="flex-1 overflow-y-auto px-2">
         <div className="flex items-center justify-between px-2.5 pb-1.5">
-          <span className="text-[11px] font-medium text-zinc-400">项目</span>
+          <span className="text-[11px] font-medium text-[var(--dc-muted)]">项目</span>
           <button
             onClick={onAddWorkspace}
             title="添加项目文件夹"
-            className="rounded p-0.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-800 cursor-pointer"
+            className="rounded p-0.5 text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" />
           </button>
@@ -389,7 +389,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 value={sessionFilter}
                 onChange={(e) => setSessionFilter(e.target.value)}
                 placeholder="筛选全部项目会话..."
-                className="min-w-0 flex-1 bg-transparent text-[11.5px] text-[var(--dc-text)] outline-none placeholder:text-[var(--dc-subtle)]"
+                className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--dc-text)] outline-none placeholder:text-[var(--dc-subtle)]"
               />
               {sessionFilter && (
                 <button
@@ -437,26 +437,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       onSwitchWorkspace(ws.path);
                     }
                   }}
-                  className={`group relative flex items-center justify-between rounded-lg px-2 py-1.5 text-[12.5px] transition-all cursor-pointer ${
+                  className={`group relative flex items-center justify-between rounded-lg px-2 py-1.5 text-[13px] transition-all cursor-pointer ${
                     isActiveWs
-                      ? "bg-zinc-200/60 font-semibold text-zinc-900"
-                      : "font-medium text-zinc-700 hover:bg-zinc-200/45 hover:text-zinc-900"
+                      ? "bg-[var(--dc-active)] font-semibold text-[var(--dc-text)]"
+                      : "font-medium text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
                   }`}
                 >
                   <span className="inline-flex min-w-0 items-center gap-1.5">
                     {isActiveWs ? (
-                      <FolderOpen className="h-3.5 w-3.5 shrink-0 text-zinc-700" />
+                      <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--dc-text-2)]" />
                     ) : (
-                      <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                      <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--dc-muted)]" />
                     )}
                     <span className="truncate" title={ws.path}>
                       {ws.name}
                     </span>
                     {ws.pinned && (
-                      <Pin className="h-3 w-3 shrink-0 text-zinc-400" />
+                      <Pin className="h-3 w-3 shrink-0 text-[var(--dc-muted)]" />
                     )}
                     {wsSessions.length > 0 && isFolded && (
-                      <ChevronRight className="h-3 w-3 shrink-0 text-zinc-400" />
+                      <ChevronRight className="h-3 w-3 shrink-0 text-[var(--dc-muted)]" />
                     )}
                   </span>
                   <div
@@ -464,7 +464,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     onClick={(e) => e.stopPropagation()}
                   >
                     {wsSessions.length > 0 && (
-                      <span className={`font-mono text-[11px] tabular-nums text-zinc-400 ${menuOpen ? "hidden" : "group-hover:hidden"}`}>
+                      <span className={`font-mono text-[11px] tabular-nums text-[var(--dc-muted)] ${menuOpen ? "hidden" : "group-hover:hidden"}`}>
                         {wsSessions.length}
                       </span>
                     )}
@@ -476,8 +476,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         <button
                           type="button"
                           title="项目更多操作"
-                          className={`rounded p-0.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-800 cursor-pointer outline-none ${
-                            menuOpen ? "inline-flex bg-zinc-200/70 text-zinc-800" : "hidden group-hover:inline-flex"
+                          className={`rounded p-0.5 text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer outline-none ${
+                            menuOpen ? "inline-flex bg-[var(--dc-active)] text-[var(--dc-text)]" : "hidden group-hover:inline-flex"
                           }`}
                         >
                           <MoreHorizontal className="h-3.5 w-3.5" />
@@ -485,40 +485,40 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="start" side="bottom" sideOffset={4} className="w-52">
                         <DropdownMenuItem onSelect={() => onNewSession(ws.path)}>
-                          <SquarePen className="h-3.5 w-3.5 text-zinc-500" />
+                          <SquarePen className="h-3.5 w-3.5 text-[var(--dc-muted)]" />
                           <span>新建对话</span>
                         </DropdownMenuItem>
                         {!isActiveWs && (
                           <DropdownMenuItem onSelect={() => onSwitchWorkspace(ws.path)}>
-                            <FolderOpen className="h-3.5 w-3.5 text-zinc-500" />
+                            <FolderOpen className="h-3.5 w-3.5 text-[var(--dc-muted)]" />
                             <span>设为当前工作区</span>
                           </DropdownMenuItem>
                         )}
                         <DropdownMenuItem onSelect={() => onPinWorkspace(ws.path)}>
                           {ws.pinned ? (
                             <>
-                              <PinOff className="h-3.5 w-3.5 text-zinc-500" />
+                              <PinOff className="h-3.5 w-3.5 text-[var(--dc-muted)]" />
                               <span>取消置顶</span>
                             </>
                           ) : (
                             <>
-                              <Pin className="h-3.5 w-3.5 text-zinc-500" />
+                              <Pin className="h-3.5 w-3.5 text-[var(--dc-muted)]" />
                               <span>置顶</span>
                             </>
                           )}
                         </DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => void openInExplorer(ws.path)}>
-                          <FolderOpen className="h-3.5 w-3.5 text-zinc-500" />
+                          <FolderOpen className="h-3.5 w-3.5 text-[var(--dc-muted)]" />
                           <span>在文件资源管理器中打开</span>
                         </DropdownMenuItem>
                         <DropdownMenuItem onSelect={() => { navigator.clipboard?.writeText(ws.path); }}>
-                          <Copy className="h-3.5 w-3.5 text-zinc-500" />
+                          <Copy className="h-3.5 w-3.5 text-[var(--dc-muted)]" />
                           <span>复制路径</span>
                         </DropdownMenuItem>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem
                           onSelect={() => onRemoveWorkspace(ws.path)}
-                          className="text-rose-600 focus:bg-rose-50 focus:text-rose-700"
+                          className="text-[var(--dc-er)] focus:bg-[var(--dc-er-soft)] focus:text-[var(--dc-er-ink)]"
                         >
                           <EyeOff className="h-3.5 w-3.5" />
                           <span>从侧边栏隐藏</span>
@@ -528,7 +528,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     <button
                       onClick={() => onNewSession(ws.path)}
                       title={`在 ${ws.name} 新建对话`}
-                      className="hidden rounded p-0.5 text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-800 group-hover:inline-flex cursor-pointer"
+                      className="hidden rounded p-0.5 text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] group-hover:inline-flex cursor-pointer"
                     >
                       <SquarePen className="h-3.5 w-3.5" />
                     </button>
@@ -564,12 +564,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             }}
                             className={`group relative flex w-full items-center justify-between gap-1.5 rounded-lg py-1.5 pl-3 pr-2 text-left transition-all cursor-pointer ${
                               isActive
-                                ? "bg-white text-zinc-900 font-medium shadow-2xs ring-1 ring-zinc-200/70"
-                                : "text-zinc-600 hover:bg-[var(--dc-hover)] hover:text-zinc-900"
+                                ? "bg-[var(--dc-surface)] text-[var(--dc-text)] font-medium shadow-[var(--dc-shadow-sm)] ring-1 ring-[var(--dc-border)]"
+                                : "text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
                             }`}
                           >
                             {isActive && (
-                              <span className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r-full bg-blue-600" />
+                              <span className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r-full bg-[var(--dc-brand)]" />
                             )}
                             {isRenaming ? (
                               <input
@@ -583,7 +583,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                   if (e.key === "Enter") submitRename();
                                   if (e.key === "Escape") setRenamingSessionId(null);
                                 }}
-                                className="flex-1 min-w-0 rounded border border-blue-400 bg-white px-1.5 py-0.5 text-[12px] text-zinc-900 outline-none"
+                                className="flex-1 min-w-0 rounded border border-[var(--dc-brand-border)] bg-[var(--dc-surface)] px-1.5 py-0.5 text-[12px] text-[var(--dc-text)] outline-none"
                               />
                             ) : (
                               <>
@@ -593,11 +593,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                   ) : isRunning ? (
                                     <StatusDot tone="brand" pulse title="后台执行中" />
                                   ) : isPinned ? (
-                                    <Pin className="h-3 w-3 shrink-0 text-blue-500" />
+                                    <Pin className="h-3 w-3 shrink-0 text-[var(--dc-brand)]" />
                                   ) : null}
-                                  <span className="truncate text-[12.5px]">{s.preview}</span>
+                                  <span className="truncate text-[13px]">{s.preview}</span>
                                 </span>
-                                <span className={`shrink-0 text-[11px] tabular-nums text-zinc-400 ${isMenuOpen ? "hidden" : "group-hover:hidden"}`}>
+                                <span className={`shrink-0 text-[11px] tabular-nums text-[var(--dc-muted)] ${isMenuOpen ? "hidden" : "group-hover:hidden"}`}>
                                   {formatRelTime(s.createdAt)}
                                 </span>
                                 <div
@@ -613,8 +613,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                         type="button"
                                         className={`flex h-5 w-5 items-center justify-center rounded-md cursor-pointer outline-none ${
                                           isMenuOpen
-                                            ? "bg-zinc-200/70 text-zinc-900"
-                                            : "text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-800"
+                                            ? "bg-[var(--dc-active)] text-[var(--dc-text)]"
+                                            : "text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
                                         }`}
                                       >
                                         <MoreHorizontal className="h-3.5 w-3.5" />
@@ -624,12 +624,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                       <DropdownMenuItem onSelect={() => togglePinSession(s.sessionId)}>
                                         {isPinned ? (
                                           <>
-                                            <PinOff className="h-3.5 w-3.5 text-zinc-500" />
+                                            <PinOff className="h-3.5 w-3.5 text-[var(--dc-muted)]" />
                                             <span>取消置顶</span>
                                           </>
                                         ) : (
                                           <>
-                                            <Pin className="h-3.5 w-3.5 text-zinc-500" />
+                                            <Pin className="h-3.5 w-3.5 text-[var(--dc-muted)]" />
                                             <span>置顶对话</span>
                                           </>
                                         )}
@@ -640,7 +640,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                           setRenamingSessionId(s.sessionId);
                                         }}
                                       >
-                                        <Pencil className="h-3.5 w-3.5 text-zinc-500" />
+                                        <Pencil className="h-3.5 w-3.5 text-[var(--dc-muted)]" />
                                         <span>重命名</span>
                                       </DropdownMenuItem>
                                       <DropdownMenuItem
@@ -670,7 +670,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                             }
                                           }}
                                         >
-                                          <Download className="h-3.5 w-3.5 text-zinc-500" />
+                                          <Download className="h-3.5 w-3.5 text-[var(--dc-muted)]" />
                                           <span>导出 Markdown</span>
                                         </DropdownMenuItem>
                                         <DropdownMenuItem
@@ -678,13 +678,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                             navigator.clipboard?.writeText(s.sessionId);
                                           }}
                                         >
-                                          <Copy className="h-3.5 w-3.5 text-zinc-500" />
+                                          <Copy className="h-3.5 w-3.5 text-[var(--dc-muted)]" />
                                           <span>复制 ID</span>
                                         </DropdownMenuItem>
                                         <DropdownMenuSeparator />
                                         <DropdownMenuItem
                                           onSelect={() => setPendingDeleteSession(s)}
-                                          className="text-rose-600 focus:bg-rose-50 focus:text-rose-700"
+                                          className="text-[var(--dc-er)] focus:bg-[var(--dc-er-soft)] focus:text-[var(--dc-er-ink)]"
                                         >
                                         <Trash2 className="h-3.5 w-3.5" />
                                         <span>删除会话</span>
@@ -706,20 +706,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {/* Footer Settings */}
-      <div className="flex items-center justify-between border-t border-[#EAEAEA] px-3 py-2.5">
+      <div className="flex items-center justify-between border-t border-[var(--dc-border)] px-3 py-2.5">
         <button
           onClick={() => onSelectView("settings")}
           className={`inline-flex items-center gap-2 rounded-lg px-2.5 py-1 text-[13px] transition-all cursor-pointer ${
             activeView === "settings"
-              ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/70"
-              : "text-zinc-600 hover:bg-zinc-200/45 hover:text-zinc-900"
+              ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-[var(--dc-shadow-sm)] ring-1 ring-[var(--dc-border)]"
+              : "text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
           }`}
         >
-          <Settings className="h-4 w-4 text-zinc-500" />
+          <Settings className="h-4 w-4 text-[var(--dc-muted)]" />
           <span>设置</span>
         </button>
-        <span className="rounded-md bg-zinc-200/50 px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-500">
-          v0.2.2
+        <span className="rounded-md bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--dc-muted)]">
+          v0.2.8
         </span>
       </div>
       <ConfirmModal
@@ -736,11 +736,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           }
         }}
       >
-        <p className="text-[13px] leading-relaxed text-zinc-600">
+        <p className="text-[13px] leading-relaxed text-[var(--dc-text-2)]">
           删除后将永久移除该会话的历史对话记录，无法恢复：
         </p>
         {pendingDeleteSession && (
-          <div className="mt-3 rounded-xl border border-zinc-200 bg-[#FAFAFA] px-3 py-2 text-[12.5px] text-zinc-800 break-words">
+          <div className="mt-3 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-2 text-[12px] text-[var(--dc-text)] break-words">
             {pendingDeleteSession.preview || pendingDeleteSession.sessionId}
           </div>
         )}

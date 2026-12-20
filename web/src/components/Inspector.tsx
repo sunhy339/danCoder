@@ -77,7 +77,7 @@ function renderFileTypeIcon(fileName: string): React.ReactNode {
     case "ts":
     case "tsx":
       return (
-        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] bg-blue-50 font-mono text-[8.5px] font-bold tracking-tighter text-blue-600">
+        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] bg-[var(--dc-brand-soft)] font-mono text-[9px] font-bold tracking-tighter text-[var(--dc-brand-ink)]">
           TS
         </span>
       );
@@ -86,41 +86,41 @@ function renderFileTypeIcon(fileName: string): React.ReactNode {
     case "mjs":
     case "cjs":
       return (
-        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] bg-amber-50 font-mono text-[8.5px] font-bold tracking-tighter text-amber-600">
+        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] bg-[var(--dc-wn-soft)] font-mono text-[9px] font-bold tracking-tighter text-[var(--dc-wn-ink)]">
           JS
         </span>
       );
     case "json":
       return (
-        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center font-mono text-[11px] font-semibold text-orange-500">
+        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center font-mono text-[11px] font-semibold text-[var(--dc-wn)]">
           {"{}"}
         </span>
       );
     case "py":
       return (
-        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] bg-emerald-50 font-mono text-[8.5px] font-bold tracking-tighter text-emerald-600">
+        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] bg-[var(--dc-ok-soft)] font-mono text-[9px] font-bold tracking-tighter text-[var(--dc-ok-ink)]">
           PY
         </span>
       );
     case "css":
     case "scss":
       return (
-        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] bg-sky-50 font-mono text-[8.5px] font-bold tracking-tighter text-sky-600">
+        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[3px] bg-[var(--dc-info-soft)] font-mono text-[9px] font-bold tracking-tighter text-[var(--dc-info-ink)]">
           #
         </span>
       );
     case "html":
     case "htm":
       return (
-        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center font-mono text-[10px] font-bold text-orange-500">
+        <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center font-mono text-[10px] font-bold text-[var(--dc-wn)]">
           &lt;&gt;
         </span>
       );
     case "md":
     case "markdown":
-      return <FileText className="h-3.5 w-3.5 shrink-0 text-zinc-500" />;
+      return <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--dc-muted)]" />;
     default:
-      return <FileText className="h-3.5 w-3.5 shrink-0 text-zinc-400" />;
+      return <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--dc-subtle)]" />;
   }
 }
 
@@ -463,8 +463,8 @@ export const Inspector: React.FC<InspectorProps> = ({
             style={{ paddingLeft: `${8 + depth * 16}px` }}
             className={`group flex items-center justify-between rounded-md py-[5px] pr-2 text-[13px] cursor-pointer outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--dc-brand-border)] ${
               isCurrent
-                ? "bg-zinc-100 font-medium text-zinc-900"
-                : "text-zinc-700 hover:bg-zinc-100/90"
+                ? "bg-[var(--dc-active)] font-medium text-[var(--dc-text)]"
+                : "text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
             }`}
             onFocus={() => setTreeFocusedPath(ent.path)}
             onKeyDown={(e) => handleTreeKeyDown(e, { path: ent.path, depth, isDir: ent.isDir, expanded: isOpen })}
@@ -486,9 +486,9 @@ export const Inspector: React.FC<InspectorProps> = ({
             <div className="flex min-w-0 items-center gap-2">
               {ent.isDir ? (
                 isOpen ? (
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--dc-muted)]" />
                 ) : (
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--dc-muted)]" />
                 )
               ) : (
                 renderFileTypeIcon(ent.name)
@@ -503,7 +503,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                     e.stopPropagation();
                     openPreviewInBrowser(ent.path);
                   }}
-                  className="hidden rounded border border-zinc-200 bg-white px-1.5 py-0.5 text-[10px] text-orange-600 hover:bg-orange-50 group-hover:inline-block cursor-pointer"
+                  className="hidden rounded border border-[var(--dc-wn-border)] bg-[var(--dc-surface)] px-1.5 py-0.5 text-[11px] text-[var(--dc-wn-ink)] hover:bg-[var(--dc-wn-soft)] group-hover:inline-block cursor-pointer"
                 >
                   预览
                 </button>
@@ -514,7 +514,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                   e.stopPropagation();
                   onAttachFile(ent.isDir ? `${ent.path}/` : ent.path);
                 }}
-                className="hidden rounded border border-zinc-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-blue-600 hover:bg-blue-600 hover:text-white group-hover:inline-block cursor-pointer"
+                className="hidden rounded border border-[var(--dc-border)] bg-[var(--dc-surface)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--dc-brand)] hover:bg-[var(--dc-brand)] hover:text-[var(--dc-accent-fg)] group-hover:inline-block cursor-pointer"
               >
                 @
               </button>
@@ -524,7 +524,7 @@ export const Inspector: React.FC<InspectorProps> = ({
             <div className="relative">
               <span
                 style={{ left: `${14 + depth * 16}px` }}
-                className="pointer-events-none absolute top-0 bottom-0 w-px bg-zinc-200/75"
+                className="pointer-events-none absolute top-0 bottom-0 w-px bg-[var(--dc-border)]"
               />
               {renderTree(ent.path, depth + 1, highlightPath)}
             </div>
@@ -539,28 +539,28 @@ export const Inspector: React.FC<InspectorProps> = ({
   const renderTabIcon = (ot: OpenWorkbenchTab) => {
     switch (ot.kind) {
       case "files":
-        return <Folder className="h-3.5 w-3.5 text-zinc-500" />;
+        return <Folder className="h-3.5 w-3.5 text-[var(--dc-muted)]" />;
       case "browser":
-        return <Globe className="h-3.5 w-3.5 text-zinc-500" />;
+        return <Globe className="h-3.5 w-3.5 text-[var(--dc-muted)]" />;
       case "review":
-        return <GitCompare className="h-3.5 w-3.5 text-emerald-600" />;
+        return <GitCompare className="h-3.5 w-3.5 text-[var(--dc-ok)]" />;
       case "side_chat":
-        return <MessageSquare className="h-3.5 w-3.5 text-blue-600" />;
+        return <MessageSquare className="h-3.5 w-3.5 text-[var(--dc-brand)]" />;
       case "workflow":
-        return <Workflow className="h-3.5 w-3.5 text-indigo-600" />;
+        return <Workflow className="h-3.5 w-3.5 text-[var(--dc-info)]" />;
       case "terminal":
-        return <Terminal className="h-3.5 w-3.5 text-zinc-500" />;
+        return <Terminal className="h-3.5 w-3.5 text-[var(--dc-muted)]" />;
       default: {
         const badge = getFileBadge(ot.path, ot.kind);
-        return <span className={`font-mono text-[10px] font-bold ${badge.colorClass}`}>{badge.label}</span>;
+        return <span className={`font-mono text-[11px] font-bold ${badge.colorClass}`}>{badge.label}</span>;
       }
     }
   };
 
   return (
-    <aside className="relative flex h-full w-full flex-col bg-white">
+    <aside className="relative flex h-full w-full flex-col bg-[var(--dc-bg)]">
       {/* Fully Dynamic Closeable Multi-Tab Bar — exact h-11 alignment */}
-      <div className={`flex h-11 shrink-0 items-center border-b border-[#EAEAEA] bg-[#FAFAFA] pl-2 ${isElectron ? (isMacElectron ? "electron-drag pr-2" : "electron-drag pr-[152px]") : "pr-2"}`}>
+      <div className={`flex h-11 shrink-0 items-center border-b border-[var(--dc-border)] bg-[var(--dc-surface-2)] pl-2 ${isElectron ? (isMacElectron ? "electron-drag pr-2" : "electron-drag pr-[152px]") : "pr-2"}`}>
         <div className={`no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto ${isElectron ? "electron-no-drag" : ""}`}>
           {openTabs.map((ot) => {
             const isAct = currentOpenTab?.id === ot.id;
@@ -571,8 +571,8 @@ export const Inspector: React.FC<InspectorProps> = ({
                 onClick={() => setActiveTab(ot.id)}
                 className={`group inline-flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1 text-[12px] transition-colors cursor-pointer ${
                   isAct
-                    ? "bg-white font-medium text-zinc-900 shadow-[var(--dc-shadow-sm)] ring-1 ring-[var(--dc-border)]"
-                    : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-800"
+                    ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-[var(--dc-shadow-sm)] ring-1 ring-[var(--dc-border)]"
+                    : "text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
                 }`}
               >
                 {renderTabIcon(ot)}
@@ -583,7 +583,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                     onCloseTab(ot.id);
                   }}
                   title="关闭标签页"
-                  className={`rounded p-0.5 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 cursor-pointer ${
+                  className={`rounded p-0.5 text-[var(--dc-muted)] hover:bg-[var(--dc-active)] hover:text-[var(--dc-text)] cursor-pointer ${
                     isAct ? "opacity-100" : "opacity-0 group-hover:opacity-100"
                   }`}
                 >
@@ -601,7 +601,7 @@ export const Inspector: React.FC<InspectorProps> = ({
               type="button"
               title="在右侧栏打开节点编排（与当前对话联动）"
               onClick={() => openSingletonTab("workflow", "节点编排")}
-              className={`rounded-md p-1.5 cursor-pointer outline-none ${activeTab === "workflow" ? "bg-indigo-50 text-indigo-600" : "text-zinc-500 hover:bg-zinc-200/70 hover:text-indigo-600"}`}
+              className={`rounded-md p-1.5 cursor-pointer outline-none ${activeTab === "workflow" ? "bg-[var(--dc-brand-soft)] text-[var(--dc-brand-ink)]" : "text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-brand)]"}`}
             >
               <Workflow className="h-3.5 w-3.5" />
             </button>
@@ -611,7 +611,7 @@ export const Inspector: React.FC<InspectorProps> = ({
               <button
                 type="button"
                 title="新建工作台标签页"
-                className={`rounded-md p-1.5 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-900 cursor-pointer outline-none ${showPlusMenu ? "bg-zinc-200/70 text-zinc-900" : ""}`}
+                className={`rounded-md p-1.5 text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer outline-none ${showPlusMenu ? "bg-[var(--dc-active)] text-[var(--dc-text)]" : ""}`}
               >
                 <Plus className="h-4 w-4" />
               </button>
@@ -619,12 +619,12 @@ export const Inspector: React.FC<InspectorProps> = ({
             <DropdownMenuContent align="end" side="bottom" sideOffset={6} className="w-56">
               {experimentalWorkflows && (
                 <DropdownMenuItem onSelect={() => openSingletonTab("workflow", "节点编排")} className="justify-between">
-                  <span className="inline-flex items-center gap-2.5"><Workflow className="h-4 w-4 text-indigo-600" /><span>节点编排（联动对话）</span></span>
+                  <span className="inline-flex items-center gap-2.5"><Workflow className="h-4 w-4 text-[var(--dc-brand)]" /><span>节点编排（联动对话）</span></span>
                 </DropdownMenuItem>
               )}
               <DropdownMenuItem onSelect={() => openSingletonTab("side_chat", "侧边聊天")} className="justify-between">
                 <span className="inline-flex items-center gap-2.5">
-                  <MessageSquare className="h-4 w-4 text-zinc-500" />
+                  <MessageSquare className="h-4 w-4 text-[var(--dc-muted)]" />
                   <span>侧边聊天</span>
                 </span>
               </DropdownMenuItem>
@@ -634,35 +634,35 @@ export const Inspector: React.FC<InspectorProps> = ({
                 className="justify-between"
               >
                 <span className="inline-flex items-center gap-2.5">
-                  <GitCompare className="h-4 w-4 text-zinc-500" />
+                  <GitCompare className="h-4 w-4 text-[var(--dc-muted)]" />
                   <span>审查</span>
                 </span>
                 {!isGitRepo ? (
-                  <span className="text-[11px] text-zinc-400">不是 Git 仓库</span>
+                  <span className="text-[11px] text-[var(--dc-muted)]">不是 Git 仓库</span>
                 ) : (
-                  <span className="font-mono text-[11px] text-zinc-400">{gitChanges.length}</span>
+                  <span className="font-mono text-[11px] text-[var(--dc-muted)]">{gitChanges.length}</span>
                 )}
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => openNewTerminalTab()} className="justify-between">
                 <span className="inline-flex items-center gap-2.5">
-                  <Terminal className="h-4 w-4 text-zinc-500" />
+                  <Terminal className="h-4 w-4 text-[var(--dc-muted)]" />
                   <span>终端</span>
                 </span>
-                <span className="font-mono text-[11px] text-zinc-400">Ctrl+`</span>
+                <span className="font-mono text-[11px] text-[var(--dc-muted)]">Ctrl+`</span>
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => openNewBrowserTab()} className="justify-between">
                 <span className="inline-flex items-center gap-2.5">
-                  <Globe className="h-4 w-4 text-zinc-500" />
+                  <Globe className="h-4 w-4 text-[var(--dc-muted)]" />
                   <span>浏览器</span>
                 </span>
-                <span className="font-mono text-[11px] text-zinc-400">Ctrl+T</span>
+                <span className="font-mono text-[11px] text-[var(--dc-muted)]">Ctrl+T</span>
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => openSingletonTab("files", "文件")} className="justify-between">
                 <span className="inline-flex items-center gap-2.5">
-                  <Folder className="h-4 w-4 text-zinc-500" />
+                  <Folder className="h-4 w-4 text-[var(--dc-muted)]" />
                   <span>文件</span>
                 </span>
-                <span className="font-mono text-[11px] text-zinc-400">Ctrl+P</span>
+                <span className="font-mono text-[11px] text-[var(--dc-muted)]">Ctrl+P</span>
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -692,17 +692,17 @@ export const Inspector: React.FC<InspectorProps> = ({
             </div>
           ))}
         {!currentOpenTab ? (
-          <div className="flex h-full flex-col items-center justify-center p-6 text-center text-zinc-400">
-            <div className="text-[13px] text-zinc-500">右侧工作台已清空</div>
+          <div className="flex h-full flex-col items-center justify-center p-6 text-center text-[var(--dc-muted)]">
+            <div className="text-[13px] text-[var(--dc-text-2)]">右侧工作台已清空</div>
             <button
               onClick={() => openSingletonTab("files", "文件")}
-              className="mt-2 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-[12px] text-zinc-700 hover:bg-zinc-50 cursor-pointer"
+              className="mt-2 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1.5 text-[12px] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
             >
               打开文件树
             </button>
           </div>
         ) : currentOpenTab.kind === "browser" ? null : currentOpenTab.kind === "terminal" ? (
-          <Suspense fallback={<div className="flex h-full items-center justify-center text-[12px] text-zinc-400">加载终端中...</div>}>
+          <Suspense fallback={<div className="flex h-full items-center justify-center text-[12px] text-[var(--dc-muted)]">加载终端中...</div>}>
             <TerminalDrawer
               embedded
               workspaceRoot={state.workspaceRoot}
@@ -755,24 +755,24 @@ export const Inspector: React.FC<InspectorProps> = ({
             const isDirty = draft !== undefined && draft !== currentOpenTab.content;
             const segments = currentOpenTab.path.split(/[\\/]/).filter(Boolean);
             return (
-              <div className="flex h-full flex-col bg-white">
+              <div className="flex h-full flex-col bg-[var(--dc-bg)]">
                 {/* File Breadcrumb & Action Bar */}
-                <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[#EFEFEF] px-4 text-[12.5px]">
-                  <div className="flex min-w-0 items-center gap-1 text-zinc-500">
+                <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-[var(--dc-border)] px-4 text-[12px]">
+                  <div className="flex min-w-0 items-center gap-1 text-[var(--dc-muted)]">
                     <span className="shrink-0">{wsName}</span>
                     {segments.map((seg, idx) => (
                       <React.Fragment key={idx}>
-                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-300" />
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--dc-subtle)]" />
                         <span
                           className={
                             idx === segments.length - 1
-                              ? "inline-flex items-center gap-1.5 truncate font-medium text-zinc-900"
-                              : "truncate text-zinc-500"
+                              ? "inline-flex items-center gap-1.5 truncate font-medium text-[var(--dc-text)]"
+                              : "truncate text-[var(--dc-muted)]"
                           }
                         >
                           <span className="truncate">{seg}</span>
                           {idx === segments.length - 1 && isDirty && (
-                            <span title="有未保存修改" className="h-2 w-2 shrink-0 rounded-full bg-amber-500" />
+                            <span title="有未保存修改" className="h-2 w-2 shrink-0 rounded-full bg-[var(--dc-wn)]" />
                           )}
                         </span>
                       </React.Fragment>
@@ -784,7 +784,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                         onClick={() => void saveEditedFile(currentOpenTab)}
                         disabled={savingFile || Boolean(currentOpenTab.truncated)}
                         title={currentOpenTab.truncated ? "文件超过 2MB，已禁用保存以防截断丢失" : "保存修改 (Ctrl+S)"}
-                        className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11.5px] font-medium text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded-lg bg-[var(--dc-brand)] px-2.5 py-1 text-[12px] font-medium text-[var(--dc-accent-fg)] hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                       >
                         {savingFile ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
                         <span>保存</span>
@@ -806,8 +806,8 @@ export const Inspector: React.FC<InspectorProps> = ({
                         title={mode === "edit" ? "退出编辑模式" : "直接编辑此文件 (Ctrl+S 保存)"}
                         className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[12px] transition-colors cursor-pointer disabled:opacity-50 ${
                           mode === "edit"
-                            ? "bg-zinc-900 font-medium text-white"
-                            : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+                            ? "bg-[var(--dc-accent)] font-medium text-[var(--dc-accent-fg)]"
+                            : "text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
                         }`}
                       >
                         {loadingFullFileId === currentOpenTab.id ? <Loader2 className="h-3 w-3 animate-spin" /> : <Pencil className="h-3 w-3" />}
@@ -817,7 +817,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                     {isHtml && (
                       <button
                         onClick={() => openPreviewInBrowser(currentOpenTab.path)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-orange-200 bg-orange-50 px-2 py-1 text-[11.5px] font-medium text-orange-700 hover:bg-orange-100 cursor-pointer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--dc-wn-border)] bg-[var(--dc-wn-soft)] px-2 py-1 text-[12px] font-medium text-[var(--dc-wn-ink)] hover:opacity-90 cursor-pointer"
                       >
                         <Globe className="h-3.5 w-3.5" /> 预览
                       </button>
@@ -830,8 +830,8 @@ export const Inspector: React.FC<InspectorProps> = ({
                       title={showFileDrawer ? "关闭浮动文件树" : "展开浮动文件树"}
                       className={`rounded-lg p-1.5 transition-colors cursor-pointer ${
                         showFileDrawer
-                          ? "bg-zinc-100 text-zinc-900 ring-1 ring-zinc-200/80"
-                          : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+                          ? "bg-[var(--dc-active)] text-[var(--dc-text)] ring-1 ring-[var(--dc-border)]"
+                          : "text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
                       }`}
                     >
                       <Folder className="h-3.5 w-3.5" />
@@ -843,7 +843,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                         openSingletonTab("files", "文件");
                       }}
                       title="隐藏代码预览，返回文件树"
-                      className="rounded-lg bg-zinc-100 p-1.5 text-zinc-700 ring-1 ring-zinc-200/80 hover:bg-zinc-200/70 hover:text-zinc-900 transition-colors cursor-pointer"
+                      className="rounded-lg bg-[var(--dc-surface-2)] p-1.5 text-[var(--dc-text-2)] ring-1 ring-[var(--dc-border)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] transition-colors cursor-pointer"
                     >
                       <PanelLeftClose className="h-3.5 w-3.5" />
                     </button>
@@ -858,8 +858,8 @@ export const Inspector: React.FC<InspectorProps> = ({
                         title={mode === "preview" ? "切换为源码" : "切换为富媒体预览"}
                         className={`rounded-lg p-1.5 transition-colors cursor-pointer ${
                           mode === "source"
-                            ? "bg-zinc-100 text-zinc-900 ring-1 ring-zinc-200/80"
-                            : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900"
+                            ? "bg-[var(--dc-active)] text-[var(--dc-text)] ring-1 ring-[var(--dc-border)]"
+                            : "text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
                         }`}
                       >
                         {mode === "preview" ? <Code2 className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
@@ -868,9 +868,9 @@ export const Inspector: React.FC<InspectorProps> = ({
                     <button
                       onClick={() => void openFileExternally("vscode", currentOpenTab.path)}
                       title="在 VS Code 中打开此文件"
-                      className="inline-flex items-center gap-1 rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1 text-[12px] text-zinc-700 hover:bg-zinc-50 hover:text-zinc-900 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2.5 py-1 text-[12px] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
                     >
-                      <ExternalLink className="h-3 w-3 text-blue-600" />
+                      <ExternalLink className="h-3 w-3 text-[var(--dc-brand)]" />
                       <span>打开</span>
                     </button>
                   </div>
@@ -884,17 +884,17 @@ export const Inspector: React.FC<InspectorProps> = ({
                   ) : mode === "edit" ? (
                     <div className="flex h-full flex-col overflow-hidden">
                       {currentOpenTab.truncated && (
-                        <div className="flex shrink-0 items-center gap-2 border-b border-amber-200 bg-amber-50 px-3.5 py-2 text-[12px] text-amber-800">
-                          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                        <div className="flex shrink-0 items-center gap-2 border-b border-[var(--dc-wn-border)] bg-[var(--dc-wn-soft)] px-3.5 py-2 text-[12px] text-[var(--dc-wn-ink)]">
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--dc-wn)]" />
                           <span>
                             文件体积超过 2MB{currentOpenTab.totalBytes ? `（约 ${(currentOpenTab.totalBytes / 1024 / 1024).toFixed(2)} MB）` : ""}，为避免截断覆盖造成数据丢失，已禁用内置保存，请点击右上角「打开」在外部编辑器中编辑。
                           </span>
                         </div>
                       )}
                       <div className="min-h-0 flex-1 overflow-hidden">
-                        <Suspense fallback={<div className="flex h-full items-center justify-center text-[12px] text-zinc-400">加载编辑器中...</div>}>
+                        <Suspense fallback={<div className="flex h-full items-center justify-center text-[12px] text-[var(--dc-muted)]">加载编辑器中...</div>}>
                           {isMd ? (
-                            <div className="grid h-full grid-cols-2 divide-x divide-[#EFEFEF]">
+                            <div className="grid h-full grid-cols-2 divide-x divide-[var(--dc-border)]">
                               <CodeEditor
                                 value={draft ?? currentOpenTab.content}
                                 filePath={currentOpenTab.path}
@@ -902,7 +902,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                                 onChange={(val) => setEditDrafts((prev) => ({ ...prev, [currentOpenTab.id]: val }))}
                                 onSave={() => { if (!currentOpenTab.truncated) void saveEditedFile(currentOpenTab); }}
                               />
-                              <div className="h-full overflow-y-auto bg-white px-6 py-5">
+                              <div className="h-full overflow-y-auto bg-[var(--dc-bg)] px-6 py-5">
                                 <MarkdownView content={draft ?? currentOpenTab.content} />
                               </div>
                             </div>
@@ -936,7 +936,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                         downloadName={currentOpenTab.title}
                         className="max-h-[70vh] max-w-full rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] object-contain shadow-[var(--dc-shadow-card)]"
                       />
-                      <div className="mt-3 font-mono text-[11.5px] text-[var(--dc-muted)]">
+                      <div className="mt-3 font-mono text-[11px] text-[var(--dc-muted)]">
                         {currentOpenTab.path} · 点击图片支持滚轮缩放与下载
                       </div>
                     </div>
@@ -949,7 +949,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                   ) : (
                     <Suspense
                       fallback={
-                        <div className="flex h-full items-center justify-center text-[12px] text-zinc-400">
+                        <div className="flex h-full items-center justify-center text-[12px] text-[var(--dc-muted)]">
                           加载代码预览中...
                         </div>
                       }
@@ -964,26 +964,26 @@ export const Inspector: React.FC<InspectorProps> = ({
 
                   {/* Floating In-App File Tree Drawer Overlay */}
                   {showFileDrawer && (
-                    <div className="absolute top-0 right-0 bottom-0 z-30 flex w-64 flex-col border-l border-[var(--dc-border)] bg-white shadow-[-8px_0_24px_rgba(0,0,0,0.06)]">
-                      <div className="flex h-9 shrink-0 items-center justify-between border-b border-zinc-100 px-3">
-                        <span className="text-[12px] font-medium text-zinc-600">工作区文件</span>
+                    <div className="absolute top-0 right-0 bottom-0 z-30 flex w-64 flex-col border-l border-[var(--dc-border)] bg-[var(--dc-surface)] shadow-[var(--dc-shadow-lg)]">
+                      <div className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--dc-border)] px-3">
+                        <span className="text-[12px] font-medium text-[var(--dc-text-2)]">工作区文件</span>
                         <button
                           type="button"
                           onClick={() => setShowFileDrawer(false)}
                           title="关闭文件树"
-                          className="rounded-md p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 cursor-pointer"
+                          className="rounded-md p-1 text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
                         >
                           <X className="h-3.5 w-3.5" />
                         </button>
                       </div>
                       <div className="px-2.5 pt-2 pb-1.5">
-                        <div className="flex items-center gap-1.5 rounded-lg border border-zinc-200/90 bg-[#FAFAFA] px-2.5 py-1 focus-within:border-zinc-300 focus-within:bg-white transition-colors">
-                          <Search className="h-3.5 w-3.5 text-zinc-400" />
+                        <div className="flex items-center gap-1.5 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-2.5 py-1 focus-within:border-[var(--dc-border-strong)] focus-within:bg-[var(--dc-surface)] transition-colors">
+                          <Search className="h-3.5 w-3.5 text-[var(--dc-subtle)]" />
                           <input
                             value={fileFilter}
                             onChange={(e) => setFileFilter(e.target.value)}
                             placeholder="筛选文件..."
-                            className="w-full bg-transparent text-[12px] text-zinc-800 outline-none placeholder:text-zinc-400"
+                            className="w-full bg-transparent text-[12px] text-[var(--dc-text)] outline-none placeholder:text-[var(--dc-subtle)]"
                           />
                         </div>
                       </div>
@@ -997,15 +997,15 @@ export const Inspector: React.FC<InspectorProps> = ({
             );
           })()
         ) : currentOpenTab.kind === "files" ? (
-          <div className="flex h-full flex-col bg-white">
-            <div className="flex h-9 shrink-0 items-center justify-between border-b border-[#EFEFEF] px-3.5 font-mono text-[12px] text-zinc-500">
+          <div className="flex h-full flex-col bg-[var(--dc-bg)]">
+            <div className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--dc-border)] px-3.5 font-mono text-[12px] text-[var(--dc-muted)]">
               <span>/</span>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => { refreshExpandedDirs(); void loadGitChanges(); }}
                   title="刷新文件树"
-                  className="rounded-md p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 transition-colors cursor-pointer"
+                  className="rounded-md p-1 text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] transition-colors cursor-pointer"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />
                 </button>
@@ -1014,7 +1014,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                     type="button"
                     onClick={() => setActiveTab(lastPreviewTabId)}
                     title="返回上次代码预览"
-                    className="inline-flex items-center gap-1 rounded-lg bg-zinc-100 px-2 py-1 font-sans text-[11.5px] text-zinc-700 ring-1 ring-zinc-200/80 hover:bg-zinc-200/70 hover:text-zinc-900 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-lg bg-[var(--dc-surface-2)] px-2 py-1 font-sans text-[12px] text-[var(--dc-text-2)] ring-1 ring-[var(--dc-border)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] transition-colors cursor-pointer"
                   >
                     <PanelLeftOpen className="h-3.5 w-3.5" />
                     <span>返回预览</span>
@@ -1023,8 +1023,8 @@ export const Inspector: React.FC<InspectorProps> = ({
               </div>
             </div>
             <div className="px-3 pt-2.5 pb-1.5">
-              <div className="flex items-center gap-2 rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1.5 focus-within:border-zinc-300 transition-colors">
-                <Search className="h-3.5 w-3.5 text-zinc-400" />
+              <div className="flex items-center gap-2 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2.5 py-1.5 focus-within:border-[var(--dc-border-strong)] transition-colors">
+                <Search className="h-3.5 w-3.5 text-[var(--dc-subtle)]" />
                 <input
                   value={fileFilter}
                   onChange={(e) => setFileFilter(e.target.value)}
@@ -1042,16 +1042,16 @@ export const Inspector: React.FC<InspectorProps> = ({
                     }
                   }}
                   placeholder="筛选文件..."
-                  className="w-full bg-transparent text-[12.5px] text-zinc-800 outline-none placeholder:text-zinc-400"
+                  className="w-full bg-transparent text-[12px] text-[var(--dc-text)] outline-none placeholder:text-[var(--dc-subtle)]"
                 />
               </div>
             </div>
             <div className="flex-1 overflow-y-auto px-2 py-1">
               {(treeMap[""] ?? []).length === 0 ? (
-                <div className="flex h-full flex-col items-center justify-center py-20 text-center text-zinc-400">
-                  <Folder className="mb-2.5 h-8 w-8 stroke-[1.5] text-zinc-300" />
-                  <div className="text-[13px] font-medium text-zinc-500">当前工作区暂无文件</div>
-                  <div className="mt-1 text-[11.5px] text-zinc-400">
+                <div className="flex h-full flex-col items-center justify-center py-20 text-center text-[var(--dc-muted)]">
+                  <Folder className="mb-2.5 h-8 w-8 stroke-[1.5] text-[var(--dc-subtle)]" />
+                  <div className="text-[13px] font-medium text-[var(--dc-text-2)]">当前工作区暂无文件</div>
+                  <div className="mt-1 text-[12px] text-[var(--dc-muted)]">
                     在左侧让 DanCoder 创建文件后会实时出现在这里
                   </div>
                 </div>

@@ -513,13 +513,10 @@ export class AgentController {
       enterPlanTool,
       exitPlanTool,
       ...this.subagentRunner.createTools(),
-      this.verifierGate.createTool({
-        config: this.config,
-        getProvider: () => this.provider,
-        getPlanSnapshot: () => {
-          const plan = this.planTracker.getPlan();
-          return plan && plan.steps.length > 0 ? this.planTracker.formatSnapshot() : null;
-        },
+      ...this.verifierGate.createTools({
+        config: this.config, getProvider: () => this.provider,
+        getRecentMessages: () => this.session.getActiveViewMessages(),
+        getPlanSnapshot: () => { const plan = this.planTracker.getPlan(); return plan && plan.steps.length > 0 ? this.planTracker.formatSnapshot() : null; },
       }),
       createAdversarialReviewTool((args) => this.runAdversarialReview(args)),
       ...this.acpHarness.createTools(),
@@ -688,7 +685,7 @@ export class AgentController {
               const plan = this.planTracker.getPlan();
               return plan && plan.steps.length > 0 ? this.planTracker.formatSnapshot() : null;
             })(),
-            finalAssistantText: finalText,
+            finalAssistantText: finalText, recentMessages: this.session.getActiveViewMessages(),
           },
           abortSignal,
         ),

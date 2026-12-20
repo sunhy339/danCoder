@@ -3,9 +3,16 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   assertLoopbackSmokeUrl,
+  createWebSmokeTool,
   formatWebSmokeReport,
   runHeadlessWebSmoke,
 } from "../webSmokeVerifier.js";
+import {
+  VerifierGate,
+  buildVerifierPrompt,
+  extractRecentTestEvidence,
+} from "../verifierGate.js";
+import type { ChatMessage, DanCoderConfig } from "../../contracts/types.js";
 
 const openServers: http.Server[] = [];
 
@@ -79,4 +86,47 @@ describe("Layer-4 headless web smoke verifier", () => {
     expect(buggyRes.consoleErrors.some((m) => m.includes("401"))).toBe(true);
     expect(formatWebSmokeReport(buggyRes)).toContain("FAILED");
   }, 20_000);
+
+  it("registers web_smoke_check as deferred in VerifierGate.createTools and feeds test evidence into prompt", () => {
+    const smokeTool = createWebSmokeTool();
+    expect(smokeTool.name).toBe("web_smoke_check");
+    expect(smokeTool.deferred).toBe(true);
+
+    const gate = new VerifierGate();
+    const tools = gate.createTools({
+      config: {} as DanCoderConfig,
+      getProvider: () => { throw new Error("unused"); },
+      getPlanSnapshot: () => null,
+    });
+    expect(tools.map((t) => t.name)).toEqual(["verify_work", "web_smoke_check"]);
+    expect(tools[0].deferred).toBeFalsy();
+    expect(tools[1].deferred).toBe(true);
+
+    const messages: ChatMessage[] = [
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [
+          { id: "c1", name: "run_shell", arguments: { command: "dir" } },
+          { id: "c2", name: "run_shell", arguments: { command: "npm test" } },
+          { id: "c3", name: "run_shell", arguments: { command: "npx vitest run" } },
+        ],
+      },
+      { role: "tool", toolCallId: "c1", content: "file1.js\nfile2.js" },
+      { role: "tool", toolCallId: "c2", content: "EXIT_CODE: 0\n4 passing (120ms)" },
+      { role: "tool", toolCallId: "c3", isError: true, content: "EXIT_CODE: 1\nFAIL src/a.test.ts" },
+    ];
+    const evidence = extractRecentTestEvidence(messages);
+    expect(evidence).not.toContain("dir");
+    expect(evidence).toContain("`npm test` (exit=0)");
+    expect(evidence).toContain("`npx vitest run` (exit=1)");
+
+    const prompt = buildVerifierPrompt(
+      { workspaceRoot: process.cwd(), userGoal: "Ship feature", modifiedPaths: ["src/a.ts"] },
+      "+export const ok = true;",
+      { recentTestEvidence: evidence },
+    );
+    expect(prompt).toContain("Recent Test & Build Evidence (observed in this session):");
+    expect(prompt).toContain("`npm test` (exit=0)");
+  });
 });

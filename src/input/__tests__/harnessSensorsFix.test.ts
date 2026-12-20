@@ -66,4 +66,43 @@ describe("HarnessSensors eval-driven friction fixes", () => {
     expect(badRes.passed).toBe(false);
     expect(badRes.output).toContain("Invalid JSON");
   });
+
+  it("auto-runs lightweight package.json node --test script in runAutoVerificationSensor and skips watch scripts", async () => {
+    const dir = makeTempDir("dc-node-test-sensor-");
+    const sandbox = new LocalGuardedSandbox();
+
+    fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+    fs.mkdirSync(path.join(dir, "test"), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "package.json"),
+      JSON.stringify({ name: "demo", scripts: { test: "node --test test/e2e.test.mjs" } }),
+      "utf8",
+    );
+    fs.writeFileSync(path.join(dir, "src", "calc.mjs"), "export const add = (a, b) => a + b;\n", "utf8");
+    fs.writeFileSync(
+      path.join(dir, "test", "e2e.test.mjs"),
+      'import test from "node:test";\nimport assert from "node:assert/strict";\nimport { add } from "../src/calc.mjs";\ntest("adds", () => assert.equal(add(2, 3), 5));\n',
+      "utf8",
+    );
+
+    const passRes = await runAutoVerificationSensor(
+      { workspaceRoot: dir, permissionMode: "bypass", sandbox },
+      ["src/calc.mjs"],
+    );
+    expect(passRes.ran).toBe(true);
+    expect(passRes.passed).toBe(true);
+    expect(passRes.command).toBe("npm test");
+
+    // Watch script must be skipped so the sensor never hangs
+    fs.writeFileSync(
+      path.join(dir, "package.json"),
+      JSON.stringify({ name: "demo", scripts: { test: "vitest --watch" } }),
+      "utf8",
+    );
+    const skipRes = await runAutoVerificationSensor(
+      { workspaceRoot: dir, permissionMode: "bypass", sandbox },
+      ["src/calc.mjs"],
+    );
+    expect(skipRes.ran).toBe(false);
+  }, 20_000);
 });

@@ -3,13 +3,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type {
+  ChatMessage,
   DanCoderConfig,
   LLMProvider,
   ToolDefinition,
 } from "../contracts/types.js";
 import { collectAssistantStep } from "../core/llmProvider.js";
 import { collectStaticQualityDiagnostics } from "../tools/codeQualityGuards.js";
-import { formatWebSmokeReport, runHeadlessWebSmoke } from "./webSmokeVerifier.js";
+import { createWebSmokeTool, formatWebSmokeReport, runHeadlessWebSmoke } from "./webSmokeVerifier.js";
 
 export interface VerifierVerdict {
   passed: boolean;
@@ -25,6 +26,7 @@ export interface VerifierRunContext {
   planSnapshot?: string | null;
   finalAssistantText?: string;
   smokeUrl?: string;
+  recentMessages?: ChatMessage[];
 }
 
 const MAX_DIFF_CHARS = 8000;
@@ -169,10 +171,43 @@ function collectStaticFindingsSummary(workspaceRoot: string, modifiedPaths: stri
   return lines.join("\n");
 }
 
+const TEST_CMD_RE = /\b(npm\s+test|npm\.cmd\s+test|node\s+--test|vitest|pytest|jest|unittest|tsc\b|cargo\s+test|go\s+test|check:arch)\b/i;
+
+export function extractRecentTestEvidence(messages?: ChatMessage[]): string {
+  if (!messages || messages.length === 0) return "";
+  const callCmdById = new Map<string, string>();
+  const slice = messages.slice(-24);
+  for (const m of slice) {
+    if (m.role === "assistant" && m.toolCalls) {
+      for (const tc of m.toolCalls) {
+        if (tc.name === "run_shell" && tc.arguments && typeof tc.arguments === "object") {
+          const cmd = String((tc.arguments as Record<string, unknown>).command ?? "").trim();
+          if (cmd && TEST_CMD_RE.test(cmd)) {
+            callCmdById.set(tc.id, cmd.slice(0, 120));
+          }
+        }
+      }
+    }
+  }
+  if (callCmdById.size === 0) return "";
+  const entries: string[] = [];
+  for (const m of slice) {
+    if (m.role === "tool" && m.toolCallId && callCmdById.has(m.toolCallId)) {
+      const cmd = callCmdById.get(m.toolCallId)!;
+      const body = String(m.content || "").trim();
+      const exitMatch = body.match(/EXIT_CODE:\s*(\d+)/);
+      const exitCode = exitMatch ? exitMatch[1] : m.isError ? "ERR" : "0";
+      const snippet = body.replace(/\r?\n+/g, " ").slice(0, 200);
+      entries.push(`- \`${cmd}\` (exit=${exitCode}): ${snippet}`);
+    }
+  }
+  return entries.slice(-4).join("\n");
+}
+
 export function buildVerifierPrompt(
   ctx: VerifierRunContext,
   diffText: string,
-  extraEvidence?: { staticFindings?: string; webSmokeReport?: string },
+  extraEvidence?: { staticFindings?: string; webSmokeReport?: string; recentTestEvidence?: string },
 ): string {
   return [
     "You are an independent, strictly read-only Verifier auditing another coding agent's changes.",
@@ -189,6 +224,9 @@ export function buildVerifierPrompt(
     `\nModified Files (${ctx.modifiedPaths.length}):\n${ctx.modifiedPaths.map((p) => `- ${p}`).join("\n") || "(none specified)"}`,
     ctx.finalAssistantText
       ? `\nMain Agent's Claimed Summary:\n${ctx.finalAssistantText.slice(0, 1200)}`
+      : "",
+    extraEvidence?.recentTestEvidence
+      ? `\nRecent Test & Build Evidence (observed in this session):\n${extraEvidence.recentTestEvidence}`
       : "",
     extraEvidence?.staticFindings
       ? `\nStatic Security & Quality Guard Findings (auto-scanned):\n${extraEvidence.staticFindings}`
@@ -216,12 +254,17 @@ export class VerifierGate {
   ): Promise<VerifierVerdict> {
     const diffText = collectWorkspaceDiff(ctx.workspaceRoot, ctx.modifiedPaths);
     const staticFindings = collectStaticFindingsSummary(ctx.workspaceRoot, ctx.modifiedPaths);
+    const recentTestEvidence = extractRecentTestEvidence(ctx.recentMessages);
     let webSmokeReport: string | undefined;
     if (ctx.smokeUrl) {
       const smoke = await runHeadlessWebSmoke({ url: ctx.smokeUrl });
       webSmokeReport = formatWebSmokeReport(smoke);
     }
-    const prompt = buildVerifierPrompt(ctx, diffText, { staticFindings, webSmokeReport });
+    const prompt = buildVerifierPrompt(ctx, diffText, {
+      staticFindings,
+      webSmokeReport,
+      recentTestEvidence,
+    });
     const model = (config.fastModel || config.model).trim() || config.model;
 
     const step = await collectAssistantStep(
@@ -245,6 +288,7 @@ export class VerifierGate {
     config: DanCoderConfig;
     getProvider: () => LLMProvider;
     getPlanSnapshot: () => string | null;
+    getRecentMessages?: () => ChatMessage[];
   }): ToolDefinition<{ goal: string; modified_files?: string[]; summary?: string; smoke_url?: string }> {
     return {
       name: "verify_work",
@@ -286,6 +330,7 @@ export class VerifierGate {
             planSnapshot: deps.getPlanSnapshot(),
             finalAssistantText: args.summary,
             smokeUrl: args.smoke_url,
+            recentMessages: deps.getRecentMessages?.(),
           },
           toolCtx.abortSignal,
         );
@@ -308,5 +353,15 @@ export class VerifierGate {
         };
       },
     };
+  }
+
+  /** Returns [verify_work, web_smoke_check (deferred)] for zero-cache-bust registration. */
+  createTools(deps: {
+    config: DanCoderConfig;
+    getProvider: () => LLMProvider;
+    getPlanSnapshot: () => string | null;
+    getRecentMessages?: () => ChatMessage[];
+  }): ToolDefinition<any>[] {
+    return [this.createTool(deps), createWebSmokeTool()];
   }
 }

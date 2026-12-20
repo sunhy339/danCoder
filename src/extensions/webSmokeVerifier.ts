@@ -214,6 +214,7 @@ export function createWebSmokeTool(): ToolDefinition<{
     description:
       "Run a strictly headless Chromium smoke check against a local loopback dev server URL (http://127.0.0.1:<port>) to catch uncaught JS page errors, console.error logs, and HTTP >= 400 failed requests without opening any visible browser window.",
     readOnly: true,
+    deferred: true,
     riskLevel: "safe",
     schema: z.object({
       url: z.string().min(1),
