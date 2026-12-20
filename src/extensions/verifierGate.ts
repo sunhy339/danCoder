@@ -35,6 +35,15 @@ export interface VerifierRunContext {
 
 export type VerifierProviderResolver = (profile: ProviderProfile) => LLMProvider;
 
+function isLocalBaseUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    return ["localhost", "127.0.0.1", "::1", "[::1]"].includes(u.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 export function resolveVerifierTarget(
   config: DanCoderConfig,
   primaryProvider: LLMProvider,
@@ -46,14 +55,30 @@ export function resolveVerifierTarget(
   let matchedProfile: ProviderProfile | undefined;
 
   const targetProfileName = config.verifierProvider?.trim();
-  if (targetProfileName && resolveProvider) {
+  if (targetProfileName) {
     matchedProfile = (config.providers ?? []).find(
       (p) => p.name.toLowerCase() === targetProfileName.toLowerCase(),
     );
-    if (matchedProfile) {
-      provider = resolveProvider(matchedProfile);
-      providerLabel = matchedProfile.name;
+    if (!matchedProfile) {
+      throw new Error(
+        `Configured verifierProvider "${targetProfileName}" was not found in provider profiles (fail-closed).`,
+      );
     }
+    if (!resolveProvider) {
+      throw new Error(
+        `Configured verifierProvider "${matchedProfile.name}" cannot be resolved because no provider resolver was supplied.`,
+      );
+    }
+    const sameEndpoint =
+      matchedProfile.baseUrl.replace(/\/+$/, "").toLowerCase() ===
+      config.baseUrl.replace(/\/+$/, "").toLowerCase();
+    if (!matchedProfile.apiKey?.trim() && !sameEndpoint && !isLocalBaseUrl(matchedProfile.baseUrl)) {
+      throw new Error(
+        `Configured verifierProvider "${matchedProfile.name}" is missing its own apiKey; refusing to send primary provider credentials to a different endpoint.`,
+      );
+    }
+    provider = resolveProvider(matchedProfile);
+    providerLabel = matchedProfile.name;
   }
 
   const model =
@@ -116,8 +141,11 @@ export function parseVerifierVerdict(raw: string): VerifierVerdict {
     }
   }
 
-  // Fail-closed prose fallback: only pass on explicit pass signal with zero failure markers
-  const hasExplicitFail = /\b(FAIL|FAILED|BLOCKING|REJECTED)\b/i.test(trimmed) && !/\bPASSED\b/i.test(trimmed);
+  // Fail-closed prose fallback: check ANY failure/negation signal BEFORE pass signals
+  const hasExplicitFail =
+    /\b(FAIL|FAILED|FAILURE|(?<!\bno\s+)BLOCKING|REJECTED|NOT\s+PASSED|NOT\s+VERIFIED|CANNOT\s+(?:CONFIRM|VERIFY|PASS)|UNVERIFIED)\b/i.test(
+      trimmed,
+    );
   if (hasExplicitFail) {
     const bullets = trimmed
       .split(/\r?\n/)
@@ -156,11 +184,9 @@ function collectWorkspaceDiff(workspaceRoot: string, modifiedPaths: string[]): s
   let gitDiffText = "";
 
   try {
-    const args =
-      modifiedPaths.length > 0
-        ? ["diff", "--unified=3", "--", ...modifiedPaths.slice(0, 12)]
-        : ["diff", "--unified=3"];
-    gitDiffText = execFileSync("git", args, {
+    const baseArgs = ["-c", "core.quotepath=false", "diff", "--unified=3"];
+    const pathArgs = modifiedPaths.length > 0 ? ["--", ...modifiedPaths.slice(0, 12)] : [];
+    const unstaged = execFileSync("git", [...baseArgs, ...pathArgs], {
       cwd: workspaceRoot,
       encoding: "utf8",
       timeout: 5000,
@@ -168,6 +194,15 @@ function collectWorkspaceDiff(workspaceRoot: string, modifiedPaths: string[]): s
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     }).trim();
+    const staged = execFileSync("git", [...baseArgs, "--cached", ...pathArgs], {
+      cwd: workspaceRoot,
+      encoding: "utf8",
+      timeout: 5000,
+      maxBuffer: 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    }).trim();
+    gitDiffText = [unstaged, staged].filter(Boolean).join("\n\n");
     if (gitDiffText) {
       const capped =
         gitDiffText.length > MAX_DIFF_CHARS
@@ -180,8 +215,27 @@ function collectWorkspaceDiff(workspaceRoot: string, modifiedPaths: string[]): s
     // Non-git workspace or git unavailable: fall back to reading modified file excerpts directly
   }
 
-  // Also include modifiedPaths that did not appear in `git diff` (e.g. newly created untracked files)
-  for (const rel of modifiedPaths.slice(0, 8)) {
+  let candidatePaths = [...modifiedPaths];
+  if (candidatePaths.length === 0) {
+    try {
+      const untracked = execFileSync("git", ["-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"], {
+        cwd: workspaceRoot,
+        encoding: "utf8",
+        timeout: 3000,
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      })
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      candidatePaths = untracked.slice(0, 8);
+    } catch {
+      // ignore
+    }
+  }
+
+  // Also include modified/untracked files that did not appear in `git diff`
+  for (const rel of candidatePaths.slice(0, 8)) {
     if (total >= MAX_DIFF_CHARS) break;
     const normRel = rel.replace(/\\/g, "/").replace(/^\.\//, "");
     if (gitDiffText && (gitDiffText.includes(`b/${normRel}`) || gitDiffText.includes(`+++ b/${normRel}`))) {

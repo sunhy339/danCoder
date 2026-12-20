@@ -885,7 +885,13 @@ export class ReActLoop {
               });
             } catch (error) {
               if (error instanceof SessionWriteError) throw error;
-              // Verifier errors must never crash or stall a completed turn
+              const errMsg = error instanceof Error ? error.message : String(error);
+              this.eventBus.emit({
+                type: "system_notice",
+                level: "warn",
+                message: `独立验收未能执行（${errMsg.slice(0, 180)}），本次改动尚未通过独立验收，请检查 verifierModel/verifierProvider 或人工复核。`,
+              });
+              transitions.push("independent_verifier_gate");
             }
           }
 

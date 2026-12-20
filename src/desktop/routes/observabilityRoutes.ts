@@ -22,10 +22,5 @@ export async function handleObservabilityRoutes(ctx: RouteContext): Promise<bool
     return true;
   }
 
-  if (method === "GET" && pathname === "/api/doctor") {
-    sendJson(res, 200, { ok: true, report: controller.getDoctorReport() });
-    return true;
-  }
-
   return false;
 }

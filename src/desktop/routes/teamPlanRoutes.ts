@@ -148,6 +148,7 @@ export async function handleTeamPlanRoutes(ctx: RouteContext, liveCtx: LiveTeamC
           .createTools()
           .find((t) => t.name === "delegate_subagent");
         let spawned = 0;
+        const spawnErrors: Array<{ owner: string; taskId: string; error: string }> = [];
 
         if (delegateTool) {
           for (let i = 0; i < plan.steps.length; i += 1) {
@@ -166,7 +167,7 @@ export async function handleTeamPlanRoutes(ctx: RouteContext, liveCtx: LiveTeamC
             const prompt =
               `负责任务 ${taskId}「${step.title}」\n说明：${step.description}${scopeNote}` +
               `\n完成后请用 team_task_board 将 ${taskId} 更新为 done，并用 team_post_message 汇报结果。`;
-            await delegateTool.execute(
+            const execRes = await delegateTool.execute(
               {
                 role: step.role || "general-purpose",
                 name: step.owner,
@@ -183,10 +184,14 @@ export async function handleTeamPlanRoutes(ctx: RouteContext, liveCtx: LiveTeamC
                 sandbox: undefined as never,
               },
             );
-            spawned += 1;
+            if (execRes?.isError) {
+              spawnErrors.push({ owner: step.owner, taskId, error: execRes.output || "delegate_subagent failed" });
+            } else {
+              spawned += 1;
+            }
           }
         }
-        return { createdIds, spawned };
+        return { createdIds, spawned, spawnErrors };
       },
     );
 

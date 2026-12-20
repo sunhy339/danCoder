@@ -122,8 +122,22 @@ export function loadGitignoreMatcher(rootDir: string): (relPath: string, isDir: 
   };
 }
 
+function findNearestGitignoreRoot(startDir: string): string {
+  let cur = path.resolve(startDir);
+  for (let i = 0; i < 6; i++) {
+    if (fs.existsSync(path.join(cur, ".gitignore")) || fs.existsSync(path.join(cur, ".git"))) {
+      return cur;
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return path.resolve(startDir);
+}
+
 function walkFilesRespectingIgnore(dir: string, root: string, maxFiles = 6000): string[] {
-  const isIgnored = loadGitignoreMatcher(root);
+  const ignoreRoot = findNearestGitignoreRoot(root);
+  const isIgnored = loadGitignoreMatcher(ignoreRoot);
   const out: string[] = [];
   const walk = (cur: string) => {
     if (out.length >= maxFiles) return;
@@ -137,11 +151,12 @@ function walkFilesRespectingIgnore(dir: string, root: string, maxFiles = 6000): 
       if (out.length >= maxFiles) break;
       const full = path.join(cur, ent.name);
       const rel = path.relative(root, full).replace(/\\/g, "/");
+      const relFromIgnore = path.relative(ignoreRoot, full).replace(/\\/g, "/");
       if (ent.isDirectory()) {
-        if (DEFAULT_IGNORED_DIRS.has(ent.name) || isIgnored(rel, true)) continue;
+        if (DEFAULT_IGNORED_DIRS.has(ent.name) || isIgnored(relFromIgnore, true)) continue;
         walk(full);
       } else if (ent.isFile()) {
-        if (isIgnored(rel, false)) continue;
+        if (isIgnored(relFromIgnore, false)) continue;
         out.push(rel);
       }
     }
@@ -194,7 +209,7 @@ function runRgLines(
       carry = parts.pop() ?? "";
       for (const ln of parts) {
         if (!ln) continue;
-        lines.push(ln.replace(/\\/g, "/"));
+        lines.push(ln);
         if (lines.length >= maxLines) {
           killChild();
           done(false, false);
@@ -204,7 +219,7 @@ function runRgLines(
     });
     child.on("error", () => done(false, true));
     child.on("close", (code) => {
-      if (carry.trim() && lines.length < maxLines) lines.push(carry.trim().replace(/\\/g, "/"));
+      if (carry.trim() && lines.length < maxLines) lines.push(carry.trim());
       // rg exit 0 = matches, 1 = no matches, 2 = error
       done(false, code !== null && code >= 2 && lines.length === 0);
     });
@@ -221,11 +236,14 @@ export async function fastGlobFiles(opts: {
   const maxResults = opts.maxResults ?? 200;
   if (!opts.forceFallback && hasRipgrep()) {
     const rgArgs = ["--files", "--no-require-git", "--color=never"];
-    const res = await runRgLines(rgArgs, opts.searchRoot, Math.max(20_000, maxResults), opts.abortSignal);
+    const res = await runRgLines(rgArgs, opts.searchRoot, Math.max(100_000, maxResults), opts.abortSignal);
     if (res.aborted) return { files: [], engine: "rg", aborted: true };
     if (!res.failed) {
       const regex = globToRegExp(opts.pattern);
-      return { files: res.lines.filter((f) => regex.test(f)).slice(0, maxResults), engine: "rg" };
+      return {
+        files: res.lines.map((f) => f.replace(/\\/g, "/")).filter((f) => regex.test(f)).slice(0, maxResults),
+        engine: "rg",
+      };
     }
   }
   const all = walkFilesRespectingIgnore(opts.searchRoot, opts.searchRoot);
@@ -277,12 +295,12 @@ export async function fastGrepFiles(opts: {
     if (res.aborted) return { hits: [], fellBackToLiteral, engine: "rg", aborted: true };
     if (!res.failed) {
       const normalized = opts.filesOnly
-        ? res.lines
+        ? res.lines.map((f) => f.replace(/\\/g, "/"))
         : res.lines.map((ln) => {
             const m = ln.match(/^(.+?):(\d+):(.*)$/);
-            if (m) return `${m[1]}:${m[2]}: ${m[3].trim()}`;
+            if (m) return `${m[1].replace(/\\/g, "/")}:${m[2]}: ${m[3].trim()}`;
             const cm = ln.match(/^(.+?)-(\d+)-(.*)$/);
-            if (cm) return `${cm[1]}-${cm[2]}- ${cm[3].trim()}`;
+            if (cm) return `${cm[1].replace(/\\/g, "/")}-${cm[2]}- ${cm[3].trim()}`;
             return ln;
           });
       return { hits: normalized.slice(0, Math.min(400, lineCap)), fellBackToLiteral, engine: "rg" };

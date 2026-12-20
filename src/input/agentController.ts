@@ -96,6 +96,7 @@ import { classifyUserInputIntent } from "./inputIntent.js";
 import { handleSlashCommand } from "./slashCommands.js";
 import {
   buildDoctorReport,
+  buildDoctorReportAsync,
   formatDoctorReport,
   type DoctorReport,
   buildPreflightContext,
@@ -519,7 +520,7 @@ export class AgentController {
       ...this.subagentRunner.createTools(),
       ...this.verifierGate.createTools({
         config: this.config, getProvider: () => this.provider,
-        resolveProvider: (p) => this.buildProviderFromParams({ apiKey: p.apiKey || this.config.apiKey, baseUrl: p.baseUrl, protocol: p.protocol, apiVersion: p.apiVersion, proxyMode: p.proxyMode ?? this.config.proxyMode, proxyUrl: p.proxyUrl ?? this.config.proxyUrl }),
+        resolveProvider: (p) => this.buildProviderFromParams({ apiKey: p.apiKey || (p.baseUrl.replace(/\/+$/, "").toLowerCase() === this.config.baseUrl.replace(/\/+$/, "").toLowerCase() ? this.config.apiKey : ""), baseUrl: p.baseUrl, protocol: p.protocol, apiVersion: p.apiVersion, proxyMode: p.proxyMode ?? this.config.proxyMode, proxyUrl: p.proxyUrl ?? this.config.proxyUrl }),
         getRecentMessages: () => this.session.getActiveViewMessages(),
         getPlanSnapshot: () => { const plan = this.planTracker.getPlan(); return plan && plan.steps.length > 0 ? this.planTracker.formatSnapshot() : null; },
       }),
@@ -688,7 +689,7 @@ export class AgentController {
             finalAssistantText: finalText, recentMessages: this.session.getActiveViewMessages(),
           },
           abortSignal,
-          (p) => this.buildProviderFromParams({ apiKey: p.apiKey || this.config.apiKey, baseUrl: p.baseUrl, protocol: p.protocol, apiVersion: p.apiVersion, proxyMode: p.proxyMode ?? this.config.proxyMode, proxyUrl: p.proxyUrl ?? this.config.proxyUrl }),
+          (p) => this.buildProviderFromParams({ apiKey: p.apiKey || (p.baseUrl.replace(/\/+$/, "").toLowerCase() === this.config.baseUrl.replace(/\/+$/, "").toLowerCase() ? this.config.apiKey : ""), baseUrl: p.baseUrl, protocol: p.protocol, apiVersion: p.apiVersion, proxyMode: p.proxyMode ?? this.config.proxyMode, proxyUrl: p.proxyUrl ?? this.config.proxyUrl }),
         ),
       () => this.subagentRunner.hasRunningSubagents(),
       () => this.fileStateTracker.getRecentFilePaths(5),
@@ -2080,16 +2081,13 @@ export class AgentController {
     this.toolPipeline.setCoordinatorMode(enabled);
   }
 
-  getDoctorReport(): DoctorReport {
+  private doctorParams() {
     const tools = this.toolPipeline.listTools();
     const activeToolsCount = tools.filter((t) => !t.deferred).length;
-    return buildDoctorReport({
-      config: this.config, providerName: this.provider.name, activeToolsCount, deferredToolsCount: tools.length - activeToolsCount,
-      agentTeamEnabled: this.agentTeamEnabled, permissionMode: this.permissionGate.getMode(),
-      lspServers: this.persistentLsp.getStatusReport().servers, mcpSummary: this.mcpClient.getStatusSummary(),
-    });
+    return { config: this.config, providerName: this.provider.name, activeToolsCount, deferredToolsCount: tools.length - activeToolsCount, agentTeamEnabled: this.agentTeamEnabled, permissionMode: this.permissionGate.getMode(), lspServers: this.persistentLsp.getStatusReport().servers, mcpSummary: this.mcpClient.getStatusSummary() };
   }
-
+  getDoctorReport(): DoctorReport { return buildDoctorReport(this.doctorParams()); }
+  getDoctorReportAsync(): Promise<DoctorReport> { return buildDoctorReportAsync(this.doctorParams()); }
   private runDoctorSummary(): string { return formatDoctorReport(this.getDoctorReport()); }
 
   private buildPreflightContext(promptText: string, alreadyAttached: string[]): string {

@@ -9,7 +9,7 @@ import { LocalGuardedSandbox } from "../../tools/sandbox.js";
 import { VerifierGate, resolveVerifierTarget } from "../../extensions/verifierGate.js";
 import { buildDoctorReport, formatDoctorReport } from "../harnessSensors.js";
 import { loadConfig } from "../configLoader.js";
-import { handleObservabilityRoutes } from "../../desktop/routes/observabilityRoutes.js";
+import { handleStudioExtrasRoutes } from "../../desktop/routes/studioExtrasRoutes.js";
 
 const tempDirs: string[] = [];
 
@@ -213,24 +213,28 @@ describe("v0.2.13 Module C: deep /doctor diagnostics report & GET /api/doctor", 
     expect(formatted).toContain("LSP Servers   : 1/1 active");
     expect(formatted).toContain("Warnings:");
 
-    // Verify GET /api/doctor route
+    // Verify GET /api/doctor unified route in studioExtrasRoutes
     let statusCode = 0;
     let body = "";
     const fakeRes = {
       writeHead(code: number) { statusCode = code; },
       end(chunk?: string) { body = chunk ?? ""; },
     } as any;
-    const handled = await handleObservabilityRoutes({
+    const handled = await handleStudioExtrasRoutes({
       method: "GET",
       pathname: "/api/doctor",
       parsedUrl: new URL("http://127.0.0.1/api/doctor"),
       res: fakeRes,
-      controller: { getDoctorReport: () => report } as any,
+      controller: {
+        config: { ...cfg, baseUrl: "" },
+        getDoctorReportAsync: async () => report,
+      } as any,
     } as any);
     expect(handled).toBe(true);
     expect(statusCode).toBe(200);
     const parsed = JSON.parse(body);
-    expect(parsed.ok).toBe(true);
+    expect(Array.isArray(parsed.checks)).toBe(true);
+    expect(parsed.checks.some((c: { id: string }) => c.id === "verifier")).toBe(true);
     expect(parsed.report.provider.verifierModel).toBe("gemini-2.5-pro");
   });
 });

@@ -164,7 +164,7 @@ export const DoctorDiagnosticsCard: React.FC = () => {
   return (
     <SettingsSection
       title="环境健康检查 (Doctor)"
-      description="一键排查 Node、Git、工作区权限、本地存储与当前模型接口连通性"
+      description="一键排查 Node、Git、ripgrep、安全信任、独立验收、LSP 与模型接口连通性"
       action={
         <div className="flex shrink-0 items-center gap-2">
           <button

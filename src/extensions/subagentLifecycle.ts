@@ -163,9 +163,23 @@ export function revivePersistedSubagent(params: {
   const childSession = new SessionStore(subSessionsRoot, effectiveWorkspace, childConfig.model, persisted.sessionId);
   const childFileTracker = deps.fileStateTracker ? new FileStateTracker() : undefined;
   const allBuiltin = createBuiltinTools({ fileStateTracker: childFileTracker });
+  const roleAllowedSet =
+    matchedRole?.tools && matchedRole.tools.length > 0
+      ? new Set(matchedRole.tools.map((n) => n.toLowerCase()))
+      : null;
+  const roleDisallowedSet =
+    matchedRole?.disallowedTools && matchedRole.disallowedTools.length > 0
+      ? new Set(matchedRole.disallowedTools.map((n) => n.toLowerCase()))
+      : null;
+  const allowToolForRole = (name: string): boolean => {
+    const lower = name.toLowerCase();
+    if (roleAllowedSet && !roleAllowedSet.has(lower)) return false;
+    if (roleDisallowedSet && roleDisallowedSet.has(lower)) return false;
+    return true;
+  };
   const childTools = [
-    ...allBuiltin.filter((t) => (!readOnly || t.readOnly)),
-    ...(deps.getReadOnlyLspTools?.() ?? []),
+    ...allBuiltin.filter((t) => (!readOnly || t.readOnly) && allowToolForRole(t.name)),
+    ...(deps.getReadOnlyLspTools?.() ?? []).filter((t) => allowToolForRole(t.name)),
     ...teamHub.createTools(persisted.id),
   ];
   const parentMode = deps.parentPermissionGate.getMode();

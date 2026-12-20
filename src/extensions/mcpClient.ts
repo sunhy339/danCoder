@@ -267,6 +267,7 @@ class StdioMcpConnection implements McpConnection {
  */
 export class McpClientManager {
   private connections: McpConnection[] = [];
+  private reconnectPromises = new WeakMap<McpConnection, Promise<void>>();
   private onUnauthorized?: (serverName: string) => Promise<Record<string, string> | null>;
 
   constructor(private readonly serverConfigs: McpServerConfig[] = []) {}
@@ -348,23 +349,45 @@ export class McpClientManager {
     if (cfgIdx >= 0) this.serverConfigs.splice(cfgIdx, 1);
   }
 
+  private ensureReconnected(conn: McpConnection, force: boolean): Promise<void> {
+    const existing = this.reconnectPromises.get(conn);
+    if (existing) return existing;
+    if (!force && conn.connected) return Promise.resolve();
+    let p!: Promise<void>;
+    p = (async () => {
+      try {
+        if (force) conn.close();
+        await conn.connect();
+      } catch (reconnErr) {
+        conn.lastError = reconnErr instanceof Error ? reconnErr.message : String(reconnErr);
+        throw reconnErr;
+      } finally {
+        if (this.reconnectPromises.get(conn) === p) {
+          this.reconnectPromises.delete(conn);
+        }
+      }
+    })();
+    this.reconnectPromises.set(conn, p);
+    return p;
+  }
+
   private async withAutoReconnect<T>(conn: McpConnection, op: () => Promise<T>): Promise<T> {
     if (!conn.connected) {
-      await conn.connect();
+      await this.ensureReconnected(conn, false);
     }
     try {
       return await op();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      // Do NOT replay on `timed out` (avoids double-executing slow non-idempotent tools).
+      // DO reconnect on actual transport drops or HTTP 404/410 expired MCP session IDs.
       const isTransportDrop =
         !conn.connected ||
-        /exited|closed|not running|EPIPE|ECONNRESET|ECONNREFUSED|fetch failed|timed out|SSE stream|HTTP MCP 50[234]/i.test(msg);
+        /exited|closed|not running|EPIPE|ECONNRESET|ECONNREFUSED|fetch failed|SSE stream|HTTP MCP (?:404|410|50[234])/i.test(msg);
       if (!isTransportDrop) throw err;
       try {
-        conn.close();
-        await conn.connect();
-      } catch (reconnErr) {
-        conn.lastError = reconnErr instanceof Error ? reconnErr.message : String(reconnErr);
+        await this.ensureReconnected(conn, true);
+      } catch {
         throw err;
       }
       return op();

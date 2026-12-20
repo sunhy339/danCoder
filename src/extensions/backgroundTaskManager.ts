@@ -263,7 +263,7 @@ export class BackgroundTaskManager {
           "-NoProfile",
           "-NonInteractive",
           "-Command",
-          `$__dcUtf8 = New-Object System.Text.UTF8Encoding $false; [Console]::OutputEncoding = $__dcUtf8; $OutputEncoding = $__dcUtf8; $global:LASTEXITCODE = $null; & { ${command} }; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }`,
+          `$__dcUtf8 = New-Object System.Text.UTF8Encoding $false; [Console]::OutputEncoding = $__dcUtf8; $OutputEncoding = $__dcUtf8; $global:LASTEXITCODE = $null; $global:__dcOk = $true; & {\n${command}\n$global:__dcOk = $?\n}; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE } elseif (-not $global:__dcOk) { exit 1 }`,
         ]
       : ["-c", command];
 
@@ -290,28 +290,26 @@ export class BackgroundTaskManager {
     const stdoutCarry = { value: "" };
     const stderrCarry = { value: "" };
 
+    let finalized = false;
+    const finalizeExit = (code: number) => {
+      if (finalized) return;
+      finalized = true;
+      this.flushLineBuffer(rec, stdoutCarry);
+      this.flushLineBuffer(rec, stderrCarry);
+      rec.child = undefined;
+      rec.status = "exited";
+      rec.exitCode = code;
+      rec.exitedAt = Date.now();
+      this.savePersistedTasks();
+      if (!rec.manualStopped && code !== 0) this.onUnexpectedExit?.(rec);
+    };
+
     child.stdout?.on("data", (d: Buffer) => this.appendChunkWithLineBuffer(rec, d.toString("utf8"), stdoutCarry));
     child.stderr?.on("data", (d: Buffer) => this.appendChunkWithLineBuffer(rec, d.toString("utf8"), stderrCarry));
-    child.on("close", (code) => {
-      this.flushLineBuffer(rec, stdoutCarry);
-      this.flushLineBuffer(rec, stderrCarry);
-      rec.child = undefined;
-      rec.status = "exited";
-      rec.exitCode = code ?? 0;
-      rec.exitedAt = Date.now();
-      this.savePersistedTasks();
-      if (!rec.manualStopped && rec.exitCode !== 0) this.onUnexpectedExit?.(rec);
-    });
+    child.on("close", (code) => finalizeExit(code ?? 0));
     child.on("error", (err) => {
-      this.flushLineBuffer(rec, stdoutCarry);
-      this.flushLineBuffer(rec, stderrCarry);
-      rec.child = undefined;
       this.pushLogLine(rec, `[process error] ${err.message}`);
-      rec.status = "exited";
-      rec.exitCode = 1;
-      rec.exitedAt = Date.now();
-      this.savePersistedTasks();
-      if (!rec.manualStopped) this.onUnexpectedExit?.(rec);
+      finalizeExit(1);
     });
 
     this.tasks.set(id, rec);
@@ -324,7 +322,7 @@ export class BackgroundTaskManager {
     const clamped = Math.max(0, Math.min(15000, Math.floor(timeoutMs)));
     if (!rec || clamped <= 0) return { ready: Boolean(rec?.previewUrl), exited: rec?.status === "exited" };
     let re: RegExp | null = null;
-    if (readyPattern) {
+    if (readyPattern && readyPattern.length <= 200 && !/(?:\+|\*|\{\d+,\d*\})[^)]*\)(?:\+|\*|\{\d+)/.test(readyPattern)) {
       try { re = new RegExp(readyPattern, "i"); } catch { re = null; }
     }
     const deadline = Date.now() + clamped;

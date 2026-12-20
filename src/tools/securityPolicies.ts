@@ -53,24 +53,126 @@ export function getProtectedWritePathReason(rawPath: string | undefined): string
   return null;
 }
 
-const BYPASS_HARD_GUARD_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
-  {
-    pattern: /\bgit\s+(?:commit|push|merge)\b[^;&|\n]*--no-verify\b/i,
-    reason: "Bypassing git safety hooks (--no-verify) is blocked by security policy",
-  },
-  {
-    pattern: /\bgit\s+push\b[^|;&\n]*\s+(?:--force|-f)\b(?!-with-lease)/i,
-    reason: "Force-pushing remote git history (git push --force / -f) requires explicit manual execution",
-  },
-];
+const GIT_GLOBAL_OPTS_WITH_VALUE = new Set([
+  "-C",
+  "-c",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+  "--super-prefix",
+  "--config-env",
+]);
+
+function tokenizeShellSegment(segment: string): string[] {
+  const tokens: string[] = [];
+  let cur = "";
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < segment.length; i++) {
+    const ch = segment[i]!;
+    if (quote) {
+      if (ch === quote) quote = null;
+      else cur += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (cur) {
+        tokens.push(cur);
+        cur = "";
+      }
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur) tokens.push(cur);
+  return tokens;
+}
+
+function checkGitSegmentHardBlock(tokens: string[]): string | null {
+  if (tokens.length === 0) return null;
+  let idx = 0;
+  // Skip leading env assignments (FOO=bar) or wrapper words (env, command, sudo)
+  while (idx < tokens.length) {
+    const t = tokens[idx]!;
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t) || t === "env" || t === "command") {
+      idx++;
+      continue;
+    }
+    break;
+  }
+  const bin = (tokens[idx] ?? "").replace(/\\/g, "/").split("/").pop()?.toLowerCase();
+  if (bin !== "git" && bin !== "git.exe") return null;
+  idx++;
+
+  // Skip git global flags (-C dir, -c k=v, --no-pager, --git-dir=..., etc.)
+  while (idx < tokens.length && tokens[idx]!.startsWith("-")) {
+    const flag = tokens[idx]!;
+    if (GIT_GLOBAL_OPTS_WITH_VALUE.has(flag)) {
+      idx += 2;
+      continue;
+    }
+    idx += 1;
+  }
+
+  const sub = (tokens[idx] ?? "").toLowerCase();
+  if (!sub) return null;
+  const rest = tokens.slice(idx + 1);
+
+  const isHookSub = sub === "commit" || sub === "push" || sub === "merge" || sub === "cherry-pick" || sub === "am";
+  if (isHookSub) {
+    let pastDashDash = false;
+    for (const arg of rest) {
+      if (arg === "--") {
+        pastDashDash = true;
+        continue;
+      }
+      if (pastDashDash) continue;
+      if (arg === "--no-verify") {
+        return "Bypassing git safety hooks (--no-verify) is blocked by security policy";
+      }
+      if ((sub === "commit" || sub === "merge" || sub === "cherry-pick") && /^-[A-Za-z]*n[A-Za-z]*$/.test(arg)) {
+        return "Bypassing git safety hooks (-n / --no-verify) is blocked by security policy";
+      }
+    }
+  }
+
+  if (sub === "push") {
+    let pastDashDash = false;
+    const positionals: string[] = [];
+    for (const arg of rest) {
+      if (arg === "--") {
+        pastDashDash = true;
+        continue;
+      }
+      if (!pastDashDash && arg.startsWith("-")) {
+        if (arg === "--force" || arg === "-f" || /^-[A-Za-z]*f[A-Za-z]*$/.test(arg)) {
+          return "Force-pushing remote git history (git push --force / -f) requires explicit manual execution";
+        }
+        continue;
+      }
+      positionals.push(arg);
+    }
+    // Check refspecs like `git push origin +main` or `git push origin +HEAD:main`
+    if (positionals.slice(1).some((p) => p.startsWith("+") && p.length > 1)) {
+      return "Force-pushing remote git history via +refspec requires explicit manual execution";
+    }
+  }
+
+  return null;
+}
 
 /**
  * High-impact git safety invariants enforced even in `bypass` mode so an autonomous
  * agent can never silently skip git hooks or force-overwrite remote git history.
  */
 export function getHardBlockedShellReason(command: string): string | null {
-  for (const { pattern, reason } of BYPASS_HARD_GUARD_PATTERNS) {
-    if (pattern.test(command)) return reason;
+  for (const segment of command.split(/(?:&&|\|\||[;|\n])/)) {
+    const tokens = tokenizeShellSegment(segment.trim());
+    const reason = checkGitSegmentHardBlock(tokens);
+    if (reason) return reason;
   }
   return null;
 }
@@ -85,7 +187,7 @@ export function getNonAutoAllowableShellReason(command: string): string | null {
 }
 
 const LOCAL_SECRET_ENV_RE =
-  /^(?:DANCODER_API_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY|GOOGLE_API_KEY|DEEPSEEK_API_KEY|OPENROUTER_API_KEY|TAVILY_API_KEY|BRAVE_API_KEY|AZURE_OPENAI_API_KEY)$/i;
+  /^(?:DANCODER_API_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY|GOOGLE_API_KEY|DEEPSEEK_API_KEY|OPENROUTER_API_KEY|TAVILY_API_KEY|BRAVE_API_KEY|AZURE_OPENAI_API_KEY|DASHSCOPE_API_KEY|MOONSHOT_API_KEY|ZHIPU_API_KEY|MINIMAX_API_KEY|SILICONFLOW_API_KEY|GITHUB_TOKEN|GH_TOKEN|NPM_TOKEN|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|DATABASE_URL)$|(?:^|_)(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|PRIVATE_KEY|AUTH_TOKEN)$/i;
 
 /**
  * Strips DanCoder's own LLM provider API keys from child shell environments in `local` mode

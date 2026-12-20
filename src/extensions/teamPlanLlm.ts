@@ -83,6 +83,43 @@ function extractJsonObject(raw: string): Record<string, unknown> | null {
   }
 }
 
+export function removeCyclicDependencies(steps: TeamPlanStep[]): void {
+  const byId = new Map(steps.map((s) => [s.id, s]));
+  const maxPasses = steps.length + 1;
+  for (let pass = 0; pass < maxPasses; pass++) {
+    const inDeg = new Map<string, number>();
+    const children = new Map<string, string[]>();
+    for (const s of steps) {
+      inDeg.set(s.id, s.dependsOn.length);
+      for (const dep of s.dependsOn) {
+        const list = children.get(dep) ?? [];
+        list.push(s.id);
+        children.set(dep, list);
+      }
+    }
+    const queue = steps.filter((s) => (inDeg.get(s.id) ?? 0) === 0).map((s) => s.id);
+    const visited = new Set<string>();
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      visited.add(cur);
+      for (const nxt of children.get(cur) ?? []) {
+        const d = (inDeg.get(nxt) ?? 1) - 1;
+        inDeg.set(nxt, d);
+        if (d === 0) queue.push(nxt);
+      }
+    }
+    if (visited.size === steps.length) return; // Acyclic DAG!
+    // Break cycle deterministically by stripping cyclic deps from the last unvisited step
+    for (let i = steps.length - 1; i >= 0; i--) {
+      const s = steps[i]!;
+      if (!visited.has(s.id) && s.dependsOn.some((d) => !visited.has(d) && byId.has(d))) {
+        s.dependsOn = s.dependsOn.filter((d) => visited.has(d));
+        break;
+      }
+    }
+  }
+}
+
 function sanitizeSteps(rawSteps: unknown): TeamPlanStep[] | null {
   if (!Array.isArray(rawSteps) || rawSteps.length === 0) return null;
   const seenIds = new Set<string>();
@@ -113,11 +150,12 @@ function sanitizeSteps(rawSteps: unknown): TeamPlanStep[] | null {
     });
   }
   if (steps.length === 0) return null;
-  // Drop unknown or self/forward-cyclic deps
+  // Drop unknown/self deps, then break any cyclic dependency chains via Kahn's pass
   const validIdSet = new Set(steps.map((s) => s.id));
   for (const s of steps) {
     s.dependsOn = [...new Set(s.dependsOn.filter((d) => d !== s.id && validIdSet.has(d)))];
   }
+  removeCyclicDependencies(steps);
   return steps;
 }
 

@@ -264,7 +264,7 @@ export function isGenuineHandbackToUser(text: string): boolean {
  */
 export function snapshotGitDirtyFiles(workspaceRoot: string): Set<string> | null {
   try {
-    const out = execFileSync("git", ["status", "--porcelain", "-uall"], {
+    const out = execFileSync("git", ["-c", "core.quotepath=false", "status", "--porcelain", "-uall"], {
       cwd: workspaceRoot,
       encoding: "utf8",
       timeout: 1500,

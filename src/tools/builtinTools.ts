@@ -516,7 +516,8 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
         const syntaxErr = quickSyntaxCheck(abs, args.content);
         const syntaxNote = syntaxErr ? `\n\n[SYNTAX ERROR detected by post-edit check — fix immediately]:\n${syntaxErr}` : "";
         const qualityNote = formatStaticQualityDiagnostics(args.path, args.content);
-        return { output: `Wrote ${args.path} (${lines} lines, ${Buffer.byteLength(args.content)} bytes).${syntaxNote}${qualityNote}`, diff };
+        const nestedRules = fileStateTracker?.consumeNestedRuleNotices(ctx.workspaceRoot, abs) ?? "";
+        return { output: `Wrote ${args.path} (${lines} lines, ${Buffer.byteLength(args.content)} bytes).${syntaxNote}${qualityNote}${nestedRules}`, diff };
       };
       return fileStateTracker ? fileStateTracker.withPathLock(abs, run) : run();
     },
@@ -845,8 +846,9 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
           ? ` (skipped ${skippedNoOps.length} no-op edit${skippedNoOps.length > 1 ? "s" : ""}: #${skippedNoOps.join(", #")})`
           : "";
       const qualityNote = formatStaticQualityDiagnostics(args.path, updated);
+      const nestedRules = fileStateTracker?.consumeNestedRuleNotices(ctx.workspaceRoot, abs) ?? "";
       return {
-        output: `Edited ${args.path} successfully (${located.length} edit${located.length > 1 ? "s" : ""}, now ${updated.split(/\r?\n/).length} lines)${skippedNote}.\n${diff}${qualityNote}`,
+        output: `Edited ${args.path} successfully (${located.length} edit${located.length > 1 ? "s" : ""}, now ${updated.split(/\r?\n/).length} lines)${skippedNote}.\n${diff}${qualityNote}${nestedRules}`,
         diff,
       };
       };

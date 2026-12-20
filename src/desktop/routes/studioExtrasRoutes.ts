@@ -1,8 +1,8 @@
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { proxyFetch, setGlobalProxyUrl } from "../../core/proxyFetch.js";
+import { buildDoctorHarnessChecks } from "../../input/harnessSensors.js";
 import { loadComputerUseConfig, saveComputerUseConfig } from "../../tools/computerUseTool.js";
 import { detectAvailableShells, loadTerminalConfig, saveTerminalConfig, type TerminalShellPref } from "../ptyManager.js";
 import { getPackageVersion } from "../bridgeSecurity.js";
@@ -458,30 +458,18 @@ export async function handleStudioExtrasRoutes(ctx: RouteContext): Promise<boole
         return true;
       }
 
-      // 6. Doctor 1-Click Environment & Connectivity Health Check
+      // 6. Doctor 1-Click Environment & Connectivity Health Check (unified async Harness DoctorReport)
       if (method === "GET" && pathname === "/api/doctor") {
-        const checks: Array<{
-          id: string;
-          label: string;
-          status: "pass" | "warn" | "fail";
-          detail: string;
-        }> = [];
-
-        // 1. Node runtime
-        checks.push({
-          id: "node",
-          label: "Node.js 运行时",
-          status: "pass",
-          detail: `${process.version} (${process.platform} ${process.arch})`,
-        });
-
-        // 2. Git CLI
-        try {
-          const gitVer = execFileSync("git", ["--version"], { encoding: "utf8", timeout: 3000, windowsHide: true }).trim();
-          checks.push({ id: "git", label: "Git 版本控制", status: "pass", detail: gitVer });
-        } catch {
-          checks.push({ id: "git", label: "Git 版本控制", status: "warn", detail: "未检测到 git 命令（分支与 Worktree 功能将受限）" });
-        }
+        const report = await controller.getDoctorReportAsync();
+        const checks: Array<{ id: string; label: string; status: "pass" | "warn" | "fail"; detail: string }> = [
+          { id: "node", label: "Node.js 运行时", status: "pass", detail: `${report.nodeVersion} (${report.platform} ${report.arch})` },
+          {
+            id: "git",
+            label: "Git 版本控制",
+            status: report.binaries.git === "MISSING" ? "warn" : "pass",
+            detail: report.binaries.git === "MISSING" ? "未检测到 git 命令（分支与 Worktree 功能将受限）" : report.binaries.git,
+          },
+        ];
 
         // 3. Workspace access
         const ws = controller.config.workspaceRoot;
@@ -568,10 +556,13 @@ export async function handleStudioExtrasRoutes(ctx: RouteContext): Promise<boole
           }
         }
 
+        checks.push(...buildDoctorHarnessChecks(report));
+
         sendJson(res, 200, {
           ok: checks.every((c) => c.status !== "fail"),
           checkedAt: Date.now(),
           checks,
+          report,
         });
         return true;
       }

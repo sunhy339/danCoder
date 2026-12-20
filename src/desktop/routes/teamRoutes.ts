@@ -272,6 +272,7 @@ export async function handleTeamRoutes(ctx: RouteContext): Promise<boolean> {
       controller.subagentRunner.teamHub.setTeamIsolatedCopy(liveName, true);
     }
     let spawned = 0;
+    const spawnErrors: Array<{ owner: string; taskId: string; error: string }> = [];
     if (delegateTool) {
       for (let i = 0; i < items.length && i < createdIds.length; i += 1) {
         const item = items[i]!;
@@ -289,7 +290,7 @@ export async function handleTeamRoutes(ctx: RouteContext): Promise<boolean> {
           `负责任务 ${taskId}「${String(item.title ?? "")}」` +
           (typeof item.description === "string" && item.description.trim() ? `\n说明：${item.description.trim()}` : "") +
           `\n完成后请用 team_task_board 将 ${taskId} 更新为 done，并用 team_post_message 向 coordinator 或下游队友汇报结果。`;
-        await delegateTool.execute(
+        const execRes = await delegateTool.execute(
           {
             role,
             name: owner,
@@ -306,11 +307,15 @@ export async function handleTeamRoutes(ctx: RouteContext): Promise<boolean> {
             sandbox: undefined as never,
           },
         );
-        spawned += 1;
+        if (execRes?.isError) {
+          spawnErrors.push({ owner, taskId, error: execRes.output || "delegate_subagent failed" });
+        } else {
+          spawned += 1;
+        }
       }
     }
     const snapshot = service.buildLiveSnapshot(liveCtx);
-    sendJson(res, 200, { ok: true, createdIds, spawned, snapshot });
+    sendJson(res, 200, { ok: spawnErrors.length === 0, createdIds, spawned, spawnErrors, snapshot });
     return true;
   }
 
