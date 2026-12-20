@@ -93,24 +93,36 @@ describe("Track 1 Hardening: Core Loop, ContextManager & OAuth", () => {
         { type: "text_delta", delta: "Done editing." },
         { type: "done", finishReason: "stop" },
       ],
-      // Step 4: tries to finish while plan still incomplete -> must fire plan_completion_gate
+      // Step 4: executes real verification command after Verification Gate block
+      [
+        {
+          type: "tool_call_delta",
+          index: 0,
+          id: "tc2",
+          name: "run_shell",
+          argumentsDelta: JSON.stringify({ command: "npm test" }),
+        },
+        { type: "tool_call_done", index: 0 },
+        { type: "done", finishReason: "tool_calls" },
+      ],
+      // Step 5: tries to finish while plan still incomplete -> must fire plan_completion_gate
       [
         { type: "text_delta", delta: "Verified." },
         { type: "done", finishReason: "stop" },
       ],
-      // Step 5: plan now complete, stop hook blocks once -> must fire stop_hook_blocking
+      // Step 6: plan now complete, stop hook blocks once -> must fire stop_hook_blocking
       [
         { type: "text_delta", delta: "All tasks done." },
         { type: "usage", usage: { promptTokens: 100, completionTokens: 100, totalTokens: 200 } },
         { type: "done", finishReason: "stop" },
       ],
-      // Step 6: stop hook passed, token budget continues once (used=200 < 90% of 1000) -> fires token_budget_continuation
+      // Step 7: stop hook passed, token budget continues once (used=200 < 90% of 1000) -> fires token_budget_continuation
       [
         { type: "text_delta", delta: "More detail." },
         { type: "usage", usage: { promptTokens: 100, completionTokens: 100, totalTokens: 200 } },
         { type: "done", finishReason: "stop" },
       ],
-      // Step 7: budget reached (used=1150 >= 1000) -> clean finish
+      // Step 8: budget reached (used=1150 >= 1000) -> clean finish
       [
         { type: "text_delta", delta: "Final complete answer." },
         { type: "usage", usage: { promptTokens: 100, completionTokens: 950, totalTokens: 1050 } },
@@ -153,7 +165,7 @@ describe("Track 1 Hardening: Core Loop, ContextManager & OAuth", () => {
       undefined,
       undefined,
       () => {
-        const count = streamStep <= 4 ? 1 : 0;
+        const count = streamStep <= 5 ? 1 : 0;
         return {
           incompleteCount: count,
           snapshot: "",

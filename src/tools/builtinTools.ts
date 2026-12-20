@@ -884,6 +884,9 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
         updated = updated.slice(0, h.start) + h.new_str + updated.slice(h.end);
       }
 
+      const minifyErr = checkMinifiedSourceGuard(args.path, updated);
+      if (minifyErr) return { output: minifyErr, isError: true };
+
       fs.writeFileSync(abs, updated, "utf8");
       const syntaxErr = quickSyntaxCheck(abs, updated);
       if (syntaxErr) {

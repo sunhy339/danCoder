@@ -32,6 +32,10 @@ import { enforceBatchToolResultBudget } from "../tools/outputGuard.js";
 import { normalizeToolArguments, resolveCanonicalToolName } from "../tools/toolCallAdapter.js";
 import { createTurnBudgetTracker, evaluateTurnTokenBudget } from "./tokenBudget.js";
 import { estimateUsageCostUsd } from "./costEstimator.js";
+import {
+  buildHardVerificationGateReminder, detectShellCodeEdits, isGenuineHandbackToUser,
+  isTrackedCodeFilePath, isVerificationToolResult, snapshotGitDirtyFiles,
+} from "./verificationGates.js";
 
 export interface ToolPipelineExecutor {
   getToolSchemas(): LLMToolSchema[];
@@ -111,26 +115,7 @@ const TASK_MANAGEMENT_TOOLS = new Set(["update_plan", "task_create", "task_updat
 const TASK_REMINDER_MARKER = "Task List Reminder:";
 export const TASK_REMINDER_TURN_INTERVAL = 10;
 
-/**
- * Returns true when the assistant's draft final reply is intentionally handing control back
- * to the user (asking a question, requesting confirmation/approval, reporting a blocker, or
- * checking in at a milestone) so the Plan Completion Gate should not force it to keep running.
- */
-export function isHandingBackToUser(text: string): boolean {
-  const trimmed = text.trim();
-  if (!trimmed) return false;
-  // Check the trailing lines (most questions / check-ins live at the end of the reply)
-  const tail = trimmed.slice(-320);
-  if (/[?？]\s*$/.test(tail)) return true;
-  if (
-    /(?:请确认|是否继续|要不要继续|是否需要我|请你选择|等你确认|待你确认|需要你的|请提供|已阻塞|无法继续|下一步.*(?:确认|决定|选择)|would you like|please confirm|let me know|before i proceed|shall i continue|ready for your review|blocked by|waiting for your)/i.test(
-      tail,
-    )
-  ) {
-    return true;
-  }
-  return false;
-}
+export const isHandingBackToUser = isGenuineHandbackToUser;
 
 /**
  * Counts assistant turns since the last task-management tool call and since the last task reminder.
@@ -301,7 +286,8 @@ export class ReActLoop {
     let codeFilesModified = false;
     const modifiedCodePaths = new Set<string>();
     let verifiedAfterEdit = false;
-    let verificationNudged = false;
+    let verificationNudgeCount = 0;
+    let gitDirtyBaseline: Set<string> | null | undefined;
     let planCompletionNudged = false;
     let verifierGateRan = false;
     let lastContextTokens = 0;
@@ -772,15 +758,15 @@ export class ReActLoop {
             break;
           }
 
-          // 3c. Deterministic Auto-Verification Sensor / Verification Gate
+          // 3c. Deterministic Auto-Verification Sensor & Hard Verification Gate (up to 2 blocks, no verbal escape hatch)
           if (
             codeFilesModified &&
             !verifiedAfterEdit &&
-            !verificationNudged &&
+            verificationNudgeCount < 2 &&
             (stepLimit === 0 || step < stepLimit) &&
             this.config.permissionMode !== "plan"
           ) {
-            if (this.runAutoVerificationSensor) {
+            if (this.runAutoVerificationSensor && verificationNudgeCount === 0) {
               try {
                 const sensor = await this.runAutoVerificationSensor([...modifiedCodePaths], abortSignal);
                 if (sensor.ran && sensor.passed) {
@@ -791,7 +777,7 @@ export class ReActLoop {
                     message: `自动验证通过（${sensor.command}），未消耗额外模型轮次。`,
                   });
                 } else if (sensor.ran && !sensor.passed) {
-                  verificationNudged = true;
+                  verificationNudgeCount += 1;
                   transitions.push("verification_gate");
                   await session.appendMessageAsync({
                     role: "user",
@@ -806,24 +792,17 @@ export class ReActLoop {
                 }
               } catch (error) {
                 if (error instanceof SessionWriteError) throw error;
-                // Fall back to verbal verification gate below
               }
             }
             if (!verifiedAfterEdit) {
-              verificationNudged = true;
+              verificationNudgeCount += 1;
               transitions.push("verification_gate");
-              await session.appendMessageAsync({
-                role: "user",
-                content:
-                  "<system-reminder>Verification Gate: You modified code file(s) in this turn without running a build, typecheck, lint, or test command afterward. Please run a quick verification command (or confirm if no runnable check exists in this workspace) before giving your final answer.</system-reminder>",
-              });
-              this.eventBus.emit({
-                type: "system_notice",
-                level: "info",
-                message: "Verification gate: nudging agent to verify modified code before finishing.",
-              });
+              await session.appendMessageAsync({ role: "user", content: buildHardVerificationGateReminder(verificationNudgeCount, [...modifiedCodePaths], this.config.verifyCommands) });
+              this.eventBus.emit({ type: "system_notice", level: "info", message: `Verification gate: (${verificationNudgeCount}/2) nudging agent to execute real verification before finishing.` });
               continue;
             }
+          } else if (codeFilesModified && !verifiedAfterEdit && verificationNudgeCount >= 2) {
+            this.eventBus.emit({ type: "system_notice", level: "warn", message: "⚠️ 代码已修改，但连续 2 次门禁后仍未观测到实测验证通过，请人工复核改动。" });
           }
 
           // 3d. Plan Completion Gate: prevent premature finish while tracked tasks remain pending/in_progress
@@ -1060,6 +1039,10 @@ export class ReActLoop {
           });
         }
 
+        if (gitDirtyBaseline === undefined && allowedCalls.some((c) => resolveCanonicalToolName(c.name) === "run_shell")) {
+          gitDirtyBaseline = snapshotGitDirtyFiles(this.config.workspaceRoot);
+        }
+
         const executedBatch =
           allowedCalls.length === 0
             ? (execToFinalize?.discard(), { turnId, step, results: [] })
@@ -1138,17 +1121,22 @@ export class ReActLoop {
           const args = normalizeToolArguments(res.toolName, rawArgs);
           if (!res.isError && (res.toolName === "edit_file" || res.toolName === "write_file")) {
             const p = String(args.path ?? "");
-            if (/\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|cpp|c|h|cs|json|css|html|vue|svelte)$/i.test(p)) {
+            if (isTrackedCodeFilePath(p)) {
               codeFilesModified = true;
               if (p) modifiedCodePaths.add(p);
               verifiedAfterEdit = false;
+              verificationNudgeCount = 0;
             }
-          } else if (res.toolName === "lsp_diagnostics" && !res.isError) {
+          } else if (isVerificationToolResult(res.toolName, args, Boolean(res.isError))) {
             verifiedAfterEdit = true;
-          } else if (res.toolName === "run_shell" && !res.isError) {
-            const cmd = String(args.command ?? "").toLowerCase();
-            if (/\b(test|tsc|build|lint|vitest|jest|pytest|cargo|mypy|flake8|ruff|eslint|node\b|npm\s+run|npx\b|python\b|go\s+test|go\s+build)\b/.test(cmd)) {
-              verifiedAfterEdit = true;
+          } else if (res.toolName === "run_shell" && !res.isError && gitDirtyBaseline !== undefined) {
+            const shellDiff = detectShellCodeEdits(this.config.workspaceRoot, gitDirtyBaseline);
+            gitDirtyBaseline = shellDiff.nextSnapshot;
+            if (shellDiff.changedPaths.length > 0) {
+              codeFilesModified = true;
+              for (const cp of shellDiff.changedPaths) modifiedCodePaths.add(cp);
+              verifiedAfterEdit = false;
+              verificationNudgeCount = 0;
             }
           }
 

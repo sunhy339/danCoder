@@ -105,7 +105,7 @@ export async function executeGoalSlashCommand(
     if (!parsed.goalText) {
       return host.goalRunner.formatStatusMarkdown(host.goalRunner.getLatestRecord());
     }
-    targetRecord = host.goalRunner.createRecord(parsed);
+    targetRecord = host.goalRunner.createRecord(parsed, true, host.config.verifyCommands);
   }
 
   const finalRec = await host.goalRunner.runGoal(targetRecord, {

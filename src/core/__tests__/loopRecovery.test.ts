@@ -383,7 +383,8 @@ describe("File #01 Deep Audit Fixes (query.ts vs reactLoop.ts)", () => {
     const loop = new ReActLoop(config, cm, provider, toolPipeline, bus, () => [], () => 0);
     const res = await loop.runTurn(session, "Fix app.ts", new AbortController().signal);
     expect(res.transitions).toContain("verification_gate");
-    expect(llmStep).toBe(4);
+    // Hard Verification Gate blocks twice when the model keeps replying with prose only after a failed test
+    expect(llmStep).toBe(5);
   });
 
   it("enforces aggregate batch tool result budget by spilling oversized parallel outputs to disk", () => {

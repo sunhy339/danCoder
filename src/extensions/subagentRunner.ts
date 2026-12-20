@@ -15,6 +15,7 @@ import type {
 import { AgentEventBus } from "../core/eventBus.js";
 import { ContextManager } from "../core/contextManager.js";
 import { ReActLoop } from "../core/reactLoop.js";
+import { runLightweightVerifySensor } from "../core/verificationGates.js";
 import { SessionStore } from "../core/sessionStore.js";
 import { createBuiltinTools } from "../tools/builtinTools.js";
 import { FileStateTracker } from "../tools/fileStateTracker.js";
@@ -767,7 +768,7 @@ export class SubagentRunner {
         role: z.string().min(1).max(60),
         task: z.string().min(1),
         read_only: z.boolean().optional(),
-        max_steps: z.number().int().positive().max(20).optional(),
+        max_steps: z.number().int().positive().max(25).optional(),
         background: z.boolean().optional(),
         use_worktree: z.boolean().optional(),
       }),
@@ -809,7 +810,7 @@ export class SubagentRunner {
           };
         }
         const readOnly = args.read_only ?? matchedRole?.readOnly ?? true;
-        const maxSteps = Math.min(args.max_steps ?? 10, 20);
+        const maxSteps = Math.min(args.max_steps ?? (readOnly ? 10 : 15), 25);
         const rawSlug = (args.name ?? "").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
         let agentId = rawSlug && rawSlug !== "team-lead" && rawSlug !== "coordinator" ? rawSlug : `sub_${crypto.randomBytes(3).toString("hex")}`;
         if (rawSlug && this.agents.has(agentId)) { let n = 2; while (this.agents.has(`${agentId}-${n}`)) n++; agentId = `${agentId}-${n}`; }
@@ -932,13 +933,8 @@ export class SubagentRunner {
         );
 
         const childLoop = new ReActLoop(
-          childConfig,
-          childContext,
-          this.deps.getProvider(),
-          childPipeline,
-          childBus,
-          () => [],
-          () => 0,
+          childConfig, childContext, this.deps.getProvider(), childPipeline, childBus, () => [], () => 0, undefined,
+          readOnly ? undefined : (_paths, sig) => runLightweightVerifySensor(effectiveWorkspace, childConfig.verifyCommands, this.deps.getSandbox(), sig),
         );
 
         const ac = new AbortController();

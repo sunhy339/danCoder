@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import type { DanCoderConfig, PermissionMode, SandboxBackend } from "../contracts/types.js";
+import { resolveWorkspaceVerifyCommands } from "../core/verificationGates.js";
 
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f\u2028\u2029]/;
 
@@ -39,6 +40,7 @@ export async function runAutoVerificationSensor(
     workspaceRoot: string;
     permissionMode: PermissionMode;
     sandbox: SandboxBackend;
+    verifyCommands?: string[];
   },
   modifiedPaths: string[],
   abortSignal?: AbortSignal,
@@ -49,14 +51,18 @@ export async function runAutoVerificationSensor(
   const root = deps.workspaceRoot;
   const cmds: string[] = [];
 
+  // 0. Project-configured `verifyCommands` take highest priority (100% repo-owned, language-agnostic)
+  const configured = resolveWorkspaceVerifyCommands(root, deps.verifyCommands);
+  if (configured.source === "config" && configured.commands.length > 0) {
+    cmds.push(...configured.commands);
+  }
+
   const hasJs = modifiedPaths.some((p) => /\.(mjs|cjs|js)$/i.test(p));
   const hasTs = modifiedPaths.some((p) => /\.(ts|tsx|mts|cts)$/i.test(p));
   const hasPy = modifiedPaths.some((p) => /\.py$/i.test(p));
-  const hasGo = modifiedPaths.some((p) => /\.go$/i.test(p));
-  const hasRs = modifiedPaths.some((p) => /\.rs$/i.test(p));
 
   // 1. Targeted Node native tests (*.test.mjs/js/cjs)
-  if (hasJs || hasTs) {
+  if ((hasJs || hasTs) && cmds.length === 0) {
     const candidateNodeTests = new Set<string>();
     for (const rel of modifiedPaths) {
       const base = path.basename(rel).replace(/\.(mjs|cjs|js|ts|tsx|jsx)$/i, "");
@@ -132,25 +138,6 @@ export async function runAutoVerificationSensor(
     }
   }
 
-  // 2b. Fast package.json `node --test` / `vitest run` fallback for small JS/TS projects
-  if ((hasJs || hasTs) && cmds.length === 0) {
-    try {
-      const pkgPath = path.join(root, "package.json");
-      if (fs.existsSync(pkgPath)) {
-        const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { scripts?: Record<string, string> };
-        const testScript = String(pkg.scripts?.test ?? "").trim();
-        const isFastNonInteractiveTest =
-          /^(?:node\s+--test\b|npx\s+vitest\s+run\b|vitest\s+run\b)/i.test(testScript) &&
-          !/\b(watch|dev|serve)\b/i.test(testScript);
-        if (isFastNonInteractiveTest) {
-          cmds.push("npm test");
-        }
-      }
-    } catch {
-      // ignore invalid package.json here (JSON check below will report syntax errors if modified)
-    }
-  }
-
   // 3. Targeted Python tests (pytest / unittest)
   if (hasPy && cmds.length === 0) {
     const candidatePyTests = new Set<string>();
@@ -177,12 +164,11 @@ export async function runAutoVerificationSensor(
     }
   }
 
-  // 4. Go / Rust fast checks
-  if (hasGo && cmds.length === 0 && fs.existsSync(path.join(root, "go.mod"))) {
-    cmds.push("go test ./...");
-  }
-  if (hasRs && cmds.length === 0 && fs.existsSync(path.join(root, "Cargo.toml"))) {
-    cmds.push("cargo check --quiet");
+  // 4. Unified polyglot manifest fallback (JS/TS/Bun/Python/Java/Go/Rust/.NET)
+  //    Only runs when non-JSON source files were modified and no targeted test matched above.
+  const hasNonJsonCode = modifiedPaths.some((p) => !/\.json$/i.test(p));
+  if (cmds.length === 0 && hasNonJsonCode && configured.source === "manifest" && configured.commands.length > 0) {
+    cmds.push(...configured.commands);
   }
 
   // 5. Deterministic 0-LLM-turn JSON syntax check for modified .json config/data files

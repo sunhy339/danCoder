@@ -34,6 +34,7 @@ interface PartialSettingsFile {
   fastModel?: string;
   fallbackModel?: string;
   autoVerify?: boolean;
+  verifyCommands?: string[];
   streamIdleTimeoutMs?: number;
   maxConcurrentSubagents?: number;
   maxSessionCostUsd?: number;
@@ -91,6 +92,7 @@ export interface CliConfigOverrides {
   fastModel?: string;
   fallbackModel?: string;
   autoVerify?: boolean;
+  verifyCommands?: string[];
   streamIdleTimeoutMs?: number;
   maxConcurrentSubagents?: number;
   maxSessionCostUsd?: number;
@@ -161,6 +163,10 @@ export function loadConfig(
     if (rawProjectSettings.hooks && rawProjectSettings.hooks.length > 0) {
       delete projectSettings.hooks;
       untrustedBlocked.push("project.hooks");
+    }
+    if (rawProjectSettings.verifyCommands && rawProjectSettings.verifyCommands.length > 0) {
+      delete projectSettings.verifyCommands;
+      untrustedBlocked.push("project.verifyCommands");
     }
     if (rawProjectSettings.mcpServers && rawProjectSettings.mcpServers.length > 0) {
       delete projectSettings.mcpServers;
@@ -285,6 +291,15 @@ export function loadConfig(
       projectSettings.autoVerify ??
       userSettings.autoVerify ??
       false,
+    verifyCommands: (() => {
+      const raw =
+        overrides.verifyCommands ??
+        projectSettings.verifyCommands ??
+        userSettings.verifyCommands;
+      if (!Array.isArray(raw)) return undefined;
+      const cleaned = raw.map((c) => String(c ?? "").trim()).filter(Boolean);
+      return cleaned.length > 0 ? cleaned : undefined;
+    })(),
     streamIdleTimeoutMs:
       overrides.streamIdleTimeoutMs ??
       parsePositiveIntEnv(process.env.DANCODER_STREAM_IDLE_TIMEOUT_MS) ??

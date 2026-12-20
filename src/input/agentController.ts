@@ -547,6 +547,7 @@ export class AgentController {
         workspaceRoot: this.config.workspaceRoot,
         permissionMode: this.permissionGate.getMode(),
         sandbox: this.sandbox,
+        verifyCommands: this.config.verifyCommands,
       },
       modifiedPaths,
       abortSignal,

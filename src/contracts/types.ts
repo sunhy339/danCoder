@@ -118,6 +118,8 @@ export interface DanCoderConfig {
   fallbackModel?: string;
   /** When true, runs an independent read-only Verifier audit before finishing multi-file code modifications. */
   autoVerify?: boolean;
+  /** Optional project-level deterministic verification commands (e.g. ["mvn -q test"], ["npm test"]) shared by Auto-Sensor, Subagents, and /goal. */
+  verifyCommands?: string[];
   /** Idle watchdog timeout (ms) for LLM SSE streaming before aborting hung connections (default 90000). */
   streamIdleTimeoutMs?: number;
   /** Max simultaneously running subagents (default 4). */

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { resolveWorkspaceVerifyCommands } from "../core/verificationGates.js";
 
 export type GoalStatus = "running" | "paused" | "completed" | "failed" | "stopped";
 export type GoalPhase = "running" | "verifying" | "reviewing" | "pausing" | "paused" | "completed" | "failed" | "stopped";
@@ -73,39 +74,20 @@ export interface GoalRunnerDeps {
 
 /**
  * Auto-detect a deterministic project verification command when the user did not pass --verify.
- * Only picks safe, non-destructive build/test/check commands that exist in the repo.
+ * Prioritizes project-configured `verifyCommands`, then delegates to the unified polyglot manifest resolver.
  */
-export function detectWorkspaceVerifyCommand(workspaceRoot: string): string | undefined {
-  const pkgPath = path.join(workspaceRoot, "package.json");
-  if (fs.existsSync(pkgPath)) {
-    try {
-      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as { scripts?: Record<string, string> };
-      const scripts = pkg.scripts ?? {};
-      const hasBuild = Boolean(scripts.build);
-      const hasTest = Boolean(scripts.test) && !/no test specified/i.test(scripts.test ?? "");
-      if (hasBuild && hasTest) {
-        return process.platform === "win32"
-          ? "npm run build; if ($LASTEXITCODE -eq 0) { npm test }"
-          : "npm run build && npm test";
-      }
-      if (hasTest) return "npm test";
-      if (hasBuild) return "npm run build";
-      if (scripts.typecheck) return "npm run typecheck";
-    } catch {
-      // ignore malformed package.json
-    }
-  }
-  if (fs.existsSync(path.join(workspaceRoot, "Cargo.toml"))) return "cargo check";
-  if (fs.existsSync(path.join(workspaceRoot, "go.mod"))) return "go test ./...";
-  if (fs.existsSync(path.join(workspaceRoot, "pyproject.toml"))) {
-    try {
-      const raw = fs.readFileSync(path.join(workspaceRoot, "pyproject.toml"), "utf8");
-      if (/pytest/i.test(raw)) return "pytest";
-    } catch {
-      // ignore
-    }
-  }
-  return undefined;
+export function detectWorkspaceVerifyCommand(
+  workspaceRoot: string,
+  configuredVerifyCommands?: string[],
+): string | undefined {
+  const resolved = resolveWorkspaceVerifyCommands(workspaceRoot, configuredVerifyCommands, {
+    includeBuildWithTest: true,
+  });
+  if (resolved.commands.length === 0) return undefined;
+  if (resolved.commands.length === 1) return resolved.commands[0];
+  return process.platform === "win32"
+    ? resolved.commands.join("; if ($LASTEXITCODE -eq 0) { ") + " }".repeat(resolved.commands.length - 1)
+    : resolved.commands.join(" && ");
 }
 
 export function parseGoalCommandArgs(raw: string): ParsedGoalArgs {
@@ -273,11 +255,15 @@ export class GoalRunner {
     return this.listRecords(1)[0] ?? null;
   }
 
-  createRecord(parsed: ParsedGoalArgs, autoDetectVerify = true): GoalRecord {
+  createRecord(
+    parsed: ParsedGoalArgs,
+    autoDetectVerify = true,
+    configuredVerifyCommands?: string[],
+  ): GoalRecord {
     const id = `goal_${Date.now().toString(36)}_${crypto.randomBytes(2).toString("hex")}`;
     const now = Date.now();
     const detected = !parsed.verifyCommand && autoDetectVerify
-      ? detectWorkspaceVerifyCommand(this.workspaceRoot)
+      ? detectWorkspaceVerifyCommand(this.workspaceRoot, configuredVerifyCommands)
       : undefined;
     const rec: GoalRecord = {
       id,
@@ -414,9 +400,10 @@ export class GoalRunner {
             if (this.activeAbort.signal.aborted) return stopAborted("独立验收阶段被用户中止", iterStart, costDelta);
             verifierPassed = vReview.passed;
             verifierFeedback = vReview.feedback.slice(0, 1200);
-          } catch {
+          } catch (verifyErr) {
             if (this.activeAbort.signal.aborted) return stopAborted("独立验收阶段被用户中止", iterStart, costDelta);
-            verifierPassed = true;
+            verifierPassed = false;
+            verifierFeedback = `独立验收官执行异常（${verifyErr instanceof Error ? verifyErr.message : String(verifyErr)}），为防止 Fail-Open 放水，请确认改动与验收结果后重试。`;
           }
         }
 

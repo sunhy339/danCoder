@@ -29,17 +29,22 @@ export interface VerifierRunContext {
   recentMessages?: ChatMessage[];
 }
 
-const MAX_DIFF_CHARS = 8000;
-const MAX_FILE_FALLBACK_CHARS = 2400;
+const MAX_DIFF_CHARS = 20_000;
+const MAX_FILE_FALLBACK_CHARS = 4_800;
 
 /**
- * Parses a structured verification verdict from LLM output.
- * Supports raw JSON, fenced ```json blocks, and conservative prose fallback.
+ * Parses a structured verification verdict from LLM output (Fail-Closed on empty/malformed output).
+ * Supports raw JSON, fenced ```json blocks, and explicit pass/fail prose fallback.
  */
 export function parseVerifierVerdict(raw: string): VerifierVerdict {
   const trimmed = (raw || "").trim();
   if (!trimmed) {
-    return { passed: true, summary: "Verifier returned empty output; defaulting to pass.", blockingIssues: [], suggestions: [] };
+    return {
+      passed: false,
+      summary: "Independent Verifier returned empty output (fail-closed).",
+      blockingIssues: ["Independent Verifier returned empty output; cannot confirm changes are defect-free."],
+      suggestions: [],
+    };
   }
 
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -74,7 +79,7 @@ export function parseVerifierVerdict(raw: string): VerifierVerdict {
     }
   }
 
-  // Conservative prose fallback: only fail when explicit FAIL / BLOCKING markers appear
+  // Fail-closed prose fallback: only pass on explicit pass signal with zero failure markers
   const hasExplicitFail = /\b(FAIL|FAILED|BLOCKING|REJECTED)\b/i.test(trimmed) && !/\bPASSED\b/i.test(trimmed);
   if (hasExplicitFail) {
     const bullets = trimmed
@@ -90,10 +95,20 @@ export function parseVerifierVerdict(raw: string): VerifierVerdict {
     };
   }
 
+  const hasExplicitPass = /\b(PASSED|PASS|LGTM|VERIFIED|NO\s+(?:BLOCKING\s+)?ISSUES)\b/i.test(trimmed);
+  if (hasExplicitPass) {
+    return {
+      passed: true,
+      summary: trimmed.slice(0, 240),
+      blockingIssues: [],
+      suggestions: [],
+    };
+  }
+
   return {
-    passed: true,
-    summary: trimmed.slice(0, 240),
-    blockingIssues: [],
+    passed: false,
+    summary: "Independent Verifier returned unstructured output without an explicit pass verdict (fail-closed).",
+    blockingIssues: [`Unstructured Verifier output: ${trimmed.slice(0, 200)}`],
     suggestions: [],
   };
 }
@@ -270,7 +285,7 @@ export class VerifierGate {
     const step = await collectAssistantStep(
       provider.stream({
         model,
-        reasoningEffort: "low",
+        reasoningEffort: config.reasoningEffort === "none" ? "none" : "medium",
         stablePrefix:
           "You are DanCoder Independent Verifier. You strictly audit code diffs for correctness and completeness and reply with JSON.",
         messages: [{ role: "user", content: prompt }],

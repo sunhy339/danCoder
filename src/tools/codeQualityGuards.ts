@@ -1,7 +1,7 @@
 import path from "node:path";
 
 export interface StaticQualityFinding {
-  code: "XSS_INNER_HTML" | "UNAUTH_API_NAV" | "PATH_TRAVERSAL_RISK";
+  code: "XSS_INNER_HTML" | "UNAUTH_API_NAV" | "PATH_TRAVERSAL_RISK" | "LAZY_STUB_PLACEHOLDER";
   message: string;
 }
 
@@ -18,8 +18,15 @@ const SOURCE_CODE_EXTS = new Set([
   ".scss",
   ".py",
   ".java",
+  ".kt",
   ".go",
   ".rs",
+  ".cs",
+  ".cpp",
+  ".cc",
+  ".c",
+  ".h",
+  ".hpp",
 ]);
 
 const WEB_SOURCE_EXTS = new Set([".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".html", ".htm"]);
@@ -127,9 +134,24 @@ export function collectStaticQualityDiagnostics(
     return [];
   }
   const ext = path.extname(filePath).toLowerCase();
-  if (!WEB_SOURCE_EXTS.has(ext)) return [];
+  if (!SOURCE_CODE_EXTS.has(ext)) return [];
 
   const findings: StaticQualityFinding[] = [];
+
+  // 0. Polyglot anti-laziness stub / ellipsis omission detection (works across JS/TS/Py/Java/Go/Rust/C#/C++)
+  const lazyStubMatch = content.match(
+    /(?:(?:\/\/|#|\/\*)\s*(?:\.{3}\s*(?:rest\s+of|remaining|unchanged|existing\s+code|same\s+as\s+before|omitted|implement\s+here)|TODO\s*:?\s*(?:implement|finish|complete|fill\s+in)\b)|\bthrow\s+new\s+(?:Error|UnsupportedOperationException|NotImplementedException)\(\s*['"`](?:not\s+implemented|todo|unimplemented)['"`]\s*\)|\braise\s+NotImplementedError\b|\b(?:todo|unimplemented)!\s*\(|\bpass\s+#\s*TODO\b)/i,
+  );
+  if (lazyStubMatch) {
+    findings.push({
+      code: "LAZY_STUB_PLACEHOLDER",
+      message:
+        `Unfinished stub/placeholder detected in ${filePath} ("${lazyStubMatch[0].trim().slice(0, 60)}"). ` +
+        `Write the complete, runnable implementation instead of ellipsis omissions or TODO/NotImplemented stubs.`,
+    });
+  }
+
+  if (!WEB_SOURCE_EXTS.has(ext)) return findings;
 
   // 1. Dynamic innerHTML / outerHTML XSS sink (interpolated template literal or '+' concat)
   const hasUnsafeInnerHtml =
