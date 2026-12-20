@@ -342,7 +342,7 @@ export function createBuiltinTools(options?: BuiltinToolsOptions): ToolDefinitio
       // Zero-I/O dedup: skip fs.readFileSync + split when mtime & line range match earlier read
       const preHit = fileStateTracker?.matchUnchangedReadPreStat(abs, Math.max(1, args.start_line ?? 1), args.end_line, stat.mtimeMs);
       if (preHit) {
-        return { output: `File: ${args.path} (lines ${preHit.startLine}-${preHit.endLine} of ${preHit.totalLines}) — already in context (via earlier read_file or <preflight-files>) and unchanged on disk. Refer to the existing content above instead of re-reading.` };
+        return { output: `File: ${args.path} (lines ${preHit.startLine}-${preHit.endLine} of ${preHit.totalLines}) — unchanged since your earlier read_file (or <preflight-files>) in this session. Refer to the existing content above instead of re-reading.` };
       }
 
       const rawBuf = fs.readFileSync(abs);
