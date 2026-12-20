@@ -164,7 +164,7 @@ export function revivePersistedSubagent(params: {
   const childFileTracker = deps.fileStateTracker ? new FileStateTracker() : undefined;
   const allBuiltin = createBuiltinTools({ fileStateTracker: childFileTracker });
   const roleAllowedSet =
-    matchedRole?.tools && matchedRole.tools.length > 0
+    matchedRole?.tools && matchedRole.tools.length > 0 && !matchedRole.tools.includes("*")
       ? new Set(matchedRole.tools.map((n) => n.toLowerCase()))
       : null;
   const roleDisallowedSet =

@@ -119,6 +119,7 @@ describe("v0.2.14 P0 #2: VerifierGate fail-closed & no cross-provider secret lea
     expect(parseVerifierVerdict("Build FAILED, NOT PASSED").passed).toBe(false);
     expect(parseVerifierVerdict("Cannot confirm PASSED because tests failed").passed).toBe(false);
     expect(parseVerifierVerdict("VERIFIED — no blocking issues found.").passed).toBe(true);
+    expect(parseVerifierVerdict("PASSED: 0 failed tests and zero blocking issues.").passed).toBe(true);
   });
 });
 
@@ -130,9 +131,15 @@ describe("v0.2.14 P1 #3/#4/#7: securityPolicies, fastSearch backslash integrity 
     expect(getHardBlockedShellReason("git commit -anm x")).toBeTruthy();
     expect(getHardBlockedShellReason("git push -uf origin main")).toBeTruthy();
     expect(getHardBlockedShellReason("git push origin +main")).toBeTruthy();
-    // Safe forms remain allowed
+    expect(getHardBlockedShellReason("sudo git push --force origin main")).toBeTruthy();
+    expect(getHardBlockedShellReason("& git push --force origin main")).toBeTruthy();
+    expect(getHardBlockedShellReason("git -c core.hooksPath=/dev/null commit -m x")).toBeTruthy();
+    // Safe forms remain allowed (merge -n is --no-stat, cherry-pick -n is --no-commit, commit -mn is message "n")
     expect(getHardBlockedShellReason("git push --force-with-lease origin feat")).toBeNull();
     expect(getHardBlockedShellReason('git commit -m "fix -n option parsing"')).toBeNull();
+    expect(getHardBlockedShellReason("git commit -mn")).toBeNull();
+    expect(getHardBlockedShellReason("git merge -n origin/main")).toBeNull();
+    expect(getHardBlockedShellReason("git cherry-pick -n abc123")).toBeNull();
 
     const env = buildSafeLocalShellEnv({
       PATH: "/usr/bin",

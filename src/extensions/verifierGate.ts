@@ -143,7 +143,7 @@ export function parseVerifierVerdict(raw: string): VerifierVerdict {
 
   // Fail-closed prose fallback: check ANY failure/negation signal BEFORE pass signals
   const hasExplicitFail =
-    /\b(FAIL|FAILED|FAILURE|(?<!\bno\s+)BLOCKING|REJECTED|NOT\s+PASSED|NOT\s+VERIFIED|CANNOT\s+(?:CONFIRM|VERIFY|PASS)|UNVERIFIED)\b/i.test(
+    /\b((?<!\b(?:no|zero|0)\s+)(?:FAIL|FAILED|FAILURE|BLOCKING)|REJECTED|NOT\s+PASSED|NOT\s+VERIFIED|CANNOT\s+(?:CONFIRM|VERIFY|PASS)|UNVERIFIED)\b/i.test(
       trimmed,
     );
   if (hasExplicitFail) {

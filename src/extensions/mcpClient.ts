@@ -268,6 +268,7 @@ class StdioMcpConnection implements McpConnection {
 export class McpClientManager {
   private connections: McpConnection[] = [];
   private reconnectPromises = new WeakMap<McpConnection, Promise<void>>();
+  private reconnectGenerations = new WeakMap<McpConnection, number>();
   private onUnauthorized?: (serverName: string) => Promise<Record<string, string> | null>;
 
   constructor(private readonly serverConfigs: McpServerConfig[] = []) {}
@@ -349,15 +350,21 @@ export class McpClientManager {
     if (cfgIdx >= 0) this.serverConfigs.splice(cfgIdx, 1);
   }
 
-  private ensureReconnected(conn: McpConnection, force: boolean): Promise<void> {
+  private ensureReconnected(conn: McpConnection, force: boolean, expectedGen?: number): Promise<void> {
     const existing = this.reconnectPromises.get(conn);
     if (existing) return existing;
+    const curGen = this.reconnectGenerations.get(conn) ?? 0;
+    // Another concurrent caller already finished reconnecting since this call started
+    if (expectedGen !== undefined && curGen > expectedGen && conn.connected) {
+      return Promise.resolve();
+    }
     if (!force && conn.connected) return Promise.resolve();
     let p!: Promise<void>;
     p = (async () => {
       try {
         if (force) conn.close();
         await conn.connect();
+        this.reconnectGenerations.set(conn, (this.reconnectGenerations.get(conn) ?? 0) + 1);
       } catch (reconnErr) {
         conn.lastError = reconnErr instanceof Error ? reconnErr.message : String(reconnErr);
         throw reconnErr;
@@ -375,6 +382,7 @@ export class McpClientManager {
     if (!conn.connected) {
       await this.ensureReconnected(conn, false);
     }
+    const genBeforeOp = this.reconnectGenerations.get(conn) ?? 0;
     try {
       return await op();
     } catch (err) {
@@ -386,7 +394,7 @@ export class McpClientManager {
         /exited|closed|not running|EPIPE|ECONNRESET|ECONNREFUSED|fetch failed|SSE stream|HTTP MCP (?:404|410|50[234])/i.test(msg);
       if (!isTransportDrop) throw err;
       try {
-        await this.ensureReconnected(conn, true);
+        await this.ensureReconnected(conn, true, genBeforeOp);
       } catch {
         throw err;
       }

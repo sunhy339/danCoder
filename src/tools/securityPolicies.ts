@@ -94,10 +94,10 @@ function tokenizeShellSegment(segment: string): string[] {
 function checkGitSegmentHardBlock(tokens: string[]): string | null {
   if (tokens.length === 0) return null;
   let idx = 0;
-  // Skip leading env assignments (FOO=bar) or wrapper words (env, command, sudo)
+  // Skip leading env assignments (FOO=bar) or wrapper words (env, command, sudo, PowerShell &)
   while (idx < tokens.length) {
     const t = tokens[idx]!;
-    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t) || t === "env" || t === "command") {
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(t) || t === "env" || t === "command" || t === "sudo" || t === "&") {
       idx++;
       continue;
     }
@@ -107,9 +107,19 @@ function checkGitSegmentHardBlock(tokens: string[]): string | null {
   if (bin !== "git" && bin !== "git.exe") return null;
   idx++;
 
-  // Skip git global flags (-C dir, -c k=v, --no-pager, --git-dir=..., etc.)
+  // Skip git global flags (-C dir, -c k=v, --no-pager, --git-dir=..., etc.) while blocking core.hooksPath overrides
   while (idx < tokens.length && tokens[idx]!.startsWith("-")) {
     const flag = tokens[idx]!;
+    if (flag === "-c" && idx + 1 < tokens.length) {
+      if (/^core\.hookspath=/i.test(tokens[idx + 1]!)) {
+        return "Overriding git core.hooksPath via -c is blocked by security policy";
+      }
+      idx += 2;
+      continue;
+    }
+    if (/^-ccore\.hookspath=/i.test(flag)) {
+      return "Overriding git core.hooksPath via -c is blocked by security policy";
+    }
     if (GIT_GLOBAL_OPTS_WITH_VALUE.has(flag)) {
       idx += 2;
       continue;
@@ -124,7 +134,8 @@ function checkGitSegmentHardBlock(tokens: string[]): string | null {
   const isHookSub = sub === "commit" || sub === "push" || sub === "merge" || sub === "cherry-pick" || sub === "am";
   if (isHookSub) {
     let pastDashDash = false;
-    for (const arg of rest) {
+    for (let i = 0; i < rest.length; i++) {
+      const arg = rest[i]!;
       if (arg === "--") {
         pastDashDash = true;
         continue;
@@ -133,8 +144,20 @@ function checkGitSegmentHardBlock(tokens: string[]): string | null {
       if (arg === "--no-verify") {
         return "Bypassing git safety hooks (--no-verify) is blocked by security policy";
       }
-      if ((sub === "commit" || sub === "merge" || sub === "cherry-pick") && /^-[A-Za-z]*n[A-Za-z]*$/.test(arg)) {
-        return "Bypassing git safety hooks (-n / --no-verify) is blocked by security policy";
+      // Only `git commit -n` means `--no-verify` (merge -n is --no-stat, cherry-pick -n is --no-commit).
+      // Also skip option values for `-m`/`-F`/`-C`/`-c` so `-m "-n"` or `-mn` never false-positives.
+      if (sub === "commit") {
+        if (arg === "-m" || arg === "-F" || arg === "-C" || arg === "-c") {
+          i += 1;
+          continue;
+        }
+        if (/^-[A-Za-z]+$/.test(arg)) {
+          // Stop scanning bundled short flags at `m`/`F`/`C`/`c` since trailing chars are its value
+          const beforeValOpt = arg.slice(1).split(/[mFCc]/)[0] ?? "";
+          if (beforeValOpt.includes("n")) {
+            return "Bypassing git safety hooks (-n / --no-verify) is blocked by security policy";
+          }
+        }
       }
     }
   }
