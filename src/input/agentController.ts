@@ -69,6 +69,7 @@ import { BackgroundTaskManager } from "../extensions/backgroundTaskManager.js";
 import { RepoMapEngine } from "../extensions/repoMap.js";
 import { PersistentLspManager } from "../extensions/persistentLsp.js";
 import { createAcpHarnessManagerForController } from "./acpHarnessFactory.js";
+import { executeAcpChatTurn, type AcpChatEngineRequest } from "./acpChatTurn.js";
 import { buildSessionTimeline } from "./sessionTimelineBuilder.js";
 import {
   executeAcpSlashCommand,
@@ -2088,6 +2089,7 @@ export class AgentController {
   }
   getDoctorReport(): DoctorReport { return buildDoctorReport(this.doctorParams()); }
   getDoctorReportAsync(): Promise<DoctorReport> { return buildDoctorReportAsync(this.doctorParams()); }
+  async submitAcpTurn(userText: string, engine: AcpChatEngineRequest): Promise<void> { if (this.running) { this.eventBus.emit({ type: "system_notice", level: "warn", message: "当前已有任务在运行中，请等待完成或先点击停止。" }); return; } await executeAcpChatTurn({ acpHarness: this.acpHarness, config: this.config, eventBus: this.eventBus, session: this.session, getCumulativeUsage: () => this.reactLoop.getCumulativeUsage(), getEstimatedContextTokens: () => this.getEstimatedContextTokens(), beginTurnLifecycle: () => { const sid = this.session.sessionId; this.draftSessions.delete(sid); this.clearPromptSuggestion(sid); this.running = true; this.activeTurnSessionId = sid; this.activeAbort = new AbortController(); return this.activeAbort; }, endTurnLifecycle: () => { this.activeAbort = null; this.running = false; this.activeTurnSessionId = null; } }, userText, engine); }
   private runDoctorSummary(): string { return formatDoctorReport(this.getDoctorReport()); }
 
   private buildPreflightContext(promptText: string, alreadyAttached: string[]): string {

@@ -261,7 +261,7 @@ export const App: React.FC = () => {
     options?: {
       agentTeam?: boolean;
       forceImmediate?: boolean;
-      images?: Array<{ path: string; mimeType: string; dataUrl: string }>;
+      images?: Array<{ path: string; mimeType: string; dataUrl: string }>; acpEngine?: { agentId: string; model?: string; effort?: string };
     },
   ) => {
     const text = (overrideText ?? input).trim();
@@ -367,11 +367,7 @@ export const App: React.FC = () => {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text: outboundText || "Describe the attached image(s).",
-          images: imgs,
-          agentTeam: Boolean(options?.agentTeam),
-        }),
+        body: JSON.stringify({ text: outboundText || "Describe the attached image(s).", images: imgs, agentTeam: Boolean(options?.agentTeam), ...(options?.acpEngine ? { acpEngine: options.acpEngine } : {}) }),
       });
       if (res.ok) {
         void refreshWorkspaces();

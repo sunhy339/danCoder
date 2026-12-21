@@ -62,7 +62,7 @@ interface ChatAreaProps {
   setInput: React.Dispatch<React.SetStateAction<string>>;
   images: ImageChip[];
   setImages: React.Dispatch<React.SetStateAction<ImageChip[]>>;
-  onSend: (text?: string, options?: { agentTeam?: boolean }) => void;
+  onSend: (text?: string, options?: { agentTeam?: boolean; acpEngine?: { agentId: string; model?: string; effort?: string } }) => void;
   onRetry: (mode?: "continue" | "regenerate") => void;
   onStop: () => void;
   onQuickCommand: (cmd: string) => void;
@@ -222,12 +222,9 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const triggerComposerSend = (explicitText?: string) => {
     const raw = (explicitText ?? input).trim();
     if (mountedAcpAgent && raw && !raw.startsWith("/")) {
-      const rtArgs = runtimeModels.buildAcpRunArgs();
-      const cmd = `/acp run ${mountedAcpAgent.id}${rtArgs ? ` ${rtArgs}` : ""} ${raw}`;
-      setInput("");
-      setTextBeforeCaret(null);
-      if (images.length > 0) setImages([]);
-      onSend(cmd, { agentTeam: false });
+      const sel = runtimeModels.getSelection();
+      setInput(""); setTextBeforeCaret(null); if (images.length > 0) setImages([]);
+      onSend(raw, { agentTeam: false, acpEngine: { agentId: mountedAcpAgent.id, ...sel } });
       return;
     }
     if (mountedWorkflow && raw && !raw.startsWith("/")) {

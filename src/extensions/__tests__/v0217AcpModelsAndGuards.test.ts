@@ -10,6 +10,10 @@ import {
 import { parseAgyModelsOutput } from "../localRuntimeAuth.js";
 import { AcpClient } from "../acpProtocol.js";
 import { executeAcpSlashCommand } from "../../input/commands/acpSlashCommand.js";
+import { executeAcpChatTurn } from "../../input/acpChatTurn.js";
+import { AgentEventBus } from "../../core/eventBus.js";
+import { SessionStore } from "../../core/sessionStore.js";
+import type { AgentEvent } from "../../contracts/types.js";
 import { checkMinifiedSourceGuard, collectStaticQualityDiagnostics } from "../../tools/codeQualityGuards.js";
 import { fastGlobFiles } from "../../tools/fastSearch.js";
 
@@ -172,6 +176,75 @@ describe("v0.2.17 Antigravity ACP native model discovery & protocol switching", 
     expect(seenOpts?.prompt).toBe("review code");
     expect(out).toContain("[ACP:antigravity · claude-opus-5-5-high");
     expect(out).not.toContain("BYOK:");
+  });
+
+  it("streams native thinking_delta, tool_start/tool_end, text_delta and persists clean user/assistant turns via executeAcpChatTurn", async () => {
+    const dir = makeTempDir("dc-acp-chatturn-");
+    const sessionsDir = path.join(dir, "sessions");
+    const session = new SessionStore(sessionsDir, dir, "gpt-6-luna");
+    const eventBus = new AgentEventBus();
+    const events: AgentEvent[] = [];
+    eventBus.subscribe((ev) => events.push(ev));
+
+    let started = false;
+    let ended = false;
+    await executeAcpChatTurn(
+      {
+        config: { maxContextTokens: 128_000, permissionMode: "default", reasoningEffort: "high" } as any,
+        eventBus,
+        session,
+        getCumulativeUsage: () => ({ promptTokens: 0, completionTokens: 0, totalTokens: 0 }),
+        getEstimatedContextTokens: () => 0,
+        beginTurnLifecycle: () => {
+          started = true;
+          return new AbortController();
+        },
+        endTurnLifecycle: () => {
+          ended = true;
+        },
+        acpHarness: {
+          async runAgent(_agentId: string, prompt: string, opts: any) {
+            opts.onUpdate?.({ sessionId: "s", kind: "agent_thought_chunk", text: "Thinking step..." });
+            opts.onUpdate?.({
+              sessionId: "s",
+              kind: "tool_call",
+              toolName: "read_file",
+              status: "in_progress",
+              raw: { toolCallId: "tc-1", title: "read_file", rawInput: { path: "README.md" }, status: "in_progress" },
+            });
+            opts.onUpdate?.({
+              sessionId: "s",
+              kind: "tool_call_update",
+              toolName: "read_file",
+              status: "completed",
+              raw: { toolCallId: "tc-1", title: "read_file", status: "completed", rawOutput: "README content" },
+            });
+            opts.onUpdate?.({ sessionId: "s", kind: "agent_message_chunk", text: `Reply to ${prompt}` });
+            return { sessionId: "s", stopReason: "end_turn", text: `Reply to ${prompt}`, thoughts: "Thinking step...", toolEvents: [], durationMs: 42 };
+          },
+        } as any,
+      },
+      "你好，介绍一下项目",
+      { agentId: "antigravity", model: "gemini-4-neon-high", effort: "high" },
+    );
+
+    expect(started).toBe(true);
+    expect(ended).toBe(true);
+    expect(events.some((e) => e.type === "turn_start" && e.userText === "你好，介绍一下项目")).toBe(true);
+    expect(events.some((e) => e.type === "thinking_delta" && e.delta === "Thinking step...")).toBe(true);
+    expect(events.some((e) => e.type === "tool_start" && e.toolName === "read_file")).toBe(true);
+    expect(events.some((e) => e.type === "tool_end" && e.callId === "tc-1" && !e.isError)).toBe(true);
+    expect(events.some((e) => e.type === "text_delta" && e.delta === "Reply to 你好，介绍一下项目")).toBe(true);
+    expect(events.some((e) => e.type === "turn_end" && !e.aborted)).toBe(true);
+
+    const msgs = session.getActiveViewMessages();
+    expect(msgs).toHaveLength(2);
+    expect(msgs[0].role).toBe("user");
+    expect(msgs[0].content).toBe("你好，介绍一下项目");
+    expect(msgs[0].content).not.toContain("/acp run");
+    expect(msgs[1].role).toBe("assistant");
+    expect(msgs[1].content).toBe("Reply to 你好，介绍一下项目");
+    expect(msgs[1].thinking).toBe("Thinking step...");
   });
 });
 

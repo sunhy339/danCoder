@@ -147,6 +147,15 @@ export function useRuntimeModels(activeRuntimeId?: string | null) {
     return parts.join(" ");
   };
 
+  const getSelection = (): { model?: string; effort?: string } => {
+    if (!activeGroup) return {};
+    const exactVariant = selectedEffort && activeGroup.variantIds?.[selectedEffort];
+    return {
+      model: exactVariant || activeGroup.id,
+      effort: selectedEffort && activeGroup.efforts.includes(selectedEffort) ? selectedEffort : undefined,
+    };
+  };
+
   return {
     active: Boolean(activeRuntimeId && groups.length > 0),
     selectedModel: activeGroup?.id ?? "",
@@ -156,5 +165,6 @@ export function useRuntimeModels(activeRuntimeId?: string | null) {
     modelOptions,
     effortOptions,
     buildAcpRunArgs,
+    getSelection,
   };
 }
