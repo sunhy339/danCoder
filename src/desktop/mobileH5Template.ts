@@ -1,7 +1,4 @@
-/**
- * Mobile Companion H5 single-page HTML/CSS/JS template.
- * Extracted from mobileGateway.ts to keep gateway networking and UI template decoupled.
- */
+import { renderMobileRuntimeScript } from "./mobileRuntimeScript.js";
 export function renderMobileH5Html(): string {
   return `<!doctype html>
 <html lang="zh-CN">
@@ -1256,11 +1253,8 @@ export function renderMobileH5Html(): string {
       showScreen("chat");
       appendMsg("user", text, Date.now());
       setBusy(true);
-      await fetch(withToken("/api/chat"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text, agentTeam: agentTeamEnabled })
-      });
+      const mobileAcpEngine = typeof window.__dcGetMobileAcpEngine === "function" ? window.__dcGetMobileAcpEngine() : null;
+      await fetch(withToken("/api/chat"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, agentTeam: agentTeamEnabled, ...(mobileAcpEngine && !text.startsWith("/") ? { acpEngine: mobileAcpEngine } : {}) }) });
     }
 
     const bindAutoGrow = (ta) => ta.addEventListener("input", () => {
@@ -1545,6 +1539,7 @@ export function renderMobileH5Html(): string {
     });
     promptEl.addEventListener("blur", () => setTimeout(hideMobileSuggest, 180));
 
+    ${renderMobileRuntimeScript()}
     hydrate().then(connectSse);
   </script>
 </body>

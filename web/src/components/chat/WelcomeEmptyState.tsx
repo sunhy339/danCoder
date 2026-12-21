@@ -2,16 +2,16 @@ import React from "react";
 import { MessageSquare, Sparkles } from "lucide-react";
 import type { SessionSummary } from "../../types";
 
-export const WelcomeHero: React.FC<{ wsName: string }> = ({ wsName }) => (
+export const WelcomeHero: React.FC<{ wsName: string; engineName?: string }> = ({ wsName, engineName }) => (
   <div className="text-center">
-    <div className="mx-auto mb-3.5 flex h-11 w-11 items-center justify-center rounded-2xl border border-zinc-200 bg-[#F7F7F8]">
-      <Sparkles className="h-5 w-5 text-blue-600" />
+    <div className="mx-auto mb-3.5 flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)]">
+      <Sparkles className="h-5 w-5 text-[var(--dc-brand)]" />
     </div>
-    <h1 className="text-[22px] font-semibold tracking-tight text-zinc-900">
+    <h1 className="text-[22px] font-semibold tracking-tight text-[var(--dc-text)]">
       今天想在 {wsName} 里做点什么？
     </h1>
-    <p className="mt-1.5 text-[13px] text-zinc-500">
-      DanCoder 可以读取项目、修改代码并运行命令。
+    <p className="mt-1.5 text-[13px] text-[var(--dc-muted)]">
+      {engineName || "DanCoder"} 可以读取项目、修改代码并运行命令。
     </p>
   </div>
 );

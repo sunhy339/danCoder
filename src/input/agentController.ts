@@ -69,7 +69,7 @@ import { BackgroundTaskManager } from "../extensions/backgroundTaskManager.js";
 import { RepoMapEngine } from "../extensions/repoMap.js";
 import { PersistentLspManager } from "../extensions/persistentLsp.js";
 import { createAcpHarnessManagerForController } from "./acpHarnessFactory.js";
-import { executeAcpChatTurn, type AcpChatEngineRequest } from "./acpChatTurn.js";
+import { executeAcpChatTurn, handleEngineSlashCommand, type AcpChatEngineRequest } from "./acpChatTurn.js";
 import { buildSessionTimeline } from "./sessionTimelineBuilder.js";
 import {
   executeAcpSlashCommand,
@@ -156,7 +156,7 @@ export class AgentController {
 
   private running = false;
   private activeTurnSessionId: string | null = null;
-  private agentTeamEnabled = false;
+  private agentTeamEnabled = false; private activeAcpEngine: AcpChatEngineRequest | null = null;
   private activeAbort: AbortController | null = null;
   private steerQueue: Array<{ text: string; images?: ImageAttachment[]; sessionId?: string }> = [];
   private followUpQueue: InputEnvelope[] = [];
@@ -1420,6 +1420,7 @@ export class AgentController {
 
     // 2. Slash commands (/...)
     if (trimmed.startsWith("/")) {
+      if (/^\/engine(?:\s|$)/i.test(trimmed)) { const r = handleEngineSlashCommand(trimmed, this.activeAcpEngine); this.activeAcpEngine = r.nextEngine; this.eventBus.emit({ type: "system_notice", level: "info", message: r.message }); return; }
       if (/^\/(clear|resume|branch|fork|undo|rewind|handoff|exit|quit|new)(?:\s|$)/i.test(trimmed)) await this.session.flush();
       const res = await handleSlashCommand(trimmed, {
         workspaceRoot: this.config.workspaceRoot,
@@ -2070,6 +2071,7 @@ export class AgentController {
     }
 
     // 3. Normal prompt (expand @file mentions)
+    if (this.activeAcpEngine) { await this.submitAcpTurn(trimmed, this.activeAcpEngine); return; }
     await this.enqueueOrRunPrompt(trimmed, extraImages);
   }
 

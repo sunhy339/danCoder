@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Cpu } from "lucide-react";
 
 interface RuntimeOption {
   id: string;
@@ -11,11 +10,13 @@ interface RuntimeOption {
 interface EngineSwitcherBarProps {
   mountedAcpAgent: { id: string; name: string } | null;
   onSelectAcpAgent?: (agent: { id: string; name: string } | null) => void;
+  locked?: boolean;
 }
 
 export const EngineSwitcherBar: React.FC<EngineSwitcherBarProps> = ({
   mountedAcpAgent,
   onSelectAcpAgent,
+  locked = false,
 }) => {
   const [visible, setVisible] = useState(false);
   const [readyRuntimes, setReadyRuntimes] = useState<RuntimeOption[]>([]);
@@ -34,7 +35,7 @@ export const EngineSwitcherBar: React.FC<EngineSwitcherBarProps> = ({
           : [];
         setVisible(show && list.length > 0);
         setReadyRuntimes(list);
-        if (!restoredRef.current && onSelectAcpAgent && !mountedAcpAgent) {
+        if (!restoredRef.current && onSelectAcpAgent && !mountedAcpAgent && !locked) {
           restoredRef.current = true;
           const saved = String(data.prefs?.activeChatEngine || "");
           if (saved && saved !== "dancoder") {
@@ -56,6 +57,18 @@ export const EngineSwitcherBar: React.FC<EngineSwitcherBarProps> = ({
 
   const activeId = mountedAcpAgent?.id ?? "dancoder";
 
+  if (locked) {
+    return (
+      <span
+        title="当前会话已绑定该引擎，新开对话可切换引擎"
+        className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--dc-text-2)]"
+      >
+        <span className={`h-1.5 w-1.5 rounded-full ${activeId === "dancoder" ? "bg-[var(--dc-text-2)]" : "bg-emerald-500"}`} />
+        {mountedAcpAgent ? mountedAcpAgent.name : "DanCoder"}
+      </span>
+    );
+  }
+
   const pick = (agent: { id: string; name: string } | null) => {
     onSelectAcpAgent(agent);
     void fetch("/api/runtimes/prefs", {
@@ -66,17 +79,14 @@ export const EngineSwitcherBar: React.FC<EngineSwitcherBarProps> = ({
   };
 
   return (
-    <div className="mb-1.5 flex flex-wrap items-center gap-1.5 px-0.5 text-[11px]">
-      <span className="inline-flex items-center gap-1 text-zinc-400">
-        <Cpu className="h-3 w-3" /> 引擎:
-      </span>
+    <div className="inline-flex shrink-0 items-center rounded-full border border-[var(--dc-border)] bg-[var(--dc-surface-2)] p-0.5 text-[11.5px]">
       <button
         type="button"
         onClick={() => pick(null)}
-        className={`rounded-full px-2 py-0.5 font-medium transition-colors cursor-pointer ${
+        className={`rounded-full px-2.5 py-0.5 font-medium transition-all cursor-pointer ${
           activeId === "dancoder"
-            ? "bg-zinc-900 text-white"
-            : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"
+            ? "bg-[var(--dc-surface)] text-[var(--dc-text)] shadow-2xs"
+            : "text-[var(--dc-muted)] hover:text-[var(--dc-text)]"
         }`}
       >
         DanCoder
@@ -88,13 +98,13 @@ export const EngineSwitcherBar: React.FC<EngineSwitcherBarProps> = ({
             key={rt.id}
             type="button"
             onClick={() => pick({ id: rt.id, name: rt.name })}
-            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-medium transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-medium transition-all cursor-pointer ${
               active
-                ? "bg-blue-600 text-white"
-                : "bg-zinc-100 text-zinc-600 hover:bg-zinc-200"
+                ? "bg-[var(--dc-surface)] text-[var(--dc-text)] shadow-2xs"
+                : "text-[var(--dc-muted)] hover:text-[var(--dc-text)]"
             }`}
           >
-            <span className={`h-1.5 w-1.5 rounded-full ${active ? "bg-emerald-300" : "bg-emerald-500"}`} />
+            <span className={`h-1.5 w-1.5 rounded-full ${active ? "bg-emerald-500" : "bg-emerald-500/70"}`} />
             {rt.name}
           </button>
         );

@@ -32,6 +32,7 @@ import { WorkspaceBranchBar } from "./chat/WorkspaceBranchBar";
 import { chatStore, useChatStore } from "../stores/chatStore";
 import {
   ComposerStatusStrips,
+  EngineSwitcherBar,
   ExecutionModeSelector,
   LiveTraceView,
   MentionSlashPopover,
@@ -892,6 +893,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
         <MessageStream
           sessionId={state.sessionId}
           wsName={wsName}
+          engineName={mountedAcpAgent?.name}
           timeline={timelineProp}
           busy={busy}
           turnStartedAt={turnStartedAt}
@@ -1525,6 +1527,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             onCreateWorkspace={onCreateWorkspace}
             onQuickCommand={onQuickCommand}
             onError={reportError}
+            rightSlot={<EngineSwitcherBar mountedAcpAgent={mountedAcpAgent} onSelectAcpAgent={setMountedAcpAgent} locked={hasMessages} />}
           />
 
           {/* Empty-state Quick Pills & Recent Sessions (hidden while plan confirmation card is active) */}
@@ -1533,7 +1536,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               wsName={wsName}
               gitBranch={state.gitBranch}
               sessions={state.sessions}
-              onSend={(p) => onSend(p)}
+              onSend={(p) => triggerComposerSend(p)}
               onResumeSession={onResumeSession}
             />
           )}

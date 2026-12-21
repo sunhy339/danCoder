@@ -10,7 +10,8 @@ import {
 import { parseAgyModelsOutput } from "../localRuntimeAuth.js";
 import { AcpClient } from "../acpProtocol.js";
 import { executeAcpSlashCommand } from "../../input/commands/acpSlashCommand.js";
-import { executeAcpChatTurn } from "../../input/acpChatTurn.js";
+import { executeAcpChatTurn, handleEngineSlashCommand } from "../../input/acpChatTurn.js";
+import { renderMobileH5Html } from "../../desktop/mobileH5Template.js";
 import { AgentEventBus } from "../../core/eventBus.js";
 import { SessionStore } from "../../core/sessionStore.js";
 import type { AgentEvent } from "../../contracts/types.js";
@@ -245,6 +246,12 @@ describe("v0.2.17 Antigravity ACP native model discovery & protocol switching", 
     expect(msgs[1].role).toBe("assistant");
     expect(msgs[1].content).toBe("Reply to 你好，介绍一下项目");
     expect(msgs[1].thinking).toBe("Thinking step...");
+
+    // TUI /engine command + Mobile H5 dual-engine script injection
+    const sw = handleEngineSlashCommand("/engine antigravity gemini-4-neon-high high", null);
+    expect(sw.nextEngine).toEqual({ agentId: "antigravity", model: "gemini-4-neon-high", effort: "high" });
+    expect(handleEngineSlashCommand("/engine dancoder", sw.nextEngine).nextEngine).toBeNull();
+    expect(renderMobileH5Html()).toContain("__dcGetMobileAcpEngine");
   });
 });
 

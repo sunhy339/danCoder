@@ -14,6 +14,7 @@ interface WorkspaceBranchBarProps {
   onCreateWorkspace?: (name: string) => void;
   onQuickCommand: (cmd: string) => void;
   onError?: (msg: string) => void;
+  rightSlot?: React.ReactNode;
 }
 
 export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
@@ -27,6 +28,7 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
   onCreateWorkspace,
   onQuickCommand,
   onError,
+  rightSlot,
 }) => {
   const [showWsMenu, setShowWsMenu] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
@@ -365,6 +367,7 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
           </>
         )}
       </div>
+      {rightSlot}
     </div>
   );
 };

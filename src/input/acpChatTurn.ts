@@ -12,6 +12,35 @@ export interface AcpChatEngineRequest {
   permissionMode?: string;
 }
 
+export function handleEngineSlashCommand(
+  trimmed: string,
+  current: AcpChatEngineRequest | null,
+): { nextEngine: AcpChatEngineRequest | null; message: string } {
+  const parts = trimmed.replace(/^\/engine\b/i, "").trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0 || parts[0] === "status") {
+    const label = current
+      ? `${current.agentId}${current.model ? ` (model=${current.model})` : ""}${current.effort ? ` [effort=${current.effort}]` : ""}`
+      : "dancoder (built-in harness)";
+    return {
+      nextEngine: current,
+      message: `Current chat engine: ${label}\nUsage: /engine <dancoder | antigravity | codex | gemini> [model] [effort]`,
+    };
+  }
+  const target = parts[0]!.toLowerCase();
+  if (target === "dancoder" || target === "default" || target === "off" || target === "local") {
+    return { nextEngine: null, message: "Switched active chat engine to DanCoder (built-in harness)." };
+  }
+  const next: AcpChatEngineRequest = {
+    agentId: target,
+    model: parts[1] || undefined,
+    effort: parts[2] || undefined,
+  };
+  return {
+    nextEngine: next,
+    message: `Switched active chat engine to ACP "${next.agentId}"${next.model ? ` (model=${next.model})` : ""}${next.effort ? ` [effort=${next.effort}]` : ""}. Normal messages will stream natively via this engine.`,
+  };
+}
+
 export interface AcpChatTurnHost {
   acpHarness: AcpHarnessManager;
   config: DanCoderConfig;

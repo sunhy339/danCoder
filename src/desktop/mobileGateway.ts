@@ -415,7 +415,7 @@ export class MobileGateway {
       "/api/interrupt", "/api/retry", "/api/approval", "/api/question", "/api/plan-approval",
       "/api/continue", "/api/models", "/api/workspaces", "/api/workspaces/switch",
       "/api/files", "/api/file", "/api/search-files", "/api/git-diff", "/api/git-changes",
-      "/api/git/log", "/api/doctor", "/api/lsp/status", "/api/teams", "/api/teams/events", "/api/acp/workflows",
+      "/api/git/log", "/api/doctor", "/api/lsp/status", "/api/runtimes", "/api/runtimes/prefs", "/api/teams", "/api/teams/events", "/api/acp/workflows",
     ]);
     if (exactAllowed.has(pathname)) return true;
     return pathname.startsWith("/api/sessions/") || pathname.startsWith("/api/acp/pipeline/");

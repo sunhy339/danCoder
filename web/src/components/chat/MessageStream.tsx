@@ -82,7 +82,7 @@ const MeasuredVirtualRow: React.FC<{
 };
 
 interface MessageStreamProps {
-  sessionId: string; wsName: string; timeline?: TimelineItem[]; busy: boolean;
+  sessionId: string; wsName: string; engineName?: string; timeline?: TimelineItem[]; busy: boolean;
   turnStartedAt?: number; elapsedSec?: number;
   agentStatus: { state: string; step: number };
   latestCheckpoint?: CheckpointEntry;
@@ -102,7 +102,7 @@ interface MessageStreamProps {
 }
 
 export const MessageStream: React.FC<MessageStreamProps> = ({
-  sessionId, wsName, timeline: timelineProp, busy, turnStartedAt = 0, agentStatus, latestCheckpoint,
+  sessionId, wsName, engineName, timeline: timelineProp, busy, turnStartedAt = 0, agentStatus, latestCheckpoint,
   pendingApprovalCallIds,
   subagents,
   onSend,
@@ -787,7 +787,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
         <HistoryButton key={sessionId} sid={sessionId} box={scrollBoxRef} syncTop={setScrollTop} />
         <div className={useVirtual ? "mx-auto max-w-[780px] space-y-5" : "mx-auto max-w-[780px] space-y-6"}>
           {timeline.length === 0 ? (
-            <WelcomeHero wsName={wsName} />
+            <WelcomeHero wsName={wsName} engineName={engineName} />
           ) : useVirtual && virtualWin ? (
             <>
               {virtualWin.topSpacerPx > 0 && (
