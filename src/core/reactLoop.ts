@@ -288,8 +288,7 @@ export class ReActLoop {
     let verifiedAfterEdit = false;
     let verificationNudgeCount = 0;
     let gitDirtyBaseline: Set<string> | null | undefined;
-    let planCompletionNudged = false;
-    let verifierGateRan = false;
+    let planCompletionNudged = false; let verifierGateRan = false; let stepBudgetWarned = false;
     let lastContextTokens = 0;
 
     while (true) {
@@ -314,6 +313,13 @@ export class ReActLoop {
           break;
         }
         stepLimit += decision.extraSteps ?? 10;
+        stepBudgetWarned = false;
+      }
+
+      if (stepLimit >= 5 && !stepBudgetWarned && step >= stepLimit - 2) {
+        stepBudgetWarned = true;
+        const left = Math.max(1, stepLimit - step + 1);
+        await session.appendMessageAsync({ role: "user", content: `<system-reminder>\n[STEP-BUDGET] Only ${left} tool step(s) remain before the turn cap (${stepLimit}). Stop starting new edits/refactors; run your final build/test verification now and deliver a concise verified summary.\n</system-reminder>` });
       }
 
       const configuredBudgetUsd = this.config.maxSessionCostUsd ?? 0;

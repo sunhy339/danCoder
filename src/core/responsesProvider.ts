@@ -10,6 +10,7 @@ import {
   ProviderHTTPError,
   fetchWithProviderRetry,
   readChunkWithIdleTimeout,
+  serializeToolCallArgumentsForHistory,
 } from "./llmProvider.js";
 import { closeProviderReader, providerFetch } from "./providerFetch.js";
 import { buildOpenAIResponsesMediaParts } from "./mediaHelper.js";
@@ -54,15 +55,11 @@ function toResponsesInput(messages: ChatMessage[]): Array<Record<string, unknown
       }
       if (m.toolCalls && m.toolCalls.length > 0) {
         for (const tc of m.toolCalls) {
-          const safeArgs =
-            tc.arguments && typeof tc.arguments === "object" && "__parseError" in tc.arguments
-              ? { _malformed: true }
-              : tc.arguments ?? {};
           items.push({
             type: "function_call",
             call_id: tc.id,
             name: tc.name,
-            arguments: JSON.stringify(safeArgs),
+            arguments: serializeToolCallArgumentsForHistory(tc),
           });
         }
       }

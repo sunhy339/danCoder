@@ -111,7 +111,7 @@ it('rejects nested waits, bounds mailbox waits and releases the slot after a thr
     vi.useFakeTimers();
     const timed = runner.sendFollowUp(id, 'timeout');
     const snapshot = check.execute(wait, ctx);
-    await vi.advanceTimersByTimeAsync(60_000);
+    await vi.advanceTimersByTimeAsync(120_000);
     expect((await timed).output).toContain('timeout');
     expect((await snapshot).output).toContain('timeout');
     expect(vi.getTimerCount()).toBe(0);
@@ -126,7 +126,7 @@ it('rejects nested waits, bounds mailbox waits and releases the slot after a thr
     release();
     expect((await first).output).toContain('turn failed');
     expect((await next).output).toContain('done');
-    expect(turn.mock.calls.map(call => call[1])).toEqual(['initial', 'first', 'next']);
+    expect(turn.mock.calls.map(call => String(call[1]).split('\n\n')[0])).toEqual(['initial', 'first', 'next']);
     expect(nestedOutput).toMatch(/nested/i);
     expect(runner.hasRunningSubagents()).toBe(false);
     expect((await runner.sendFollowUp(id, 'retry')).ok).toBe(true);

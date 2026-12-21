@@ -712,7 +712,9 @@ export class ContextManager {
     const coldCache = isColdCacheIdleGap(normalized, nowMs, coldCacheIdleGapMs);
     if (coldCache || this.shouldMicroCompact(estimatedTokens, modelOverride)) {
       const candidateCutoff = computeSafeMicroCompactCutoff(normalized, coldCache ? 4 : 6);
-      if (candidateCutoff > frozenCutoff) {
+      const emergencyRatio = estimatedTokens >= this.getEffectiveMaxContextTokens(modelOverride) * 0.76;
+      const canAdvance = candidateCutoff > frozenCutoff && (coldCache || frozenCutoff === 0 || candidateCutoff - frozenCutoff >= 12 || emergencyRatio);
+      if (canAdvance) {
         const micro = this.microCompactMessages(
           normalized,
           coldCache ? 4 : 6,
@@ -721,10 +723,7 @@ export class ContextManager {
           normalized.length,
         );
         if (micro.compactedCount > 0) {
-          setBoundedMap(this.frozenMaskStates, session.sessionId, {
-            cutoff: candidateCutoff,
-            scanLimit: normalized.length,
-          });
+          setBoundedMap(this.frozenMaskStates, session.sessionId, { cutoff: candidateCutoff, scanLimit: normalized.length });
           normalized = micro.messages;
           microCompactedCount = micro.compactedCount;
           estimatedTokens = this.estimatePayloadTokens(normalized, tools, modelOverride);

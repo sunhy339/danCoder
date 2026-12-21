@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { ChatMessage, DanCoderConfig } from "../contracts/types.js";
@@ -11,9 +12,34 @@ import { FileStateTracker } from "../tools/fileStateTracker.js";
 import { PermissionGate } from "../tools/permissionGate.js";
 import { ToolPipeline } from "../tools/toolPipeline.js";
 import { listAllAgentRoles } from "./agentRoleStore.js";
-import { buildTeammatePromptAddendum } from "./teamAutonomousCoordinator.js";
 import type { SubagentDependencies, SubagentRecord } from "./subagentRunner.js";
 import type { TeamCollaborationHub } from "./teamCollaboration.js";
+
+/**
+ * Returns true when a finished subagent worktree has zero uncommitted/untracked changes
+ * AND every commit on its branch is already merged or cherry-picked into main HEAD.
+ */
+export function isSubagentWorktreeCleanAndMerged(
+  worktreePath: string,
+  branchName: string | undefined,
+  mainRoot: string,
+): boolean {
+  if (!fs.existsSync(worktreePath)) return false;
+  const runGit = (args: string[], cwd: string): { ok: boolean; out: string } => {
+    try {
+      const out = execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+      return { ok: true, out: out.trim() };
+    } catch {
+      return { ok: false, out: "" };
+    }
+  };
+  const st = runGit(["status", "--porcelain"], worktreePath);
+  if (!st.ok || st.out.length > 0) return false;
+  if (!branchName) return true;
+  if (runGit(["merge-base", "--is-ancestor", branchName, "HEAD"], mainRoot).ok) return true;
+  const cherry = runGit(["cherry", "HEAD", branchName], mainRoot);
+  return cherry.ok && !cherry.out.split(/\r?\n/).some((line) => line.trim().startsWith("+"));
+}
 
 export interface PersistedSubagentSummary {
   id: string;
@@ -200,12 +226,13 @@ export function revivePersistedSubagent(params: {
   );
 
   const parentSessionId = path.basename(deps.getParentSessionDir()) || "default";
+  const cacheKey = worktreeExists ? `${parentSessionId}:sub:${persisted.id}` : `${parentSessionId}:sub:${readOnly ? "ro" : "rw"}`;
   const childContext = new ContextManager(
     childConfig,
     [
-      `Subagent Role: ${matchedRole?.name || persisted.role}${matchedRole?.systemPrompt ? `\nRole Instructions: ${matchedRole.systemPrompt}` : ""}\nYou have been revived from a persisted session (${readOnly ? "READ-ONLY" : "READ-WRITE"}${worktreeExists ? `, worktree: ${effectiveWorkspace}` : ""}). Continue seamlessly from your prior conversation history.${buildTeammatePromptAddendum(persisted.id, siblings)}`,
+      `Subagent Role: ${matchedRole?.name || persisted.role}${matchedRole?.systemPrompt ? `\nRole Instructions: ${matchedRole.systemPrompt}` : ""}\nYou are running in an isolated subagent context (${readOnly ? "READ-ONLY" : "READ-WRITE"}). Continue seamlessly from your prior conversation history.`,
     ],
-    `${parentSessionId}:sub:${readOnly ? "ro" : "rw"}`,
+    cacheKey,
   );
 
   const childLoop = new ReActLoop(

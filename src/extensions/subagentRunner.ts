@@ -27,7 +27,7 @@ import { ToolPipeline } from "../tools/toolPipeline.js";
 import { initWorkspaceGitRepo } from "../workflow/integrationWorktree.js";
 import { TeamCollaborationHub } from "./teamCollaboration.js";
 import { buildTeammatePromptAddendum, TeamAutonomousCoordinator } from "./teamAutonomousCoordinator.js";
-import { buildForkedContextSummary, revivePersistedSubagent, switchSubagentModel } from "./subagentLifecycle.js";
+import { buildForkedContextSummary, isSubagentWorktreeCleanAndMerged, revivePersistedSubagent, switchSubagentModel } from "./subagentLifecycle.js";
 import { recordUsageEntry } from "../core/usageLedger.js";
 
 export interface SubagentDependencies {
@@ -105,16 +105,12 @@ function extractFallbackAssistantText(session: SessionStore): string {
 }
 
 type WaitOutcome = "settled" | "aborted" | "timeout";
-async function waitWithAbort(promise: Promise<unknown>, signal?: AbortSignal): Promise<WaitOutcome> {
+async function waitWithAbort(promise: Promise<unknown>, signal?: AbortSignal, timeoutMs = 120_000): Promise<WaitOutcome> {
   if (signal?.aborted) return "aborted";
   return new Promise<WaitOutcome>(resolve => {
-    const finish = (result: WaitOutcome) => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", abort);
-      resolve(result);
-    };
+    const finish = (result: WaitOutcome) => { clearTimeout(timer); signal?.removeEventListener("abort", abort); resolve(result); };
     const abort = () => finish("aborted");
-    const timer = setTimeout(() => finish("timeout"), 60_000);
+    const timer = setTimeout(() => finish("timeout"), timeoutMs);
     signal?.addEventListener("abort", abort, { once: true });
     const settled = () => finish("settled");
     void promise.then(settled, settled);
@@ -560,13 +556,25 @@ export class SubagentRunner {
     return { ok: !followUpIsError, output, isError: followUpIsError };
   }
 
-  abortAll(): void {
-    this.queue.cancelAll();
+  cleanupSafeWorktrees(): number {
+    let count = 0; const root = this.deps.config.workspaceRoot;
     for (const rec of this.agents.values()) {
-      if (rec.status === "running") {
-        rec.abortController.abort();
+      if (rec.status === "running" || !rec.worktreePath || !fs.existsSync(rec.worktreePath)) continue;
+      if (rec.worktreeMerged || isSubagentWorktreeCleanAndMerged(rec.worktreePath, rec.branchName, root)) {
+        if (this.safeRemoveWorktree(rec.worktreePath, root)) {
+          if (rec.branchName) runGitSync(["branch", "-D", rec.branchName], root);
+          rec.worktreePath = undefined; rec.worktreeMerged = true; count += 1;
+        }
       }
     }
+    if (count > 0) this.persistIndex();
+    return count;
+  }
+
+  abortAll(): void {
+    this.queue.cancelAll();
+    for (const rec of this.agents.values()) { if (rec.status === "running") rec.abortController.abort(); }
+    this.cleanupSafeWorktrees();
   }
 
   hasRunningSubagents(): boolean {
@@ -919,11 +927,11 @@ export class SubagentRunner {
         );
 
         const parentSessionId = path.basename(this.deps.getParentSessionDir()) || "default";
-        const sharedCacheKey = `${parentSessionId}:sub:${readOnly ? "ro" : "rw"}`;
+        const sharedCacheKey = worktreePath ? `${parentSessionId}:sub:${agentId}` : `${parentSessionId}:sub:${readOnly ? "ro" : "rw"}`;
         const childContext = new ContextManager(
           childConfig,
           [
-            `Subagent Role: ${matchedRole?.name || args.role}${matchedRole?.systemPrompt ? `\nRole Instructions: ${matchedRole.systemPrompt}` : ""}\nYou are running in an isolated subagent context (${readOnly ? "READ-ONLY" : "READ-WRITE"}${worktreePath ? `, isolated git worktree: ${worktreePath}` : ""}). Only inspect local workspace files if the delegated task explicitly concerns the local codebase; for general industry/conceptual research, do NOT read unrelated local files. Focus strictly on the delegated task and return a concise, high-density structured summary (STRICTLY under 100 lines / 1500 words).${buildTeammatePromptAddendum(agentId, this.listSummaries())}`,
+            `Subagent Role: ${matchedRole?.name || args.role}${matchedRole?.systemPrompt ? `\nRole Instructions: ${matchedRole.systemPrompt}` : ""}\nYou are running in an isolated subagent context (${readOnly ? "READ-ONLY" : "READ-WRITE"}). Only inspect local workspace files if the delegated task explicitly concerns the local codebase; for general industry/conceptual research, do NOT read unrelated local files. Focus strictly on the delegated task and return a concise, high-density structured summary (STRICTLY under 100 lines / 1500 words).`,
           ],
           sharedCacheKey,
         );
@@ -988,7 +996,9 @@ export class SubagentRunner {
               ac.signal,
             );
             const forkedBlock = args.fork_context ? buildForkedContextSummary(this.deps.getParentMessages?.()) : "";
-            const effectiveTask = [args.task, forkedBlock, startHookNotes.length > 0 ? `<subagent-hook-context>\n${startHookNotes.join("\n")}\n</subagent-hook-context>` : ""].filter(Boolean).join("\n\n");
+            const teamBlock = buildTeammatePromptAddendum(agentId, this.listSummaries()).trim();
+            const wtHint = worktreePath ? `[Isolated Git Worktree: ${worktreePath} (branch: ${branchName})]` : "";
+            const effectiveTask = [args.task, wtHint, teamBlock, forkedBlock, startHookNotes.length > 0 ? `<subagent-hook-context>\n${startHookNotes.join("\n")}\n</subagent-hook-context>` : ""].filter(Boolean).join("\n\n");
 
             const result = await childLoop.runTurn(childSession, effectiveTask, ac.signal);
             record.tokens = Math.max(record.tokens, result.usage.totalTokens);
@@ -1076,21 +1086,17 @@ export class SubagentRunner {
       }, { source: ctx.sessionId, nested: this.isNested(ctx.sessionId) }),
     };
 
-    const checkTool: ToolDefinition<{ agent_id: string; wait?: boolean }> = {
+    const checkTool: ToolDefinition<{ agent_id: string; wait?: boolean; timeout_sec?: number }> = {
       name: "check_subagent",
-      description:
-        "Check status, trace, and output of a spawned subagent by agent_id. Set wait=true to wait until it finishes.",
-      readOnly: true,
-      riskLevel: "safe",
-      schema: z.object({
-        agent_id: z.string().min(1),
-        wait: z.boolean().optional(),
-      }),
+      description: "Check status, trace, and output of a spawned subagent by agent_id. Set wait=true to wait until it finishes (default 120s, max 300s).",
+      readOnly: true, riskLevel: "safe",
+      schema: z.object({ agent_id: z.string().min(1), wait: z.boolean().optional(), timeout_sec: z.number().min(10).max(300).optional() }),
       jsonSchema: {
         type: "object",
         properties: {
           agent_id: { type: "string", description: "Subagent ID (e.g. sub_a1b2c3)" },
           wait: { type: "boolean", description: "If true, wait for the subagent to finish before returning" },
+          timeout_sec: { type: "number", description: "Wait timeout in seconds (10-300, default 120)" },
         },
         required: ["agent_id"],
       },
@@ -1148,8 +1154,9 @@ export class SubagentRunner {
             }
           }, 4000);
           try {
-            const outcome = await waitWithAbort(rec.activePromise, ctx.abortSignal);
-            if (outcome === "timeout") return { isError: true, output: `Wait timeout after 60s.\n${this.getSummary(args.agent_id)}` };
+            const waitSec = Math.max(10, Math.min(300, Math.round(args.timeout_sec ?? 120)));
+            const outcome = await waitWithAbort(rec.activePromise, ctx.abortSignal, waitSec * 1000);
+            if (outcome === "timeout") return { isError: true, output: `Wait timeout after ${waitSec}s.\n${this.getSummary(args.agent_id)}` };
             if (outcome === "aborted") {
               return {
                 output: `Wait interrupted by parent abort signal. Current subagent snapshot:\n${this.getSummary(args.agent_id)}`,
