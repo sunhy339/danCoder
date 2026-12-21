@@ -10,6 +10,8 @@ import type {
   ChatMessage,
   DanCoderConfig,
   LLMProvider,
+  ProviderProfile,
+  ReasoningEffort,
   SandboxBackend,
   ToolDefinition,
 } from "../contracts/types.js";
@@ -27,12 +29,13 @@ import { ToolPipeline } from "../tools/toolPipeline.js";
 import { initWorkspaceGitRepo } from "../workflow/integrationWorktree.js";
 import { TeamCollaborationHub } from "./teamCollaboration.js";
 import { buildTeammatePromptAddendum, TeamAutonomousCoordinator } from "./teamAutonomousCoordinator.js";
-import { buildForkedContextSummary, isSubagentWorktreeCleanAndMerged, revivePersistedSubagent, switchSubagentModel } from "./subagentLifecycle.js";
+import { buildForkedContextSummary, createSubagentWorktreeTool, isSubagentWorktreeCleanAndMerged, resolveSubagentModelSpec, revivePersistedSubagent, switchSubagentModel } from "./subagentLifecycle.js";
 import { recordUsageEntry } from "../core/usageLedger.js";
 
 export interface SubagentDependencies {
   config: DanCoderConfig;
   getProvider: () => LLMProvider;
+  resolveProvider?: (profile: ProviderProfile) => LLMProvider;
   getSandbox: () => SandboxBackend;
   hookEngine: HookEngine;
   parentPermissionGate: PermissionGate;
@@ -773,29 +776,32 @@ export class SubagentRunner {
     const roleNamesList = availableRoles.map((r) => r.name).join(", ");
 
     const delegateTool: ToolDefinition<{
-      name?: string; role: string; task: string; read_only?: boolean;
-      max_steps?: number; background?: boolean; use_worktree?: boolean; fork_context?: boolean;
+      name?: string; role: string; task: string; model?: string; reasoning_effort?: ReasoningEffort;
+      read_only?: boolean; max_steps?: number; background?: boolean; use_worktree?: boolean; fork_context?: boolean;
     }> = {
       name: "delegate_subagent",
       description:
-        `Delegate a self-contained subtask to an isolated subagent ONLY when it genuinely adds value. Direct-First rule: for single-stream coding slices, bug fixes, or targeted 1-5 file edits, do the work directly yourself to reuse the main prompt cache and avoid handoff overhead. Use delegate_subagent ONLY when: (1) 2+ independent workstreams can genuinely run in parallel, (2) broad noisy read-only exploration would bloat the main context (use Explore), or (3) independent adversarial Verification or an explicit user/team request calls for it. NEVER spawn a single subagent for a sequential coding task and immediately block waiting on check_subagent. Always pass a short readable \`name\` (e.g. 'core', 'frontend', 'tester', matching the task board owner) so teammates have consistent human-readable IDs. Set use_worktree=true (with read_only=false) to isolate parallel edits in a dedicated git worktree, and fork_context=true to pass the coordinator's recent codebase findings without redundant file reads.\n\nAvailable agent roles (prefer exact role names so their specialized prompts, tool guardrails, and model overrides apply):\n${roleCatalogLines}`,
+        `Delegate a self-contained subtask to an isolated subagent ONLY when it genuinely adds value. Direct-First rule: for single-stream coding slices, bug fixes, or targeted 1-5 file edits, do the work directly yourself to reuse the main prompt cache and avoid handoff overhead. Use delegate_subagent ONLY when: (1) 2+ independent workstreams can genuinely run in parallel, (2) broad noisy read-only exploration would bloat the main context (use Explore), or (3) independent adversarial Verification or an explicit user/team request calls for it. NEVER spawn a single subagent for a sequential coding task and immediately block waiting on check_subagent. Always pass a short readable \`name\` (e.g. 'core', 'frontend', 'tester', matching the task board owner). Pass optional \`model\` / \`reasoning_effort\` to run heterogeneous models in one session (or 'profile:model' for another provider profile). Set use_worktree=true (with read_only=false) to isolate parallel edits in a dedicated git worktree (merge via manage_subagent_worktree), and fork_context=true to pass recent codebase findings.\n\nAvailable agent roles (prefer exact role names so their specialized prompts, tool guardrails, and model overrides apply):\n${roleCatalogLines}`,
       readOnly: true,
       riskLevel: "safe",
       schema: z.object({
         name: z.string().min(1).max(32).optional(), role: z.string().min(1).max(60), task: z.string().min(1),
+        model: z.string().min(1).max(120).optional(), reasoning_effort: z.enum(["none", "low", "medium", "high", "xhigh", "max"]).optional(),
         read_only: z.boolean().optional(), max_steps: z.number().int().positive().max(25).optional(),
         background: z.boolean().optional(), use_worktree: z.boolean().optional(), fork_context: z.boolean().optional(),
       }),
       jsonSchema: {
         type: "object",
         properties: {
-          name: { type: "string", description: "Short unique teammate name (e.g. 'core', 'frontend', 'tester'; letters/digits/hyphens/underscores). Match the task board owner so tasks & messages link cleanly." },
+          name: { type: "string", description: "Short unique teammate name (e.g. 'core', 'frontend', 'tester'; letters/digits/hyphens/underscores)." },
           role: { type: "string", description: `Agent role name. Prefer a configured role (${roleNamesList}) or provide a concise custom title.` },
           task: { type: "string", description: "Self-contained task description" },
+          model: { type: "string", description: "Optional model override for this subagent (e.g. 'gpt-6.3-astra', 'gpt-6.2-sol', or 'profile:model'). Defaults to role/main model." },
+          reasoning_effort: { type: "string", enum: ["none", "low", "medium", "high", "xhigh", "max"], description: "Optional reasoning effort override" },
           read_only: { type: "boolean", description: "Optional override; defaults to the matched role's readOnly setting (or true for ad-hoc roles)" },
           max_steps: { type: "integer", description: "Max ReAct steps (default 10 read-only / 15 writable, max 25)" },
           background: { type: "boolean", description: "If true, returns agent_id once a slot opens and execution starts. Requests wait up to 60s when busy." },
-          use_worktree: { type: "boolean", description: "If true (requires read_only=false), creates an isolated git worktree branch" },
+          use_worktree: { type: "boolean", description: "If true (requires read_only=false), creates an isolated git worktree branch (merge via manage_subagent_worktree)" },
           fork_context: { type: "boolean", description: "If true, inherits a compact summary of the coordinator's inspected files & recent findings to skip redundant reads" },
         },
         required: ["role", "task"],
@@ -838,26 +844,9 @@ export class SubagentRunner {
           branchName = wt.branchName;
         }
 
-        const useFastModel = readOnly && Boolean(this.deps.config.fastModel);
-        const childConfig: DanCoderConfig = {
-          ...this.deps.config,
-          workspaceRoot: effectiveWorkspace,
-          maxStepsPerTurn: maxSteps,
-          permissionMode: readOnly ? "plan" : this.deps.parentPermissionGate.getMode(),
-          model:
-            this.teamHub.getMemberModel(agentId) ||
-            (matchedRole?.model && matchedRole.model !== "inherit"
-              ? matchedRole.model
-              : useFastModel
-                ? this.deps.config.fastModel!
-                : this.deps.config.model),
-          reasoningEffort:
-            matchedRole?.reasoningEffort && matchedRole.reasoningEffort !== "inherit"
-              ? matchedRole.reasoningEffort
-              : useFastModel
-                ? "low"
-                : this.deps.config.reasoningEffort,
-        };
+        const modelSpec = resolveSubagentModelSpec({ requestedModel: args.model, requestedEffort: args.reasoning_effort, agentId, matchedRole, config: this.deps.config, teamHub: this.teamHub, readOnly });
+        const childConfig: DanCoderConfig = { ...this.deps.config, workspaceRoot: effectiveWorkspace, maxStepsPerTurn: maxSteps, permissionMode: readOnly ? "plan" : this.deps.parentPermissionGate.getMode(), model: modelSpec.model, reasoningEffort: modelSpec.reasoningEffort };
+        const childProvider = modelSpec.profile && this.deps.resolveProvider ? this.deps.resolveProvider(modelSpec.profile) : this.deps.getProvider();
 
         const childBus = new AgentEventBus();
         const trace: string[] = [];
@@ -927,7 +916,7 @@ export class SubagentRunner {
         );
 
         const parentSessionId = path.basename(this.deps.getParentSessionDir()) || "default";
-        const sharedCacheKey = worktreePath ? `${parentSessionId}:sub:${agentId}` : `${parentSessionId}:sub:${readOnly ? "ro" : "rw"}`;
+        const sharedCacheKey = worktreePath ? `${parentSessionId}:sub:${agentId}:${childConfig.model}` : `${parentSessionId}:sub:${readOnly ? "ro" : "rw"}:${childConfig.model}`;
         const childContext = new ContextManager(
           childConfig,
           [
@@ -937,7 +926,7 @@ export class SubagentRunner {
         );
 
         const childLoop = new ReActLoop(
-          childConfig, childContext, this.deps.getProvider(), childPipeline, childBus, () => [], () => 0, undefined,
+          childConfig, childContext, childProvider, childPipeline, childBus, () => [], () => 0, undefined,
           readOnly ? undefined : (_paths, sig) => runLightweightVerifySensor(effectiveWorkspace, childConfig.verifyCommands, this.deps.getSandbox(), sig),
         );
 
@@ -1015,7 +1004,7 @@ export class SubagentRunner {
             }
 
             const effectiveText = result.finalText.trim() || extractFallbackAssistantText(childSession);
-            const header = `[Subagent Report · ${args.role} (#${agentId}) | tokens: ${record.tokens} | session: ${childSession.sessionId}]`;
+            const header = `[Subagent Report · ${args.role} (#${agentId}) | model: ${childConfig.model} | tokens: ${record.tokens} | session: ${childSession.sessionId}]`;
             record.lastOutput = `${header}\n\n${effectiveText || "(empty output)"}${wtNote}`;
             this.persistIndex();
 
@@ -1077,7 +1066,7 @@ export class SubagentRunner {
 
         if (args.background) {
           return {
-            output: `Spawned background subagent #${agentId} (${args.role}${branchName ? `, worktree branch: ${branchName}` : ""}). Use check_subagent("${agentId}") or send_subagent_message("${agentId}", ...) to inspect or follow up.`,
+            output: `Spawned background subagent #${agentId} (${args.role}, model: ${childConfig.model}${branchName ? `, worktree branch: ${branchName}` : ""}). Use check_subagent("${agentId}") or send_subagent_message("${agentId}", ...) to inspect or follow up.`,
           };
         }
 
@@ -1198,6 +1187,6 @@ export class SubagentRunner {
       },
     };
 
-    return [delegateTool, checkTool, sendTool, ...this.teamHub.createTools("coordinator")];
+    return [delegateTool, checkTool, sendTool, createSubagentWorktreeTool(this), ...this.teamHub.createTools("coordinator")];
   }
 }

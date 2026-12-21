@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import type { ChatMessage, DanCoderConfig } from "../contracts/types.js";
+import { z } from "zod";
+import type { ChatMessage, DanCoderConfig, ProviderProfile, ReasoningEffort, ToolDefinition } from "../contracts/types.js";
 import { AgentEventBus } from "../core/eventBus.js";
 import { ContextManager } from "../core/contextManager.js";
 import { ReActLoop } from "../core/reactLoop.js";
@@ -11,9 +12,118 @@ import { createBuiltinTools } from "../tools/builtinTools.js";
 import { FileStateTracker } from "../tools/fileStateTracker.js";
 import { PermissionGate } from "../tools/permissionGate.js";
 import { ToolPipeline } from "../tools/toolPipeline.js";
-import { listAllAgentRoles } from "./agentRoleStore.js";
-import type { SubagentDependencies, SubagentRecord } from "./subagentRunner.js";
+import { listAllAgentRoles, type AgentRoleDef } from "./agentRoleStore.js";
+import type { SubagentDependencies, SubagentRecord, SubagentWorktreeDiff, SubagentWorktreeMergeResult } from "./subagentRunner.js";
 import type { TeamCollaborationHub } from "./teamCollaboration.js";
+
+const VALID_EFFORTS = new Set<ReasoningEffort>(["none", "low", "medium", "high", "xhigh", "max"]);
+
+/**
+ * Resolves the effective model, optional cross-profile ProviderProfile (via "profile:model" syntax),
+ * and reasoningEffort for a spawned subagent.
+ * Priority: explicit tool arg > teamHub member override > role override > fastModel (readOnly) > main model.
+ */
+export function resolveSubagentModelSpec(params: {
+  requestedModel?: string;
+  requestedEffort?: string;
+  agentId: string;
+  matchedRole?: AgentRoleDef;
+  config: DanCoderConfig;
+  teamHub: TeamCollaborationHub;
+  readOnly: boolean;
+}): { model: string; reasoningEffort: ReasoningEffort; profile?: ProviderProfile } {
+  const { requestedModel, requestedEffort, agentId, matchedRole, config, teamHub, readOnly } = params;
+  const useFastModel = readOnly && Boolean(config.fastModel);
+  const reqModel = requestedModel?.trim();
+  const rawSpec =
+    (reqModel && reqModel.toLowerCase() !== "inherit" ? reqModel : "") ||
+    teamHub.getMemberModel(agentId) ||
+    (matchedRole?.model && matchedRole.model !== "inherit" ? matchedRole.model : "") ||
+    (useFastModel ? config.fastModel! : config.model);
+
+  let model = rawSpec;
+  let profile: ProviderProfile | undefined;
+  const colonIdx = rawSpec.indexOf(":");
+  if (colonIdx > 0 && colonIdx < rawSpec.length - 1 && Array.isArray(config.providers)) {
+    const profName = rawSpec.slice(0, colonIdx).trim().toLowerCase();
+    const matchedProf = config.providers.find((p) => p.name.trim().toLowerCase() === profName);
+    if (matchedProf) {
+      profile = matchedProf;
+      model = rawSpec.slice(colonIdx + 1).trim();
+    }
+  }
+
+  const reqEffort = requestedEffort?.trim().toLowerCase() as ReasoningEffort | undefined;
+  const reasoningEffort: ReasoningEffort =
+    reqEffort && VALID_EFFORTS.has(reqEffort)
+      ? reqEffort
+      : matchedRole?.reasoningEffort && matchedRole.reasoningEffort !== "inherit"
+        ? matchedRole.reasoningEffort
+        : useFastModel
+          ? "low"
+          : config.reasoningEffort;
+
+  return { model, reasoningEffort, profile };
+}
+
+export interface SubagentWorktreeHost {
+  getWorktreeDiff(id: string): SubagentWorktreeDiff;
+  mergeWorktree(id: string, options?: { cleanup?: boolean }): SubagentWorktreeMergeResult;
+  discardWorktree(id: string): { ok: boolean; message?: string; error?: string };
+}
+
+/**
+ * Exposes git worktree diff / merge / discard directly to the coordinator agent so parallel
+ * `use_worktree=true` subagents can be inspected and merged cleanly inside a single session.
+ */
+export function createSubagentWorktreeTool(host: SubagentWorktreeHost): ToolDefinition<{
+  agent_id: string;
+  action: "diff" | "merge" | "discard";
+  cleanup?: boolean;
+}> {
+  return {
+    name: "manage_subagent_worktree",
+    description:
+      "Inspect diff, cleanly merge into current branch, or discard a finished subagent's isolated git worktree (created with delegate_subagent use_worktree=true).",
+    readOnly: false,
+    riskLevel: "moderate",
+    schema: z.object({
+      agent_id: z.string().min(1),
+      action: z.enum(["diff", "merge", "discard"]),
+      cleanup: z.boolean().optional(),
+    }),
+    jsonSchema: {
+      type: "object",
+      properties: {
+        agent_id: { type: "string", description: "Finished subagent ID whose worktree should be inspected/merged/discarded" },
+        action: { type: "string", enum: ["diff", "merge", "discard"], description: "Operation: diff, merge, or discard" },
+        cleanup: { type: "boolean", description: "When action='merge', remove the temporary worktree and branch after merge (default true)" },
+      },
+      required: ["agent_id", "action"],
+    },
+    execute: async (args) => {
+      if (args.action === "diff") {
+        const res = host.getWorktreeDiff(args.agent_id);
+        if (!res.available) return { output: res.error || "Worktree not available.", isError: true };
+        const files = res.changedFiles.map((f) => `  ${f.status} ${f.path}`).join("\n") || "  (no changes)";
+        return {
+          output: `Worktree #${args.agent_id} (branch: ${res.branchName ?? "unknown"})\nChanged files:\n${files}\n\n${res.diff.slice(0, 8000)}`,
+        };
+      }
+      if (args.action === "merge") {
+        const res = host.mergeWorktree(args.agent_id, { cleanup: args.cleanup ?? true });
+        if (!res.ok) {
+          const conflicts = res.conflicts?.length ? `\nConflicts: ${res.conflicts.join(", ")}` : "";
+          return { output: `${res.error || "Worktree merge failed."}${conflicts}`, isError: true };
+        }
+        return { output: res.message || `Merged worktree #${args.agent_id}.` };
+      }
+      const res = host.discardWorktree(args.agent_id);
+      if (!res.ok) return { output: res.error || "Worktree discard failed.", isError: true };
+      return { output: res.message || `Discarded worktree #${args.agent_id}.` };
+    },
+  };
+}
 
 /**
  * Returns true when a finished subagent worktree has zero uncommitted/untracked changes

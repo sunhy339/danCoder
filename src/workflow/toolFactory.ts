@@ -6,8 +6,18 @@ export interface WorkflowToolHost {
   runAgent(
     agentId: string,
     prompt: string,
-    opts?: { reuseSession?: boolean; timeoutMs?: number; abortSignal?: AbortSignal },
-  ): Promise<{ text: string; stopReason: string; durationMs: number; toolEvents: unknown[] }>;
+    opts?: {
+      reuseSession?: boolean;
+      timeoutMs?: number;
+      model?: string;
+      effort?: string;
+      provider?: string;
+      cwd?: string;
+      abortSignal?: AbortSignal;
+    },
+  ): Promise<{ text: string; stopReason: string; durationMs: number; toolEvents: unknown[]; model?: string }>;
+  listAgents?: () => Array<{ id: string; name: string; available: boolean }>;
+  listConfiguredAgents?: () => Array<{ id: string; name: string; disabled?: boolean }>;
   listWorkflows(): AcpWorkflowDefinition[];
   runPipeline(opts: {
     workflowId?: string;
@@ -21,44 +31,70 @@ export interface WorkflowToolHost {
 }
 
 export function createAcpWorkflowTools(host: WorkflowToolHost): ToolDefinition<any>[] {
+  // Prefer zero-I/O in-memory config list to avoid blocking startup with synchronous `where`/`which` probes
+  const availableExternal = host.listConfiguredAgents
+    ? host.listConfiguredAgents().filter((a) => !a.disabled && a.id !== "dancoder")
+    : (host.listAgents?.() ?? []).filter((a) => a.available && a.id !== "dancoder");
+  const availableHint =
+    availableExternal.length > 0
+      ? ` Configured external harnesses: ${availableExternal.map((a) => `'${a.id}' (${a.name})`).join(", ")}.`
+      : " (No external ACP harnesses currently configured.)";
+
   const delegateTool: ToolDefinition<{
     agent: string;
     prompt: string;
+    model?: string;
+    effort?: string;
+    provider?: string;
+    cwd?: string;
     reuse_session?: boolean;
     timeout_ms?: number;
   }> = {
     name: "delegate_acp_agent",
     description:
-      "Delegate a task to an external ACP-compliant coding agent harness (e.g. 'claude-code', 'codex', 'gemini', 'antigravity', or custom ACP agent configured in config.acpAgents).",
+      `Delegate a task (e.g., cross-family code/architecture audit, independent review, or specialized work) to an external ACP-compliant coding agent harness.${availableHint}`,
     readOnly: false,
     riskLevel: "moderate",
-    deferred: true,
+    deferred: availableExternal.length === 0,
     schema: z.object({
       agent: z.string().min(1),
       prompt: z.string().min(1),
+      model: z.string().min(1).optional(),
+      effort: z.string().min(1).optional(),
+      provider: z.string().min(1).optional(),
+      cwd: z.string().min(1).optional(),
       reuse_session: z.boolean().optional(),
-      timeout_ms: z.number().int().min(5000).max(300_000).optional(),
+      timeout_ms: z.number().int().min(5000).max(600_000).optional(),
     }),
     jsonSchema: {
       type: "object",
       properties: {
-        agent: { type: "string", description: "Target ACP harness id (e.g. 'claude-code', 'codex', 'gemini', 'antigravity')" },
-        prompt: { type: "string", description: "Task prompt to send to the target ACP harness" },
+        agent: { type: "string", description: "Target ACP harness id (e.g. 'antigravity', 'claude-code', 'codex', 'gemini')" },
+        prompt: { type: "string", description: "Self-contained task prompt to send to the target ACP harness" },
+        model: { type: "string", description: "Optional model override for the target ACP harness" },
+        effort: { type: "string", description: "Optional reasoning effort (e.g. 'medium', 'high')" },
+        provider: { type: "string", description: "Optional BYOK provider profile name for external CLI harnesses" },
+        cwd: { type: "string", description: "Optional working directory override" },
         reuse_session: { type: "boolean", description: "Reuse existing ACP session for this agent (default false)" },
-        timeout_ms: { type: "integer", description: "Optional timeout in ms (default 180000)" },
+        timeout_ms: { type: "integer", description: "Optional timeout in ms (5000-600000, default 300000)" },
       },
       required: ["agent", "prompt"],
     },
     execute: async (args, ctx) => {
       const res = await host.runAgent(args.agent, args.prompt, {
+        model: args.model,
+        effort: args.effort,
+        provider: args.provider,
+        cwd: args.cwd,
         reuseSession: args.reuse_session,
-        timeoutMs: args.timeout_ms,
+        timeoutMs: args.timeout_ms ?? 300_000,
         abortSignal: ctx.abortSignal,
       });
+      const modelTag = res.model ? ` · model=${res.model}` : "";
       const toolSummary =
         res.toolEvents.length > 0 ? `\n[ACP 工具调用事件: ${res.toolEvents.length} 次]` : "";
       return {
-        output: `[ACP:${args.agent} · ${res.stopReason} · ${res.durationMs}ms]${toolSummary}\n\n${res.text || "(无文本输出)"}`,
+        output: `[ACP:${args.agent}${modelTag} · ${res.stopReason} · ${res.durationMs}ms]${toolSummary}\n\n${res.text || "(无文本输出)"}`,
       };
     },
   };

@@ -278,6 +278,7 @@ export class AgentController {
     return new SubagentRunner({
       config: this.config,
       getProvider: () => this.provider,
+      resolveProvider: (p) => this.buildProviderFromParams({ apiKey: p.apiKey || (p.baseUrl.replace(/\/+$/, "").toLowerCase() === this.config.baseUrl.replace(/\/+$/, "").toLowerCase() ? this.config.apiKey : ""), baseUrl: p.baseUrl, protocol: p.protocol, apiVersion: p.apiVersion, proxyMode: p.proxyMode ?? this.config.proxyMode, proxyUrl: p.proxyUrl ?? this.config.proxyUrl }),
       getSandbox: () => this.sandbox,
       hookEngine: this.hookEngine,
       parentPermissionGate: this.permissionGate,

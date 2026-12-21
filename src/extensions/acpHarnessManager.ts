@@ -1470,7 +1470,7 @@ export class AcpHarnessManager {
   }
 
   createTools(): ToolDefinition<any>[] {
-    return createAcpWorkflowTools(this);
+    return createAcpWorkflowTools({ runAgent: this.runAgent.bind(this), listConfiguredAgents: () => [...this.configs.values()], listWorkflows: this.listWorkflows.bind(this), runPipeline: this.runPipeline.bind(this), formatPipelineReportMarkdown: this.formatPipelineReportMarkdown.bind(this) });
   }
 
   cancelActiveRuns(runId?: string): number {

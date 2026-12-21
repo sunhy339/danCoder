@@ -178,6 +178,17 @@ export function normalizeToolArguments(
       aliasKey(args, "path", ["file_path", "filepath", "filePath", "filename", "file", "target_file"]);
       aliasKey(args, "start_line", ["startLine", "from_line", "line_start"]);
       aliasKey(args, "end_line", ["endLine", "to_line", "line_end"]);
+      // Normalize 0/negative line hints emitted by some models (e.g. start_line: 0, end_line: 0 -> full file)
+      if (typeof args.start_line === "number" && args.start_line <= 0) {
+        if (typeof args.end_line === "number" && args.end_line <= 0) {
+          delete args.start_line;
+          delete args.end_line;
+        } else {
+          args.start_line = 1;
+        }
+      } else if (typeof args.end_line === "number" && args.end_line <= 0) {
+        delete args.end_line;
+      }
       // Claude/OpenAI offset+limit style -> 1-based start_line / end_line
       if (args.start_line === undefined && args.offset !== undefined) {
         const off = toPositiveInt(args.offset);
@@ -247,6 +258,8 @@ export function normalizeToolArguments(
       aliasKey(args, "max_steps", ["maxSteps", "max_turns", "maxTurns"]);
       aliasKey(args, "background", ["run_in_background", "runInBackground", "async"]);
       aliasKey(args, "use_worktree", ["useWorktree", "worktree"]);
+      aliasKey(args, "model", ["model_name", "modelName"]);
+      aliasKey(args, "reasoning_effort", ["reasoningEffort", "effort"]);
       break;
     }
 
