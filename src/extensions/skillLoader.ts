@@ -448,7 +448,7 @@ export class SkillLoader {
       }
     }
     this.cachedPromptSection = [
-      "Available Skills (call load_skill to read full instructions when relevant):",
+      "Available Skills (proactively call load_skill BEFORE implementing whenever a task matches a skill's domain, e.g. UI/UX design, debugging, TDD, or review):",
       ...lines,
     ].join("\n");
     return this.cachedPromptSection;
@@ -461,7 +461,7 @@ export class SkillLoader {
     return {
       name: "load_skill",
       description:
-        "Load the full SKILL.md instructions for a listed skill ONLY when the user's request directly matches that skill's specialized workflow. Do NOT call load_skill for ordinary coding, debugging, refactoring, or testing tasks.",
+        "Load the full SKILL.md instructions for a listed skill BEFORE implementing whenever the user's request matches that skill's specialized domain (e.g. building or redesigning web UI/dashboards, design systems, TDD, bug diagnosis, code review, or architecture). Skip unrelated skills.",
       readOnly: true,
       riskLevel: "safe",
       schema: z.object({

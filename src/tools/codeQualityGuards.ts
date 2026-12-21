@@ -1,7 +1,12 @@
 import path from "node:path";
 
 export interface StaticQualityFinding {
-  code: "XSS_INNER_HTML" | "UNAUTH_API_NAV" | "PATH_TRAVERSAL_RISK" | "LAZY_STUB_PLACEHOLDER";
+  code:
+    | "XSS_INNER_HTML"
+    | "UNAUTH_API_NAV"
+    | "PATH_TRAVERSAL_RISK"
+    | "LAZY_STUB_PLACEHOLDER"
+    | "CRAMMED_MULTI_STATEMENT_LINES";
   message: string;
 }
 
@@ -104,12 +109,16 @@ export function checkMinifiedSourceGuard(filePath: string, content: string): str
       const semiCount = (joined.match(/;/g) || []).length;
       packedMultiStmt = semiCount >= 3;
     }
-  } else if (nonEmptyLines.length <= 40 && ((avgLen > 175 && maxLen > 320) || avgLen > 240)) {
+  } else if (
+    (nonEmptyLines.length <= 40 && ((avgLen > 175 && maxLen > 320) || avgLen > 240)) ||
+    (nonEmptyLines.length > 40 && ((avgLen > 180 && maxLen > 260) || avgLen > 220))
+  ) {
     const joined = strippedLines.join("\n");
     const semiOrTagCount = isHtml
       ? (joined.match(/<[a-z!/][^>]*>/gi) || []).length
       : (joined.match(/;|\{/g) || []).length;
-    packedMultiStmt = semiOrTagCount >= nonEmptyLines.length * 3;
+    const minDensity = nonEmptyLines.length > 40 ? 2.5 : 3;
+    packedMultiStmt = semiOrTagCount >= nonEmptyLines.length * minDensity;
   }
 
   if (!packedMultiStmt) return null;
@@ -149,6 +158,36 @@ export function collectStaticQualityDiagnostics(
         `Unfinished stub/placeholder detected in ${filePath} ("${lazyStubMatch[0].trim().slice(0, 60)}"). ` +
         `Write the complete, runnable implementation instead of ellipsis omissions or TODO/NotImplemented stubs.`,
     });
+  }
+
+  // 0b. Multi-statement crammed-lines readability guard (catches 50-300 line files where 3+ statements are packed per line)
+  const nonEmptyLines = content
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+  if (nonEmptyLines.length >= 20) {
+    const isHtml = ext === ".html" || ext === ".htm";
+    const stripped = nonEmptyLines.map((l) =>
+      l
+        .replace(/data:[^"'\s)]+;base64,[A-Za-z0-9+/=]{80,}/g, "DATA_URI")
+        .replace(/\bd="[^"]{120,}"/g, 'd="SVG_PATH"'),
+    );
+    const avgLen = stripped.reduce((s, l) => s + l.length, 0) / stripped.length;
+    const denseLines = stripped.filter((l) => {
+      if (l.length < 105) return false;
+      const count = isHtml
+        ? (l.match(/<[a-z!/][^>]*>/gi) || []).length
+        : (l.match(/;|\{/g) || []).length;
+      return count >= (isHtml ? 5 : 3);
+    }).length;
+    if (avgLen > 105 && denseLines >= Math.max(8, Math.ceil(stripped.length * 0.28))) {
+      findings.push({
+        code: "CRAMMED_MULTI_STATEMENT_LINES",
+        message:
+          `Low readability in ${filePath}: ${denseLines}/${stripped.length} lines cram 3+ statements/blocks onto one line (avg ${Math.round(avgLen)} chars/line). ` +
+          `Format with standard one-statement-per-line indentation for human maintainability.`,
+      });
+    }
   }
 
   if (!WEB_SOURCE_EXTS.has(ext)) return findings;

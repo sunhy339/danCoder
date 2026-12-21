@@ -150,4 +150,31 @@ describe("Layer-3 deterministic code quality guards", () => {
     expect(written.isError).toBeFalsy();
     expect(written.output).toContain("XSS_INNER_HTML");
   });
+
+  it("blocks 75-line pseudo-minified CSS dumps and warns on 50+ line multi-statement crammed JS", () => {
+    // 75-line heavily packed CSS (avg > 200 chars/line, >3 braces/semicolons per line)
+    const packedCssLines = Array.from({ length: 75 }, (_, i) =>
+      `.card-${i}{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border:1px solid #cbd5e1;border-radius:10px;background:#ffffff;color:#0f172a;box-shadow:0 2px 6px rgba(0,0,0,.06);margin-bottom:8px;}` +
+      `.card-${i}:hover{background:#f8fafc;border-color:#94a3b8;}`,
+    ).join("\n");
+    expect(checkMinifiedSourceGuard("public/styles.css", packedCssLines)).toContain("appears minified");
+
+    // 45-line moderately crammed JS (~150 chars/line, 4 statements/line) -> diagnostic warning
+    const crammedJs = Array.from({ length: 45 }, (_, i) =>
+      `function step${i}(a,b){const x=a+b;const y=x*2;const z=y-1;if(!z){return 0;}console.log('step',${i},x,y,z);return z+a+b+${i};}`,
+    ).join("\n");
+    const findings = collectStaticQualityDiagnostics("public/app.js", crammedJs);
+    expect(findings.map((f) => f.code)).toContain("CRAMMED_MULTI_STATEMENT_LINES");
+
+    // Clean multi-line JS (50 lines) must NOT trigger either guard
+    const cleanMultiLine = Array.from({ length: 15 }, (_, i) => [
+      `export function computeItem${i}(input) {`,
+      `  const normalized = String(input ?? '').trim();`,
+      `  if (!normalized) return null;`,
+      `  return { id: ${i}, value: normalized };`,
+      `}`,
+    ].join("\n")).join("\n");
+    expect(checkMinifiedSourceGuard("public/clean.js", cleanMultiLine)).toBeNull();
+    expect(collectStaticQualityDiagnostics("public/clean.js", cleanMultiLine)).toEqual([]);
+  });
 });
