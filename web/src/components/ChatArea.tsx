@@ -223,11 +223,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
   const triggerComposerSend = (explicitText?: string) => {
     const raw = (explicitText ?? input).trim();
-    if (mountedAcpAgent && raw && !raw.startsWith("/")) {
+    if (mountedAcpAgent && (raw || images.length > 0) && !raw.startsWith("/")) {
       const sel = runtimeModels.getSelection();
       writeSessionEngine(state.sessionId, mountedAcpAgent);
-      setInput(""); setTextBeforeCaret(null); if (images.length > 0) setImages([]);
-      onSend(raw, { agentTeam: false, acpEngine: { agentId: mountedAcpAgent.id, ...sel } });
+      setTextBeforeCaret(null);
+      onSend(explicitText, { agentTeam: false, acpEngine: { agentId: mountedAcpAgent.id, ...sel } });
       return;
     }
     if (raw && !raw.startsWith("/")) writeSessionEngine(state.sessionId, null);

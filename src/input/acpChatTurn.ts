@@ -1,9 +1,10 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { DanCoderConfig, TokenUsage } from "../contracts/types.js";
+import type { DanCoderConfig, ImageAttachment, TokenUsage, ToolCall } from "../contracts/types.js";
 import type { AgentEventBus } from "../core/eventBus.js";
 import type { SessionStore } from "../core/sessionStore.js";
+import { evaluateAcpPermissionViaEventBus } from "../extensions/acpClientHelpers.js";
 import type { AcpHarnessManager } from "../extensions/acpHarnessManager.js";
 import type { AcpSessionUpdateEvent } from "../extensions/acpProtocol.js";
 
@@ -55,6 +56,32 @@ export interface AcpChatTurnHost {
   onTurnFinished?: (sessionId: string, userText: string) => void;
 }
 
+interface RecordedAcpTool {
+  callId: string;
+  toolName: string;
+  args: Record<string, unknown>;
+  startedAt: number;
+  finished: boolean;
+  isError: boolean;
+  output: string;
+  durationMs: number;
+}
+
+const sessionPermissionAllowLists = new Map<string, Set<string>>();
+
+function getSessionAllowList(sessionId: string): Set<string> {
+  let set = sessionPermissionAllowLists.get(sessionId);
+  if (!set) {
+    set = new Set<string>();
+    sessionPermissionAllowLists.set(sessionId, set);
+    if (sessionPermissionAllowLists.size > 100) {
+      const oldest = sessionPermissionAllowLists.keys().next().value;
+      if (oldest) sessionPermissionAllowLists.delete(oldest);
+    }
+  }
+  return set;
+}
+
 function extractToolArgs(raw?: Record<string, unknown>): Record<string, unknown> {
   if (!raw) return {};
   if (raw.rawInput && typeof raw.rawInput === "object" && !Array.isArray(raw.rawInput)) {
@@ -85,20 +112,23 @@ function extractToolOutputText(ev: AcpSessionUpdateEvent): string {
 
 /**
  * Executes an external ACP engine (e.g. Antigravity `agy acp`) turn using DanCoder's
- * exact native AgentEventBus & SessionStore lifecycle:
- * - Clean user bubble (no `/acp run ...` command leak)
- * - Real-time `thinking_delta`, `tool_start`/`tool_end`, `text_delta` streaming
- * - Full Stop/Abort support via AbortSignal -> ACP `session/cancel`
- * - Persisted `user` + `assistant` messages in `session.jsonl`
+ * native AgentEventBus & SessionStore lifecycle:
+ * - Clean user bubble with optional multimodal images (zero `/acp run ...` leak)
+ * - Real-time `thinking_delta`, `tool_start`/`tool_end`, `text_delta`, & `ask_approval`
+ * - Activity-resetting idle timeout & Stop/Abort via ACP `session/cancel`
+ * - Full persistence of user message, tool calls/results, thinking, and assistant text in `session.jsonl`
  */
 export async function executeAcpChatTurn(
   host: AcpChatTurnHost,
   rawUserText: string,
   engine: AcpChatEngineRequest,
+  images?: ImageAttachment[],
 ): Promise<void> {
   const userText = rawUserText.trim();
-  if (!userText) return;
+  const hasImages = Boolean(images && images.length > 0);
+  if (!userText && !hasImages) return;
 
+  const effectiveUserText = userText || "Describe the attached image(s).";
   const turnId = `acp_${crypto.randomBytes(4).toString("hex")}`;
   const sid = host.session.sessionId;
   const ac = host.beginTurnLifecycle();
@@ -107,9 +137,9 @@ export async function executeAcpChatTurn(
   let accText = "";
   let accThoughts = "";
   let stepCount = 1;
-  const activeTools = new Map<string, { toolName: string; startedAt: number; finished: boolean }>();
+  const activeTools = new Map<string, RecordedAcpTool>();
 
-  const emitStatus = (state: "idle" | "thinking" | "tool_running") => {
+  const emitStatus = (state: "idle" | "thinking" | "tool_running" | "waiting_approval") => {
     host.eventBus.emit({
       type: "status_update",
       state,
@@ -125,13 +155,53 @@ export async function executeAcpChatTurn(
     for (const [callId, rec] of activeTools.entries()) {
       if (rec.finished) continue;
       rec.finished = true;
+      rec.isError = isError;
+      rec.durationMs = Math.max(1, Date.now() - rec.startedAt);
+      if (!rec.output) rec.output = summarySuffix || (isError ? "已中断" : "已完成");
       host.eventBus.emit({
         type: "tool_end",
         callId,
         toolName: rec.toolName,
         isError,
         summary: summarySuffix || (isError ? "已中断" : "已完成"),
-        durationMs: Math.max(1, Date.now() - rec.startedAt),
+        durationMs: rec.durationMs,
+      });
+    }
+  };
+
+  const persistRecordedTurn = async (finalText: string, finalThoughts: string): Promise<void> => {
+    const tools = [...activeTools.values()];
+    if (tools.length > 0) {
+      const toolCalls: ToolCall[] = tools.map((t) => ({ id: t.callId, name: t.toolName, arguments: t.args }));
+      await host.session.appendMessageAsync({
+        role: "assistant",
+        content: "",
+        ...(finalThoughts ? { thinking: finalThoughts } : {}),
+        toolCalls,
+        timestamp: Date.now(),
+      });
+      await host.session.appendToolResultsAsync(
+        tools.map((t) => ({
+          role: "tool" as const,
+          toolCallId: t.callId,
+          toolName: t.toolName,
+          content: t.output || (t.isError ? "执行失败" : "已完成"),
+          isError: t.isError,
+          durationMs: t.durationMs,
+          timestamp: Date.now(),
+        })),
+      );
+      if (finalText) {
+        await host.session.appendMessageAsync({ role: "assistant", content: finalText, timestamp: Date.now() });
+      }
+      return;
+    }
+    if (finalText || finalThoughts) {
+      await host.session.appendMessageAsync({
+        role: "assistant",
+        content: finalText,
+        ...(finalThoughts ? { thinking: finalThoughts } : {}),
+        timestamp: Date.now(),
       });
     }
   };
@@ -139,11 +209,17 @@ export async function executeAcpChatTurn(
   try {
     await host.session.appendMessageAsync({
       role: "user",
-      content: userText,
+      content: effectiveUserText,
+      ...(hasImages ? { images } : {}),
       timestamp: Date.now(),
     });
-    try { fs.mkdirSync(host.session.sessionDir, { recursive: true }); fs.writeFileSync(path.join(host.session.sessionDir, "engine.txt"), `${engine.agentId}\n`, "utf8"); } catch { /* non-fatal */ }
-    host.eventBus.emit({ type: "turn_start", turnId, userText });
+    try {
+      fs.mkdirSync(host.session.sessionDir, { recursive: true });
+      fs.writeFileSync(path.join(host.session.sessionDir, "engine.txt"), `${engine.agentId}\n`, "utf8");
+    } catch {
+      /* non-fatal */
+    }
+    host.eventBus.emit({ type: "turn_start", turnId, userText: effectiveUserText });
     emitStatus("thinking");
 
     const onUpdate = (ev: AcpSessionUpdateEvent) => {
@@ -165,13 +241,18 @@ export async function executeAcpChatTurn(
 
         if (!activeTools.has(callId)) {
           stepCount += 1;
-          activeTools.set(callId, { toolName, startedAt: Date.now(), finished: false });
-          host.eventBus.emit({
-            type: "tool_start",
+          const args = extractToolArgs(raw);
+          activeTools.set(callId, {
             callId,
             toolName,
-            args: extractToolArgs(raw),
+            args,
+            startedAt: Date.now(),
+            finished: false,
+            isError: false,
+            output: "",
+            durationMs: 0,
           });
+          host.eventBus.emit({ type: "tool_start", callId, toolName, args });
           emitStatus("tool_running");
         }
 
@@ -181,16 +262,18 @@ export async function executeAcpChatTurn(
           const rec = activeTools.get(callId)!;
           if (!rec.finished) {
             rec.finished = true;
-            const isError = status === "failed" || status === "error" || status === "cancelled";
+            rec.isError = status === "failed" || status === "error" || status === "cancelled";
+            rec.durationMs = Math.max(1, Date.now() - rec.startedAt);
             const outText = extractToolOutputText(ev);
+            rec.output = outText || (rec.isError ? "执行失败" : "已完成");
             host.eventBus.emit({
               type: "tool_end",
               callId,
               toolName: rec.toolName,
-              isError,
-              summary: outText ? outText.replace(/\s+/g, " ").slice(0, 140) : isError ? "执行失败" : "已完成",
+              isError: rec.isError,
+              summary: outText ? outText.replace(/\s+/g, " ").slice(0, 140) : rec.isError ? "执行失败" : "已完成",
               output: outText || undefined,
-              durationMs: Math.max(1, Date.now() - rec.startedAt),
+              durationMs: rec.durationMs,
             });
             emitStatus("thinking");
           }
@@ -198,14 +281,26 @@ export async function executeAcpChatTurn(
       }
     };
 
-    const res = await host.acpHarness.runAgent(engine.agentId, userText, {
+    const res = await host.acpHarness.runAgent(engine.agentId, effectiveUserText, {
       model: engine.model,
       effort: engine.effort ?? (engine.agentId === "antigravity" ? host.config.reasoningEffort : undefined),
       permissionMode: engine.permissionMode ?? host.config.permissionMode,
       reuseSession: true,
       sessionKey: sid,
+      images: hasImages ? images : undefined,
+      idleTimeoutMs: host.config.streamIdleTimeoutMs ?? 180_000,
+      mcpServers: host.config.mcpServers,
       abortSignal: ac.signal,
       onUpdate,
+      onPermissionRequest: (req) =>
+        evaluateAcpPermissionViaEventBus(req, {
+          agentId: engine.agentId,
+          permissionMode: host.config.permissionMode,
+          eventBus: host.eventBus,
+          sessionAllowList: getSessionAllowList(sid),
+          abortSignal: ac.signal,
+          onWaitingChange: (waiting) => emitStatus(waiting ? "waiting_approval" : "tool_running"),
+        }),
     });
 
     closeOpenTools(false);
@@ -216,23 +311,17 @@ export async function executeAcpChatTurn(
       host.eventBus.emit({ type: "text_delta", delta: finalText });
     }
 
-    if (finalText || finalThoughts) {
-      await host.session.appendMessageAsync({
-        role: "assistant",
-        content: finalText,
-        ...(finalThoughts ? { thinking: finalThoughts } : {}),
-        timestamp: Date.now(),
-      });
-    }
+    await persistRecordedTurn(finalText, finalThoughts);
 
     const usage = res.usage ?? emptyUsage;
     const aborted = ac.signal.aborted || res.stopReason === "cancelled";
     host.eventBus.emit({ type: "turn_end", turnId, finalText, usage, aborted });
-    host.onTurnFinished?.(sid, userText);
+    host.onTurnFinished?.(sid, effectiveUserText);
   } catch (err) {
     const aborted = ac.signal.aborted;
     closeOpenTools(true);
     const errMsg = err instanceof Error ? err.message : String(err);
+    await persistRecordedTurn(accText.trim(), accThoughts.trim()).catch(() => {});
     if (!aborted) {
       host.eventBus.emit({
         type: "error",

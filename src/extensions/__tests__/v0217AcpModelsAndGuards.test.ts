@@ -11,6 +11,13 @@ import { parseAgyModelsOutput } from "../localRuntimeAuth.js";
 import { AcpClient } from "../acpProtocol.js";
 import { executeAcpSlashCommand } from "../../input/commands/acpSlashCommand.js";
 import { executeAcpChatTurn, handleEngineSlashCommand } from "../../input/acpChatTurn.js";
+import { buildSessionTimeline } from "../../input/sessionTimelineBuilder.js";
+import {
+  buildAcpPromptBlocks,
+  buildBridgedAcpMcpServers,
+  evaluateAcpPermissionViaEventBus,
+  parseAcpPermissionParams,
+} from "../acpClientHelpers.js";
 import { renderMobileH5Html } from "../../desktop/mobileH5Template.js";
 import { clearWorkspaceGitCache, readSessionEngineTag, readWorkspaceGitInfo } from "../../desktop/routes/workspaceGitHelper.js";
 import { AgentEventBus } from "../../core/eventBus.js";
@@ -190,7 +197,9 @@ describe("v0.2.17 Antigravity ACP native model discovery & protocol switching", 
 
     let started = false;
     let ended = false;
+    let finishedTitleSid = "";
     let capturedSessionKey: string | undefined;
+    let capturedImagesCount = 0;
     await executeAcpChatTurn(
       {
         config: { maxContextTokens: 128_000, permissionMode: "default", reasoningEffort: "high" } as any,
@@ -205,9 +214,13 @@ describe("v0.2.17 Antigravity ACP native model discovery & protocol switching", 
         endTurnLifecycle: () => {
           ended = true;
         },
+        onTurnFinished: (sid) => {
+          finishedTitleSid = sid;
+        },
         acpHarness: {
           async runAgent(_agentId: string, prompt: string, opts: any) {
             capturedSessionKey = opts.sessionKey;
+            capturedImagesCount = opts.images?.length ?? 0;
             opts.onUpdate?.({ sessionId: "s", kind: "agent_thought_chunk", text: "Thinking step..." });
             opts.onUpdate?.({
               sessionId: "s",
@@ -230,10 +243,13 @@ describe("v0.2.17 Antigravity ACP native model discovery & protocol switching", 
       },
       "你好，介绍一下项目",
       { agentId: "antigravity", model: "gemini-4-neon-high", effort: "high" },
+      [{ path: "shot.png", mimeType: "image/png", dataUrl: "data:image/png;base64,AAAA" }],
     );
 
     expect(started).toBe(true);
     expect(ended).toBe(true);
+    expect(finishedTitleSid).toBe(session.sessionId);
+    expect(capturedImagesCount).toBe(1);
     expect(events.some((e) => e.type === "turn_start" && e.userText === "你好，介绍一下项目")).toBe(true);
     expect(events.some((e) => e.type === "thinking_delta" && e.delta === "Thinking step...")).toBe(true);
     expect(events.some((e) => e.type === "tool_start" && e.toolName === "read_file")).toBe(true);
@@ -241,14 +257,20 @@ describe("v0.2.17 Antigravity ACP native model discovery & protocol switching", 
     expect(events.some((e) => e.type === "text_delta" && e.delta === "Reply to 你好，介绍一下项目")).toBe(true);
     expect(events.some((e) => e.type === "turn_end" && !e.aborted)).toBe(true);
 
+    // Tool calls, tool results, thinking, images, and assistant text all survive JSONL reload
+    const timeline = buildSessionTimeline(session.getRecords());
+    expect(timeline.some((it) => it.kind === "user" && it.text === "你好，介绍一下项目" && it.imagesCount === 1)).toBe(true);
+    expect(timeline.some((it) => it.kind === "thinking" && it.text === "Thinking step...")).toBe(true);
+    expect(timeline.some((it) => it.kind === "tool" && it.toolName === "read_file" && it.output === "README content")).toBe(true);
+    expect(timeline.some((it) => it.kind === "assistant" && it.text === "Reply to 你好，介绍一下项目")).toBe(true);
+
     const msgs = session.getActiveViewMessages();
-    expect(msgs).toHaveLength(2);
     expect(msgs[0].role).toBe("user");
     expect(msgs[0].content).toBe("你好，介绍一下项目");
     expect(msgs[0].content).not.toContain("/acp run");
-    expect(msgs[1].role).toBe("assistant");
-    expect(msgs[1].content).toBe("Reply to 你好，介绍一下项目");
-    expect(msgs[1].thinking).toBe("Thinking step...");
+    expect(msgs.some((m) => m.role === "tool" && m.toolName === "read_file" && m.content === "README content")).toBe(true);
+    expect(msgs[msgs.length - 1].role).toBe("assistant");
+    expect(msgs[msgs.length - 1].content).toBe("Reply to 你好，介绍一下项目");
 
     // TUI /engine command + Mobile H5 dual-engine script injection + engine.txt + sessionKey isolation
     expect(capturedSessionKey).toBe(session.sessionId);
@@ -271,6 +293,83 @@ describe("v0.2.17 Antigravity ACP native model discovery & protocol switching", 
     fs.writeFileSync(path.join(fakeGitWt, "HEAD"), "ref: refs/heads/wt-branch\n", "utf8");
     fs.writeFileSync(path.join(wtDir, ".git"), `gitdir: ${fakeGitWt}\n`, "utf8");
     expect(readWorkspaceGitInfo(wtDir)).toEqual({ gitBranch: "wt-branch", isWorktree: true });
+  });
+
+  it("enforces DanCoder permissionMode via EventBus on ACP session/request_permission, bridges MCP servers, and formats image blocks", async () => {
+    const parsed = parseAcpPermissionParams({
+      sessionId: "s1",
+      toolCall: { toolCallId: "tc_sh", title: "run_shell", kind: "execute", rawInput: { command: "rm -rf tmp" } },
+      options: [
+        { optionId: "allow_once", kind: "allow_once" },
+        { optionId: "allow_always", kind: "allow_always" },
+        { optionId: "reject_once", kind: "reject_once" },
+      ],
+    });
+
+    // plan & dontAsk deny mutating calls without blocking
+    const bus = new AgentEventBus();
+    const allowList = new Set<string>();
+    expect(
+      await evaluateAcpPermissionViaEventBus(parsed, {
+        agentId: "antigravity",
+        permissionMode: "plan",
+        eventBus: bus,
+        sessionAllowList: allowList,
+      }),
+    ).toEqual({ outcome: "selected", optionId: "reject_once" });
+
+    // default mode prompts EventBus approval modal and honors user decision + session allow_always cache
+    let promptedCount = 0;
+    const waitingStates: boolean[] = [];
+    const unsub = bus.subscribe((ev) => {
+      if (ev.type === "ask_approval") {
+        promptedCount += 1;
+        ev.resolve({ callId: ev.request.callId, decision: "allow_always" });
+      }
+    });
+    const first = await evaluateAcpPermissionViaEventBus(parsed, {
+      agentId: "antigravity",
+      permissionMode: "default",
+      eventBus: bus,
+      sessionAllowList: allowList,
+      onWaitingChange: (w) => waitingStates.push(w),
+    });
+    expect(first).toEqual({ outcome: "selected", optionId: "allow_always" });
+    expect(promptedCount).toBe(1);
+    expect(waitingStates).toEqual([true, false]);
+
+    // Second identical call reuses session allow list without prompting again
+    const second = await evaluateAcpPermissionViaEventBus(parsed, {
+      agentId: "antigravity",
+      permissionMode: "default",
+      eventBus: bus,
+      sessionAllowList: allowList,
+    });
+    expect(second).toEqual({ outcome: "selected", optionId: "allow_once" });
+    expect(promptedCount).toBe(1);
+    unsub();
+
+    // Multimodal ACP prompt blocks + fallback when image=false
+    const imgBlocks = buildAcpPromptBlocks("look at this", [{ path: "a.png", mimeType: "image/png", dataUrl: "data:image/png;base64,QUFB" }], true);
+    expect(imgBlocks[0]).toEqual({ type: "image", data: "QUFB", mimeType: "image/png" });
+    expect(imgBlocks[1]).toEqual({ type: "text", text: "look at this" });
+    const fallbackBlocks = buildAcpPromptBlocks("look at this", [{ path: "a.png", mimeType: "image/png", dataUrl: "data:image/png;base64,QUFB" }], false);
+    expect(fallbackBlocks).toHaveLength(1);
+    expect(String(fallbackBlocks[0].text)).toContain("omitted");
+
+    // Bridged MCP server formatting
+    const bridged = buildBridgedAcpMcpServers(
+      [
+        { name: "desktop", command: "node", args: ["mcp.js"], env: { A: "1" } },
+        { name: "off", command: "node", disabled: true },
+        { name: "remote", url: "http://127.0.0.1:9999/mcp", headers: { Authorization: "Bearer x" } },
+      ],
+      true,
+    );
+    expect(bridged).toHaveLength(2);
+    expect(bridged[0]).toEqual({ name: "desktop", command: "node", args: ["mcp.js"], env: [{ name: "A", value: "1" }] });
+    expect(bridged[1]).toEqual({ type: "http", name: "remote", url: "http://127.0.0.1:9999/mcp", headers: [{ name: "Authorization", value: "Bearer x" }] });
+    expect(buildBridgedAcpMcpServers([{ name: "desktop", command: "node" }], false)).toEqual([]);
   });
 });
 

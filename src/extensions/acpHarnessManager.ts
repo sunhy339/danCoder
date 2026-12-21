@@ -2,11 +2,13 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { AcpAgentConfig, ImageAttachment, LLMProvider, ToolDefinition } from "../contracts/types.js";
+import type { AcpAgentConfig, ImageAttachment, LLMProvider, McpServerConfig, ToolDefinition } from "../contracts/types.js";
 import { estimateUsageCostUsd } from "../core/costEstimator.js";
 import { recordUsageEntry } from "../core/usageLedger.js";
 import { isCatastrophicCommand } from "../tools/sandbox.js";
 import { AcpClient, AcpTimeoutError, type AcpPromptResult, type AcpSessionUpdateEvent } from "./acpProtocol.js";
+import { buildBridgedAcpMcpServers, type AcpPermissionHandler } from "./acpClientHelpers.js";
+import { loadLocalRuntimePrefs } from "./localRuntimeAuth.js";
 import {
   BUILTIN_ACP_WORKFLOWS,
   DEFAULT_ACP_AGENTS,
@@ -257,9 +259,7 @@ export class AcpHarnessManager {
     agentId: string,
     prompt: string,
     opts?: {
-      sessionId?: string; sessionKey?: string; reuseSession?: boolean;
-      cwd?: string;
-      timeoutMs?: number;
+      sessionId?: string; sessionKey?: string; reuseSession?: boolean; cwd?: string; timeoutMs?: number; idleTimeoutMs?: number; mcpServers?: McpServerConfig[]; onPermissionRequest?: AcpPermissionHandler;
       provider?: string;
       model?: string;
       effort?: string;
@@ -305,7 +305,7 @@ export class AcpHarnessManager {
     }
     const sk = opts?.sessionKey ? `${poolKey}::${opts.sessionKey}` : poolKey;
     let sid = opts?.sessionId || (opts?.reuseSession ? this.sessions.get(sk) : undefined);
-    if (!sid) { sid = await client.createSession(effectiveCwd); this.sessions.set(sk, sid); }
+    if (!sid) { sid = await client.createSession(effectiveCwd, buildBridgedAcpMcpServers(opts?.mcpServers, loadLocalRuntimePrefs().bridgeMcpToRuntimes)); this.sessions.set(sk, sid); }
     if (!usingByok && (opts?.model || opts?.effort || opts?.permissionMode)) {
       const applied = await client.applySessionPreferences(sid, { model: opts.model, effort: opts.effort, permissionMode: opts.permissionMode });
       if (applied.appliedModel) opts?.onProgress?.(`已切换 ${cleanId} 模型为 ${applied.appliedModel}`);
@@ -317,9 +317,8 @@ export class AcpHarnessManager {
       ? `[当前任务工作目录: ${effectiveCwd} — 请严格在该目录下读取或修改文件]\n\n${prompt}`
       : prompt;
     return client.prompt(sid, finalPrompt, {
-      timeoutMs: opts?.timeoutMs ?? cfg.timeoutMs,
-      abortSignal: opts?.abortSignal,
-      onUpdate: opts?.onUpdate,
+      timeoutMs: opts?.timeoutMs ?? cfg.timeoutMs, idleTimeoutMs: opts?.idleTimeoutMs, images: opts?.images,
+      abortSignal: opts?.abortSignal, onUpdate: opts?.onUpdate, permissionHandler: opts?.onPermissionRequest,
     });
   }
 

@@ -483,7 +483,7 @@ export type AgentEvent =
   | { type: "text_delta"; delta: string }
   | {
       type: "stream_reset";
-      reason: "model_fallback" | "reactive_compact" | "media_strip" | "empty_retry";
+      reason: "model_fallback" | "reactive_compact" | "media_strip" | "empty_retry" | "stream_retry";
       /** Speculative early-started tool call IDs discarded along with the failed stream. */
       discardedCallIds?: string[];
     }

@@ -1,7 +1,12 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import type { Readable, Writable } from "node:stream";
-import type { AcpAgentConfig } from "../contracts/types.js";
+import type { AcpAgentConfig, ImageAttachment } from "../contracts/types.js";
 import { attachBoundedStderr, buildSafeSpawnSpec } from "./winSpawnHelper.js";
+import {
+  buildAcpPromptBlocks,
+  parseAcpPermissionParams,
+  selectAcpPermissionOption,
+  type AcpPermissionHandler,
+} from "./acpClientHelpers.js";
 import {
   ACP_PROTOCOL_VERSION,
   AcpTimeoutError,
@@ -81,10 +86,13 @@ export class AcpClient {
   private connectingPromise: Promise<void> | null = null;
   private pending = new Map<
     string | number,
-    { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
+    { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout; resetTimer?: () => void; pauseTimer?: (paused: boolean) => void }
   >();
   private updateListeners = new Set<(ev: AcpSessionUpdateEvent) => void>();
   private sessionMetas = new Map<string, AcpSessionMeta>();
+  private sessionPermHandlers = new Map<string, AcpPermissionHandler>();
+  private sessionPromptTimers = new Map<string, { reset: () => void; pause: (paused: boolean) => void }>();
+  private supportsImage = true;
   private agentInfo: { name?: string; version?: string } = {};
 
   constructor(
@@ -162,9 +170,10 @@ export class AcpClient {
             },
           },
           timeoutMs,
-        )) as { agentInfo?: { name?: string; version?: string } } | null;
+        )) as { agentInfo?: { name?: string; version?: string }; agentCapabilities?: { promptCapabilities?: { image?: boolean } } } | null;
 
         this.agentInfo = initRes?.agentInfo ?? {};
+        this.supportsImage = initRes?.agentCapabilities?.promptCapabilities?.image !== false;
         this.initialized = true;
       } catch (err) {
         this.dispose();
@@ -180,7 +189,13 @@ export class AcpClient {
 
   async createSession(cwd = this.workspaceRoot, mcpServers: unknown[] = []): Promise<string> {
     await this.connect();
-    const res = (await this.request("session/new", { cwd, mcpServers }, 15_000)) as Record<string, unknown> | null;
+    let res: Record<string, unknown> | null;
+    try {
+      res = (await this.request("session/new", { cwd, mcpServers }, 15_000)) as Record<string, unknown> | null;
+    } catch (err) {
+      if (mcpServers.length === 0) throw err;
+      res = (await this.request("session/new", { cwd, mcpServers: [] }, 15_000)) as Record<string, unknown> | null;
+    }
     if (!res?.sessionId) throw new Error(`ACP agent "${this.config.id}" did not return a sessionId from session/new.`);
     const sid = String(res.sessionId);
     this.sessionMetas.set(sid, parseAcpSessionMeta(sid, res));
@@ -196,19 +211,26 @@ export class AcpClient {
     text: string,
     opts?: {
       timeoutMs?: number;
+      idleTimeoutMs?: number;
+      images?: ImageAttachment[];
       abortSignal?: AbortSignal;
       onUpdate?: (ev: AcpSessionUpdateEvent) => void;
+      permissionHandler?: AcpPermissionHandler;
     },
   ): Promise<AcpPromptResult> {
     await this.connect();
     const startMs = Date.now();
-    const timeoutMs = opts?.timeoutMs ?? this.config.timeoutMs ?? 120_000;
+    const idleTimeoutMs = opts?.idleTimeoutMs ?? opts?.timeoutMs ?? this.config.timeoutMs ?? 180_000;
+    const maxWallClockMs = Math.max(idleTimeoutMs * 6, 30 * 60_000);
     let accText = "";
     let accThoughts = "";
     const toolEvents: Array<{ toolName: string; status: string }> = [];
 
+    if (opts?.permissionHandler) this.sessionPermHandlers.set(sessionId, opts.permissionHandler);
+
     const off = this.onUpdate((ev) => {
       if (ev.sessionId !== sessionId) return;
+      this.sessionPromptTimers.get(sessionId)?.reset();
       if (ev.kind === "agent_message_chunk" && ev.text) accText += ev.text;
       if (ev.kind === "agent_thought_chunk" && ev.text) accThoughts += ev.text;
       if ((ev.kind === "tool_call" || ev.kind === "tool_call_update") && ev.toolName) {
@@ -232,6 +254,7 @@ export class AcpClient {
     if (opts?.abortSignal) {
       if (opts.abortSignal.aborted) {
         off();
+        if (opts.permissionHandler) this.sessionPermHandlers.delete(sessionId);
         return {
           sessionId,
           stopReason: "cancelled",
@@ -244,12 +267,18 @@ export class AcpClient {
       opts.abortSignal.addEventListener("abort", onAbort, { once: true });
     }
 
+    let cancelPendingPrompt: (() => void) | undefined;
     try {
-      const reqPromise = this.request(
+      const promptBlocks = buildAcpPromptBlocks(text, opts?.images, this.supportsImage);
+      const { promise: reqPromise, cancel } = this.requestWithIdleTimeout(
         "session/prompt",
-        { sessionId, prompt: [{ type: "text", text }] },
-        timeoutMs,
+        { sessionId, prompt: promptBlocks },
+        idleTimeoutMs,
+        maxWallClockMs,
+        sessionId,
       );
+      cancelPendingPrompt = cancel;
+      reqPromise.catch(() => {});
       const res = (await (opts?.abortSignal ? Promise.race([reqPromise, abortGracePromise]) : reqPromise)) as {
         stopReason?: string;
         output?: string;
@@ -278,12 +307,15 @@ export class AcpClient {
         throw new AcpTimeoutError(msg, {
           partialText: accText.trim(),
           toolEvents: [...toolEvents],
-          timeoutMs,
+          timeoutMs: idleTimeoutMs,
         });
       }
       throw err;
     } finally {
       if (abortGraceTimer) clearTimeout(abortGraceTimer);
+      cancelPendingPrompt?.();
+      this.sessionPromptTimers.delete(sessionId);
+      if (opts?.permissionHandler) this.sessionPermHandlers.delete(sessionId);
       off();
       opts?.abortSignal?.removeEventListener("abort", onAbort);
     }
@@ -369,28 +401,26 @@ export class AcpClient {
 
   private handleAgentRequest(id: string | number, method: string, params: Record<string, unknown>): void {
     if (method === "session/request_permission") {
-      const policy = this.config.permissionPolicy ?? "auto-allow";
-      const options = Array.isArray(params.options) ? (params.options as Array<Record<string, unknown>>) : [];
-      if (policy === "deny") {
-        const rejectOpt = options.find((o) => String(o.kind ?? "").includes("reject"));
-        this.sendRaw({
-          jsonrpc: "2.0",
-          id,
-          result: rejectOpt
-            ? { outcome: { outcome: "selected", optionId: String(rejectOpt.optionId ?? "reject") } }
-            : { outcome: { outcome: "cancelled" } },
-        });
+      const parsed = parseAcpPermissionParams(params);
+      const handler = this.sessionPermHandlers.get(parsed.sessionId);
+      if (handler) {
+        const timerCtl = this.sessionPromptTimers.get(parsed.sessionId);
+        timerCtl?.pause(true);
+        void handler(parsed)
+          .then((outcome) => {
+            this.sendRaw({ jsonrpc: "2.0", id, result: { outcome } });
+          })
+          .catch(() => {
+            this.sendRaw({ jsonrpc: "2.0", id, result: { outcome: { outcome: "cancelled" } } });
+          })
+          .finally(() => {
+            timerCtl?.pause(false);
+          });
         return;
       }
-      const allowOpt =
-        options.find((o) => String(o.kind ?? "").includes("allow")) ?? options[0];
-      this.sendRaw({
-        jsonrpc: "2.0",
-        id,
-        result: allowOpt
-          ? { outcome: { outcome: "selected", optionId: String(allowOpt.optionId ?? "allow_once") } }
-          : { outcome: { outcome: "selected", optionId: "allow_once" } },
-      });
+      const policy = this.config.permissionPolicy ?? "auto-allow";
+      const outcome = selectAcpPermissionOption(parsed.options, policy === "deny" ? "reject" : "allow_once");
+      this.sendRaw({ jsonrpc: "2.0", id, result: { outcome } });
       return;
     }
 
@@ -408,6 +438,57 @@ export class AcpClient {
 
   private notify(method: string, params: Record<string, unknown>): void {
     this.sendRaw({ jsonrpc: "2.0", method, params });
+  }
+
+  private requestWithIdleTimeout(
+    method: string,
+    params: Record<string, unknown>,
+    idleTimeoutMs: number,
+    maxWallClockMs: number,
+    sessionId: string,
+  ): { promise: Promise<unknown>; cancel: () => void } {
+    const id = this.nextId++;
+    let cancelFn = () => {};
+    const promise = new Promise((resolve, reject) => {
+      let paused = false;
+      const fail = (msg: string) => {
+        if (!this.pending.has(id)) return;
+        this.pending.delete(id);
+        clearTimeout(wallTimer);
+        reject(new Error(msg));
+      };
+      const armIdle = () =>
+        setTimeout(() => fail(`ACP request "${method}" to "${this.config.id || this.config.command}" timed out after ${idleTimeoutMs}ms idle`), idleTimeoutMs);
+      const idleTimer = armIdle();
+      const wallTimer = setTimeout(() => fail(`ACP request "${method}" exceeded max duration ${maxWallClockMs}ms`), maxWallClockMs);
+      wallTimer.unref?.();
+      const entry = {
+        resolve: (v: unknown) => { clearTimeout(wallTimer); resolve(v); },
+        reject: (e: Error) => { clearTimeout(wallTimer); reject(e); },
+        timer: idleTimer,
+      };
+      cancelFn = () => {
+        if (!this.pending.has(id)) return;
+        this.pending.delete(id);
+        clearTimeout(entry.timer);
+        clearTimeout(wallTimer);
+      };
+      this.sessionPromptTimers.set(sessionId, {
+        reset: () => {
+          if (paused || !this.pending.has(id)) return;
+          clearTimeout(entry.timer);
+          entry.timer = armIdle();
+        },
+        pause: (p: boolean) => {
+          paused = p;
+          clearTimeout(entry.timer);
+          if (!p && this.pending.has(id)) entry.timer = armIdle();
+        },
+      });
+      this.pending.set(id, entry);
+      this.sendRaw({ jsonrpc: "2.0", id, method, params });
+    });
+    return { promise, cancel: cancelFn };
   }
 
   private request(method: string, params: Record<string, unknown>, timeoutMs: number): Promise<unknown> {
@@ -441,155 +522,4 @@ export class AcpClient {
   }
 }
 
-// ============================================================
-// ACP Server (exposes DanCoder as a standard ACP Agent for IDEs)
-// ============================================================
-
-export interface AcpServerTurnHandler {
-  createSession(cwd: string): Promise<string> | string;
-  runPrompt(
-    sessionId: string,
-    promptText: string,
-    emitUpdate: (update: Record<string, unknown>) => void,
-    abortSignal: AbortSignal,
-  ): Promise<{ stopReason?: string }>;
-}
-
-/**
- * Standard ACP JSON-RPC 2.0 Server over any Readable/Writable NDJSON stream (default stdio).
- * Allows Zed, JetBrains IDEs, VS Code ACP plugins, or external orchestrators to drive DanCoder.
- */
-export class AcpServer {
-  private readBuf = "";
-  private activeAborts = new Map<string, AbortController>();
-  private disposed = false;
-
-  constructor(
-    private readonly input: Readable,
-    private readonly output: Writable,
-    private readonly handler: AcpServerTurnHandler,
-    private readonly agentInfo = { name: "dancoder", version: "0.1.0" },
-  ) {}
-
-  start(): void {
-    this.input.on("data", (chunk: Buffer | string) => {
-      if (this.disposed) return;
-      this.readBuf += typeof chunk === "string" ? chunk : chunk.toString("utf8");
-      let nl = this.readBuf.indexOf("\n");
-      while (nl !== -1) {
-        const line = this.readBuf.slice(0, nl).trim();
-        this.readBuf = this.readBuf.slice(nl + 1);
-        nl = this.readBuf.indexOf("\n");
-        if (!line) continue;
-        void this.handleLine(line);
-      }
-    });
-  }
-
-  private send(payload: Record<string, unknown>): void {
-    if (this.disposed || !this.output.writable) return;
-    this.output.write(`${JSON.stringify(payload)}\n`, "utf8");
-  }
-
-  private async handleLine(line: string): Promise<void> {
-    let msg: Record<string, unknown>;
-    try {
-      msg = JSON.parse(line) as Record<string, unknown>;
-    } catch {
-      return;
-    }
-
-    const id = msg.id as string | number | undefined;
-    const method = typeof msg.method === "string" ? msg.method : "";
-    const params = (msg.params && typeof msg.params === "object" ? msg.params : {}) as Record<string, unknown>;
-
-    if (!method) return;
-
-    if (method === "session/cancel") {
-      const sid = String(params.sessionId ?? "");
-      this.activeAborts.get(sid)?.abort();
-      return;
-    }
-
-    if (id === undefined) return;
-
-    try {
-      if (method === "initialize") {
-        this.send({
-          jsonrpc: "2.0",
-          id,
-          result: {
-            protocolVersion: ACP_PROTOCOL_VERSION,
-            agentInfo: this.agentInfo,
-            agentCapabilities: {
-              loadSession: false,
-              promptCapabilities: { image: false, audio: false, embeddedContext: true },
-            },
-          },
-        });
-        return;
-      }
-
-      if (method === "session/new") {
-        const cwd = typeof params.cwd === "string" && params.cwd.trim() ? params.cwd.trim() : process.cwd();
-        const sessionId = await this.handler.createSession(cwd);
-        this.send({ jsonrpc: "2.0", id, result: { sessionId } });
-        return;
-      }
-
-      if (method === "session/prompt") {
-        const sessionId = String(params.sessionId ?? "");
-        const promptBlocks = Array.isArray(params.prompt) ? (params.prompt as Array<Record<string, unknown>>) : [];
-        const promptText = promptBlocks
-          .map((b) => (typeof b?.text === "string" ? b.text : typeof b === "string" ? b : ""))
-          .filter(Boolean)
-          .join("\n");
-
-        const ac = new AbortController();
-        this.activeAborts.set(sessionId, ac);
-        try {
-          const res = await this.handler.runPrompt(
-            sessionId,
-            promptText,
-            (update) => {
-              this.send({
-                jsonrpc: "2.0",
-                method: "session/update",
-                params: { sessionId, update },
-              });
-            },
-            ac.signal,
-          );
-          this.send({
-            jsonrpc: "2.0",
-            id,
-            result: { stopReason: ac.signal.aborted ? "cancelled" : res.stopReason ?? "end_turn" },
-          });
-        } finally {
-          this.activeAborts.delete(sessionId);
-        }
-        return;
-      }
-
-      this.send({
-        jsonrpc: "2.0",
-        id,
-        error: { code: -32601, message: `Unsupported ACP method: ${method}` },
-      });
-    } catch (err) {
-      this.send({
-        jsonrpc: "2.0",
-        id,
-        error: { code: -32000, message: (err as Error).message },
-      });
-    }
-  }
-
-  dispose(): void {
-    this.disposed = true;
-    for (const ac of this.activeAborts.values()) {
-      ac.abort();
-    }
-    this.activeAborts.clear();
-  }
-}
+export { AcpServer, type AcpServerTurnHandler } from "./acpServer.js";

@@ -593,7 +593,7 @@ export class ReActLoop {
           // Transient mid-stream stall / network drop retry before failing over or aborting
           if (!abortSignal.aborted && streamStallRetryCount < 2 && isRetryableStreamError(err)) {
             streamStallRetryCount += 1;
-            if (streamedAnyToUI || discardedCallIds.length > 0) this.eventBus.emit({ type: "stream_reset", reason: "model_fallback", discardedCallIds: discardedCallIds.length > 0 ? discardedCallIds : undefined });
+            if (streamedAnyToUI || discardedCallIds.length > 0) this.eventBus.emit({ type: "stream_reset", reason: "stream_retry", discardedCallIds: discardedCallIds.length > 0 ? discardedCallIds : undefined });
             this.eventBus.emit({ type: "system_notice", level: "warn", message: `模型流式响应异常/超时，正在自动重试（第 ${streamStallRetryCount}/2 次）...` });
             await sleepWithAbort(1500 * streamStallRetryCount, abortSignal);
             step -= 1;
@@ -841,7 +841,7 @@ export class ReActLoop {
             }
           }
 
-          // 3e. Independent Read-Only Verifier Gate (when config.autoVerify is enabled on multi-file edits)
+          // 3e. Independent Read-Only Verifier Gate (when config.autoVerify is enabled on code edits)
           if (
             this.config.autoVerify &&
             this.runIndependentVerifier &&
@@ -849,7 +849,7 @@ export class ReActLoop {
             !abortSignal.aborted &&
             (stepLimit === 0 || step < stepLimit) &&
             this.config.permissionMode !== "plan" &&
-            modifiedCodePaths.size >= 2
+            modifiedCodePaths.size >= 1
           ) {
             verifierGateRan = true;
             try {

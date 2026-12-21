@@ -681,7 +681,7 @@ export async function startDesktopBridgeServer(
             : rawText;
         const acpEngine = body.acpEngine && typeof body.acpEngine === "object" && typeof (body.acpEngine as Record<string, unknown>).agentId === "string" ? (body.acpEngine as { agentId: string; model?: string; effort?: string }) : null;
         // Fire-and-forget so HTTP returns immediately while events stream over SSE
-        void (acpEngine && !rawText.startsWith("/") ? controller.submitAcpTurn(rawText, acpEngine) : controller.submitInput(text, images))
+        void (acpEngine && !rawText.startsWith("/") ? controller.submitAcpTurn(rawText, acpEngine, images) : controller.submitInput(text, images))
           .catch((err) => {
             broadcast({ type: "error", message: (err as Error).message || String(err) });
           })
