@@ -9,7 +9,7 @@ const rootPkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../package.j
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   define: {
-    __APP_VERSION__: JSON.stringify(rootPkg.version || "0.2.19"),
+    __APP_VERSION__: JSON.stringify(rootPkg.version || "0.2.20"),
   },
   base: "./",
   build: {

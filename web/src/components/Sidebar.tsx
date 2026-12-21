@@ -13,6 +13,9 @@ import { ConfirmModal } from "./ui/ConfirmModal";
 import { StatusDot } from "./ui/Badge";
 import { useUIStore } from "../stores/uiStore";
 
+declare const __APP_VERSION__: string;
+const SIDEBAR_VERSION = typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "0.2.20";
+
 export type MainView = "chat" | "schedules" | "mobile" | "connectors" | "workflows" | "settings";
 
 interface SidebarProps {
@@ -701,7 +704,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <span>设置</span>
         </button>
         <span className="rounded-md bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--dc-muted)]">
-          v0.2.19
+          v{SIDEBAR_VERSION}
         </span>
       </div>
       <ConfirmModal
