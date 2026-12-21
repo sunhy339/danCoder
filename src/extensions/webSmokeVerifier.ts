@@ -1,10 +1,18 @@
 import { z } from "zod";
 import type { ToolDefinition } from "../contracts/types.js";
 
+export interface WebSmokeFillAction {
+  selector: string;
+  value: string;
+}
+
 export interface WebSmokeRequest {
   url: string;
   timeoutMs?: number;
+  fill?: WebSmokeFillAction[];
   clickSelectors?: string[];
+  assertSelectors?: string[];
+  assertText?: string[];
   waitAfterLoadMs?: number;
 }
 
@@ -23,6 +31,8 @@ export interface WebSmokeResult {
   consoleErrors: string[];
   pageErrors: string[];
   failedRequests: WebSmokeFailedRequest[];
+  assertionFailures: string[];
+  horizontalOverflowPx: number;
   durationMs: number;
   error?: string;
 }
@@ -86,11 +96,12 @@ export async function runHeadlessWebSmoke(req: WebSmokeRequest): Promise<WebSmok
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
   const failedRequests: WebSmokeFailedRequest[] = [];
+  const assertionFailures: string[] = [];
   let browser: import("playwright-core").Browser | undefined;
 
   try {
     browser = await launchHeadlessChromium();
-    const context = await browser.newContext({ ignoreHTTPSErrors: true });
+    const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
     const page = await context.newPage();
 
     page.on("console", (msg) => {
@@ -133,21 +144,43 @@ export async function runHeadlessWebSmoke(req: WebSmokeRequest): Promise<WebSmok
       await page.waitForTimeout(waitAfterLoadMs);
     }
 
-    for (const sel of (req.clickSelectors ?? []).slice(0, 6)) {
-      await page.locator(sel).first().click({ timeout: Math.min(4_000, timeoutMs) });
-      await page.waitForTimeout(150);
+    for (const item of (req.fill ?? []).slice(0, 6)) {
+      await page.locator(item.selector).first().fill(item.value, { timeout: Math.min(4_000, timeoutMs) });
+      await page.waitForTimeout(80);
     }
 
-    const title = await page.title().catch(() => "");
-    const bodyTextLength = await page
-      .evaluate(() => (document.body?.innerText || "").trim().length)
+    for (const sel of (req.clickSelectors ?? []).slice(0, 8)) {
+      await page.locator(sel).first().click({ timeout: Math.min(4_000, timeoutMs) });
+      await page.waitForTimeout(200);
+    }
+
+    for (const sel of (req.assertSelectors ?? []).slice(0, 10)) {
+      const count = await page.locator(sel).count().catch(() => 0);
+      if (count === 0) {
+        assertionFailures.push(`Missing expected selector: ${sel}`);
+      }
+    }
+
+    const bodyText = await page.evaluate(() => (document.body?.innerText || "").trim()).catch(() => "");
+    for (const needle of (req.assertText ?? []).slice(0, 10)) {
+      if (!bodyText.includes(needle)) {
+        assertionFailures.push(`Missing expected visible text: "${needle}"`);
+      }
+    }
+
+    const horizontalOverflowPx = await page
+      .evaluate(() => Math.max(0, Math.round(document.documentElement.scrollWidth - document.documentElement.clientWidth)))
       .catch(() => 0);
+
+    const title = await page.title().catch(() => "");
+    const bodyTextLength = bodyText.length;
     const httpStatus = mainRes ? mainRes.status() : null;
     const ok =
       (httpStatus === null || httpStatus < 400) &&
       consoleErrors.length === 0 &&
       pageErrors.length === 0 &&
-      failedRequests.length === 0;
+      failedRequests.length === 0 &&
+      assertionFailures.length === 0;
 
     return {
       ok,
@@ -158,6 +191,8 @@ export async function runHeadlessWebSmoke(req: WebSmokeRequest): Promise<WebSmok
       consoleErrors,
       pageErrors,
       failedRequests,
+      assertionFailures,
+      horizontalOverflowPx,
       durationMs: Date.now() - start,
     };
   } catch (err) {
@@ -170,6 +205,8 @@ export async function runHeadlessWebSmoke(req: WebSmokeRequest): Promise<WebSmok
       consoleErrors,
       pageErrors,
       failedRequests,
+      assertionFailures,
+      horizontalOverflowPx: 0,
       durationMs: Date.now() - start,
       error: err instanceof Error ? err.message : String(err),
     };
@@ -183,9 +220,12 @@ export async function runHeadlessWebSmoke(req: WebSmokeRequest): Promise<WebSmok
 export function formatWebSmokeReport(res: WebSmokeResult): string {
   const lines = [
     `Headless Web Smoke (${res.url}): ${res.ok ? "PASSED" : "FAILED"} (${res.durationMs}ms)`,
-    `- HTTP status: ${res.httpStatus ?? "n/a"} | title: "${res.title}" | visibleTextChars: ${res.bodyTextLength}`,
+    `- HTTP status: ${res.httpStatus ?? "n/a"} | title: "${res.title}" | visibleTextChars: ${res.bodyTextLength} | horizontalOverflowPx: ${res.horizontalOverflowPx}`,
   ];
   if (res.error) lines.push(`- Runtime error: ${res.error}`);
+  if (res.assertionFailures.length > 0) {
+    lines.push(`- DOM/Text assertion failures (${res.assertionFailures.length}): ${res.assertionFailures.slice(0, 6).join(" | ")}`);
+  }
   if (res.pageErrors.length > 0) {
     lines.push(`- Uncaught page errors (${res.pageErrors.length}): ${res.pageErrors.slice(0, 4).join(" | ")}`);
   }
@@ -204,31 +244,56 @@ export function formatWebSmokeReport(res: WebSmokeResult): string {
   return lines.join("\n");
 }
 
-export function createWebSmokeTool(): ToolDefinition<{
+export function createWebSmokeTool(options?: { deferred?: boolean }): ToolDefinition<{
   url: string;
+  fill?: WebSmokeFillAction[];
   click_selectors?: string[];
+  assert_selectors?: string[];
+  assert_text?: string[];
   timeout_ms?: number;
 }> {
   return {
     name: "web_smoke_check",
     description:
-      "Run a strictly headless Chromium smoke check against a local loopback dev server URL (http://127.0.0.1:<port>) to catch uncaught JS page errors, console.error logs, and HTTP >= 400 failed requests without opening any visible browser window.",
+      "Run a strictly headless Chromium smoke check against a local loopback dev server URL (http://127.0.0.1:<port>) to catch uncaught JS page errors, console.error logs, HTTP >= 400 failed requests, verify interactive clicks/fills, and assert DOM selectors/text without opening any visible browser window.",
     readOnly: true,
-    deferred: true,
+    deferred: options?.deferred ?? true,
     riskLevel: "safe",
     schema: z.object({
       url: z.string().min(1),
+      fill: z.array(z.object({ selector: z.string().min(1), value: z.string() })).optional(),
       click_selectors: z.array(z.string()).optional(),
+      assert_selectors: z.array(z.string()).optional(),
+      assert_text: z.array(z.string()).optional(),
       timeout_ms: z.number().int().min(2000).max(45000).optional(),
     }),
     jsonSchema: {
       type: "object",
       properties: {
         url: { type: "string", description: "Loopback URL such as http://127.0.0.1:3000/" },
+        fill: {
+          type: "array",
+          description: "Optional input/textarea fills before clicking",
+          items: {
+            type: "object",
+            properties: { selector: { type: "string" }, value: { type: "string" } },
+            required: ["selector", "value"],
+          },
+        },
         click_selectors: {
           type: "array",
           items: { type: "string" },
           description: "Optional CSS selectors to click after load to verify real UI interactions",
+        },
+        assert_selectors: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional CSS selectors that must exist in the DOM after interactions",
+        },
+        assert_text: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional visible text strings that must appear on the page after interactions",
         },
         timeout_ms: { type: "number", description: "Navigation timeout in milliseconds (default 15000)" },
       },
@@ -237,7 +302,10 @@ export function createWebSmokeTool(): ToolDefinition<{
     execute: async (args) => {
       const res = await runHeadlessWebSmoke({
         url: args.url,
+        fill: args.fill,
         clickSelectors: args.click_selectors,
+        assertSelectors: args.assert_selectors,
+        assertText: args.assert_text,
         timeoutMs: args.timeout_ms,
       });
       return { output: formatWebSmokeReport(res), isError: !res.ok };

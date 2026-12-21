@@ -30,6 +30,7 @@ import { initWorkspaceGitRepo } from "../workflow/integrationWorktree.js";
 import { TeamCollaborationHub } from "./teamCollaboration.js";
 import { buildTeammatePromptAddendum, TeamAutonomousCoordinator } from "./teamAutonomousCoordinator.js";
 import { buildForkedContextSummary, createSubagentWorktreeTool, isSubagentWorktreeCleanAndMerged, resolveSubagentModelSpec, revivePersistedSubagent, switchSubagentModel } from "./subagentLifecycle.js";
+import { createWebSmokeTool } from "./webSmokeVerifier.js";
 import { recordUsageEntry } from "../core/usageLedger.js";
 
 export interface SubagentDependencies {
@@ -874,7 +875,7 @@ export class SubagentRunner {
 
         // Always isolate subagent FileStateTracker so child reads never poison parent read_file dedup or partial-read guards
         const childFileTracker = this.deps.fileStateTracker ? new FileStateTracker() : undefined;
-        const allBuiltin = createBuiltinTools({ fileStateTracker: childFileTracker });
+        const allBuiltin = [...createBuiltinTools({ fileStateTracker: childFileTracker }), createWebSmokeTool({ deferred: false })];
         const roleTools = matchedRole?.tools;
         const allowAllTools = !roleTools || roleTools.length === 0 || roleTools.includes("*");
         const allowedSet = allowAllTools ? null : new Set(roleTools.map((t) => t.toLowerCase()));

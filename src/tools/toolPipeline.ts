@@ -84,6 +84,7 @@ export const COORDINATOR_MODE_ALLOWED_TOOLS = new Set([
   CALL_DEFERRED_TOOL_NAME,
   CODE_MODE_TOOL_NAME,
   "verify_changes",
+  "web_smoke_check",
   "adversarial_review",
   "list_sessions",
   "read_session",

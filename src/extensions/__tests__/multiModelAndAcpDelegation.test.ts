@@ -8,6 +8,8 @@ import { TeamCollaborationHub } from "../teamCollaboration.js";
 import { createAcpWorkflowTools, type WorkflowToolHost } from "../../workflow/toolFactory.js";
 import { normalizeToolArguments } from "../../tools/toolCallAdapter.js";
 import { COORDINATOR_MODE_ALLOWED_TOOLS } from "../../tools/toolPipeline.js";
+import { BUILTIN_AGENT_ROLES } from "../agentRoleStore.js";
+import { createWebSmokeTool } from "../webSmokeVerifier.js";
 import { createBuiltinTools } from "../../tools/builtinTools.js";
 import { AgentEventBus } from "../../core/eventBus.js";
 import { ContextManager } from "../../core/contextManager.js";
@@ -211,6 +213,21 @@ describe("Single-session multi-model subagents & worktree/ACP delegation", () =>
     expect(COORDINATOR_MODE_ALLOWED_TOOLS.has("delegate_acp_agent")).toBe(true);
     expect(COORDINATOR_MODE_ALLOWED_TOOLS.has("run_acp_pipeline")).toBe(true);
     expect(COORDINATOR_MODE_ALLOWED_TOOLS.has("adversarial_review")).toBe(true);
+    expect(COORDINATOR_MODE_ALLOWED_TOOLS.has("web_smoke_check")).toBe(true);
+
+    const verificationRole = BUILTIN_AGENT_ROLES.find((r) => r.id === "verification");
+    expect(verificationRole?.tools).toContain("web_smoke_check");
+    const smokeTool = createWebSmokeTool({ deferred: false });
+    expect(smokeTool.deferred).toBe(false);
+    expect(
+      smokeTool.schema.safeParse({
+        url: "http://127.0.0.1:3000/",
+        fill: [{ selector: "#input", value: "demo" }],
+        click_selectors: ["#submit"],
+        assert_selectors: [".result"],
+        assert_text: ["OK"],
+      }).success,
+    ).toBe(true);
 
     const runShell = createBuiltinTools().find((t) => t.name === "run_shell");
     expect(runShell?.schema.safeParse({ command: "npm test", timeout_ms: 600_000 }).success).toBe(true);

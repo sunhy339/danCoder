@@ -13,6 +13,7 @@ import { FileStateTracker } from "../tools/fileStateTracker.js";
 import { PermissionGate } from "../tools/permissionGate.js";
 import { ToolPipeline } from "../tools/toolPipeline.js";
 import { listAllAgentRoles, type AgentRoleDef } from "./agentRoleStore.js";
+import { createWebSmokeTool } from "./webSmokeVerifier.js";
 import type { SubagentDependencies, SubagentRecord, SubagentWorktreeDiff, SubagentWorktreeMergeResult } from "./subagentRunner.js";
 import type { TeamCollaborationHub } from "./teamCollaboration.js";
 
@@ -298,7 +299,7 @@ export function revivePersistedSubagent(params: {
 
   const childSession = new SessionStore(subSessionsRoot, effectiveWorkspace, childConfig.model, persisted.sessionId);
   const childFileTracker = deps.fileStateTracker ? new FileStateTracker() : undefined;
-  const allBuiltin = createBuiltinTools({ fileStateTracker: childFileTracker });
+  const allBuiltin = [...createBuiltinTools({ fileStateTracker: childFileTracker }), createWebSmokeTool({ deferred: false })];
   const roleAllowedSet =
     matchedRole?.tools && matchedRole.tools.length > 0 && !matchedRole.tools.includes("*")
       ? new Set(matchedRole.tools.map((n) => n.toLowerCase()))
