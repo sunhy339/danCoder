@@ -80,6 +80,14 @@ export function updateCachedActiveChatEngine(engineId: string): void {
   writeLs(RUNTIMES_LS_KEY, JSON.stringify(next));
 }
 
+export function updateCachedRuntimePrefs(prefsPatch: Partial<RuntimePrefsSnapshot>): void {
+  const cur = readCachedRuntimesSnapshot();
+  if (!cur) return;
+  const next: RuntimesPayload = { ...cur, prefs: { ...cur.prefs, ...prefsPatch } };
+  memorySnapshot = next;
+  writeLs(RUNTIMES_LS_KEY, JSON.stringify(next));
+}
+
 export function fetchRuntimesShared(): Promise<RuntimesPayload | null> {
   if (inflightFetch) return inflightFetch;
   inflightFetch = fetch("/api/runtimes")

@@ -5,6 +5,7 @@ export { TerminalSettingsCard, DoctorDiagnosticsCard } from "./TerminalAndDoctor
 export { OfficialAuthSection } from "./OfficialAuthSection";
 export { LocalRuntimesSection } from "./LocalRuntimesSection";
 export { ModelAndAuthSettingsTab } from "./ModelAndAuthSettingsTab";
+export { GeneralSecurityAndAdvanced } from "./GeneralSecurityAndAdvanced";
 export {
   GeneralPreferencesCard,
   applyGeneralPrefsToDom,

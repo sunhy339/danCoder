@@ -982,7 +982,7 @@ export const ActivityPopoverButton: React.FC<{
                     type="button"
                     onClick={() => {
                       setOpen(false);
-                      useUIStore.getState().openSettingsSection("permissions");
+                      useUIStore.getState().openSettingsSection("general");
                     }}
                     className="flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--dc-wn-border)] bg-[var(--dc-wn-soft)] px-2.5 py-1.5 text-left text-[11px] text-[var(--dc-wn-ink)] hover:opacity-90 cursor-pointer"
                   >

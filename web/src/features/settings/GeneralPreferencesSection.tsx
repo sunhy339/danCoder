@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { ChevronDown, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { isPlainEnter } from "../../lib/keyboard";
 import { Dropdown } from "../../components/Dropdown";
@@ -117,6 +117,7 @@ export const GeneralPreferencesCard: React.FC = () => {
   const [braveDraft, setBraveDraft] = useState("");
   const [searxngDraft, setSearxngDraft] = useState("");
   const [saving, setSaving] = useState(false);
+  const [showNetworkSection, setShowNetworkSection] = useState(false);
   const experimentalWorkflows = useUIStore((s) => s.experimentalWorkflows);
   const setExperimentalWorkflows = useUIStore((s) => s.setExperimentalWorkflows);
   const [petEnabled, setPetEnabled] = useState(false);
@@ -252,36 +253,6 @@ export const GeneralPreferencesCard: React.FC = () => {
       </SettingsSection>
 
       <SettingsSection
-        title="全局网络代理"
-        description="所有「跟随全局」的模型服务商、GitHub 更新检查及 IM 通道将优先使用此代理；可在「模型配置」里为单个国内模型单独设为「直连」"
-      >
-        <SettingsGroup>
-          <SettingsRow title="代理地址" description="留空则自动跟随系统环境变量 HTTP_PROXY / HTTPS_PROXY" layout="stack">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <input
-                value={proxyDraft}
-                onChange={(e) => setProxyDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (isPlainEnter(e)) void savePatch({ globalProxyUrl: proxyDraft.trim() }, "已保存全局代理地址");
-                }}
-                placeholder="输入代理地址"
-                className="min-w-0 flex-1 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1.5 font-mono text-[12px] text-[var(--dc-text)] outline-none focus:border-[var(--dc-border-strong)]"
-              />
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => void savePatch({ globalProxyUrl: proxyDraft.trim() }, "已保存全局代理地址")}
-                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--dc-accent)] px-4 py-1.5 text-[12px] font-medium text-[var(--dc-accent-fg)] hover:opacity-90 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-              >
-                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                <span>应用</span>
-              </button>
-            </div>
-          </SettingsRow>
-        </SettingsGroup>
-      </SettingsSection>
-
-      <SettingsSection
         title="桌面宠物（独立极速悬浮助手）"
         description="开启后常驻桌面角落，支持 Alt+Space 极速快模型问答、剪贴板/拖放文件秒处理、番茄钟与快捷备忘；关闭主窗口后桌宠仍可独立留驻桌面"
       >
@@ -397,63 +368,73 @@ export const GeneralPreferencesCard: React.FC = () => {
         </SettingsGroup>
       </SettingsSection>
 
-      <SettingsSection
-        title="联网搜索 (WebSearch)"
-        description="留空时默认使用内置免费网页搜索；配置 Tavily 或 Brave 后搜索质量与稳定性会显著提升"
-        action={
+      <SettingsSection title="网络代理与联网搜索" description="按需配置全局代理或 Tavily / Brave / SearXNG 增强搜索">
+        <SettingsGroup>
           <button
             type="button"
-            disabled={saving}
-            onClick={() =>
-              void savePatch(
-                {
-                  tavilyApiKey: tavilyDraft.trim(),
-                  braveApiKey: braveDraft.trim(),
-                  searxngUrl: searxngDraft.trim(),
-                },
-                "已保存联网搜索配置并立即生效",
-              )
-            }
-            className="rounded-lg bg-[var(--dc-accent)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--dc-accent-fg)] hover:opacity-90 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            onClick={() => setShowNetworkSection((v) => !v)}
+            className="flex w-full items-center justify-between px-4 py-3 text-left text-[13px] font-medium text-[var(--dc-text)] hover:bg-[var(--dc-hover)] transition-colors cursor-pointer"
           >
-            保存搜索配置
+            <span className="inline-flex items-center gap-2">
+              <span>代理地址与联网搜索 API Key</span>
+              {(cfg.globalProxyUrl || cfg.tavilyApiKey || cfg.braveApiKey || cfg.searxngUrl) && (
+                <span className="rounded-md bg-[var(--dc-ok-soft)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--dc-ok-ink)]">已配置</span>
+              )}
+            </span>
+            <ChevronDown className={`h-4 w-4 text-[var(--dc-muted)] transition-transform ${showNetworkSection ? "rotate-180" : ""}`} />
           </button>
-        }
-      >
-        <SettingsGroup>
-          <SettingsBlock>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+
+          {showNetworkSection && (
+            <SettingsBlock className="space-y-4">
               <div>
-                <label className="mb-1 block text-[12px] font-medium text-[var(--dc-text-2)]">Tavily API Key</label>
-                <input
-                  type="password"
-                  value={tavilyDraft}
-                  onChange={(e) => setTavilyDraft(e.target.value)}
-                  placeholder="tvly-..."
-                  className="w-full rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1.5 font-mono text-[12px] text-[var(--dc-text)] outline-none focus:border-[var(--dc-border-strong)]"
-                />
+                <label className="mb-1 block text-[12px] font-medium text-[var(--dc-text-2)]">全局代理地址（留空跟随系统环境变量）</label>
+                <div className="flex items-center gap-2">
+                  <input
+                    value={proxyDraft}
+                    onChange={(e) => setProxyDraft(e.target.value)}
+                    onKeyDown={(e) => { if (isPlainEnter(e)) void savePatch({ globalProxyUrl: proxyDraft.trim() }, "已保存全局代理地址"); }}
+                    placeholder="例如 http://127.0.0.1:7890"
+                    className="min-w-0 flex-1 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1.5 font-mono text-[12px] text-[var(--dc-text)] outline-none focus:border-[var(--dc-border-strong)]"
+                  />
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void savePatch({ globalProxyUrl: proxyDraft.trim() }, "已保存全局代理地址")}
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--dc-accent)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--dc-accent-fg)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                  >
+                    {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    <span>应用</span>
+                  </button>
+                </div>
               </div>
-              <div>
-                <label className="mb-1 block text-[12px] font-medium text-[var(--dc-text-2)]">Brave Search API Key</label>
-                <input
-                  type="password"
-                  value={braveDraft}
-                  onChange={(e) => setBraveDraft(e.target.value)}
-                  placeholder="BSA..."
-                  className="w-full rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1.5 font-mono text-[12px] text-[var(--dc-text)] outline-none focus:border-[var(--dc-border-strong)]"
-                />
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-[12px] font-medium text-[var(--dc-text-2)]">Tavily API Key</label>
+                  <input type="password" value={tavilyDraft} onChange={(e) => setTavilyDraft(e.target.value)} placeholder="tvly-..." className="w-full rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1.5 font-mono text-[12px] text-[var(--dc-text)] outline-none" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[12px] font-medium text-[var(--dc-text-2)]">Brave API Key</label>
+                  <input type="password" value={braveDraft} onChange={(e) => setBraveDraft(e.target.value)} placeholder="BSA..." className="w-full rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1.5 font-mono text-[12px] text-[var(--dc-text)] outline-none" />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[12px] font-medium text-[var(--dc-text-2)]">SearXNG 地址</label>
+                  <input value={searxngDraft} onChange={(e) => setSearxngDraft(e.target.value)} placeholder="https://searx.example.com" className="w-full rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1.5 font-mono text-[12px] text-[var(--dc-text)] outline-none" />
+                </div>
               </div>
-              <div>
-                <label className="mb-1 block text-[12px] font-medium text-[var(--dc-text-2)]">自建 SearXNG 地址（可选）</label>
-                <input
-                  value={searxngDraft}
-                  onChange={(e) => setSearxngDraft(e.target.value)}
-                  placeholder="https://searx.example.com"
-                  className="w-full rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1.5 font-mono text-[12px] text-[var(--dc-text)] outline-none focus:border-[var(--dc-border-strong)]"
-                />
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void savePatch({ tavilyApiKey: tavilyDraft.trim(), braveApiKey: braveDraft.trim(), searxngUrl: searxngDraft.trim() }, "已保存联网搜索配置")}
+                  className="rounded-lg bg-[var(--dc-accent)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--dc-accent-fg)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                >
+                  保存搜索配置
+                </button>
               </div>
-            </div>
-          </SettingsBlock>
+            </SettingsBlock>
+          )}
         </SettingsGroup>
       </SettingsSection>
 
