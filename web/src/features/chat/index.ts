@@ -1,3 +1,4 @@
+export { ComposerPlusPopover, type ComposerPlusPopoverProps } from "./ComposerPlusPopover";
 export { ComposerStatusStrips, type ComposerStatusStripsProps } from "./ComposerStatusStrips";
 export { EngineSwitcherBar } from "./EngineSwitcherBar";
 export { PlusWorkflowSection } from "./PlusWorkflowSection";

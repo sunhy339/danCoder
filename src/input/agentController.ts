@@ -69,6 +69,7 @@ import { BackgroundTaskManager } from "../extensions/backgroundTaskManager.js";
 import { RepoMapEngine } from "../extensions/repoMap.js";
 import { PersistentLspManager } from "../extensions/persistentLsp.js";
 import { createAcpHarnessManagerForController } from "./acpHarnessFactory.js";
+import { buildControllerSlashHandlers } from "./controllerSlashHandlers.js";
 import { executeAcpChatTurn, handleEngineSlashCommand, prepareAcpRetryPrompt, readPersistedSessionEngine, resolveAcpRetryEngine, type AcpChatEngineRequest } from "./acpChatTurn.js";
 import { buildSessionTimeline } from "./sessionTimelineBuilder.js";
 import {
@@ -1707,245 +1708,27 @@ export class AgentController {
         handleBtwCommand: async (arg: string) => this.askSideQuestion(arg),
         handleInitCommand: async (arg: string) =>
           executeInitSlashCommand(this.config.workspaceRoot, this.sandbox, arg),
-        handleBranchCommand: (arg: string) => {
-          if (this.running) {
-            return "当前仍有任务在运行中，请先停止或等待本轮完成后再执行 /branch。";
-          }
-          const parentId = this.session.sessionId;
-          const forked = this.session.fork(arg.trim() || undefined);
-          this.session = forked;
-          this.planTracker.switchSessionDir(forked.sessionDir);
-          this.checkpointManager.switchSessionDir(forked.sessionDir);
-          return [
-            `### 🌿 已创建平行会话分支`,
-            `- **新分支 ID**：\`${forked.sessionId}\`${arg.trim() ? `（${arg.trim()}）` : ""}`,
-            `- **来源会话**：\`${parentId}\`（原会话完整保留）`,
-            "",
-            `现在可放心尝试新方案；随时可用 \`/resume ${parentId}\` 切回原分支。`,
-          ].join("\n");
-        },
-        handleUndoCommand: () => {
-          if (this.running) {
-            return "当前仍有任务在运行中，请先停止或等待本轮完成后再执行 /undo。";
-          }
-          const list = this.checkpointManager.listCheckpoints();
-          if (list.length === 0) {
-            return "当前会话还没有可撤回的变更快照（Checkpoint）。";
-          }
-          const latest = list[0];
-          const res = this.checkpointManager.rewindTo(latest.id);
-          if (!res) return "撤回失败：未能定位最近快照。";
-          this.session.truncateToRecordCount(res.targetRecordCount);
-          const parts = [
-            `已一键撤回上一轮变更（\`${res.checkpointId}\` · "${res.promptPreview}"）。`,
-            res.restoredFiles.length > 0 ? `- 恢复文件：${res.restoredFiles.join(", ")}` : "",
-            res.deletedFiles.length > 0 ? `- 删除新建文件：${res.deletedFiles.join(", ")}` : "",
-            res.restoredFiles.length === 0 && res.deletedFiles.length === 0
-              ? "- 本轮未修改磁盘文件，仅回滚对话历史。"
-              : "",
-          ].filter(Boolean);
-          return parts.join("\n");
-        },
-        handleLoopCommand: (arg: string) => {
-          const parsed = parseLoopCommandArgs(arg);
-          if (parsed.action === "list" || parsed.action === "help") {
-            return this.sessionLoopManager.formatStatusMarkdown();
-          }
-          if (parsed.action === "stop") {
-            const stopped = this.sessionLoopManager.stop(parsed.targetId);
-            return stopped > 0
-              ? `已停止 ${stopped} 个会话定时轮询任务。`
-              : `未找到匹配的定时轮询任务（${parsed.targetId ?? "all"}）。`;
-          }
-          const job = this.sessionLoopManager.start(
-            parsed.intervalMs!,
-            parsed.intervalLabel!,
-            parsed.command!,
-            async (j) => {
-              if (this.running || this.goalRunner.isRunning()) {
-                return false;
-              }
-              this.eventBus.emit({
-                type: "system_notice",
-                level: "info",
-                message: `🔁 定时轮询 [${j.id}] 触发：${j.command}`,
-              });
-              await this.submitInput(j.command);
-              return true;
-            },
-          );
-          return [
-            `### 🔁 已启动会话定时轮询 · \`${job.id}\``,
-            `- **间隔**：每 \`${job.intervalLabel}\``,
-            `- **执行指令**：\`${job.command}\``,
-            "",
-            "提示：Agent 忙碌时会自动跳过本轮防冲突；随时可用 `/loop list` 查看或 `/loop stop all` 停止。",
-          ].join("\n");
-        },
-        handleGrillCommand: (arg: string) => {
-          this.applySessionPermissionMode("plan");
-          const topic = arg.trim() || "当前正在讨论的需求与技术方案";
-          return {
-            output: "已进入 `/grill` 深度追问模式（只读），正在先调研代码库再逐条拷问关键决策...",
-            expandedPrompt: [
-              `你现在进入 **Grill（决策树深度追问）模式**，目标主题：「${topic}」。`,
-              "严格遵循以下规则：",
-              "1. **先查代码再发问**：凡是能通过读代码库自己确认的现状与约束，先自行查明，不要问用户本就可以查到的事实。",
-              "2. **一次只问一个核心分叉**：沿着设计决策树，逐个追问边界条件、失败兜底、数据一致性、权限/兼容性与取舍；每个问题尽量给出你的推荐方案（标注推荐理由）。",
-              "3. **严禁直接写代码**：在所有关键分叉都与用户对齐之前，只做调研与提问，不修改代码文件。",
-              "4. 若当前支持 `ask_user_question` 工具，优先用清晰选项呈现关键决策；全部对齐后再输出精炼的《最终决策摘要》。",
-            ].join("\n"),
-          };
-        },
-        handleHandoffCommand: async (arg: string) => {
-          if (this.running) {
-            return "当前仍有任务在运行中，请先停止或等待本轮完成后再执行 /handoff。";
-          }
-          const msgs = this.session.getActiveViewMessages();
-          if (msgs.length === 0) {
-            return "当前会话为空，无需生成交接文档。";
-          }
-          const recentTranscript = msgs
-            .slice(-24)
-            .map((m) => `[${m.role}] ${(typeof m.content === "string" ? m.content : "").slice(0, 600)}`)
-            .join("\n\n");
-          const recentFiles = this.fileStateTracker.getRecentFilePaths(12);
-          const step = await collectAssistantStep(
-            this.provider.stream({
-              model: this.config.fastModel || this.config.model,
-              reasoningEffort: "medium",
-              stablePrefix:
-                "你是资深工程交接助手。请把超长开发会话压缩为一份高密度、可直接让下一位 Agent 无缝接手的 Markdown《会话交接单》。",
-              messages: [
-                {
-                  role: "user",
-                  content: [
-                    `工作区：${this.config.workspaceRoot}`,
-                    recentFiles.length > 0 ? `最近触碰文件：${recentFiles.join(", ")}` : "",
-                    arg.trim() ? `用户指定交接重点：${arg.trim()}` : "",
-                    "请输出结构化交接单，必须包含：1) 核心目标；2) 已完成与关键改动文件；3) 当前未完成/阻塞项；4) 已验证的约束与踩坑教训；5) 建议接手后的第一步。",
-                    `会话记录节选：\n${recentTranscript}`,
-                  ]
-                    .filter(Boolean)
-                    .join("\n\n"),
-                },
-              ],
-              tools: [],
-            }),
-            {},
-          );
-          const doc = (step.text || "").trim();
-          if (!doc) return "生成交接文档失败：模型返回为空。";
-
-          const handoffsDir = path.join(this.config.workspaceRoot, ".dancoder", "handoffs");
-          fs.mkdirSync(handoffsDir, { recursive: true });
-          const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-          const filePath = path.join(handoffsDir, `handoff_${stamp}.md`);
-          fs.writeFileSync(filePath, doc, "utf8");
-
-          const oldSessionId = this.session.sessionId;
-          const fresh = new SessionStore(this.config.sessionsDir, this.config.workspaceRoot, this.config.model);
-          await fresh.appendMessageAsync({
-            role: "user",
-            content: `[Handoff Context from session ${oldSessionId}]\n\n${doc}`,
-          });
-          this.session = fresh;
-          this.planTracker.switchSessionDir(fresh.sessionDir);
-          this.checkpointManager.switchSessionDir(fresh.sessionDir);
-          this.reactLoop.resetUsage();
-          this.fileStateTracker.clear();
-
-          return [
-            `### 🤝 已完成会话交接并开启干净新会话`,
-            `- **新会话 ID**：\`${fresh.sessionId}\`（已注入交接上下文）`,
-            `- **原会话 ID**：\`${oldSessionId}\`（完整保留）`,
-            `- **交接存档**：\`${path.relative(this.config.workspaceRoot, filePath).replace(/\\/g, "/")}\``,
-            "",
-            doc,
-          ].join("\n");
-        },
-        handleLearnCommand: async (arg: string) => {
-          let lesson = arg.trim();
-          let topic = "user-feedback";
-          if (!lesson) {
-            const recent = this.session
-              .getActiveViewMessages()
-              .slice(-8)
-              .map((m) => `[${m.role}] ${(typeof m.content === "string" ? m.content : "").slice(0, 500)}`)
-              .join("\n");
-            if (!recent) {
-              return "用法：`/learn <要记住的规范或教训>`（或在纠正过 Agent 后直接输入 `/learn` 自动提炼）";
-            }
-            const step = await collectAssistantStep(
-              this.provider.stream({
-                model: this.config.fastModel || this.config.model,
-                reasoningEffort: "low",
-                stablePrefix:
-                  "从最近对话中提炼一条用户最明确纠正或强调的长期工程规范/偏好，输出 JSON：{\"topic\":\"简短英文主题slug\",\"note\":\"简洁具体的中文规则\"}，不要输出多余内容。",
-                messages: [{ role: "user", content: recent }],
-                tools: [],
-              }),
-              {},
-            );
-            const rawText = (step.text || "").trim();
-            const jsonMatch = /\{[\s\S]*\}/.exec(rawText);
-            if (jsonMatch) {
-              try {
-                const parsed = JSON.parse(jsonMatch[0]) as { topic?: string; note?: string };
-                if (parsed.topic) topic = String(parsed.topic).trim().slice(0, 40) || topic;
-                if (parsed.note) lesson = String(parsed.note).trim();
-              } catch {
-                lesson = rawText;
-              }
-            } else {
-              lesson = rawText;
-            }
-          }
-          if (!lesson) {
-            return "未能提炼出有效规则，请显式传入内容：`/learn <规则内容>`";
-          }
-          this.memoryStore.writeTopic(topic, lesson.slice(0, 120), lesson, true);
-          return [
-            "### 🧠 已沉淀为持久记忆规则（/learn）",
-            `- **主题**：\`${topic}\``,
-            `- **内容**：${lesson}`,
-            "",
-            "后续新会话将自动加载此规则；可用 `/memory` 查看或管理全部记忆。",
-          ].join("\n");
-        },
-        handleInsightsCommand: (arg: string) => {
-          const days = Number(arg.trim()) || 7;
-          const report = computeUsageInsights(this.config.sessionsDir, days);
-          return formatInsightsMarkdown(report);
-        },
+        ...buildControllerSlashHandlers({
+          config: this.config,
+          eventBus: this.eventBus,
+          planTracker: this.planTracker,
+          checkpointManager: this.checkpointManager,
+          sessionLoopManager: this.sessionLoopManager,
+          goalRunner: this.goalRunner,
+          memoryStore: this.memoryStore,
+          pluginLoader: this.pluginLoader,
+          fileStateTracker: this.fileStateTracker,
+          getSession: () => this.session,
+          setSession: (next) => { this.session = next; },
+          getProvider: () => this.provider,
+          isRunning: () => this.running,
+          resetLoopUsage: () => this.reactLoop.resetUsage(),
+          applySessionPermissionMode: (mode) => this.applySessionPermissionMode(mode),
+          submitInput: (raw) => this.submitInput(raw),
+          maskKey: (k) => this.maskKey(k),
+          updateProviderRuntime: (opts) => this.updateProviderRuntime(opts),
+        }),
         listMcpSummary: () => this.mcpClient.getStatusSummary(),
-        handlePluginsCommand: async (arg: string) => {
-          const parts = arg.trim().split(/\s+/).filter(Boolean);
-          const sub = (parts[0] ?? "").toLowerCase();
-          if (!sub || sub === "list") return this.pluginLoader.getStatusSummary();
-          if (sub === "reload") return this.pluginLoader.reloadPlugin(parts[1]);
-          if (sub === "disable") return this.pluginLoader.disablePlugin(parts[1] ?? "");
-          if (sub === "enable") return this.pluginLoader.enablePlugin(parts[1] ?? "");
-          if (sub === "scaffold") {
-            if (!parts[1]) return "Usage: /plugins scaffold <name> [description]";
-            return this.pluginLoader.scaffoldPlugin(parts[1], parts.slice(2).join(" ") || undefined);
-          }
-          return "Usage: /plugins [list | reload [name] | enable <name> | disable <name> | scaffold <name> [desc]]";
-        },
-        handleAgentsCommand: () => {
-          const roles = listAllAgentRoles(this.config.workspaceRoot);
-          const lines = roles.map((r) => {
-            const status = r.enabled === false ? "disabled" : "active";
-            const modelTag = r.model === "inherit" ? "inherit" : r.model;
-            const guard = r.readOnly
-              ? "read-only"
-              : r.disallowedTools && r.disallowedTools.length > 0
-                ? `no ${r.disallowedTools.join("/")}`
-                : "read-write";
-            return `- ${r.name} [${r.source}, ${status}] model=${modelTag} effort=${r.reasoningEffort} (${guard})\n  ${r.description}`;
-          });
-          return `Configured Agent Roles (${roles.length}):\n${lines.join("\n")}`;
-        },
         handleSubagentsCommand: (arg: string) => this.subagentRunner.getSummary(arg),
         handleTasksCommand: (arg: string) => this.backgroundTasks.getSummary(arg),
         handleRepoMapCommand: (arg: string) => this.repoMapEngine.buildRepoMap(arg || undefined),
@@ -1960,101 +1743,6 @@ export class AgentController {
         getPlanSummary: () => {
           const p = this.planTracker.getPlan();
           return p ? this.planTracker.renderMarkdown(p) : null;
-        },
-        handleRewindCommand: (arg: string) => {
-          const id = arg.trim();
-          const list = this.checkpointManager.listCheckpoints();
-          if (!id || id === "list") {
-            if (list.length === 0) return "No checkpoints recorded in this session yet.";
-            const lines = list.map((cp) => {
-              const fileCount = Object.keys(cp.files).length;
-              return `  ${cp.id}  [Turn ${cp.turnIndex}, ${fileCount} file(s)]  ${cp.promptPreview}`;
-            });
-            return `Available Checkpoints (use /rewind <id>):\n${lines.join("\n")}`;
-          }
-          if (this.running) {
-            return "当前仍有任务在运行中，请先停止或等待本轮完成后再执行 /rewind。";
-          }
-          const res = this.checkpointManager.rewindTo(id);
-          if (!res) return `Checkpoint "${id}" not found. Run /rewind to list available checkpoints.`;
-          this.session.truncateToRecordCount(res.targetRecordCount);
-          const parts = [
-            `Rewound to before Turn "${res.promptPreview}" (${res.checkpointId}).`,
-            res.restoredFiles.length > 0 ? `  Restored files: ${res.restoredFiles.join(", ")}` : "",
-            res.deletedFiles.length > 0 ? `  Deleted newly created files: ${res.deletedFiles.join(", ")}` : "",
-            res.restoredFiles.length === 0 && res.deletedFiles.length === 0
-              ? "  (Conversation history rewound; no files were modified in those turns.)"
-              : "",
-          ].filter(Boolean);
-          return parts.join("\n");
-        },
-        handleProviderCommand: (arg: string) => {
-          const parts = arg.trim().split(/\s+/).filter(Boolean);
-          const sub = (parts[0] ?? "").toLowerCase();
-
-          if (!sub || sub === "list") {
-            const profiles = this.config.providers
-              .map((p) => `  ${p.name.padEnd(12)} ${p.baseUrl}${p.defaultModel ? ` (${p.defaultModel})` : ""}`)
-              .join("\n");
-            return [
-              `Active Provider:`,
-              `  baseUrl : ${this.config.baseUrl}`,
-              `  apiKey  : ${this.maskKey(this.config.apiKey)}`,
-              `  model   : ${this.config.model}`,
-              ``,
-              `Available Profiles (/provider use <name>):`,
-              profiles,
-              ``,
-              `Usage:`,
-              `  /provider use <name>`,
-              `  /provider set <baseUrl> [apiKey] [model]`,
-              `  /provider save <name>`,
-            ].join("\n");
-          }
-
-          if (sub === "use" && parts[1]) {
-            const name = parts[1].toLowerCase();
-            const found = this.config.providers.find((p) => p.name.toLowerCase() === name);
-            if (!found) {
-              return `Provider profile "${parts[1]}" not found. Run /provider to see available profiles.`;
-            }
-            this.updateProviderRuntime({
-              baseUrl: found.baseUrl,
-              apiKey: found.apiKey ?? this.config.apiKey,
-              model: found.defaultModel ?? this.config.model,
-              protocol: found.protocol ?? "openai",
-            });
-            return `Switched provider to "${found.name}" (${this.config.baseUrl}, model=${this.config.model}). Run /model to pick models from this provider.`;
-          }
-
-          if (sub === "set" && parts[1]) {
-            const [, baseUrl, apiKey, model] = parts;
-            this.updateProviderRuntime({
-              baseUrl,
-              apiKey: apiKey ?? this.config.apiKey,
-              model: model ?? this.config.model,
-            });
-            return `Updated active provider:\n  baseUrl : ${this.config.baseUrl}\n  apiKey  : ${this.maskKey(this.config.apiKey)}\n  model   : ${this.config.model}`;
-          }
-
-          if (sub === "save" && parts[1]) {
-            const name = parts[1];
-            const profile = {
-              name,
-              baseUrl: this.config.baseUrl,
-              apiKey: this.config.apiKey || undefined,
-              defaultModel: this.config.model,
-            };
-            const savedTo = saveUserProviderProfile(profile);
-            const idx = this.config.providers.findIndex(
-              (p) => p.name.toLowerCase() === name.toLowerCase(),
-            );
-            if (idx >= 0) this.config.providers[idx] = profile;
-            else this.config.providers.push(profile);
-            return `Saved provider profile "${name}" to ${savedTo}.`;
-          }
-
-          return `Invalid /provider syntax. Use:\n  /provider\n  /provider use <name>\n  /provider set <baseUrl> [apiKey] [model]\n  /provider save <name>`;
         },
         requestExit: () => {
           this.dispose();
