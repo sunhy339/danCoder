@@ -9,6 +9,9 @@ import { createAcpWorkflowTools, type WorkflowToolHost } from "../../workflow/to
 import { normalizeToolArguments } from "../../tools/toolCallAdapter.js";
 import { COORDINATOR_MODE_ALLOWED_TOOLS } from "../../tools/toolPipeline.js";
 import { BUILTIN_AGENT_ROLES } from "../agentRoleStore.js";
+import { HeadlessBrowserSession, HEADLESS_BROWSER_TOOL_NAMES } from "../headlessBrowserSession.js";
+import { createSubagentSkillTool } from "../subagentLifecycle.js";
+import type { SkillLoader } from "../skillLoader.js";
 import { createWebSmokeTool } from "../webSmokeVerifier.js";
 import { createBuiltinTools } from "../../tools/builtinTools.js";
 import { AgentEventBus } from "../../core/eventBus.js";
@@ -276,5 +279,41 @@ describe("Single-session multi-model subagents & worktree/ACP delegation", () =>
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  it("wires SkillLoader into subagents and exposes interactive headless browser tools to Verification & Coordinator", async () => {
+    for (const id of ["explore", "plan", "verification", "code-reviewer"]) {
+      const role = BUILTIN_AGENT_ROLES.find((r) => r.id === id);
+      expect(role?.tools).toContain("load_skill");
+    }
+    const verificationRole = BUILTIN_AGENT_ROLES.find((r) => r.id === "verification");
+    for (const toolName of HEADLESS_BROWSER_TOOL_NAMES) {
+      expect(verificationRole?.tools).toContain(toolName);
+      expect(COORDINATOR_MODE_ALLOWED_TOOLS.has(toolName)).toBe(true);
+    }
+
+    const fakeLoader = {
+      getSkill: (name: string) =>
+        name === "ui-ux-pro-max"
+          ? { name: "ui-ux-pro-max", description: "UI design", filePath: "/skills/ui-ux-pro-max/SKILL.md", scope: "user" as const, source: "~/.agents/skills" }
+          : undefined,
+      listSkills: () => [{ name: "ui-ux-pro-max" }],
+      readSkillBody: (name: string) => (name === "ui-ux-pro-max" ? "# UI/UX Guide" : null),
+    } as unknown as SkillLoader;
+
+    const skillTool = createSubagentSkillTool(fakeLoader);
+    const ctx = { workspaceRoot: process.cwd(), sessionId: "s1", abortSignal: new AbortController().signal, sandbox: undefined as never };
+    const firstLoad = await skillTool.execute({ name: "ui-ux-pro-max" }, ctx);
+    expect(firstLoad.isError).toBeFalsy();
+    expect(firstLoad.output).toContain("# UI/UX Guide");
+    const secondLoad = await skillTool.execute({ name: "ui-ux-pro-max" }, ctx);
+    expect(secondLoad.output).toContain("already loaded");
+
+    const session = new HeadlessBrowserSession();
+    const tools = session.createTools({ deferred: false });
+    expect(tools.map((t) => t.name)).toEqual([...HEADLESS_BROWSER_TOOL_NAMES]);
+    const openTool = tools[0]!;
+    await expect(openTool.execute({ url: "https://example.com" }, ctx)).rejects.toThrow(/non-loopback/i);
+    await session.dispose();
   });
 });

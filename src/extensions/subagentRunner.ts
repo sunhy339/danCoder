@@ -29,7 +29,9 @@ import { ToolPipeline } from "../tools/toolPipeline.js";
 import { initWorkspaceGitRepo } from "../workflow/integrationWorktree.js";
 import { TeamCollaborationHub } from "./teamCollaboration.js";
 import { buildTeammatePromptAddendum, TeamAutonomousCoordinator } from "./teamAutonomousCoordinator.js";
-import { buildForkedContextSummary, createSubagentWorktreeTool, isSubagentWorktreeCleanAndMerged, resolveSubagentModelSpec, revivePersistedSubagent, switchSubagentModel } from "./subagentLifecycle.js";
+import { buildForkedContextSummary, createSubagentSkillTool, createSubagentWorktreeTool, isSubagentWorktreeCleanAndMerged, resolveSubagentModelSpec, revivePersistedSubagent, switchSubagentModel } from "./subagentLifecycle.js";
+import { HeadlessBrowserSession } from "./headlessBrowserSession.js";
+import type { SkillLoader } from "./skillLoader.js";
 import { createWebSmokeTool } from "./webSmokeVerifier.js";
 import { recordUsageEntry } from "../core/usageLedger.js";
 
@@ -45,6 +47,7 @@ export interface SubagentDependencies {
   getParentMessages?: () => ChatMessage[];
   getReadOnlyLspTools?: () => ToolDefinition<any>[];
   fileStateTracker?: FileStateTracker;
+  skillLoader?: SkillLoader;
   /** Returns true when Agent Team collaboration mode is explicitly enabled. */
   isTeamModeEnabled?: () => boolean;
   /** Optional callback invoked once when a background subagent reaches a terminal state (done/error/aborted). */
@@ -875,7 +878,9 @@ export class SubagentRunner {
 
         // Always isolate subagent FileStateTracker so child reads never poison parent read_file dedup or partial-read guards
         const childFileTracker = this.deps.fileStateTracker ? new FileStateTracker() : undefined;
-        const allBuiltin = [...createBuiltinTools({ fileStateTracker: childFileTracker }), createWebSmokeTool({ deferred: false })];
+        const headlessBrowser = new HeadlessBrowserSession();
+        const skillTools = this.deps.skillLoader && this.deps.skillLoader.listSkills().length > 0 ? [createSubagentSkillTool(this.deps.skillLoader)] : [];
+        const allBuiltin = [...createBuiltinTools({ fileStateTracker: childFileTracker }), createWebSmokeTool({ deferred: false }), ...headlessBrowser.createTools({ deferred: false }), ...skillTools];
         const roleTools = matchedRole?.tools;
         const allowAllTools = !roleTools || roleTools.length === 0 || roleTools.includes("*");
         const allowedSet = allowAllTools ? null : new Set(roleTools.map((t) => t.toLowerCase()));
@@ -919,10 +924,12 @@ export class SubagentRunner {
 
         const parentSessionId = path.basename(this.deps.getParentSessionDir()) || "default";
         const sharedCacheKey = worktreePath ? `${parentSessionId}:sub:${agentId}:${childConfig.model}` : `${parentSessionId}:sub:${readOnly ? "ro" : "rw"}:${childConfig.model}`;
+        const skillCatalog = this.deps.skillLoader?.buildPromptSection() ?? "";
         const childContext = new ContextManager(
           childConfig,
           [
             `Subagent Role: ${matchedRole?.name || args.role}${matchedRole?.systemPrompt ? `\nRole Instructions: ${matchedRole.systemPrompt}` : ""}\nYou are running in an isolated subagent context (${readOnly ? "READ-ONLY" : "READ-WRITE"}). Only inspect local workspace files if the delegated task explicitly concerns the local codebase; for general industry/conceptual research, do NOT read unrelated local files. Focus strictly on the delegated task and return a concise, high-density structured summary with exact file paths, interface contracts, and verified command evidence.`,
+            ...(skillCatalog ? [skillCatalog] : []),
           ],
           sharedCacheKey,
         );
@@ -1031,6 +1038,7 @@ export class SubagentRunner {
             });
             return record.lastOutput;
           } finally {
+            void headlessBrowser.dispose();
             record.activePromise = null;
             queueMicrotask(() => this.queue.drain());
             if (!args.background) {

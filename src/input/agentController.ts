@@ -33,6 +33,7 @@ import { PermissionGate } from "../tools/permissionGate.js";
 import { createSandboxBackend } from "../tools/sandbox.js";
 import { ToolPipeline } from "../tools/toolPipeline.js";
 import { BrowserController } from "../tools/browserController.js";
+import { HeadlessBrowserSession } from "../extensions/headlessBrowserSession.js";
 import { SkillLoader } from "../extensions/skillLoader.js";
 import { MemoryStore } from "../extensions/memoryStore.js";
 import { KnowledgeTelemetryStore } from "../extensions/knowledgeTelemetry.js";
@@ -137,6 +138,7 @@ export class AgentController {
   goalRunner: GoalRunner;
   readonly sessionLoopManager = new SessionLoopManager();
   readonly browserController: BrowserController;
+  private readonly headlessBrowser = new HeadlessBrowserSession();
   readonly fileStateTracker = new FileStateTracker();
   private readonly autoMemoryExtractor = new AutoMemoryExtractor();
   private readonly autoDream = new AutoDreamConsolidator();
@@ -287,6 +289,7 @@ export class AgentController {
       getParentMessages: () => this.session.getActiveViewMessages(),
       getReadOnlyLspTools: () => this.persistentLsp.createReadOnlyTools(),
       fileStateTracker: this.fileStateTracker,
+      skillLoader: this.skillLoader,
       isTeamModeEnabled: () => this.agentTeamEnabled,
       onBackgroundComplete: (notificationXml) => {
         this.steerQueue.push({ text: notificationXml });
@@ -529,6 +532,7 @@ export class AgentController {
       }),
       createAdversarialReviewTool((args) => this.runAdversarialReview(args)),
       ...this.acpHarness.createTools(),
+      ...this.headlessBrowser.createTools({ deferred: true }),
       ...bgTaskTools,
       this.createAskUserQuestionTool(),
       ...this.createSessionReferenceTools(),
@@ -852,6 +856,7 @@ export class AgentController {
     this.goalRunner.requestStop();
     this.sessionLoopManager.dispose();
     void this.browserController.dispose();
+    void this.headlessBrowser.dispose();
     void this.autoMemoryExtractor.drainPending(2000);
     this.sandbox.dispose?.();
     this.mcpClient.closeAll();
