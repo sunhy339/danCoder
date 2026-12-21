@@ -24,7 +24,7 @@ import {
   isMaxOutputTokensFinish,
   isRetryableStreamError,
 } from "./llmProvider.js";
-import { runEmergencyCompactOrTruncate, sleepWithAbort } from "./reactRecovery.js";
+import { runEmergencyCompactOrTruncate, sleepWithAbort, synthesizeStepLimitWrapUp } from "./reactRecovery.js";
 import { recordUsageEntry } from "./usageLedger.js";
 
 import type { StreamingToolRunner } from "../tools/streamingToolExecutor.js";
@@ -305,11 +305,11 @@ export class ReActLoop {
           abortSignal,
         );
         if (!decision.continueRunning) {
-          this.eventBus.emit({
-            type: "system_notice",
-            level: "warn",
-            message: `已在第 ${step - 1} 步安全暂停。`,
-          });
+          this.eventBus.emit({ type: "system_notice", level: "warn", message: `已在第 ${step - 1} 步安全暂停。` });
+          if (!finalText.trim() && !abortSignal.aborted) {
+            const wrap = await synthesizeStepLimitWrapUp({ config: this.config, contextManager: this.contextManager, session, provider: this.provider, eventBus: this.eventBus, abortSignal, stepLimit, activeModel: activeModelOverride });
+            if (wrap.text) finalText = wrap.text;
+          }
           break;
         }
         stepLimit += decision.extraSteps ?? 10;

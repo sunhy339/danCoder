@@ -64,7 +64,7 @@ export function createAcpWorkflowTools(host: WorkflowToolHost): ToolDefinition<a
       provider: z.string().min(1).optional(),
       cwd: z.string().min(1).optional(),
       reuse_session: z.boolean().optional(),
-      timeout_ms: z.number().int().min(5000).max(600_000).optional(),
+      timeout_ms: z.number().int().min(5000).max(900_000).optional(),
     }),
     jsonSchema: {
       type: "object",
@@ -76,7 +76,7 @@ export function createAcpWorkflowTools(host: WorkflowToolHost): ToolDefinition<a
         provider: { type: "string", description: "Optional BYOK provider profile name for external CLI harnesses" },
         cwd: { type: "string", description: "Optional working directory override" },
         reuse_session: { type: "boolean", description: "Reuse existing ACP session for this agent (default false)" },
-        timeout_ms: { type: "integer", description: "Optional timeout in ms (5000-600000, default 300000)" },
+        timeout_ms: { type: "integer", description: "Optional timeout in ms (5000-900000, default 300000)" },
       },
       required: ["agent", "prompt"],
     },
@@ -130,7 +130,7 @@ export function createAcpWorkflowTools(host: WorkflowToolHost): ToolDefinition<a
             promptTemplate: z.string().min(1),
             dependsOn: z.array(z.string()).optional(),
             continueOnError: z.boolean().optional(),
-            timeoutMs: z.number().int().min(5000).max(300_000).optional(),
+            timeoutMs: z.number().int().min(5000).max(900_000).optional(),
           }),
         )
         .min(1)

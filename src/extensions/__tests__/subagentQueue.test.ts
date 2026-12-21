@@ -111,7 +111,7 @@ it('rejects nested waits, bounds mailbox waits and releases the slot after a thr
     vi.useFakeTimers();
     const timed = runner.sendFollowUp(id, 'timeout');
     const snapshot = check.execute(wait, ctx);
-    await vi.advanceTimersByTimeAsync(120_000);
+    await vi.advanceTimersByTimeAsync(180_000);
     expect((await timed).output).toContain('timeout');
     expect((await snapshot).output).toContain('timeout');
     expect(vi.getTimerCount()).toBe(0);

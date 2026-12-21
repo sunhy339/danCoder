@@ -66,6 +66,9 @@ export const COORDINATOR_MODE_ALLOWED_TOOLS = new Set([
   "check_subagent",
   "send_subagent_message",
   "stop_subagent",
+  "manage_subagent_worktree",
+  "delegate_acp_agent",
+  "run_acp_pipeline",
   "update_plan",
   "task_create",
   "task_update",
@@ -81,6 +84,7 @@ export const COORDINATOR_MODE_ALLOWED_TOOLS = new Set([
   CALL_DEFERRED_TOOL_NAME,
   CODE_MODE_TOOL_NAME,
   "verify_changes",
+  "adversarial_review",
   "list_sessions",
   "read_session",
   "memory_read",
@@ -739,7 +743,7 @@ export class ToolPipeline implements ToolPipelineExecutor {
     }
 
     // 1b. Coordinator Mode physical enforcement: block direct write/shell execution in coordinator role
-    if (this.coordinatorMode && !COORDINATOR_MODE_ALLOWED_TOOLS.has(tool.name) && !tool.readOnly) {
+    if (this.coordinatorMode && !COORDINATOR_MODE_ALLOWED_TOOLS.has(tool.name) && !tool.name.startsWith("team_") && !tool.readOnly) {
       return emitAndReturn({
         callId: call.id,
         toolName: tool.name,

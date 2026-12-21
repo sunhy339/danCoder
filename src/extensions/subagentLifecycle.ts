@@ -272,7 +272,7 @@ export function revivePersistedSubagent(params: {
   const childConfig: DanCoderConfig = {
     ...deps.config,
     workspaceRoot: effectiveWorkspace,
-    maxStepsPerTurn: readOnly ? 10 : 15,
+    maxStepsPerTurn: readOnly ? 20 : 35,
     permissionMode: readOnly ? "plan" : deps.parentPermissionGate.getMode(),
     model,
   };

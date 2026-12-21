@@ -875,14 +875,14 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
     schema: z.object({
       command: z.string().min(1),
       cwd: z.string().min(1).optional(),
-      timeout_ms: z.number().int().positive().max(120000).optional(),
+      timeout_ms: z.number().int().positive().max(600_000).optional(),
     }),
     jsonSchema: {
       type: "object",
       properties: {
         command: { type: "string", description: "Shell command to run" },
         cwd: { type: "string", description: "Optional working directory relative to workspace root" },
-        timeout_ms: { type: "integer", description: "Optional timeout in ms (max 120000)" },
+        timeout_ms: { type: "integer", description: "Optional timeout in ms (default 120000, max 600000)" },
       },
       required: ["command"],
     },
@@ -900,7 +900,7 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
       }
       const res = await ctx.sandbox.exec(args.command, {
         cwd: execCwd,
-        timeoutMs: args.timeout_ms ?? 30000,
+        timeoutMs: args.timeout_ms ?? 120_000,
         abortSignal: ctx.abortSignal,
         onOutput: ctx.onOutput,
       });

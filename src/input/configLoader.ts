@@ -384,7 +384,7 @@ export function loadConfig(
       userSettings.toolOutputMaxBytes ??
       20480,
     toolTimeoutMs:
-      overrides.toolTimeoutMs ?? projectSettings.toolTimeoutMs ?? userSettings.toolTimeoutMs ?? 30000,
+      overrides.toolTimeoutMs ?? projectSettings.toolTimeoutMs ?? userSettings.toolTimeoutMs ?? 120000,
     hooks: mergedHooks,
     mcpServers: mergedMcpServers,
     lspServers: mergedLspServers,

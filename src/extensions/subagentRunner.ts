@@ -108,7 +108,7 @@ function extractFallbackAssistantText(session: SessionStore): string {
 }
 
 type WaitOutcome = "settled" | "aborted" | "timeout";
-async function waitWithAbort(promise: Promise<unknown>, signal?: AbortSignal, timeoutMs = 120_000): Promise<WaitOutcome> {
+async function waitWithAbort(promise: Promise<unknown>, signal?: AbortSignal, timeoutMs = 180_000): Promise<WaitOutcome> {
   if (signal?.aborted) return "aborted";
   return new Promise<WaitOutcome>(resolve => {
     const finish = (result: WaitOutcome) => { clearTimeout(timer); signal?.removeEventListener("abort", abort); resolve(result); };
@@ -787,7 +787,7 @@ export class SubagentRunner {
       schema: z.object({
         name: z.string().min(1).max(32).optional(), role: z.string().min(1).max(60), task: z.string().min(1),
         model: z.string().min(1).max(120).optional(), reasoning_effort: z.enum(["none", "low", "medium", "high", "xhigh", "max"]).optional(),
-        read_only: z.boolean().optional(), max_steps: z.number().int().positive().max(25).optional(),
+        read_only: z.boolean().optional(), max_steps: z.number().int().positive().max(80).optional(),
         background: z.boolean().optional(), use_worktree: z.boolean().optional(), fork_context: z.boolean().optional(),
       }),
       jsonSchema: {
@@ -799,7 +799,7 @@ export class SubagentRunner {
           model: { type: "string", description: "Optional model override for this subagent (e.g. 'gpt-6.3-astra', 'gpt-6.2-sol', or 'profile:model'). Defaults to role/main model." },
           reasoning_effort: { type: "string", enum: ["none", "low", "medium", "high", "xhigh", "max"], description: "Optional reasoning effort override" },
           read_only: { type: "boolean", description: "Optional override; defaults to the matched role's readOnly setting (or true for ad-hoc roles)" },
-          max_steps: { type: "integer", description: "Max ReAct steps (default 10 read-only / 15 writable, max 25)" },
+          max_steps: { type: "integer", description: "Max ReAct steps (default 20 read-only / 35 writable, max 80)" },
           background: { type: "boolean", description: "If true, returns agent_id once a slot opens and execution starts. Requests wait up to 60s when busy." },
           use_worktree: { type: "boolean", description: "If true (requires read_only=false), creates an isolated git worktree branch (merge via manage_subagent_worktree)" },
           fork_context: { type: "boolean", description: "If true, inherits a compact summary of the coordinator's inspected files & recent findings to skip redundant reads" },
@@ -820,7 +820,7 @@ export class SubagentRunner {
         }
         const roleRequiresShellVerify = Boolean(matchedRole && matchedRole.readOnly === false && matchedRole.tools.some((t) => t.toLowerCase() === "run_shell") && matchedRole.disallowedTools?.some((t) => t.toLowerCase() === "write_file"));
         const readOnly = roleRequiresShellVerify ? false : (args.read_only ?? matchedRole?.readOnly ?? true);
-        const maxSteps = Math.min(args.max_steps ?? (readOnly ? 10 : 15), 25);
+        const maxSteps = Math.min(args.max_steps ?? (readOnly ? 20 : 35), 80);
         const rawSlug = (args.name ?? "").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
         let agentId = rawSlug && rawSlug !== "team-lead" && rawSlug !== "coordinator" ? rawSlug : `sub_${crypto.randomBytes(3).toString("hex")}`;
         if (rawSlug && this.agents.has(agentId)) { let n = 2; while (this.agents.has(`${agentId}-${n}`)) n++; agentId = `${agentId}-${n}`; }
@@ -921,7 +921,7 @@ export class SubagentRunner {
         const childContext = new ContextManager(
           childConfig,
           [
-            `Subagent Role: ${matchedRole?.name || args.role}${matchedRole?.systemPrompt ? `\nRole Instructions: ${matchedRole.systemPrompt}` : ""}\nYou are running in an isolated subagent context (${readOnly ? "READ-ONLY" : "READ-WRITE"}). Only inspect local workspace files if the delegated task explicitly concerns the local codebase; for general industry/conceptual research, do NOT read unrelated local files. Focus strictly on the delegated task and return a concise, high-density structured summary (STRICTLY under 100 lines / 1500 words).`,
+            `Subagent Role: ${matchedRole?.name || args.role}${matchedRole?.systemPrompt ? `\nRole Instructions: ${matchedRole.systemPrompt}` : ""}\nYou are running in an isolated subagent context (${readOnly ? "READ-ONLY" : "READ-WRITE"}). Only inspect local workspace files if the delegated task explicitly concerns the local codebase; for general industry/conceptual research, do NOT read unrelated local files. Focus strictly on the delegated task and return a concise, high-density structured summary with exact file paths, interface contracts, and verified command evidence.`,
           ],
           sharedCacheKey,
         );
@@ -1078,15 +1078,15 @@ export class SubagentRunner {
 
     const checkTool: ToolDefinition<{ agent_id: string; wait?: boolean; timeout_sec?: number }> = {
       name: "check_subagent",
-      description: "Check status, trace, and output of a spawned subagent by agent_id. Set wait=true to wait until it finishes (default 120s, max 300s).",
+      description: "Check status, trace, and output of a spawned subagent by agent_id. Set wait=true to wait until it finishes (default 180s, max 600s).",
       readOnly: true, riskLevel: "safe",
-      schema: z.object({ agent_id: z.string().min(1), wait: z.boolean().optional(), timeout_sec: z.number().min(10).max(300).optional() }),
+      schema: z.object({ agent_id: z.string().min(1), wait: z.boolean().optional(), timeout_sec: z.number().min(10).max(600).optional() }),
       jsonSchema: {
         type: "object",
         properties: {
           agent_id: { type: "string", description: "Subagent ID (e.g. sub_a1b2c3)" },
           wait: { type: "boolean", description: "If true, wait for the subagent to finish before returning" },
-          timeout_sec: { type: "number", description: "Wait timeout in seconds (10-300, default 120)" },
+          timeout_sec: { type: "number", description: "Wait timeout in seconds (10-600, default 180)" },
         },
         required: ["agent_id"],
       },
@@ -1144,7 +1144,7 @@ export class SubagentRunner {
             }
           }, 4000);
           try {
-            const waitSec = Math.max(10, Math.min(300, Math.round(args.timeout_sec ?? 120)));
+            const waitSec = Math.max(10, Math.min(600, Math.round(args.timeout_sec ?? 180)));
             const outcome = await waitWithAbort(rec.activePromise, ctx.abortSignal, waitSec * 1000);
             if (outcome === "timeout") return { isError: true, output: `Wait timeout after ${waitSec}s.\n${this.getSummary(args.agent_id)}` };
             if (outcome === "aborted") {

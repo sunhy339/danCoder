@@ -1,9 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
-import type { DanCoderConfig } from "../../contracts/types.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { DanCoderConfig, LLMProvider, StreamChunk } from "../../contracts/types.js";
 import { resolveSubagentModelSpec, createSubagentWorktreeTool } from "../subagentLifecycle.js";
 import { TeamCollaborationHub } from "../teamCollaboration.js";
 import { createAcpWorkflowTools, type WorkflowToolHost } from "../../workflow/toolFactory.js";
 import { normalizeToolArguments } from "../../tools/toolCallAdapter.js";
+import { COORDINATOR_MODE_ALLOWED_TOOLS } from "../../tools/toolPipeline.js";
+import { createBuiltinTools } from "../../tools/builtinTools.js";
+import { AgentEventBus } from "../../core/eventBus.js";
+import { ContextManager } from "../../core/contextManager.js";
+import { ReActLoop } from "../../core/reactLoop.js";
+import { SessionStore } from "../../core/sessionStore.js";
 
 function makeConfig(overrides: Partial<DanCoderConfig> = {}): DanCoderConfig {
   return {
@@ -195,5 +204,60 @@ describe("Single-session multi-model subagents & worktree/ACP delegation", () =>
       model: "gpt-6.3-astra",
       reasoning_effort: "high",
     });
+  });
+
+  it("allows worktree merge and ACP delegation in Coordinator Mode and permits 10-min run_shell timeouts", () => {
+    expect(COORDINATOR_MODE_ALLOWED_TOOLS.has("manage_subagent_worktree")).toBe(true);
+    expect(COORDINATOR_MODE_ALLOWED_TOOLS.has("delegate_acp_agent")).toBe(true);
+    expect(COORDINATOR_MODE_ALLOWED_TOOLS.has("run_acp_pipeline")).toBe(true);
+    expect(COORDINATOR_MODE_ALLOWED_TOOLS.has("adversarial_review")).toBe(true);
+
+    const runShell = createBuiltinTools().find((t) => t.name === "run_shell");
+    expect(runShell?.schema.safeParse({ command: "npm test", timeout_ms: 600_000 }).success).toBe(true);
+  });
+
+  it("synthesizes a 1-shot tool-free wrap-up report when ReActLoop stops at stepLimit without final text", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dc-wrapup-"));
+    try {
+      const config = makeConfig({ workspaceRoot: tmp, sessionsDir: tmp, maxStepsPerTurn: 1 });
+      const bus = new AgentEventBus();
+      bus.subscribe((ev) => {
+        if (ev.type === "ask_continue") ev.resolve({ continueRunning: false });
+      });
+      const session = new SessionStore(tmp, tmp, config.model);
+      const ctxMgr = new ContextManager(config, []);
+      let calls = 0;
+      const seenToolsPerCall: number[] = [];
+      const provider: LLMProvider = {
+        name: "mock",
+        async *stream(req): AsyncIterable<StreamChunk> {
+          calls += 1;
+          seenToolsPerCall.push(req.tools?.length ?? 0);
+          if (calls === 1) {
+            yield { type: "tool_call_delta", index: 0, id: "c1", name: "noop", argumentsDelta: "{}" };
+            yield { type: "tool_call_done", index: 0 };
+            yield { type: "done", finishReason: "tool_calls" };
+          } else {
+            yield { type: "text_delta", delta: "Wrap-up summary: checked files and verified state." };
+            yield { type: "done", finishReason: "stop" };
+          }
+        },
+      };
+      const pipeline = {
+        getToolSchemas: () => [{ name: "noop", description: "noop", parameters: { type: "object", properties: {} } }],
+        executeBatch: async (batch: { turnId: string; step: number }) => ({
+          turnId: batch.turnId,
+          step: batch.step,
+          results: [{ callId: "c1", toolName: "noop", content: "ok", isError: false, durationMs: 1 }],
+        }),
+      };
+      const loop = new ReActLoop(config, ctxMgr, provider, pipeline, bus, () => [], () => 0);
+      const res = await loop.runTurn(session, "Inspect repo", new AbortController().signal);
+      expect(calls).toBe(2);
+      expect(seenToolsPerCall).toEqual([1, 0]);
+      expect(res.finalText).toContain("Wrap-up summary");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

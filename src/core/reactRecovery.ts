@@ -1,7 +1,8 @@
-import type { LLMProvider } from "../contracts/types.js";
+import type { DanCoderConfig, LLMProvider, TokenUsage } from "../contracts/types.js";
 import type { AgentEventBus } from "./eventBus.js";
 import type { ContextManager } from "./contextManager.js";
 import { emergencyTruncateSession } from "./contextRecovery.js";
+import { collectAssistantStep } from "./llmProvider.js";
 import type { SessionStore } from "./sessionStore.js";
 
 export function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
@@ -59,5 +60,47 @@ export async function runEmergencyCompactOrTruncate(params: {
       recentFilePaths: params.recentFilePaths,
       onResetMaskState: () => params.contextManager.resetMaskState(params.session.sessionId),
     });
+  }
+}
+
+/**
+ * Runs a single tool-free wrap-up turn when a ReAct loop stops at its step cap without
+ * having emitted final assistant text, preventing subagents/headless runs from returning
+ * `(empty output)` after consuming substantial inspection/verification work.
+ */
+export async function synthesizeStepLimitWrapUp(params: {
+  config: DanCoderConfig;
+  contextManager: ContextManager;
+  session: SessionStore;
+  provider: LLMProvider;
+  eventBus: AgentEventBus;
+  abortSignal: AbortSignal;
+  stepLimit: number;
+  activeModel?: string;
+}): Promise<{ text: string; usage?: TokenUsage }> {
+  if (params.abortSignal.aborted) return { text: "" };
+  try {
+    await params.session.appendMessageAsync({
+      role: "user",
+      content: `<system-reminder>\n[STEP-LIMIT-WRAPUP] Step cap (${params.stepLimit}) reached. No further tool calls are available. Immediately synthesize a concise, factual final report of everything verified/completed so far (exact file paths, findings, command outputs, and any remaining items).\n</system-reminder>`,
+    });
+    const built = params.contextManager.buildPayload(params.session, [], [], params.abortSignal, {
+      modelOverride: params.activeModel,
+    });
+    const out = await collectAssistantStep(
+      params.provider.stream(built.payload),
+      {
+        onThinking: (delta) => params.eventBus.emit({ type: "thinking_delta", delta }),
+        onText: (delta) => params.eventBus.emit({ type: "text_delta", delta }),
+      },
+      params.abortSignal,
+    );
+    const text = out.text.trim();
+    if (text) {
+      await params.session.appendMessageAsync({ role: "assistant", content: text });
+    }
+    return { text, usage: out.usage };
+  } catch {
+    return { text: "" };
   }
 }
