@@ -211,6 +211,8 @@ export class SkillLoader {
   private skills = new Map<string, SkillMeta>();
   private activatedConditionalSkills = new Set<string>();
   private telemetry?: KnowledgeTelemetryStore;
+  private lastReloadAt = 0;
+  private cachedPromptSection: string | undefined = undefined;
 
   setTelemetry(telemetry: KnowledgeTelemetryStore): void {
     this.telemetry = telemetry;
@@ -297,8 +299,16 @@ export class SkillLoader {
     return `Active Session Skills (preserved across compaction):\n${blocks.join("\n\n")}`;
   }
 
+  reloadIfStale(ttlMs = 30_000): void {
+    if (Date.now() - this.lastReloadAt >= ttlMs) {
+      this.reload();
+    }
+  }
+
   reload(): void {
     this.skills.clear();
+    this.cachedPromptSection = undefined;
+    this.lastReloadAt = Date.now();
 
     const home = os.homedir();
     const roots: Array<{ dir: string; scope: "user" | "project"; source: string }> = [
@@ -415,8 +425,12 @@ export class SkillLoader {
    * Path-scoped conditional skills are omitted here and auto-injected deterministically when matching files are touched.
    */
   buildPromptSection(): string {
+    if (this.cachedPromptSection !== undefined) return this.cachedPromptSection;
     const list = this.listSkills().filter((s) => !s.paths || s.paths.length === 0);
-    if (list.length === 0) return "";
+    if (list.length === 0) {
+      this.cachedPromptSection = "";
+      return "";
+    }
     const lines: string[] = [];
     let totalChars = 0;
     for (const s of list) {
@@ -433,10 +447,11 @@ export class SkillLoader {
         totalChars += entry.length + 1;
       }
     }
-    return [
+    this.cachedPromptSection = [
       "Available Skills (call load_skill to read full instructions when relevant):",
       ...lines,
     ].join("\n");
+    return this.cachedPromptSection;
   }
 
   /**

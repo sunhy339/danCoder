@@ -141,37 +141,51 @@ export async function startDesktopBridgeServer(
     sse.broadcast(payload, controller.getRunningSessionId() ?? controller.getSessionId());
   };
 
-  const buildStateSnapshot = (sessions = controller.listSavedSessions()) => {
+  const buildStateSnapshot = (
+    sessions = controller.listSavedSessions(),
+    snapOpts?: { light?: boolean },
+  ) => {
+    const light = Boolean(snapOpts?.light);
     const usage = controller.getCumulativeUsage();
     const cached = usage.cachedTokens ?? 0;
     const cacheHitRate =
       usage.promptTokens > 0 ? Math.round((cached / usage.promptTokens) * 100) : 0;
     const costAttribution = controller.getCostAttribution();
     const estimatedCostUsd = costAttribution.totalUsd;
-    const recentMessages = controller
-      .getRecentSessionMessages(20)
-      .map((m) => ({ ...m, content: sanitizeDisplayMessage(m.content) }))
-      .filter((m) => m.content.length > 0 || (m.images && m.images.length > 0));
+    const recentMessages = light
+      ? undefined
+      : controller
+          .getRecentSessionMessages(20)
+          .map((m) => ({ ...m, content: sanitizeDisplayMessage(m.content) }))
+          .filter((m) => m.content.length > 0 || (m.images && m.images.length > 0));
     const { gitBranch, isWorktree } = readWorkspaceGitInfo(controller.config.workspaceRoot);
     const currentContextTokens =
-      recentMessages.length === 0 && usage.totalTokens === 0
+      !light && recentMessages && recentMessages.length === 0 && usage.totalTokens === 0
         ? 0
         : (sessionContextTokens.get(controller.getSessionId()) ??
           controller.getEstimatedContextTokens());
 
-    // Compute realistic breakdown of the current context window
+    // Compute realistic breakdown of the current context window in a single MCP pass
     const mcpGroups = new Map<string, number>();
+    const mcpByServer = new Map<string, string[]>();
+    for (const srv of controller.config.mcpServers ?? []) {
+      if (srv.name) mcpByServer.set(srv.name, []);
+    }
     try {
       for (const td of controller.mcpClient.createToolDefinitions()) {
         const m = td.name.match(/^mcp__([^_]+)__/);
         const srv = m ? m[1] : "MCP";
         const est = Math.ceil((td.name.length + (td.description?.length ?? 0) + JSON.stringify(td.jsonSchema ?? {}).length) / 3.5);
         mcpGroups.set(srv, (mcpGroups.get(srv) ?? 0) + est);
+        const list = mcpByServer.get(srv) ?? [];
+        list.push(td.name);
+        mcpByServer.set(srv, list);
       }
     } catch {
       // ignore
     }
     const mcpToolsBreakdown = [...mcpGroups.entries()].map(([name, tokens]) => ({ name, tokens }));
+    const mcpServers = [...mcpByServer.entries()].map(([name, tools]) => ({ name, toolCount: tools.length, tools }));
     const totalMcpTokens = mcpToolsBreakdown.reduce((s, x) => s + x.tokens, 0);
     const skillsMemoryRaw =
       Math.ceil((controller.skillLoader.buildPromptSection()?.length ?? 0) / 3.5) +
@@ -249,12 +263,11 @@ export async function startDesktopBridgeServer(
       promptSuggestion: controller.getPromptSuggestion(),
       checkpoints: controller.checkpointManager.listCheckpoints(),
       sessions: sessions.map((s) => ({ ...s, engine: s.engine ?? readSessionEngineTag(controller.config.sessionsDir, s.sessionId) })),
-      recentMessages,
-      timeline: compactTimeline(controller.getSessionTimeline(400), controller),
+      ...(light ? {} : { recentMessages, timeline: compactTimeline(controller.getSessionTimeline(400), controller) }),
       plugins: controller.pluginLoader.getLoadedPlugins(),
       skills: (() => {
         try {
-          controller.skillLoader.reload();
+          if (!light) controller.skillLoader.reloadIfStale(30_000);
           return controller.skillLoader.listSkills().map((s) => ({
             name: s.name,
             description: s.description,
@@ -264,28 +277,7 @@ export async function startDesktopBridgeServer(
           return [];
         }
       })(),
-      mcpServers: (() => {
-        const byServer = new Map<string, string[]>();
-        for (const srv of controller.config.mcpServers ?? []) {
-          if (srv.name) byServer.set(srv.name, []);
-        }
-        try {
-          for (const td of controller.mcpClient.createToolDefinitions()) {
-            const m = td.name.match(/^mcp__([^_]+)__(.+)$/);
-            const srv = m ? m[1] : "mcp";
-            const list = byServer.get(srv) ?? [];
-            list.push(td.name);
-            byServer.set(srv, list);
-          }
-        } catch {
-          // ignore
-        }
-        return [...byServer.entries()].map(([name, tools]) => ({
-          name,
-          toolCount: tools.length,
-          tools,
-        }));
-      })(),
+      mcpServers,
       pluginsSummary: controller.pluginLoader.getStatusSummary(),
       lspSummary: controller.persistentLsp.getStatusSummary(),
       mcpSummary: controller.mcpClient.getStatusSummary(),
@@ -426,7 +418,13 @@ export async function startDesktopBridgeServer(
     }
   });
 
-  await controller.start();
+  // Kick off plugin/MCP/SessionStart warm-up in parallel so slow external MCP servers never block window startup
+  const controllerStartPromise = controller
+    .start()
+    .then(() => {
+      if (boundPort > 0) broadcast({ type: "state_snapshot", state: buildStateSnapshot(undefined, { light: true }) });
+    })
+    .catch(() => {});
 
   const html = renderDesktopHtml();
   const staticUiDir = getStaticUiDir(import.meta.url);
@@ -561,10 +559,19 @@ export async function startDesktopBridgeServer(
 
       if (method === "GET" && staticUiDir && !pathname.startsWith("/api/")) {
         const absAsset = resolveStaticUiAsset(staticUiDir, pathname);
-        if (absAsset && fs.existsSync(absAsset) && fs.statSync(absAsset).isFile()) {
-          res.writeHead(200, { "Content-Type": getMimeType(absAsset) });
-          res.end(fs.readFileSync(absAsset));
-          return;
+        if (absAsset) {
+          try {
+            const st = await fs.promises.stat(absAsset);
+            if (st.isFile()) {
+              const buf = await fs.promises.readFile(absAsset);
+              const cacheControl = pathname.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache";
+              res.writeHead(200, { "Content-Type": getMimeType(absAsset), "Content-Length": buf.length, "Cache-Control": cacheControl });
+              res.end(buf);
+              return;
+            }
+          } catch {
+            // fall through to 404
+          }
         }
       }
 
@@ -601,9 +608,10 @@ export async function startDesktopBridgeServer(
       }
 
       if (method === "GET" && pathname === "/api/state") {
+        const light = parsedUrl.searchParams.get("light") === "1";
         const root = controller.config.sessionsDir;
         const rows = await listForDisplay(root);
-        sendJson(res, 200, buildStateSnapshot(root === controller.config.sessionsDir ? rows : undefined));
+        sendJson(res, 200, buildStateSnapshot(root === controller.config.sessionsDir ? rows : undefined, { light }));
         return;
       }
 
@@ -1009,6 +1017,8 @@ export async function startDesktopBridgeServer(
   const addr = server.address() as { port: number };
   boundPort = addr.port;
   const url = `http://${host}:${addr.port}`;
+  // Wait briefly (<=150ms) so fast local plugins/hooks finish before first paint, without blocking on slow MCP servers
+  await Promise.race([controllerStartPromise, new Promise<void>((r) => setTimeout(r, 150))]);
   mobileGateway.autoStartIfConfigured();
 
   return {

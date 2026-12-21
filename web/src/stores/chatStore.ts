@@ -397,12 +397,11 @@ export class ChatStore {
     const isThisSessionRunning = nextState.runningSessionId === sid;
     const existing = this.snapshot.timelinesBySession[sid] ?? [];
 
+    const prevAppState = this.snapshot.appState;
+    const hasTimelinePayload = Array.isArray(nextState.timeline) || Array.isArray(nextState.recentMessages);
+    const mergedAppState: AppState = hasTimelinePayload ? nextState : { ...nextState, recentMessages: prevAppState?.sessionId === sid ? prevAppState.recentMessages : [], timeline: prevAppState?.sessionId === sid ? prevAppState.timeline : undefined };
     let nextTimelines = this.snapshot.timelinesBySession;
-    const shouldHydrate =
-      Boolean(options?.forceHydrate) ||
-      this.snapshot.appState?.workspaceRoot !== nextState.workspaceRoot ||
-      existing.length === 0 ||
-      (!isThisSessionRunning && (nextState.timeline?.length ?? 0) > existing.length);
+    const shouldHydrate = hasTimelinePayload && (Boolean(options?.forceHydrate) || prevAppState?.workspaceRoot !== nextState.workspaceRoot || existing.length === 0 || (!isThisSessionRunning && (nextState.timeline?.length ?? 0) > existing.length));
 
     this.history.reset(nextState, shouldHydrate);
     if (shouldHydrate) {
@@ -446,7 +445,7 @@ export class ChatStore {
       nextState.activeGoal !== undefined ? (nextState.activeGoal ?? null) : this.snapshot.activeGoal;
 
     this.setSnapshot({
-      appState: nextState,
+      appState: mergedAppState,
       timelinesBySession: nextTimelines,
       openSessionTabs: nextTabs,
       agentStatus: nextAgentStatus,

@@ -41,24 +41,55 @@ function scan(root: string, entry?: Entry): Promise<List> {
 interface Entry { watcher: fs.FSWatcher; rows?: Promise<List>; expires: number }
 const roots = new Map<string, Entry>();
 SessionStore.onListChange = invalidateListing;
+interface EngineTagEntry { value: string | undefined; expires: number }
+const ENGINE_TAG_TTL_MS = 30_000;
+const ENGINE_TAG_CACHE_MAX = 600;
+const engineTagCache = new Map<string, EngineTagEntry>();
+
+function engineCacheKey(root: string, sessionId: string): string {
+  return `${path.resolve(root)}\0${sessionId}`;
+}
+
+export function readCachedSessionEngineTag(root: string, sessionId: string): string | undefined {
+  const key = engineCacheKey(root, sessionId);
+  const now = performance.now();
+  const hit = engineTagCache.get(key);
+  if (hit && hit.expires > now) return hit.value;
+  let value: string | undefined;
+  try {
+    const raw = fs.readFileSync(path.join(root, sessionId, 'engine.txt'), 'utf8').trim();
+    value = raw || undefined;
+  } catch {
+    value = undefined;
+  }
+  if (engineTagCache.size >= ENGINE_TAG_CACHE_MAX && !engineTagCache.has(key)) {
+    const oldest = engineTagCache.keys().next().value;
+    if (oldest !== undefined) engineTagCache.delete(oldest);
+  }
+  engineTagCache.set(key, { value, expires: now + ENGINE_TAG_TTL_MS });
+  return value;
+}
+
+export function setCachedSessionEngineTag(root: string, sessionId: string, engineId: string | undefined): void {
+  const key = engineCacheKey(root, sessionId);
+  const clean = engineId?.trim() || undefined;
+  engineTagCache.set(key, { value: clean, expires: performance.now() + ENGINE_TAG_TTL_MS });
+}
+
 export function invalidateListing(root: string) {
-  const entry = roots.get(path.resolve(root));
+  const resolved = path.resolve(root);
+  const entry = roots.get(resolved);
   // A queued scan hasn't read anything yet, so it already covers this change.
   if (entry && entry.expires !== Infinity) entry.rows = undefined;
+  const prefix = `${resolved}\0`;
+  for (const k of engineTagCache.keys()) {
+    if (k.startsWith(prefix)) engineTagCache.delete(k);
+  }
 }
 export function closeListing(root: string) {
   const key = path.resolve(root);
   roots.get(key)?.watcher.close();
   roots.delete(key);
-}
-
-function readEngineTag(root: string, sessionId: string): string | undefined {
-  try {
-    const raw = fs.readFileSync(path.join(root, sessionId, 'engine.txt'), 'utf8').trim();
-    return raw || undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 // Only for UI snapshots. Strict synchronous callers still revalidate every file.
@@ -89,7 +120,7 @@ export async function listForDisplay(directory: string, limit?: number): Promise
   try {
     const rows = await pending;
     return rows.slice(0, limit).map(row => {
-      const engine = readEngineTag(root, row.sessionId);
+      const engine = readCachedSessionEngineTag(root, row.sessionId);
       return engine ? { ...row, engine } : { ...row };
     });
   } catch (error) {

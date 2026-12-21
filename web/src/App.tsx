@@ -11,9 +11,9 @@ import { useWorkflowLiveStore } from "./stores/workflowLiveStore";
 import { useAppSse, useDecisionActions, useWorkspaceAndSessionActions } from "./features/app";
 import { Sidebar } from "./components/Sidebar";
 import { ChatArea } from "./components/ChatArea";
-import { Inspector, type OpenWorkbenchTab } from "./components/Inspector";
+import type { OpenWorkbenchTab } from "./components/Inspector";
 import { ErrorBoundary } from "./components/ErrorBoundary";
-import { applyGeneralPrefsToDom, playSoftNotificationTone, type GeneralPrefsConfig } from "./components/SettingsExtrasSections";
+import { applyGeneralPrefsToDom, playSoftNotificationTone, type GeneralPrefsConfig } from "./features/settings/generalPrefsDom";
 import { ActivityPopoverButton, OpenInEditorButton, SubagentDetailView } from "./components/TopBarExtras";
 import { StatusDot } from "./components/ui/Badge";
 import { TooltipProvider, Hint } from "./components/ui/tooltip";
@@ -26,6 +26,7 @@ const SchedulesView = lazy(() => import("./components/SchedulesView").then((m) =
 const MobileConnectView = lazy(() => import("./components/MobileConnectView").then((m) => ({ default: m.MobileConnectView })));
 const AcpWorkflowStudio = lazy(() => import("./features/spatial/WorkflowHubView").then((m) => ({ default: m.WorkflowHubView })));
 const TerminalDrawer = lazy(() => import("./components/TerminalDrawer").then((m) => ({ default: m.TerminalDrawer })));
+const Inspector = lazy(() => import("./components/Inspector").then((m) => ({ default: m.Inspector })));
 
 export const App: React.FC = () => {
   const isElectron = Boolean(window.dancoderDesktop?.isElectron);
@@ -1063,6 +1064,7 @@ export const App: React.FC = () => {
                   setRightTab("files");
                 }}
               >
+                <Suspense fallback={<div className="flex h-full items-center justify-center text-xs text-[var(--dc-muted)]">正在加载工作台...</div>}>
                 <Inspector
                   state={state}
                   models={models}
@@ -1091,6 +1093,7 @@ export const App: React.FC = () => {
                   }}
                   onOpenWorkflowStudio={() => openView("workflows")}
                 />
+                </Suspense>
               </ErrorBoundary>
             </Panel>
           </>

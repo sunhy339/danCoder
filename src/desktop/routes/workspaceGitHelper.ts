@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { readCachedSessionEngineTag, setCachedSessionEngineTag } from "../../core/sessionListing.js";
 
 export interface WorkspaceGitInfo {
   gitBranch: string;
@@ -77,18 +78,14 @@ export function clearWorkspaceGitCache(wsPath?: string): void {
 }
 
 export function readSessionEngineTag(sessionsRoot: string, sessionId: string): string | undefined {
-  try {
-    const raw = fs.readFileSync(path.join(sessionsRoot, sessionId, "engine.txt"), "utf8").trim();
-    return raw || undefined;
-  } catch {
-    return undefined;
-  }
+  return readCachedSessionEngineTag(sessionsRoot, sessionId);
 }
 
 export function writeSessionEngineTag(sessionDir: string, engineId: string): void {
   try {
     fs.mkdirSync(sessionDir, { recursive: true });
     fs.writeFileSync(path.join(sessionDir, "engine.txt"), `${engineId.trim()}\n`, "utf8");
+    setCachedSessionEngineTag(path.dirname(sessionDir), path.basename(sessionDir), engineId);
   } catch {
     // non-fatal
   }

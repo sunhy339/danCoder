@@ -1,4 +1,7 @@
-export function stateRefresh(refresh: (scope: 'state' | 'all', signal?: AbortSignal) => Promise<unknown>) {
+export function stateRefresh(
+  refresh: (scope: 'state' | 'all', signal?: AbortSignal) => Promise<unknown>,
+  toolCoalesceMs = 50,
+) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let active: AbortController | undefined;
   let pending = false;
@@ -36,7 +39,7 @@ export function stateRefresh(refresh: (scope: 'state' | 'all', signal?: AbortSig
       timer = undefined;
       if (active) pending = true;
       else void run('state');
-    }, 50);
+    }, toolCoalesceMs);
   }
   return { afterTool, now, cancel };
 }

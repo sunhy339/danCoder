@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DanCoderConfig, ImageAttachment, TokenUsage, ToolCall } from "../contracts/types.js";
 import type { AgentEventBus } from "../core/eventBus.js";
+import { setCachedSessionEngineTag } from "../core/sessionListing.js";
 import type { SessionStore } from "../core/sessionStore.js";
 import { evaluateAcpPermissionViaEventBus } from "../extensions/acpClientHelpers.js";
 import type { AcpHarnessManager } from "../extensions/acpHarnessManager.js";
@@ -289,6 +290,7 @@ export async function executeAcpChatTurn(
     try {
       fs.mkdirSync(host.session.sessionDir, { recursive: true });
       fs.writeFileSync(path.join(host.session.sessionDir, "engine.txt"), `${engine.agentId}\n`, "utf8");
+      setCachedSessionEngineTag(path.dirname(host.session.sessionDir), host.session.sessionId, engine.agentId);
     } catch {
       /* non-fatal */
     }

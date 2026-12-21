@@ -377,4 +377,28 @@ describe("Block 6: Frontend ChatStore & Authoritative State Sync", () => {
     expect(shallowEqual({ a: 1, b: "x" }, { a: 1, b: "x" })).toBe(true);
     expect(shallowEqual({ a: 1, b: "x" }, { a: 1, b: "y" })).toBe(false);
   });
+
+  it("preserves live streaming timeline and recentMessages on light (?light=1) snapshots", () => {
+    const store = new ChatStore();
+    store.applyAuthoritativeState(
+      makeAppState({
+        sessionId: "sess_a",
+        runningSessionId: "sess_a",
+        recentMessages: [{ role: "user", content: "hello" }],
+        timeline: [{ id: "u1", kind: "user", text: "hello" }],
+      }),
+      { forceHydrate: true },
+    );
+    store.applyServerEvent({ type: "text_delta", sessionId: "sess_a", delta: "流式回答..." });
+    expect(store.getSnapshot().timelinesBySession["sess_a"]).toHaveLength(2);
+
+    const light = makeAppState({ sessionId: "sess_a", runningSessionId: "sess_a", estimatedCostUsd: 0.08 });
+    delete (light as Partial<AppState>).timeline;
+    delete (light as Partial<AppState>).recentMessages;
+    store.applyAuthoritativeState(light);
+
+    expect(store.getSnapshot().timelinesBySession["sess_a"]).toHaveLength(2);
+    expect(store.getSnapshot().appState?.estimatedCostUsd).toBe(0.08);
+    expect(store.getSnapshot().appState?.recentMessages).toEqual([{ role: "user", content: "hello" }]);
+  });
 });
