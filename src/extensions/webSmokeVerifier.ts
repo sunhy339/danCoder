@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ToolDefinition } from "../contracts/types.js";
+import type { ImageAttachment, ToolDefinition } from "../contracts/types.js";
 
 export interface WebSmokeFillAction {
   selector: string;
@@ -14,6 +14,7 @@ export interface WebSmokeRequest {
   assertSelectors?: string[];
   assertText?: string[];
   waitAfterLoadMs?: number;
+  captureScreenshot?: boolean;
 }
 
 export interface WebSmokeFailedRequest {
@@ -33,6 +34,7 @@ export interface WebSmokeResult {
   failedRequests: WebSmokeFailedRequest[];
   assertionFailures: string[];
   horizontalOverflowPx: number;
+  screenshot?: ImageAttachment;
   durationMs: number;
   error?: string;
 }
@@ -172,6 +174,22 @@ export async function runHeadlessWebSmoke(req: WebSmokeRequest): Promise<WebSmok
       .evaluate(() => Math.max(0, Math.round(document.documentElement.scrollWidth - document.documentElement.clientWidth)))
       .catch(() => 0);
 
+    let screenshot: ImageAttachment | undefined;
+    if (req.captureScreenshot) {
+      try {
+        const buf = await page.screenshot({ type: "jpeg", quality: 78, fullPage: true });
+        if (buf.length <= 1_500_000) {
+          screenshot = {
+            path: `web-smoke-${Date.now()}.jpg`,
+            mimeType: "image/jpeg",
+            dataUrl: `data:image/jpeg;base64,${buf.toString("base64")}`,
+          };
+        }
+      } catch {
+        // best-effort visual capture
+      }
+    }
+
     const title = await page.title().catch(() => "");
     const bodyTextLength = bodyText.length;
     const httpStatus = mainRes ? mainRes.status() : null;
@@ -193,6 +211,7 @@ export async function runHeadlessWebSmoke(req: WebSmokeRequest): Promise<WebSmok
       failedRequests,
       assertionFailures,
       horizontalOverflowPx,
+      ...(screenshot ? { screenshot } : {}),
       durationMs: Date.now() - start,
     };
   } catch (err) {
@@ -250,12 +269,13 @@ export function createWebSmokeTool(options?: { deferred?: boolean }): ToolDefini
   click_selectors?: string[];
   assert_selectors?: string[];
   assert_text?: string[];
+  capture_screenshot?: boolean;
   timeout_ms?: number;
 }> {
   return {
     name: "web_smoke_check",
     description:
-      "Run a strictly headless Chromium smoke check against a local loopback dev server URL (http://127.0.0.1:<port>) to catch uncaught JS page errors, console.error logs, HTTP >= 400 failed requests, verify interactive clicks/fills, and assert DOM selectors/text without opening any visible browser window.",
+      "Run a strictly headless Chromium smoke check against a local loopback dev server URL (http://127.0.0.1:<port>) to catch uncaught JS page errors, console.error logs, HTTP >= 400 failed requests, verify interactive clicks/fills, assert DOM selectors/text, and return a rendered full-page screenshot for visual inspection (zero visible popups).",
     readOnly: true,
     deferred: options?.deferred ?? true,
     riskLevel: "safe",
@@ -265,6 +285,7 @@ export function createWebSmokeTool(options?: { deferred?: boolean }): ToolDefini
       click_selectors: z.array(z.string()).optional(),
       assert_selectors: z.array(z.string()).optional(),
       assert_text: z.array(z.string()).optional(),
+      capture_screenshot: z.boolean().optional(),
       timeout_ms: z.number().int().min(2000).max(45000).optional(),
     }),
     jsonSchema: {
@@ -295,6 +316,10 @@ export function createWebSmokeTool(options?: { deferred?: boolean }): ToolDefini
           items: { type: "string" },
           description: "Optional visible text strings that must appear on the page after interactions",
         },
+        capture_screenshot: {
+          type: "boolean",
+          description: "Capture full-page JPEG screenshot for multimodal visual inspection (default true)",
+        },
         timeout_ms: { type: "number", description: "Navigation timeout in milliseconds (default 15000)" },
       },
       required: ["url"],
@@ -306,9 +331,14 @@ export function createWebSmokeTool(options?: { deferred?: boolean }): ToolDefini
         clickSelectors: args.click_selectors,
         assertSelectors: args.assert_selectors,
         assertText: args.assert_text,
+        captureScreenshot: args.capture_screenshot ?? true,
         timeoutMs: args.timeout_ms,
       });
-      return { output: formatWebSmokeReport(res), isError: !res.ok };
+      return {
+        output: formatWebSmokeReport(res),
+        isError: !res.ok,
+        ...(res.screenshot ? { images: [res.screenshot] } : {}),
+      };
     },
   };
 }
