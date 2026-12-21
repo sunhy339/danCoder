@@ -283,9 +283,13 @@ export class PermissionGate {
   constructor(
     private mode: PermissionMode,
     private readonly eventBus: AgentEventBus,
-    private readonly staticRules: PermissionRules = { allow: [], deny: [] },
+    private staticRules: PermissionRules = { allow: [], deny: [] },
     private readonly onPersistAllowRule?: (rule: string) => void,
   ) {}
+
+  replaceStaticRules(rules: PermissionRules): void {
+    this.staticRules = { allow: [...rules.allow], deny: [...rules.deny] };
+  }
 
   getMode(): PermissionMode {
     return this.mode;
@@ -450,7 +454,9 @@ export class PermissionGate {
     }
 
     const allScopeRules = deriveAllScopeRules(tool.name, validatedArgs);
-    const scopeRule = allScopeRules[0] ?? deriveScopeRule(tool.name, validatedArgs);
+    const scopeRule = allScopeRules.length > 1
+      ? allScopeRules.join(" + ")
+      : (allScopeRules[0] ?? deriveScopeRule(tool.name, validatedArgs));
 
     // 1. Explicit deny rules always win across ALL segments — PreToolUse hook 'allow' MUST NEVER bypass static deny rules
     const deniedRule = this.isDeniedByStaticRules(allScopeRules);
@@ -533,14 +539,23 @@ export class PermissionGate {
       abortSignal,
     );
 
+    const canPersistRule = allScopeRules.length === 1 && !dangerousPrimitive && !protectedPathReason;
     if (decision.decision === "allow_session") {
-      this.sessionAllowedRules.add(scopeRule);
-    } else if (decision.decision === "allow_always") {
-      this.sessionAllowedRules.add(scopeRule);
-      if (!this.staticRules.allow.includes(scopeRule)) {
-        this.staticRules.allow.push(scopeRule);
+      if (canPersistRule) {
+        this.sessionAllowedRules.add(scopeRule);
+      } else {
+        this.eventBus.emit({ type: "system_notice", level: "info", message: `高危/受保护/复合操作仅本次放行，不会加入本会话自动放行列表（${scopeRule}）。` });
       }
-      this.onPersistAllowRule?.(scopeRule);
+    } else if (decision.decision === "allow_always") {
+      if (canPersistRule) {
+        this.sessionAllowedRules.add(scopeRule);
+        if (!this.staticRules.allow.includes(scopeRule)) {
+          this.staticRules.allow.push(scopeRule);
+        }
+        this.onPersistAllowRule?.(scopeRule);
+      } else {
+        this.eventBus.emit({ type: "system_notice", level: "warn", message: `安全策略限制：高危原语、受保护路径或复合命令仅本次放行，禁止写入永久放行规则（${scopeRule}）。` });
+      }
     } else if (decision.decision === "deny") {
       return this.finalizeDecision({
         ...decision,

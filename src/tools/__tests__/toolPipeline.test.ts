@@ -536,4 +536,48 @@ describe("tool_pipeline subsystem", () => {
     const updated = fs.readFileSync(path.join(dir, "sample.gd"), "utf8");
     expect(updated).toContain("\treturn x + 1");
   });
+
+  it("replaces static permission rules cleanly on workspace switch and refuses persisting compound/protected/dangerous rules", async () => {
+    const bus = new AgentEventBus();
+    const persisted: string[] = [];
+    const gate = new PermissionGate("default", bus, { allow: ["run_shell:python"], deny: [] }, (r) => persisted.push(r));
+    const shellTool = { name: "run_shell", description: "sh", readOnly: false, riskLevel: "high" as const, schema: {} as any, jsonSchema: {}, execute: async () => ({ output: "ok" }) };
+    const writeTool = { name: "write_file", description: "wf", readOnly: false, riskLevel: "moderate" as const, schema: {} as any, jsonSchema: {}, execute: async () => ({ output: "ok" }) };
+
+    // 1. replaceStaticRules drops old project allow rules and enforces new project deny rules
+    expect(gate.wouldAutoAllow(shellTool, { command: "python a.py" })).toBe(true);
+    gate.replaceStaticRules({ allow: [], deny: ["run_shell:python"] });
+    expect(gate.wouldAutoAllow(shellTool, { command: "python a.py" })).toBe(false);
+    const denied = await gate.authorize({ id: "c1", name: "run_shell", arguments: { command: "python a.py" } }, shellTool, { command: "python a.py" });
+    expect(denied.decision).toBe("deny");
+    expect(denied.decisionSource).toBe("static_deny");
+
+    // 2. Compound command shows ALL segment scope rules and refuses allow_always persistence
+    gate.replaceStaticRules({ allow: [], deny: [] });
+    const seenScopes: string[] = [];
+    const unsub = bus.subscribe((ev) => {
+      if (ev.type === "ask_approval") {
+        seenScopes.push(ev.request.scopeRule);
+        ev.resolve({ callId: ev.request.callId, decision: "allow_always" });
+      }
+    });
+    const comp = await gate.authorize(
+      { id: "c2", name: "run_shell", arguments: { command: "git status; rm temp.txt" } },
+      shellTool,
+      { command: "git status; rm temp.txt" },
+    );
+    expect(comp.decision).toBe("allow_always");
+    expect(seenScopes[0]).toBe("run_shell:git status + run_shell:rm");
+    expect(persisted).toHaveLength(0);
+    expect(gate.getSessionAllowed()).toHaveLength(0);
+
+    // 3. Protected path (.env) also refuses allow_always persistence
+    await gate.authorize(
+      { id: "c3", name: "write_file", arguments: { path: ".env" } },
+      writeTool,
+      { path: ".env" },
+    );
+    expect(persisted).toHaveLength(0);
+    unsub();
+  });
 });

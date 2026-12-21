@@ -776,6 +776,7 @@ export async function startDesktopBridgeServer(
           reason: typeof body.reason === "string" ? body.reason : undefined,
           feedback: typeof body.feedback === "string" ? body.feedback : undefined,
         });
+        broadcast({ type: "state_snapshot", state: buildStateSnapshot() });
         sendJson(res, 200, { ok: true });
         return;
       }

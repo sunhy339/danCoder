@@ -1211,7 +1211,7 @@ export class AgentController {
     const freshCfg = loadConfig({ workspaceRoot: root, sessionsDir: this.config.sessionsDir });
     this.config.hooks = freshCfg.hooks;
     this.config.mcpServers = freshCfg.mcpServers;
-    this.config.permissions = freshCfg.permissions;
+    this.config.permissions = freshCfg.permissions; this.permissionGate.replaceStaticRules(freshCfg.permissions);
     (this.config as { untrustedWorkspaceBlocked?: string[] }).untrustedWorkspaceBlocked =
       freshCfg.untrustedWorkspaceBlocked;
     this.hookEngine = new HookEngine(root, this.config.hooks);
@@ -1254,7 +1254,7 @@ export class AgentController {
     this.config.workspaceRoot = resolved;
     this.config.sessionsDir = getProjectSessionsDir(resolved);
     const freshCfg = loadConfig({ workspaceRoot: resolved, sessionsDir: this.config.sessionsDir });
-    this.config.hooks = freshCfg.hooks;
+    this.config.hooks = freshCfg.hooks; this.config.permissions = freshCfg.permissions; this.permissionGate.replaceStaticRules(freshCfg.permissions);
     (this.config as { untrustedWorkspaceBlocked?: string[] }).untrustedWorkspaceBlocked =
       freshCfg.untrustedWorkspaceBlocked;
 
@@ -1782,7 +1782,7 @@ export class AgentController {
           ].join("\n");
         },
         handleGrillCommand: (arg: string) => {
-          this.permissionGate.setMode("plan");
+          this.applySessionPermissionMode("plan");
           const topic = arg.trim() || "当前正在讨论的需求与技术方案";
           return {
             output: "已进入 `/grill` 深度追问模式（只读），正在先调研代码库再逐条拷问关键决策...",

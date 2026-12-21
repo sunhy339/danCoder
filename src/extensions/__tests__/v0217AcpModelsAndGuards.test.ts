@@ -349,6 +349,21 @@ describe("v0.2.17 Antigravity ACP native model discovery & protocol switching", 
     expect(promptedCount).toBe(1);
     unsub();
 
+    // allow_session must ALSO allow & cache in sessionAllowList (never fall through to reject)
+    const allowList2 = new Set<string>();
+    const unsub2 = bus.subscribe((ev) => {
+      if (ev.type === "ask_approval") ev.resolve({ callId: ev.request.callId, decision: "allow_session" });
+    });
+    const sessionRes = await evaluateAcpPermissionViaEventBus(parsed, {
+      agentId: "antigravity",
+      permissionMode: "default",
+      eventBus: bus,
+      sessionAllowList: allowList2,
+    });
+    expect(sessionRes).toEqual({ outcome: "selected", optionId: "allow_once" });
+    expect(allowList2.size).toBe(1);
+    unsub2();
+
     // Multimodal ACP prompt blocks + fallback when image=false
     const imgBlocks = buildAcpPromptBlocks("look at this", [{ path: "a.png", mimeType: "image/png", dataUrl: "data:image/png;base64,QUFB" }], true);
     expect(imgBlocks[0]).toEqual({ type: "image", data: "QUFB", mimeType: "image/png" });

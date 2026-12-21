@@ -194,6 +194,10 @@ export async function evaluateAcpPermissionViaEventBus(
     opts.sessionAllowList.add(scopeKey);
     return selectAcpPermissionOption(req.options, "allow_always");
   }
+  if (decision.decision === "allow_session") {
+    opts.sessionAllowList.add(scopeKey);
+    return selectAcpPermissionOption(req.options, "allow_once");
+  }
   if (decision.decision === "allow") {
     return selectAcpPermissionOption(req.options, "allow_once");
   }
