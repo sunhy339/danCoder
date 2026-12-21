@@ -12,6 +12,7 @@ import { AcpClient } from "../acpProtocol.js";
 import { executeAcpSlashCommand } from "../../input/commands/acpSlashCommand.js";
 import { executeAcpChatTurn, handleEngineSlashCommand } from "../../input/acpChatTurn.js";
 import { renderMobileH5Html } from "../../desktop/mobileH5Template.js";
+import { clearWorkspaceGitCache, readSessionEngineTag, readWorkspaceGitInfo } from "../../desktop/routes/workspaceGitHelper.js";
 import { AgentEventBus } from "../../core/eventBus.js";
 import { SessionStore } from "../../core/sessionStore.js";
 import type { AgentEvent } from "../../contracts/types.js";
@@ -189,6 +190,7 @@ describe("v0.2.17 Antigravity ACP native model discovery & protocol switching", 
 
     let started = false;
     let ended = false;
+    let capturedSessionKey: string | undefined;
     await executeAcpChatTurn(
       {
         config: { maxContextTokens: 128_000, permissionMode: "default", reasoningEffort: "high" } as any,
@@ -205,6 +207,7 @@ describe("v0.2.17 Antigravity ACP native model discovery & protocol switching", 
         },
         acpHarness: {
           async runAgent(_agentId: string, prompt: string, opts: any) {
+            capturedSessionKey = opts.sessionKey;
             opts.onUpdate?.({ sessionId: "s", kind: "agent_thought_chunk", text: "Thinking step..." });
             opts.onUpdate?.({
               sessionId: "s",
@@ -247,11 +250,27 @@ describe("v0.2.17 Antigravity ACP native model discovery & protocol switching", 
     expect(msgs[1].content).toBe("Reply to 你好，介绍一下项目");
     expect(msgs[1].thinking).toBe("Thinking step...");
 
-    // TUI /engine command + Mobile H5 dual-engine script injection
+    // TUI /engine command + Mobile H5 dual-engine script injection + engine.txt + sessionKey isolation
+    expect(capturedSessionKey).toBe(session.sessionId);
+    expect(readSessionEngineTag(sessionsDir, session.sessionId)).toBe("antigravity");
     const sw = handleEngineSlashCommand("/engine antigravity gemini-4-neon-high high", null);
     expect(sw.nextEngine).toEqual({ agentId: "antigravity", model: "gemini-4-neon-high", effort: "high" });
     expect(handleEngineSlashCommand("/engine dancoder", sw.nextEngine).nextEngine).toBeNull();
     expect(renderMobileH5Html()).toContain("__dcGetMobileAcpEngine");
+
+    // Fast workspace git branch & worktree reader
+    const nonGit = makeTempDir("dc-nongit-");
+    expect(readWorkspaceGitInfo(nonGit)).toEqual({ gitBranch: "", isWorktree: false });
+    fs.mkdirSync(path.join(nonGit, ".git"), { recursive: true });
+    fs.writeFileSync(path.join(nonGit, ".git", "HEAD"), "ref: refs/heads/feat/test\n", "utf8");
+    clearWorkspaceGitCache(nonGit);
+    expect(readWorkspaceGitInfo(nonGit)).toEqual({ gitBranch: "feat/test", isWorktree: false });
+    const wtDir = makeTempDir("dc-wt-");
+    const fakeGitWt = path.join(nonGit, ".git", "worktrees", "wt1");
+    fs.mkdirSync(fakeGitWt, { recursive: true });
+    fs.writeFileSync(path.join(fakeGitWt, "HEAD"), "ref: refs/heads/wt-branch\n", "utf8");
+    fs.writeFileSync(path.join(wtDir, ".git"), `gitdir: ${fakeGitWt}\n`, "utf8");
+    expect(readWorkspaceGitInfo(wtDir)).toEqual({ gitBranch: "wt-branch", isWorktree: true });
   });
 });
 

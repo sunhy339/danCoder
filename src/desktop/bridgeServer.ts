@@ -5,7 +5,6 @@ import fs from "node:fs";
 import http from "node:http";
 import { SseRoutes } from "./routes/sseRoutes.js";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import { WebSocket, WebSocketServer } from "ws";
 import type {
   AgentEvent,
@@ -33,6 +32,7 @@ import {
 import { ImBotManager } from "./imBotManager.js";
 import { WorkspaceRegistry } from "./workspaceRegistry.js";
 import { readJsonBody, sendJson, validateImageAttachments, PayloadTooLargeError, type RouteContext } from "./routes/routeContext.js";
+import { readSessionEngineTag, readWorkspaceGitInfo } from "./routes/workspaceGitHelper.js";
 import { handleMarketplaceRoutes } from "./routes/marketplaceRoutes.js";
 import { handleGitAndWorkspaceRoutes } from "./routes/gitAndWorkspaceRoutes.js";
 import { handleStudioExtrasRoutes } from "./routes/studioExtrasRoutes.js";
@@ -141,8 +141,6 @@ export async function startDesktopBridgeServer(
     sse.broadcast(payload, controller.getRunningSessionId() ?? controller.getSessionId());
   };
 
-  let cachedGitBranch = { root: "", branch: "", at: 0 };
-
   const buildStateSnapshot = (sessions = controller.listSavedSessions()) => {
     const usage = controller.getCumulativeUsage();
     const cached = usage.cachedTokens ?? 0;
@@ -154,24 +152,7 @@ export async function startDesktopBridgeServer(
       .getRecentSessionMessages(20)
       .map((m) => ({ ...m, content: sanitizeDisplayMessage(m.content) }))
       .filter((m) => m.content.length > 0 || (m.images && m.images.length > 0));
-    let gitBranch = "";
-    const nowMs = Date.now();
-    if (cachedGitBranch.root === controller.config.workspaceRoot && nowMs - cachedGitBranch.at < 5000) {
-      gitBranch = cachedGitBranch.branch;
-    } else {
-      try {
-        gitBranch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
-          cwd: controller.config.workspaceRoot,
-          encoding: "utf8",
-          timeout: 800,
-          stdio: ["ignore", "pipe", "ignore"],
-          windowsHide: true,
-        }).trim();
-      } catch {
-        gitBranch = "";
-      }
-      cachedGitBranch = { root: controller.config.workspaceRoot, branch: gitBranch, at: nowMs };
-    }
+    const { gitBranch, isWorktree } = readWorkspaceGitInfo(controller.config.workspaceRoot);
     const currentContextTokens =
       recentMessages.length === 0 && usage.totalTokens === 0
         ? 0
@@ -217,6 +198,7 @@ export async function startDesktopBridgeServer(
     return {
       workspaceRoot: controller.config.workspaceRoot,
       gitBranch,
+      isWorktree,
       sessionId: controller.getSessionId(),
       runningSessionId: controller.getRunningSessionId(),
       model: controller.config.model,
@@ -266,7 +248,7 @@ export async function startDesktopBridgeServer(
       plan: controller.planTracker.getPlan(),
       promptSuggestion: controller.getPromptSuggestion(),
       checkpoints: controller.checkpointManager.listCheckpoints(),
-      sessions,
+      sessions: sessions.map((s) => ({ ...s, engine: s.engine ?? readSessionEngineTag(controller.config.sessionsDir, s.sessionId) })),
       recentMessages,
       timeline: compactTimeline(controller.getSessionTimeline(400), controller),
       plugins: controller.pluginLoader.getLoadedPlugins(),

@@ -257,8 +257,7 @@ export class AcpHarnessManager {
     agentId: string,
     prompt: string,
     opts?: {
-      sessionId?: string;
-      reuseSession?: boolean;
+      sessionId?: string; sessionKey?: string; reuseSession?: boolean;
       cwd?: string;
       timeoutMs?: number;
       provider?: string;
@@ -304,8 +303,9 @@ export class AcpHarnessManager {
     if (usingByok && opts?.model) {
       opts?.onProgress?.(`已注入所选模型 [${opts.provider || "默认"}/${opts.model}] 免登录驱动 ${cleanId}...`);
     }
-    let sid = opts?.sessionId || (opts?.reuseSession ? this.sessions.get(poolKey) : undefined);
-    if (!sid) { sid = await client.createSession(effectiveCwd); this.sessions.set(poolKey, sid); }
+    const sk = opts?.sessionKey ? `${poolKey}::${opts.sessionKey}` : poolKey;
+    let sid = opts?.sessionId || (opts?.reuseSession ? this.sessions.get(sk) : undefined);
+    if (!sid) { sid = await client.createSession(effectiveCwd); this.sessions.set(sk, sid); }
     if (!usingByok && (opts?.model || opts?.effort || opts?.permissionMode)) {
       const applied = await client.applySessionPreferences(sid, { model: opts.model, effort: opts.effort, permissionMode: opts.permissionMode });
       if (applied.appliedModel) opts?.onProgress?.(`已切换 ${cleanId} 模型为 ${applied.appliedModel}`);

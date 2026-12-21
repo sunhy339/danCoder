@@ -159,8 +159,9 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   }
   const [workflowOptions, setWorkflowOptions] = useState<ChatWorkflowOption[]>([]);
   const [mountedWorkflow, setMountedWorkflow] = useState<ChatWorkflowOption | null>(null);
-  const sessionHasHistory = hasMessages || Boolean(state.sessions.find((s) => s.sessionId === state.sessionId)?.messageCount);
-  const [mountedAcpAgent, setMountedAcpAgent] = useSessionEngine(state.sessionId, sessionHasHistory);
+  const currentSessionMeta = state.sessions.find((s) => s.sessionId === state.sessionId);
+  const sessionHasHistory = hasMessages || Boolean(currentSessionMeta?.messageCount);
+  const [mountedAcpAgent, setMountedAcpAgent] = useSessionEngine(state.sessionId, sessionHasHistory, currentSessionMeta?.engine);
   const runtimeModels = useRuntimeModels(mountedAcpAgent?.id);
   const experimentalWorkflows = useUIStore((s) => s.experimentalWorkflows);
   const [mountedWfInputs, setMountedWfInputs] = useState<Record<string, string>>({});
@@ -1510,6 +1511,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             wsName={wsName}
             workspaceRoot={state.workspaceRoot}
             gitBranch={state.gitBranch}
+            isWorktree={state.isWorktree}
             workspaces={workspaces}
             isEmptyTimeline={!hasMessages}
             onSwitchWorkspace={onSwitchWorkspace}

@@ -1,30 +1,10 @@
 import React, { useState } from "react";
 import {
-  Bell,
-  CalendarClock,
-  CheckCheck,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  Copy,
-  Download,
-  EyeOff,
-  Folder,
-  FolderOpen,
-  MoreHorizontal,
-  Pencil,
-  Pin,
-  PinOff,
-  Plus,
-  Search,
-  Settings,
-  Smartphone,
-  SquarePen,
-  Store,
-  Trash2,
-  Workflow,
-  X,
+  Bell, CalendarClock, CheckCheck, ChevronDown, ChevronLeft, ChevronRight,
+  Copy, Download, EyeOff, Folder, FolderOpen, MoreHorizontal, Pencil, Pin,
+  PinOff, Plus, Search, Settings, Smartphone, SquarePen, Store, Trash2, Workflow, X,
 } from "lucide-react";
+import { SessionEngineBadge, WorkspaceBranchBadgeRow } from "./sidebar/WorkspaceGitBadges";
 import type { AppNotification, SessionSummary, WorkspaceEntry } from "../types";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -535,6 +515,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </div>
                 </div>
 
+                {!isFolded && <WorkspaceBranchBadgeRow gitBranch={ws.gitBranch} isWorktree={ws.isWorktree} />}
                 {!isFolded && sortedWsSessions.length > 0 && (
                   <div className="space-y-0.5 pl-2">
                     {sortedWsSessions.map((s) => {
@@ -597,7 +578,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                   ) : null}
                                   <span className="truncate text-[13px]">{s.preview}</span>
                                 </span>
-                                <span className={`shrink-0 text-[11px] tabular-nums text-[var(--dc-muted)] ${isMenuOpen ? "hidden" : "group-hover:hidden"}`}>
+                                <span className={`inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-[var(--dc-muted)] ${isMenuOpen ? "hidden" : "group-hover:hidden"}`}>
+                                  <SessionEngineBadge sessionId={s.sessionId} engine={s.engine} />
                                   {formatRelTime(s.createdAt)}
                                 </span>
                                 <div

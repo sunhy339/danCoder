@@ -20,6 +20,7 @@ export interface SessionSummaryInfo {
   createdAt: number;
   messageCount: number;
   preview: string;
+  engine?: string;
 }
 
 interface SessionSummaryCacheEntry {

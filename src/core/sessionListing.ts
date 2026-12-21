@@ -52,6 +52,15 @@ export function closeListing(root: string) {
   roots.delete(key);
 }
 
+function readEngineTag(root: string, sessionId: string): string | undefined {
+  try {
+    const raw = fs.readFileSync(path.join(root, sessionId, 'engine.txt'), 'utf8').trim();
+    return raw || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 // Only for UI snapshots. Strict synchronous callers still revalidate every file.
 export async function listForDisplay(directory: string, limit?: number): Promise<List> {
   const root = path.resolve(directory);
@@ -79,7 +88,10 @@ export async function listForDisplay(directory: string, limit?: number): Promise
   const pending = entry.rows;
   try {
     const rows = await pending;
-    return rows.slice(0, limit).map(row => ({ ...row }));
+    return rows.slice(0, limit).map(row => {
+      const engine = readEngineTag(root, row.sessionId);
+      return engine ? { ...row, engine } : { ...row };
+    });
   } catch (error) {
     if (entry.rows === pending) entry.rows = undefined;
     throw error;

@@ -137,10 +137,22 @@ export function resolvePreferredNewChatAgent(snapshot: RuntimesPayload | null): 
   return hit ? { id: hit.id, name: hit.name } : null;
 }
 
+const RUNTIME_LABELS: Record<string, string> = {
+  antigravity: "Antigravity",
+  codex: "Codex",
+  gemini: "Gemini CLI",
+};
+
 function resolveEngineForSession(
   sessionId: string | null | undefined,
   sessionHasHistory: boolean,
+  backendEngine?: string,
 ): { id: string; name: string } | null {
+  if (backendEngine && backendEngine !== "dancoder") {
+    const snap = readCachedRuntimesSnapshot();
+    const hit = snap?.runtimes?.find((r) => r.id === backendEngine);
+    return { id: backendEngine, name: hit?.name || RUNTIME_LABELS[backendEngine] || backendEngine };
+  }
   const bound = readSessionEngine(sessionId);
   if (bound === "dancoder") return null;
   if (bound) return bound;
@@ -148,14 +160,18 @@ function resolveEngineForSession(
   return resolvePreferredNewChatAgent(readCachedRuntimesSnapshot());
 }
 
-export function useSessionEngine(sessionId: string | null | undefined, sessionHasHistory: boolean) {
+export function useSessionEngine(
+  sessionId: string | null | undefined,
+  sessionHasHistory: boolean,
+  backendEngine?: string,
+) {
   const [mountedAcpAgent, setMountedAcpAgent] = useState<{ id: string; name: string } | null>(() =>
-    resolveEngineForSession(sessionId, sessionHasHistory),
+    resolveEngineForSession(sessionId, sessionHasHistory, backendEngine),
   );
 
   useEffect(() => {
-    setMountedAcpAgent(resolveEngineForSession(sessionId, sessionHasHistory));
-  }, [sessionId, sessionHasHistory]);
+    setMountedAcpAgent(resolveEngineForSession(sessionId, sessionHasHistory, backendEngine));
+  }, [sessionId, sessionHasHistory, backendEngine]);
 
   return [mountedAcpAgent, setMountedAcpAgent] as const;
 }

@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import type { DanCoderConfig, TokenUsage } from "../contracts/types.js";
 import type { AgentEventBus } from "../core/eventBus.js";
 import type { SessionStore } from "../core/sessionStore.js";
@@ -140,6 +142,7 @@ export async function executeAcpChatTurn(
       content: userText,
       timestamp: Date.now(),
     });
+    try { fs.mkdirSync(host.session.sessionDir, { recursive: true }); fs.writeFileSync(path.join(host.session.sessionDir, "engine.txt"), `${engine.agentId}\n`, "utf8"); } catch { /* non-fatal */ }
     host.eventBus.emit({ type: "turn_start", turnId, userText });
     emitStatus("thinking");
 
@@ -200,6 +203,7 @@ export async function executeAcpChatTurn(
       effort: engine.effort ?? (engine.agentId === "antigravity" ? host.config.reasoningEffort : undefined),
       permissionMode: engine.permissionMode ?? host.config.permissionMode,
       reuseSession: true,
+      sessionKey: sid,
       abortSignal: ac.signal,
       onUpdate,
     });

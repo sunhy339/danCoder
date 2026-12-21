@@ -7,6 +7,7 @@ import { getProjectSessionsDir } from "../../input/configLoader.js";
 import { getProtectedWritePathReason } from "../../tools/securityPolicies.js";
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 import { detectInstalledOpenTargets, handleOpenInEditorRoute, handlePickFolderRoute } from "./workspaceOsActions.js";
+import { clearWorkspaceGitCache, readWorkspaceGitInfo } from "./workspaceGitHelper.js";
 
 export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<boolean> {
   const {
@@ -55,6 +56,7 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
             timeout: 5000,
             windowsHide: true,
           });
+          clearWorkspaceGitCache(controller.config.workspaceRoot);
           sendJson(res, 200, { ok: true, state: buildStateSnapshot() });
         } catch (err) {
           sendJson(res, 500, { error: (err as Error).message });
@@ -76,6 +78,7 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
             timeout: 5000,
             windowsHide: true,
           });
+          clearWorkspaceGitCache(controller.config.workspaceRoot);
           sendJson(res, 200, { ok: true, branch, state: buildStateSnapshot() });
         } catch (err) {
           sendJson(res, 500, { error: (err as Error).message });
@@ -242,8 +245,22 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
         return true;
       }
 
+      if (method === "POST" && pathname === "/api/git/init") {
+        try {
+          execFileSync("git", ["init"], { cwd: controller.config.workspaceRoot, encoding: "utf8", timeout: 8000, windowsHide: true });
+          clearWorkspaceGitCache(controller.config.workspaceRoot);
+          const info = readWorkspaceGitInfo(controller.config.workspaceRoot);
+          sendJson(res, 200, { ok: true, gitBranch: info.gitBranch || "master", state: buildStateSnapshot() });
+        } catch (err) {
+          sendJson(res, 500, { error: (err as Error).message });
+        }
+        return true;
+      }
+
       const listWorkspacesWithSessions = () => Promise.all(workspaceRegistry.list().map(async ws => ({
-        ...ws, sessions: await listForDisplay(getProjectSessionsDir(ws.path), 30).catch(() => []),
+        ...ws,
+        ...readWorkspaceGitInfo(ws.path),
+        sessions: await listForDisplay(getProjectSessionsDir(ws.path), 30).catch(() => []),
       })));
 
       // Multi-workspace management endpoints

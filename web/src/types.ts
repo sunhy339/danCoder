@@ -35,6 +35,7 @@ export interface SessionSummary {
   createdAt: number;
   messageCount: number;
   preview: string;
+  engine?: string;
 }
 
 export interface LoadedPluginInfo {
@@ -54,6 +55,7 @@ export interface LoadedPluginInfo {
 export interface AppState {
   workspaceRoot: string;
   gitBranch?: string;
+  isWorktree?: boolean;
   sessionId: string;
   runningSessionId?: string | null;
   model: string;
@@ -358,6 +360,8 @@ export interface WorkspaceEntry {
   name: string;
   pinned?: boolean;
   lastOpenedAt: number;
+  gitBranch?: string;
+  isWorktree?: boolean;
   sessions?: SessionSummary[];
 }
 
