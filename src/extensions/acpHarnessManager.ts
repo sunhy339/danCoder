@@ -263,7 +263,8 @@ export class AcpHarnessManager {
       timeoutMs?: number;
       provider?: string;
       model?: string;
-      permissionMode?: AcpNodePermissionMode;
+      effort?: string;
+      permissionMode?: AcpNodePermissionMode | string;
       maxSteps?: number;
       images?: ImageAttachment[];
       abortSignal?: AbortSignal;
@@ -288,7 +289,7 @@ export class AcpHarnessManager {
       const effectiveTimeoutMs = opts?.timeoutMs ?? cfg.timeoutMs ?? 300_000;
       const timeoutSignal = AbortSignal.timeout(effectiveTimeoutMs);
       const localSignal = opts?.abortSignal ? AbortSignal.any([opts.abortSignal, timeoutSignal]) : timeoutSignal;
-      const res = await this.localRunner(prompt, localSignal, { provider: opts?.provider, model: opts?.model, cwd: opts?.cwd, permissionMode: opts?.permissionMode, maxSteps: opts?.maxSteps, images: opts?.images, onProgress: opts?.onProgress });
+      const res = await this.localRunner(prompt, localSignal, { provider: opts?.provider, model: opts?.model, cwd: opts?.cwd, permissionMode: opts?.permissionMode as AcpNodePermissionMode | undefined, maxSteps: opts?.maxSteps, images: opts?.images, onProgress: opts?.onProgress });
       if (timeoutSignal.aborted && !opts?.abortSignal?.aborted) {
         throw new AcpTimeoutError(`DanCoder local node timed out after ${effectiveTimeoutMs}ms`, { partialText: res.text, toolEvents: [], timeoutMs: effectiveTimeoutMs });
       }
@@ -303,13 +304,11 @@ export class AcpHarnessManager {
     if (usingByok && opts?.model) {
       opts?.onProgress?.(`已注入所选模型 [${opts.provider || "默认"}/${opts.model}] 免登录驱动 ${cleanId}...`);
     }
-    let sid = opts?.sessionId;
-    if (!sid && opts?.reuseSession) {
-      sid = this.sessions.get(poolKey);
-    }
-    if (!sid) {
-      sid = await client.createSession(effectiveCwd);
-      this.sessions.set(poolKey, sid);
+    let sid = opts?.sessionId || (opts?.reuseSession ? this.sessions.get(poolKey) : undefined);
+    if (!sid) { sid = await client.createSession(effectiveCwd); this.sessions.set(poolKey, sid); }
+    if (!usingByok && (opts?.model || opts?.effort || opts?.permissionMode)) {
+      const applied = await client.applySessionPreferences(sid, { model: opts.model, effort: opts.effort, permissionMode: opts.permissionMode });
+      if (applied.appliedModel) opts?.onProgress?.(`已切换 ${cleanId} 模型为 ${applied.appliedModel}`);
     }
 
     const hasCustomCwd =

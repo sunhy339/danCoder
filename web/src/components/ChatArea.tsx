@@ -38,6 +38,7 @@ import {
   MountedWorkflowStrip,
   readSessionTimelineSnapshot,
   useChatPlanFlow,
+  useRuntimeModels,
   useSessionChatMeta,
 } from "../features/chat";
 
@@ -156,6 +157,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const [acpAgentOptions, setAcpAgentOptions] = useState<Array<{ id: string; name: string; available: boolean }>>([]);
   const [mountedWorkflow, setMountedWorkflow] = useState<ChatWorkflowOption | null>(null);
   const [mountedAcpAgent, setMountedAcpAgent] = useState<{ id: string; name: string } | null>(null);
+  const runtimeModels = useRuntimeModels(mountedAcpAgent?.id);
   const [mountedWfInputs, setMountedWfInputs] = useState<Record<string, string>>({});
 
   const wfLiveRunning = useWorkflowLiveStore((s) => s.running);
@@ -220,7 +222,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const triggerComposerSend = (explicitText?: string) => {
     const raw = (explicitText ?? input).trim();
     if (mountedAcpAgent && raw && !raw.startsWith("/")) {
-      const cmd = `/acp run ${mountedAcpAgent.id} ${raw}`;
+      const rtArgs = runtimeModels.buildAcpRunArgs();
+      const cmd = `/acp run ${mountedAcpAgent.id}${rtArgs ? ` ${rtArgs}` : ""} ${raw}`;
       setInput("");
       setTextBeforeCaret(null);
       if (images.length > 0) setImages([]);
@@ -1452,19 +1455,21 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   align="right"
                   searchable
                   maxWidthClass="max-w-[180px]"
-                  value={state.model}
-                  options={modelOptions}
-                  onChange={(v) => onQuickCommand(`/model ${v}`)}
+                  value={runtimeModels.active ? runtimeModels.selectedModel : state.model}
+                  options={runtimeModels.active ? runtimeModels.modelOptions : modelOptions}
+                  onChange={(v) => (runtimeModels.active ? runtimeModels.setSelectedModel(v) : onQuickCommand(`/model ${v}`))}
                 />
 
-                <Dropdown
-                  ghost
-                  direction={!hasMessages ? "down" : "up"}
-                  align="right"
-                  value={state.reasoningEffort}
-                  options={EFFORT_OPTIONS}
-                  onChange={(v) => onQuickCommand(`/effort ${v}`)}
-                />
+                {(!runtimeModels.active || runtimeModels.effortOptions.length > 0) && (
+                  <Dropdown
+                    ghost
+                    direction={!hasMessages ? "down" : "up"}
+                    align="right"
+                    value={runtimeModels.active ? runtimeModels.selectedEffort : state.reasoningEffort}
+                    options={runtimeModels.active ? runtimeModels.effortOptions : EFFORT_OPTIONS}
+                    onChange={(v) => (runtimeModels.active ? runtimeModels.setSelectedEffort(v) : onQuickCommand(`/effort ${v}`))}
+                  />
+                )}
 
                 <ContextRing
                   state={state}

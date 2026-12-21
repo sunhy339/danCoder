@@ -8,6 +8,7 @@ export {
   type ChatAcpAgentSummary,
 } from "./ExecutionModeSelector";
 export { useChatPlanFlow } from "./useChatPlanFlow";
+export { useRuntimeModels } from "./useRuntimeModels";
 export { LiveTraceView } from "./LiveTraceView";
 export {
   useSessionChatMeta,

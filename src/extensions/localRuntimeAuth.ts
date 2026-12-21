@@ -21,6 +21,13 @@ export interface LocalRuntimeDescriptor {
   defaultModels: string[];
 }
 
+export interface LocalRuntimeModelGroup {
+  id: string;
+  name: string;
+  efforts: string[];
+  variantIds?: Record<string, string>;
+}
+
 export interface LocalRuntimeStatus {
   id: LocalRuntimeId;
   name: string;
@@ -31,6 +38,7 @@ export interface LocalRuntimeStatus {
   version?: string;
   accountHint?: string;
   models: string[];
+  modelGroups?: LocalRuntimeModelGroup[];
   installHint: string;
   acpConnected?: boolean;
 }
@@ -53,16 +61,19 @@ export const LOCAL_RUNTIMES: LocalRuntimeDescriptor[] = [
     name: "Antigravity",
     binary: "agy",
     description: "通过 ACP 连接本地 Antigravity CLI（agy），直接复用当前 Antigravity 登录态，无需额外配置 API Key。",
-    loginCommand: ["agy", "auth", "login"],
-    logoutCommand: ["agy", "auth", "logout"],
+    loginCommand: ["agy", "login"],
+    logoutCommand: ["agy", "logout"],
     versionArgs: ["--version"],
-    installHint: "安装 Antigravity CLI (agy) 并运行 agy 登录",
+    installHint: "安装 Antigravity CLI (agy) 并运行 agy login",
     defaultModels: [
-      "gemini-3.1-pro",
-      "gemini-2.5-pro",
-      "gemini-2.5-flash",
-      "claude-sonnet-4-5",
-      "gpt-oss-120b",
+      "gemini-4-neon",
+      "gemini-4-carbon",
+      "gemini-helium",
+      "gemini-4-hydrogen",
+      "gemini-pro-orchestrator-neon",
+      "gemini-pro-orchestrator",
+      "claude-opus-5-5",
+      "claude-sonnet-5-5",
     ],
   },
   {
@@ -204,6 +215,63 @@ function detectLocalLoginState(id: LocalRuntimeId): { loggedIn: boolean; account
   return { loggedIn: false };
 }
 
+let cachedAgyModels: { fetchedAt: number; groups: LocalRuntimeModelGroup[]; models: string[] } | null = null;
+const AGY_MODELS_CACHE_TTL_MS = 5 * 60 * 1000;
+
+export function parseAgyModelsOutput(raw: string): { groups: LocalRuntimeModelGroup[]; models: string[] } {
+  const groupsMap = new Map<string, LocalRuntimeModelGroup>();
+  for (const rawLine of raw.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || !line.includes("\t")) continue;
+    const [rawId, rawLabel] = line.split("\t").map((s) => s.trim());
+    if (!rawId || rawId.includes(" ")) continue;
+    const label = rawLabel || rawId;
+    const effortMatch = rawId.match(/^(.*)-(low|medium|high|xhigh)$/i);
+    if (effortMatch) {
+      const baseId = effortMatch[1]!;
+      const effort = effortMatch[2]!.toLowerCase();
+      const baseName = label.replace(/\s*\((?:Low|Medium|High|XHigh|Extra)\)\s*$/i, "").trim() || baseId;
+      let grp = groupsMap.get(baseId);
+      if (!grp) {
+        grp = { id: baseId, name: baseName, efforts: [], variantIds: {} };
+        groupsMap.set(baseId, grp);
+      }
+      if (!grp.efforts.includes(effort)) grp.efforts.push(effort);
+      if (grp.variantIds) grp.variantIds[effort] = rawId;
+    } else {
+      if (!groupsMap.has(rawId)) {
+        groupsMap.set(rawId, { id: rawId, name: label, efforts: [] });
+      }
+    }
+  }
+  const effortOrder = ["low", "medium", "high", "xhigh"];
+  const groups = [...groupsMap.values()].map((g) => ({
+    ...g,
+    efforts: [...g.efforts].sort((a, b) => effortOrder.indexOf(a) - effortOrder.indexOf(b)),
+  }));
+  return { groups, models: groups.map((g) => g.id) };
+}
+
+async function probeAntigravityModels(): Promise<{ groups: LocalRuntimeModelGroup[]; models: string[] } | null> {
+  if (cachedAgyModels && Date.now() - cachedAgyModels.fetchedAt < AGY_MODELS_CACHE_TTL_MS) {
+    return { groups: cachedAgyModels.groups, models: cachedAgyModels.models };
+  }
+  try {
+    const { stdout } = await execFileAsync("agy", ["models"], {
+      timeout: 7000,
+      windowsHide: true,
+    });
+    const parsed = parseAgyModelsOutput(stdout || "");
+    if (parsed.groups.length > 0) {
+      cachedAgyModels = { fetchedAt: Date.now(), ...parsed };
+      return parsed;
+    }
+  } catch {
+    // Fall back to defaultModels when offline or agy not logged in
+  }
+  return null;
+}
+
 export async function probeAllLocalRuntimes(
   connectedAgentIds?: ReadonlySet<string>,
 ): Promise<LocalRuntimeStatus[]> {
@@ -211,16 +279,27 @@ export async function probeAllLocalRuntimes(
     LOCAL_RUNTIMES.map(async (desc) => {
       const { installed, version } = await probeBinaryVersion(desc.binary, desc.versionArgs);
       const loginState = installed ? detectLocalLoginState(desc.id) : { loggedIn: false };
+      const loggedIn = loginState.loggedIn || Boolean(connectedAgentIds?.has(desc.id));
+      let models = [...desc.defaultModels];
+      let modelGroups: LocalRuntimeModelGroup[] | undefined;
+      if (desc.id === "antigravity" && installed && loggedIn) {
+        const live = await probeAntigravityModels();
+        if (live && live.groups.length > 0) {
+          models = live.models;
+          modelGroups = live.groups;
+        }
+      }
       return {
         id: desc.id,
         name: desc.name,
         binary: desc.binary,
         description: desc.description,
         installed,
-        loggedIn: loginState.loggedIn || Boolean(connectedAgentIds?.has(desc.id)),
+        loggedIn,
         version,
         accountHint: loginState.accountHint,
-        models: [...desc.defaultModels],
+        models,
+        modelGroups,
         installHint: desc.installHint,
         acpConnected: Boolean(connectedAgentIds?.has(desc.id)),
       };

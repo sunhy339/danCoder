@@ -129,12 +129,26 @@ export async function executeAcpSlashCommand(
     const agentId = rest.slice(0, spaceIdx).trim();
     let prompt = rest.slice(spaceIdx + 1).trim();
     let explicitModel: string | undefined;
+    let explicitEffort: string | undefined;
+    let explicitMode: string | undefined;
     let explicitProvider: string | undefined;
     while (prompt.startsWith("--")) {
       const mModel = /^--model\s+(\S+)\s+([\s\S]+)$/.exec(prompt);
       if (mModel) {
         explicitModel = mModel[1].trim();
         prompt = mModel[2].trim();
+        continue;
+      }
+      const mEffort = /^--effort\s+(\S+)\s+([\s\S]+)$/.exec(prompt);
+      if (mEffort) {
+        explicitEffort = mEffort[1].trim();
+        prompt = mEffort[2].trim();
+        continue;
+      }
+      const mMode = /^--mode\s+(\S+)\s+([\s\S]+)$/.exec(prompt);
+      if (mMode) {
+        explicitMode = mMode[1].trim();
+        prompt = mMode[2].trim();
         continue;
       }
       const mProv = /^--provider\s+(\S+)\s+([\s\S]+)$/.exec(prompt);
@@ -146,16 +160,20 @@ export async function executeAcpSlashCommand(
       break;
     }
     if (!prompt) {
-      return "用法：`/acp run <agentId> [--model <模型>] [--provider <供应商>] <任务提示>`";
+      return "用法：`/acp run <agentId> [--model <模型>] [--effort <强度>] [--mode <权限>] [--provider <供应商>] <任务提示>`";
     }
     const abortSignal = host.getActiveAbortSignal();
     const runOpts = {
       provider: explicitProvider,
       model: explicitModel,
+      effort: explicitEffort ?? (agentId === "antigravity" ? host.config.reasoningEffort : undefined),
+      permissionMode: explicitMode ?? host.config.permissionMode,
+      reuseSession: true,
       abortSignal,
     };
     let res;
-    let usedByokModel = explicitModel || "";
+    let usedModel = explicitModel || "";
+    let isByok = Boolean(explicitProvider || (explicitModel && agentId !== "antigravity"));
     try {
       res = await host.acpHarness.runAgent(agentId, prompt, runOpts);
     } catch (err) {
@@ -170,13 +188,14 @@ export async function executeAcpSlashCommand(
           errMsg,
         );
       if (!canAutoByok) throw err;
-      usedByokModel = host.config.model;
+      usedModel = host.config.model;
+      isByok = true;
       res = await host.acpHarness.runAgent(agentId, prompt, {
         model: host.config.model,
         abortSignal,
       });
     }
-    const modelTag = usedByokModel ? ` · BYOK:${usedByokModel}` : "";
+    const modelTag = usedModel ? (isByok ? ` · BYOK:${usedModel}` : ` · ${usedModel}`) : "";
     return `[ACP:${agentId}${modelTag} · ${res.stopReason} · ${(res.durationMs / 1000).toFixed(1)}s]\n\n${res.text || "(无文本输出)"}`;
   }
 

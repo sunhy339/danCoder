@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Cpu } from "lucide-react";
 
 interface RuntimeOption {
@@ -19,6 +19,7 @@ export const EngineSwitcherBar: React.FC<EngineSwitcherBarProps> = ({
 }) => {
   const [visible, setVisible] = useState(false);
   const [readyRuntimes, setReadyRuntimes] = useState<RuntimeOption[]>([]);
+  const restoredRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -33,6 +34,14 @@ export const EngineSwitcherBar: React.FC<EngineSwitcherBarProps> = ({
           : [];
         setVisible(show && list.length > 0);
         setReadyRuntimes(list);
+        if (!restoredRef.current && onSelectAcpAgent && !mountedAcpAgent) {
+          restoredRef.current = true;
+          const saved = String(data.prefs?.activeChatEngine || "");
+          if (saved && saved !== "dancoder") {
+            const hit = list.find((r) => r.id === saved);
+            if (hit) onSelectAcpAgent({ id: hit.id, name: hit.name });
+          }
+        }
       } catch {
         // ignore
       }

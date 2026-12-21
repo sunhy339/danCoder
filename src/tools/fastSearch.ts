@@ -235,7 +235,7 @@ export async function fastGlobFiles(opts: {
 }): Promise<{ files: string[]; engine: "rg" | "js"; aborted?: boolean }> {
   const maxResults = opts.maxResults ?? 200;
   if (!opts.forceFallback && hasRipgrep()) {
-    const rgArgs = ["--files", "--no-require-git", "--color=never"];
+    const rgArgs = ["--files", "--hidden", "--no-require-git", "--color=never", "-g", "!.git/**", "-g", "!node_modules/**", "-g", "!.dancoder/**"];
     const res = await runRgLines(rgArgs, opts.searchRoot, Math.max(100_000, maxResults), opts.abortSignal);
     if (res.aborted) return { files: [], engine: "rg", aborted: true };
     if (!res.failed) {

@@ -13,6 +13,12 @@ import {
   type JsonRpcResponse,
 } from "./acpProtocolTypes.js";
 
+import {
+  applyAcpSessionPreferences,
+  parseAcpSessionMeta,
+  type AcpSessionMeta,
+} from "./acpSessionOptions.js";
+export type { AcpAvailableModel, AcpConfigOption, AcpSessionMeta } from "./acpSessionOptions.js";
 export {
   ACP_PROTOCOL_VERSION,
   AcpTimeoutError,
@@ -78,6 +84,7 @@ export class AcpClient {
     { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
   >();
   private updateListeners = new Set<(ev: AcpSessionUpdateEvent) => void>();
+  private sessionMetas = new Map<string, AcpSessionMeta>();
   private agentInfo: { name?: string; version?: string } = {};
 
   constructor(
@@ -173,15 +180,15 @@ export class AcpClient {
 
   async createSession(cwd = this.workspaceRoot, mcpServers: unknown[] = []): Promise<string> {
     await this.connect();
-    const res = (await this.request(
-      "session/new",
-      { cwd, mcpServers },
-      15_000,
-    )) as { sessionId?: string } | null;
-    if (!res?.sessionId) {
-      throw new Error(`ACP agent "${this.config.id}" did not return a sessionId from session/new.`);
-    }
-    return String(res.sessionId);
+    const res = (await this.request("session/new", { cwd, mcpServers }, 15_000)) as Record<string, unknown> | null;
+    if (!res?.sessionId) throw new Error(`ACP agent "${this.config.id}" did not return a sessionId from session/new.`);
+    const sid = String(res.sessionId);
+    this.sessionMetas.set(sid, parseAcpSessionMeta(sid, res));
+    return sid;
+  }
+  getSessionMeta(sessionId: string): AcpSessionMeta | undefined { return this.sessionMetas.get(sessionId); }
+  applySessionPreferences(sessionId: string, opts: { model?: string; effort?: string; permissionMode?: string }) {
+    return applyAcpSessionPreferences((m, p, t) => this.request(m, p, t ?? 10_000), sessionId, this.sessionMetas.get(sessionId), opts);
   }
 
   async prompt(

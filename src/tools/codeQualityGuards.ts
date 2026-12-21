@@ -104,12 +104,12 @@ export function checkMinifiedSourceGuard(filePath: string, content: string): str
       const semiCount = (joined.match(/;/g) || []).length;
       packedMultiStmt = semiCount >= 3;
     }
-  } else if (avgLen > 280 && nonEmptyLines.length <= 12) {
+  } else if (nonEmptyLines.length <= 40 && ((avgLen > 175 && maxLen > 320) || avgLen > 240)) {
     const joined = strippedLines.join("\n");
     const semiOrTagCount = isHtml
       ? (joined.match(/<[a-z!/][^>]*>/gi) || []).length
       : (joined.match(/;|\{/g) || []).length;
-    packedMultiStmt = semiOrTagCount >= nonEmptyLines.length * 4;
+    packedMultiStmt = semiOrTagCount >= nonEmptyLines.length * 3;
   }
 
   if (!packedMultiStmt) return null;
@@ -153,9 +153,9 @@ export function collectStaticQualityDiagnostics(
 
   if (!WEB_SOURCE_EXTS.has(ext)) return findings;
 
-  // 1. Dynamic innerHTML / outerHTML XSS sink (interpolated template literal or '+' concat)
+  // 1. Dynamic innerHTML / outerHTML XSS sink (interpolated template literal, .map(...`...${}...`), or '+' concat)
   const hasUnsafeInnerHtml =
-    /\.(?:innerHTML|outerHTML)\s*(?:\+?=)\s*(?:`[^`]*\$\{[^}]+\}[^`]*`|[^;\n]*\+[^;\n]+)/.test(
+    /\.(?:innerHTML|outerHTML)\s*(?:\+?=)\s*(?:[^;\n]*`[^`]*\$\{[^}]+\}[^`]*`|[^;\n]*\+[^;\n]+)/.test(
       content,
     );
   const hasExplicitSanitizer = /\b(?:escapeHtml|escHtml|DOMPurify\.sanitize|sanitizeHtml)\s*\(/.test(
