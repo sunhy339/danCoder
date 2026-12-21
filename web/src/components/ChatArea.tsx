@@ -30,13 +30,14 @@ import { WelcomeFooterPills } from "./chat/WelcomeEmptyState";
 import { useWorkflowLiveStore } from "../stores/workflowLiveStore";
 import { WorkspaceBranchBar } from "./chat/WorkspaceBranchBar";
 import { chatStore, useChatStore } from "../stores/chatStore";
+import { useUIStore } from "../stores/uiStore";
 import {
   ComposerStatusStrips,
   EngineSwitcherBar,
-  ExecutionModeSelector,
   LiveTraceView,
   MentionSlashPopover,
   MountedWorkflowStrip,
+  PlusWorkflowSection,
   readSessionTimelineSnapshot,
   useChatPlanFlow,
   useRuntimeModels,
@@ -155,10 +156,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     }>;
   }
   const [workflowOptions, setWorkflowOptions] = useState<ChatWorkflowOption[]>([]);
-  const [acpAgentOptions, setAcpAgentOptions] = useState<Array<{ id: string; name: string; available: boolean }>>([]);
   const [mountedWorkflow, setMountedWorkflow] = useState<ChatWorkflowOption | null>(null);
   const [mountedAcpAgent, setMountedAcpAgent] = useState<{ id: string; name: string } | null>(null);
   const runtimeModels = useRuntimeModels(mountedAcpAgent?.id);
+  const experimentalWorkflows = useUIStore((s) => s.experimentalWorkflows);
   const [mountedWfInputs, setMountedWfInputs] = useState<Record<string, string>>({});
 
   const wfLiveRunning = useWorkflowLiveStore((s) => s.running);
@@ -169,14 +170,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
   const loadChatWorkflows = async () => {
     try {
-      const [wfRes, agRes] = await Promise.all([fetch("/api/acp/workflows"), fetch("/api/acp/agents")]);
+      const wfRes = await fetch("/api/acp/workflows");
       if (wfRes.ok) {
         const d = (await wfRes.json()) as { workflows?: ChatWorkflowOption[] };
         if (Array.isArray(d.workflows)) setWorkflowOptions(d.workflows);
-      }
-      if (agRes.ok) {
-        const d = (await agRes.json()) as { agents?: Array<{ id: string; name: string; available: boolean }> };
-        if (Array.isArray(d.agents)) setAcpAgentOptions(d.agents.filter((a) => a.id !== "dancoder"));
       }
     } catch {
       // ignore
@@ -240,7 +237,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
       onSend(cmd, { agentTeam: false });
       return;
     }
-    if (images.length > 0 || !raw || raw.startsWith("/")) {
+    if (!agentTeamEnabled || images.length > 0 || !raw || raw.startsWith("/")) {
       onSend(explicitText, { agentTeam: agentTeamEnabled });
       return;
     }
@@ -351,11 +348,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const toggleAgentTeam = () => {
     setAgentTeamEnabled((prev) => {
       const next = !prev;
-      try {
-        localStorage.setItem("dc_agent_team_enabled", next ? "1" : "0");
-      } catch {
-        // ignore
-      }
+      planFlow.setExecutionMode(next ? "team" : "single");
       return next;
     });
   };
@@ -1146,12 +1139,12 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               }}
               placeholder={
                 mountedAcpAgent
-                  ? `输入任务直接交由外部 ACP「${mountedAcpAgent.name}」执行...`
+                  ? "随便问点什么..."
                   : mountedWorkflow
                     ? `输入任务目标，直接触发工作流「${mountedWorkflow.name}」（可 @文件）...`
                     : !busy && state.promptSuggestion
                       ? state.promptSuggestion
-                      : "让 DanCoder 编辑、调试或解释代码..."
+                      : "随便问点什么..."
               }
             />
 
@@ -1194,7 +1187,11 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   <button
                     onClick={() => {
                       setPlusSearch("");
-                      setShowPlusMenu((v) => !v);
+                      setShowPlusMenu((v) => {
+                        const next = !v;
+                        if (next && experimentalWorkflows && !mountedAcpAgent) void loadChatWorkflows();
+                        return next;
+                      });
                     }}
                     title="添加文件、运行方式与斜杠命令"
                     className={`relative flex h-7 w-7 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
@@ -1204,19 +1201,19 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     }`}
                   >
                     <Plus className="h-4 w-4" />
-                    {(browserEnabled || agentTeamEnabled || computerUseEnabled) && (
+                    {(browserEnabled || (!mountedAcpAgent && agentTeamEnabled) || computerUseEnabled) && (
                       <span className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-[var(--dc-brand)]" />
                     )}
                   </button>
-                  {agentTeamEnabled && planFlow.executionMode !== "team" && (
+                  {!mountedAcpAgent && agentTeamEnabled && (
                     <button
                       type="button"
                       onClick={toggleAgentTeam}
-                      title="智能体团队已开启（点击关闭）"
+                      title="已开启强制团队计划模式（点击恢复默认自动协作）"
                       className="inline-flex items-center gap-1 rounded-full bg-[var(--dc-brand-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--dc-brand-ink)] ring-1 ring-[var(--dc-brand-border)] hover:opacity-90 cursor-pointer whitespace-nowrap"
                     >
                       <Users className="h-3 w-3 shrink-0" />
-                      <span>智能体团队</span>
+                      <span>团队计划</span>
                       <X className="h-2.5 w-2.5 opacity-60" />
                     </button>
                   )}
@@ -1316,26 +1313,29 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
 
                           <div className="border-t border-[var(--dc-border-subtle)] p-2">
                             <div className="px-2 pb-1 text-[11px] font-medium text-[var(--dc-text-3)]">运行方式</div>
-                            <button
-                              onClick={toggleAgentTeam}
-                              className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] text-[var(--dc-text-1)] hover:bg-[var(--dc-surface-2)] transition-colors cursor-pointer"
-                            >
-                              <span className="inline-flex items-center gap-2.5">
-                                <Users className="h-4 w-4 text-[var(--dc-text-2)]" />
-                                <span>智能体团队</span>
-                              </span>
-                              <span
-                                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
-                                  agentTeamEnabled ? "bg-[var(--dc-brand)]" : "bg-[var(--dc-border-strong)]"
-                                }`}
+                            {!mountedAcpAgent && (
+                              <button
+                                onClick={toggleAgentTeam}
+                                title="默认模式已自动按需派发子代理；开启后将先生成可编辑的团队分工计划卡"
+                                className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-[13px] text-[var(--dc-text-1)] hover:bg-[var(--dc-surface-2)] transition-colors cursor-pointer"
                               >
+                                <span className="inline-flex items-center gap-2.5">
+                                  <Users className="h-4 w-4 text-[var(--dc-text-2)]" />
+                                  <span>团队计划模式</span>
+                                </span>
                                 <span
-                                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                                    agentTeamEnabled ? "translate-x-4.5" : "translate-x-0.5"
+                                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                                    agentTeamEnabled ? "bg-[var(--dc-brand)]" : "bg-[var(--dc-border-strong)]"
                                   }`}
-                                />
-                              </span>
-                            </button>
+                                >
+                                  <span
+                                    className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                                      agentTeamEnabled ? "translate-x-4.5" : "translate-x-0.5"
+                                    }`}
+                                  />
+                                </span>
+                              </button>
+                            )}
                             <button
                               onClick={() => void toggleBrowserControl()}
                               disabled={browserToggling}
@@ -1380,6 +1380,14 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                             </button>
                           </div>
 
+                          {experimentalWorkflows && !mountedAcpAgent && (
+                            <PlusWorkflowSection
+                              workflows={workflowOptions}
+                              onSelect={(wf) => { selectMountedWorkflow(wf as ChatWorkflowOption); setShowPlusMenu(false); }}
+                              onOpenStudio={onOpenWorkflowStudio ? () => { setShowPlusMenu(false); onOpenWorkflowStudio(); } : undefined}
+                            />
+                          )}
+
                           <div className="border-t border-[var(--dc-border-subtle)] p-1.5">
                             <button
                               onClick={() => {
@@ -1414,31 +1422,6 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 })()}
                 </div>
 
-                <ExecutionModeSelector
-                  mode={planFlow.executionMode}
-                  onChangeMode={(next) => {
-                    planFlow.setExecutionMode(next);
-                    if (next !== "workflow") {
-                      setMountedWorkflow(null);
-                      setMountedAcpAgent(null);
-                    }
-                    setAgentTeamEnabled(next === "team");
-                  }}
-                  direction={!hasMessages ? "down" : "up"}
-                  mountedWorkflow={mountedWorkflow}
-                  mountedAcpAgent={mountedAcpAgent}
-                  workflowOptions={workflowOptions}
-                  acpAgentOptions={acpAgentOptions}
-                  onLoadWorkflows={() => void loadChatWorkflows()}
-                  onSelectWorkflow={(wf) => selectMountedWorkflow(wf as ChatWorkflowOption)}
-                  onSelectAcpAgent={(ag) => {
-                    setMountedWorkflow(null);
-                    setMountedAcpAgent(ag);
-                    setTimeout(() => composerRef.current?.focus(true), 0);
-                  }}
-                  onOpenWorkflowStudio={onOpenWorkflowStudio ? () => onOpenWorkflowStudio() : undefined}
-                />
-
                 <PermissionModePopover
                   value={state.permissionMode}
                   direction={!hasMessages ? "down" : "up"}
@@ -1470,13 +1453,15 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   />
                 )}
 
-                <ContextRing
-                  state={state}
-                  pct={ctxPct}
-                  tokensPerSec={tokensPerSec}
-                  direction={!hasMessages ? "down" : "up"}
-                  onCompact={() => onQuickCommand("/compact")}
-                />
+                {!runtimeModels.active && (
+                  <ContextRing
+                    state={state}
+                    pct={ctxPct}
+                    tokensPerSec={tokensPerSec}
+                    direction={!hasMessages ? "down" : "up"}
+                    onCompact={() => onQuickCommand("/compact")}
+                  />
+                )}
 
                 {(input.trim().length > 0 || polishing) && !busy && (
                   <button
