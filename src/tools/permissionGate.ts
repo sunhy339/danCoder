@@ -72,6 +72,9 @@ function segmentToScopeRule(segment: string): string {
     return `run_shell:${rawBin.toLowerCase()}`;
   }
   const baseBin = rawBin.toLowerCase().replace(/\.exe$/, "");
+  if ((baseBin === "npm" || baseBin === "pnpm" || baseBin === "yarn") && tokens[1]?.toLowerCase() === "run" && tokens[2] && !tokens[2].startsWith("-")) {
+    return `run_shell:${baseBin} run ${tokens[2].toLowerCase()}`;
+  }
   if (TWO_WORD_BINARIES.has(baseBin) && tokens[1] && !tokens[1].startsWith("-")) {
     return `run_shell:${baseBin} ${tokens[1].toLowerCase()}`;
   }

@@ -425,22 +425,18 @@ export class DockerSandbox implements SandboxBackend {
   }
 
   async exec(command: string, options: SandboxExecOptions): Promise<SandboxExecResult> {
+    if (isCatastrophicCommand(command)) {
+      return { stdout: "", stderr: "Blocked catastrophic shell command by Docker sandbox guard.", exitCode: 126, timedOut: false };
+    }
     let cid: string;
     let containerWorkdir = "/workspace";
     try {
       cid = this.ensureContainer(options.cwd);
-      if (this.mountedCwd) {
-        containerWorkdir = resolveContainerWorkdir(this.mountedCwd, options.cwd);
-      }
+      if (this.mountedCwd) containerWorkdir = resolveContainerWorkdir(this.mountedCwd, options.cwd);
     } catch (err) {
-      return {
-        stdout: "",
-        stderr: `Failed to start persistent Docker sandbox container: ${(err as Error).message}`,
-        exitCode: 1,
-        timedOut: false,
-      };
+      return { stdout: "", stderr: `Docker 沙盒启动失败（请确认 Docker Desktop 已启动或改用 local / os-sandbox 模式）: ${(err as Error).message}`, exitCode: 1, timedOut: false };
     }
-    return runSpawned("docker", ["exec", "-w", containerWorkdir, cid, "sh", "-c", command], options);
+    return runSpawned("docker", ["exec", "-e", "PYTHONUTF8=1", "-w", containerWorkdir, cid, "sh", "-c", command], options);
   }
 
   dispose(): void {
@@ -464,17 +460,15 @@ export class DockerSandbox implements SandboxBackend {
  */
 export function sanitizeEnvForSandbox(isolatedTmpDir: string): NodeJS.ProcessEnv {
   const secretKeyRe =
-    /(api_?key|token|secret|password|passwd|credential|private_?key|^aws_|^openai_|^anthropic_|^google_|^gemini_|^deepseek_|^minimax_|^dashscope_|^moonshot_|^zhipu_|^azure_|^dancoder_|^tavily_|^brave_|^github_token|^gh_token|^npm_token$|^pypi_|^ssh_auth_sock$|^docker_auth_config$|http_proxy|https_proxy|all_proxy)/i;
+    /(api_?key|token|secret|password|passwd|credential|private_?key|^aws_|^openai_|^anthropic_|^google_|^gemini_|^deepseek_|^minimax_|^dashscope_|^moonshot_|^zhipu_|^azure_|^dancoder_|^tavily_|^brave_|^github_token|^gh_token|^npm_token$|^pypi_|^ssh_auth_sock$|^docker_auth_config$)/i;
   const clean: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (v === undefined) continue;
     if (secretKeyRe.test(k)) continue;
     clean[k] = v;
   }
-  clean.TEMP = isolatedTmpDir;
-  clean.TMP = isolatedTmpDir;
-  clean.TMPDIR = isolatedTmpDir;
-  clean.DANCODER_SANDBOX = "os-sandbox";
+  clean.TEMP = isolatedTmpDir; clean.TMP = isolatedTmpDir; clean.TMPDIR = isolatedTmpDir;
+  clean.DANCODER_SANDBOX = "os-sandbox"; clean.PYTHONUTF8 = "1"; clean.PYTHONIOENCODING = "utf-8";
   return clean;
 }
 
@@ -598,9 +592,9 @@ export class NativeOsSandbox implements SandboxBackend {
       bin = "/usr/bin/sandbox-exec";
       args = ["-p", profile, "/bin/sh", "-c", command];
     } else if (process.platform === "win32") {
-      const wrapped = wrapPowerShellCommand(command, false);
+      const wrapped = wrapPowerShellCommand(command, true);
       bin = "powershell.exe";
-      args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Restricted", "-Command", wrapped];
+      args = ["-NoProfile", "-NonInteractive", "-Command", wrapped];
     } else {
       bin = "sh";
       args = ["-c", command];

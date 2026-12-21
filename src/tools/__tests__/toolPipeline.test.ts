@@ -571,13 +571,36 @@ describe("tool_pipeline subsystem", () => {
     expect(persisted).toHaveLength(0);
     expect(gate.getSessionAllowed()).toHaveLength(0);
 
-    // 3. Protected path (.env) also refuses allow_always persistence
+    // 3. Protected path (.env & .husky/pre-commit) also refuses allow_always persistence
     await gate.authorize(
       { id: "c3", name: "write_file", arguments: { path: ".env" } },
       writeTool,
       { path: ".env" },
     );
+    await gate.authorize(
+      { id: "c4", name: "write_file", arguments: { path: ".husky/pre-commit" } },
+      writeTool,
+      { path: ".husky/pre-commit" },
+    );
     expect(persisted).toHaveLength(0);
+
+    // 4. npm run <script> derives 3-word scope rule (so allowing build never auto-allows deploy)
+    expect(deriveScopeRule("run_shell", { command: "npm run build" })).toBe("run_shell:npm run build");
+    expect(deriveScopeRule("run_shell", { command: "pnpm run test" })).toBe("run_shell:pnpm run test");
     unsub();
+  });
+
+  it("blocks catastrophic commands in DockerSandbox and protects .husky/git config core.hooksPath without false-positiving quoted commit messages", async () => {
+    const { DockerSandbox } = await import("../sandbox.js");
+    const { getHardBlockedShellReason, getProtectedWritePathReason } = await import("../securityPolicies.js");
+    const docker = new DockerSandbox("node:20");
+    const cat = await docker.exec("rm -rf /", { cwd: process.cwd(), timeoutMs: 2000 });
+    expect(cat.exitCode).toBe(126);
+    expect(cat.stderr).toContain("catastrophic");
+
+    expect(getProtectedWritePathReason(".husky/pre-commit")).toContain(".husky");
+    expect(getHardBlockedShellReason("git config core.hooksPath /dev/null")).toContain("core.hooksPath");
+    // Quoted commit message mentioning "; git push -f" must NOT false-positive
+    expect(getHardBlockedShellReason('git commit -m "docs: mention ; git push -f in guide"')).toBeNull();
   });
 });

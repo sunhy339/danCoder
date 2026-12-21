@@ -42,6 +42,9 @@ export function getProtectedWritePathReason(rawPath: string | undefined): string
   if (lower.startsWith(".githooks/") || lower.includes("/.githooks/")) {
     return "Protected repository git hook (.githooks/*)";
   }
+  if (lower.startsWith(".husky/") || lower.includes("/.husky/")) {
+    return "Protected repository git hook (.husky/*)";
+  }
   if (
     lower === ".dancoder/settings.json" ||
     lower.endsWith("/.dancoder/settings.json") ||
@@ -162,6 +165,12 @@ function checkGitSegmentHardBlock(tokens: string[]): string | null {
     }
   }
 
+  if (sub === "config") {
+    if (rest.some((arg) => /^core\.hookspath$/i.test(arg.trim()))) {
+      return "Modifying git core.hooksPath via git config is blocked by security policy";
+    }
+  }
+
   if (sub === "push") {
     let pastDashDash = false;
     const positionals: string[] = [];
@@ -187,12 +196,46 @@ function checkGitSegmentHardBlock(tokens: string[]): string | null {
   return null;
 }
 
+function splitShellSegmentsQuoteAware(command: string): string[] {
+  const segments: string[] = [];
+  let cur = "";
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i]!;
+    const prev = i > 0 ? command[i - 1] : "";
+    if (quote) {
+      cur += ch;
+      if (ch === quote && prev !== "\\" && prev !== "`") quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === ";" || ch === "\n" || ch === "\r") {
+      if (cur.trim()) segments.push(cur.trim());
+      cur = "";
+      continue;
+    }
+    if (ch === "|" || ch === "&") {
+      if (cur.trim()) segments.push(cur.trim());
+      cur = "";
+      if (command[i + 1] === ch) i += 1;
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) segments.push(cur.trim());
+  return segments;
+}
+
 /**
  * High-impact git safety invariants enforced even in `bypass` mode so an autonomous
  * agent can never silently skip git hooks or force-overwrite remote git history.
  */
 export function getHardBlockedShellReason(command: string): string | null {
-  for (const segment of command.split(/(?:&&|\|\||[;|\n])/)) {
+  for (const segment of splitShellSegmentsQuoteAware(command)) {
     const tokens = tokenizeShellSegment(segment.trim());
     const reason = checkGitSegmentHardBlock(tokens);
     if (reason) return reason;
