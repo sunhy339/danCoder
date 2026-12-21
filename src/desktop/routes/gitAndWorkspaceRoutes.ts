@@ -7,7 +7,15 @@ import { getProjectSessionsDir } from "../../input/configLoader.js";
 import { getProtectedWritePathReason } from "../../tools/securityPolicies.js";
 import { readJsonBody, sendJson, type RouteContext } from "./routeContext.js";
 import { detectInstalledOpenTargets, handleOpenInEditorRoute, handlePickFolderRoute } from "./workspaceOsActions.js";
-import { clearWorkspaceGitCache, readWorkspaceGitInfo } from "./workspaceGitHelper.js";
+import {
+  clearWorkspaceGitCache,
+  createGitWorktree,
+  discardGitFileSafely,
+  listGitWorktrees,
+  mergeGitWorktreeIntoMain,
+  readWorkspaceGitInfo,
+  removeGitWorktreeSafely,
+} from "./workspaceGitHelper.js";
 
 export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<boolean> {
   const {
@@ -138,84 +146,25 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
       }
 
       if (method === "GET" && pathname === "/api/git-worktrees") {
-        try {
-          const out = execFileSync("git", ["worktree", "list", "--porcelain"], {
-            cwd: controller.config.workspaceRoot,
-            encoding: "utf8",
-            timeout: 5000,
-            windowsHide: true,
-          });
-          const worktrees: Array<{ path: string; head: string; branch: string; isMain: boolean }> = [];
-          const blocks = out.trim().split(/\r?\n\r?\n/);
-          for (let idx = 0; idx < blocks.length; idx++) {
-            const block = blocks[idx];
-            if (!block.trim()) continue;
-            let wtPath = "";
-            let head = "";
-            let branch = "";
-            for (const line of block.split(/\r?\n/)) {
-              if (line.startsWith("worktree ")) wtPath = path.resolve(line.slice("worktree ".length).trim());
-              else if (line.startsWith("HEAD ")) head = line.slice("HEAD ".length).trim().slice(0, 7);
-              else if (line.startsWith("branch ")) {
-                branch = line.slice("branch ".length).trim().replace(/^refs\/heads\//, "");
-              }
-            }
-            if (wtPath) {
-              worktrees.push({ path: wtPath, head, branch: branch || "(detached)", isMain: idx === 0 });
-            }
-          }
-          sendJson(res, 200, {
-            ok: true,
-            isGit: true,
-            currentPath: path.resolve(controller.config.workspaceRoot),
-            worktrees,
-          });
-        } catch {
-          sendJson(res, 200, {
-            ok: true,
-            isGit: false,
-            currentPath: path.resolve(controller.config.workspaceRoot),
-            worktrees: [],
-          });
-        }
+        const resWt = listGitWorktrees(controller.config.workspaceRoot);
+        sendJson(res, 200, {
+          ok: true,
+          isGit: resWt.isGit,
+          currentPath: path.resolve(controller.config.workspaceRoot),
+          worktrees: resWt.worktrees,
+        });
         return true;
       }
 
       if (method === "POST" && pathname === "/api/git-worktrees/create") {
         const body = await readJsonBody(req);
-        const rawName = String(body.name ?? "").trim();
-        const safeSlug = (rawName || `wt-${Date.now().toString(36).slice(-5)}`)
-          .replace(/[^a-zA-Z0-9._-]+/g, "-")
-          .replace(/^-+|-+$/g, "");
-        if (!safeSlug) {
-          sendJson(res, 400, { error: "无效的 worktree 名称" });
+        const created = createGitWorktree(controller.config.workspaceRoot, String(body.name ?? ""));
+        if (!created.ok) {
+          sendJson(res, created.status, { error: created.error });
           return true;
         }
-        try {
-          const toplevel = path.resolve(
-            execFileSync("git", ["rev-parse", "--show-toplevel"], {
-              cwd: controller.config.workspaceRoot,
-              encoding: "utf8",
-              timeout: 4000,
-              windowsHide: true,
-            }).trim(),
-          );
-          const repoName = path.basename(toplevel);
-          const wtBaseDir = path.join(path.dirname(toplevel), ".dancoder-worktrees");
-          fs.mkdirSync(wtBaseDir, { recursive: true });
-          const targetDir = path.join(wtBaseDir, `${repoName}-${safeSlug}`);
-          const branchName = `dancoder/${safeSlug}`;
-          execFileSync("git", ["worktree", "add", "-b", branchName, targetDir], {
-            cwd: toplevel,
-            encoding: "utf8",
-            timeout: 15000,
-            windowsHide: true,
-          });
-          workspaceRegistry.add(targetDir);
-          sendJson(res, 200, { ok: true, path: targetDir, branch: branchName });
-        } catch (err) {
-          sendJson(res, 500, { error: (err as Error).message });
-        }
+        workspaceRegistry.add(created.path);
+        sendJson(res, 200, { ok: true, path: created.path, branch: created.branch });
         return true;
       }
 
@@ -226,22 +175,23 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
           sendJson(res, 400, { error: "path is required" });
           return true;
         }
-        try {
-          const resolvedTarget = path.resolve(targetPath);
-          execFileSync("git", ["worktree", "remove", "--force", resolvedTarget], {
-            cwd: controller.config.workspaceRoot,
-            encoding: "utf8",
-            timeout: 10000,
-            windowsHide: true,
-          });
-          try {
-            execFileSync("git", ["worktree", "prune"], { cwd: controller.config.workspaceRoot, stdio: "ignore", timeout: 5000, windowsHide: true });
-          } catch { /* ignore */ }
-          workspaceRegistry.remove(resolvedTarget);
-          sendJson(res, 200, { ok: true });
-        } catch (err) {
-          sendJson(res, 500, { error: (err as Error).message });
+        const removed = removeGitWorktreeSafely(controller.config.workspaceRoot, targetPath);
+        if (!removed.ok) {
+          sendJson(res, removed.status, { error: removed.error });
+          return true;
         }
+        workspaceRegistry.remove(removed.removedPath);
+        sendJson(res, 200, { ok: true });
+        return true;
+      }
+
+      if (method === "POST" && pathname === "/api/git-worktrees/merge") {
+        const merged = mergeGitWorktreeIntoMain(controller.config.workspaceRoot);
+        if (!merged.ok) {
+          sendJson(res, merged.status, { error: merged.error });
+          return true;
+        }
+        sendJson(res, 200, merged);
         return true;
       }
 
@@ -468,24 +418,7 @@ export async function handleGitAndWorkspaceRoutes(ctx: RouteContext): Promise<bo
               sendJson(res, 400, { error: "path is required" });
               return true;
             }
-            const statusOut = execFileSync("git", ["-c", "core.quotepath=false", "status", "--porcelain", "--", rel], {
-              cwd,
-              encoding: "utf8",
-              windowsHide: true,
-            }).trim();
-            if (statusOut.startsWith("??")) {
-              const abs = path.resolve(cwd, rel);
-              const resolvedCwd = path.resolve(cwd);
-              const inside =
-                process.platform === "win32"
-                  ? abs.toLowerCase().startsWith(resolvedCwd.toLowerCase() + path.sep)
-                  : abs.startsWith(resolvedCwd + path.sep);
-              if (inside && fs.existsSync(abs)) {
-                fs.rmSync(abs, { recursive: true, force: true });
-              }
-            } else {
-              execFileSync("git", ["checkout", "--", rel], { cwd, encoding: "utf8", windowsHide: true });
-            }
+            discardGitFileSafely(cwd, rel);
             sendJson(res, 200, { ok: true });
           }
         } catch (err) {

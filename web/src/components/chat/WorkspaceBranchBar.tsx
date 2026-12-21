@@ -7,6 +7,7 @@ import {
   FolderGit2,
   GitBranch,
   GitFork,
+  GitMerge,
   Loader2,
   Plus,
   Trash2,
@@ -61,6 +62,7 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
   const [worktrees, setWorktrees] = useState<WorktreeEntry[]>([]);
   const [newWorktreeName, setNewWorktreeName] = useState("");
   const [creatingWorktree, setCreatingWorktree] = useState(false);
+  const [mergingWorktree, setMergingWorktree] = useState(false);
   const [initingGit, setInitingGit] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -115,6 +117,7 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
         return;
       }
       if (data.state) chatStore.applyAuthoritativeState(data.state);
+      window.dispatchEvent(new Event("dc-workspaces-refresh"));
       await loadGitData();
       setOpen(false);
     } catch (err) {
@@ -142,6 +145,7 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
       }
       if (data.state) chatStore.applyAuthoritativeState(data.state);
       else onQuickCommand("/status");
+      window.dispatchEvent(new Event("dc-workspaces-refresh"));
       setOpen(false);
     } catch (err) {
       onError?.(`切换分支失败: ${(err as Error).message}`);
@@ -164,6 +168,7 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
         return;
       }
       if (data.state) chatStore.applyAuthoritativeState(data.state);
+      window.dispatchEvent(new Event("dc-workspaces-refresh"));
       setNewBranchName("");
       setOpen(false);
     } catch (err) {
@@ -210,8 +215,29 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
         return;
       }
       setWorktrees((prev) => prev.filter((w) => w.path !== wtPath));
+      window.dispatchEvent(new Event("dc-workspaces-refresh"));
     } catch (err) {
       onError?.(`移除 Worktree 失败: ${(err as Error).message}`);
+    }
+  };
+
+  const mergeWorktreeToMain = async () => {
+    if (mergingWorktree) return;
+    setMergingWorktree(true);
+    try {
+      const res = await fetch("/api/git-worktrees/merge", { method: "POST" });
+      const data = (await res.json()) as { ok?: boolean; mainPath?: string; error?: string };
+      if (!res.ok || !data.ok) {
+        onError?.(data.error || "合并回主分支失败");
+        return;
+      }
+      setOpen(false);
+      window.dispatchEvent(new Event("dc-workspaces-refresh"));
+      if (data.mainPath) onSwitchWorkspace?.(data.mainPath);
+    } catch (err) {
+      onError?.(`合并回主分支失败: ${(err as Error).message}`);
+    } finally {
+      setMergingWorktree(false);
     }
   };
 
@@ -391,6 +417,17 @@ export const WorkspaceBranchBar: React.FC<WorkspaceBranchBarProps> = ({
 
                       {(showWorktreeCreator || isWorktree) && (
                         <div className="space-y-2 border-t border-[var(--dc-border)]/70 px-2.5 pb-2.5 pt-2">
+                          {isWorktree && (
+                            <button
+                              type="button"
+                              disabled={mergingWorktree}
+                              onClick={() => void mergeWorktreeToMain()}
+                              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--dc-brand)] px-2.5 py-1.5 text-[11.5px] font-medium text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                            >
+                              {mergingWorktree ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <GitMerge className="h-3.5 w-3.5" />}
+                              <span>{mergingWorktree ? "正在合并回主分支..." : `将 ${gitBranch} 合并回主分支 (${mainWorktree?.branch || "主分支"})`}</span>
+                            </button>
+                          )}
                           {isolatedWorktrees.length > 0 && (
                             <div className="max-h-24 space-y-1 overflow-y-auto">
                               {isolatedWorktrees.map((wt) => {

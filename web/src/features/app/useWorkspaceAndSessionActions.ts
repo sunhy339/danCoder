@@ -38,7 +38,12 @@ export function useWorkspaceAndSessionActions({
   const folderDirsAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    const onRefreshWs = () => {
+      void refreshWorkspaces();
+    };
+    window.addEventListener("dc-workspaces-refresh", onRefreshWs);
     return () => {
+      window.removeEventListener("dc-workspaces-refresh", onRefreshWs);
       switchWsAbortRef.current?.abort();
       resumeAbortRef.current?.abort();
       folderDirsAbortRef.current?.abort();

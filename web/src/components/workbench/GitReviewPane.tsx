@@ -11,7 +11,8 @@ import {
   Rows2,
   Wand2,
 } from "lucide-react";
-import type { GitChange } from "../../types";
+import type { AppState, GitChange } from "../../types";
+import { chatStore } from "../../stores/chatStore";
 import { Dropdown } from "../Dropdown";
 import { DiffView } from "../MarkdownView";
 import { ConfirmModal, InlineFeedbackBanner } from "../ui/ConfirmModal";
@@ -56,6 +57,7 @@ export const GitReviewPane: React.FC<GitReviewPaneProps> = ({
   const [creatingBranch, setCreatingBranch] = useState(false);
   const [newBranchName, setNewBranchName] = useState("");
   const [branchBusy, setBranchBusy] = useState(false);
+  const [initingGit, setInitingGit] = useState(false);
 
   const loadGitMeta = useCallback(async () => {
     if (!isGitRepo) return;
@@ -131,11 +133,13 @@ export const GitReviewPane: React.FC<GitReviewPaneProps> = ({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ branch }),
       });
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; state?: AppState; error?: string };
       if (!res.ok) {
         setFeedback({ tone: "error", text: data.error || "切换分支失败" });
         return;
       }
+      if (data.state) chatStore.applyAuthoritativeState(data.state);
+      window.dispatchEvent(new Event("dc-workspaces-refresh"));
       setFeedback({ tone: "success", text: `已切换到分支 ${branch}` });
       await refreshAll();
     } catch (err) {
@@ -156,11 +160,13 @@ export const GitReviewPane: React.FC<GitReviewPaneProps> = ({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ branch: name }),
       });
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; state?: AppState; error?: string };
       if (!res.ok) {
         setFeedback({ tone: "error", text: data.error || "创建分支失败" });
         return;
       }
+      if (data.state) chatStore.applyAuthoritativeState(data.state);
+      window.dispatchEvent(new Event("dc-workspaces-refresh"));
       setNewBranchName("");
       setCreatingBranch(false);
       setFeedback({ tone: "success", text: `已创建并切换到分支 ${name}` });
@@ -169,6 +175,28 @@ export const GitReviewPane: React.FC<GitReviewPaneProps> = ({
       setFeedback({ tone: "error", text: `创建分支失败: ${(err as Error).message}` });
     } finally {
       setBranchBusy(false);
+    }
+  };
+
+  const initGitRepo = async () => {
+    if (initingGit) return;
+    setInitingGit(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/git/init", { method: "POST" });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; state?: AppState; error?: string };
+      if (!res.ok || !data.ok) {
+        setFeedback({ tone: "error", text: data.error || "初始化 Git 失败" });
+        return;
+      }
+      if (data.state) chatStore.applyAuthoritativeState(data.state);
+      window.dispatchEvent(new Event("dc-workspaces-refresh"));
+      setFeedback({ tone: "success", text: "已初始化 Git 仓库" });
+      await refreshAll();
+    } catch (err) {
+      setFeedback({ tone: "error", text: `初始化 Git 失败: ${(err as Error).message}` });
+    } finally {
+      setInitingGit(false);
     }
   };
 
@@ -467,8 +495,17 @@ export const GitReviewPane: React.FC<GitReviewPaneProps> = ({
                 <Loader2 className="h-5 w-5 animate-spin" />
               </div>
             ) : !isGitRepo ? (
-              <div className="rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] p-6 text-center text-[12px] text-[var(--dc-muted)]">
-                当前工作区不是 Git 仓库
+              <div className="rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] p-6 text-center space-y-2.5">
+                <div className="text-[12.5px] text-[var(--dc-muted)]">当前工作区尚未初始化 Git 仓库</div>
+                <button
+                  type="button"
+                  disabled={initingGit}
+                  onClick={() => void initGitRepo()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--dc-text)] px-3 py-1.5 text-[12px] font-medium text-[var(--dc-bg)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                >
+                  {initingGit ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <GitBranch className="h-3.5 w-3.5" />}
+                  <span>初始化 Git 仓库</span>
+                </button>
               </div>
             ) : reviewDiffs.length === 0 ? (
               <div className="rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] p-6 text-center text-[12px] text-[var(--dc-muted)]">
