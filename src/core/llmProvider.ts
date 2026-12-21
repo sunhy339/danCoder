@@ -9,6 +9,7 @@ import type {
   ToolCall,
 } from "../contracts/types.js";
 import { closeProviderReader, providerFetch, ProviderLimitError } from "./providerFetch.js";
+import { buildOpenAIChatMediaParts } from "./mediaHelper.js";
 import {
   ContextLengthExceededError,
   ProviderHTTPError,
@@ -204,11 +205,7 @@ export function toOpenAIMessages(stablePrefix: string, messages: ChatMessage[]):
         content: m.content,
       });
     } else if (m.role === "user" && m.images && m.images.length > 0) {
-      const parts: OpenAIContentPart[] = [{ type: "text", text: m.content }];
-      for (const img of m.images) {
-        parts.push({ type: "image_url", image_url: { url: img.dataUrl } });
-      }
-      out.push({ role: "user", content: parts });
+      out.push({ role: "user", content: [{ type: "text", text: m.content }, ...buildOpenAIChatMediaParts(m.images)] as unknown as OpenAIContentPart[] });
     } else {
       out.push({ role: m.role, content: m.content });
     }

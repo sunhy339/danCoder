@@ -7,6 +7,7 @@ import type {
   RiskLevel,
 } from "../contracts/types.js";
 import type { AgentEventBus } from "../core/eventBus.js";
+import { classifyMediaKind, extractBase64Data } from "../core/mediaHelper.js";
 
 export interface AcpPermissionOption {
   optionId: string;
@@ -81,21 +82,30 @@ export function buildAcpPromptBlocks(
 ): Array<Record<string, unknown>> {
   const cleanText = text.trim();
   const blocks: Array<Record<string, unknown>> = [];
+  const omittedNotes: string[] = [];
   if (images && images.length > 0) {
-    if (supportsImage) {
-      for (const img of images) {
-        const rawUrl = String(img.dataUrl || "").trim();
-        if (!rawUrl) continue;
-        const commaIdx = rawUrl.indexOf(",");
-        const data = commaIdx >= 0 ? rawUrl.slice(commaIdx + 1) : rawUrl;
-        const mimeType = img.mimeType || (/^data:([^;,]+)/i.exec(rawUrl)?.[1] ?? "image/png");
-        if (data) blocks.push({ type: "image", data, mimeType });
+    for (const item of images) {
+      const { base64, mimeType } = extractBase64Data(item.dataUrl, item.mimeType || "image/png");
+      if (!base64) continue;
+      const kind = classifyMediaKind(mimeType);
+      if (kind === "image") {
+        if (supportsImage) {
+          blocks.push({ type: "image", data: base64, mimeType });
+        } else {
+          omittedNotes.push(`image "${item.path}" (ACP runtime does not advertise image prompt support)`);
+        }
+      } else if (kind === "audio") {
+        blocks.push({ type: "audio", data: base64, mimeType });
+      } else {
+        blocks.push({
+          type: "resource",
+          resource: { uri: `file:///${(item.path || "attachment").replace(/^\/+/, "")}`, mimeType, blob: base64 },
+        });
       }
-      blocks.push({ type: "text", text: cleanText || "Describe or analyze the attached image(s)." });
-      return blocks;
     }
-    const suffix = `\n\n[Note: ${images.length} attached image(s) omitted because this ACP runtime does not advertise image prompt support.]`;
-    blocks.push({ type: "text", text: `${cleanText || "User sent image(s)."}${suffix}` });
+    const baseText = cleanText || "Describe or analyze the attached media.";
+    const noteSuffix = omittedNotes.length > 0 ? `\n\n[Note: omitted ${omittedNotes.join("; ")}.]` : "";
+    blocks.push({ type: "text", text: `${baseText}${noteSuffix}` });
     return blocks;
   }
   blocks.push({ type: "text", text: cleanText });

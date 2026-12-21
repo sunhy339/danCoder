@@ -499,6 +499,7 @@ export type AgentEvent =
       durationMs: number;
       truncatedRef?: string;
       diff?: string;
+      images?: string[];
     }
   | { type: "ask_approval"; request: ApprovalRequest; resolve: (decision: ApprovalDecision) => void }
   | {

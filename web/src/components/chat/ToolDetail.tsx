@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { TimelineItem } from '../../types';
+import { MediaAttachmentList } from './MediaAttachmentPreview';
 
 type Tool = Extract<TimelineItem, { kind: 'tool' }>;
 
@@ -19,8 +20,8 @@ export function ToolDetail({ item, children }: { item: Tool; children: (tool: To
     }).catch(() => { if (!request.signal.aborted) setFailed(true); });
     return () => request.abort();
   }, [url, attempt]);
-  if (!url) return children(item);
-  if (detail) return children({ ...item, ...detail });
+  if (!url) return <>{children(item)}<MediaAttachmentList items={item.images} compact /></>;
+  if (detail) return <>{children({ ...item, ...detail })}<MediaAttachmentList items={item.images} compact /></>;
   return <div className="text-xs text-zinc-500">
     <pre className="whitespace-pre-wrap break-all">{item.output}</pre>
     {failed ? <button onClick={() => { setFailed(false); retry(n => n + 1); }}>完整输出加载失败，点击重试</button> : '正在加载完整输出…'}

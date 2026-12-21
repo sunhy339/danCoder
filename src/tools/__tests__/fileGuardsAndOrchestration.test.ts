@@ -188,10 +188,14 @@ describe("Block 4: FileStateTracker, Ordered Partitioning & Lifecycle Hooks", ()
     expect(devRes.isError).toBe(true);
     expect(devRes.output).toContain("device file");
 
-    // Binary extension & NUL byte detection
+    // Supported multimodal image + binary extension & NUL byte detection
     const pngRes = await readTool.execute({ path: "pic.png" }, ctx);
-    expect(pngRes.isError).toBe(true);
-    expect(pngRes.output).toContain("binary file");
+    expect(pngRes.isError).toBeFalsy();
+    expect(pngRes.images?.[0]?.mimeType).toBe("image/png");
+    fs.writeFileSync(path.join(dir, "archive.zip"), Buffer.from([0x50, 0x4b, 0x03, 0x04]));
+    const zipRes = await readTool.execute({ path: "archive.zip" }, ctx);
+    expect(zipRes.isError).toBe(true);
+    expect(zipRes.output).toContain("binary file");
     const datRes = await readTool.execute({ path: "raw.dat" }, ctx);
     expect(datRes.isError).toBe(true);
     expect(datRes.output).toContain("NUL bytes");

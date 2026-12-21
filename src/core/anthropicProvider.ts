@@ -12,6 +12,7 @@ import {
   readChunkWithIdleTimeout,
 } from "./llmProvider.js";
 import { closeProviderReader, providerFetch } from "./providerFetch.js";
+import { buildAnthropicMediaBlocks } from "./mediaHelper.js";
 
 interface AnthropicMessage {
   role: "user" | "assistant";
@@ -54,15 +55,7 @@ function toAnthropicMessages(messages: ChatMessage[]): AnthropicMessage[] {
         out.push({ role: "user", content: [toolBlock] });
       }
     } else {
-      const blocks: Array<Record<string, unknown>> = [{ type: "text", text: m.content }];
-      for (const img of m.images ?? []) {
-        const commaIdx = img.dataUrl.indexOf(",");
-        const base64Data = commaIdx >= 0 ? img.dataUrl.slice(commaIdx + 1) : img.dataUrl;
-        blocks.push({
-          type: "image",
-          source: { type: "base64", media_type: img.mimeType, data: base64Data },
-        });
-      }
+      const blocks: Array<Record<string, unknown>> = [{ type: "text", text: m.content }, ...buildAnthropicMediaBlocks(m.images ?? [])];
       const prev = out[out.length - 1];
       if (prev && prev.role === "user") {
         prev.content.push(...blocks);

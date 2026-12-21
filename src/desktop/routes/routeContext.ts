@@ -1,5 +1,6 @@
 import http from "node:http";
 import type { AgentController } from "../../input/agentController.js";
+import { getMediaMaxBytes, isAllowedMediaMime } from "../../core/mediaHelper.js";
 import type { PtyManager } from "../ptyManager.js";
 import type { WorkspaceRegistry } from "../workspaceRegistry.js";
 import type { ImBotManager } from "../imBotManager.js";
@@ -25,10 +26,8 @@ export interface RouteContext {
   trackSseResponse?: (res: http.ServerResponse) => void;
 }
 
-const MAX_JSON_BODY_BYTES = 20 * 1024 * 1024; // 20 MB hard cap
-const ALLOWED_IMAGE_MIME = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"]);
-const MAX_SINGLE_IMAGE_CHARS = 7 * 1024 * 1024; // ~5 MB binary in base64
-const MAX_IMAGES_PER_TURN = 4;
+const MAX_JSON_BODY_BYTES = 28 * 1024 * 1024; // 28 MB hard cap for multimodal uploads
+const MAX_MEDIA_PER_TURN = 6;
 
 export class PayloadTooLargeError extends Error {
   readonly statusCode = 413;
@@ -44,15 +43,16 @@ export function validateImageAttachments(
   if (!Array.isArray(raw) || raw.length === 0) return undefined;
   const out: Array<{ path: string; mimeType: string; dataUrl: string }> = [];
   for (const item of raw) {
-    if (out.length >= MAX_IMAGES_PER_TURN) break;
+    if (out.length >= MAX_MEDIA_PER_TURN) break;
     if (!item || typeof item !== "object") continue;
     const rec = item as Record<string, unknown>;
     const mime = String(rec.mimeType ?? "").toLowerCase().trim();
     const dataUrl = String(rec.dataUrl ?? "").trim();
-    if (!ALLOWED_IMAGE_MIME.has(mime)) continue;
-    if (!dataUrl.startsWith("data:image/") || dataUrl.length > MAX_SINGLE_IMAGE_CHARS) continue;
+    if (!isAllowedMediaMime(mime)) continue;
+    const maxChars = Math.ceil((getMediaMaxBytes(mime) * 4) / 3) + 256;
+    if (!dataUrl.startsWith("data:") || !dataUrl.includes(";base64,") || dataUrl.length > maxChars) continue;
     out.push({
-      path: String(rec.path ?? "attached-image"),
+      path: String(rec.path ?? "attached-media"),
       mimeType: mime,
       dataUrl,
     });

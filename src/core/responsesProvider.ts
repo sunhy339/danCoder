@@ -12,6 +12,7 @@ import {
   readChunkWithIdleTimeout,
 } from "./llmProvider.js";
 import { closeProviderReader, providerFetch } from "./providerFetch.js";
+import { buildOpenAIResponsesMediaParts } from "./mediaHelper.js";
 
 export interface OpenAIResponsesProviderOptions {
   apiKey: string;
@@ -35,12 +36,7 @@ function toResponsesInput(messages: ChatMessage[]): Array<Record<string, unknown
         if (m.content) {
           content.push({ type: "input_text", text: m.content });
         }
-        for (const img of m.images) {
-          content.push({
-            type: "input_image",
-            image_url: img.dataUrl,
-          });
-        }
+        content.push(...buildOpenAIResponsesMediaParts(m.images));
         items.push({ role: "user", content });
       } else {
         items.push({ role: "user", content: m.content });

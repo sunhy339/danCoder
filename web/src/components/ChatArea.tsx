@@ -22,8 +22,8 @@ import {
 } from "lucide-react";
 import type { AppState, ImageChip, TimelineItem, WorkspaceEntry } from "../types";
 import { Dropdown, type DropdownOption } from "./Dropdown";
-import { ZoomableImage } from "./ui/ZoomableImage";
 import { ContextRing, EFFORT_OPTIONS, PermissionModePopover, SLASH_HINTS, fmtK } from "./chat/ComposerControls";
+import { ComposerMediaStrip } from "./chat/MediaAttachmentPreview";
 import { ComposerInput, type ComposerChipKind, type ComposerInputHandle } from "./chat/ComposerInput";
 import { MessageStream } from "./chat/MessageStream";
 import { WelcomeFooterPills } from "./chat/WelcomeEmptyState";
@@ -733,12 +733,15 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   const handleImageFiles = (files: FileList | null) => {
     if (!files) return;
     Array.from(files).forEach((file) => {
-      if (!file.type.startsWith("image/")) return;
+      const extMime: Record<string, string> = { ".pdf": "application/pdf", ".mp3": "audio/mpeg", ".wav": "audio/wav", ".ogg": "audio/ogg", ".m4a": "audio/mp4", ".flac": "audio/flac", ".mp4": "video/mp4", ".webm": "video/webm" };
+      const ext = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
+      const mime = file.type || extMime[ext] || "";
+      if (!mime.startsWith("image/") && mime !== "application/pdf" && !mime.startsWith("audio/") && !mime.startsWith("video/")) return;
       const reader = new FileReader();
       reader.onload = () => {
         setImages((prev) => [
           ...prev,
-          { path: file.name || `clip-${Date.now()}.png`, mimeType: file.type, dataUrl: String(reader.result) },
+          { path: file.name || `media-${Date.now()}`, mimeType: mime, dataUrl: String(reader.result) },
         ]);
       };
       reader.readAsDataURL(file);
@@ -977,36 +980,10 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                 acceptPopoverItem={acceptPopoverItem}
               />
             )}
-            {images.length > 0 && (
-              <div className="mb-2.5 flex flex-wrap gap-2">
-                {images.map((img, i) => (
-                  <div
-                    key={i}
-                    title={img.path}
-                    className="group relative h-16 w-16 shrink-0"
-                  >
-                    <ZoomableImage
-                      src={img.dataUrl}
-                      alt={img.path}
-                      hideHoverBadge
-                      wrapperClassName="h-full w-full block"
-                      className="h-full w-full rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] object-cover shadow-2xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setImages((prev) => prev.filter((_, idx) => idx !== i));
-                      }}
-                      title="移除图片"
-                      className="absolute -right-1.5 -top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-zinc-900/75 text-white shadow-sm transition-colors hover:bg-rose-500 cursor-pointer"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
+            <ComposerMediaStrip
+              items={images}
+              onRemove={(idx) => setImages((prev) => prev.filter((_, i) => i !== idx))}
+            />
 
             <MountedWorkflowStrip
               wfLiveRunning={wfLiveRunning}
@@ -1182,7 +1159,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="image/*"
+                    accept="image/*,application/pdf,audio/*,video/mp4,video/webm"
                     multiple
                     className="hidden"
                     onChange={(e) => {
@@ -1313,7 +1290,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                               className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-[13px] text-[var(--dc-text-1)] hover:bg-[var(--dc-surface-2)] transition-colors cursor-pointer"
                             >
                               <Paperclip className="h-4 w-4 text-[var(--dc-text-2)]" />
-                              <span>添加文件或图片</span>
+                              <span>添加图片 / PDF / 音视频</span>
                             </button>
                           </div>
 

@@ -275,6 +275,7 @@ export type TimelineItem =
       status: "running" | "ok" | "error";
       output: string;
       diff?: string;
+      images?: string[];
       detailUrl?: string;
       diffStats?: { added: number; removed: number };
       durationMs?: number;

@@ -7,6 +7,7 @@ import { interpretShellExitCode, resolveSafePath, resolveSafeReadPath } from "./
 import type { FileStateTracker } from "./fileStateTracker.js";
 import { checkMinifiedSourceGuard, formatStaticQualityDiagnostics } from "./codeQualityGuards.js";
 import { fastGlobFiles, fastGrepFiles } from "./fastSearch.js";
+import { detectMediaMimeFromPath, readMediaAttachmentFromFile } from "../core/mediaHelper.js";
 
 export interface BuiltinToolsOptions {
   /** Optional session-scoped file state & write-lock guard (read-before-edit, mtime/sha1 staleness, path locks). */
@@ -236,7 +237,7 @@ export function createBuiltinTools(options?: BuiltinToolsOptions): ToolDefinitio
   }> = {
     name: "read_file",
     description:
-      "Read a text file inside the workspace with optional 1-based line range (start_line, end_line).",
+      "Read a text file inside the workspace with optional 1-based line range (start_line, end_line), or directly inspect multimodal files (images .png/.jpg/.webp/.gif, .pdf documents, .mp3/.wav/.ogg/.m4a/.flac audio, and .mp4/.webm video).",
     readOnly: true,
     riskLevel: "safe",
     schema: z.object({
@@ -277,6 +278,15 @@ export function createBuiltinTools(options?: BuiltinToolsOptions): ToolDefinitio
         return { output: `Path is a directory, not a file: ${args.path}`, isError: true };
       }
       const ext = path.extname(abs).toLowerCase();
+      if (detectMediaMimeFromPath(abs)) {
+        const media = readMediaAttachmentFromFile(abs, args.path);
+        if (!media.ok) return { output: media.error, isError: true };
+        const kb = Math.max(1, Math.round(media.sizeBytes / 1024));
+        return {
+          output: `Loaded ${media.kind} file "${args.path}" (${media.attachment.mimeType}, ${kb} KB). Attached directly for multimodal inspection.`,
+          images: [media.attachment],
+        };
+      }
       if (BINARY_EXTENSIONS.has(ext)) {
         return {
           output: `Cannot read binary file "${args.path}" (${ext}). Use appropriate inspection tools instead.`,

@@ -613,9 +613,8 @@ export class ChatStore {
           const { startedAt } = it as { startedAt?: number };
           return {
             ...it,
-            status: ev.isError ? "error" : "ok",
-            output: ev.output || ev.summary || "",
-            diff: ev.diff,
+            status: ev.isError ? "error" : "ok", output: ev.output || ev.summary || "", diff: ev.diff,
+            ...(Array.isArray(ev.images) && ev.images.length > 0 ? { images: ev.images } : {}),
             durationMs: typeof ev.durationMs === "number" && ev.durationMs > 0
               ? ev.durationMs
               : startedAt ? Math.max(1, endNow - startedAt) : it.durationMs,

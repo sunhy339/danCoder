@@ -17,6 +17,7 @@ import type { AppState, CheckpointEntry, TimelineItem } from "../../types";
 import { useChatStore } from "../../stores/chatStore";
 import { StatusDot } from "../ui/Badge";
 import { ZoomableImage } from "../ui/ZoomableImage";
+import { MediaAttachmentList } from "./MediaAttachmentPreview";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { DiffView, MarkdownView } from "../MarkdownView";
 import { ActivityGroup } from "../ActivityGroup";
@@ -346,19 +347,10 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
           >
             <div className="max-w-[82%] rounded-2xl rounded-br-md bg-[var(--dc-bubble)] px-4 py-2.5 text-[14.5px] leading-relaxed text-zinc-900 whitespace-pre-wrap">
               {item.images && item.images.length > 0 ? (
-                <div className="mb-2 flex flex-wrap gap-2">
-                  {item.images.map((src, idx) => (
-                    <ZoomableImage
-                      key={idx}
-                      src={src}
-                      alt={`attachment-${idx}`}
-                      className="max-h-48 max-w-[240px] rounded-xl border border-[var(--dc-border)] object-contain bg-[var(--dc-surface)]"
-                    />
-                  ))}
-                </div>
+                <MediaAttachmentList items={item.images} />
               ) : item.imagesCount ? (
                 <div className="mb-1 font-mono text-[11px] text-zinc-500">
-                  [已附加 {item.imagesCount} 张图片]
+                  [已附加 {item.imagesCount} 个媒体文件]
                 </div>
               ) : null}
               <UserMessageContent text={item.text} onOpenFileTab={onOpenFileTab} />

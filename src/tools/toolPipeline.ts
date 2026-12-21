@@ -720,6 +720,7 @@ export class ToolPipeline implements ToolPipelineExecutor {
           durationMs: result.durationMs,
           truncatedRef: result.truncatedRef,
           diff: result.diff,
+          images: result.images && result.images.length > 0 ? result.images.slice(0, 4).map((i) => i.dataUrl) : undefined,
         });
       }
       return result;
