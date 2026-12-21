@@ -818,7 +818,8 @@ export class SubagentRunner {
             isError: true,
           };
         }
-        const readOnly = args.read_only ?? matchedRole?.readOnly ?? true;
+        const roleRequiresShellVerify = Boolean(matchedRole && matchedRole.readOnly === false && matchedRole.tools.some((t) => t.toLowerCase() === "run_shell") && matchedRole.disallowedTools?.some((t) => t.toLowerCase() === "write_file"));
+        const readOnly = roleRequiresShellVerify ? false : (args.read_only ?? matchedRole?.readOnly ?? true);
         const maxSteps = Math.min(args.max_steps ?? (readOnly ? 10 : 15), 25);
         const rawSlug = (args.name ?? "").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
         let agentId = rawSlug && rawSlug !== "team-lead" && rawSlug !== "coordinator" ? rawSlug : `sub_${crypto.randomBytes(3).toString("hex")}`;
