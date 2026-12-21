@@ -719,7 +719,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <span>设置</span>
         </button>
         <span className="rounded-md bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--dc-muted)]">
-          v0.2.18
+          v0.2.19
         </span>
       </div>
       <ConfirmModal
