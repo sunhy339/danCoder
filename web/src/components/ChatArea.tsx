@@ -42,6 +42,8 @@ import {
   useChatPlanFlow,
   useRuntimeModels,
   useSessionChatMeta,
+  useSessionEngine,
+  writeSessionEngine,
 } from "../features/chat";
 
 interface ChatAreaProps {
@@ -157,7 +159,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
   }
   const [workflowOptions, setWorkflowOptions] = useState<ChatWorkflowOption[]>([]);
   const [mountedWorkflow, setMountedWorkflow] = useState<ChatWorkflowOption | null>(null);
-  const [mountedAcpAgent, setMountedAcpAgent] = useState<{ id: string; name: string } | null>(null);
+  const sessionHasHistory = hasMessages || Boolean(state.sessions.find((s) => s.sessionId === state.sessionId)?.messageCount);
+  const [mountedAcpAgent, setMountedAcpAgent] = useSessionEngine(state.sessionId, sessionHasHistory);
   const runtimeModels = useRuntimeModels(mountedAcpAgent?.id);
   const experimentalWorkflows = useUIStore((s) => s.experimentalWorkflows);
   const [mountedWfInputs, setMountedWfInputs] = useState<Record<string, string>>({});
@@ -221,10 +224,12 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     const raw = (explicitText ?? input).trim();
     if (mountedAcpAgent && raw && !raw.startsWith("/")) {
       const sel = runtimeModels.getSelection();
+      writeSessionEngine(state.sessionId, mountedAcpAgent);
       setInput(""); setTextBeforeCaret(null); if (images.length > 0) setImages([]);
       onSend(raw, { agentTeam: false, acpEngine: { agentId: mountedAcpAgent.id, ...sel } });
       return;
     }
+    if (raw && !raw.startsWith("/")) writeSessionEngine(state.sessionId, null);
     if (mountedWorkflow && raw && !raw.startsWith("/")) {
       const pairs = Object.entries(mountedWfInputs)
         .filter(([, v]) => String(v ?? "").trim() !== "")

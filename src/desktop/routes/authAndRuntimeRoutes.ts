@@ -12,6 +12,7 @@ import {
   probeAllLocalRuntimes,
   saveLocalRuntimePrefs,
   type LocalRuntimeId,
+  type LocalRuntimeStatus,
 } from "../../extensions/localRuntimeAuth.js";
 import { saveUserProviderProfile, saveUserSettings } from "../../input/configLoader.js";
 import { openUrlSafely } from "../bridgeSecurity.js";
@@ -23,6 +24,29 @@ function isOfficialProviderId(raw: string): raw is OfficialAuthProviderId {
 
 function isLocalRuntimeId(raw: string): raw is LocalRuntimeId {
   return raw === "antigravity" || raw === "codex" || raw === "gemini";
+}
+
+const RUNTIMES_CACHE_TTL_MS = 60_000;
+let cachedRuntimes: { items: LocalRuntimeStatus[]; ts: number } | null = null;
+let inflightProbe: Promise<LocalRuntimeStatus[]> | null = null;
+
+async function getLocalRuntimes(connectedIds: Set<string>, forceRefresh = false): Promise<LocalRuntimeStatus[]> {
+  if (forceRefresh) cachedRuntimes = null;
+  if (cachedRuntimes && Date.now() - cachedRuntimes.ts < RUNTIMES_CACHE_TTL_MS) {
+    return cachedRuntimes.items.map((r) => ({ ...r, connected: connectedIds.has(r.id) }));
+  }
+  if (!inflightProbe) {
+    inflightProbe = probeAllLocalRuntimes(connectedIds)
+      .then((items) => {
+        cachedRuntimes = { items, ts: Date.now() };
+        return items;
+      })
+      .finally(() => {
+        inflightProbe = null;
+      });
+  }
+  const items = await inflightProbe;
+  return items.map((r) => ({ ...r, connected: connectedIds.has(r.id) }));
 }
 
 function openExternalBrowser(url: string): void {
@@ -190,7 +214,8 @@ export async function handleAuthAndRuntimeRoutes(ctx: RouteContext): Promise<boo
         .filter((a) => a.active)
         .map((a) => a.id),
     );
-    const runtimes = await probeAllLocalRuntimes(connectedIds);
+    const forceRefresh = pathname === "/api/runtimes/refresh" || method === "POST";
+    const runtimes = await getLocalRuntimes(connectedIds, forceRefresh);
     const prefs = loadLocalRuntimePrefs();
     sendJson(res, 200, { ok: true, runtimes, prefs });
     return true;
@@ -203,6 +228,7 @@ export async function handleAuthAndRuntimeRoutes(ctx: RouteContext): Promise<boo
       sendJson(res, 400, { error: `不支持的本地运行时: ${runtimeId}` });
       return true;
     }
+    cachedRuntimes = null;
     const result = launchLocalRuntimeLogin(runtimeId);
     sendJson(res, result.ok ? 200 : 500, result);
     return true;
@@ -222,7 +248,7 @@ export async function handleAuthAndRuntimeRoutes(ctx: RouteContext): Promise<boo
         .filter((a) => a.active)
         .map((a) => a.id),
     );
-    const runtimes = await probeAllLocalRuntimes(connectedIds);
+    const runtimes = await getLocalRuntimes(connectedIds, true);
     sendJson(res, 200, { ...result, runtimes });
     return true;
   }

@@ -1,11 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
-
-interface RuntimeOption {
-  id: string;
-  name: string;
-  installed: boolean;
-  loggedIn: boolean;
-}
+import {
+  fetchRuntimesShared,
+  readCachedRuntimesSnapshot,
+  resolvePreferredNewChatAgent,
+  updateCachedActiveChatEngine,
+  type RuntimeEntry,
+} from "./useRuntimeModels";
 
 interface EngineSwitcherBarProps {
   mountedAcpAgent: { id: string; name: string } | null;
@@ -18,36 +18,27 @@ export const EngineSwitcherBar: React.FC<EngineSwitcherBarProps> = ({
   onSelectAcpAgent,
   locked = false,
 }) => {
-  const [visible, setVisible] = useState(false);
-  const [readyRuntimes, setReadyRuntimes] = useState<RuntimeOption[]>([]);
+  const initialSnap = readCachedRuntimesSnapshot();
+  const initialReady = (initialSnap?.runtimes ?? []).filter((r) => r.installed && r.loggedIn);
+  const [visible, setVisible] = useState<boolean>(
+    Boolean(initialSnap?.prefs?.showEngineSwitcherInChat) && initialReady.length > 0,
+  );
+  const [readyRuntimes, setReadyRuntimes] = useState<RuntimeEntry[]>(initialReady);
   const restoredRef = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
-    const load = async () => {
-      try {
-        const res = await fetch("/api/runtimes");
-        const data = await res.json();
-        if (cancelled || !data.ok) return;
-        const show = Boolean(data.prefs?.showEngineSwitcherInChat);
-        const list = Array.isArray(data.runtimes)
-          ? (data.runtimes as RuntimeOption[]).filter((r) => r.installed && r.loggedIn)
-          : [];
-        setVisible(show && list.length > 0);
-        setReadyRuntimes(list);
-        if (!restoredRef.current && onSelectAcpAgent && !mountedAcpAgent && !locked) {
-          restoredRef.current = true;
-          const saved = String(data.prefs?.activeChatEngine || "");
-          if (saved && saved !== "dancoder") {
-            const hit = list.find((r) => r.id === saved);
-            if (hit) onSelectAcpAgent({ id: hit.id, name: hit.name });
-          }
-        }
-      } catch {
-        // ignore
+    void fetchRuntimesShared().then((snap) => {
+      if (cancelled || !snap) return;
+      const list = snap.runtimes.filter((r) => r.installed && r.loggedIn);
+      setVisible(Boolean(snap.prefs?.showEngineSwitcherInChat) && list.length > 0);
+      setReadyRuntimes(list);
+      if (!restoredRef.current && onSelectAcpAgent && !mountedAcpAgent && !locked) {
+        restoredRef.current = true;
+        const preferred = resolvePreferredNewChatAgent(snap);
+        if (preferred) onSelectAcpAgent(preferred);
       }
-    };
-    void load();
+    });
     return () => {
       cancelled = true;
     };
@@ -70,11 +61,13 @@ export const EngineSwitcherBar: React.FC<EngineSwitcherBarProps> = ({
   }
 
   const pick = (agent: { id: string; name: string } | null) => {
+    const nextId = agent ? agent.id : "dancoder";
     onSelectAcpAgent(agent);
+    updateCachedActiveChatEngine(nextId);
     void fetch("/api/runtimes/prefs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ activeChatEngine: agent ? agent.id : "dancoder" }),
+      body: JSON.stringify({ activeChatEngine: nextId }),
     }).catch(() => {});
   };
 
