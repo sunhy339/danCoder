@@ -16,6 +16,7 @@ export function renderMobileRuntimeScript(): string {
       let activeRtId = "dancoder";
       let rtModelId = "";
       let rtEffort = "high";
+      let sessionLocked = false;
       try { activeRtId = localStorage.getItem("dc_mobile_engine") || "dancoder"; } catch {}
 
       const enginePill = document.createElement("button");
@@ -36,12 +37,23 @@ export function renderMobileRuntimeScript(): string {
         return gs.find((g) => g.id === rtModelId) || gs[0] || null;
       };
 
+      function loadRtModelPrefs(rt) {
+        if (!rt) return;
+        try {
+          rtModelId = localStorage.getItem("dc_rt_model_" + rt.id) || "";
+          rtEffort = localStorage.getItem("dc_rt_effort_" + rt.id) || "high";
+        } catch {}
+        const g = getActiveGroup();
+        if (g) rtModelId = g.id;
+      }
+
       function syncEngineUi() {
         const rt = getActiveRt();
-        if (!readyRuntimes.length) { enginePill.style.display = "none"; return; }
+        if (!readyRuntimes.length && !rt) { enginePill.style.display = "none"; return; }
         enginePill.style.display = "";
         enginePill.classList.toggle("active", Boolean(rt));
-        enginePill.textContent = rt ? ("✦ " + rt.name) : "⚙ DanCoder";
+        enginePill.style.opacity = sessionLocked ? "0.78" : "";
+        enginePill.textContent = (rt ? ("✦ " + rt.name) : "⚙ DanCoder") + (sessionLocked ? " 🔒" : "");
         if (rt) {
           const g = getActiveGroup();
           if (g && modelTxt) modelTxt.textContent = g.name.length > 18 ? g.name.slice(0, 17) + "…" : g.name;
@@ -56,36 +68,58 @@ export function renderMobileRuntimeScript(): string {
           }
         } else {
           effortPillBtn.style.display = "";
-          if (typeof syncControlPills === "function" && appState) syncControlPills(appState);
+          if (typeof appState !== "undefined" && appState) {
+            const m = appState.model || "模型";
+            if (modelTxt) modelTxt.textContent = m.length > 20 ? m.slice(0, 19) + "…" : m;
+            if (effortTxt) effortTxt.textContent = appState.reasoningEffort || "medium";
+          }
         }
       }
 
-      function selectEngine(id) {
+      function selectEngine(id, persistGlobal) {
         activeRtId = id || "dancoder";
-        try { localStorage.setItem("dc_mobile_engine", activeRtId); } catch {}
-        const rt = getActiveRt();
-        if (rt) {
-          try {
-            rtModelId = localStorage.getItem("dc_rt_model_" + rt.id) || "";
-            rtEffort = localStorage.getItem("dc_rt_effort_" + rt.id) || "high";
-          } catch {}
-          const g = getActiveGroup();
-          if (g) rtModelId = g.id;
-        }
+        loadRtModelPrefs(getActiveRt());
         syncEngineUi();
-        fetch(withToken("/api/runtimes/prefs"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ activeChatEngine: activeRtId })
-        }).catch(() => {});
+        if (persistGlobal) {
+          try { localStorage.setItem("dc_mobile_engine", activeRtId); } catch {}
+          fetch(withToken("/api/runtimes/prefs"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ activeChatEngine: activeRtId })
+          }).catch(() => {});
+        }
       }
+
+      window.__dcSyncMobileSessionEngine = (st) => {
+        if (!st) return;
+        const curSess = Array.isArray(st.sessions) ? st.sessions.find((s) => s.sessionId === st.sessionId) : null;
+        const hasHistory = Boolean(
+          (Array.isArray(st.timeline) && st.timeline.length > 0) ||
+          (Array.isArray(st.recentMessages) && st.recentMessages.length > 0) ||
+          (curSess && curSess.messageCount > 0)
+        );
+        sessionLocked = hasHistory;
+        if (hasHistory) {
+          const sessEng = curSess && curSess.engine && curSess.engine !== "dancoder" ? curSess.engine : "dancoder";
+          selectEngine(sessEng, false);
+        } else {
+          let pref = "dancoder";
+          try { pref = localStorage.getItem("dc_mobile_engine") || "dancoder"; } catch {}
+          if (pref !== "dancoder" && !readyRuntimes.some((r) => r.id === pref)) pref = "dancoder";
+          selectEngine(pref, false);
+        }
+      };
 
       enginePill.onclick = () => {
+        if (sessionLocked) {
+          if (typeof showToast === "function") showToast("当前会话已绑定引擎，新建对话可切换");
+          return;
+        }
         const opts = [
           { value: "dancoder", label: "DanCoder", desc: "内置 DanCoder Harness" },
           ...readyRuntimes.map((r) => ({ value: r.id, label: r.name, desc: "本地 ACP · " + (r.models || []).length + " 个原生模型" }))
         ];
-        openPicker("切换对话引擎", opts, activeRtId, (v) => selectEngine(v));
+        openPicker("切换对话引擎", opts, activeRtId, (v) => selectEngine(v, true));
       };
 
       const origModelClick = modelPillBtn.onclick;
@@ -130,8 +164,12 @@ export function renderMobileRuntimeScript(): string {
         if (d.prefs && d.prefs.activeChatEngine && !localStorage.getItem("dc_mobile_engine")) {
           activeRtId = d.prefs.activeChatEngine;
         }
-        if (activeRtId !== "dancoder" && !readyRuntimes.some((r) => r.id === activeRtId)) activeRtId = "dancoder";
-        selectEngine(activeRtId);
+        if (typeof appState !== "undefined" && appState && typeof window.__dcSyncMobileSessionEngine === "function") {
+          window.__dcSyncMobileSessionEngine(appState);
+        } else {
+          if (activeRtId !== "dancoder" && !readyRuntimes.some((r) => r.id === activeRtId)) activeRtId = "dancoder";
+          selectEngine(activeRtId, false);
+        }
       }).catch(() => {});
     })();
   `;

@@ -69,7 +69,7 @@ import { BackgroundTaskManager } from "../extensions/backgroundTaskManager.js";
 import { RepoMapEngine } from "../extensions/repoMap.js";
 import { PersistentLspManager } from "../extensions/persistentLsp.js";
 import { createAcpHarnessManagerForController } from "./acpHarnessFactory.js";
-import { executeAcpChatTurn, handleEngineSlashCommand, type AcpChatEngineRequest } from "./acpChatTurn.js";
+import { executeAcpChatTurn, handleEngineSlashCommand, prepareAcpRetryPrompt, readPersistedSessionEngine, resolveAcpRetryEngine, type AcpChatEngineRequest } from "./acpChatTurn.js";
 import { buildSessionTimeline } from "./sessionTimelineBuilder.js";
 import {
   executeAcpSlashCommand,
@@ -1015,6 +1015,7 @@ export class AgentController {
     this.skillLoader.resetSessionActivations();
     this.hookEngine.clearSessionCommandRules();
     this.fileStateTracker.clear();
+    if (this.session.isPersisted()) { const eng = readPersistedSessionEngine(this.session.sessionDir); this.activeAcpEngine = eng ? { agentId: eng } : null; }
     const savedMode =
       this.sessionPermissionModes.get(targetId) ??
       this.readPersistedSessionMode(this.session.sessionDir) ??
@@ -2071,7 +2072,7 @@ export class AgentController {
     }
 
     // 3. Normal prompt (expand @file mentions)
-    if (this.activeAcpEngine) { await this.submitAcpTurn(trimmed, this.activeAcpEngine); return; }
+    if (this.activeAcpEngine) { await this.submitAcpTurn(trimmed, this.activeAcpEngine, extraImages); return; }
     await this.enqueueOrRunPrompt(trimmed, extraImages);
   }
 
@@ -2091,7 +2092,8 @@ export class AgentController {
   }
   getDoctorReport(): DoctorReport { return buildDoctorReport(this.doctorParams()); }
   getDoctorReportAsync(): Promise<DoctorReport> { return buildDoctorReportAsync(this.doctorParams()); }
-  async submitAcpTurn(userText: string, engine: AcpChatEngineRequest, images?: ImageAttachment[]): Promise<void> { if (this.running) { this.eventBus.emit({ type: "system_notice", level: "warn", message: "当前已有任务在运行中，请等待完成或先点击停止。" }); return; } await executeAcpChatTurn({ acpHarness: this.acpHarness, config: this.config, eventBus: this.eventBus, session: this.session, getCumulativeUsage: () => this.reactLoop.getCumulativeUsage(), getEstimatedContextTokens: () => this.getEstimatedContextTokens(), beginTurnLifecycle: () => { const sid = this.session.sessionId; this.draftSessions.delete(sid); this.clearPromptSuggestion(sid); this.running = true; this.activeTurnSessionId = sid; this.activeAbort = new AbortController(); return this.activeAbort; }, endTurnLifecycle: () => { this.activeAbort = null; this.running = false; this.activeTurnSessionId = null; }, onTurnFinished: (sid) => { this.scheduleAutoSessionTitle(sid, this.config.sessionsDir, this.provider); } }, userText, engine, images); }
+  getPersistedSessionEngine(): string | null { return readPersistedSessionEngine(this.session.sessionDir); }
+  async submitAcpTurn(userText: string, engine: AcpChatEngineRequest, images?: ImageAttachment[], options?: { skipAppendUserMessage?: boolean }): Promise<void> { if (this.running) { this.eventBus.emit({ type: "system_notice", level: "warn", message: "当前已有任务在运行中，请等待完成或先点击停止。" }); return; } await executeAcpChatTurn({ acpHarness: this.acpHarness, config: this.config, eventBus: this.eventBus, session: this.session, getCumulativeUsage: () => this.reactLoop.getCumulativeUsage(), getEstimatedContextTokens: () => this.getEstimatedContextTokens(), beginTurnLifecycle: () => { const sid = this.session.sessionId; this.draftSessions.delete(sid); this.clearPromptSuggestion(sid); this.running = true; this.activeTurnSessionId = sid; this.activeAbort = new AbortController(); return this.activeAbort; }, endTurnLifecycle: () => { this.activeAbort = null; this.running = false; this.activeTurnSessionId = null; }, onTurnFinished: (sid) => { this.scheduleAutoSessionTitle(sid, this.config.sessionsDir, this.provider); } }, userText, engine, images, options); }
   private runDoctorSummary(): string { return formatDoctorReport(this.getDoctorReport()); }
 
   private buildPreflightContext(promptText: string, alreadyAttached: string[]): string {
@@ -2410,34 +2412,24 @@ export class AgentController {
    *   last persisted user/tool message (preserving KV-cache prefix).
    * - mode="regenerate": also pops a trailing final assistant text reply before re-running.
    */
-  async retryLastTurn(mode: "continue" | "regenerate" = "continue"): Promise<{ ok: boolean; error?: string }> {
-    if (this.running) {
-      return { ok: false, error: "当前仍有任务在运行中，请等待完成或先停止后再重试。" };
-    }
+  async retryLastTurn(mode: "continue" | "regenerate" = "continue", acpEngine?: AcpChatEngineRequest | null): Promise<{ ok: boolean; error?: string }> {
+    if (this.running) return { ok: false, error: "当前仍有任务在运行中，请等待完成或先停止后再重试。" };
     await this.session.flush();
+    const resolvedAcp = resolveAcpRetryEngine(this.session.sessionDir, acpEngine, this.activeAcpEngine);
+    if (resolvedAcp) {
+      const prep = prepareAcpRetryPrompt(this.session, mode);
+      if (!prep) return { ok: false, error: "当前会话没有可重试的消息。" };
+      await this.submitAcpTurn(prep.text, resolvedAcp, prep.images, { skipAppendUserMessage: true });
+      return { ok: true };
+    }
     const records = this.session.getRecords();
     let newCount = records.length;
-
-    // Strip trailing notice records (e.g. previous 0-token error / stopped notices)
-    while (newCount > 1 && records[newCount - 1]?.type === "notice") {
-      newCount -= 1;
-    }
-
-    // For regenerate mode, also strip the last final assistant text message (no toolCalls)
+    while (newCount > 1 && records[newCount - 1]?.type === "notice") newCount -= 1;
     if (mode === "regenerate" && newCount > 1) {
       const tail = records[newCount - 1];
-      if (
-        tail?.type === "message" &&
-        tail.message.role === "assistant" &&
-        (!tail.message.toolCalls || tail.message.toolCalls.length === 0)
-      ) {
-        newCount -= 1;
-      }
+      if (tail?.type === "message" && tail.message.role === "assistant" && (!tail.message.toolCalls || tail.message.toolCalls.length === 0)) newCount -= 1;
     }
-
-    if (newCount < records.length) {
-      this.session.truncateToRecordCount(newCount);
-    }
+    if (newCount < records.length) this.session.truncateToRecordCount(newCount);
 
     const activeMessages = this.session.getActiveViewMessages();
     if (activeMessages.length === 0) {

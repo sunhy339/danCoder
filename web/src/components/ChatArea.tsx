@@ -67,7 +67,7 @@ interface ChatAreaProps {
   images: ImageChip[];
   setImages: React.Dispatch<React.SetStateAction<ImageChip[]>>;
   onSend: (text?: string, options?: { agentTeam?: boolean; acpEngine?: { agentId: string; model?: string; effort?: string } }) => void;
-  onRetry: (mode?: "continue" | "regenerate") => void;
+  onRetry: (mode?: "continue" | "regenerate", acpEngine?: { agentId: string; model?: string; effort?: string }) => void;
   onStop: () => void;
   onQuickCommand: (cmd: string) => void;
   onOpenSideChat?: () => void;
@@ -220,6 +220,19 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
     onReportError: (msg) => reportError(msg),
     onRefreshState: () => void refreshAuthoritativeState(),
   });
+
+  const handleSelectSessionAcpAgent = (agent: { id: string; name: string } | null) => {
+    setMountedAcpAgent(agent);
+    writeSessionEngine(state.sessionId, agent);
+  };
+
+  const triggerRetry = (mode?: "continue" | "regenerate") => {
+    if (mountedAcpAgent) {
+      onRetry(mode, { agentId: mountedAcpAgent.id, ...runtimeModels.getSelection() });
+      return;
+    }
+    onRetry(mode);
+  };
 
   const triggerComposerSend = (explicitText?: string) => {
     const raw = (explicitText ?? input).trim();
@@ -903,8 +916,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
           latestCheckpoint={latestCp}
           pendingApprovalCallIds={pendingApprovalCallIds}
           subagents={state.subagents}
-          onSend={(text) => onSend(text)}
-          onRetry={onRetry}
+          onSend={(text) => triggerComposerSend(text)}
+          onRetry={triggerRetry}
           onEditUserMessage={(text) => {
             setInput(text);
             setTextBeforeCaret(null);
@@ -993,8 +1006,8 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
               wfLiveProgress={wfLiveProgress}
               onOpenWorkflowPane={onOpenWorkflowPane}
               mountedAcpAgent={mountedAcpAgent}
-              onSelectAcpAgent={setMountedAcpAgent}
-              onClearAcpAgent={() => setMountedAcpAgent(null)}
+              onSelectAcpAgent={handleSelectSessionAcpAgent}
+              onClearAcpAgent={() => handleSelectSessionAcpAgent(null)}
               mountedWorkflow={mountedWorkflow}
               mountedStartFields={mountedStartFields}
               mountedWfInputs={mountedWfInputs}
@@ -1140,7 +1153,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
                     const sug = state.promptSuggestion?.trim();
                     if (!sug) return;
                     recordInputHistory(sug);
-                    onSend(sug, { agentTeam: agentTeamEnabled });
+                    triggerComposerSend(sug);
                   }}
                   title="点击直接发送此建议，或按 Tab 填入编辑"
                   className="inline-flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] transition-colors cursor-pointer"
@@ -1496,7 +1509,7 @@ export const ChatArea: React.FC<ChatAreaProps> = ({
             onCreateWorkspace={onCreateWorkspace}
             onQuickCommand={onQuickCommand}
             onError={reportError}
-            rightSlot={<EngineSwitcherBar mountedAcpAgent={mountedAcpAgent} onSelectAcpAgent={setMountedAcpAgent} locked={hasMessages} />}
+            rightSlot={<EngineSwitcherBar mountedAcpAgent={mountedAcpAgent} onSelectAcpAgent={handleSelectSessionAcpAgent} locked={sessionHasHistory} />}
           />
 
           {/* Empty-state Quick Pills & Recent Sessions (hidden while plan confirmation card is active) */}

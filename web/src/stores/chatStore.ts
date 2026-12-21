@@ -16,6 +16,7 @@ export interface QueuedSteerItem {
   sessionId?: string;
   text: string;
   images?: Array<{ path: string; mimeType: string; dataUrl: string }>;
+  agentTeam?: boolean; acpEngine?: { agentId: string; model?: string; effort?: string };
 }
 
 export interface SessionTabItem {

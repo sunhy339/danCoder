@@ -44,11 +44,9 @@ export const EngineSwitcherBar: React.FC<EngineSwitcherBarProps> = ({
     };
   }, []);
 
-  if (!visible || !onSelectAcpAgent || readyRuntimes.length === 0) return null;
-
-  const activeId = mountedAcpAgent?.id ?? "dancoder";
-
   if (locked) {
+    if (!mountedAcpAgent && (!visible || readyRuntimes.length === 0)) return null;
+    const activeId = mountedAcpAgent?.id ?? "dancoder";
     return (
       <span
         title="当前会话已绑定该引擎，新开对话可切换引擎"
@@ -59,6 +57,10 @@ export const EngineSwitcherBar: React.FC<EngineSwitcherBarProps> = ({
       </span>
     );
   }
+
+  if (!visible || !onSelectAcpAgent || readyRuntimes.length === 0) return null;
+
+  const activeId = mountedAcpAgent?.id ?? "dancoder";
 
   const pick = (agent: { id: string; name: string } | null) => {
     const nextId = agent ? agent.id : "dancoder";

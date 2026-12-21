@@ -15,6 +15,76 @@ export interface AcpChatEngineRequest {
   permissionMode?: string;
 }
 
+export function readPersistedSessionEngine(sessionDir: string): string | null {
+  try {
+    const p = path.join(sessionDir, "engine.txt");
+    if (!fs.existsSync(p)) return null;
+    const raw = fs.readFileSync(p, "utf8").trim().toLowerCase();
+    return raw && raw !== "dancoder" ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveAcpRetryEngine(
+  sessionDir: string,
+  requested?: AcpChatEngineRequest | null,
+  fallback?: AcpChatEngineRequest | null,
+): AcpChatEngineRequest | null {
+  if (requested?.agentId && requested.agentId !== "dancoder") return requested;
+  const persisted = readPersistedSessionEngine(sessionDir);
+  if (!persisted) return null;
+  return {
+    agentId: persisted,
+    model: fallback?.agentId === persisted ? fallback.model : undefined,
+    effort: fallback?.agentId === persisted ? fallback.effort : undefined,
+    permissionMode: fallback?.agentId === persisted ? fallback.permissionMode : undefined,
+  };
+}
+
+export function prepareAcpRetryPrompt(
+  session: SessionStore,
+  mode: "continue" | "regenerate",
+): { text: string; images?: ImageAttachment[] } | null {
+  const records = session.getRecords();
+  let newCount = records.length;
+
+  while (newCount > 1 && records[newCount - 1]?.type === "notice") {
+    newCount -= 1;
+  }
+
+  if (mode === "regenerate") {
+    while (newCount > 1) {
+      const tail = records[newCount - 1];
+      if (tail?.type === "notice") {
+        newCount -= 1;
+        continue;
+      }
+      if (tail?.type === "message" && (tail.message.role === "assistant" || tail.message.role === "tool")) {
+        newCount -= 1;
+        continue;
+      }
+      break;
+    }
+  }
+
+  if (newCount < records.length) {
+    session.truncateToRecordCount(newCount);
+  }
+
+  const activeMessages = session.getActiveViewMessages();
+  if (activeMessages.length === 0) return null;
+
+  const lastMsg = activeMessages[activeMessages.length - 1];
+  if (lastMsg?.role === "user") {
+    return {
+      text: lastMsg.content || "Describe the attached image(s).",
+      images: lastMsg.images,
+    };
+  }
+  return { text: "请接着上面的进度继续完成。" };
+}
+
 export function handleEngineSlashCommand(
   trimmed: string,
   current: AcpChatEngineRequest | null,
@@ -123,6 +193,7 @@ export async function executeAcpChatTurn(
   rawUserText: string,
   engine: AcpChatEngineRequest,
   images?: ImageAttachment[],
+  options?: { skipAppendUserMessage?: boolean },
 ): Promise<void> {
   const userText = rawUserText.trim();
   const hasImages = Boolean(images && images.length > 0);
@@ -207,12 +278,14 @@ export async function executeAcpChatTurn(
   };
 
   try {
-    await host.session.appendMessageAsync({
-      role: "user",
-      content: effectiveUserText,
-      ...(hasImages ? { images } : {}),
-      timestamp: Date.now(),
-    });
+    if (!options?.skipAppendUserMessage) {
+      await host.session.appendMessageAsync({
+        role: "user",
+        content: effectiveUserText,
+        ...(hasImages ? { images } : {}),
+        timestamp: Date.now(),
+      });
+    }
     try {
       fs.mkdirSync(host.session.sessionDir, { recursive: true });
       fs.writeFileSync(path.join(host.session.sessionDir, "engine.txt"), `${engine.agentId}\n`, "utf8");

@@ -345,7 +345,7 @@ export const App: React.FC = () => {
       // so editing/deleting queued items never leaks into the backend steer queue.
       setQueuedSteers((prev) => [
         ...prev,
-        { id: nextId(), sessionId: liveSessionId, text, images: imgs.length > 0 ? imgs : undefined },
+        { id: nextId(), sessionId: liveSessionId, text, images: imgs.length > 0 ? imgs : undefined, agentTeam: options?.agentTeam, acpEngine: options?.acpEngine },
       ]);
       return;
     }
@@ -390,46 +390,32 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleRetry = async (mode: "continue" | "regenerate" = "continue") => {
+  const handleRetry = async (mode: "continue" | "regenerate" = "continue", acpEngine?: { agentId: string; model?: string; effort?: string }) => {
     const liveSnap = chatStore.getSnapshot();
     const liveSessionId = liveSnap.appState?.sessionId ?? state?.sessionId;
     if (liveSnap.agentStatus.state !== "idle") return;
     setActiveView("chat");
     setTimeline((prev) => {
       const next = [...prev];
-      while (next.length > 0 && next[next.length - 1]?.kind === "notice") {
-        next.pop();
-      }
-      if (mode === "regenerate" && next.length > 0 && next[next.length - 1]?.kind === "assistant") {
-        next.pop();
+      while (next.length > 0 && next[next.length - 1]?.kind === "notice") next.pop();
+      if (mode === "regenerate") {
+        if (acpEngine) { while (next.length > 0 && next[next.length - 1]?.kind !== "user") next.pop(); }
+        else if (next.length > 0 && next[next.length - 1]?.kind === "assistant") next.pop();
       }
       return next;
     });
     chatStore.applyServerEvent({ type: "agent_status", state: "thinking", step: 1, sessionId: liveSessionId });
     try {
-      const res = await fetch("/api/retry", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mode }),
-      });
-      if (res.ok) {
-        void refreshWorkspaces();
-      } else {
+      const res = await fetch("/api/retry", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode, ...(acpEngine ? { acpEngine } : {}) }) });
+      if (res.ok) { void refreshWorkspaces(); }
+      else {
         const errData = (await res.json().catch(() => ({}))) as { error?: string };
         chatStore.applyServerEvent({ type: "agent_status", state: "idle", step: 0, sessionId: liveSessionId });
-        chatStore.applyServerEvent({
-          type: "error",
-          sessionId: liveSessionId,
-          message: errData.error || `重试失败 (HTTP ${res.status})`,
-        });
+        chatStore.applyServerEvent({ type: "error", sessionId: liveSessionId, message: errData.error || `重试失败 (HTTP ${res.status})` });
       }
     } catch (err) {
       chatStore.applyServerEvent({ type: "agent_status", state: "idle", step: 0, sessionId: liveSessionId });
-      chatStore.applyServerEvent({
-        type: "error",
-        sessionId: liveSessionId,
-        message: `无法连接到本地 DanCoder 服务: ${(err as Error).message}`,
-      });
+      chatStore.applyServerEvent({ type: "error", sessionId: liveSessionId, message: `无法连接到本地 DanCoder 服务: ${(err as Error).message}` });
     }
   };
 
@@ -442,7 +428,7 @@ export const App: React.FC = () => {
     const nextItem = queuedSteers.find((q) => !q.sessionId || q.sessionId === activeSid);
     if (!nextItem) return;
     setQueuedSteers((prev) => prev.filter((q) => q.id !== nextItem.id));
-    void handleSend(nextItem.text, { forceImmediate: true, images: nextItem.images });
+    void handleSend(nextItem.text, { forceImmediate: true, images: nextItem.images, agentTeam: nextItem.agentTeam, acpEngine: nextItem.acpEngine });
   }, [agentStatus.state, agentStatus.sessionId, state?.sessionId, queuedSteers]);
 
   const handleOpenFileTab = async (relPath: string) => {
@@ -940,11 +926,17 @@ export const App: React.FC = () => {
                           setQueuedSteers((prev) => prev.filter((q) => q.id !== id));
                         }}
                         onSteerNow={(id, text, imgs) => {
+                          const queuedItem = sessionQueuedSteers.find((q) => q.id === id);
                           setQueuedSteers((prev) => prev.filter((q) => q.id !== id));
                           const liveSnap = chatStore.getSnapshot();
                           const steerImgs = imgs ?? [];
                           if (liveSnap.agentStatus.state === "idle") {
-                            void handleSend(text, { forceImmediate: true, images: steerImgs });
+                            void handleSend(text, { forceImmediate: true, images: steerImgs, agentTeam: queuedItem?.agentTeam, acpEngine: queuedItem?.acpEngine });
+                            return;
+                          }
+                          if (queuedItem?.acpEngine) {
+                            setQueuedSteers((prev) => [queuedItem, ...prev.filter((q) => q.id !== id)]);
+                            void fetch("/api/interrupt", { method: "POST" });
                             return;
                           }
                           // Inject mid-turn without calling /api/interrupt: backend appends to steerQueue
@@ -980,7 +972,7 @@ export const App: React.FC = () => {
                         images={images}
                         setImages={setImages}
                         onSend={(t, opts) => void handleSend(t, opts)}
-                        onRetry={(mode) => void handleRetry(mode)}
+                        onRetry={(mode, acpEngine) => void handleRetry(mode, acpEngine)}
                         onStop={() => {
                           chatStore.markImmediateStop();
                           void fetch("/api/interrupt", { method: "POST" });

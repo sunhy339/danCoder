@@ -531,6 +531,7 @@ export function renderMobileH5Html(): string {
       modePillTxtEl.textContent = mode;
       modePillEl.className = "ctrl-pill" + (mode === "plan" ? " mode-plan" : mode === "auto-edit" ? " mode-auto" : "");
       syncTeamPill();
+      if (typeof window.__dcSyncMobileSessionEngine === "function") window.__dcSyncMobileSessionEngine(st);
     }
 
     function openPicker(title, items, currentValue, onSelect) {
