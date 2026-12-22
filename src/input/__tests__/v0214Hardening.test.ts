@@ -118,8 +118,11 @@ describe("v0.2.14 P0 #2: VerifierGate fail-closed & no cross-provider secret lea
 
     expect(parseVerifierVerdict("Build FAILED, NOT PASSED").passed).toBe(false);
     expect(parseVerifierVerdict("Cannot confirm PASSED because tests failed").passed).toBe(false);
-    expect(parseVerifierVerdict("VERIFIED — no blocking issues found.").passed).toBe(true);
-    expect(parseVerifierVerdict("PASSED: 0 failed tests and zero blocking issues.").passed).toBe(true);
+    // Strict JSON contract: prose PASS/VERIFIED must fail-closed as malformed
+    expect(parseVerifierVerdict("VERIFIED — no blocking issues found.").passed).toBe(false);
+    expect(parseVerifierVerdict("VERIFIED — no blocking issues found.").state).toBe("malformed");
+    expect(parseVerifierVerdict("PASSED: 0 failed tests and zero blocking issues.").passed).toBe(false);
+    expect(parseVerifierVerdict('{"passed":true,"summary":"0 failed tests","blockingIssues":[]}').passed).toBe(true);
   });
 });
 

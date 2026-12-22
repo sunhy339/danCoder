@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -8,16 +7,28 @@ import type {
   LLMProvider,
   ProviderProfile,
   ToolDefinition,
+  VerificationEvidence,
+  VerificationState,
 } from "../contracts/types.js";
 import { collectAssistantStep } from "../core/llmProvider.js";
+import {
+  collectWorkspaceDiffEvidence,
+  formatDiffCompletenessSummary,
+  type WorkspaceDiffEvidence,
+} from "../core/verificationEvidence.js";
+export { collectWorkspaceDiffEvidence };
 import { collectStaticQualityDiagnostics } from "../tools/codeQualityGuards.js";
 import { createWebSmokeTool, formatWebSmokeReport, runHeadlessWebSmoke } from "./webSmokeVerifier.js";
 
 export interface VerifierVerdict {
   passed: boolean;
+  state?: VerificationState;
+  reviewPassed?: boolean;
+  empiricalPassed?: boolean;
   summary: string;
   blockingIssues: string[];
   suggestions: string[];
+  evidence?: VerificationEvidence[];
   modelUsed?: string;
   providerUsed?: string;
 }
@@ -91,18 +102,19 @@ export function resolveVerifierTarget(
   return { provider, model, providerLabel };
 }
 
-const MAX_DIFF_CHARS = 20_000;
-const MAX_FILE_FALLBACK_CHARS = 4_800;
-
 /**
- * Parses a structured verification verdict from LLM output (Fail-Closed on empty/malformed output).
- * Supports raw JSON, fenced ```json blocks, and explicit pass/fail prose fallback.
+ * Parses a strict structured JSON verification verdict from LLM output (Fail-Closed).
+ * Accepts raw JSON or fenced ```json blocks with explicit boolean `passed`;
+ * free-form prose (even containing "PASS" / "LGTM" / "VERIFIED") fails closed as `malformed`.
  */
 export function parseVerifierVerdict(raw: string): VerifierVerdict {
   const trimmed = (raw || "").trim();
   if (!trimmed) {
     return {
       passed: false,
+      state: "malformed",
+      reviewPassed: false,
+      empiricalPassed: false,
       summary: "Independent Verifier returned empty output (fail-closed).",
       blockingIssues: ["Independent Verifier returned empty output; cannot confirm changes are defect-free."],
       suggestions: [],
@@ -118,6 +130,17 @@ export function parseVerifierVerdict(raw: string): VerifierVerdict {
     const jsonSlice = candidate.slice(firstBrace, lastBrace + 1);
     try {
       const obj = JSON.parse(jsonSlice) as Record<string, unknown>;
+      if (typeof obj.passed !== "boolean") {
+        return {
+          passed: false,
+          state: "malformed",
+          reviewPassed: false,
+          empiricalPassed: false,
+          summary: "Independent Verifier JSON is missing required boolean `passed` field (fail-closed).",
+          blockingIssues: ["Malformed verifier JSON: missing boolean `passed` field."],
+          suggestions: [],
+        };
+      }
       const blockingIssues = Array.isArray(obj.blockingIssues)
         ? obj.blockingIssues.map((x) => String(x ?? "").trim()).filter(Boolean)
         : Array.isArray(obj.issues)
@@ -126,136 +149,41 @@ export function parseVerifierVerdict(raw: string): VerifierVerdict {
       const suggestions = Array.isArray(obj.suggestions)
         ? obj.suggestions.map((x) => String(x ?? "").trim()).filter(Boolean)
         : [];
-      const explicitPassed = typeof obj.passed === "boolean" ? obj.passed : blockingIssues.length === 0;
-      // Enforce invariant: if blockingIssues is non-empty, verdict cannot claim passed=true
-      const passed = explicitPassed && blockingIssues.length === 0;
+      const passed = obj.passed && blockingIssues.length === 0;
       const summary =
         typeof obj.summary === "string" && obj.summary.trim()
           ? obj.summary.trim()
           : passed
-            ? "Independent verification passed."
+            ? "Independent review passed."
             : `Found ${blockingIssues.length} blocking issue(s).`;
-      return { passed, summary, blockingIssues, suggestions };
+      return {
+        passed,
+        state: passed ? "review_passed" : "blocked",
+        reviewPassed: passed,
+        empiricalPassed: false,
+        summary,
+        blockingIssues: passed ? [] : blockingIssues.length > 0 ? blockingIssues : [summary],
+        suggestions,
+      };
     } catch {
-      // Fall through to prose heuristics
+      // Fall through to fail-closed malformed verdict
     }
   }
 
-  // Fail-closed prose fallback: check ANY failure/negation signal BEFORE pass signals
-  const hasExplicitFail =
-    /\b((?<!\b(?:no|zero|0)\s+)(?:FAIL|FAILED|FAILURE|BLOCKING)|REJECTED|NOT\s+PASSED|NOT\s+VERIFIED|CANNOT\s+(?:CONFIRM|VERIFY|PASS)|UNVERIFIED)\b/i.test(
-      trimmed,
-    );
-  if (hasExplicitFail) {
-    const bullets = trimmed
-      .split(/\r?\n/)
-      .map((l) => l.replace(/^[-*\d.)\s]+/, "").trim())
-      .filter((l) => l.length > 8)
-      .slice(0, 5);
-    return {
-      passed: false,
-      summary: "Independent verifier flagged issues.",
-      blockingIssues: bullets.length > 0 ? bullets : [trimmed.slice(0, 240)],
-      suggestions: [],
-    };
-  }
-
-  const hasExplicitPass = /\b(PASSED|PASS|LGTM|VERIFIED|NO\s+(?:BLOCKING\s+)?ISSUES)\b/i.test(trimmed);
-  if (hasExplicitPass) {
-    return {
-      passed: true,
-      summary: trimmed.slice(0, 240),
-      blockingIssues: [],
-      suggestions: [],
-    };
-  }
-
+  const bullets = trimmed
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^[-*\d.)\s]+/, "").trim())
+    .filter((l) => l.length > 8)
+    .slice(0, 5);
   return {
     passed: false,
-    summary: "Independent Verifier returned unstructured output without an explicit pass verdict (fail-closed).",
-    blockingIssues: [`Unstructured Verifier output: ${trimmed.slice(0, 200)}`],
+    state: "malformed",
+    reviewPassed: false,
+    empiricalPassed: false,
+    summary: "Independent Verifier returned non-JSON output (fail-closed; prose PASS is not accepted).",
+    blockingIssues: bullets.length > 0 ? bullets : [`Malformed Verifier output: ${trimmed.slice(0, 200)}`],
     suggestions: [],
   };
-}
-
-function collectWorkspaceDiff(workspaceRoot: string, modifiedPaths: string[]): string {
-  const sections: string[] = [];
-  let total = 0;
-  let gitDiffText = "";
-
-  try {
-    const baseArgs = ["-c", "core.quotepath=false", "diff", "--unified=3"];
-    const pathArgs = modifiedPaths.length > 0 ? ["--", ...modifiedPaths.slice(0, 12)] : [];
-    const unstaged = execFileSync("git", [...baseArgs, ...pathArgs], {
-      cwd: workspaceRoot,
-      encoding: "utf8",
-      timeout: 5000,
-      maxBuffer: 1024 * 1024,
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    }).trim();
-    const staged = execFileSync("git", [...baseArgs, "--cached", ...pathArgs], {
-      cwd: workspaceRoot,
-      encoding: "utf8",
-      timeout: 5000,
-      maxBuffer: 1024 * 1024,
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    }).trim();
-    gitDiffText = [unstaged, staged].filter(Boolean).join("\n\n");
-    if (gitDiffText) {
-      const capped =
-        gitDiffText.length > MAX_DIFF_CHARS
-          ? `${gitDiffText.slice(0, MAX_DIFF_CHARS)}\n... [diff truncated]`
-          : gitDiffText;
-      sections.push(capped);
-      total += capped.length;
-    }
-  } catch {
-    // Non-git workspace or git unavailable: fall back to reading modified file excerpts directly
-  }
-
-  let candidatePaths = [...modifiedPaths];
-  if (candidatePaths.length === 0) {
-    try {
-      const untracked = execFileSync("git", ["-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard"], {
-        cwd: workspaceRoot,
-        encoding: "utf8",
-        timeout: 3000,
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
-      })
-        .split(/\r?\n/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      candidatePaths = untracked.slice(0, 8);
-    } catch {
-      // ignore
-    }
-  }
-
-  // Also include modified/untracked files that did not appear in `git diff`
-  for (const rel of candidatePaths.slice(0, 8)) {
-    if (total >= MAX_DIFF_CHARS) break;
-    const normRel = rel.replace(/\\/g, "/").replace(/^\.\//, "");
-    if (gitDiffText && (gitDiffText.includes(`b/${normRel}`) || gitDiffText.includes(`+++ b/${normRel}`))) {
-      continue;
-    }
-    const abs = path.isAbsolute(rel) ? rel : path.resolve(workspaceRoot, rel);
-    if (!fs.existsSync(abs)) continue;
-    try {
-      const content = fs.readFileSync(abs, "utf8");
-      const remaining = MAX_DIFF_CHARS - total;
-      if (remaining < 120) break;
-      const slice = content.slice(0, Math.min(MAX_FILE_FALLBACK_CHARS, remaining - 80));
-      const block = `--- New / Untracked File: ${rel} ---\n${slice}${content.length > slice.length ? "\n... [truncated]" : ""}`;
-      sections.push(block);
-      total += block.length;
-    } catch {
-      // ignore unreadable file
-    }
-  }
-  return sections.join("\n\n") || "(No diff or file excerpts available)";
 }
 
 function collectStaticFindingsSummary(workspaceRoot: string, modifiedPaths: string[]): string {
@@ -313,7 +241,12 @@ export function extractRecentTestEvidence(messages?: ChatMessage[]): string {
 export function buildVerifierPrompt(
   ctx: VerifierRunContext,
   diffText: string,
-  extraEvidence?: { staticFindings?: string; webSmokeReport?: string; recentTestEvidence?: string },
+  extraEvidence?: {
+    staticFindings?: string;
+    webSmokeReport?: string;
+    recentTestEvidence?: string;
+    diffEvidence?: WorkspaceDiffEvidence;
+  },
 ): string {
   return [
     "You are an independent, strictly read-only Verifier auditing another coding agent's changes.",
@@ -340,6 +273,9 @@ export function buildVerifierPrompt(
     extraEvidence?.webSmokeReport
       ? `\nHeadless Browser Smoke Evidence:\n${extraEvidence.webSmokeReport}`
       : "",
+    extraEvidence?.diffEvidence
+      ? `\n${formatDiffCompletenessSummary(extraEvidence.diffEvidence)}`
+      : "",
     `\nActual Workspace Diff / File Excerpts:\n\`\`\`diff\n${diffText}\n\`\`\``,
   ]
     .filter(Boolean)
@@ -359,39 +295,101 @@ export class VerifierGate {
     abortSignal?: AbortSignal,
     resolveProvider?: VerifierProviderResolver,
   ): Promise<VerifierVerdict> {
-    const diffText = collectWorkspaceDiff(ctx.workspaceRoot, ctx.modifiedPaths);
+    const diffEvidence = collectWorkspaceDiffEvidence(ctx.workspaceRoot, ctx.modifiedPaths);
     const staticFindings = collectStaticFindingsSummary(ctx.workspaceRoot, ctx.modifiedPaths);
     const recentTestEvidence = extractRecentTestEvidence(ctx.recentMessages);
+    const evidence: VerificationEvidence[] = [
+      {
+        kind: "model_review",
+        complete: diffEvidence.complete,
+        truncated: diffEvidence.truncated,
+        filesIncluded: diffEvidence.filesIncluded,
+        filesTotal: diffEvidence.filesTotal,
+        charsIncluded: diffEvidence.charsIncluded,
+        charsTotal: diffEvidence.charsTotal,
+        summary: diffEvidence.complete
+          ? `Inspected ${diffEvidence.filesIncluded}/${diffEvidence.filesTotal} file(s)`
+          : `Partial diff (${diffEvidence.filesIncluded}/${diffEvidence.filesTotal} files, ${diffEvidence.charsIncluded}/${diffEvidence.charsTotal} chars)`,
+      },
+    ];
     let webSmokeReport: string | undefined;
     let smokeImages: import("../contracts/types.js").ImageAttachment[] | undefined;
+    let smokeOk = false;
     if (ctx.smokeUrl) {
       const smoke = await runHeadlessWebSmoke({ url: ctx.smokeUrl, captureScreenshot: true });
       webSmokeReport = formatWebSmokeReport(smoke);
+      smokeOk = smoke.ok;
+      evidence.push({
+        kind: "browser_smoke",
+        complete: !smoke.error,
+        truncated: false,
+        summary: webSmokeReport.split("\n")[0] ?? "Headless smoke check",
+      });
       if (smoke.screenshot) smokeImages = [smoke.screenshot];
     }
-    const prompt = buildVerifierPrompt(ctx, diffText, {
+    const prompt = buildVerifierPrompt(ctx, diffEvidence.text, {
       staticFindings,
       webSmokeReport,
       recentTestEvidence,
+      diffEvidence,
     });
     const target = resolveVerifierTarget(config, provider, ctx.modelOverride, resolveProvider);
 
-    const step = await collectAssistantStep(
-      target.provider.stream({
-        model: target.model,
-        reasoningEffort: config.reasoningEffort === "none" ? "none" : "medium",
-        stablePrefix:
-          "You are DanCoder Independent Verifier. You strictly audit code diffs and any attached UI screenshots for correctness, dead controls, visual overlaps, and completeness and reply with JSON.",
-        messages: [{ role: "user", content: prompt, ...(smokeImages ? { images: smokeImages } : {}) }],
-        tools: [],
+    let stepText: string;
+    try {
+      const step = await collectAssistantStep(
+        target.provider.stream({
+          model: target.model,
+          reasoningEffort: config.reasoningEffort === "none" ? "none" : "medium",
+          stablePrefix:
+            "You are DanCoder Independent Verifier. You strictly audit code diffs and any attached UI screenshots for correctness, dead controls, visual overlaps, and completeness and reply with JSON.",
+          messages: [{ role: "user", content: prompt, ...(smokeImages ? { images: smokeImages } : {}) }],
+          tools: [],
+          abortSignal,
+        }),
+        {},
         abortSignal,
-      }),
-      {},
-      abortSignal,
-    );
+      );
+      stepText = step.text;
+    } catch (err) {
+      const isAbort = Boolean(abortSignal?.aborted);
+      const errMsg = err instanceof Error ? err.message : String(err);
+      return {
+        passed: false,
+        state: isAbort ? "aborted" : "unavailable",
+        reviewPassed: false,
+        empiricalPassed: false,
+        summary: isAbort
+          ? "Independent Verifier aborted before completing."
+          : `Independent Verifier unavailable: ${errMsg.slice(0, 180)}`,
+        blockingIssues: [isAbort ? "Verification aborted." : `Verifier execution failed: ${errMsg.slice(0, 200)}`],
+        suggestions: [],
+        evidence,
+        modelUsed: target.model,
+        providerUsed: target.providerLabel,
+      };
+    }
 
-    const verdict = parseVerifierVerdict(step.text);
-    return { ...verdict, modelUsed: target.model, providerUsed: target.providerLabel };
+    const verdict = parseVerifierVerdict(stepText);
+    const hasEmpiricalFail = Boolean(recentTestEvidence && /\(exit=[1-9]\d*\)/.test(recentTestEvidence));
+    const hasEmpiricalPass = Boolean(
+      (recentTestEvidence && /\(exit=0\)/.test(recentTestEvidence) && !hasEmpiricalFail) ||
+        (ctx.smokeUrl && smokeOk),
+    );
+    const finalState: VerificationState = !verdict.passed
+      ? (verdict.state ?? "blocked")
+      : hasEmpiricalPass
+        ? "empirical_passed"
+        : "review_passed";
+    return {
+      ...verdict,
+      state: finalState,
+      reviewPassed: verdict.passed,
+      empiricalPassed: verdict.passed && hasEmpiricalPass,
+      evidence,
+      modelUsed: target.model,
+      providerUsed: target.providerLabel,
+    };
   }
 
   createTool(deps: {

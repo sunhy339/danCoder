@@ -301,8 +301,11 @@ describe("Systemic Anti-Laziness & Polyglot Verification Gates (v0.2.9)", () => 
 
   it("enforces fail-closed VerifierGate parsing and GoalRunner verifier error handling", async () => {
     expect(parseVerifierVerdict("").passed).toBe(false);
+    expect(parseVerifierVerdict("").state).toBe("malformed");
     expect(parseVerifierVerdict("I reviewed the diff briefly.").passed).toBe(false);
-    expect(parseVerifierVerdict("PASSED: all requirements verified.").passed).toBe(true);
+    expect(parseVerifierVerdict("PASSED: all requirements verified.").passed).toBe(false);
+    expect(parseVerifierVerdict("PASSED: all requirements verified.").state).toBe("malformed");
+    expect(parseVerifierVerdict('{"passed":true,"summary":"all requirements verified","blockingIssues":[]}').passed).toBe(true);
 
     const ws = makeTmpDir("dc-goal-failclosed-");
     const runner = new GoalRunner(ws);

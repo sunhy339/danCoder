@@ -6,7 +6,11 @@ import { budgetTextValue } from "./templateResolver.js";
 export interface WorkspaceGitSnapshot {
   branch: string;
   changedFiles: string[];
+  changedFilesTotal?: number;
   diff: string;
+  diffTruncated?: boolean;
+  complete: boolean;
+  error?: string;
   fileSignatures: Map<string, string>;
 }
 
@@ -28,12 +32,14 @@ export function getWorkspaceGitSnapshot(cwd: string): WorkspaceGitSnapshot {
     });
     const fileSignatures = new Map<string, string>();
     const changedFiles: string[] = [];
+    let changedFilesTotal = 0;
     for (const rawLine of statusRaw.split(/\r?\n/)) {
       const line = rawLine.trimEnd();
       if (!line.trim()) continue;
       const statusCode = line.slice(0, 2);
       const fileRel = line.replace(/^\s*[MADRCU?!]{1,2}\s+/, "").trim().replace(/^"|"$/g, "");
       if (!fileRel) continue;
+      changedFilesTotal += 1;
       if (changedFiles.length < 60) changedFiles.push(fileRel);
       let statSig = "";
       try {
@@ -45,6 +51,7 @@ export function getWorkspaceGitSnapshot(cwd: string): WorkspaceGitSnapshot {
       fileSignatures.set(fileRel, `${statusCode}|${statSig}`);
     }
     let diff = "";
+    let diffTruncated = false;
     if (changedFiles.length > 0) {
       const rawDiff = execFileSync("git", ["diff", "--no-color"], {
         cwd,
@@ -54,11 +61,29 @@ export function getWorkspaceGitSnapshot(cwd: string): WorkspaceGitSnapshot {
         stdio: ["ignore", "pipe", "ignore"],
         windowsHide: true,
       });
-      diff = rawDiff.length > 12_000 ? budgetTextValue(rawDiff, 12_000) : rawDiff;
+      diffTruncated = rawDiff.length > 12_000;
+      diff = diffTruncated ? budgetTextValue(rawDiff, 12_000) : rawDiff;
     }
-    return { branch, changedFiles, diff, fileSignatures };
-  } catch {
-    return { branch: "", changedFiles: [], diff: "", fileSignatures: new Map() };
+    return {
+      branch,
+      changedFiles,
+      changedFilesTotal,
+      diff,
+      diffTruncated,
+      complete: !diffTruncated && changedFilesTotal === changedFiles.length,
+      fileSignatures,
+    };
+  } catch (err) {
+    return {
+      branch: "",
+      changedFiles: [],
+      changedFilesTotal: 0,
+      diff: "",
+      diffTruncated: false,
+      complete: false,
+      error: err instanceof Error ? err.message : String(err),
+      fileSignatures: new Map(),
+    };
   }
 }
 

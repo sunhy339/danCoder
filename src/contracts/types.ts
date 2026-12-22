@@ -477,6 +477,18 @@ export interface PlanState {
   updatedAt: number;
 }
 
+import type { VerificationEvidence, VerificationState } from "./verificationTypes.js";
+export type {
+  CommandDecision,
+  CommandExecutionRequest,
+  CommandExecutionResult,
+  CommandSource,
+  VerificationEvidence,
+  VerificationEvidenceKind,
+  VerificationGateResult,
+  VerificationState,
+} from "./verificationTypes.js";
+
 export type AgentEvent =
   | { type: "turn_start"; turnId: string; userText: string }
   | { type: "thinking_delta"; delta: string }
@@ -534,7 +546,15 @@ export type AgentEvent =
   | { type: "session_title_updated"; sessionId: string; title: string }
   | { type: "system_notice"; level: "info" | "warn" | "error"; message: string }
   | { type: "step_usage"; usage: TokenUsage; cumulative: TokenUsage }
-  | { type: "turn_end"; turnId: string; finalText: string; usage: TokenUsage; aborted: boolean }
+  | {
+      type: "turn_end";
+      turnId: string;
+      finalText: string;
+      usage: TokenUsage;
+      aborted: boolean;
+      verificationState?: VerificationState;
+      verificationEvidence?: VerificationEvidence[];
+    }
   | { type: "error"; message: string; recoverable: boolean }
   | { type: "workflow_progress"; event: Record<string, unknown> }
   | {

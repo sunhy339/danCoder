@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildVerifierPrompt, parseVerifierVerdict, VerifierGate } from "../verifierGate.js";
+import { buildVerifierPrompt, collectWorkspaceDiffEvidence, parseVerifierVerdict, VerifierGate } from "../verifierGate.js";
 import { ReActLoop } from "../../core/reactLoop.js";
 import { ContextManager } from "../../core/contextManager.js";
 import { SessionStore } from "../../core/sessionStore.js";
@@ -53,7 +53,53 @@ describe("Block 10: Independent Read-Only Verifier Gate", () => {
 
     const proseFail = parseVerifierVerdict("FAILED:\n- Forgot to export helper function\n- Missing null check");
     expect(proseFail.passed).toBe(false);
+    expect(proseFail.state).toBe("malformed");
     expect(proseFail.blockingIssues.length).toBeGreaterThanOrEqual(1);
+
+    // Strict fail-closed contract: bare prose PASS/LGTM and JSON missing boolean `passed` fail closed
+    expect(parseVerifierVerdict("PASS").passed).toBe(false);
+    expect(parseVerifierVerdict("PASS").state).toBe("malformed");
+    expect(parseVerifierVerdict("LGTM").passed).toBe(false);
+    expect(parseVerifierVerdict('{"summary":"no passed key","blockingIssues":[]}').passed).toBe(false);
+    expect(parseVerifierVerdict('{"summary":"no passed key","blockingIssues":[]}').state).toBe("malformed");
+  });
+
+  it("returns unavailable when verifier provider throws and surfaces diff truncation metadata", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-vgate-unavail-"));
+    try {
+      fs.writeFileSync(path.join(tmpDir, "big.ts"), "export const x = 1;\n".repeat(400), "utf8");
+      const diffEv = collectWorkspaceDiffEvidence(tmpDir, ["big.ts"]);
+      expect(diffEv.truncated).toBe(true);
+      expect(diffEv.complete).toBe(false);
+      expect(diffEv.filesIncluded).toBe(1);
+      expect(diffEv.filesTotal).toBe(1);
+
+      const prompt = buildVerifierPrompt(
+        { workspaceRoot: tmpDir, userGoal: "Check big file", modifiedPaths: ["big.ts"] },
+        diffEv.text,
+        { diffEvidence: diffEv },
+      );
+      expect(prompt).toContain("complete: false");
+      expect(prompt).toContain("files included: 1/1");
+
+      const failingProvider: LLMProvider = {
+        name: "broken-verifier",
+        async *stream(): AsyncIterable<StreamChunk> {
+          throw new Error("503 upstream verifier offline");
+        },
+      };
+      const gate = new VerifierGate();
+      const verdict = await gate.verify(makeConfig(tmpDir), failingProvider, {
+        workspaceRoot: tmpDir,
+        userGoal: "Verify big.ts",
+        modifiedPaths: ["big.ts"],
+      });
+      expect(verdict.passed).toBe(false);
+      expect(verdict.state).toBe("unavailable");
+      expect(verdict.summary).toContain("unavailable");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 
   it("builds structured audit prompts and executes verify_work via fastModel", async () => {

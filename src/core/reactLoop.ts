@@ -8,6 +8,8 @@ import type {
   ToolCall,
   ToolCallBatch,
   ToolResultBatch,
+  VerificationEvidence,
+  VerificationState,
 } from "../contracts/types.js";
 import type { AgentEventBus } from "./eventBus.js";
 import {
@@ -32,6 +34,7 @@ import { enforceBatchToolResultBudget } from "../tools/outputGuard.js";
 import { normalizeToolArguments, resolveCanonicalToolName } from "../tools/toolCallAdapter.js";
 import { createTurnBudgetTracker, evaluateTurnTokenBudget } from "./tokenBudget.js";
 import { estimateUsageCostUsd } from "./costEstimator.js";
+import { deriveTurnVerificationState, makeCommandEvidence } from "./verificationEvidence.js";
 import {
   buildHardVerificationGateReminder, buildUiBrowserGateReminder, detectShellCodeEdits, isBrowserVerificationTool, isFrontendUiFilePath,
   isGenuineHandbackToUser, isTrackedCodeFilePath, isVerificationToolResult, needsUiBrowserVerification, snapshotGitDirtyFiles,
@@ -242,6 +245,8 @@ export class ReActLoop {
     usage: TokenUsage;
     transitions: LoopTransitionReason[];
     usedFallbackModel?: string;
+    verificationState?: VerificationState;
+    verificationEvidence?: VerificationEvidence[];
   }> {
     const turnId = `turn_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`;
     this.eventBus.emit({ type: "turn_start", turnId, userText });
@@ -285,8 +290,9 @@ export class ReActLoop {
     let doomLoopWarned = false;
     let codeFilesModified = false;
     const modifiedCodePaths = new Set<string>();
-    let verifiedAfterEdit = false; let uiBrowserVerified = false;
-    let verificationNudgeCount = 0; let uiBrowserGateNudged = false;
+    let verifiedAfterEdit = false; let uiBrowserVerified = false; let empiricalPassed = false;
+    let verificationNudgeCount = 0; let uiBrowserGateNudged = false; let verifierState: VerificationState | undefined;
+    const verificationEvidence: VerificationEvidence[] = [];
     let gitDirtyBaseline: Set<string> | null | undefined;
     let planCompletionNudged = false; let verifierGateRan = false; let stepBudgetWarned = false;
     let lastContextTokens = 0;
@@ -770,7 +776,8 @@ export class ReActLoop {
               try {
                 const sensor = await this.runAutoVerificationSensor([...modifiedCodePaths], abortSignal);
                 if (sensor.ran && sensor.passed) {
-                  verifiedAfterEdit = true;
+                  verifiedAfterEdit = true; empiricalPassed = true;
+                  verificationEvidence.push(makeCommandEvidence(sensor.command ?? "verify", 0, sensor.output ?? "passed"));
                   this.eventBus.emit({ type: "system_notice", level: "info", message: `自动验证通过（${sensor.command}），未消耗额外模型轮次。` });
                 } else if (sensor.ran && !sensor.passed) {
                   verificationNudgeCount += 1; transitions.push("verification_gate");
@@ -853,39 +860,30 @@ export class ReActLoop {
                 level: "info",
                 message: `独立只读 Verifier 正在核查 ${modifiedCodePaths.size} 个改动文件...`,
               });
-              const verdict = await this.runIndependentVerifier(
-                userText,
-                [...modifiedCodePaths],
-                stepResult.text,
-                abortSignal,
-              );
-              if (!verdict.passed && verdict.blockingIssues.length > 0) {
+              const verdict = await this.runIndependentVerifier(userText, [...modifiedCodePaths], stepResult.text, abortSignal);
+              const verdictState = (verdict as { state?: VerificationState }).state;
+              const verdictEv = (verdict as { evidence?: VerificationEvidence[] }).evidence;
+              if (Array.isArray(verdictEv)) verificationEvidence.push(...verdictEv);
+              if (!verdict.passed) {
+                verifierState = verdictState ?? "blocked";
                 transitions.push("independent_verifier_gate");
-                const issueList = verdict.blockingIssues.map((iss) => `- ${iss}`).join("\n");
-                await session.appendMessageAsync({
-                  role: "user",
-                  content: `<system-reminder>Independent Verifier Gate FAILED (${verdict.summary}):\n${issueList}\nFix all blocking issues above and re-verify before giving your final answer.</system-reminder>`,
-                });
-                this.eventBus.emit({
-                  type: "system_notice",
-                  level: "warn",
-                  message: `独立验收发现 ${verdict.blockingIssues.length} 项阻断问题：${verdict.summary}`,
-                });
-                continue;
+                if (verifierState === "unavailable" || verifierState === "aborted") {
+                  this.eventBus.emit({ type: "system_notice", level: "warn", message: `独立验收不可用（${verdict.summary}），未通过独立验收。` });
+                } else {
+                  const issueList = (verdict.blockingIssues.length > 0 ? verdict.blockingIssues : [verdict.summary]).map((iss) => `- ${iss}`).join("\n");
+                  await session.appendMessageAsync({ role: "user", content: `<system-reminder>Independent Verifier Gate FAILED (${verdict.summary}):\n${issueList}\nFix all blocking issues above and re-verify before giving your final answer.</system-reminder>` });
+                  this.eventBus.emit({ type: "system_notice", level: "warn", message: `独立验收发现 ${verdict.blockingIssues.length} 项阻断问题：${verdict.summary}` });
+                  continue;
+                }
+              } else {
+                verifierState = verdictState ?? "review_passed";
+                this.eventBus.emit({ type: "system_notice", level: "info", message: `独立验收通过：${verdict.summary}` });
               }
-              this.eventBus.emit({
-                type: "system_notice",
-                level: "info",
-                message: `独立验收通过：${verdict.summary}`,
-              });
             } catch (error) {
               if (error instanceof SessionWriteError) throw error;
               const errMsg = error instanceof Error ? error.message : String(error);
-              this.eventBus.emit({
-                type: "system_notice",
-                level: "warn",
-                message: `独立验收未能执行（${errMsg.slice(0, 180)}），本次改动尚未通过独立验收，请检查 verifierModel/verifierProvider 或人工复核。`,
-              });
+              verifierState = abortSignal.aborted ? "aborted" : "unavailable";
+              this.eventBus.emit({ type: "system_notice", level: "warn", message: `独立验收未能执行（${errMsg.slice(0, 180)}），本次改动尚未通过独立验收（状态：${verifierState}）。` });
               transitions.push("independent_verifier_gate");
             }
           }
@@ -1131,6 +1129,10 @@ export class ReActLoop {
             }
           } else if (isVerificationToolResult(res.toolName, args, Boolean(res.isError))) {
             verifiedAfterEdit = true;
+            if (res.toolName === "run_shell" || res.toolName === "web_smoke_check" || res.toolName === "web_browser_snapshot" || res.toolName === "web_browser_act") {
+              empiricalPassed = true;
+              verificationEvidence.push(makeCommandEvidence(res.toolName === "run_shell" ? String(args.command ?? "run_shell") : res.toolName, 0, (res.content || "passed").slice(0, 180)));
+            }
             if (isBrowserVerificationTool(res.toolName, args, Boolean(res.isError))) uiBrowserVerified = true;
           } else if (res.toolName === "run_shell" && !res.isError && gitDirtyBaseline !== undefined) {
             const shellDiff = detectShellCodeEdits(this.config.workspaceRoot, gitDirtyBaseline);
@@ -1237,21 +1239,15 @@ export class ReActLoop {
     }
 
     this.emitStatus("idle", step, lastContextTokens, activeModelOverride);
-    this.eventBus.emit({
-      type: "turn_end",
-      turnId,
-      finalText,
-      usage: this.getCumulativeUsage(),
+    const finalVerificationState = deriveTurnVerificationState({
+      codeFilesModified,
       aborted,
+      empiricalPassed,
+      reminderExhausted: codeFilesModified && !verifiedAfterEdit && verificationNudgeCount >= 2,
+      verifierState,
     });
-
-    return {
-      finalText,
-      aborted,
-      usage: this.getCumulativeUsage(),
-      transitions,
-      usedFallbackModel,
-    };
+    this.eventBus.emit({ type: "turn_end", turnId, finalText, usage: this.getCumulativeUsage(), aborted, verificationState: finalVerificationState, verificationEvidence });
+    return { finalText, aborted, usage: this.getCumulativeUsage(), transitions, usedFallbackModel, verificationState: finalVerificationState, verificationEvidence };
   }
 
   private persistSyntheticAbortedResults(session: SessionStore, calls: ToolCall[]): Promise<void> {
