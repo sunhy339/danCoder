@@ -29,7 +29,12 @@ describe("HeadlessBrowserSession @eN ref resolution and clickable-card E2E", () 
   </style>
 </head>
 <body>
-  <button id="new-btn">新建任务</button>
+  <button id="new-btn" onclick="document.getElementById('status-msg').textContent='clicked'">新建任务</button>
+  <button id="dead-btn">工作区设置</button>
+  <form onsubmit="event.preventDefault(); document.getElementById('status-msg').textContent='submitted'">
+    <button id="submit-btn" type="submit">保存</button>
+  </form>
+  <div id="status-msg"></div>
   <article class="card" id="task-card">SB-10 验证详情抽屉与实时评论联动</article>
   <div id="drawer" class="hidden">
     <span id="drawer-title"></span>
@@ -74,6 +79,26 @@ describe("HeadlessBrowserSession @eN ref resolution and clickable-card E2E", () 
       expect(snap1.isError).toBeFalsy();
       expect(snap1.output).toContain("新建任务");
       expect(snap1.output).toContain("SB-10 验证详情抽屉与实时评论联动");
+      // Dead button with no handler is flagged [no-handler?], while onclick & form submit buttons are not
+      expect(snap1.output).toMatch(/- @e\d+ \[button\] "工作区设置" \[no-handler\?\]/);
+      expect(snap1.output).not.toMatch(/"新建任务" \[no-handler\?\]/);
+      expect(snap1.output).not.toMatch(/"保存" \[no-handler\?\]/);
+
+      const deadMatch = /- (@e\d+) \[button\] "工作区设置" \[no-handler\?\]/.exec(snap1.output);
+      expect(deadMatch).not.toBeNull();
+      const deadClick = await actTool!.execute(
+        { steps: [{ action: "click", ref: deadMatch![1]! }], screenshot: false },
+        ctx,
+      );
+      expect(deadClick.output).toContain("NO-OP CLICK");
+
+      const wiredMatch = /- (@e\d+) \[button\] "新建任务"/.exec(snap1.output);
+      expect(wiredMatch).not.toBeNull();
+      const wiredClick = await actTool!.execute(
+        { steps: [{ action: "click", ref: wiredMatch![1]! }], screenshot: false },
+        ctx,
+      );
+      expect(wiredClick.output).not.toContain("NO-OP CLICK");
 
       const cardMatch = /- (@e\d+) \[clickable\] "SB-10 验证详情抽屉与实时评论联动"/.exec(snap1.output);
       expect(cardMatch).not.toBeNull();

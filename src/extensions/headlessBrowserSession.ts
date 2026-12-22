@@ -30,6 +30,18 @@ interface FailedHttp {
   url: string;
 }
 
+interface PageEffectFingerprint {
+  url: string;
+  textHash: number;
+  domCount: number;
+  openOverlays: number;
+  inputHash: number;
+  activeEditable: boolean;
+  activeSig: string;
+  requestCount: number;
+  errCount: number;
+}
+
 async function launchHeadlessBrowser(): Promise<import("playwright-core").Browser> {
   const { chromium } = await import("playwright-core");
   const channels: Array<"msedge" | "chrome" | undefined> =
@@ -69,6 +81,7 @@ export class HeadlessBrowserSession {
   private consoleErrors: string[] = [];
   private pageErrors: string[] = [];
   private failedRequests: FailedHttp[] = [];
+  private requestCount = 0;
 
   private async ensurePage(): Promise<import("playwright-core").Page> {
     if (this.page && !this.page.isClosed()) return this.page;
@@ -83,6 +96,11 @@ export class HeadlessBrowserSession {
     this.consoleErrors = [];
     this.pageErrors = [];
     this.failedRequests = [];
+    this.requestCount = 0;
+
+    page.on("request", () => {
+      this.requestCount += 1;
+    });
 
     page.on("console", (msg) => {
       if (msg.type() !== "error") return;
@@ -117,6 +135,50 @@ export class HeadlessBrowserSession {
 
     this.page = page;
     return page;
+  }
+
+  private async captureEffectFingerprint(
+    page: import("playwright-core").Page,
+  ): Promise<PageEffectFingerprint> {
+    const dom = await page.evaluate(() => {
+      const hashStr = (s: string): number => {
+        let h = 2166136261;
+        for (let i = 0; i < s.length; i++) {
+          h ^= s.charCodeAt(i);
+          h = Math.imul(h, 16777619);
+        }
+        return h >>> 0;
+      };
+      const text = (document.body?.innerText || "").replace(/\s+/g, " ").trim();
+      const domCount = document.querySelectorAll("*").length;
+      const overlayEls = document.querySelectorAll(
+        '[role="dialog"], [role="menu"], [role="listbox"], dialog[open], [aria-modal="true"], .modal, .drawer',
+      );
+      let openOverlays = 0;
+      for (const el of Array.from(overlayEls)) {
+        const st = window.getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        if (st.display !== "none" && st.visibility !== "hidden" && r.width > 1 && r.height > 1) openOverlays++;
+      }
+      const fieldSig = Array.from(document.querySelectorAll("input, textarea, select"))
+        .slice(0, 60)
+        .map((el) => {
+          const inp = el as HTMLInputElement;
+          return `${inp.type || el.tagName}:${inp.checked ? "1" : "0"}:${(inp.value || "").slice(0, 40)}`;
+        })
+        .join("|");
+      const ae = document.activeElement as HTMLElement | null;
+      const aeTag = ae?.tagName || "";
+      const activeEditable = aeTag === "INPUT" || aeTag === "TEXTAREA" || aeTag === "SELECT" || Boolean(ae?.isContentEditable);
+      const activeSig = `${aeTag}#${ae?.id || ""}:${ae?.getAttribute("data-dc-ref") || ""}`;
+      return { textHash: hashStr(text), domCount, openOverlays, inputHash: hashStr(fieldSig), activeEditable, activeSig };
+    });
+    return {
+      url: page.url(),
+      ...dom,
+      requestCount: this.requestCount,
+      errCount: this.consoleErrors.length + this.pageErrors.length,
+    };
   }
 
   private async captureScreenshot(
@@ -283,6 +345,50 @@ export class HeadlessBrowserSession {
             seen.add(el);
             picked.push({ el, kind: el.tagName.toLowerCase() === "tr" ? "row" : "clickable" });
           }
+          let suspiciousNoHandler = 0;
+          const hasRuntimeClickHandler = (el: Element): boolean => {
+            const tag = el.tagName.toLowerCase();
+            if (tag === "a" && (el.getAttribute("href") || "").trim() && el.getAttribute("href") !== "#") return true;
+            if (tag === "input" || tag === "textarea" || tag === "select") return true;
+            if (tag === "button") {
+              const btnType = (el.getAttribute("type") || "").toLowerCase();
+              if (el.closest("form") && (btnType === "" || btnType === "submit" || btnType === "reset")) return true;
+            }
+            if (
+              el.hasAttribute("popovertarget") ||
+              el.hasAttribute("aria-controls") ||
+              el.hasAttribute("aria-expanded") ||
+              el.hasAttribute("aria-haspopup") ||
+              el.hasAttribute("data-state")
+            ) {
+              return true;
+            }
+            let cur: Element | null = el;
+            for (let depth = 0; depth < 3 && cur; depth++) {
+              const anyEl = cur as unknown as Record<string, unknown>;
+              if (typeof anyEl.onclick === "function" || typeof anyEl.onmousedown === "function" || typeof anyEl.onpointerdown === "function") {
+                return true;
+              }
+              if (cur.hasAttribute("onclick")) return true;
+              if (anyEl._vei || anyEl.__ngContext__) return true;
+              const propsKey = Object.keys(anyEl).find((k) => k.startsWith("__reactProps$"));
+              if (propsKey) {
+                const rp = anyEl[propsKey] as Record<string, unknown> | undefined;
+                if (
+                  rp &&
+                  (typeof rp.onClick === "function" ||
+                    typeof rp.onMouseDown === "function" ||
+                    typeof rp.onPointerDown === "function" ||
+                    typeof rp.onPointerUp === "function" ||
+                    typeof rp.onKeyDown === "function")
+                ) {
+                  return true;
+                }
+              }
+              cur = cur.parentElement;
+            }
+            return false;
+          };
           const controls = picked.map(({ el, kind }, i) => {
             const ref = `e${i + 1}`;
             el.setAttribute("data-dc-ref", ref);
@@ -300,10 +406,14 @@ export class HeadlessBrowserSession {
             const placeholder = el.getAttribute("placeholder");
             const valHint = rawVal ? ` value="${rawVal.slice(0, 30)}"` : "";
             const phHint = !label && placeholder ? ` placeholder="${placeholder.slice(0, 30)}"` : "";
-            const disabled = (el as HTMLButtonElement).disabled ? " [disabled]" : "";
-            return `  - @${ref} [${kind}] "${label}"${valHint}${phHint}${disabled}`;
+            const isDisabled = Boolean((el as HTMLButtonElement).disabled);
+            const disabled = isDisabled ? " [disabled]" : "";
+            const needsHandlerCheck = !isDisabled && (tag === "button" || el.getAttribute("role") === "button" || (tag === "a" && el.getAttribute("href") === "#"));
+            const noHandlerTag = needsHandlerCheck && !hasRuntimeClickHandler(el) ? " [no-handler?]" : "";
+            if (noHandlerTag) suspiciousNoHandler++;
+            return `  - @${ref} [${kind}] "${label}"${valHint}${phHint}${disabled}${noHandlerTag}`;
           });
-          return { text, overflow, controls };
+          return { text, overflow, controls, suspiciousNoHandler };
         });
 
         const img = (args.screenshot ?? true) ? await this.captureScreenshot(page, args.full_page ?? true) : undefined;
@@ -311,6 +421,9 @@ export class HeadlessBrowserSession {
         const lines = [
           `URL: ${url} | Title: "${title}" | horizontalOverflowPx: ${snap.overflow}`,
           ...diag,
+          ...(snap.suspiciousNoHandler > 0
+            ? [`Suspicious buttons/links without detected click handler: ${snap.suspiciousNoHandler} (marked [no-handler?]; click via web_browser_act to verify if dead)`]
+            : []),
           `Interactive elements (${snap.controls.length}, pass ref="@eN" to web_browser_act):`,
           ...snap.controls,
           `Visible text excerpt:\n${snap.text}`,
@@ -377,6 +490,7 @@ export class HeadlessBrowserSession {
         }
         const page = this.page;
         const doneLog: string[] = [];
+        const noopClicks: string[] = [];
         for (let idx = 0; idx < args.steps.length; idx++) {
           const step = args.steps[idx]!;
           if (step.action === "wait") {
@@ -396,17 +510,37 @@ export class HeadlessBrowserSession {
             }
             await loc.scrollIntoViewIfNeeded({ timeout: 3_000 }).catch(() => {});
             if (step.action === "click") {
+              const before = await this.captureEffectFingerprint(page);
               await loc.click({ timeout: 8_000 });
               doneLog.push(`click(${rawTarget})`);
+              await page.waitForTimeout(220);
+              const after = await this.captureEffectFingerprint(page);
+              const unchanged =
+                before.url === after.url &&
+                before.textHash === after.textHash &&
+                before.domCount === after.domCount &&
+                before.openOverlays === after.openOverlays &&
+                before.inputHash === after.inputHash &&
+                before.requestCount === after.requestCount &&
+                before.errCount === after.errCount &&
+                !(after.activeEditable && after.activeSig !== before.activeSig);
+              if (unchanged) {
+                noopClicks.push(
+                  `⚠️ NO-OP CLICK (${rawTarget}): URL, DOM, visible text, overlays, form state, focus, and network requests did not change after clicking — likely a dead/unwired control.`,
+                );
+              }
             } else if (step.action === "fill") {
               await loc.fill(step.value ?? "", { timeout: 8_000 });
               doneLog.push(`fill(${rawTarget})`);
+              await page.waitForTimeout(180);
             } else if (step.action === "select") {
               await loc.selectOption(step.value ?? "", { timeout: 8_000 });
               doneLog.push(`select(${rawTarget})`);
+              await page.waitForTimeout(180);
             } else if (step.action === "press") {
               await loc.press(step.key ?? "Enter", { timeout: 8_000 });
               doneLog.push(`press(${rawTarget}, ${step.key ?? "Enter"})`);
+              await page.waitForTimeout(180);
             }
           } catch (err) {
             const msg = err instanceof Error ? err.message.split("\n")[0] : String(err);
@@ -417,18 +551,18 @@ export class HeadlessBrowserSession {
                 doneLog.length > 0 ? `Completed before error: ${doneLog.join(" -> ")}` : "Completed before error: (none)",
                 `Step ${idx + 1} failed (${step.action} ${rawTarget}): ${msg}`,
                 "Hint: Take a fresh web_browser_snapshot() to obtain current @eN refs after DOM updates.",
+                ...noopClicks,
                 ...diag,
               ].join("\n"),
               isError: true,
               ...(img ? { images: [img] } : {}),
             };
           }
-          await page.waitForTimeout(180);
         }
         const img = (args.screenshot ?? true) ? await this.captureScreenshot(page, args.full_page ?? true) : undefined;
         const diag = this.formatDiagnostics();
         return {
-          output: [`Executed: ${doneLog.join(" -> ")}`, `Current URL: ${page.url()}`, ...diag].join("\n"),
+          output: [`Executed: ${doneLog.join(" -> ")}`, `Current URL: ${page.url()}`, ...noopClicks, ...diag].join("\n"),
           isError: diag.length > 0,
           ...(img ? { images: [img] } : {}),
         };

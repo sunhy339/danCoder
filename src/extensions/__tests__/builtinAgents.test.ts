@@ -34,6 +34,11 @@ describe("built-in agent roles & SubagentRunner discovery", () => {
       expect.arrayContaining(["write_file", "edit_file", "delete_file"]),
     );
     expect(verify!.systemPrompt).toMatch(/adversarial/i);
+    expect(verify!.systemPrompt).toContain("Surface Inventory");
+    expect(verify!.systemPrompt).toContain("NO-OP CLICK");
+    expect(verify!.systemPrompt).toContain("[no-handler?]");
+    const reviewer = BUILTIN_AGENT_ROLES.find((r) => r.id === "code-reviewer");
+    expect(reviewer?.systemPrompt).toContain("dead chrome");
   });
 
   it("exposes all enabled built-in roles in delegate_subagent tool description", () => {

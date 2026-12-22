@@ -40,6 +40,7 @@ describe("Stage 2: Model-Aware Layered Prompt Adaptation", () => {
     expect(winPrompt).toContain("Get-Content/Set-Content");
     expect(winPrompt).toContain("web_browser_*");
     expect(winPrompt).toContain("web_smoke_check");
+    expect(winPrompt).toContain("unwired CLI flags/subcommands");
     expect(linuxPrompt).not.toContain("Windows PowerShell 5.1");
     expect(linuxPrompt).not.toContain("Get-Content/Set-Content");
     expect(linuxPrompt).toContain("Shell Discipline");
