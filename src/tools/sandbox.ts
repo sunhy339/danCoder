@@ -270,12 +270,15 @@ export function buildDockerRunArgs(
 export function resolveContainerWorkdir(workspaceRoot: string, requestedCwd: string): string {
   const absRoot = path.resolve(workspaceRoot);
   const absCwd = path.resolve(requestedCwd);
-  const rel = path.relative(absRoot, absCwd);
-  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+  const cmpRoot = process.platform === "win32" ? absRoot.toLowerCase() : absRoot;
+  const cmpCwd = process.platform === "win32" ? absCwd.toLowerCase() : absCwd;
+  const cmpRel = path.relative(cmpRoot, cmpCwd);
+  if (cmpRel.startsWith("..") || path.isAbsolute(cmpRel)) {
     throw new Error(`DockerSandbox refused cwd outside mounted workspace: ${requestedCwd}`);
   }
-  if (!rel || rel === ".") return "/workspace";
-  return `/workspace/${rel.replace(/\\/g, "/")}`;
+  if (!cmpRel || cmpRel === ".") return "/workspace";
+  const suffix = absCwd.slice(absRoot.length).replace(/^[\\/]+/, "").replace(/\\/g, "/");
+  return `/workspace/${suffix || cmpRel.replace(/\\/g, "/")}`;
 }
 
 export class DockerSandbox implements SandboxBackend {

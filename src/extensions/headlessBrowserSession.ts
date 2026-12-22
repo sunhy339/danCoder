@@ -459,7 +459,7 @@ export class HeadlessBrowserSession {
         properties: {
           steps: {
             type: "array",
-            description: "1-8 flat interaction steps to perform sequentially",
+            description: "1-15 flat interaction steps to perform sequentially",
             items: {
               type: "object",
               properties: {

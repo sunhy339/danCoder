@@ -9,8 +9,13 @@ const CODE_FILE_EXT_RE =
 
 const FRONTEND_UI_EXT_RE = /\.(?:tsx|jsx|html|htm|vue|svelte)$/i;
 
+const IGNORED_BUILD_OUTPUT_DIR_RE =
+  /(?:^|\/)(?:dist|build|\.next|\.nuxt|out|coverage|node_modules|\.vite|\.turbo|target|release)\//i;
+
 export function isTrackedCodeFilePath(filePath: string): boolean {
-  return CODE_FILE_EXT_RE.test(filePath.trim());
+  const norm = filePath.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+  if (!norm || IGNORED_BUILD_OUTPUT_DIR_RE.test(norm)) return false;
+  return CODE_FILE_EXT_RE.test(norm);
 }
 
 export function isFrontendUiFilePath(filePath: string): boolean {

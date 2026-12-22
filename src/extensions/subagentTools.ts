@@ -21,6 +21,7 @@ import {
   createSubagentSkillTool,
   createSubagentWorktreeTool,
   formatAvailableModelCatalog,
+  hasBlockingOrUnfinishedOutput,
   resolveSubagentModelSpec,
 } from "./subagentLifecycle.js";
 import { buildTeammatePromptAddendum, type TeamAutonomousCoordinator } from "./teamAutonomousCoordinator.js";
@@ -376,12 +377,14 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
                 );
               }
               if (!args.background) {
+                const fgBlocked = !result.aborted && hasBlockingOrUnfinishedOutput(effectiveText);
+                const brief = (effectiveText || "已完成").replace(/\s+/g, " ").trim().slice(0, 140);
                 for (const t of teamHub.listTasks().filter((x) => x.owner === agentId && x.status === "in_progress")) {
                   teamHub.updateTask(
                     t.id,
                     {
-                      status: result.aborted ? "pending" : "done",
-                      note: t.note || (effectiveText || "已完成").replace(/\s+/g, " ").slice(0, 140),
+                      status: result.aborted ? "pending" : fgBlocked ? "blocked" : "done",
+                      note: fgBlocked ? `子代理输出含阻塞/未完成信号，已拒绝自动标为 done：${brief}` : t.note || brief,
                     },
                     agentId,
                   );

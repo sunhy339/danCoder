@@ -8,7 +8,7 @@ import { AgentEventBus } from "../eventBus.js";
 import { ContextManager } from "../contextManager.js";
 import { SessionStore } from "../sessionStore.js";
 import { ReActLoop, type ToolPipelineExecutor } from "../reactLoop.js";
-import { detectShellCodeEdits, snapshotGitDirtyFiles } from "../verificationGates.js";
+import { detectShellCodeEdits, isTrackedCodeFilePath, snapshotGitDirtyFiles } from "../verificationGates.js";
 import { VerifierGate } from "../../extensions/verifierGate.js";
 
 function makeTempConfig(overrides?: Partial<DanCoderConfig>): { config: DanCoderConfig; dir: string } {
@@ -429,6 +429,11 @@ describe("ReActLoop fail-closed verification state machine", () => {
       const res = await loop.runTurn(session, "edit app", new AbortController().signal);
       expect(res.verificationState).toBe("reminder_exhausted");
       expect(res.verificationEvidence?.[0]).toMatchObject({ command: "npm test", exitCode: 124, timedOut: true, editEpoch: 1 });
+      expect(isTrackedCodeFilePath("dist/index.html")).toBe(false);
+      expect(isTrackedCodeFilePath("build/assets/app.js")).toBe(false);
+      expect(isTrackedCodeFilePath("node_modules/pkg/index.js")).toBe(false);
+      expect(isTrackedCodeFilePath("src/app.ts")).toBe(true);
+      expect(isTrackedCodeFilePath("index.html")).toBe(true);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
