@@ -160,6 +160,64 @@ function toPositiveInt(v: unknown): number | undefined {
   return undefined;
 }
 
+export interface ReadFileRange {
+  startLine: number;
+  endLine?: number;
+  limit?: number;
+  warning?: string;
+  error?: string;
+}
+
+/**
+ * Normalizes `read_file` line range arguments cleanly:
+ * - `start_line`: 1-based inclusive start line (default 1)
+ * - `end_line`: 1-based absolute inclusive end line (>= start_line; takes precedence if both provided)
+ * - `limit`: positive number of lines to read from `start_line` (`end_line = start_line + limit - 1`)
+ */
+export function normalizeReadFileRange(args: Record<string, unknown>): ReadFileRange {
+  const rawStart = args.start_line;
+  const rawEnd = args.end_line;
+  const rawLimit = args.limit;
+  const startLine = toPositiveInt(rawStart) ?? 1;
+
+  if (rawLimit !== undefined) {
+    const numLim = typeof rawLimit === "number" ? rawLimit : Number(rawLimit);
+    if (!Number.isInteger(numLim) || numLim <= 0) {
+      return { startLine, error: `Invalid limit (${String(rawLimit)}): must be a positive integer.` };
+    }
+  }
+
+  const parsedEnd = toPositiveInt(rawEnd);
+  const parsedLimit = toPositiveInt(rawLimit);
+
+  if (parsedEnd !== undefined && parsedEnd < startLine) {
+    return {
+      startLine,
+      endLine: parsedEnd,
+      error: `Invalid line range: end_line (${parsedEnd}) is less than start_line (${startLine}). Use absolute 1-based end_line >= start_line, or pass limit for a line count.`,
+    };
+  }
+
+  if (parsedEnd !== undefined && parsedLimit !== undefined) {
+    return {
+      startLine,
+      endLine: parsedEnd,
+      limit: parsedLimit,
+      warning: "Both end_line and limit were provided; end_line is absolute and takes precedence.",
+    };
+  }
+
+  if (parsedEnd !== undefined) {
+    return { startLine, endLine: parsedEnd };
+  }
+
+  if (parsedLimit !== undefined) {
+    return { startLine, endLine: startLine + parsedLimit - 1, limit: parsedLimit };
+  }
+
+  return { startLine };
+}
+
 /**
  * Normalizes common cross-model parameter aliases for built-in DanCoder tools.
  * Never overwrites an already-present canonical key and returns a shallow copy.
@@ -202,6 +260,11 @@ export function normalizeToolArguments(
         if (lim !== undefined) {
           const start = toPositiveInt(args.start_line) ?? 1;
           args.end_line = start + lim - 1;
+          delete args.limit;
+        }
+      } else if (args.end_line !== undefined && args.limit !== undefined) {
+        // Keep both only if limit is invalid so schema validation surfaces the error; otherwise end_line takes precedence
+        if (toPositiveInt(args.limit) !== undefined) {
           delete args.limit;
         }
       }

@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { ToolDefinition } from "../contracts/types.js";
 import { interpretShellExitCode, resolveSafePath, resolveSafeReadPath } from "./sandbox.js";
 import type { FileStateTracker } from "./fileStateTracker.js";
+import { normalizeReadFileRange } from "./toolCallAdapter.js";
 import { checkMinifiedSourceGuard, formatStaticQualityDiagnostics } from "./codeQualityGuards.js";
 import { fastGlobFiles, fastGrepFiles } from "./fastSearch.js";
 import { detectMediaMimeFromPath, readMediaAttachmentFromFile } from "../core/mediaHelper.js";
@@ -234,23 +235,26 @@ export function createBuiltinTools(options?: BuiltinToolsOptions): ToolDefinitio
     path: string;
     start_line?: number;
     end_line?: number;
+    limit?: number;
   }> = {
     name: "read_file",
     description:
-      "Read a text file inside the workspace with optional 1-based line range (start_line, end_line), or directly inspect multimodal files (images .png/.jpg/.webp/.gif, .pdf documents, .mp3/.wav/.ogg/.m4a/.flac audio, and .mp4/.webm video).",
+      "Read a text file inside the workspace with optional 1-based line range (start_line + end_line, OR start_line + limit line count), or directly inspect multimodal files (images .png/.jpg/.webp/.gif, .pdf documents, .mp3/.wav/.ogg/.m4a/.flac audio, and .mp4/.webm video).",
     readOnly: true,
     riskLevel: "safe",
     schema: z.object({
       path: z.string().min(1),
       start_line: z.number().int().positive().optional(),
       end_line: z.number().int().positive().optional(),
+      limit: z.number().int().positive().optional(),
     }),
     jsonSchema: {
       type: "object",
       properties: {
         path: { type: "string", description: "Relative or workspace file path" },
-        start_line: { type: "integer", description: "Optional 1-based start line" },
-        end_line: { type: "integer", description: "Optional 1-based end line (inclusive)" },
+        start_line: { type: "integer", description: "Optional 1-based start line (default 1)" },
+        end_line: { type: "integer", description: "Optional 1-based absolute inclusive end line (>= start_line; NOT a line count—use limit for a line count)" },
+        limit: { type: "integer", description: "Optional positive number of lines to read starting from start_line (ignored if end_line is also provided)" },
       },
       required: ["path"],
     },
@@ -300,8 +304,12 @@ export function createBuiltinTools(options?: BuiltinToolsOptions): ToolDefinitio
           isError: true,
         };
       }
+      const range = normalizeReadFileRange(args as Record<string, unknown>);
+      if (range.error) {
+        return { output: `Invalid line range for "${args.path}": ${range.error}`, isError: true };
+      }
       // Zero-I/O dedup: skip fs.readFileSync + split when mtime & line range match earlier read
-      const preHit = fileStateTracker?.matchUnchangedReadPreStat(abs, Math.max(1, args.start_line ?? 1), args.end_line, stat.mtimeMs);
+      const preHit = fileStateTracker?.matchUnchangedReadPreStat(abs, range.startLine, range.endLine, stat.mtimeMs);
       if (preHit) {
         return { output: `File: ${args.path} (lines ${preHit.startLine}-${preHit.endLine} of ${preHit.totalLines}) — unchanged since your earlier read_file (or <preflight-files>) in this session. Refer to the existing content above instead of re-reading.` };
       }
@@ -331,13 +339,13 @@ export function createBuiltinTools(options?: BuiltinToolsOptions): ToolDefinitio
       }
 
       const lines = rawText.split(/\r?\n/);
-      const start = Math.max(1, args.start_line ?? 1);
+      const start = range.startLine;
       if (start > lines.length) {
         return {
           output: `File: ${args.path} (${lines.length} lines total)\n<system-reminder>Warning: the file exists but is shorter than start_line (${start}). The file has ${lines.length} lines.</system-reminder>`,
         };
       }
-      const end = Math.min(lines.length, args.end_line ?? Math.min(lines.length, start + 299));
+      const end = Math.min(lines.length, range.endLine ?? Math.min(lines.length, start + 299));
       if (end < start) {
         return {
           output: `Invalid line range for "${args.path}": end_line (${end}) is less than start_line (${start}).`,
@@ -348,7 +356,8 @@ export function createBuiltinTools(options?: BuiltinToolsOptions): ToolDefinitio
       const isPartial = start > 1 || end < lines.length;
       fileStateTracker?.recordRead(abs, rawText, afterStat.mtimeMs, isPartial, { startLine: start, endLine: end }, lines.length);
       const slice = lines.slice(start - 1, end).map((line, i) => `${start + i}: ${line}`);
-      const header = `File: ${args.path} (lines ${start}-${end} of ${lines.length})`;
+      const rangeWarn = range.warning ? `\n[note] ${range.warning}` : "";
+      const header = `File: ${args.path} (lines ${start}-${end} of ${lines.length})${rangeWarn}`;
       const outline = buildRemainingOutline(abs, lines, end);
       const nestedRules = fileStateTracker?.consumeNestedRuleNotices(ctx.workspaceRoot, abs) ?? "";
       return { output: `${header}\n${slice.join("\n")}${outline}${nestedRules}` };

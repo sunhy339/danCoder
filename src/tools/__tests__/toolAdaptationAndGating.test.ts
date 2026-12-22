@@ -30,10 +30,12 @@ import {
 import { SkillLoader } from "../../extensions/skillLoader.js";
 import { NativeOsSandbox } from "../sandbox.js";
 import {
+  normalizeReadFileRange,
   normalizeToolArguments,
   resolveCanonicalToolName,
   tryRepairMalformedJson,
 } from "../toolCallAdapter.js";
+import { createBuiltinTools } from "../builtinTools.js";
 import { ToolPipeline } from "../toolPipeline.js";
 
 const tmpDirs: string[] = [];
@@ -128,6 +130,38 @@ describe("toolCallAdapter", () => {
         run_in_background: true,
       }),
     ).toEqual({ role: "Explore", task: "inspect src", background: true });
+  });
+
+  it("supports read_file absolute end_line and line-count limit cleanly with explicit errors", async () => {
+    expect(normalizeReadFileRange({ start_line: 10, end_line: 20 })).toEqual({ startLine: 10, endLine: 20 });
+    expect(normalizeReadFileRange({ start_line: 10, limit: 11 })).toEqual({ startLine: 10, endLine: 20, limit: 11 });
+    expect(normalizeReadFileRange({ limit: 5 })).toEqual({ startLine: 1, endLine: 5, limit: 5 });
+    const both = normalizeReadFileRange({ start_line: 10, end_line: 20, limit: 5 });
+    expect(both.endLine).toBe(20);
+    expect(both.warning).toContain("end_line is absolute");
+    expect(normalizeReadFileRange({ start_line: 20, end_line: 10 }).error).toContain("less than start_line");
+    expect(normalizeReadFileRange({ start_line: 1, limit: 0 }).error).toContain("positive integer");
+
+    const ws = makeTempDir("dc-read-limit-");
+    const sample = Array.from({ length: 30 }, (_, i) => `line-${i + 1}`).join("\n");
+    fs.writeFileSync(path.join(ws, "sample.txt"), sample, "utf8");
+    const readTool = createBuiltinTools().find((t) => t.name === "read_file")!;
+    const ctx = { workspaceRoot: ws, sessionId: "s1", sandbox: new NativeOsSandbox(), abortSignal: new AbortController().signal };
+
+    const byLimit = await readTool.execute({ path: "sample.txt", start_line: 10, limit: 5 }, ctx);
+    expect(byLimit.isError).toBeFalsy();
+    expect(byLimit.output).toContain("lines 10-14 of 30");
+    expect(byLimit.output).toContain("10: line-10");
+    expect(byLimit.output).toContain("14: line-14");
+    expect(byLimit.output).not.toContain("15: line-15");
+
+    const byEnd = await readTool.execute({ path: "sample.txt", start_line: 10, end_line: 14 }, ctx);
+    expect(byEnd.isError).toBeFalsy();
+    expect(byEnd.output).toContain("lines 10-14 of 30");
+
+    const badRange = await readTool.execute({ path: "sample.txt", start_line: 20, end_line: 5 }, ctx);
+    expect(badRange.isError).toBe(true);
+    expect(badRange.output).toContain("less than start_line");
   });
 });
 
