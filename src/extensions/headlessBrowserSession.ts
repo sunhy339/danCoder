@@ -167,11 +167,17 @@ export class HeadlessBrowserSession {
           return `${inp.type || el.tagName}:${inp.checked ? "1" : "0"}:${(inp.value || "").slice(0, 40)}`;
         })
         .join("|");
+      const toggleSig = Array.from(
+        document.querySelectorAll('button, a, [role="button"], [role="tab"], [role="switch"], [aria-pressed], [aria-expanded], [data-state]'),
+      )
+        .slice(0, 80)
+        .map((el) => `${el.className || ""}:${el.getAttribute("aria-pressed") || ""}:${el.getAttribute("aria-expanded") || ""}:${el.getAttribute("aria-selected") || ""}:${el.getAttribute("aria-checked") || ""}:${el.getAttribute("data-state") || ""}`)
+        .join("|");
       const ae = document.activeElement as HTMLElement | null;
       const aeTag = ae?.tagName || "";
       const activeEditable = aeTag === "INPUT" || aeTag === "TEXTAREA" || aeTag === "SELECT" || Boolean(ae?.isContentEditable);
       const activeSig = `${aeTag}#${ae?.id || ""}:${ae?.getAttribute("data-dc-ref") || ""}`;
-      return { textHash: hashStr(text), domCount, openOverlays, inputHash: hashStr(fieldSig), activeEditable, activeSig };
+      return { textHash: hashStr(text), domCount, openOverlays, inputHash: hashStr(`${fieldSig}||${toggleSig}`), activeEditable, activeSig };
     });
     return {
       url: page.url(),

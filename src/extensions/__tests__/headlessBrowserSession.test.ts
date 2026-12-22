@@ -30,6 +30,7 @@ describe("HeadlessBrowserSession @eN ref resolution and clickable-card E2E", () 
 </head>
 <body>
   <button id="new-btn" onclick="document.getElementById('status-msg').textContent='clicked'">新建任务</button>
+  <button id="toggle-btn" aria-pressed="false" onclick="const on=this.classList.toggle('active'); this.setAttribute('aria-pressed', String(on))">切换高亮</button>
   <button id="dead-btn">工作区设置</button>
   <form onsubmit="event.preventDefault(); document.getElementById('status-msg').textContent='submitted'">
     <button id="submit-btn" type="submit">保存</button>
@@ -99,6 +100,15 @@ describe("HeadlessBrowserSession @eN ref resolution and clickable-card E2E", () 
         ctx,
       );
       expect(wiredClick.output).not.toContain("NO-OP CLICK");
+
+      // Pure class/aria-pressed toggle button should NOT trigger a false-positive NO-OP CLICK
+      const toggleMatch = /- (@e\d+) \[button\] "切换高亮"/.exec(snap1.output);
+      expect(toggleMatch).not.toBeNull();
+      const toggleClick = await actTool!.execute(
+        { steps: [{ action: "click", ref: toggleMatch![1]! }], screenshot: false },
+        ctx,
+      );
+      expect(toggleClick.output).not.toContain("NO-OP CLICK");
 
       const cardMatch = /- (@e\d+) \[clickable\] "SB-10 验证详情抽屉与实时评论联动"/.exec(snap1.output);
       expect(cardMatch).not.toBeNull();
