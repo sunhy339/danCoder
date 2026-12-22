@@ -490,6 +490,7 @@ export function createAcpHarnessManagerForController(
         }
         return null;
       },
+      getPermissionGate: () => host.getPermissionGate?.(),
       onProgressBroadcast: (ev) => {
         host.getEventBus().emit({
           type: "workflow_progress",

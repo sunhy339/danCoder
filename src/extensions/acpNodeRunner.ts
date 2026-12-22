@@ -30,6 +30,7 @@ export interface AcpNodeRunnerDeps {
   workspaceRoot: string;
   executorRegistry: NodeExecutorRegistry;
   pendingApprovals: Map<string, (decision: { approved: boolean; note?: string }) => void>;
+  hooks?: import("../workflow/index.js").AcpHarnessHooks;
   resolveNodeCwd: (rawCwd?: string) => string;
   runAgent: (agentId: string, prompt: string, opts?: RunAcpAgentOptions) => Promise<AcpPromptResult>;
   listWorkflows: () => AcpWorkflowDefinition[];
@@ -299,6 +300,7 @@ export async function executeSingleAcpNode(
               cwd,
               workspaceRoot: depsCtx.workspaceRoot,
               allowedRoots: [depsCtx.workspaceRoot, cwd],
+              permissionGate: depsCtx.hooks?.getPermissionGate?.(),
               source: "acp",
               timeoutMs: Math.min(node.timeoutMs ?? 120_000, 120_000),
               abortSignal: opts.abortSignal,

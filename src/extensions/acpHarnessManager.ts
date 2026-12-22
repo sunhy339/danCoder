@@ -196,6 +196,7 @@ export class AcpHarnessManager {
         workspaceRoot: this.workspaceRoot,
         executorRegistry: this.executorRegistry,
         pendingApprovals: this.pendingApprovals,
+        hooks: this.hooks,
         resolveNodeCwd: (rawCwd) => this.resolveNodeCwd(rawCwd),
         runAgent: (id, p, o) => this.runAgent(id, p, o),
         listWorkflows: () => this.listWorkflows(),

@@ -1,4 +1,5 @@
 import type { AcpAgentConfig, ImageAttachment } from "../contracts/types.js";
+import type { PermissionGate } from "../tools/permissionGate.js";
 
 export interface AcpAgentStatus extends AcpAgentConfig {
   builtin: boolean;
@@ -269,6 +270,7 @@ export interface AcpHarnessHooks {
   runTool?: LocalToolRunner;
   runReview?: LocalReviewRunner;
   resolveProviderCredentials?: (providerName?: string) => AcpProviderCredentials | null;
+  getPermissionGate?: () => PermissionGate | undefined;
   onProgressBroadcast?: (ev: AcpPipelineProgressEvent) => void;
 }
 

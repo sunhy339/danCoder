@@ -56,6 +56,7 @@ export interface CommandExecutionRequest {
   source: CommandSource;
   timeoutMs?: number;
   abortSignal?: AbortSignal;
+  onOutput?: (chunk: string) => void;
   allowApproval?: boolean;
   sessionId?: string;
   callId?: string;

@@ -80,6 +80,10 @@ export function registerIoExecutors(registry: NodeExecutorRegistry, host: IoExec
     ctx.setRenderedInput(`$ ${renderedCmd}\n(工作目录: ${cwd})`);
     const res = await runShellCommand(renderedCmd, {
       cwd,
+      workspaceRoot: ctx.sysContext.workspace,
+      allowedRoots: [ctx.sysContext.workspace, cwd],
+      permissionGate: host.hooks?.getPermissionGate?.(),
+      source: "workflow",
       timeoutMs: ctx.node.timeoutMs ?? 120_000,
       abortSignal: ctx.abortSignal,
     });

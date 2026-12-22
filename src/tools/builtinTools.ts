@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { z } from "zod";
 import type { ToolDefinition } from "../contracts/types.js";
 import { interpretShellExitCode, resolveSafePath, resolveSafeReadPath } from "./sandbox.js";
+import { createCommandExecutionPolicy } from "./commandExecutionPolicy.js";
 import type { FileStateTracker } from "./fileStateTracker.js";
 import { normalizeReadFileRange } from "./toolCallAdapter.js";
 import { checkMinifiedSourceGuard, formatStaticQualityDiagnostics } from "./codeQualityGuards.js";
@@ -900,19 +901,22 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
       if (args.cwd) {
         const resolved = resolveSafePath(ctx.workspaceRoot, args.cwd);
         if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
-          return {
-            output: `Working directory does not exist: "${args.cwd}"`,
-            isError: true,
-          };
+          return { output: `Working directory does not exist: "${args.cwd}"`, isError: true };
         }
         execCwd = resolved;
       }
-      const res = await ctx.sandbox.exec(args.command, {
+      const policy = createCommandExecutionPolicy({ workspaceRoot: ctx.workspaceRoot, sandbox: ctx.sandbox });
+      const res = await policy.execute({
+        command: args.command,
         cwd: execCwd,
         timeoutMs: args.timeout_ms ?? 120_000,
         abortSignal: ctx.abortSignal,
         onOutput: ctx.onOutput,
+        source: "builtin_tool",
       });
+      if (res.decision.decision === "deny") {
+        return { output: `Command blocked by execution policy: ${res.decision.reason}`, exitCode: res.exitCode, isError: true };
+      }
       const semantic = interpretShellExitCode(args.command, res.exitCode);
       const combined = [
         res.stdout ? `STDOUT:\n${res.stdout.trimEnd()}` : "",

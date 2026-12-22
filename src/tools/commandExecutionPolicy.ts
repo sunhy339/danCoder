@@ -178,6 +178,7 @@ export function createCommandExecutionPolicy(
       cwd: resolvedCwd,
       timeoutMs,
       abortSignal: request.abortSignal,
+      onOutput: request.onOutput,
     });
 
     const aborted = Boolean(request.abortSignal?.aborted);

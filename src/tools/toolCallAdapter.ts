@@ -247,6 +247,10 @@ export function normalizeToolArguments(
       } else if (typeof args.end_line === "number" && args.end_line <= 0) {
         delete args.end_line;
       }
+      // OpenAI Responses API structured tool calls often emit 0 for omitted optional integer params (e.g. limit: 0)
+      if (typeof args.limit === "number" && args.limit <= 0) {
+        delete args.limit;
+      }
       // Claude/OpenAI offset+limit style -> 1-based start_line / end_line
       if (args.start_line === undefined && args.offset !== undefined) {
         const off = toPositiveInt(args.offset);

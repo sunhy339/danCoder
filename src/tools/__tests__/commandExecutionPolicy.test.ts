@@ -6,6 +6,8 @@ import type { SandboxBackend, SandboxExecResult } from "../../contracts/types.js
 import { AgentEventBus } from "../../core/eventBus.js";
 import { runShellCommand } from "../../workflow/workspaceGit.js";
 import { createCommandExecutionPolicy } from "../commandExecutionPolicy.js";
+import { createBuiltinTools } from "../builtinTools.js";
+import { normalizeToolArguments } from "../toolCallAdapter.js";
 import { PermissionGate } from "../permissionGate.js";
 
 const tempDirs: string[] = [];
@@ -144,4 +146,21 @@ describe("Unified CommandExecutionPolicy", () => {
       runShellCommand("node -e \"setTimeout(()=>{}, 15000)\"", { cwd: ws, workspaceRoot: ws, timeoutMs: 1000 }),
     ).rejects.toThrow(/timed out/i);
   }, 15_000);
+
+  it("routes builtin run_shell through CommandExecutionPolicy and strips read_file limit=0", async () => {
+    const ws = mkTmp("dc-cmdpol-builtin-");
+    const execSpy = vi.fn(async (): Promise<SandboxExecResult> => ({ stdout: "ok", stderr: "", exitCode: 0, timedOut: false }));
+    const mockSandbox: SandboxBackend = { mode: "local", exec: execSpy };
+    const runShell = createBuiltinTools().find((t) => t.name === "run_shell")!;
+    const blocked = await runShell.execute(
+      { command: "rm -rf /" },
+      { workspaceRoot: ws, sessionId: "s1", sandbox: mockSandbox },
+    );
+    expect(blocked.isError).toBe(true);
+    expect(blocked.output).toMatch(/execution policy|catastrophic/i);
+    expect(execSpy).not.toHaveBeenCalled();
+
+    const normalized = normalizeToolArguments("read_file", { path: "a.ts", start_line: 1, end_line: 260, limit: 0 });
+    expect(normalized).toEqual({ path: "a.ts", start_line: 1, end_line: 260 });
+  });
 });
