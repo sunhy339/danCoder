@@ -8,7 +8,6 @@
   "web/src/components/ConnectorsMarketplace.tsx": 1407,
   "src/extensions/repoMap.ts": 1255,
   "src/eval/evalRunner.ts": 1249,
-  "src/extensions/subagentRunner.ts": 1206,
   "web/src/App.tsx": 1150,
   "web/src/components/chat/SlashCommandCard.tsx": 1139,
   "web/src/components/ModelSettingsSection.tsx": 1083,

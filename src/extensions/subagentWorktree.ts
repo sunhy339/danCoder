@@ -1,0 +1,341 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { initWorkspaceGitRepo } from "../workflow/integrationWorktree.js";
+import { isSubagentWorktreeCleanAndMerged } from "./subagentLifecycle.js";
+import type { SubagentRecord } from "./subagentRunner.js";
+import type { SubagentSummaryItem } from "./subagentPersistence.js";
+
+export interface SubagentWorktreeDiff {
+  available: boolean;
+  merged?: boolean;
+  branchName?: string;
+  worktreePath?: string;
+  changedFiles: Array<{ path: string; status: string }>;
+  diff: string;
+  hasChanges: boolean;
+  error?: string;
+}
+
+export interface SubagentWorktreeMergeResult {
+  ok: boolean;
+  commitHash?: string;
+  mergedFiles?: string[];
+  conflicts?: string[];
+  cleaned?: boolean;
+  message?: string;
+  error?: string;
+}
+
+export function runGitSync(args: string[], cwd: string): { ok: boolean; out: string } {
+  try {
+    const out = execFileSync("git", args, {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    return { ok: true, out: out.trim() };
+  } catch (err) {
+    const stderr = (err as { stderr?: string }).stderr ?? (err as Error).message;
+    return { ok: false, out: String(stderr).trim() };
+  }
+}
+
+export function createSubagentWorktree(
+  workspaceRoot: string,
+  agentId: string,
+): { worktreePath: string; branchName: string } | { error: string } {
+  if (!runGitSync(["rev-parse", "HEAD"], workspaceRoot).ok) {
+    const init = initWorkspaceGitRepo(workspaceRoot);
+    if (!init.ok) {
+      return { error: init.error || "Current workspace is not a Git repository; cannot create git worktree." };
+    }
+  }
+  const repoHash = crypto.createHash("sha1").update(path.resolve(workspaceRoot).toLowerCase()).digest("hex").slice(0, 10);
+  const worktreesDir = path.join(os.homedir(), ".dancoder", "worktrees", repoHash);
+  fs.mkdirSync(worktreesDir, { recursive: true });
+  const worktreePath = path.join(worktreesDir, agentId);
+  const branchName = `dancoder-sub-${agentId}`;
+
+  const res = runGitSync(["worktree", "add", "-b", branchName, worktreePath], workspaceRoot);
+  if (!res.ok) return { error: `git worktree add failed: ${res.out}` };
+  return { worktreePath, branchName };
+}
+
+export function safeRemoveSubagentWorktree(worktreePath: string, root: string): boolean {
+  const rmRes = runGitSync(["worktree", "remove", "--force", worktreePath], root);
+  if (!rmRes.ok && fs.existsSync(worktreePath)) {
+    try {
+      fs.rmSync(worktreePath, { recursive: true, force: true });
+    } catch {
+      // best-effort fallback on Windows file locks
+    }
+  }
+  runGitSync(["worktree", "prune"], root);
+  return !fs.existsSync(worktreePath);
+}
+
+export function resolveSubagentWorktreeTarget(params: {
+  id: string;
+  workspaceRoot: string;
+  agents: ReadonlyMap<string, SubagentRecord>;
+  loadPersistedSummaries: () => SubagentSummaryItem[];
+}): { rec?: SubagentRecord; worktreePath?: string; branchName?: string; merged?: boolean } {
+  const rec = params.agents.get(params.id);
+  if (rec) return { rec, worktreePath: rec.worktreePath, branchName: rec.branchName, merged: rec.worktreeMerged };
+  const persisted = params.loadPersistedSummaries().find((s) => s.id === params.id);
+  if (persisted?.branchName) {
+    const repoHash = crypto.createHash("sha1").update(path.resolve(params.workspaceRoot).toLowerCase()).digest("hex").slice(0, 10);
+    const primary = path.join(os.homedir(), ".dancoder", "worktrees", repoHash, params.id);
+    const legacy = path.join(params.workspaceRoot, ".dancoder", "worktrees", params.id);
+    const hit = fs.existsSync(primary) ? primary : fs.existsSync(legacy) ? legacy : undefined;
+    return { worktreePath: hit, branchName: persisted.branchName };
+  }
+  return {};
+}
+
+export function getSubagentWorktreeDiff(params: {
+  id: string;
+  workspaceRoot: string;
+  agents: ReadonlyMap<string, SubagentRecord>;
+  loadPersistedSummaries: () => SubagentSummaryItem[];
+}): SubagentWorktreeDiff {
+  const { worktreePath, branchName, merged } = resolveSubagentWorktreeTarget(params);
+  if (!worktreePath || !fs.existsSync(worktreePath)) {
+    return {
+      available: false,
+      merged,
+      branchName,
+      changedFiles: [],
+      diff: "",
+      hasChanges: false,
+      error: merged ? "该子代理 Worktree 已合入主分支并清理。" : "该子代理没有活跃的 Git Worktree。",
+    };
+  }
+
+  const root = params.workspaceRoot;
+  const fileMap = new Map<string, string>();
+  const diffChunks: string[] = [];
+
+  if (branchName) {
+    const committedNames = runGitSync(["diff", "--name-status", `HEAD...${branchName}`], root);
+    if (committedNames.ok && committedNames.out) {
+      for (const line of committedNames.out.split(/\r?\n/)) {
+        const m = line.match(/^([A-Z?]+)\t(.+)$/);
+        if (m) fileMap.set(m[2]!.trim(), m[1]!.trim());
+      }
+    }
+    const committedDiff = runGitSync(["diff", `HEAD...${branchName}`], root);
+    if (committedDiff.ok && committedDiff.out) diffChunks.push(committedDiff.out);
+  }
+
+  const wtStatus = runGitSync(["status", "--porcelain"], worktreePath);
+  const untrackedFiles: string[] = [];
+  if (wtStatus.ok && wtStatus.out) {
+    for (const line of wtStatus.out.split(/\r?\n/)) {
+      if (line.length < 4) continue;
+      const code = line.slice(0, 2).trim() || "M";
+      const filePath = line.slice(3).trim().replace(/^"(.*)"$/, "$1");
+      if (!filePath) continue;
+      fileMap.set(filePath, code === "??" ? "A" : code);
+      if (code === "??") untrackedFiles.push(filePath);
+    }
+  }
+
+  const unstagedDiff = runGitSync(["diff", "HEAD"], worktreePath);
+  if (unstagedDiff.ok && unstagedDiff.out) diffChunks.push(unstagedDiff.out);
+
+  for (const relFile of untrackedFiles.slice(0, 20)) {
+    const absFile = path.join(worktreePath, relFile);
+    try {
+      const stat = fs.statSync(absFile);
+      if (!stat.isFile() || stat.size > 64 * 1024) continue;
+      const raw = fs.readFileSync(absFile);
+      if (raw.includes(0)) continue;
+      const text = raw.toString("utf8").slice(0, 4000);
+      const addedLines = text.split(/\r?\n/).map((l) => `+${l}`).join("\n");
+      diffChunks.push(`diff --git a/${relFile} b/${relFile}\nnew file\n--- /dev/null\n+++ b/${relFile}\n@@ -0,0 +1 @@\n${addedLines}`);
+    } catch {
+      // ignore unreadable untracked files
+    }
+  }
+
+  const changedFiles = [...fileMap.entries()].map(([p, status]) => ({ path: p, status }));
+  const combinedDiff = diffChunks.join("\n\n");
+  const cappedDiff =
+    combinedDiff.length > 64_000 ? `${combinedDiff.slice(0, 64_000)}\n\n... (diff truncated at 64KB)` : combinedDiff;
+
+  return {
+    available: true,
+    merged,
+    branchName,
+    worktreePath,
+    changedFiles,
+    diff: cappedDiff,
+    hasChanges: changedFiles.length > 0 || cappedDiff.trim().length > 0,
+  };
+}
+
+export function mergeSubagentWorktree(params: {
+  id: string;
+  workspaceRoot: string;
+  agents: ReadonlyMap<string, SubagentRecord>;
+  loadPersistedSummaries: () => SubagentSummaryItem[];
+  persistIndex: () => void;
+  options?: { cleanup?: boolean };
+}): SubagentWorktreeMergeResult {
+  const { rec, worktreePath, branchName } = resolveSubagentWorktreeTarget(params);
+  if (rec?.status === "running") return { ok: false, error: "子代理仍在运行中，请等待其完成后再合流。" };
+  if (!worktreePath || !branchName || !fs.existsSync(worktreePath)) {
+    return { ok: false, error: "未找到可合流的活跃 Git Worktree。" };
+  }
+
+  const root = params.workspaceRoot;
+  const shouldCleanup = params.options?.cleanup !== false;
+
+  const wtStatus = runGitSync(["status", "--porcelain"], worktreePath);
+  if (wtStatus.ok && wtStatus.out.trim().length > 0) {
+    const addRes = runGitSync(["add", "-A"], worktreePath);
+    if (!addRes.ok) return { ok: false, error: `Worktree git add 失败: ${addRes.out}` };
+    const commitRes = runGitSync(
+      ["-c", "user.name=DanCoder", "-c", "user.email=dancoder@local", "commit", "-m", `subagent(${params.id}): apply isolated worktree changes`],
+      worktreePath,
+    );
+    if (!commitRes.ok && !/nothing to commit/i.test(commitRes.out)) {
+      return { ok: false, error: `Worktree 自动提交失败: ${commitRes.out}` };
+    }
+  }
+
+  const aheadRes = runGitSync(["rev-list", "--count", `HEAD..${branchName}`], root);
+  const aheadCount = aheadRes.ok ? Number.parseInt(aheadRes.out.trim(), 10) || 0 : 0;
+  if (aheadCount === 0) {
+    let cleaned = false;
+    if (shouldCleanup) {
+      cleaned = safeRemoveSubagentWorktree(worktreePath, root);
+      runGitSync(["branch", "-D", branchName], root);
+      if (rec) {
+        if (cleaned) rec.worktreePath = undefined;
+        rec.worktreeMerged = true;
+        params.persistIndex();
+      }
+    }
+    return { ok: true, mergedFiles: [], cleaned, message: "子代理分支无新增文件改动，无需合并。" };
+  }
+
+  const filesRes = runGitSync(["diff", "--name-only", `HEAD...${branchName}`], root);
+  const mergedFiles = filesRes.ok ? filesRes.out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean) : [];
+  const mergeRes = runGitSync(
+    ["-c", "user.name=DanCoder", "-c", "user.email=dancoder@local", "merge", "--no-ff", "--no-edit", branchName],
+    root,
+  );
+  if (!mergeRes.ok) {
+    const conflictSet = new Set<string>();
+    const unmerged = runGitSync(["diff", "--name-only", "--diff-filter=U"], root);
+    if (unmerged.ok && unmerged.out) {
+      for (const f of unmerged.out.split(/\r?\n/)) if (f.trim()) conflictSet.add(f.trim());
+    }
+    for (const line of mergeRes.out.split(/\r?\n/)) {
+      const m = line.match(/CONFLICT\s*\([^)]+\):\s*Merge conflict in\s+(.+)$/i);
+      if (m?.[1]) conflictSet.add(m[1].trim());
+    }
+    const conflicts = [...conflictSet];
+    runGitSync(["merge", "--abort"], root);
+    return {
+      ok: false,
+      conflicts,
+      error:
+        conflicts.length > 0
+          ? `合流存在冲突（已安全回滚，主工作区未受损），冲突文件：${conflicts.join(", ")}`
+          : `合流失败（主工作区未受损）：${mergeRes.out}`,
+    };
+  }
+
+  const headRes = runGitSync(["rev-parse", "--short", "HEAD"], root);
+  const commitHash = headRes.ok ? headRes.out.trim() : undefined;
+  let cleaned = false;
+  if (shouldCleanup) {
+    cleaned = safeRemoveSubagentWorktree(worktreePath, root);
+    runGitSync(["branch", "-d", branchName], root);
+    if (rec) {
+      if (cleaned) rec.worktreePath = undefined;
+      rec.worktreeMerged = true;
+      params.persistIndex();
+    }
+  } else if (rec) {
+    rec.worktreeMerged = true;
+    params.persistIndex();
+  }
+
+  return {
+    ok: true,
+    commitHash,
+    mergedFiles,
+    cleaned,
+    message: `已将 ${branchName}（${mergedFiles.length} 个文件）合入当前分支${commitHash ? ` (${commitHash})` : ""}。`,
+  };
+}
+
+export function discardSubagentWorktree(params: {
+  id: string;
+  workspaceRoot: string;
+  agents: ReadonlyMap<string, SubagentRecord>;
+  loadPersistedSummaries: () => SubagentSummaryItem[];
+  persistIndex: () => void;
+}): { ok: boolean; message?: string; error?: string } {
+  const { rec, worktreePath, branchName } = resolveSubagentWorktreeTarget(params);
+  if (rec?.status === "running") return { ok: false, error: "子代理仍在运行中，无法丢弃 Worktree。" };
+  if (!worktreePath || !fs.existsSync(worktreePath)) return { ok: false, error: "未找到活跃的 Git Worktree。" };
+  const cleaned = safeRemoveSubagentWorktree(worktreePath, params.workspaceRoot);
+  if (branchName) runGitSync(["branch", "-D", branchName], params.workspaceRoot);
+  if (rec && cleaned) {
+    rec.worktreePath = undefined;
+    params.persistIndex();
+  }
+  return { ok: true, message: `已丢弃并清理子代理 Worktree (${branchName ?? params.id})。` };
+}
+
+export function cleanupAllSubagentWorktrees(
+  agents: ReadonlyMap<string, SubagentRecord>,
+  workspaceRoot: string,
+  persistIndex: () => void,
+): string {
+  const removed: string[] = [];
+  for (const rec of agents.values()) {
+    if (rec.worktreePath && fs.existsSync(rec.worktreePath)) {
+      const cleaned = safeRemoveSubagentWorktree(rec.worktreePath, workspaceRoot);
+      if (rec.branchName) runGitSync(["branch", "-D", rec.branchName], workspaceRoot);
+      if (cleaned) {
+        removed.push(`${rec.id} (${rec.branchName ?? rec.worktreePath})`);
+        rec.worktreePath = undefined;
+      }
+    }
+  }
+  if (removed.length > 0) persistIndex();
+  return removed.length > 0
+    ? `Cleaned up ${removed.length} subagent worktree(s): ${removed.join(", ")}`
+    : "No active subagent git worktrees to clean up.";
+}
+
+export function cleanupSafeSubagentWorktrees(
+  agents: ReadonlyMap<string, SubagentRecord>,
+  workspaceRoot: string,
+  persistIndex: () => void,
+): number {
+  let count = 0;
+  for (const rec of agents.values()) {
+    if (rec.status === "running" || !rec.worktreePath || !fs.existsSync(rec.worktreePath)) continue;
+    if (rec.worktreeMerged || isSubagentWorktreeCleanAndMerged(rec.worktreePath, rec.branchName, workspaceRoot)) {
+      if (safeRemoveSubagentWorktree(rec.worktreePath, workspaceRoot)) {
+        if (rec.branchName) runGitSync(["branch", "-D", rec.branchName], workspaceRoot);
+        rec.worktreePath = undefined;
+        rec.worktreeMerged = true;
+        count += 1;
+      }
+    }
+  }
+  if (count > 0) persistIndex();
+  return count;
+}
