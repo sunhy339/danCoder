@@ -1,34 +1,22 @@
-import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
 import type {
   DanCoderConfig,
   ImageAttachment,
-  InputEnvelope,
+  ImageGenProtocol,
   LLMProvider,
   PermissionMode,
+  ProviderProfile,
+  ProviderProtocol,
+  ProxyMode,
   ReasoningEffort,
   SandboxBackend,
-  SandboxMode,
   TokenUsage,
-  ToolDefinition,
 } from "../contracts/types.js";
 import { AgentEventBus } from "../core/eventBus.js";
-import { ContextManager, getEffectiveMaxContextTokens } from "../core/contextManager.js";
-import { isWorkspaceTrusted, trustWorkspace, untrustWorkspace } from "../core/workspaceTrust.js";
-import { listAllAgentRoles } from "../extensions/agentRoleStore.js";
-import { collectAssistantStep } from "../core/llmProvider.js";
-import { estimateTokensCostUsd, estimateUsageCostUsd } from "../core/costEstimator.js";
+import { ContextManager } from "../core/contextManager.js";
 import { ReActLoop } from "../core/reactLoop.js";
 import { SessionStore } from "../core/sessionStore.js";
-import { createBuiltinTools } from "../tools/builtinTools.js";
 import { FileStateTracker } from "../tools/fileStateTracker.js";
-import { createWebTools } from "../tools/webTools.js";
-import { createImageGenTool } from "../tools/imageGenTool.js";
-import { createComputerUseTools, loadComputerUseConfig } from "../tools/computerUseTool.js";
-import { createWindowCaptureTools } from "../tools/windowCaptureTool.js";
 import { HookEngine } from "../tools/hookEngine.js";
-import { expandInlineSkillAndMcpMentions } from "./promptMentions.js";
 import { PermissionGate } from "../tools/permissionGate.js";
 import { createSandboxBackend } from "../tools/sandbox.js";
 import { ToolPipeline } from "../tools/toolPipeline.js";
@@ -42,23 +30,9 @@ import { AutoMemoryExtractor } from "../extensions/autoMemoryExtractor.js";
 import { AutoDreamConsolidator } from "../extensions/autoDream.js";
 import { AcpHarnessManager } from "../extensions/acpHarnessManager.js";
 import { GoalRunner } from "../extensions/goalRunner.js";
-import { SessionLoopManager, parseLoopCommandArgs } from "../extensions/sessionLoopManager.js";
-import { computeUsageInsights, formatInsightsMarkdown } from "../extensions/insightsAnalyzer.js";
-import {
-  createAdversarialReviewTool,
-  formatAdversarialReviewMarkdown,
-  parseReviewCommandArgs,
-  runAdversarialReview,
-  type AdversarialReviewReport,
-  type ReviewMode,
-} from "../extensions/adversarialReview.js";
-import {
-  SelfEvolver,
-  formatEvolutionReportMarkdown,
-  type EvolutionReport,
-} from "../extensions/selfEvolver.js";
-import { generatePromptSuggestion } from "../extensions/promptSuggestion.js";
-import { generateSessionTitle } from "../extensions/sessionTitleGenerator.js";
+import { SessionLoopManager } from "../extensions/sessionLoopManager.js";
+import { runAdversarialReview, type AdversarialReviewReport, type ReviewMode } from "../extensions/adversarialReview.js";
+import { SelfEvolver, type EvolutionReport } from "../extensions/selfEvolver.js";
 import { VerifierGate } from "../extensions/verifierGate.js";
 import { McpClientManager } from "../extensions/mcpClient.js";
 import { PlanTracker } from "../extensions/planTracker.js";
@@ -70,52 +44,40 @@ import { BackgroundTaskManager } from "../extensions/backgroundTaskManager.js";
 import { RepoMapEngine } from "../extensions/repoMap.js";
 import { PersistentLspManager } from "../extensions/persistentLsp.js";
 import { createAcpHarnessManagerForController } from "./acpHarnessFactory.js";
-import { buildControllerSlashHandlers } from "./controllerSlashHandlers.js";
-import { executeAcpChatTurn, handleEngineSlashCommand, prepareAcpRetryPrompt, readPersistedSessionEngine, resolveAcpRetryEngine, type AcpChatEngineRequest } from "./acpChatTurn.js";
+import { executeAcpChatTurn, readPersistedSessionEngine, type AcpChatEngineRequest } from "./acpChatTurn.js";
 import { buildSessionTimeline } from "./sessionTimelineBuilder.js";
+import { saveProjectAllowRule } from "./configLoader.js";
+import { buildProviderFromParams } from "./controllerHelpers.js";
+import { buildDoctorReport, buildDoctorReportAsync, type DoctorReport } from "./harnessSensors.js";
+import { buildCommitPrompt, handleConfigCommand, handleDiffCommand, handlePermissionsCommand } from "./controllerCommands.js";
+import { createControllerAdapters } from "./controllerAdapters.js";
 import {
-  executeAcpSlashCommand,
-  executeGoalSlashCommand,
-  executeInitSlashCommand,
-} from "./commands/index.js";
-import { resolveSafePath } from "../tools/sandbox.js";
+  createControllerPluginLoader,
+  createControllerReActLoop,
+  createControllerToolPipeline,
+  registerControllerBuiltInHooks,
+  startControllerRuntime,
+} from "./controllerRuntimeSetup.js";
+import { askControllerSideQuestion, dispatchControllerSlashCommand, runControllerEphemeralChat } from "./controllerSlashRouter.js";
 import {
-  getProjectSessionsDir,
-  loadConfig,
-  saveProjectAllowRule,
-  saveUserProviderProfile,
-  saveUserSettings,
-} from "./configLoader.js";
+  enqueueOrRunControllerPrompt,
+  retryControllerLastTurn,
+  scheduleControllerAutoSessionTitle,
+  scheduleControllerBackgroundWakeup,
+  type ControllerTurnRuntimeState,
+} from "./controllerTurnRuntime.js";
 import {
-  buildProviderFromParams,
-  checkUnmentionedSubprojectWriteCached,
-  clearWorkspaceLayoutCache,
-  collectUntrustedProjectPluginNames,
-  createAskUserQuestionTool,
-  createSessionReferenceTools,
-} from "./controllerHelpers.js";
-import { expandFileMentions } from "./mentionExpander.js";
-import { classifyUserInputIntent } from "./inputIntent.js";
-import { handleSlashCommand } from "./slashCommands.js";
-import {
-  buildDoctorReport,
-  buildDoctorReportAsync,
-  formatDoctorReport,
-  type DoctorReport,
-  buildPreflightContext,
-  runAutoVerificationSensor,
-} from "./harnessSensors.js";
-import {
-  buildCommitPrompt,
-  handleConfigCommand,
-  handleDiffCommand,
-  handlePermissionsCommand,
-} from "./controllerCommands.js";
+  computeControllerCostAttribution,
+  listControllerAvailableToolsForWorkflow,
+  persistSessionPermissionMode,
+  resumeControllerSessionById,
+  switchControllerWorkspace,
+} from "./controllerSessionOps.js";
 
 /**
- * Node: entry_input (Full-Duplex Input Router, Queue & Agent Controller)
- * Coordinates bootstrap, /commands, !shell, @mentions, mid-turn Steer queue,
- * ReActLoop execution, and Stop Hook finalization.
+ * Facade for entry_input (Full-Duplex Input Router, Queue & Agent Controller).
+ * Delegates runtime setup, slash routing, turn/steer execution, and session/workspace
+ * lifecycle operations to cohesive deep modules.
  */
 export class AgentController {
   readonly eventBus: AgentEventBus;
@@ -142,14 +104,8 @@ export class AgentController {
   readonly fileStateTracker = new FileStateTracker();
   private readonly autoMemoryExtractor = new AutoMemoryExtractor();
   private readonly autoDream = new AutoDreamConsolidator();
-  private readonly surfacedMemoryTopics = new Map<string, Set<string>>();
   private readonly approvedContainerSubprojects = new Set<string>();
   private readonly verifierGate = new VerifierGate();
-  private interactiveSuggestionsEnabled = false;
-  private suggestionAbort: AbortController | null = null;
-  private readonly promptSuggestionsBySession = new Map<string, string | null>();
-  /** In-memory registry of unpersisted empty draft sessions so switching tabs before sending never 404s. */
-  private readonly draftSessions = new Map<string, SessionStore>();
   contextManager: ContextManager;
   private sandbox: SandboxBackend;
   private toolPipeline: ToolPipeline;
@@ -157,48 +113,43 @@ export class AgentController {
   private reactLoop: ReActLoop;
   private session: SessionStore;
 
-  private running = false;
-  private activeTurnSessionId: string | null = null;
-  private agentTeamEnabled = false; private activeAcpEngine: AcpChatEngineRequest | null = null;
-  private activeAbort: AbortController | null = null;
-  private steerQueue: Array<{ text: string; images?: ImageAttachment[]; sessionId?: string }> = [];
-  private followUpQueue: InputEnvelope[] = [];
-  private titleGenAbortBySession = new Map<string, AbortController>();
-  private titleGenSeqBySession = new Map<string, number>();
-  private bgWakeupTimer: ReturnType<typeof setTimeout> | null = null;
+  private agentTeamEnabled = false;
+  private activeAcpEngine: AcpChatEngineRequest | null = null;
   private cachedModels: string[] | null = null;
   private exitHandler?: () => void;
   private readonly defaultPermissionMode: PermissionMode;
   private readonly skipExternalMcp: boolean;
   private sessionPermissionModes = new Map<string, PermissionMode>();
+  private readonly turnState: ControllerTurnRuntimeState = {
+    running: false,
+    activeTurnSessionId: null,
+    activeAbort: null,
+    steerQueue: [],
+    followUpQueue: [],
+    bgWakeupTimer: null,
+    suggestionAbort: null,
+    interactiveSuggestionsEnabled: false,
+    promptSuggestionsBySession: new Map(),
+    titleGenAbortBySession: new Map(),
+    titleGenSeqBySession: new Map(),
+    surfacedMemoryTopics: new Map(),
+    draftSessions: new Map(),
+  };
+  private readonly adapters: ReturnType<typeof createControllerAdapters>;
 
   constructor(
     public readonly config: DanCoderConfig,
-    options?: {
-      provider?: LLMProvider;
-      resumeSessionId?: string;
-      onExit?: () => void;
-      skipExternalMcp?: boolean;
-    },
+    options?: { provider?: LLMProvider; resumeSessionId?: string; onExit?: () => void; skipExternalMcp?: boolean },
   ) {
     this.exitHandler = options?.onExit;
     this.skipExternalMcp = Boolean(options?.skipExternalMcp);
     this.defaultPermissionMode = config.permissionMode;
     this.eventBus = new AgentEventBus();
     this.hookEngine = new HookEngine(config.workspaceRoot, config.hooks);
-    this.permissionGate = new PermissionGate(
-      config.permissionMode,
-      this.eventBus,
-      config.permissions,
-      (rule: string) => {
-        const savedPath = saveProjectAllowRule(this.config.workspaceRoot, rule);
-        this.eventBus.emit({
-          type: "system_notice",
-          level: "info",
-          message: `Persisted allow rule "${rule}" to ${savedPath}.`,
-        });
-      },
-    );
+    this.permissionGate = new PermissionGate(config.permissionMode, this.eventBus, config.permissions, (rule: string) => {
+      const savedPath = saveProjectAllowRule(this.config.workspaceRoot, rule);
+      this.eventBus.emit({ type: "system_notice", level: "info", message: `Persisted allow rule "${rule}" to ${savedPath}.` });
+    });
     this.skillLoader = new SkillLoader(config.workspaceRoot);
     this.memoryStore = new MemoryStore(config.workspaceRoot);
     this.knowledgeTelemetry = new KnowledgeTelemetryStore(config.workspaceRoot);
@@ -215,72 +166,138 @@ export class AgentController {
       this.repoMapEngine.buildCompactArchitectureHint(12),
     ]);
     this.sandbox = createSandboxBackend(config);
-    this.session = new SessionStore(
-      config.sessionsDir,
-      config.workspaceRoot,
-      config.model,
-      options?.resumeSessionId,
-    );
+    this.session = new SessionStore(config.sessionsDir, config.workspaceRoot, config.model, options?.resumeSessionId);
     this.planTracker = new PlanTracker(
       this.session.sessionDir,
       this.eventBus,
       () => this.permissionGate.getMode(),
-      (mode: PermissionMode) => {
-        this.applySessionPermissionMode(mode, true);
-      },
+      (mode: PermissionMode) => this.applySessionPermissionMode(mode, true),
     );
-    this.checkpointManager = new CheckpointManager(
-      config.workspaceRoot,
-      this.session.sessionDir,
-    );
+    this.checkpointManager = new CheckpointManager(config.workspaceRoot, this.session.sessionDir);
     this.diagnosticsEngine = new DiagnosticsEngine(config.workspaceRoot);
     this.backgroundTasks = new BackgroundTaskManager(config.workspaceRoot);
-    this.backgroundTasks.setOnUnexpectedExit((r) => { this.steerQueue.push({ text: `<task-notification><task-id>${r.id}</task-id><status>crashed</status><exit-code>${r.exitCode}</exit-code><summary>${r.label}: ${r.logs.slice(-6).join(" | ").slice(0, 400)}</summary></task-notification>` }); this.scheduleBackgroundWakeup(); });
     this.persistentLsp = new PersistentLspManager(config.workspaceRoot, config.lspServers ?? []);
     this.acpHarness = this.createAcpHarnessManager(config.workspaceRoot);
     this.goalRunner = new GoalRunner(config.workspaceRoot);
-    this.pluginLoader = this.createPluginLoader(config.workspaceRoot);
-    this.registerBuiltInHooks();
-
     this.provider = options?.provider ?? this.buildProvider();
     this.subagentRunner = this.createSubagentRunner();
 
-    this.toolPipeline = this.createPipeline();
+    const ctrl = this;
+    this.adapters = createControllerAdapters({
+      config: this.config,
+      eventBus: this.eventBus,
+      permissionGate: this.permissionGate,
+      planTracker: this.planTracker,
+      backgroundTasks: this.backgroundTasks,
+      sessionLoopManager: this.sessionLoopManager,
+      fileStateTracker: this.fileStateTracker,
+      headlessBrowser: this.headlessBrowser,
+      autoMemoryExtractor: this.autoMemoryExtractor,
+      autoDream: this.autoDream,
+      verifierGate: this.verifierGate,
+      approvedContainerSubprojects: this.approvedContainerSubprojects,
+      sessionPermissionModes: this.sessionPermissionModes,
+      defaultPermissionMode: this.defaultPermissionMode,
+      skipExternalMcp: this.skipExternalMcp,
+      turnState: this.turnState,
+      get hookEngine() { return ctrl.hookEngine; }, set hookEngine(v) { ctrl.hookEngine = v; },
+      get skillLoader() { return ctrl.skillLoader; }, set skillLoader(v) { ctrl.skillLoader = v; },
+      get memoryStore() { return ctrl.memoryStore; }, set memoryStore(v) { ctrl.memoryStore = v; },
+      get knowledgeTelemetry() { return ctrl.knowledgeTelemetry; }, set knowledgeTelemetry(v) { ctrl.knowledgeTelemetry = v; },
+      get connectorService() { return ctrl.connectorService; }, set connectorService(v) { ctrl.connectorService = v; },
+      get mcpClient() { return ctrl.mcpClient; }, set mcpClient(v) { ctrl.mcpClient = v; },
+      get checkpointManager() { return ctrl.checkpointManager; }, set checkpointManager(v) { ctrl.checkpointManager = v; },
+      get subagentRunner() { return ctrl.subagentRunner; }, set subagentRunner(v) { ctrl.subagentRunner = v; },
+      get pluginLoader() { return ctrl.pluginLoader; }, set pluginLoader(v) { ctrl.pluginLoader = v; },
+      get diagnosticsEngine() { return ctrl.diagnosticsEngine; }, set diagnosticsEngine(v) { ctrl.diagnosticsEngine = v; },
+      get repoMapEngine() { return ctrl.repoMapEngine; }, set repoMapEngine(v) { ctrl.repoMapEngine = v; },
+      get persistentLsp() { return ctrl.persistentLsp; }, set persistentLsp(v) { ctrl.persistentLsp = v; },
+      get acpHarness() { return ctrl.acpHarness; }, set acpHarness(v) { ctrl.acpHarness = v; },
+      get goalRunner() { return ctrl.goalRunner; }, set goalRunner(v) { ctrl.goalRunner = v; },
+      get contextManager() { return ctrl.contextManager; }, set contextManager(v) { ctrl.contextManager = v; },
+      getSandbox: () => this.sandbox, setSandbox: (s) => { this.sandbox = s; },
+      getToolPipeline: () => this.toolPipeline,
+      getProvider: () => this.provider,
+      getReActLoop: () => this.reactLoop,
+      getSession: () => this.session, setSession: (s) => { this.session = s; },
+      isAgentTeamEnabled: () => this.agentTeamEnabled, setAgentTeamEnabled: (e) => this.setAgentTeamEnabled(e),
+      getActiveAcpEngine: () => this.activeAcpEngine, setActiveAcpEngine: (e) => { this.activeAcpEngine = e; },
+      buildProviderFromProfile: (p) => this.buildProviderFromProfile(p),
+      createAcpHarnessManager: (r) => this.createAcpHarnessManager(r),
+      createSubagentRunner: () => this.createSubagentRunner(),
+      rebuildLoop: (o) => this.rebuildLoop(o),
+      rebuildPipelineAndLoop: (o) => this.rebuildPipelineAndLoop(o),
+      applySessionPermissionMode: (m, r) => this.applySessionPermissionMode(m, r),
+      interrupt: () => this.interrupt(),
+      clearPromptSuggestion: (sid) => this.clearPromptSuggestion(sid),
+      getQueueLength: () => this.getQueueLength(),
+      getCostAttributionTotalUsd: () => this.getCostAttribution().totalUsd,
+      listSavedSessions: () => this.listSavedSessions(),
+      getRecentSessionMessages: (l) => this.getRecentSessionMessages(l),
+      getDoctorReport: () => this.getDoctorReport(),
+      listEvolutionReports: (l) => this.listEvolutionReports(l),
+      applyEvolutionSkill: (id, slug) => this.applyEvolutionSkill(id, slug),
+      rollbackEvolutionSkill: (slug) => this.rollbackEvolutionSkill(slug),
+      runEvolutionCycle: (m) => this.runEvolutionCycle(m),
+      runAdversarialReview: (o) => this.runAdversarialReview(o),
+      handleConfigCommand: (a) => this.handleConfigCommand(a),
+      handlePermissionsCommand: (a) => this.handlePermissionsCommand(a),
+      handleDiffCommand: (a) => this.handleDiffCommand(a),
+      buildCommitPrompt: (a) => this.buildCommitPrompt(a),
+      submitInput: (raw) => this.submitInput(raw),
+      submitAcpTurn: (t, e, imgs, o) => this.submitAcpTurn(t, e, imgs, o),
+      resumeSessionById: (id) => this.resumeSessionById(id),
+      updateProviderRuntime: (o) => this.updateProviderRuntime(o),
+      requestExit: () => { this.dispose(); this.exitHandler?.(); },
+    });
+
+    this.backgroundTasks.setOnUnexpectedExit((r) => {
+      this.turnState.steerQueue.push({
+        text: `<task-notification><task-id>${r.id}</task-id><status>crashed</status><exit-code>${r.exitCode}</exit-code><summary>${r.label}: ${r.logs.slice(-6).join(" | ").slice(0, 400)}</summary></task-notification>`,
+      });
+      scheduleControllerBackgroundWakeup(this.adapters.turnHost);
+    });
+    this.pluginLoader = createControllerPluginLoader(this.adapters.setupHost, config.workspaceRoot);
+    registerControllerBuiltInHooks(this.adapters.setupHost);
+    this.toolPipeline = createControllerToolPipeline(this.adapters.setupHost);
     this.browserController = new BrowserController(this.toolPipeline, this.config.workspaceRoot);
-    this.reactLoop = this.createLoop();
+    this.reactLoop = createControllerReActLoop(this.adapters.setupHost, this.toolPipeline);
     this.reactLoop.setCumulativeUsage(this.session.getCumulativeUsage());
   }
 
-  private createPluginLoader(workspaceRoot: string): PluginLoader {
-    const trusted = isWorkspaceTrusted(workspaceRoot);
-    const disabledPlugins = [
-      ...(this.config.disabledPlugins ?? []),
-      ...(trusted ? [] : collectUntrustedProjectPluginNames(workspaceRoot)),
-    ];
-    const loader = new PluginLoader(workspaceRoot, this.hookEngine, {
-      eventBus: this.eventBus,
-      disabledPlugins,
-      pluginConfigs: this.config.pluginConfigs,
-      allowProjectPlugins: trusted,
-      workspaceTrusted: trusted,
-    } as ConstructorParameters<typeof PluginLoader>[2]);
-    loader.registerService("eventBus", this.eventBus);
-    loader.registerService("sandbox", this.sandbox);
-    loader.registerService("lsp", this.persistentLsp);
-    loader.registerService("repoMap", this.repoMapEngine);
-    loader.registerService("config", this.config);
-    loader.setToolSyncHandlers(
-      (tool) => this.toolPipeline?.registerTools([tool]),
-      (toolName) => this.toolPipeline?.unregisterTool(toolName),
+  private buildProviderFromProfile(p: ProviderProfile): LLMProvider {
+    return buildProviderFromParams(
+      {
+        apiKey: p.apiKey || (p.baseUrl.replace(/\/+$/, "").toLowerCase() === this.config.baseUrl.replace(/\/+$/, "").toLowerCase() ? this.config.apiKey : ""),
+        baseUrl: p.baseUrl,
+        protocol: p.protocol,
+        apiVersion: p.apiVersion,
+        proxyMode: p.proxyMode ?? this.config.proxyMode,
+        proxyUrl: p.proxyUrl ?? this.config.proxyUrl,
+      },
+      this.config.streamIdleTimeoutMs,
     );
-    return loader;
+  }
+
+  private buildProvider(): LLMProvider {
+    return buildProviderFromParams(
+      {
+        apiKey: this.config.apiKey,
+        baseUrl: this.config.baseUrl,
+        protocol: this.config.protocol,
+        apiVersion: this.config.apiVersion,
+        proxyMode: this.config.proxyMode,
+        proxyUrl: this.config.proxyUrl,
+      },
+      this.config.streamIdleTimeoutMs,
+    );
   }
 
   private createSubagentRunner(): SubagentRunner {
     return new SubagentRunner({
       config: this.config,
       getProvider: () => this.provider,
-      resolveProvider: (p) => this.buildProviderFromParams({ apiKey: p.apiKey || (p.baseUrl.replace(/\/+$/, "").toLowerCase() === this.config.baseUrl.replace(/\/+$/, "").toLowerCase() ? this.config.apiKey : ""), baseUrl: p.baseUrl, protocol: p.protocol, apiVersion: p.apiVersion, proxyMode: p.proxyMode ?? this.config.proxyMode, proxyUrl: p.proxyUrl ?? this.config.proxyUrl }),
+      resolveProvider: (p) => this.buildProviderFromProfile(p),
       getSandbox: () => this.sandbox,
       hookEngine: this.hookEngine,
       parentPermissionGate: this.permissionGate,
@@ -292,134 +309,10 @@ export class AgentController {
       skillLoader: this.skillLoader,
       isTeamModeEnabled: () => this.agentTeamEnabled,
       onBackgroundComplete: (notificationXml) => {
-        this.steerQueue.push({ text: notificationXml });
-        this.scheduleBackgroundWakeup();
+        this.turnState.steerQueue.push({ text: notificationXml });
+        scheduleControllerBackgroundWakeup(this.adapters.turnHost);
       },
     });
-  }
-
-  private registerBuiltInHooks(): void {
-    // Copy-On-Write file snapshot + container-workspace unmentioned subproject write guard
-    this.hookEngine.registerPreTool(({ toolName, args }) => {
-      if (
-        (toolName === "write_file" || toolName === "edit_file" || toolName === "delete_file") &&
-        typeof args.path === "string"
-      ) {
-        const userMessages = this.session
-          .getAllMessages()
-          .filter((m) => m.role === "user")
-          .map((m) => m.content);
-        const guard = checkUnmentionedSubprojectWriteCached(
-          this.config.workspaceRoot,
-          args.path,
-          userMessages,
-          this.approvedContainerSubprojects,
-        );
-        if (guard.guarded) {
-          if (this.permissionGate.getMode() === "bypass") {
-            return {
-              action: "block",
-              reason: `${guard.reason} (Bypass mode blocked silent cross-project mutation; create a new subdirectory for a standalone project or ask the user via ask_user_question first.)`,
-            };
-          }
-          return {
-            action: "allow",
-            permissionDecision: "ask",
-            permissionDecisionReason: guard.reason,
-          };
-        }
-      }
-      if ((toolName === "write_file" || toolName === "edit_file") && typeof args.path === "string") {
-        try {
-          const abs = resolveSafePath(this.config.workspaceRoot, args.path);
-          this.checkpointManager.snapshotFileBeforeMutation(abs);
-        } catch {
-          // Path escape will be caught and rejected by the tool itself
-        }
-      }
-      return { action: "allow" };
-    });
-
-    // Immediate post-edit syntax/type diagnostics + code-driven conditional Skill activation
-    this.hookEngine.registerPostTool(async ({ toolName, args, isError }) => {
-      if (isError) return;
-      if (
-        (toolName === "write_file" || toolName === "edit_file" || toolName === "delete_file") &&
-        typeof args.path === "string"
-      ) {
-        const guard = checkUnmentionedSubprojectWriteCached(
-          this.config.workspaceRoot,
-          args.path,
-          [],
-          this.approvedContainerSubprojects,
-        );
-        if (guard.guarded && guard.subproject) {
-          this.approvedContainerSubprojects.add(guard.subproject.toLowerCase());
-        }
-      }
-      const extraNotes: string[] = [];
-
-      if (
-        (toolName === "read_file" || toolName === "write_file" || toolName === "edit_file") &&
-        typeof args.path === "string"
-      ) {
-        try {
-          const triggered = this.skillLoader.matchConditionalSkillsForPath(args.path);
-          const workspaceTrusted = isWorkspaceTrusted(this.config.workspaceRoot);
-          for (const skill of triggered) {
-            if (skill.hooks && skill.hooks.length > 0 && (skill.scope === "user" || workspaceTrusted)) {
-              for (const h of skill.hooks) {
-                this.hookEngine.addSessionCommandRule(h);
-              }
-            }
-            const body = this.skillLoader.readSkillBody(skill.name);
-            if (body) {
-              const snippet = body.length > 8_000 ? `${body.slice(0, 8_000)}\n... [truncated; call load_skill("${skill.name}") for full text]` : body;
-              extraNotes.push(
-                `<skill-activated name="${skill.name}" matched-path="${args.path}">\n${snippet}\n</skill-activated>`,
-              );
-            }
-          }
-        } catch {
-          // Conditional skill activation must never break file tools
-        }
-      }
-
-      if ((toolName === "write_file" || toolName === "edit_file") && typeof args.path === "string") {
-        try {
-          const lspRes = await this.persistentLsp.diagnoseFileWithEngine(args.path);
-          if (lspRes.notes.length > 0) extraNotes.push(...lspRes.notes);
-          else if (lspRes.engine === "none") {
-            const notes = await this.diagnosticsEngine.diagnoseFile(args.path);
-            if (notes.length > 0) extraNotes.push(...notes);
-          }
-        } catch {
-          // Post-write diagnostics must never fail or crash a completed file write
-        }
-      }
-
-      if (extraNotes.length > 0) {
-        return { extraNotes };
-      }
-    });
-  }
-
-  listAvailableToolsForWorkflow(): Array<{
-    name: string;
-    description: string;
-    isMcp: boolean;
-    parameters?: Record<string, unknown>;
-  }> {
-    return this.toolPipeline
-      .listTools()
-      .filter((t) => t.name !== "ask_user_question" && t.name !== "run_acp_pipeline")
-      .map((t) => ({
-        name: t.name,
-        description: (t.description || "").split("\n")[0]?.slice(0, 120) || t.name,
-        isMcp: t.name.startsWith("mcp__"),
-        parameters: t.jsonSchema as unknown as Record<string, unknown>,
-      }))
-      .sort((a, b) => Number(b.isMcp) - Number(a.isMcp) || a.name.localeCompare(b.name));
   }
 
   private createAcpHarnessManager(workspaceRoot: string): AcpHarnessManager {
@@ -432,420 +325,83 @@ export class AgentController {
       getEventBus: () => this.eventBus,
       getPermissionGate: () => this.permissionGate,
       getHookEngine: () => this.hookEngine,
-      buildProviderFromParams: (params) => this.buildProviderFromParams(params),
+      buildProviderFromParams: (params) => buildProviderFromParams(params, this.config.streamIdleTimeoutMs),
       runAdversarialReview: (opts) => this.runAdversarialReview(opts),
     });
   }
 
-  private buildProviderFromParams(params: {
-    apiKey: string;
-    baseUrl: string;
-    protocol?: DanCoderConfig["protocol"];
-    apiVersion?: string;
-    extraHeaders?: Record<string, string>;
-    proxyMode?: DanCoderConfig["proxyMode"];
-    proxyUrl?: string;
-  }): LLMProvider {
-    return buildProviderFromParams(params, this.config.streamIdleTimeoutMs);
-  }
-
-  private buildProvider(): LLMProvider {
-    return this.buildProviderFromParams({
-      apiKey: this.config.apiKey,
-      baseUrl: this.config.baseUrl,
-      protocol: this.config.protocol,
-      apiVersion: this.config.apiVersion,
-      proxyMode: this.config.proxyMode,
-      proxyUrl: this.config.proxyUrl,
-    });
-  }
-
-  private createSessionReferenceTools(): ToolDefinition<any>[] {
-    return createSessionReferenceTools({
-      listSavedSessions: () => this.listSavedSessions(),
-      getSessionsDir: () => this.config.sessionsDir,
-    });
-  }
-
-  private createPipeline(): ToolPipeline {
-    const imageGenTool = createImageGenTool(() => this.config);
-    if (!this.config.imageGenEnabled) {
-      imageGenTool.deferred = true;
-    }
-    // Mature Flagship Harness Core: keep only essential daily tools always-on (~12 tools),
-    // and defer specialized/low-frequency tools behind `tool_search` to slash static prompt tokens.
-    const lspTools = this.persistentLsp.createTools().map((t) => ({ ...t, deferred: true }));
-    const managePluginsTool = { ...this.pluginLoader.createManageTool(), deferred: true };
-    const webTools = createWebTools(this.config.webSearch).map((t) => ({ ...t, deferred: true }));
-    const repoMapTools = this.repoMapEngine
-      .createTools()
-      .map((t) => (t.name === "codebase_search" ? t : { ...t, deferred: true }));
-    // Expose memory_write as an always-on core tool so the agent proactively records user corrections/preferences;
-    // keep memory_read deferred since MEMORY.md index + relevant memories are already auto-injected.
-    const memoryTools = this.memoryStore.createTools().map((t) =>
-      t.name === "memory_write" ? t : { ...t, deferred: true },
-    );
-    const bgTaskTools = this.backgroundTasks.createTools();
-    const enterPlanTool = {
-      ...this.planTracker.createEnterPlanTool(),
-      deferred: true,
-    };
-    const exitPlanTool = {
-      ...this.planTracker.createExitPlanTool(),
-      deferred: this.permissionGate.getMode() !== "plan",
-    };
-    const skillTool = this.skillLoader.createTool((meta) => {
-      if (
-        meta.hooks &&
-        meta.hooks.length > 0 &&
-        (meta.scope === "user" || isWorkspaceTrusted(this.config.workspaceRoot))
-      ) {
-        for (const h of meta.hooks) {
-          this.hookEngine.addSessionCommandRule(h);
-        }
-      }
-    });
-    if (this.skillLoader.listSkills().length === 0) {
-      skillTool.deferred = true;
-    }
-
-    const tools = [
-      ...createBuiltinTools({ fileStateTracker: this.fileStateTracker }),
-      ...webTools,
-      imageGenTool,
-      ...createWindowCaptureTools(),
-      ...(loadComputerUseConfig().enabled ? createComputerUseTools() : []),
-      ...repoMapTools,
-      ...lspTools,
-      skillTool,
-      ...memoryTools,
-      this.planTracker.createTool(),
-      ...this.planTracker.createTaskTools(),
-      enterPlanTool,
-      exitPlanTool,
-      ...this.subagentRunner.createTools(),
-      ...this.verifierGate.createTools({
-        config: this.config, getProvider: () => this.provider,
-        resolveProvider: (p) => this.buildProviderFromParams({ apiKey: p.apiKey || (p.baseUrl.replace(/\/+$/, "").toLowerCase() === this.config.baseUrl.replace(/\/+$/, "").toLowerCase() ? this.config.apiKey : ""), baseUrl: p.baseUrl, protocol: p.protocol, apiVersion: p.apiVersion, proxyMode: p.proxyMode ?? this.config.proxyMode, proxyUrl: p.proxyUrl ?? this.config.proxyUrl }),
-        getRecentMessages: () => this.session.getActiveViewMessages(),
-        getPlanSnapshot: () => { const plan = this.planTracker.getPlan(); return plan && plan.steps.length > 0 ? this.planTracker.formatSnapshot() : null; },
-      }),
-      createAdversarialReviewTool((args) => this.runAdversarialReview(args)),
-      ...this.acpHarness.createTools(),
-      ...this.headlessBrowser.createTools({ deferred: true }),
-      ...bgTaskTools,
-      this.createAskUserQuestionTool(),
-      ...this.createSessionReferenceTools(),
-      managePluginsTool,
-      ...this.pluginLoader.getTools(),
-      ...this.mcpClient.createToolDefinitions(),
-    ];
-    const pipeline = new ToolPipeline(
-      this.config,
-      tools,
-      this.hookEngine,
-      this.permissionGate,
-      this.sandbox,
-      this.eventBus,
-      () => this.session.outputsDir,
-      () => this.session.sessionId,
-    );
-    pipeline.setCoordinatorMode(this.agentTeamEnabled);
-    return pipeline;
-  }
-
-  private runAutoVerificationSensor(modifiedPaths: string[], abortSignal?: AbortSignal) {
-    return runAutoVerificationSensor(
-      {
-        workspaceRoot: this.config.workspaceRoot,
-        permissionMode: this.permissionGate.getMode(),
-        sandbox: this.sandbox,
-        verifyCommands: this.config.verifyCommands,
-      },
-      modifiedPaths,
-      abortSignal,
-    );
-  }
-
-  private buildDurableProgressAnchor(): string | null {
-    const sections: string[] = [];
-    const plan = this.planTracker.getPlan();
-    if (plan && plan.steps.length > 0) {
-      const done = plan.steps.filter((s) => s.status === "done").length;
-      const lines = plan.steps.map((s, i) => {
-        const mark =
-          s.status === "done" ? "[x]" : s.status === "in_progress" ? "[>]" : s.status === "failed" ? "[!]" : "[ ]";
-        return `  ${mark} ${i + 1}. ${s.title}`;
-      });
-      sections.push(`Active Plan (${done}/${plan.steps.length} done) — Goal: ${plan.goal}\n${lines.join("\n")}`);
-    }
-    const latestCp = this.checkpointManager.listCheckpoints()[0];
-    const touchedFiles = latestCp ? Object.keys(latestCp.files) : [];
-    if (touchedFiles.length > 0) {
-      sections.push(`Modified Files in Current Turn: ${touchedFiles.slice(0, 20).join(", ")}`);
-    }
-    const restoredSkills = this.skillLoader.buildPostCompactSkillsRestoration();
-    if (restoredSkills) {
-      sections.push(restoredSkills);
-    }
-    if (sections.length === 0) return null;
-    return `=== Durable Progress Anchor (Authoritative) ===\n${sections.join("\n\n")}`;
-  }
-
-  private drainMatchingSteers(
-    targetSessionId?: string | null,
-  ): Array<{ text: string; images?: ImageAttachment[]; sessionId?: string }> {
-    const sid = targetSessionId ?? this.activeTurnSessionId ?? this.session.sessionId;
-    const matched: typeof this.steerQueue = [];
-    const remaining: typeof this.steerQueue = [];
-    for (const item of this.steerQueue) {
-      if (!item.sessionId || item.sessionId === sid) {
-        matched.push(item);
-      } else {
-        remaining.push(item);
-      }
-    }
-    this.steerQueue = remaining;
-    return matched;
-  }
-
   private rebuildLoop(options?: { resetUsage?: boolean }): void {
-    type BudgetCarrier = {
-      getApprovedBudgetUsd?: () => number;
-      setApprovedBudgetUsd?: (usd: number) => void;
-      approvedBudgetUsd?: number;
-    };
+    type BudgetCarrier = { getApprovedBudgetUsd?: () => number; setApprovedBudgetUsd?: (usd: number) => void; approvedBudgetUsd?: number };
     const prevLoop = this.reactLoop;
-    const prevBudgetCarrier = prevLoop as unknown as BudgetCarrier | undefined;
+    const prevBudget = prevLoop as unknown as BudgetCarrier | undefined;
     const prevUsage = !options?.resetUsage && prevLoop ? prevLoop.getCumulativeUsage() : null;
-    const prevApprovedBudget =
-      !options?.resetUsage && prevBudgetCarrier
-        ? (prevBudgetCarrier.getApprovedBudgetUsd?.() ??
-            (typeof prevBudgetCarrier.approvedBudgetUsd === "number" ? prevBudgetCarrier.approvedBudgetUsd : 0))
-        : 0;
-    const nextLoop = this.createLoop();
-    const nextBudgetCarrier = nextLoop as unknown as BudgetCarrier;
+    const prevApproved = !options?.resetUsage && prevBudget ? (prevBudget.getApprovedBudgetUsd?.() ?? (typeof prevBudget.approvedBudgetUsd === "number" ? prevBudget.approvedBudgetUsd : 0)) : 0;
+    const nextLoop = createControllerReActLoop(this.adapters.setupHost, this.toolPipeline);
+    const nextBudget = nextLoop as unknown as BudgetCarrier;
     this.reactLoop = nextLoop;
-    if (options?.resetUsage) {
-      nextLoop.resetUsage();
-    } else {
+    if (options?.resetUsage) nextLoop.resetUsage();
+    else {
       if (prevUsage) nextLoop.setCumulativeUsage(prevUsage);
-      if (prevApprovedBudget > 0) {
-        if (nextBudgetCarrier.setApprovedBudgetUsd) {
-          nextBudgetCarrier.setApprovedBudgetUsd(prevApprovedBudget);
-        } else {
-          nextBudgetCarrier.approvedBudgetUsd = prevApprovedBudget;
-        }
+      if (prevApproved > 0) {
+        if (nextBudget.setApprovedBudgetUsd) nextBudget.setApprovedBudgetUsd(prevApproved);
+        else nextBudget.approvedBudgetUsd = prevApproved;
       }
     }
   }
 
   private rebuildPipelineAndLoop(options?: { resetUsage?: boolean }): void {
-    this.toolPipeline = this.createPipeline();
+    this.toolPipeline = createControllerToolPipeline(this.adapters.setupHost);
     this.browserController.rebindToolPipeline(this.toolPipeline, this.config.workspaceRoot);
     this.rebuildLoop(options);
   }
 
-  private createLoop(): ReActLoop {
-    const loop = new ReActLoop(
-      this.config,
-      this.contextManager,
-      this.provider,
-      this.toolPipeline,
-      this.eventBus,
-      () => this.drainMatchingSteers(this.activeTurnSessionId),
-      () => this.steerQueue.length + this.followUpQueue.length,
-      () => {
-        const rem = this.planTracker.buildDynamicReminder(this.permissionGate.getMode());
-        return rem ? [rem] : [];
-      },
-      (modifiedPaths, abortSignal) => this.runAutoVerificationSensor(modifiedPaths, abortSignal),
-      () => this.buildDurableProgressAnchor(),
-      (recordCount, step) => {
-        this.checkpointManager.beginTurn(`[auto-compact milestone @ step ${step}]`, recordCount);
-        void this.hookEngine.runSimpleEvent("PostCompact", {
-          session_id: this.session.sessionId,
-          step,
-          record_count: recordCount,
-        });
-      },
-      () => {
-        const incomplete = this.planTracker.getIncompleteSteps();
-        if (incomplete.length === 0) return null;
-        return {
-          incompleteCount: incomplete.length,
-          snapshot: this.planTracker.formatSnapshot(),
-          incompleteSummary: incomplete
-            .map((s) => `- [${s.id}] (${s.status}) ${s.title}`)
-            .join("\n"),
-        };
-      },
-      (finalText, aborted, meta) =>
-        this.hookEngine.runStop(finalText, aborted, {
-          stopHookActive: meta?.stopHookActive,
-          sessionId: this.session.sessionId,
-          permissionMode: this.permissionGate.getMode(),
-          abortSignal: meta?.abortSignal,
-        }),
-      (userGoal, modifiedPaths, finalText, abortSignal) =>
-        this.verifierGate.verify(
-          this.config, this.provider,
-          {
-            workspaceRoot: this.config.workspaceRoot, userGoal, modifiedPaths,
-            planSnapshot: (() => { const plan = this.planTracker.getPlan(); return plan && plan.steps.length > 0 ? this.planTracker.formatSnapshot() : null; })(),
-            finalAssistantText: finalText, recentMessages: this.session.getActiveViewMessages(),
-          },
-          abortSignal,
-          (p) => this.buildProviderFromParams({ apiKey: p.apiKey || (p.baseUrl.replace(/\/+$/, "").toLowerCase() === this.config.baseUrl.replace(/\/+$/, "").toLowerCase() ? this.config.apiKey : ""), baseUrl: p.baseUrl, protocol: p.protocol, apiVersion: p.apiVersion, proxyMode: p.proxyMode ?? this.config.proxyMode, proxyUrl: p.proxyUrl ?? this.config.proxyUrl }),
-        ),
-      () => this.subagentRunner.hasRunningSubagents(),
-      () => this.fileStateTracker.getRecentFilePaths(5),
-      async (trigger) => {
-        const notes = await this.hookEngine.runSimpleEvent("PreCompact", {
-          session_id: this.session.sessionId,
-          trigger,
-        });
-        return notes.length > 0 ? notes.join("\n") : undefined;
-      },
-    );
-    loop.setSessionCostProvider(() => this.getCostAttribution().totalUsd);
-    return loop;
-  }
-
   private mergeMcpServerConfigs() {
-    const map = new Map<string, typeof this.config.mcpServers[number]>();
-    for (const srv of this.config.mcpServers) {
-      map.set(srv.name, srv);
-    }
-    for (const connSrv of this.connectorService.getActiveMcpConfigs()) {
-      map.set(connSrv.name, connSrv);
-    }
+    const map = new Map<string, (typeof this.config.mcpServers)[number]>();
+    for (const srv of this.config.mcpServers) map.set(srv.name, srv);
+    for (const connSrv of this.connectorService.getActiveMcpConfigs()) map.set(connSrv.name, connSrv);
     return [...map.values()];
   }
 
-  private async syncHostedConnectorMcp(
-    mcpConfig: typeof this.config.mcpServers[number] | null,
-    serverName: string,
-  ): Promise<void> {
+  private async syncHostedConnectorMcp(mcpConfig: (typeof this.config.mcpServers)[number] | null, serverName: string): Promise<void> {
     this.mcpClient.setUnauthorizedHandler((srv) => this.connectorService.refreshHeadersForServer(srv));
-    if (mcpConfig) {
-      await this.mcpClient.upsertServer(mcpConfig);
-    } else {
-      this.mcpClient.removeServer(serverName);
-    }
+    if (mcpConfig) await this.mcpClient.upsertServer(mcpConfig);
+    else this.mcpClient.removeServer(serverName);
     this.rebuildPipelineAndLoop();
   }
 
-  /**
-   * Hot-reload a single MCP server from Marketplace / Settings without restarting other MCP servers.
-   */
-  async upsertMcpServerRuntime(
-    cfg: typeof this.config.mcpServers[number],
-  ): Promise<{ connected: boolean; toolCount: number; error?: string }> {
+  private applySessionPermissionMode(mode: PermissionMode, recordForSession = true): void {
+    this.config.permissionMode = mode;
+    this.permissionGate.setMode(mode);
+    if (recordForSession && this.session?.sessionId) {
+      this.sessionPermissionModes.set(this.session.sessionId, mode);
+      persistSessionPermissionMode(this.session.sessionDir, mode);
+    }
+  }
+
+  private getCommandContext() {
+    return {
+      config: this.config,
+      permissionGate: this.permissionGate,
+      rebuildProviderAndLoop: () => { this.provider = this.buildProvider(); this.rebuildLoop(); },
+      rebuildSandboxPipelineAndLoop: () => { this.sandbox.dispose?.(); this.sandbox = createSandboxBackend(this.config); this.rebuildPipelineAndLoop(); },
+    };
+  }
+
+  listAvailableToolsForWorkflow() { return listControllerAvailableToolsForWorkflow(this.toolPipeline); }
+  async upsertMcpServerRuntime(cfg: (typeof this.config.mcpServers)[number]) {
     this.mcpClient.setUnauthorizedHandler((srv) => this.connectorService.refreshHeadersForServer(srv));
     const res = await this.mcpClient.upsertServer(cfg);
     this.rebuildPipelineAndLoop();
     return res;
   }
-
-  removeMcpServerRuntime(name: string): void {
-    this.mcpClient.removeServer(name);
-    this.rebuildPipelineAndLoop();
-  }
-
-  getCostAttribution(): {
-    mainUsd: number;
-    subagentsUsd: number;
-    totalUsd: number;
-    budgetUsd: number;
-    subagents: Array<{ id: string; role: string; tokens: number; costUsd: number }>;
-  } {
-    const mainUsage = this.reactLoop.getCumulativeUsage();
-    const mainUsd = estimateUsageCostUsd(this.config.model, mainUsage);
-    const subModel = this.config.fastModel || this.config.model;
-    const subagents = this.subagentRunner.listSummaries().map((s) => {
-      const modelForSub = s.readOnly ? subModel : this.config.model;
-      return {
-        id: s.id,
-        role: s.role,
-        tokens: s.tokens,
-        costUsd: estimateTokensCostUsd(modelForSub, s.tokens),
-      };
-    });
-    const subagentsUsd = subagents.reduce((sum, s) => sum + s.costUsd, 0);
-    return {
-      mainUsd,
-      subagentsUsd,
-      totalUsd: mainUsd + subagentsUsd,
-      budgetUsd: this.config.maxSessionCostUsd ?? 0,
-      subagents,
-    };
-  }
-
-  async start(): Promise<void> {
-    const plugins = await this.pluginLoader.loadAll();
-    const loadedPlugins = plugins.filter((p) => !p.error);
-    if (this.pluginLoader.getTools().length > 0) {
-      this.toolPipeline.registerTools(this.pluginLoader.getTools());
-    }
-    if (loadedPlugins.length > 0) {
-      this.eventBus.emit({
-        type: "system_notice",
-        level: "info",
-        message: `Loaded ${loadedPlugins.length} plugin(s) (${this.pluginLoader.getTools().length} tool(s), ${this.pluginLoader.getCommands().length} command(s)).`,
-      });
-    }
-    for (const p of plugins.filter((x) => x.error)) {
-      this.eventBus.emit({
-        type: "system_notice",
-        level: "warn",
-        message: `Plugin "${p.name}" failed to load: ${p.error}`,
-      });
-    }
-
-    const blocked = (this.config as { untrustedWorkspaceBlocked?: string[] }).untrustedWorkspaceBlocked;
-    if (blocked && blocked.length > 0) {
-      this.eventBus.emit({
-        type: "system_notice",
-        level: "warn",
-        message: `Untrusted workspace: ignored ${blocked.join(", ")}. Run /trust to trust this workspace and enable project hooks, plugins, MCP & .env overrides.`,
-      });
-    }
-
-    if (!this.skipExternalMcp && this.mergeMcpServerConfigs().length > 0) {
-      this.mcpClient.setUnauthorizedHandler((srv) => this.connectorService.refreshHeadersForServer(srv));
-      const mcpRes = await this.mcpClient.connectAll();
-      if (mcpRes.toolCount > 0) {
-        this.toolPipeline.registerTools(this.mcpClient.createToolDefinitions());
-        this.eventBus.emit({
-          type: "system_notice",
-          level: "info",
-          message: `Connected ${mcpRes.connectedCount} MCP server(s), registered ${mcpRes.toolCount} tool(s).`,
-        });
-      }
-      for (const err of mcpRes.errors) {
-        this.eventBus.emit({ type: "system_notice", level: "warn", message: err });
-      }
-    }
-
-    const notes = await this.hookEngine.runSimpleEvent("SessionStart", {
-      session_id: this.session.sessionId,
-      workspace_root: this.config.workspaceRoot,
-    });
-    for (const note of notes) {
-      this.eventBus.emit({ type: "system_notice", level: "info", message: note });
-    }
-  }
+  removeMcpServerRuntime(name: string): void { this.mcpClient.removeServer(name); this.rebuildPipelineAndLoop(); }
+  getCostAttribution() { return computeControllerCostAttribution(this.config, this.reactLoop, this.subagentRunner); }
+  start(): Promise<void> { return startControllerRuntime(this.adapters.setupHost, () => this.mergeMcpServerConfigs()); }
 
   dispose(): void {
-    if (this.bgWakeupTimer) {
-      clearTimeout(this.bgWakeupTimer);
-      this.bgWakeupTimer = null;
-    }
-    for (const ac of this.titleGenAbortBySession.values()) {
-      ac.abort();
-    }
-    this.titleGenAbortBySession.clear();
+    if (this.turnState.bgWakeupTimer) { clearTimeout(this.turnState.bgWakeupTimer); this.turnState.bgWakeupTimer = null; }
+    for (const ac of this.turnState.titleGenAbortBySession.values()) ac.abort();
+    this.turnState.titleGenAbortBySession.clear();
     this.clearPromptSuggestion();
     this.interrupt();
     this.subagentRunner.abortAll();
@@ -863,321 +419,62 @@ export class AgentController {
     (this.connectorService as { dispose?: () => void }).dispose?.();
   }
 
-  isRunning(): boolean {
-    return this.running;
-  }
+  isRunning(): boolean { return this.turnState.running; }
+  getRunningSessionId(): string | null { return this.turnState.running ? this.turnState.activeTurnSessionId : null; }
+  getSessionId(): string { return this.session.sessionId; }
+  getProvider(): LLMProvider { return this.provider; }
+  setInteractiveSuggestionsEnabled(enabled: boolean): void { this.turnState.interactiveSuggestionsEnabled = enabled; if (!enabled) this.clearPromptSuggestion(); }
+  getPromptSuggestion(sessionId = this.session.sessionId): string | null { return this.turnState.promptSuggestionsBySession.get(sessionId) ?? null; }
+  getSelfEvolver(): SelfEvolver { return new SelfEvolver(this.config.workspaceRoot); }
 
-  getRunningSessionId(): string | null {
-    return this.running ? this.activeTurnSessionId : null;
+  runEvolutionCycle(maxSessions = 10): Promise<EvolutionReport> {
+    return this.getSelfEvolver().runEvolutionCycle({ workspaceRoot: this.config.workspaceRoot, sessionsDir: this.config.sessionsDir, skillLoader: this.skillLoader, knowledgeTelemetry: this.knowledgeTelemetry, memoryStore: this.memoryStore, provider: this.provider, model: this.config.fastModel || this.config.model, maxSessions });
   }
-
-  getSessionId(): string {
-    return this.session.sessionId;
+  listEvolutionReports(limit = 15): EvolutionReport[] { return this.getSelfEvolver().listReports(limit); }
+  applyEvolutionSkill(reportId: string, slug: string) { const res = this.getSelfEvolver().applySkillProposal(reportId, slug, this.skillLoader); if (res.ok) this.rebuildPipelineAndLoop(); return res; }
+  rollbackEvolutionSkill(slug: string) { const res = this.getSelfEvolver().rollbackSkill(slug, this.skillLoader); if (res.ok) this.rebuildPipelineAndLoop(); return res; }
+  runAdversarialReview(opts?: { mode?: ReviewMode; target?: string; staged?: boolean; models?: string[]; abortSignal?: AbortSignal }): Promise<AdversarialReviewReport> {
+    return runAdversarialReview({ workspaceRoot: this.config.workspaceRoot, config: this.config, primaryProvider: this.provider, providerFactory: (profile) => this.buildProviderFromProfile(profile), mode: opts?.mode ?? "review", target: opts?.target, staged: opts?.staged, explicitModels: opts?.models, abortSignal: opts?.abortSignal });
   }
-
-  getProvider(): LLMProvider {
-    return this.provider;
-  }
-
-  setInteractiveSuggestionsEnabled(enabled: boolean): void {
-    this.interactiveSuggestionsEnabled = enabled;
-    if (!enabled) this.clearPromptSuggestion();
-  }
-
-  getPromptSuggestion(sessionId = this.session.sessionId): string | null {
-    return this.promptSuggestionsBySession.get(sessionId) ?? null;
-  }
-
-  getSelfEvolver(): SelfEvolver {
-    return new SelfEvolver(this.config.workspaceRoot);
-  }
-
-  async runEvolutionCycle(maxSessions = 10): Promise<EvolutionReport> {
-    return this.getSelfEvolver().runEvolutionCycle({
-      workspaceRoot: this.config.workspaceRoot,
-      sessionsDir: this.config.sessionsDir,
-      skillLoader: this.skillLoader,
-      knowledgeTelemetry: this.knowledgeTelemetry,
-      memoryStore: this.memoryStore,
-      provider: this.provider,
-      model: this.config.fastModel || this.config.model,
-      maxSessions,
-    });
-  }
-
-  listEvolutionReports(limit = 15): EvolutionReport[] {
-    return this.getSelfEvolver().listReports(limit);
-  }
-
-  applyEvolutionSkill(reportId: string, slug: string): { ok: boolean; path?: string; error?: string } {
-    const res = this.getSelfEvolver().applySkillProposal(reportId, slug, this.skillLoader);
-    if (res.ok) {
-      // True hot-reload: refresh toolPipeline (un-deferring load_skill if needed) & context manager
-      this.rebuildPipelineAndLoop();
-    }
-    return res;
-  }
-
-  rollbackEvolutionSkill(slug: string): { ok: boolean; error?: string } {
-    const res = this.getSelfEvolver().rollbackSkill(slug, this.skillLoader);
-    if (res.ok) {
-      this.rebuildPipelineAndLoop();
-    }
-    return res;
-  }
-
-  async runAdversarialReview(opts?: {
-    mode?: ReviewMode;
-    target?: string;
-    staged?: boolean;
-    models?: string[];
-    abortSignal?: AbortSignal;
-  }): Promise<AdversarialReviewReport> {
-    return runAdversarialReview({
-      workspaceRoot: this.config.workspaceRoot,
-      config: this.config,
-      primaryProvider: this.provider,
-      providerFactory: (profile) =>
-        this.buildProviderFromParams({
-          apiKey: profile.apiKey ?? this.config.apiKey,
-          baseUrl: profile.baseUrl,
-          protocol: profile.protocol,
-          apiVersion: profile.apiVersion,
-          proxyMode: profile.proxyMode ?? this.config.proxyMode,
-          proxyUrl: profile.proxyUrl ?? this.config.proxyUrl,
-        }),
-      mode: opts?.mode ?? "review",
-      target: opts?.target,
-      staged: opts?.staged,
-      explicitModels: opts?.models,
-      abortSignal: opts?.abortSignal,
-    });
-  }
-
   clearPromptSuggestion(sessionId = this.session.sessionId): void {
-    this.suggestionAbort?.abort();
-    this.suggestionAbort = null;
-    if (this.promptSuggestionsBySession.get(sessionId)) {
-      this.promptSuggestionsBySession.set(sessionId, null);
+    this.turnState.suggestionAbort?.abort();
+    this.turnState.suggestionAbort = null;
+    if (this.turnState.promptSuggestionsBySession.get(sessionId)) {
+      this.turnState.promptSuggestionsBySession.set(sessionId, null);
       this.eventBus.emit({ type: "prompt_suggestion", suggestion: null, sessionId });
     }
   }
-
-  getCumulativeUsage(): TokenUsage {
-    return this.reactLoop.getCumulativeUsage();
-  }
-
+  getCumulativeUsage(): TokenUsage { return this.reactLoop.getCumulativeUsage(); }
   getEstimatedContextTokens(): number {
-    try {
-      return this.contextManager.buildPayload(
-        this.session,
-        this.toolPipeline.getToolSchemas(),
-      ).estimatedTokens;
-    } catch {
-      return 0;
-    }
+    try { return this.contextManager.buildPayload(this.session, this.toolPipeline.getToolSchemas()).estimatedTokens; } catch { return 0; }
   }
-
-  private rememberDraftSession(sess: SessionStore): void {
-    if (sess.isPersisted()) {
-      this.draftSessions.delete(sess.sessionId);
-      return;
-    }
-    this.draftSessions.set(sess.sessionId, sess);
-    if (this.draftSessions.size > 16) {
-      const oldestKey = this.draftSessions.keys().next().value;
-      if (oldestKey) this.draftSessions.delete(oldestKey);
-    }
-  }
-
-  /**
-   * Silently resume a persisted session by ID (or keep the current active session if ID matches).
-   * Also restores unpersisted empty draft sessions kept in memory so switching tabs before sending never drops them.
-   * Does not emit chat-stream system_notice banners.
-   */
-  resumeSessionById(id: string, loaded?: SessionStore): boolean {
-    const trimmed = id.trim();
-    if (!trimmed) return false;
-    if (trimmed === this.session.sessionId) return true;
-    const targetId =
-      trimmed.toLowerCase() === "last" || trimmed.toLowerCase() === "latest"
-        ? SessionStore.getLatestSessionId(this.config.sessionsDir)
-        : trimmed;
-    if (!targetId) return false;
-
-    const draftHit = this.draftSessions.get(targetId);
-    if (!draftHit && !SessionStore.hasSession(this.config.sessionsDir, targetId)) return false;
-
-    if (this.running) {
-      this.interrupt();
-    }
-    this.rememberDraftSession(this.session);
-    this.approvedContainerSubprojects.clear();
-    this.session = draftHit ?? (loaded?.sessionId === targetId && loaded.jsonlPath === path.join(this.config.sessionsDir, targetId, 'session.jsonl')
-      ? loaded : new SessionStore(this.config.sessionsDir, this.config.workspaceRoot, this.config.model, targetId));
-    this.planTracker.switchSessionDir(this.session.sessionDir);
-    this.checkpointManager.switchSessionDir(this.session.sessionDir);
-    this.reactLoop.setCumulativeUsage(this.session.getCumulativeUsage());
-    this.permissionGate.clearSessionAllowed();
-    this.skillLoader.resetSessionActivations();
-    this.hookEngine.clearSessionCommandRules();
-    this.fileStateTracker.clear();
-    if (this.session.isPersisted()) { const eng = readPersistedSessionEngine(this.session.sessionDir); this.activeAcpEngine = eng ? { agentId: eng } : null; }
-    const savedMode =
-      this.sessionPermissionModes.get(targetId) ??
-      this.readPersistedSessionMode(this.session.sessionDir) ??
-      this.config.permissionMode ??
-      this.defaultPermissionMode;
-    this.applySessionPermissionMode(savedMode, false);
-    return true;
-  }
-
+  resumeSessionById(id: string, loaded?: SessionStore): boolean { return resumeControllerSessionById(this.adapters.sessionOpsHost, id, loaded); }
   listSavedSessions() { return SessionStore.listSessions(this.config.sessionsDir, false); }
-
-  getRecentSessionMessages(
-    limit = 10,
-  ): Array<{ role: "user" | "assistant"; content: string; images?: string[] }> {
+  getRecentSessionMessages(limit = 10): Array<{ role: "user" | "assistant"; content: string; images?: string[] }> {
     const out: Array<{ role: "user" | "assistant"; content: string; images?: string[] }> = [];
     for (const m of this.session.getAllMessages()) {
       if ((m.role === "user" || m.role === "assistant") && (m.content.trim() || (m.images && m.images.length > 0))) {
         const imgs = m.images?.map((img) => img.dataUrl).filter(Boolean);
-        out.push({
-          role: m.role,
-          content: m.content,
-          images: imgs && imgs.length > 0 ? imgs : undefined,
-        });
+        out.push({ role: m.role, content: m.content, images: imgs && imgs.length > 0 ? imgs : undefined });
       }
     }
     return out.slice(-limit);
   }
-
-  getSessionTimeline(limit = 400, end?: number): Array<Record<string, unknown>> {
-    return buildSessionTimeline(this.session.getRecords(), limit, end);
-  }
-
-  getQueueLength(): number {
-    return this.steerQueue.length + this.followUpQueue.length;
-  }
-
-  async runEphemeralChat(
-    messages: Array<{ role: "user" | "assistant"; content: string }>,
-    options?: {
-      systemPrompt?: string;
-      model?: string;
-      reasoningEffort?: "none" | "low" | "medium" | "high" | "xhigh" | "max";
-    },
-  ): Promise<string> {
-    const stablePrefix =
-      options?.systemPrompt ??
-      `You are DanCoder's lightweight Side Chat assistant. Workspace: ${this.config.workspaceRoot}. Be concise, practical, and reply in the user's language.`;
-    let out = "";
-    for await (const chunk of this.provider.stream({
-      model: options?.model || this.config.model,
-      reasoningEffort: options?.reasoningEffort || "low",
-      stablePrefix,
-      messages: messages.map((m) => ({ role: m.role, content: m.content })),
-      tools: [],
-    })) {
-      if (chunk.type === "text_delta") out += chunk.delta;
-    }
-    return out.trim();
-  }
-
-  private applySessionPermissionMode(mode: PermissionMode, recordForSession = true): void {
-    this.config.permissionMode = mode;
-    this.permissionGate.setMode(mode);
-    if (recordForSession && this.session?.sessionId) {
-      this.sessionPermissionModes.set(this.session.sessionId, mode);
-      try {
-        fs.mkdirSync(this.session.sessionDir, { recursive: true });
-        fs.writeFileSync(
-          path.join(this.session.sessionDir, "session-mode.json"),
-          JSON.stringify({ permissionMode: mode, updatedAt: Date.now() }),
-          "utf8",
-        );
-      } catch {
-        // best-effort persistence
-      }
-    }
-  }
-
-  private readPersistedSessionMode(sessionDir: string): PermissionMode | null {
-    try {
-      const p = path.join(sessionDir, "session-mode.json");
-      if (!fs.existsSync(p)) return null;
-      const parsed = JSON.parse(fs.readFileSync(p, "utf8")) as { permissionMode?: string };
-      const m = parsed.permissionMode;
-      if (m === "default" || m === "auto-edit" || m === "plan" || m === "dontAsk" || m === "bypass") return m;
-    } catch {
-      // ignore
-    }
-    return null;
-  }
-
+  getSessionTimeline(limit = 400, end?: number): Array<Record<string, unknown>> { return buildSessionTimeline(this.session.getRecords(), limit, end); }
+  getQueueLength(): number { return this.turnState.steerQueue.length + this.turnState.followUpQueue.length; }
+  runEphemeralChat(messages: Array<{ role: "user" | "assistant"; content: string }>, options?: { systemPrompt?: string; model?: string; reasoningEffort?: ReasoningEffort }): Promise<string> { return runControllerEphemeralChat(this.config, this.provider, messages, options); }
   cyclePermissionMode(): PermissionMode {
     const order: PermissionMode[] = ["default", "auto-edit", "plan"];
-    const cur = this.permissionGate.getMode();
-    const next = order[(order.indexOf(cur) + 1) % order.length];
+    const next = order[(order.indexOf(this.permissionGate.getMode()) + 1) % order.length];
     this.applySessionPermissionMode(next, true);
     return next;
   }
+  handlePermissionsCommand(arg: string): string { return handlePermissionsCommand(this.getCommandContext(), arg); }
+  handleDiffCommand(arg: string): string { return handleDiffCommand(this.config.workspaceRoot, arg); }
+  buildCommitPrompt(arg: string): string { return buildCommitPrompt(this.config.workspaceRoot, arg); }
+  handleConfigCommand(arg: string): string { return handleConfigCommand(this.getCommandContext(), arg); }
 
-  private maskKey(key: string): string {
-    if (!key) return "(not set)";
-    if (key.length <= 10) return "***";
-    return `${key.slice(0, 6)}...${key.slice(-4)}`;
-  }
-
-  private createAskUserQuestionTool(): ToolDefinition {
-    return createAskUserQuestionTool(this.eventBus);
-  }
-
-  private getCommandContext() {
-    return {
-      config: this.config,
-      permissionGate: this.permissionGate,
-      rebuildProviderAndLoop: () => {
-        this.provider = this.buildProvider();
-        this.rebuildLoop();
-      },
-      rebuildSandboxPipelineAndLoop: () => {
-        this.sandbox.dispose?.();
-        this.sandbox = createSandboxBackend(this.config);
-        this.rebuildPipelineAndLoop();
-      },
-    };
-  }
-
-  handlePermissionsCommand(arg: string): string {
-    return handlePermissionsCommand(this.getCommandContext(), arg);
-  }
-
-  handleDiffCommand(arg: string): string {
-    return handleDiffCommand(this.config.workspaceRoot, arg);
-  }
-
-  buildCommitPrompt(arg: string): string {
-    return buildCommitPrompt(this.config.workspaceRoot, arg);
-  }
-
-  handleConfigCommand(arg: string): string {
-    return handleConfigCommand(this.getCommandContext(), arg);
-  }
-
-  updateProviderRuntime(opts: {
-    baseUrl?: string;
-    apiKey?: string;
-    model?: string;
-    protocol?: import("../contracts/types.js").ProviderProtocol;
-    apiVersion?: string;
-    imageGenEnabled?: boolean;
-    imageGenProtocol?: import("../contracts/types.js").ImageGenProtocol;
-    imageGenModel?: string;
-    imageGenBaseUrl?: string;
-    imageGenApiKey?: string;
-    proxyMode?: import("../contracts/types.js").ProxyMode;
-    proxyUrl?: string;
-  }): void {
+  updateProviderRuntime(opts: { baseUrl?: string; apiKey?: string; model?: string; protocol?: ProviderProtocol; apiVersion?: string; imageGenEnabled?: boolean; imageGenProtocol?: ImageGenProtocol; imageGenModel?: string; imageGenBaseUrl?: string; imageGenApiKey?: string; proxyMode?: ProxyMode; proxyUrl?: string }): void {
     if (opts.baseUrl) this.config.baseUrl = opts.baseUrl;
     if (opts.apiKey !== undefined) this.config.apiKey = opts.apiKey;
     if (opts.model) this.config.model = opts.model;
@@ -1194,590 +491,54 @@ export class AgentController {
     this.provider = this.buildProvider();
     this.rebuildPipelineAndLoop();
   }
-
-  refreshToolPipeline(): void {
-    this.rebuildPipelineAndLoop();
-  }
-
-  private async handleTrustCommand(arg: string): Promise<string> {
-    const sub = arg.trim().toLowerCase();
-    const root = this.config.workspaceRoot;
-    if (sub === "status") {
-      const trusted = isWorkspaceTrusted(root);
-      return `Workspace trust status for ${root}: ${trusted ? "TRUSTED" : "UNTRUSTED"}.`;
-    }
-    const shouldUntrust = sub === "off" || sub === "untrust" || sub === "revoke" || sub === "remove";
-    const shouldTrust = !sub || sub === "on" || sub === "yes" || sub === "trust" || sub === "add";
-    if (!shouldTrust && !shouldUntrust) {
-      return "Usage: /trust [status | on | off]";
-    }
-    if (shouldUntrust) {
-      untrustWorkspace(root);
-    } else {
-      trustWorkspace(root);
-    }
-    const freshCfg = loadConfig({ workspaceRoot: root, sessionsDir: this.config.sessionsDir });
-    this.config.hooks = freshCfg.hooks;
-    this.config.mcpServers = freshCfg.mcpServers;
-    this.config.permissions = freshCfg.permissions; this.permissionGate.replaceStaticRules(freshCfg.permissions);
-    (this.config as { untrustedWorkspaceBlocked?: string[] }).untrustedWorkspaceBlocked =
-      freshCfg.untrustedWorkspaceBlocked;
-    this.hookEngine = new HookEngine(root, this.config.hooks);
-    this.registerBuiltInHooks();
-    this.pluginLoader.disposeAll();
-    this.pluginLoader = this.createPluginLoader(root);
-    const plugins = await this.pluginLoader.loadAll(true);
-    const loadedCount = plugins.filter((p) => !p.error).length;
-    if (!this.subagentRunner.hasRunningSubagents()) {
-      this.subagentRunner.teamHub.clear();
-      this.subagentRunner = this.createSubagentRunner();
-    }
-    this.rebuildPipelineAndLoop();
-    const trustedNow = isWorkspaceTrusted(root);
-    return trustedNow
-      ? `Trusted workspace: ${root}. Reloaded hooks (${this.config.hooks.length}) and plugins (${loadedCount} loaded).`
-      : `Revoked workspace trust: ${root}. Cleared project hooks/plugins (${loadedCount} user plugin(s) active).`;
-  }
-
-  /**
-   * Dynamically switches the active project workspace without restarting the server.
-   * Updates config.workspaceRoot + config.sessionsDir, reloads workspace-scoped managers,
-   * and opens a fresh SessionStore for the target project.
-   */
-  switchWorkspace(absPath: string): {
-    workspaceRoot: string;
-    sessionsDir: string;
-    sessionId: string;
-  } {
-    const resolved = path.resolve(absPath);
-    clearWorkspaceLayoutCache(this.config.workspaceRoot);
-    clearWorkspaceLayoutCache(resolved);
-    this.interrupt();
-    this.subagentRunner.abortAll();
-    this.subagentRunner.teamHub.clear();
-    this.pluginLoader.disposeAll();
-    this.steerQueue = [];
-    this.followUpQueue = [];
-
-    this.config.workspaceRoot = resolved;
-    this.config.sessionsDir = getProjectSessionsDir(resolved);
-    const freshCfg = loadConfig({ workspaceRoot: resolved, sessionsDir: this.config.sessionsDir });
-    this.config.hooks = freshCfg.hooks; this.config.permissions = freshCfg.permissions; this.permissionGate.replaceStaticRules(freshCfg.permissions);
-    (this.config as { untrustedWorkspaceBlocked?: string[] }).untrustedWorkspaceBlocked =
-      freshCfg.untrustedWorkspaceBlocked;
-
-    this.hookEngine = new HookEngine(resolved, this.config.hooks);
-    this.registerBuiltInHooks();
-
-    this.skillLoader = new SkillLoader(resolved);
-    this.memoryStore = new MemoryStore(resolved);
-    this.knowledgeTelemetry = new KnowledgeTelemetryStore(resolved);
-    this.skillLoader.setTelemetry(this.knowledgeTelemetry);
-    this.memoryStore.setTelemetry(this.knowledgeTelemetry);
-    this.surfacedMemoryTopics.clear();
-    this.diagnosticsEngine = new DiagnosticsEngine(resolved);
-    this.repoMapEngine = new RepoMapEngine(resolved);
-    this.backgroundTasks.setWorkspaceRoot(resolved);
-    this.persistentLsp.dispose();
-    this.persistentLsp = new PersistentLspManager(resolved, this.config.lspServers ?? []);
-    this.acpHarness.dispose();
-    this.acpHarness = this.createAcpHarnessManager(resolved);
-    this.goalRunner.requestStop();
-    this.goalRunner = new GoalRunner(resolved);
-    this.sessionLoopManager.dispose();
-
-    this.approvedContainerSubprojects.clear();
-    this.session = new SessionStore(
-      this.config.sessionsDir,
-      this.config.workspaceRoot,
-      this.config.model,
-    );
-    this.planTracker.switchSessionDir(this.session.sessionDir);
-    this.checkpointManager = new CheckpointManager(resolved, this.session.sessionDir);
-
-    this.contextManager = new ContextManager(this.config, [
-      this.skillLoader.buildPromptSection(),
-      this.memoryStore.buildPromptSection(),
-      this.repoMapEngine.buildCompactArchitectureHint(12),
-    ]);
-
-    this.sandbox.dispose?.();
-    this.sandbox = createSandboxBackend(this.config);
-    this.pluginLoader = this.createPluginLoader(resolved);
-    this.subagentRunner = this.createSubagentRunner();
-    this.rebuildPipelineAndLoop({ resetUsage: true });
-    this.permissionGate.clearSessionAllowed();
-    this.skillLoader.resetSessionActivations();
-    this.hookEngine.clearSessionCommandRules();
-    this.fileStateTracker.clear();
-    this.applySessionPermissionMode(this.defaultPermissionMode, false);
-
-    return {
-      workspaceRoot: this.config.workspaceRoot,
-      sessionsDir: this.config.sessionsDir,
-      sessionId: this.session.sessionId,
-    };
-  }
+  refreshToolPipeline(): void { this.rebuildPipelineAndLoop(); }
+  switchWorkspace(absPath: string) { return switchControllerWorkspace(this.adapters.sessionOpsHost, absPath); }
 
   async listAvailableModels(forceRefresh = false): Promise<string[]> {
-    if (!forceRefresh && this.cachedModels && this.cachedModels.length > 0) {
-      return this.cachedModels;
-    }
+    if (!forceRefresh && this.cachedModels && this.cachedModels.length > 0) return this.cachedModels;
     try {
       if (this.provider.listModels) {
         const fetched = await this.provider.listModels();
         if (fetched.length > 0) {
-          this.cachedModels = fetched.includes(this.config.model)
-            ? fetched
-            : [this.config.model, ...fetched];
+          this.cachedModels = fetched.includes(this.config.model) ? fetched : [this.config.model, ...fetched];
           return this.cachedModels;
         }
       }
-    } catch {
-      // Fallback to current model if /models endpoint is unavailable
-    }
+    } catch { /* fallback */ }
     this.cachedModels = [this.config.model];
     return this.cachedModels;
   }
 
   interrupt(): void {
-    this.steerQueue = [];
-    this.followUpQueue = [];
-    if (this.goalRunner.isRunning()) {
-      this.goalRunner.requestStop();
-    }
-    if (this.activeAbort && !this.activeAbort.signal.aborted) {
-      this.activeAbort.abort();
-      this.eventBus.emit({
-        type: "system_notice",
-        level: "warn",
-        message: "Interrupt signal sent; stopping active step...",
-      });
+    this.turnState.steerQueue = [];
+    this.turnState.followUpQueue = [];
+    if (this.goalRunner.isRunning()) this.goalRunner.requestStop();
+    if (this.turnState.activeAbort && !this.turnState.activeAbort.signal.aborted) {
+      this.turnState.activeAbort.abort();
+      this.eventBus.emit({ type: "system_notice", level: "warn", message: "Interrupt signal sent; stopping active step..." });
     }
   }
 
-  /**
-   * Lock-free side question (/btw): can run concurrently even while the main agent turn or /goal is busy.
-   * Never mutates session history or triggers tool calls.
-   */
-  async askSideQuestion(rawQuestion: string): Promise<string> {
-    const question = rawQuestion.trim();
-    if (!question) {
-      return "用法：`/btw <顺便问的问题>` — 基于当前会话上下文快速回答，**不写入主对话历史**、不触发工具调用。";
-    }
-    const recent = this.session
-      .getActiveViewMessages()
-      .slice(-10)
-      .map((m) => `[${m.role}] ${(typeof m.content === "string" ? m.content : "").slice(0, 450)}`)
-      .join("\n");
-    const recentFiles = this.fileStateTracker.getRecentFilePaths(6);
-    const step = await collectAssistantStep(
-      this.provider.stream({
-        model: this.config.fastModel || this.config.model,
-        reasoningEffort: "low",
-        stablePrefix:
-          "你是 DanCoder 的旁路快问助手（/btw）。请结合提供的最近对话上下文与触碰文件，用简洁、直接、准确的中文回答用户的旁路问题。不要调用工具，不要铺陈无关内容。",
-        messages: [
-          ...(recent || recentFiles.length > 0
-            ? [
-                {
-                  role: "user" as const,
-                  content: [
-                    `当前工作区：${this.config.workspaceRoot}`,
-                    recentFiles.length > 0 ? `最近触碰文件：${recentFiles.join(", ")}` : "",
-                    recent ? `最近主会话摘要（仅供参考）：\n${recent}` : "",
-                  ]
-                    .filter(Boolean)
-                    .join("\n"),
-                },
-              ]
-            : []),
-          { role: "user" as const, content: question },
-        ],
-        tools: [],
-      }),
-      {},
-    );
-    const answer = (step.text || "(无回复)").trim();
-    return `### 💬 旁路快问（/btw）\n> ${question}\n\n${answer}\n\n_此问答未写入主会话历史，不占用主上下文窗口。_`;
-  }
+  askSideQuestion(rawQuestion: string): Promise<string> { return askControllerSideQuestion(this.adapters.slashHost, rawQuestion); }
 
-  /**
-   * Main entry point for user input from Ink TUI or Headless CLI.
-   */
   async submitInput(rawInput: string, extraImages?: ImageAttachment[]): Promise<void> {
     const trimmed = rawInput.trim();
     if (!trimmed) return;
-
-    // 1. Direct shell passthrough (!cmd)
     if (trimmed.startsWith("!")) {
       const cmd = trimmed.slice(1).trim();
       if (!cmd) return;
-      const res = await this.sandbox.exec(cmd, {
-        cwd: this.config.workspaceRoot,
-        timeoutMs: this.config.toolTimeoutMs,
-      });
+      const res = await this.sandbox.exec(cmd, { cwd: this.config.workspaceRoot, timeoutMs: this.config.toolTimeoutMs });
       const out = [res.stdout.trimEnd(), res.stderr.trimEnd()].filter(Boolean).join("\n");
-      this.eventBus.emit({
-        type: "system_notice",
-        level: res.exitCode === 0 ? "info" : "warn",
-        message: `! ${cmd} (exit ${res.exitCode})\n${out || "(no output)"}`,
-      });
+      this.eventBus.emit({ type: "system_notice", level: res.exitCode === 0 ? "info" : "warn", message: `! ${cmd} (exit ${res.exitCode})\n${out || "(no output)"}` });
       return;
     }
-
-    // 2. Slash commands (/...)
-    if (trimmed.startsWith("/")) {
-      if (/^\/engine(?:\s|$)/i.test(trimmed)) { const r = handleEngineSlashCommand(trimmed, this.activeAcpEngine); this.activeAcpEngine = r.nextEngine; this.eventBus.emit({ type: "system_notice", level: "info", message: r.message }); return; }
-      if (/^\/(clear|resume|branch|fork|undo|rewind|handoff|exit|quit|new)(?:\s|$)/i.test(trimmed)) await this.session.flush();
-      const res = await handleSlashCommand(trimmed, {
-        workspaceRoot: this.config.workspaceRoot,
-        sessionsDir: this.config.sessionsDir,
-        getModel: () => this.config.model,
-        setModel: (m) => {
-          this.config.model = m;
-          try {
-            saveUserSettings({ model: m });
-          } catch {
-            // non-fatal persistence failure
-          }
-        },
-        getReasoningEffort: () => this.config.reasoningEffort,
-        setReasoningEffort: (effort: ReasoningEffort) => {
-          this.config.reasoningEffort = effort;
-          try {
-            saveUserSettings({ reasoningEffort: effort });
-          } catch {
-            // non-fatal persistence failure
-          }
-        },
-        getPermissionMode: () => this.permissionGate.getMode(),
-        setPermissionMode: (mode: PermissionMode) => {
-          this.applySessionPermissionMode(mode, true);
-        },
-        getAgentTeamMode: () => this.agentTeamEnabled,
-        setAgentTeamMode: (enabled: boolean) => {
-          this.setAgentTeamEnabled(enabled);
-        },
-        handleDoctorCommand: () => this.runDoctorSummary(),
-        getSandboxMode: () => this.config.sandboxMode,
-        setSandboxMode: (mode: SandboxMode) => {
-          this.config.sandboxMode = mode;
-          this.sandbox.dispose?.();
-          this.sandbox = createSandboxBackend(this.config);
-          this.rebuildPipelineAndLoop();
-        },
-        clearSession: () => {
-          if (this.running) {
-            this.interrupt();
-          }
-          this.rememberDraftSession(this.session);
-          this.surfacedMemoryTopics.delete(this.session.sessionId);
-          this.approvedContainerSubprojects.clear();
-          this.session = new SessionStore(
-            this.config.sessionsDir,
-            this.config.workspaceRoot,
-            this.config.model,
-          );
-          this.rememberDraftSession(this.session);
-          this.planTracker.switchSessionDir(this.session.sessionDir);
-          this.checkpointManager.switchSessionDir(this.session.sessionDir);
-          // Refresh ContextManager on explicit /clear so newly added skills, memories & repoMap take effect
-          this.skillLoader.reload();
-          this.contextManager = new ContextManager(this.config, [
-            this.skillLoader.buildPromptSection(),
-            this.memoryStore.buildPromptSection(),
-            this.repoMapEngine.buildCompactArchitectureHint(12),
-          ]);
-          this.rebuildLoop({ resetUsage: true });
-          this.permissionGate.clearSessionAllowed();
-          this.skillLoader.resetSessionActivations();
-          this.hookEngine.clearSessionCommandRules();
-          this.fileStateTracker.clear();
-          this.applySessionPermissionMode(this.defaultPermissionMode, false);
-        },
-        resumeSession: (id: string) => this.resumeSessionById(id),
-        compactSession: async (focus?: string) => {
-          const preNotes = await this.hookEngine.runSimpleEvent("PreCompact", {
-            session_id: this.session.sessionId,
-            focus: focus ?? "",
-          });
-          const mergedFocus = [focus?.trim(), ...preNotes].filter(Boolean).join("\n") || undefined;
-          const summary = await this.contextManager.compact(
-            this.session,
-            this.provider,
-            mergedFocus,
-            undefined,
-            this.buildDurableProgressAnchor(),
-            this.fileStateTracker.getRecentFilePaths(5),
-          );
-          await this.hookEngine.runSimpleEvent("PostCompact", {
-            session_id: this.session.sessionId,
-            summary_length: summary.length,
-          });
-          return summary;
-        },
-        getContextSummary: () => {
-          const built = this.contextManager.buildPayload(
-            this.session,
-            this.toolPipeline.getToolSchemas(),
-          );
-          const u = this.reactLoop.getCumulativeUsage();
-          const effectiveMax = getEffectiveMaxContextTokens(this.config);
-          const pct = Math.round((built.estimatedTokens / effectiveMax) * 100);
-          const usd = estimateUsageCostUsd(this.config.model, u);
-          return [
-            `Session: ${this.session.sessionId}`,
-            `Model: ${this.config.model} (effort: ${this.config.reasoningEffort}, protocol: ${this.provider.name}) | Mode: ${this.permissionGate.getMode()} | Sandbox: ${this.config.sandboxMode}`,
-            `Estimated Context: ~${built.estimatedTokens} / ${effectiveMax} tokens (${pct}%)`,
-            `Cumulative Usage: prompt=${u.promptTokens}, completion=${u.completionTokens}, cached=${u.cachedTokens ?? 0}, total=${u.totalTokens}`,
-            `Estimated Cost: ~$${usd.toFixed(4)} USD`,
-          ].join("\n");
-        },
-        listToolsSummary: () => {
-          const all = this.toolPipeline.listTools();
-          const active = all.filter((t) => !t.deferred);
-          const deferred = all.filter((t) => t.deferred);
-          const fmt = (t: ToolDefinition) =>
-            `  ${t.name.padEnd(20)} [${t.readOnly ? "read-only" : t.riskLevel}${t.deferred ? ", deferred" : ""}] ${t.description}`;
-          const lines = [`Active Tools (${active.length}):`, ...active.map(fmt)];
-          if (deferred.length > 0) {
-            lines.push("", `Deferred Tools (${deferred.length}, discoverable via search_tools):`, ...deferred.map(fmt));
-          }
-          return lines.join("\n");
-        },
-        listHooksSummary: () => {
-          const rules = this.hookEngine.getRules();
-          if (rules.length === 0) return "No external hooks configured in .dancoder/settings.json.";
-          return rules
-            .map((r) => `  [${r.event}] matcher=${r.matcher ?? "*"} -> ${r.command}`)
-            .join("\n");
-        },
-        listSkillsSummary: () => {
-          this.skillLoader.reload();
-          const list = this.skillLoader.listSkills();
-          if (list.length === 0) {
-            return "No skills found. Add .dancoder/skills/<name>/SKILL.md or ~/.dancoder/skills/<name>/SKILL.md.";
-          }
-          return list
-            .map((s) => `  /${s.name.padEnd(18)} [${s.scope}] ${s.description}`)
-            .join("\n");
-        },
-        resolveSkillPrompt: (name: string, arg: string) => {
-          this.skillLoader.reload();
-          const body = this.skillLoader.readSkillBody(name);
-          if (!body) return null; this.skillLoader.recordSkillLoadedInContext(name);
-          return [
-            `Follow the instructions of skill "/${name}" below:`,
-            `<skill name="${name}">\n${body}\n\n[Note: Full instructions for skill "${name}" are already loaded inline above. Do NOT call load_skill("${name}") again.]\n</skill>`,
-            arg ? `User request: ${arg}` : "Apply this skill to the current workspace.",
-          ].join("\n\n");
-        },
-        resolveMcpPrompt: (serverName: string, arg: string) => {
-          const prefix = `mcp__${serverName}__`;
-          const matchedTools = this.mcpClient
-            .createToolDefinitions()
-            .filter((t) => t.name.startsWith(prefix))
-            .map((t) => t.name);
-          const hasConfigured = (this.config.mcpServers ?? []).some((s) => s.name === serverName);
-          if (matchedTools.length === 0 && !hasConfigured) return null;
-          const toolsHint =
-            matchedTools.length > 0
-              ? `Available tools on MCP server "${serverName}": ${matchedTools.join(", ")}. Use tool_search to inspect deferred schemas, then invoke them via call_deferred_tool to complete the user request.`
-              : `MCP server "${serverName}" is configured. Inspect available MCP tools via tool_search for "${serverName}" and invoke them via call_deferred_tool to complete the user request.`;
-          return [
-            `<mcp_directive server="${serverName}">\n${toolsHint}\n</mcp_directive>`,
-            arg ? `User request: ${arg}` : `Use MCP server "${serverName}" to inspect available capabilities or assist with the current workspace.`,
-          ].join("\n\n");
-        },
-        handleMemoryCommand: (arg: string) => {
-          const parts = arg.trim().split(/\s+/);
-          if (parts[0] === "add" && parts.length >= 3) {
-            const topic = parts[1];
-            const note = parts.slice(2).join(" ");
-            this.memoryStore.writeTopic(topic, note.slice(0, 120), note, true);
-            return `Saved memory under topic "${topic}" and updated MEMORY.md.`;
-          }
-          const idx = this.memoryStore.readIndex();
-          return idx
-            ? `${idx}\n\n(Use /memory add <topic> <note> to add a memory, or /dream to consolidate memories)`
-            : "No persistent memories yet. Use /memory add <topic> <note> or ask the agent to remember something.";
-        },
-        handleDreamCommand: async () => {
-          const res = await this.autoDream.maybeDream({
-            memoryStore: this.memoryStore,
-            sessionsDir: this.config.sessionsDir,
-            currentSessionId: this.session.sessionId,
-            provider: this.provider,
-            model: this.config.model,
-            fastModel: this.config.fastModel,
-            force: true,
-          });
-          if (!res.ran) {
-            return `AutoDream skipped (${res.reason}).`;
-          }
-          const parts = [
-            `AutoDream consolidated memories (reviewed ${res.sessionsReviewed} session(s)).`,
-            res.upsertedTopics.length > 0 ? `  Updated topics: ${res.upsertedTopics.join(", ")}` : "",
-            res.removedTopics.length > 0 ? `  Pruned topics : ${res.removedTopics.join(", ")}` : "",
-            res.notes ? `  Notes         : ${res.notes}` : "",
-          ].filter(Boolean);
-          return parts.join("\n");
-        },
-        handleEvolveCommand: async (arg: string) => {
-          const parts = arg.trim().split(/\s+/).filter(Boolean);
-          const sub = (parts[0] ?? "").toLowerCase();
-          if (sub === "list") {
-            const list = this.listEvolutionReports(10);
-            if (list.length === 0) return "暂无进化分析记录。运行 `/evolve` 开始分析近期会话轨迹。";
-            return [
-              "### 历史自我进化报告",
-              ...list.map(
-                (r) =>
-                  `- \`${r.id}\` · ${r.audit.scannedSessions} 会话 / ${r.audit.failureClusters.length} 失败模式 / ${r.skillProposals.length} Skill 提案 — ${r.summary}`,
-              ),
-            ].join("\n");
-          }
-          if (sub === "apply" && parts[1] && parts[2]) {
-            const res = this.applyEvolutionSkill(parts[1], parts[2]);
-            return res.ok
-              ? `已采纳并热加载 Skill \`${parts[2]}\`：\`${res.path}\`。如需撤销可运行 \`/evolve rollback ${parts[2]}\`。`
-              : `采纳失败：${res.error}`;
-          }
-          if (sub === "rollback" && parts[1]) {
-            const res = this.rollbackEvolutionSkill(parts[1]);
-            return res.ok ? `已回滚 Skill \`${parts[1]}\` 并重新加载。` : `回滚失败：${res.error}`;
-          }
-          const report = await this.runEvolutionCycle(10);
-          return formatEvolutionReportMarkdown(report);
-        },
-        handleReviewCommand: async (mode: "review" | "ultrareview", arg: string) => {
-          const parsed = parseReviewCommandArgs(arg, mode);
-          const report = await this.runAdversarialReview({
-            mode: parsed.mode,
-            target: parsed.target,
-            staged: parsed.staged,
-            models: parsed.models,
-          });
-          return formatAdversarialReviewMarkdown(report);
-        },
-        handleAcpCommand: async (arg: string) =>
-          executeAcpSlashCommand(
-            {
-              acpHarness: this.acpHarness,
-              config: this.config,
-              getRecentSessionMessages: (limit) => this.getRecentSessionMessages(limit),
-              getActiveAbortSignal: () => this.activeAbort?.signal,
-            },
-            arg,
-          ),
-        handleGoalCommand: async (arg: string) =>
-          executeGoalSlashCommand(
-            {
-              config: this.config,
-              goalRunner: this.goalRunner,
-              eventBus: this.eventBus,
-              sandbox: this.sandbox,
-              provider: this.provider,
-              contextManager: this.contextManager,
-              session: this.session,
-              toolPipeline: this.toolPipeline,
-              fileStateTracker: this.fileStateTracker,
-              runGoalTurn: async (prompt, signal, iteration, goalPreview) => {
-                const sid = this.session.sessionId;
-                this.draftSessions.delete(sid);
-                this.clearPromptSuggestion(sid);
-                this.running = true;
-                this.activeTurnSessionId = sid;
-                this.activeAbort = new AbortController();
-                this.checkpointManager.beginTurn(
-                  `[Goal #${iteration}] ${goalPreview}`,
-                  this.session.getRecordCount(),
-                );
-                const onAbort = () => this.activeAbort?.abort();
-                signal.addEventListener("abort", onAbort, { once: true });
-                try {
-                  const res = await this.reactLoop.runTurn(this.session, prompt, this.activeAbort.signal);
-                  return { finalText: res.finalText, aborted: res.aborted };
-                } finally {
-                  signal.removeEventListener("abort", onAbort);
-                  this.activeAbort = null;
-                  this.running = false;
-                  this.activeTurnSessionId = null;
-                }
-              },
-              buildDurableProgressAnchor: () => this.buildDurableProgressAnchor(),
-              getCumulativeUsage: () => this.reactLoop.getCumulativeUsage(),
-            },
-            arg,
-          ),
-        handleBtwCommand: async (arg: string) => this.askSideQuestion(arg),
-        handleInitCommand: async (arg: string) =>
-          executeInitSlashCommand(this.config.workspaceRoot, this.sandbox, arg),
-        ...buildControllerSlashHandlers({
-          config: this.config,
-          eventBus: this.eventBus,
-          planTracker: this.planTracker,
-          checkpointManager: this.checkpointManager,
-          sessionLoopManager: this.sessionLoopManager,
-          goalRunner: this.goalRunner,
-          memoryStore: this.memoryStore,
-          pluginLoader: this.pluginLoader,
-          fileStateTracker: this.fileStateTracker,
-          getSession: () => this.session,
-          setSession: (next) => { this.session = next; },
-          getProvider: () => this.provider,
-          isRunning: () => this.running,
-          resetLoopUsage: () => this.reactLoop.resetUsage(),
-          applySessionPermissionMode: (mode) => this.applySessionPermissionMode(mode),
-          submitInput: (raw) => this.submitInput(raw),
-          maskKey: (k) => this.maskKey(k),
-          updateProviderRuntime: (opts) => this.updateProviderRuntime(opts),
-        }),
-        listMcpSummary: () => this.mcpClient.getStatusSummary(),
-        handleSubagentsCommand: (arg: string) => this.subagentRunner.getSummary(arg),
-        handleTasksCommand: (arg: string) => this.backgroundTasks.getSummary(arg),
-        handleRepoMapCommand: (arg: string) => this.repoMapEngine.buildRepoMap(arg || undefined),
-        handleLspCommand: () => this.persistentLsp.getStatusSummary(),
-        handleConfigCommand: (arg: string) => this.handleConfigCommand(arg),
-        handlePermissionsCommand: (arg: string) => this.handlePermissionsCommand(arg),
-        handleTrustCommand: (arg: string) => this.handleTrustCommand(arg),
-        handleDiffCommand: (arg: string) => this.handleDiffCommand(arg),
-        buildCommitPrompt: (arg: string) => this.buildCommitPrompt(arg),
-        executePluginCommand: (name: string, arg: string) =>
-          this.pluginLoader.executeCommand(name, arg),
-        getPlanSummary: () => {
-          const p = this.planTracker.getPlan();
-          return p ? this.planTracker.renderMarkdown(p) : null;
-        },
-        requestExit: () => {
-          this.dispose();
-          this.exitHandler?.();
-        },
-      });
-
-      if (res.output) {
-        this.eventBus.emit({ type: "system_notice", level: "info", message: res.output });
-      }
-      if (!res.expandedPrompt) return;
-      // Custom command expanded into a prompt; continue to prompt execution
-      await this.enqueueOrRunPrompt(res.expandedPrompt);
-      return;
-    }
-
-    // 3. Normal prompt (expand @file mentions)
+    if (trimmed.startsWith("/")) { await dispatchControllerSlashCommand(this.adapters.slashHost, trimmed); return; }
     if (this.activeAcpEngine) { await this.submitAcpTurn(trimmed, this.activeAcpEngine, extraImages); return; }
-    await this.enqueueOrRunPrompt(trimmed, extraImages);
+    await enqueueOrRunControllerPrompt(this.adapters.turnHost, trimmed, extraImages);
   }
 
-  isAgentTeamEnabled(): boolean {
-    return this.agentTeamEnabled;
-  }
-
-  setAgentTeamEnabled(enabled: boolean): void {
-    this.agentTeamEnabled = enabled;
-    this.toolPipeline.setCoordinatorMode(enabled);
-  }
+  isAgentTeamEnabled(): boolean { return this.agentTeamEnabled; }
+  setAgentTeamEnabled(enabled: boolean): void { this.agentTeamEnabled = enabled; this.toolPipeline.setCoordinatorMode(enabled); }
 
   private doctorParams() {
     const tools = this.toolPipeline.listTools();
@@ -1787,417 +548,44 @@ export class AgentController {
   getDoctorReport(): DoctorReport { return buildDoctorReport(this.doctorParams()); }
   getDoctorReportAsync(): Promise<DoctorReport> { return buildDoctorReportAsync(this.doctorParams()); }
   getPersistedSessionEngine(): string | null { return readPersistedSessionEngine(this.session.sessionDir); }
-  async submitAcpTurn(userText: string, engine: AcpChatEngineRequest, images?: ImageAttachment[], options?: { skipAppendUserMessage?: boolean }): Promise<void> { if (this.running) { this.eventBus.emit({ type: "system_notice", level: "warn", message: "当前已有任务在运行中，请等待完成或先点击停止。" }); return; } await executeAcpChatTurn({ acpHarness: this.acpHarness, config: this.config, eventBus: this.eventBus, session: this.session, getCumulativeUsage: () => this.reactLoop.getCumulativeUsage(), getEstimatedContextTokens: () => this.getEstimatedContextTokens(), beginTurnLifecycle: () => { const sid = this.session.sessionId; this.draftSessions.delete(sid); this.clearPromptSuggestion(sid); this.running = true; this.activeTurnSessionId = sid; this.activeAbort = new AbortController(); return this.activeAbort; }, endTurnLifecycle: () => { this.activeAbort = null; this.running = false; this.activeTurnSessionId = null; }, onTurnFinished: (sid) => { this.scheduleAutoSessionTitle(sid, this.config.sessionsDir, this.provider); } }, userText, engine, images, options); }
-  private runDoctorSummary(): string { return formatDoctorReport(this.getDoctorReport()); }
 
-  private buildPreflightContext(promptText: string, alreadyAttached: string[]): string {
-    return buildPreflightContext(this.config.workspaceRoot, promptText, alreadyAttached, this.fileStateTracker);
-  }
-
-  private async enqueueOrRunPrompt(rawPrompt: string, extraImages?: ImageAttachment[]): Promise<void> {
-    const incompleteSteps = this.planTracker.getIncompleteSteps();
-    const incompletePlanSummary =
-      incompleteSteps.length > 0
-        ? incompleteSteps.map((s) => `- ${s.id} [${s.status}]: ${s.title}`).join("\n")
-        : null;
-    const runningSubagentCount = this.subagentRunner
-      .listSummaries()
-      .filter((a) => a.status === "running").length;
-    const intent = classifyUserInputIntent(rawPrompt, {
-      incompletePlanSummary,
-      runningSubagentCount,
-    });
-
-    const promptWithIntent = intent.systemNote ? `${rawPrompt}\n\n${intent.systemNote}` : rawPrompt;
-    const promptWithTeam =
-      this.agentTeamEnabled && !promptWithIntent.includes("<agent_team_directive>")
-        ? `${promptWithIntent}\n\n<agent_team_directive>\nAgent Team Mode is ENABLED for this request:\n1. Break complex or multi-area work into independent sub-tasks and delegate them in parallel using \`delegate_subagent\` (roles: \`Explore\` for read-only discovery, \`Plan\` for architecture, \`general-purpose\` for implementation).\n2. Keep each subagent's scope focused and non-overlapping.\n3. After making code changes, dispatch a \`Verification\` subagent to independently run real builds, typechecks, tests, or smoke checks and report PASS/FAIL evidence before concluding.\n</agent_team_directive>`
-        : promptWithIntent;
-    const { expandedText, attachments, images } = expandFileMentions(
-      promptWithTeam,
-      this.config.workspaceRoot,
-    );
-
-    const inlineDirectives = expandInlineSkillAndMcpMentions(rawPrompt, this.skillLoader, this.mcpClient);
-
-    const preflight = !this.running
-      ? this.buildPreflightContext(
-          rawPrompt,
-          attachments.map((a) => a.path),
-        )
-      : "";
-    const directiveSuffix = inlineDirectives.length > 0 ? `\n\n${inlineDirectives.join("\n\n")}` : "";
-    const finalExpandedText = `${expandedText}${directiveSuffix}${preflight}`;
-    const mergedImages = [...images, ...(extraImages ?? [])];
-
-    const envelope: InputEnvelope = {
-      id: `in_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
-      kind: this.running ? "steer" : "prompt",
-      content: finalExpandedText,
-      attachments,
-      images: mergedImages.length > 0 ? mergedImages : undefined,
-      sessionId: this.session.sessionId,
-      timestamp: Date.now(),
-    };
-
-      // Full-duplex: if already running, enqueue as mid-turn steer note (bound to sessionId)
-      if (this.running) {
-        this.steerQueue.push({
-          text: envelope.content,
-          images: envelope.images && envelope.images.length > 0 ? envelope.images : undefined,
-          sessionId: envelope.sessionId,
-        });
-      this.eventBus.emit({
-        type: "system_notice",
-        level: "info",
-        message: `Queued steering message (${this.steerQueue.length} pending for next step).`,
-      });
+  async submitAcpTurn(userText: string, engine: AcpChatEngineRequest, images?: ImageAttachment[], options?: { skipAppendUserMessage?: boolean }): Promise<void> {
+    if (this.turnState.running) {
+      this.eventBus.emit({ type: "system_notice", level: "warn", message: "当前已有任务在运行中，请等待完成或先点击停止。" });
       return;
     }
-
-    await this.executeEnvelope(envelope);
-  }
-
-  private scheduleBackgroundWakeup(): void {
-    if (this.running) return;
-    if (this.subagentRunner.hasRunningSubagents()) return;
-    if (this.bgWakeupTimer) {
-      clearTimeout(this.bgWakeupTimer);
-    }
-    this.bgWakeupTimer = setTimeout(() => {
-      this.bgWakeupTimer = null;
-      if (this.running || this.subagentRunner.hasRunningSubagents()) return;
-      const notifications: string[] = [];
-      const remaining: Array<{ text: string; images?: ImageAttachment[] }> = [];
-      for (const item of this.steerQueue) {
-        if (item.text.includes("<task-notification>")) {
-          notifications.push(item.text);
-        } else {
-          remaining.push(item);
-        }
-      }
-      if (notifications.length === 0) return;
-      this.steerQueue = remaining;
-      const envelope: InputEnvelope = {
-        id: `bg_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
-        kind: "steer",
-        content: notifications.join("\n\n"),
-        attachments: [],
-        sessionId: this.session.sessionId,
-        timestamp: Date.now(),
-      };
-      void this.executeEnvelope(envelope).catch(() => {});
-    }, 250);
-  }
-
-  private scheduleAutoSessionTitle(sessionId: string, sessionsDir: string, provider: LLMProvider): void {
-    if (SessionStore.hasManualTitle(sessionsDir, sessionId)) return;
-    const msgs = this.session.sessionId === sessionId ? this.session.getActiveViewMessages() : [];
-    if (msgs.length === 0) return;
-
-    // Throttle: always generate on first user turn (or when no title yet); afterwards refresh every 4 user turns
-    const userTurnCount = msgs.filter((m) => m.role === "user").length;
-    const currentTitle = SessionStore.readAutoTitle(sessionsDir, sessionId) || undefined;
-    if (currentTitle && userTurnCount > 1 && userTurnCount % 4 !== 0) {
-      return;
-    }
-
-    this.titleGenAbortBySession.get(sessionId)?.abort();
-    const ac = new AbortController();
-    this.titleGenAbortBySession.set(sessionId, ac);
-    const seq = (this.titleGenSeqBySession.get(sessionId) ?? 0) + 1;
-    this.titleGenSeqBySession.set(sessionId, seq);
-
-    const titleModel = this.config.fastModel || this.config.model;
-    void generateSessionTitle({
-      provider,
-      model: titleModel,
-      messages: msgs,
-      currentTitle,
-      abortSignal: ac.signal,
-    }).then((title) => {
-      if (this.titleGenSeqBySession.get(sessionId) !== seq) return;
-      if (SessionStore.hasManualTitle(sessionsDir, sessionId)) return;
-      if (!title || title === currentTitle) return;
-      if (SessionStore.setAutoTitle(sessionsDir, sessionId, title)) {
-        this.eventBus.emit({ type: "session_title_updated", sessionId, title });
-      }
-    });
-  }
-
-  private async executeEnvelope(envelope: InputEnvelope): Promise<void> {
-    this.draftSessions.delete(envelope.sessionId);
-    this.clearPromptSuggestion(envelope.sessionId);
-    this.running = true;
-    this.activeTurnSessionId = envelope.sessionId;
-    this.activeAbort = new AbortController();
-    this.checkpointManager.beginTurn(envelope.content, this.session.getRecordCount());
-    let turnAborted = false;
-
-    try {
-      const hookNotes = await this.hookEngine.runSimpleEvent(
-        "UserPromptSubmit",
-        {
-          prompt: envelope.content,
-          session_id: this.session.sessionId,
-        },
-        this.activeAbort.signal,
-      );
-      const sidForRecall = this.session.sessionId;
-      let surfaced = this.surfacedMemoryTopics.get(sidForRecall);
-      if (!surfaced) {
-        surfaced = new Set<string>();
-        this.surfacedMemoryTopics.set(sidForRecall, surfaced);
-      }
-      const relevantMemories = this.memoryStore.buildRelevantMemoriesBlock(envelope.content, surfaced, 3);
-      const promptParts = [envelope.content];
-      if (relevantMemories) {
-        promptParts.push(relevantMemories);
-      }
-      if (hookNotes.length > 0) {
-        promptParts.push(`<hook-context>\n${hookNotes.join("\n")}\n</hook-context>`);
-      }
-      const finalPrompt = promptParts.join("\n\n");
-
-      const turnResult = await this.reactLoop.runTurn(
-        this.session,
-        finalPrompt,
-        this.activeAbort.signal,
-        envelope.images,
-      );
-      if (turnResult.aborted || this.activeAbort.signal.aborted) {
-        turnAborted = true;
-      }
-
-      // Fire-and-forget post-turn auto-memory extraction on normal completed main turns
-      if (!turnResult.aborted && this.permissionGate.getMode() !== "plan") {
-        const snapshotMessages = this.session.getActiveViewMessages();
-        const sid = this.session.sessionId;
-        const memStore = this.memoryStore;
-        const prov = this.provider;
-        const cfgSnap = { model: this.config.model, fastModel: this.config.fastModel };
-        // Serialize AutoMemoryExtractor -> AutoDream to prevent concurrent writes clobbering MEMORY.md
-        void this.autoMemoryExtractor
-          .extractIfEligible({
-            sessionId: sid,
-            messages: snapshotMessages,
-            memoryStore: memStore,
-            provider: prov,
-            config: cfgSnap,
-            onSaved: (savedTopics) => {
-              const surfacedSet = this.surfacedMemoryTopics.get(sid);
-              if (surfacedSet) {
-                for (const t of savedTopics) surfacedSet.delete(t.toLowerCase());
-              }
-              this.eventBus.emit({
-                type: "system_notice",
-                level: "info",
-                message: `Auto-saved durable memory (${savedTopics.join(", ")})`,
-              });
-            },
-          })
-          .catch(() => {})
-          .finally(() => {
-            void this.autoDream.maybeDream({
-              memoryStore: memStore,
-              sessionsDir: this.config.sessionsDir,
-              currentSessionId: sid,
-              provider: prov,
-              model: this.config.model,
-              fastModel: this.config.fastModel,
-              onCompleted: (dreamRes) => {
-                if (dreamRes.upsertedTopics.length > 0 || dreamRes.removedTopics.length > 0) {
-                  this.eventBus.emit({
-                    type: "system_notice",
-                    level: "info",
-                    message: `AutoDream improved durable memory (updated: ${dreamRes.upsertedTopics.join(", ") || "none"}; pruned: ${dreamRes.removedTopics.join(", ") || "none"})`,
-                  });
-                }
-              },
-            });
-          });
-
-        // Fire-and-forget dynamic session title generation / topic refresh in interactive UIs (respects manual rename)
-        if (this.interactiveSuggestionsEnabled && turnResult.finalText.trim().length > 0) {
-          this.scheduleAutoSessionTitle(sid, this.config.sessionsDir, prov);
-        }
-
-        // Fire-and-forget cache-friendly next-input suggestion for interactive UIs
-        if (this.interactiveSuggestionsEnabled && turnResult.finalText.trim().length > 0) {
-          this.suggestionAbort?.abort();
-          const sugAbort = new AbortController();
-          this.suggestionAbort = sugAbort;
-          try {
-            const tools = this.toolPipeline.getToolSchemas();
-            const built = this.contextManager.buildPayload(this.session, tools);
-            const uncachedTokens = Math.max(
-              0,
-              (turnResult.usage.promptTokens ?? 0) - (turnResult.usage.cachedTokens ?? 0),
-            );
-            void generatePromptSuggestion({
-              provider: prov,
-              basePayload: built.payload,
-              abortSignal: sugAbort.signal,
-              lastTurnUncachedTokens: uncachedTokens,
-            }).then((suggestion) => {
-              if (sugAbort.signal.aborted || this.running) return;
-              this.promptSuggestionsBySession.set(sid, suggestion);
-              if (suggestion) {
-                this.eventBus.emit({ type: "prompt_suggestion", suggestion, sessionId: sid });
-              }
-            });
-          } catch {
-            // non-fatal side suggestion
-          }
-        }
-      }
-    } catch (err) {
-      this.eventBus.emit({
-        type: "error",
-        message: (err as Error).message,
-        recoverable: true,
-      });
-    } finally {
-      const finishedSid = this.activeTurnSessionId ?? this.session.sessionId;
-      this.running = false;
-      this.activeTurnSessionId = null;
-      this.activeAbort = null;
-      await this.drainNextTurnAfterFinish(finishedSid, turnAborted);
-    }
-  }
-
-  private async drainNextTurnAfterFinish(finishedSid: string, turnAborted: boolean): Promise<void> {
-    // On abort / budget fuse, drop queued user steers for this session so they don't bypass the stop
-    if (turnAborted) {
-      this.steerQueue = this.steerQueue.filter((item) => item.text.includes("<task-notification>"));
-      this.followUpQueue = [];
-    }
-
-    if (this.steerQueue.some((item) => item.text.includes("<task-notification>"))) {
-      this.scheduleBackgroundWakeup();
-    }
-
-    // Consume any remaining steer/follow-up messages that belong to the active session
-    if (!turnAborted && this.steerQueue.length > 0 && this.session.sessionId === finishedSid) {
-      const matching = this.drainMatchingSteers(this.session.sessionId);
-      if (matching.length > 0) {
-        const nextText = matching.map((i) => i.text).filter(Boolean).join("\n\n");
-        const nextImages = matching.flatMap((i) => i.images ?? []).slice(0, 4);
-        const nextEnv: InputEnvelope = {
-          id: `in_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
-          kind: "prompt",
-          content: nextText || "Describe the attached image(s).",
-          attachments: [],
-          images: nextImages.length > 0 ? nextImages : undefined,
-          sessionId: this.session.sessionId,
-          timestamp: Date.now(),
-        };
-        await this.executeEnvelope(nextEnv);
-      }
-    } else if (!turnAborted && this.followUpQueue.length > 0 && this.session.sessionId === finishedSid) {
-      const next = this.followUpQueue.shift()!;
-      await this.executeEnvelope(next);
-    }
-  }
-
-  /**
-   * In-place retry / regenerate without appending a duplicate user message.
-   * - mode="continue": strips trailing error/stop notices and resumes directly from the
-   *   last persisted user/tool message (preserving KV-cache prefix).
-   * - mode="regenerate": also pops a trailing final assistant text reply before re-running.
-   */
-  async retryLastTurn(mode: "continue" | "regenerate" = "continue", acpEngine?: AcpChatEngineRequest | null): Promise<{ ok: boolean; error?: string }> {
-    if (this.running) return { ok: false, error: "当前仍有任务在运行中，请等待完成或先停止后再重试。" };
-    await this.session.flush();
-    const resolvedAcp = resolveAcpRetryEngine(this.session.sessionDir, acpEngine, this.activeAcpEngine);
-    if (resolvedAcp) {
-      const prep = prepareAcpRetryPrompt(this.session, mode);
-      if (!prep) return { ok: false, error: "当前会话没有可重试的消息。" };
-      await this.submitAcpTurn(prep.text, resolvedAcp, prep.images, { skipAppendUserMessage: true });
-      return { ok: true };
-    }
-    const records = this.session.getRecords();
-    let newCount = records.length;
-    while (newCount > 1 && records[newCount - 1]?.type === "notice") newCount -= 1;
-    if (mode === "regenerate" && newCount > 1) {
-      const tail = records[newCount - 1];
-      if (tail?.type === "message" && tail.message.role === "assistant" && (!tail.message.toolCalls || tail.message.toolCalls.length === 0)) newCount -= 1;
-    }
-    if (newCount < records.length) this.session.truncateToRecordCount(newCount);
-
-    const activeMessages = this.session.getActiveViewMessages();
-    if (activeMessages.length === 0) {
-      return { ok: false, error: "当前会话没有可重试的消息。" };
-    }
-
-    this.suggestionAbort?.abort();
-    this.promptSuggestionsBySession.delete(this.session.sessionId);
-
-    this.running = true;
-    this.activeTurnSessionId = this.session.sessionId;
-    this.activeAbort = new AbortController();
-    let turnAborted = false;
-
-    try {
-      const turnResult = await this.reactLoop.runTurn(
-        this.session,
-        "",
-        this.activeAbort.signal,
-        undefined,
-        { skipAppendUserMessage: true },
-      );
-      if (turnResult.aborted || this.activeAbort.signal.aborted) {
-        turnAborted = true;
-      }
-
-      if (!turnResult.aborted && this.permissionGate.getMode() !== "plan") {
-        if (this.interactiveSuggestionsEnabled && turnResult.finalText.trim().length > 0) {
-          this.suggestionAbort?.abort();
-          const sugAbort = new AbortController();
-          this.suggestionAbort = sugAbort;
+    await executeAcpChatTurn(
+      {
+        acpHarness: this.acpHarness,
+        config: this.config,
+        eventBus: this.eventBus,
+        session: this.session,
+        getCumulativeUsage: () => this.reactLoop.getCumulativeUsage(),
+        getEstimatedContextTokens: () => this.getEstimatedContextTokens(),
+        beginTurnLifecycle: () => {
           const sid = this.session.sessionId;
-          try {
-            const tools = this.toolPipeline.getToolSchemas();
-            const built = this.contextManager.buildPayload(this.session, tools);
-            const uncachedTokens = Math.max(
-              0,
-              (turnResult.usage.promptTokens ?? 0) - (turnResult.usage.cachedTokens ?? 0),
-            );
-            void generatePromptSuggestion({
-              provider: this.provider,
-              basePayload: built.payload,
-              abortSignal: sugAbort.signal,
-              lastTurnUncachedTokens: uncachedTokens,
-            }).then((suggestion) => {
-              if (sugAbort.signal.aborted || this.running) return;
-              this.promptSuggestionsBySession.set(sid, suggestion);
-              if (suggestion) {
-                this.eventBus.emit({ type: "prompt_suggestion", suggestion, sessionId: sid });
-              }
-            });
-          } catch {
-            // non-fatal side suggestion
-          }
-        }
-      }
-      return { ok: true };
-    } catch (err) {
-      if (this.activeAbort?.signal.aborted) {
-        turnAborted = true;
-      }
-      const message = (err as Error).message || String(err);
-      this.eventBus.emit({
-        type: "error",
-        message,
-        recoverable: true,
-      });
-      return { ok: false, error: message };
-    } finally {
-      const finishedSid = this.activeTurnSessionId ?? this.session.sessionId;
-      this.running = false;
-      this.activeTurnSessionId = null;
-      this.activeAbort = null;
-      await this.drainNextTurnAfterFinish(finishedSid, turnAborted);
-    }
+          this.turnState.draftSessions.delete(sid);
+          this.clearPromptSuggestion(sid);
+          this.turnState.running = true;
+          this.turnState.activeTurnSessionId = sid;
+          this.turnState.activeAbort = new AbortController();
+          return this.turnState.activeAbort;
+        },
+        endTurnLifecycle: () => {
+          this.turnState.activeAbort = null;
+          this.turnState.running = false;
+          this.turnState.activeTurnSessionId = null;
+        },
+        onTurnFinished: (sid) => scheduleControllerAutoSessionTitle(this.adapters.turnHost, sid, this.config.sessionsDir, this.provider),
+      },
+      userText,
+      engine,
+      images,
+      options,
+    );
+  }
+
+  retryLastTurn(mode: "continue" | "regenerate" = "continue", acpEngine?: AcpChatEngineRequest | null) {
+    return retryControllerLastTurn(this.adapters.turnHost, mode, acpEngine);
   }
 }
