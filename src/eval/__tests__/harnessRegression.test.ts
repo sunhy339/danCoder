@@ -5,11 +5,11 @@ import {
 } from "../harnessRegressionSuite.js";
 
 describe("Block 12: Multi-Scenario Harness Regression Benchmark Suite", () => {
-  it("passes all 6 end-to-end harness invariant scenarios and produces a Markdown report", async () => {
+  it("passes all 7 end-to-end harness invariant scenarios and produces a Markdown report", async () => {
     const report = await runHarnessRegressionBenchmark();
 
-    expect(report.total).toBe(6);
-    expect(report.passed).toBe(6);
+    expect(report.total).toBe(7);
+    expect(report.passed).toBe(7);
     expect(report.passRate).toBe(1);
 
     const byId = new Map(report.results.map((r) => [r.id, r]));
@@ -20,9 +20,10 @@ describe("Block 12: Multi-Scenario Harness Regression Benchmark Suite", () => {
     expect(byId.get("harness_streaming_early_dispatch")?.passed).toBe(true);
     expect(byId.get("harness_independent_verifier_gate")?.transitions).toContain("independent_verifier_gate");
     expect(byId.get("harness_edit_epoch_stale_evidence_guard")?.passed).toBe(true);
+    expect(byId.get("harness_cross_layer_verification_truth")?.passed).toBe(true);
 
     const md = formatHarnessBenchmarkMarkdown(report);
     expect(md).toContain("# DanCoder Harness Regression Benchmark Report");
-    expect(md).toContain("**6/6** (100%)");
-  });
+    expect(md).toContain("**7/7** (100%)");
+  }, 20_000);
 });

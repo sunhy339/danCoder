@@ -37,6 +37,8 @@ export interface AutoVerificationSensorResult {
   ran: boolean;
   command?: string;
   passed: boolean;
+  exitCode?: number;
+  timedOut?: boolean;
   output?: string;
 }
 
@@ -218,21 +220,30 @@ export async function runAutoVerificationSensor(
       timeoutMs: 15_000,
       abortSignal,
     });
-    if (res.timedOut) {
-      return { ran: false, passed: true };
-    }
     const out = [res.stdout.trim(), res.stderr.trim()].filter(Boolean).join("\n");
+    if (res.timedOut) {
+      return {
+        ran: true,
+        command: cmd,
+        passed: false,
+        exitCode: res.exitCode || 124,
+        timedOut: true,
+        output: out || "Auto-verification command timed out after 15000ms",
+      };
+    }
     if (res.exitCode !== 0 && cmd.startsWith("python -m pytest") && /No module named pytest/i.test(out)) {
       const targets = cmd.replace(/^python -m pytest -q\s+/, "").trim();
       const fallbackCmd = `python -m unittest ${targets}`;
       const fbRes = await deps.sandbox.exec(fallbackCmd, { cwd: root, timeoutMs: 15_000, abortSignal });
       const fbOut = [fbRes.stdout.trim(), fbRes.stderr.trim()].filter(Boolean).join("\n");
-      if (fbRes.exitCode !== 0) {
+      if (fbRes.timedOut || fbRes.exitCode !== 0) {
         return {
           ran: true,
           command: fallbackCmd,
           passed: false,
-          output: fbOut || `Exited with code ${fbRes.exitCode}`,
+          exitCode: fbRes.timedOut ? (fbRes.exitCode || 124) : fbRes.exitCode,
+          timedOut: Boolean(fbRes.timedOut),
+          output: fbOut || (fbRes.timedOut ? "Auto-verification command timed out after 15000ms" : `Exited with code ${fbRes.exitCode}`),
         };
       }
       if (fbOut) outputs.push(`${fallbackCmd}: ${fbOut}`);
@@ -243,6 +254,8 @@ export async function runAutoVerificationSensor(
         ran: true,
         command: cmd,
         passed: false,
+        exitCode: res.exitCode,
+        timedOut: false,
         output: out || `Exited with code ${res.exitCode}`,
       };
     }
@@ -252,6 +265,8 @@ export async function runAutoVerificationSensor(
     ran: true,
     command: cmds.slice(0, 2).join("; "),
     passed: true,
+    exitCode: 0,
+    timedOut: false,
     output: outputs.join("\n"),
   };
 }

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
@@ -308,9 +309,27 @@ export function isGenuineHandbackToUser(text: string): boolean {
   return false;
 }
 
+const MAX_FINGERPRINT_HASH_BYTES = 256 * 1024;
+
+function computeFileFingerprint(workspaceRoot: string, relPath: string): string {
+  try {
+    const abs = path.resolve(workspaceRoot, relPath);
+    const stat = fs.statSync(abs);
+    if (!stat.isFile()) return "nonfile";
+    if (stat.size <= MAX_FINGERPRINT_HASH_BYTES) {
+      const hash = crypto.createHash("sha1").update(fs.readFileSync(abs)).digest("hex").slice(0, 16);
+      return `${stat.size}:${hash}`;
+    }
+    return `${stat.size}:${Math.trunc(stat.mtimeMs)}`;
+  } catch {
+    return "missing";
+  }
+}
+
 /**
- * Captures dirty/untracked code files via `git status --porcelain` so `run_shell` commands
- * that silently write or modify source files cannot bypass Verification Gate tracking.
+ * Captures dirty/untracked code files with content fingerprints via `git status --porcelain`
+ * so `run_shell` commands that modify already-dirty or untracked source files cannot bypass
+ * editEpoch invalidation or Verification Gate tracking.
  */
 export function snapshotGitDirtyFiles(workspaceRoot: string): Set<string> | null {
   try {
@@ -328,7 +347,8 @@ export function snapshotGitDirtyFiles(workspaceRoot: string): Set<string> | null
       const rawPath = line.slice(3).trim().replace(/^"(.*)"$/, "$1");
       const target = rawPath.includes(" -> ") ? rawPath.split(" -> ").pop()!.trim() : rawPath;
       if (target && isTrackedCodeFilePath(target)) {
-        set.add(`${line.slice(0, 2)}:${target}`);
+        const fp = computeFileFingerprint(workspaceRoot, target);
+        set.add(`${line.slice(0, 2)}:${target}|${fp}`);
       }
     }
     return set;
@@ -344,15 +364,26 @@ export function detectShellCodeEdits(
   if (!baseline) return { changedPaths: [], nextSnapshot: null };
   const current = snapshotGitDirtyFiles(workspaceRoot);
   if (!current) return { changedPaths: [], nextSnapshot: baseline };
-  const changedPaths: string[] = [];
+  const changedPaths = new Set<string>();
+  const extractPath = (entry: string): string => {
+    const colon = entry.indexOf(":");
+    const rest = colon >= 0 ? entry.slice(colon + 1) : entry;
+    const pipe = rest.lastIndexOf("|");
+    return pipe >= 0 ? rest.slice(0, pipe) : rest;
+  };
   for (const entry of current) {
     if (!baseline.has(entry)) {
-      const idx = entry.indexOf(":");
-      const rel = idx >= 0 ? entry.slice(idx + 1) : entry;
-      if (rel) changedPaths.push(rel);
+      const rel = extractPath(entry);
+      if (rel) changedPaths.add(rel);
     }
   }
-  return { changedPaths, nextSnapshot: current };
+  for (const entry of baseline) {
+    if (!current.has(entry)) {
+      const rel = extractPath(entry);
+      if (rel) changedPaths.add(rel);
+    }
+  }
+  return { changedPaths: [...changedPaths], nextSnapshot: current };
 }
 
 /**
@@ -364,18 +395,34 @@ export async function runLightweightVerifySensor(
   configuredVerifyCommands: string[] | undefined,
   sandbox: SandboxBackend,
   abortSignal?: AbortSignal,
-): Promise<{ ran: boolean; command?: string; passed: boolean; output?: string }> {
+): Promise<{ ran: boolean; command?: string; passed: boolean; exitCode?: number; timedOut?: boolean; output?: string }> {
   const resolved = resolveWorkspaceVerifyCommands(workspaceRoot, configuredVerifyCommands);
   if (resolved.commands.length === 0) return { ran: false, passed: true };
   const outputs: string[] = [];
   for (const cmd of resolved.commands.slice(0, 2)) {
     const res = await sandbox.exec(cmd, { cwd: workspaceRoot, timeoutMs: 15_000, abortSignal });
-    if (res.timedOut) return { ran: false, passed: true };
     const out = [res.stdout.trim(), res.stderr.trim()].filter(Boolean).join("\n");
+    if (res.timedOut) {
+      return {
+        ran: true,
+        command: cmd,
+        passed: false,
+        exitCode: res.exitCode || 124,
+        timedOut: true,
+        output: out || "Verification command timed out after 15000ms",
+      };
+    }
     if (res.exitCode !== 0) {
-      return { ran: true, command: cmd, passed: false, output: out || `Exited with code ${res.exitCode}` };
+      return {
+        ran: true,
+        command: cmd,
+        passed: false,
+        exitCode: res.exitCode,
+        timedOut: false,
+        output: out || `Exited with code ${res.exitCode}`,
+      };
     }
     if (out) outputs.push(`${cmd}: ${out}`);
   }
-  return { ran: true, command: resolved.commands.slice(0, 2).join("; "), passed: true, output: outputs.join("\n") };
+  return { ran: true, command: resolved.commands.slice(0, 2).join("; "), passed: true, exitCode: 0, timedOut: false, output: outputs.join("\n") };
 }

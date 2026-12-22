@@ -75,14 +75,20 @@ export function attachTurnVerification(
   const evidence = Array.isArray(ev.verificationEvidence)
     ? (ev.verificationEvidence as VerificationEvidence[])
     : undefined;
+  const editEpoch = typeof ev.verificationEditEpoch === "number" ? ev.verificationEditEpoch : undefined;
   const turnId = typeof ev.turnId === "string" && ev.turnId ? ev.turnId : undefined;
+  const patch = {
+    verificationState: state,
+    verificationEvidence: evidence,
+    ...(typeof editEpoch === "number" ? { verificationEditEpoch: editEpoch } : {}),
+  };
 
   if (turnId) {
     for (let i = items.length - 1; i >= 0; i--) {
       const it = items[i];
       if (it.kind === "assistant" && it.turnId === turnId) {
         const copy = items.slice();
-        copy[i] = { ...it, verificationState: state, verificationEvidence: evidence };
+        copy[i] = { ...it, ...patch };
         return copy;
       }
     }
@@ -94,9 +100,25 @@ export function attachTurnVerification(
     if (it.kind === "assistant") {
       if (turnId && it.turnId && it.turnId !== turnId) continue;
       const copy = items.slice();
-      copy[i] = { ...it, verificationState: state, verificationEvidence: evidence };
+      copy[i] = { ...it, ...patch };
       return copy;
     }
   }
   return items;
+}
+
+export function hasVerificationMetadataUpdate(
+  existing: TimelineItem[],
+  incoming?: TimelineItem[],
+): boolean {
+  if (!incoming || incoming.length === 0 || existing.length === 0) return false;
+  const lastIncoming = [...incoming].reverse().find((it) => it.kind === "assistant");
+  if (!lastIncoming || lastIncoming.kind !== "assistant" || !lastIncoming.verificationState) return false;
+  const lastExisting = [...existing].reverse().find((it) => it.kind === "assistant");
+  if (!lastExisting || lastExisting.kind !== "assistant") return false;
+  return (
+    lastExisting.verificationState !== lastIncoming.verificationState ||
+    lastExisting.verificationEditEpoch !== lastIncoming.verificationEditEpoch ||
+    (lastExisting.verificationEvidence?.length ?? 0) !== (lastIncoming.verificationEvidence?.length ?? 0)
+  );
 }

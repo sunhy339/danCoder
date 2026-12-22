@@ -104,6 +104,7 @@ export function buildSessionTimeline(
         for (let j = items.length - 1; j >= 0; j--) {
           if (items[j]?.kind === "user") break;
           if (items[j]?.kind === "assistant") {
+            if (rec.turnId && items[j]?.turnId && items[j]?.turnId !== rec.turnId) continue;
             targetIdx = j;
             break;
           }
@@ -112,6 +113,9 @@ export function buildSessionTimeline(
       if (targetIdx >= 0) {
         items[targetIdx].verificationState = rec.state;
         items[targetIdx].verificationEvidence = rec.evidence;
+        if (typeof rec.editEpoch === "number") {
+          items[targetIdx].verificationEditEpoch = rec.editEpoch;
+        }
       }
       continue;
     }

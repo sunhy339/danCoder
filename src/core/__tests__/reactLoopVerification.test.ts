@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,6 +8,8 @@ import { AgentEventBus } from "../eventBus.js";
 import { ContextManager } from "../contextManager.js";
 import { SessionStore } from "../sessionStore.js";
 import { ReActLoop, type ToolPipelineExecutor } from "../reactLoop.js";
+import { detectShellCodeEdits, snapshotGitDirtyFiles } from "../verificationGates.js";
+import { VerifierGate } from "../../extensions/verifierGate.js";
 
 function makeTempConfig(overrides?: Partial<DanCoderConfig>): { config: DanCoderConfig; dir: string } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-react-verify-"));
@@ -308,6 +311,7 @@ describe("ReActLoop fail-closed verification state machine", () => {
       const loop = new ReActLoop(config, ctx, provider, pipeline, bus, () => [], () => 0);
       const res = await loop.runTurn(session, "test timeout", new AbortController().signal);
       expect(res.verificationState).toBe("reminder_exhausted");
+      expect(res.verificationEditEpoch).toBe(1);
       expect(res.verificationEvidence).toHaveLength(1);
       expect(res.verificationEvidence?.[0]).toMatchObject({
         kind: "command",
@@ -316,6 +320,115 @@ describe("ReActLoop fail-closed verification state machine", () => {
         timedOut: true,
         editEpoch: 1,
       });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("prevents VerifierGate from reusing stale recentMessages exit=0 when explicit turnEvidence is empty, and aligns fail-then-pass semantics", async () => {
+    const { config, dir } = makeTempConfig({ autoVerify: true });
+    try {
+      fs.writeFileSync(path.join(dir, "app.ts"), "export const v = 2;\n", "utf8");
+      const gate = new VerifierGate();
+      const passProvider = makeScriptedProvider([
+        [{ type: "text_delta", delta: JSON.stringify({ passed: true, summary: "Looks good", blockingIssues: [], suggestions: [] }) }, { type: "done", finishReason: "stop" }],
+        [{ type: "text_delta", delta: JSON.stringify({ passed: true, summary: "Looks good", blockingIssues: [], suggestions: [] }) }, { type: "done", finishReason: "stop" }],
+      ]);
+      const staleMessages = [
+        { role: "assistant" as const, content: "", toolCalls: [{ id: "old_test", name: "run_shell", arguments: { command: "npm test" } }] },
+        { role: "tool" as const, toolCallId: "old_test", toolName: "run_shell", content: "All tests passed\nEXIT_CODE: 0", isError: false },
+      ];
+
+      // Explicit empty current-epoch turnEvidence MUST NOT fall back to stale recentMessages
+      const staleVerdict = await gate.verify(config, passProvider, {
+        workspaceRoot: dir,
+        userGoal: "update app",
+        modifiedPaths: ["app.ts"],
+        recentMessages: staleMessages,
+        turnEvidence: [],
+      });
+      expect(staleVerdict.state).toBe("review_passed");
+      expect(staleVerdict.empiricalPassed).toBe(false);
+
+      // Same-epoch fail followed by retry pass MUST match ReActLoop semantics -> empirical_passed
+      const retryPassVerdict = await gate.verify(config, passProvider, {
+        workspaceRoot: dir,
+        userGoal: "update app",
+        modifiedPaths: ["app.ts"],
+        recentMessages: staleMessages,
+        turnEvidence: [
+          { kind: "command", command: "npm test", exitCode: 1, editEpoch: 2, complete: true, truncated: false, summary: "fail 1" },
+          { kind: "command", command: "npm test", exitCode: 0, editEpoch: 2, complete: true, truncated: false, summary: "pass 2" },
+        ],
+      });
+      expect(retryPassVerdict.state).toBe("empirical_passed");
+      expect(retryPassVerdict.empiricalPassed).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("detects content re-modification of an already-dirty git file via shell fingerprints", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-dirty-fp-"));
+    try {
+      execFileSync("git", ["init"], { cwd: dir, stdio: "ignore", windowsHide: true });
+      execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: dir, stdio: "ignore", windowsHide: true });
+      execFileSync("git", ["config", "user.name", "Test"], { cwd: dir, stdio: "ignore", windowsHide: true });
+      fs.writeFileSync(path.join(dir, "app.ts"), "export const x = 1;\n", "utf8");
+      execFileSync("git", ["add", "app.ts"], { cwd: dir, stdio: "ignore", windowsHide: true });
+      execFileSync("git", ["commit", "-m", "init"], { cwd: dir, stdio: "ignore", windowsHide: true });
+
+      // Make file dirty once (git status = " M")
+      fs.writeFileSync(path.join(dir, "app.ts"), "export const x = 2;\n", "utf8");
+      const baseline = snapshotGitDirtyFiles(dir);
+      expect(baseline?.size).toBe(1);
+
+      // Re-edit the ALREADY-dirty file (git status stays " M", content changes)
+      fs.writeFileSync(path.join(dir, "app.ts"), "export const x = 3;\n", "utf8");
+      const diff = detectShellCodeEdits(dir, baseline);
+      expect(diff.changedPaths).toContain("app.ts");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("records auto-verification sensor timeout as structured timedOut evidence", async () => {
+    const { config, dir } = makeTempConfig({ autoVerify: false });
+    try {
+      const bus = new AgentEventBus();
+      const ctx = new ContextManager(config);
+      const session = new SessionStore(dir, dir, "test-model", "s6");
+      const provider = makeScriptedProvider([
+        [
+          { type: "tool_call_delta", index: 0, id: "c1", name: "edit_file", argumentsDelta: JSON.stringify({ path: "src/app.ts", old_string: "a", new_string: "b" }) },
+          { type: "done", finishReason: "tool_calls" },
+        ],
+        [{ type: "text_delta", delta: "Done 1" }, { type: "done", finishReason: "stop" }],
+        [{ type: "text_delta", delta: "Done 2" }, { type: "done", finishReason: "stop" }],
+        [{ type: "text_delta", delta: "Done 3" }, { type: "done", finishReason: "stop" }],
+      ]);
+      const pipeline: ToolPipelineExecutor = {
+        getToolSchemas: () => [],
+        executeBatch: async (batch: ToolCallBatch) => ({
+          turnId: batch.turnId,
+          step: batch.step,
+          results: batch.calls.map((c) => ({ callId: c.id, toolName: c.name, content: "edited", isError: false, durationMs: 2 })),
+        }),
+      };
+      const loop = new ReActLoop(
+        config,
+        ctx,
+        provider,
+        pipeline,
+        bus,
+        () => [],
+        () => 0,
+        undefined,
+        async () => ({ ran: true, command: "npm test", passed: false, timedOut: true, exitCode: 124, output: "timed out" }),
+      );
+      const res = await loop.runTurn(session, "edit app", new AbortController().signal);
+      expect(res.verificationState).toBe("reminder_exhausted");
+      expect(res.verificationEvidence?.[0]).toMatchObject({ command: "npm test", exitCode: 124, timedOut: true, editEpoch: 1 });
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

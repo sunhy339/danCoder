@@ -256,6 +256,7 @@ export type SessionRecord =
       turnId: string;
       state: VerificationState;
       evidence: VerificationEvidence[];
+      editEpoch?: number;
       timestamp: number;
     };
 
@@ -323,6 +324,7 @@ export interface ToolExecutionResult {
   isError?: boolean;
   diff?: string;
   exitCode?: number;
+  timedOut?: boolean;
   /** Optional multimodal images produced by the tool (e.g. screenshots), hoisted after tool_results for vision models. */
   images?: ImageAttachment[];
 }
@@ -371,6 +373,8 @@ export interface ToolResult {
   toolName: string;
   content: string;
   isError: boolean;
+  exitCode?: number;
+  timedOut?: boolean;
   truncatedRef?: string;
   diff?: string;
   durationMs: number;
@@ -562,6 +566,7 @@ export type AgentEvent =
       aborted: boolean;
       verificationState?: VerificationState;
       verificationEvidence?: VerificationEvidence[];
+      verificationEditEpoch?: number;
     }
   | { type: "error"; message: string; recoverable: boolean }
   | { type: "workflow_progress"; event: Record<string, unknown> }

@@ -155,8 +155,37 @@ describe("toolCallAdapter", () => {
     ).toEqual({ pattern: "**/*.ts" });
 
     expect(
-      normalizeToolArguments("check_subagent", { id: "sub_1", timeout_sec: 0 }),
-    ).toEqual({ id: "sub_1" });
+      normalizeToolArguments("check_subagent", { agent_id: "sub_1", timeout_sec: 0 }),
+    ).toEqual({ agent_id: "sub_1" });
+
+    expect(
+      normalizeToolArguments("delegate_acp_agent", {
+        agent: "codex",
+        prompt: "review",
+        model: "",
+        effort: "",
+        provider: "",
+        cwd: "",
+        timeout_ms: 0,
+      }),
+    ).toEqual({ agent: "codex", prompt: "review" });
+
+    expect(normalizeToolArguments("codebase_search", { query: "auth", top_k: 0 })).toEqual({ query: "auth" });
+    expect(normalizeToolArguments("tool_search", { query: "browser", limit: 0 })).toEqual({ query: "browser" });
+    expect(normalizeToolArguments("read_task_output", { task_id: "t1", tail_lines: 0 })).toEqual({ task_id: "t1" });
+    expect(normalizeToolArguments("web_smoke_check", { url: "http://127.0.0.1:3000", timeout_ms: 0 })).toEqual({ url: "http://127.0.0.1:3000" });
+    expect(normalizeToolArguments("verify_work", { goal: "check", model: "", smoke_url: "" })).toEqual({ goal: "check" });
+
+    // Reverse protection: legitimate empty strings, false booleans, 0 context_lines, and negative numbers stay intact
+    expect(normalizeToolArguments("edit_file", { path: "a.ts", old_str: "x", new_str: "" })).toEqual({ path: "a.ts", old_str: "x", new_str: "" });
+    expect(normalizeToolArguments("write_file", { path: "empty.ts", content: "" })).toEqual({ path: "empty.ts", content: "" });
+    expect(normalizeToolArguments("grep", { pattern: "foo", context_lines: 0 })).toEqual({ pattern: "foo", context_lines: 0 });
+    expect(normalizeToolArguments("delegate_subagent", { role: "Explore", task: "x", background: false, max_steps: -1 })).toEqual({
+      role: "Explore",
+      task: "x",
+      background: false,
+      max_steps: -1,
+    });
   });
 
   it("supports read_file absolute end_line and line-count limit cleanly with explicit errors", async () => {

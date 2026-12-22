@@ -929,6 +929,7 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
       return {
         output: combined,
         exitCode: res.exitCode,
+        timedOut: res.timedOut,
         isError: res.timedOut || semantic.isError,
       };
     },

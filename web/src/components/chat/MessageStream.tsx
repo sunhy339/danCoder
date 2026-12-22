@@ -424,7 +424,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                     {formatMsgTime(item.timestamp)}
                   </span>
                 ) : null}
-                <VerificationBadge state={item.verificationState} evidence={item.verificationEvidence} />
+                <VerificationBadge state={item.verificationState} evidence={item.verificationEvidence} editEpoch={item.verificationEditEpoch} />
                 <div className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
                   <button
                     onClick={() => {

@@ -14,6 +14,8 @@ import { collectAssistantStep } from "../core/llmProvider.js";
 import {
   collectWorkspaceDiffEvidence,
   formatDiffCompletenessSummary,
+  formatStructuredTurnEvidence,
+  hasPassingEmpiricalEvidence,
   type WorkspaceDiffEvidence,
 } from "../core/verificationEvidence.js";
 export { collectWorkspaceDiffEvidence };
@@ -299,7 +301,10 @@ export class VerifierGate {
   ): Promise<VerifierVerdict> {
     const diffEvidence = collectWorkspaceDiffEvidence(ctx.workspaceRoot, ctx.modifiedPaths);
     const staticFindings = collectStaticFindingsSummary(ctx.workspaceRoot, ctx.modifiedPaths);
-    const recentTestEvidence = extractRecentTestEvidence(ctx.recentMessages);
+    const hasExplicitTurnEvidence = ctx.turnEvidence !== undefined;
+    const recentTestEvidence = hasExplicitTurnEvidence
+      ? formatStructuredTurnEvidence(ctx.turnEvidence!)
+      : extractRecentTestEvidence(ctx.recentMessages);
     const evidence: VerificationEvidence[] = [
       {
         kind: "model_review",
@@ -373,18 +378,12 @@ export class VerifierGate {
     }
 
     const verdict = parseVerifierVerdict(stepText);
-    const structuredEmpirical = (ctx.turnEvidence ?? []).filter(
-      (ev) => ev.kind === "command" || ev.kind === "browser_smoke",
-    );
-    const hasStructuredFail = structuredEmpirical.some(
-      (ev) => ev.timedOut || (typeof ev.exitCode === "number" && ev.exitCode !== 0),
-    );
-    const hasStructuredPass =
-      structuredEmpirical.some((ev) => !ev.timedOut && (ev.exitCode === 0 || ev.kind === "browser_smoke")) &&
-      !hasStructuredFail;
-    const hasTextEmpiricalFail = Boolean(recentTestEvidence && /\(exit=[1-9]\d*\)/.test(recentTestEvidence));
+    const hasStructuredPass = hasExplicitTurnEvidence
+      ? hasPassingEmpiricalEvidence(ctx.turnEvidence!)
+      : false;
+    const hasTextEmpiricalFail = Boolean(!hasExplicitTurnEvidence && recentTestEvidence && /\(exit=[1-9]\d*\)/.test(recentTestEvidence));
     const hasTextEmpiricalPass = Boolean(
-      structuredEmpirical.length === 0 &&
+      !hasExplicitTurnEvidence &&
         recentTestEvidence &&
         /\(exit=0\)/.test(recentTestEvidence) &&
         !hasTextEmpiricalFail,

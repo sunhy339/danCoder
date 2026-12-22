@@ -51,7 +51,7 @@ export interface StopGateDeps {
   runAutoVerificationSensor?: (
     modifiedPaths: string[],
     abortSignal?: AbortSignal,
-  ) => Promise<{ ran: boolean; command?: string; passed: boolean; output?: string }>;
+  ) => Promise<{ ran: boolean; command?: string; passed: boolean; exitCode?: number; timedOut?: boolean; output?: string }>;
   getPlanStatus?: () => ActivePlanStatus | null;
   onBeforeStop?: (
     finalText: string,
@@ -177,11 +177,18 @@ export async function runPostReplyStopGates(params: {
           );
           eventBus.emit({ type: "system_notice", level: "info", message: `自动验证通过（${sensor.command}），未消耗额外模型轮次。` });
         } else if (sensor.ran && !sensor.passed) {
-          const failMeta = parseVerificationFailureMeta(sensor.output ?? "");
+          const fallbackMeta = parseVerificationFailureMeta(sensor.output ?? "");
+          const timedOut = typeof sensor.timedOut === "boolean" ? sensor.timedOut : fallbackMeta.timedOut;
+          const exitCode =
+            typeof sensor.exitCode === "number" && sensor.exitCode !== 0
+              ? sensor.exitCode
+              : timedOut
+                ? 124
+                : fallbackMeta.exitCode;
           state.empiricalPassed = false;
           state.verificationEvidence.push(
-            makeCommandEvidence(sensor.command ?? "verify", failMeta.exitCode, sensor.output ?? "failed", {
-              timedOut: failMeta.timedOut,
+            makeCommandEvidence(sensor.command ?? "verify", exitCode, sensor.output ?? "failed", {
+              timedOut,
               editEpoch: state.editEpoch,
             }),
           );

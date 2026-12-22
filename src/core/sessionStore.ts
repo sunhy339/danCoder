@@ -194,8 +194,8 @@ export class SessionStore {
     return text.trim() ? this.appendAsync(() => [{ type: "notice", text: text.trim(), isError, timestamp: Date.now() }]) : Promise.resolve();
   }
 
-  appendVerificationAsync(turnId: string, state: VerificationState, evidence: VerificationEvidence[]): Promise<void> {
-    return this.appendAsync(() => [{ type: "verification", turnId, state, evidence, timestamp: Date.now() }]);
+  appendVerificationAsync(turnId: string, state: VerificationState, evidence: VerificationEvidence[], editEpoch?: number): Promise<void> {
+    return this.appendAsync(() => [{ type: "verification", turnId, state, evidence, ...(typeof editEpoch === "number" ? { editEpoch } : {}), timestamp: Date.now() }]);
   }
 
   appendMessage(message: ChatMessage, usage?: TokenUsage): void {

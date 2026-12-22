@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,6 +7,7 @@ import { AgentEventBus } from "../core/eventBus.js";
 import { ContextManager } from "../core/contextManager.js";
 import { ReActLoop } from "../core/reactLoop.js";
 import { SessionStore } from "../core/sessionStore.js";
+import { VerifierGate } from "../extensions/verifierGate.js";
 import { createBuiltinTools } from "../tools/builtinTools.js";
 import { FileStateTracker } from "../tools/fileStateTracker.js";
 import { HookEngine } from "../tools/hookEngine.js";
@@ -168,6 +170,151 @@ export async function runEditEpochStaleEvidenceScenario(): Promise<HarnessScenar
       detail: passed
         ? "Epoch-1 pass preserved as stale, epoch-2 unverified edit reported reminder_exhausted, empty optional args stripped"
         : `state=${res.verificationState}, gates=${gateFires}, epoch1=${Boolean(epoch1Ev)}, norm=${subagentNormalizedOk}`,
+    };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Scenario 7: Cross-Layer Verification Single Source of Truth
+ * Verifies in a real git workspace with production VerifierGate wiring (turnEvidence + recentMessages):
+ * 1) edit_file makes app.mjs dirty (epoch 1), node --check passes (epoch 1).
+ * 2) run_shell re-modifies the ALREADY-dirty app.mjs (git status stays " M") -> content fingerprint bumps epoch 2!
+ * 3) Finishing without re-verifying triggers VerifierGate with turnEvidence=[] + stale recentMessages(exit=0):
+ *    VerifierGate MUST NOT upgrade to empirical_passed (stays review_passed),
+ *    and ReActLoop finishes with verificationEditEpoch=2 and verificationState=reminder_exhausted.
+ */
+export async function runCrossLayerVerificationTruthScenario(): Promise<HarnessScenarioResult> {
+  const start = Date.now();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dc-bench-truth-"));
+  try {
+    execFileSync("git", ["init"], { cwd: dir, stdio: "ignore", windowsHide: true });
+    execFileSync("git", ["config", "user.email", "bench@example.com"], { cwd: dir, stdio: "ignore", windowsHide: true });
+    execFileSync("git", ["config", "user.name", "Bench"], { cwd: dir, stdio: "ignore", windowsHide: true });
+    fs.writeFileSync(path.join(dir, "app.mjs"), "export const v = 1;\n", "utf8");
+    execFileSync("git", ["add", "app.mjs"], { cwd: dir, stdio: "ignore", windowsHide: true });
+    execFileSync("git", ["commit", "-m", "init"], { cwd: dir, stdio: "ignore", windowsHide: true });
+
+    const cfg = { ...makeBenchConfig(dir), autoVerify: true };
+    const eventBus = new AgentEventBus();
+    const session = new SessionStore(cfg.sessionsDir, `bench_truth_${Date.now()}`, cfg.model);
+    const hookEngine = new HookEngine(dir, []);
+    const permissionGate = new PermissionGate(cfg.permissionMode, eventBus, cfg.permissions);
+    const sandbox = createSandboxBackend(cfg);
+    const fileStateTracker = new FileStateTracker();
+    const verifierGate = new VerifierGate();
+
+    const pipeline = new ToolPipeline(
+      cfg,
+      createBuiltinTools({ fileStateTracker }),
+      hookEngine,
+      permissionGate,
+      sandbox,
+      eventBus,
+      () => session.outputsDir,
+      () => session.sessionId,
+    );
+
+    let mainStep = 0;
+    let verifierStateObserved: string | undefined;
+    let verifierEmpiricalObserved: boolean | undefined;
+
+    const provider: LLMProvider = {
+      name: "bench-cross-layer-truth",
+      async *stream(payload): AsyncIterable<StreamChunk> {
+        if (payload.stablePrefix.includes("Independent Verifier")) {
+          yield {
+            type: "text_delta",
+            delta: JSON.stringify({ passed: true, summary: "Static review ok", blockingIssues: [], suggestions: [] }),
+          };
+          yield { type: "done", finishReason: "stop" };
+          return;
+        }
+        mainStep += 1;
+        if (mainStep === 1) {
+          yield { type: "tool_call_delta", index: 0, id: "t1", name: "read_file", argumentsDelta: JSON.stringify({ path: "app.mjs" }) };
+          yield { type: "done", finishReason: "tool_calls" };
+          return;
+        }
+        if (mainStep === 2) {
+          yield { type: "tool_call_delta", index: 0, id: "t2", name: "edit_file", argumentsDelta: JSON.stringify({ path: "app.mjs", old_str: "1", new_str: "2" }) };
+          yield { type: "done", finishReason: "tool_calls" };
+          return;
+        }
+        if (mainStep === 3) {
+          yield { type: "tool_call_delta", index: 0, id: "t3", name: "run_shell", argumentsDelta: JSON.stringify({ command: "node --check app.mjs" }) };
+          yield { type: "done", finishReason: "tool_calls" };
+          return;
+        }
+        if (mainStep === 4) {
+          yield {
+            type: "tool_call_delta",
+            index: 0,
+            id: "t4",
+            name: "run_shell",
+            argumentsDelta: JSON.stringify({ command: `node -e "require('fs').writeFileSync('app.mjs', 'export const v = 3;\\n')"` }),
+          };
+          yield { type: "done", finishReason: "tool_calls" };
+          return;
+        }
+        yield { type: "text_delta", delta: `Finishing after dirty-file shell edit (attempt ${mainStep - 4}).` };
+        yield { type: "done", finishReason: "stop" };
+      },
+    };
+
+    const loop = new ReActLoop(
+      cfg,
+      new ContextManager(cfg, []),
+      provider,
+      pipeline,
+      eventBus,
+      () => [],
+      () => 0,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      async (userGoal, modifiedPaths, finalText, abortSignal, turnEvidence) => {
+        const verdict = await verifierGate.verify(
+          cfg,
+          provider,
+          {
+            workspaceRoot: dir,
+            userGoal,
+            modifiedPaths,
+            finalAssistantText: finalText,
+            turnEvidence,
+            recentMessages: session.getActiveViewMessages(),
+          },
+          abortSignal,
+        );
+        verifierStateObserved = verdict.state;
+        verifierEmpiricalObserved = verdict.empiricalPassed;
+        return verdict;
+      },
+    );
+
+    const res = await loop.runTurn(session, "Update app.mjs cleanly", new AbortController().signal);
+    const passed =
+      res.verificationEditEpoch === 2 &&
+      res.verificationState === "reminder_exhausted" &&
+      verifierStateObserved === "review_passed" &&
+      verifierEmpiricalObserved === false &&
+      !res.aborted;
+
+    return {
+      id: "harness_cross_layer_verification_truth",
+      title: "Dirty-file shell edit bumps editEpoch & VerifierGate rejects stale message exit=0",
+      category: "verifier_gate",
+      passed,
+      durationMs: Date.now() - start,
+      transitions: res.transitions,
+      detail: passed
+        ? "Dirty-file shell edit bumped epoch=2, VerifierGate stayed review_passed (not empirical_passed), turn reported reminder_exhausted"
+        : `epoch=${res.verificationEditEpoch}, state=${res.verificationState}, verifierState=${verifierStateObserved}, verifierEmp=${verifierEmpiricalObserved}`,
     };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

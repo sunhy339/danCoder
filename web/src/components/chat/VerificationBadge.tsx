@@ -7,6 +7,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 interface VerificationBadgeProps {
   state?: VerificationState;
   evidence?: VerificationEvidence[];
+  editEpoch?: number;
 }
 
 const TONE_CLASSES: Record<"emerald" | "sky" | "amber" | "rose" | "zinc", string> = {
@@ -25,7 +26,10 @@ const KIND_LABELS: Record<VerificationEvidence["kind"], string> = {
   none: "无证据",
 };
 
-export const VerificationEvidenceList: React.FC<{ evidence?: VerificationEvidence[] }> = ({ evidence }) => {
+export const VerificationEvidenceList: React.FC<{ evidence?: VerificationEvidence[]; currentEditEpoch?: number }> = ({
+  evidence,
+  currentEditEpoch,
+}) => {
   const list = Array.isArray(evidence) ? evidence : [];
   if (list.length === 0) {
     return (
@@ -34,7 +38,10 @@ export const VerificationEvidenceList: React.FC<{ evidence?: VerificationEvidenc
       </div>
     );
   }
-  const maxEpoch = Math.max(0, ...list.map((e) => (typeof e.editEpoch === "number" ? e.editEpoch : 0)));
+  const maxEpoch = Math.max(
+    typeof currentEditEpoch === "number" ? currentEditEpoch : 0,
+    ...list.map((e) => (typeof e.editEpoch === "number" ? e.editEpoch : 0)),
+  );
   return (
     <div className="max-h-[220px] space-y-1.5 overflow-y-auto pr-0.5">
       {list.map((ev, idx) => {
@@ -77,7 +84,7 @@ export const VerificationEvidenceList: React.FC<{ evidence?: VerificationEvidenc
   );
 };
 
-export const VerificationBadge: React.FC<VerificationBadgeProps> = ({ state, evidence }) => {
+export const VerificationBadge: React.FC<VerificationBadgeProps> = ({ state, evidence, editEpoch }) => {
   const meta = getVerificationBadgeMeta(state);
   if (!meta) return null;
 
@@ -115,7 +122,7 @@ export const VerificationBadge: React.FC<VerificationBadgeProps> = ({ state, evi
           <span className="text-[11px] text-[var(--dc-muted)] font-mono">{state}</span>
         </div>
         <p className="mb-2 text-[11.5px] leading-relaxed text-[var(--dc-text-2)]">{meta.description}</p>
-        <VerificationEvidenceList evidence={list} />
+        <VerificationEvidenceList evidence={list} currentEditEpoch={editEpoch} />
       </PopoverContent>
     </Popover>
   );

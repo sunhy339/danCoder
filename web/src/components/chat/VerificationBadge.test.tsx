@@ -6,6 +6,7 @@ import {
   attachTurnVerification,
   getActiveTurnId,
   getVerificationBadgeMeta,
+  hasVerificationMetadataUpdate,
   trackTurnStreamEvent,
 } from "../../lib/verificationUi";
 import { VerificationBadge, VerificationEvidenceList } from "./VerificationBadge";
@@ -50,6 +51,28 @@ describe("VerificationBadge & verificationUi", () => {
 
     const emptyHtml = renderToStaticMarkup(<VerificationEvidenceList evidence={[]} />);
     expect(emptyHtml).toContain("本回合未记录结构化验证命令或审查证据");
+
+    // Stale epoch when latest editEpoch=2 has zero evidence (only epoch-1 pass exists)
+    const staleOnlyHtml = renderToStaticMarkup(
+      <VerificationEvidenceList
+        currentEditEpoch={2}
+        evidence={[{ kind: "command", command: "npm test", exitCode: 0, editEpoch: 1, complete: true, truncated: false, summary: "epoch-1 pass" }]}
+      />,
+    );
+    expect(staleOnlyHtml).toContain("旧版本 #1");
+  });
+
+  it("detects same-length timeline verification metadata updates during state sync", () => {
+    const existing: TimelineItem[] = [
+      { id: "u1", kind: "user", text: "fix" },
+      { id: "a1", kind: "assistant", text: "done", turnId: "t1" },
+    ];
+    const incoming: TimelineItem[] = [
+      { id: "u1", kind: "user", text: "fix" },
+      { id: "a1", kind: "assistant", text: "done", turnId: "t1", verificationState: "reminder_exhausted", verificationEditEpoch: 2 },
+    ];
+    expect(hasVerificationMetadataUpdate(existing, incoming)).toBe(true);
+    expect(hasVerificationMetadataUpdate(incoming, incoming)).toBe(false);
   });
 
   it("aligns realtime verification strictly by turnId and never leaks onto earlier turns", () => {

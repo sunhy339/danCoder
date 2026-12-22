@@ -246,6 +246,8 @@ export async function runSinglePipelineTool(
   let execStartMs: number | undefined;
   let rawOutput = "";
   let isError = false;
+  let exitCode: number | undefined;
+  let timedOut: boolean | undefined;
   let diff: string | undefined;
   let resultImages: ImageAttachment[] | undefined;
   try {
@@ -263,6 +265,8 @@ export async function runSinglePipelineTool(
     });
     rawOutput = outcome.output;
     isError = Boolean(outcome.isError);
+    exitCode = outcome.exitCode;
+    timedOut = outcome.timedOut;
     diff = outcome.diff;
     resultImages = outcome.images && outcome.images.length > 0 ? outcome.images : undefined;
   } catch (err) {
@@ -307,6 +311,8 @@ export async function runSinglePipelineTool(
     toolName: tool.name,
     content: guarded.content,
     isError,
+    ...(typeof exitCode === "number" ? { exitCode } : {}),
+    ...(timedOut ? { timedOut } : {}),
     truncatedRef: guarded.truncatedRef,
     diff,
     images: resultImages,

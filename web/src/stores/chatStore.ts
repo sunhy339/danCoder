@@ -1,7 +1,7 @@
 import { TimelineHistory } from "./timelineHistory";
 import { appendStreamText, updateTool } from "./streamText";
 import { createUseChatStore, shallowEqual } from "./useChatStore";
-import { attachTurnVerification, getActiveTurnId, trackTurnStreamEvent } from "../lib/verificationUi";
+import { attachTurnVerification, getActiveTurnId, hasVerificationMetadataUpdate, trackTurnStreamEvent } from "../lib/verificationUi";
 import type { AppNotification, AppState, TimelineItem } from "../types";
 
 export type ConnectionStatus = "connecting" | "connected" | "reconnecting";
@@ -402,7 +402,7 @@ export class ChatStore {
     const hasTimelinePayload = Array.isArray(nextState.timeline) || Array.isArray(nextState.recentMessages);
     const mergedAppState: AppState = hasTimelinePayload ? nextState : { ...nextState, recentMessages: prevAppState?.sessionId === sid ? prevAppState.recentMessages : [], timeline: prevAppState?.sessionId === sid ? prevAppState.timeline : undefined };
     let nextTimelines = this.snapshot.timelinesBySession;
-    const shouldHydrate = hasTimelinePayload && (Boolean(options?.forceHydrate) || prevAppState?.workspaceRoot !== nextState.workspaceRoot || existing.length === 0 || (!isThisSessionRunning && (nextState.timeline?.length ?? 0) > existing.length));
+    const shouldHydrate = hasTimelinePayload && (Boolean(options?.forceHydrate) || prevAppState?.workspaceRoot !== nextState.workspaceRoot || existing.length === 0 || (!isThisSessionRunning && ((nextState.timeline?.length ?? 0) > existing.length || hasVerificationMetadataUpdate(existing, nextState.timeline))));
 
     this.history.reset(nextState, shouldHydrate);
     if (shouldHydrate) {

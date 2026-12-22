@@ -202,60 +202,83 @@ export async function dispatchAndRecordToolBatch(params: {
         state.verifierState = undefined;
         if (isFrontendUiFilePath(p)) state.uiBrowserVerified = false;
         state.verificationNudgeCount = 0;
+        if (state.gitDirtyBaseline !== undefined) {
+          state.gitDirtyBaseline = snapshotGitDirtyFiles(config.workspaceRoot);
+        }
       }
-    } else if (isVerificationToolResult(res.toolName, args, Boolean(res.isError))) {
-      state.verifiedAfterEdit = true;
-      if (
-        res.toolName === "run_shell" ||
-        res.toolName === "web_smoke_check" ||
-        res.toolName === "web_browser_snapshot" ||
-        res.toolName === "web_browser_act"
-      ) {
-        state.empiricalPassed = true;
-        state.verificationEvidence.push(
-          makeCommandEvidence(
-            res.toolName === "run_shell" ? String(args.command ?? "run_shell") : res.toolName,
-            0,
-            (res.content || "passed").slice(0, 180),
-            { editEpoch: state.editEpoch, kind: res.toolName === "run_shell" ? "command" : "browser_smoke" },
-          ),
-        );
+    } else {
+      let shellMutatedCode = false;
+      if (res.toolName === "run_shell" && state.gitDirtyBaseline !== undefined) {
+        const shellDiff = detectShellCodeEdits(config.workspaceRoot, state.gitDirtyBaseline);
+        state.gitDirtyBaseline = shellDiff.nextSnapshot;
+        if (shellDiff.changedPaths.length > 0) {
+          shellMutatedCode = true;
+          state.codeFilesModified = true;
+          state.editEpoch += 1;
+          for (const cp of shellDiff.changedPaths) {
+            state.modifiedCodePaths.add(cp);
+            if (isFrontendUiFilePath(cp)) state.uiBrowserVerified = false;
+          }
+          state.verifiedAfterEdit = false;
+          state.empiricalPassed = false;
+          state.verifierState = undefined;
+          state.verificationNudgeCount = 0;
+        }
       }
-      if (isBrowserVerificationTool(res.toolName, args, Boolean(res.isError))) state.uiBrowserVerified = true;
-    } else if (res.isError && isVerificationToolResult(res.toolName, args, false)) {
-      if (
-        res.toolName === "run_shell" ||
-        res.toolName === "web_smoke_check" ||
-        res.toolName === "web_browser_snapshot" ||
-        res.toolName === "web_browser_act"
-      ) {
-        const failMeta = parseVerificationFailureMeta(res.content);
-        state.empiricalPassed = false;
-        state.verifiedAfterEdit = false;
-        state.verificationEvidence.push(
-          makeCommandEvidence(
-            res.toolName === "run_shell" ? String(args.command ?? "run_shell") : res.toolName,
-            failMeta.exitCode,
-            (res.content || "failed").slice(0, 180),
-            {
-              timedOut: failMeta.timedOut,
-              editEpoch: state.editEpoch,
-              kind: res.toolName === "run_shell" ? "command" : "browser_smoke",
-            },
-          ),
-        );
-      }
-    } else if (res.toolName === "run_shell" && !res.isError && state.gitDirtyBaseline !== undefined) {
-      const shellDiff = detectShellCodeEdits(config.workspaceRoot, state.gitDirtyBaseline);
-      state.gitDirtyBaseline = shellDiff.nextSnapshot;
-      if (shellDiff.changedPaths.length > 0) {
-        state.codeFilesModified = true;
-        state.editEpoch += 1;
-        for (const cp of shellDiff.changedPaths) state.modifiedCodePaths.add(cp);
-        state.verifiedAfterEdit = false;
-        state.empiricalPassed = false;
-        state.verifierState = undefined;
-        state.verificationNudgeCount = 0;
+
+      if (!shellMutatedCode && isVerificationToolResult(res.toolName, args, Boolean(res.isError))) {
+        state.verifiedAfterEdit = true;
+        if (
+          res.toolName === "run_shell" ||
+          res.toolName === "web_smoke_check" ||
+          res.toolName === "web_browser_snapshot" ||
+          res.toolName === "web_browser_act"
+        ) {
+          state.empiricalPassed = true;
+          state.verificationEvidence.push(
+            makeCommandEvidence(
+              res.toolName === "run_shell" ? String(args.command ?? "run_shell") : res.toolName,
+              typeof res.exitCode === "number" ? res.exitCode : 0,
+              (res.content || "passed").slice(0, 180),
+              { editEpoch: state.editEpoch, kind: res.toolName === "run_shell" ? "command" : "browser_smoke" },
+            ),
+          );
+        }
+        if (isBrowserVerificationTool(res.toolName, args, Boolean(res.isError))) state.uiBrowserVerified = true;
+      } else if (res.isError && isVerificationToolResult(res.toolName, args, false)) {
+        if (
+          res.toolName === "run_shell" ||
+          res.toolName === "web_smoke_check" ||
+          res.toolName === "web_browser_snapshot" ||
+          res.toolName === "web_browser_act"
+        ) {
+          const fallbackMeta =
+            typeof res.exitCode === "number" || typeof res.timedOut === "boolean"
+              ? {
+                  timedOut: Boolean(res.timedOut),
+                  exitCode:
+                    typeof res.exitCode === "number" && res.exitCode !== 0
+                      ? res.exitCode
+                      : res.timedOut
+                        ? 124
+                        : 1,
+                }
+              : parseVerificationFailureMeta(res.content);
+          state.empiricalPassed = false;
+          state.verifiedAfterEdit = false;
+          state.verificationEvidence.push(
+            makeCommandEvidence(
+              res.toolName === "run_shell" ? String(args.command ?? "run_shell") : res.toolName,
+              fallbackMeta.exitCode,
+              (res.content || "failed").slice(0, 180),
+              {
+                timedOut: fallbackMeta.timedOut,
+                editEpoch: state.editEpoch,
+                kind: res.toolName === "run_shell" ? "command" : "browser_smoke",
+              },
+            ),
+          );
+        }
       }
     }
 

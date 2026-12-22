@@ -81,7 +81,7 @@ export class ReActLoop {
     private readonly runAutoVerificationSensor?: (
       modifiedPaths: string[],
       abortSignal?: AbortSignal,
-    ) => Promise<{ ran: boolean; command?: string; passed: boolean; output?: string }>,
+    ) => Promise<{ ran: boolean; command?: string; passed: boolean; exitCode?: number; timedOut?: boolean; output?: string }>,
     private readonly getDurableAnchor?: () => string | null,
     private readonly onCompacted?: (recordCount: number, step: number) => void,
     private readonly getPlanStatus?: () => ActivePlanStatus | null,
@@ -141,6 +141,7 @@ export class ReActLoop {
     usedFallbackModel?: string;
     verificationState?: VerificationState;
     verificationEvidence?: VerificationEvidence[];
+    verificationEditEpoch?: number;
   }> {
     const turnId = `turn_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`;
     this.eventBus.emit({ type: "turn_start", turnId, userText });
@@ -540,7 +541,7 @@ export class ReActLoop {
       verifierState: sharedState.verifierState,
     });
     if (finalVerificationState !== "not_run") {
-      await session.appendVerificationAsync(turnId, finalVerificationState, sharedState.verificationEvidence);
+      await session.appendVerificationAsync(turnId, finalVerificationState, sharedState.verificationEvidence, sharedState.editEpoch);
     }
     this.eventBus.emit({
       type: "turn_end",
@@ -550,6 +551,7 @@ export class ReActLoop {
       aborted,
       verificationState: finalVerificationState,
       verificationEvidence: sharedState.verificationEvidence,
+      verificationEditEpoch: sharedState.editEpoch,
     });
     return {
       finalText,
@@ -559,6 +561,7 @@ export class ReActLoop {
       usedFallbackModel: sharedState.usedFallbackModel,
       verificationState: finalVerificationState,
       verificationEvidence: sharedState.verificationEvidence,
+      verificationEditEpoch: sharedState.editEpoch,
     };
   }
 

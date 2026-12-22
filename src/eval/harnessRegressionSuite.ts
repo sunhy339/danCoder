@@ -16,7 +16,7 @@ import { HookEngine } from "../tools/hookEngine.js";
 import { PermissionGate } from "../tools/permissionGate.js";
 import { createSandboxBackend } from "../tools/sandbox.js";
 import { ToolPipeline } from "../tools/toolPipeline.js";
-import { runEditEpochStaleEvidenceScenario } from "./harnessEditEpochBench.js";
+import { runCrossLayerVerificationTruthScenario, runEditEpochStaleEvidenceScenario } from "./harnessEditEpochBench.js";
 
 export interface HarnessScenarioResult {
   id: string;
@@ -123,19 +123,17 @@ function buildRuntime(root: string, provider: LLMProvider, overrides?: Partial<D
       };
     },
     undefined,
-    (userGoal, modifiedPaths, finalText, abortSignal) =>
+    (userGoal, modifiedPaths, finalText, abortSignal, turnEvidence) =>
       verifierGate.verify(
         cfg,
         provider,
         {
-          workspaceRoot: root,
-          userGoal,
-          modifiedPaths,
+          workspaceRoot: root, userGoal, modifiedPaths, finalAssistantText: finalText,
+          turnEvidence, recentMessages: session.getActiveViewMessages(),
           planSnapshot: (() => {
             const p = planTracker.getPlan();
             return p && p.steps.length > 0 ? planTracker.formatSnapshot() : null;
           })(),
-          finalAssistantText: finalText,
         },
         abortSignal,
       ),
@@ -559,6 +557,7 @@ export async function runHarnessRegressionBenchmark(): Promise<HarnessBenchmarkR
     await runLivingPlanGateScenario(), await runFileStateGuardScenario(),
     await runFaultRecoveryScenario(), await runStreamingEarlyDispatchScenario(),
     await runVerifierGateScenario(), await runEditEpochStaleEvidenceScenario(),
+    await runCrossLayerVerificationTruthScenario(),
   ];
   const passed = results.filter((r) => r.passed).length;
   return {

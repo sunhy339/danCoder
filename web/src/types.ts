@@ -297,6 +297,7 @@ export type TimelineItem =
       turnId?: string;
       verificationState?: VerificationState;
       verificationEvidence?: VerificationEvidence[];
+      verificationEditEpoch?: number;
     }
   | { id: string; kind: "thinking"; text: string; streaming?: boolean; startedAt?: number; durationMs?: number }
   | {

@@ -303,7 +303,7 @@ export function normalizeToolArguments(
       aliasKey(args, "command", ["cmd", "script", "shell_command", "command_line"]);
       aliasKey(args, "timeout_ms", ["timeout", "timeoutMs"]);
       deleteEmptyStrings(args, ["cwd"]);
-      deleteNonPositiveInts(args, ["timeout_ms"]);
+      deleteZeroInts(args, ["timeout_ms"]);
       break;
     }
 
@@ -332,12 +332,44 @@ export function normalizeToolArguments(
       aliasKey(args, "model", ["model_name", "modelName"]);
       aliasKey(args, "reasoning_effort", ["reasoningEffort", "effort"]);
       deleteEmptyStrings(args, ["name", "model", "reasoning_effort"]);
-      deleteNonPositiveInts(args, ["max_steps"]);
+      deleteZeroInts(args, ["max_steps"]);
       break;
     }
 
     case "check_subagent": {
-      deleteNonPositiveInts(args, ["timeout_sec"]);
+      aliasKey(args, "agent_id", ["id", "subagent_id", "agentId"]);
+      deleteZeroInts(args, ["timeout_sec"]);
+      break;
+    }
+
+    case "delegate_acp_agent": {
+      deleteEmptyStrings(args, ["model", "effort", "provider", "cwd"]);
+      deleteZeroInts(args, ["timeout_ms"]);
+      break;
+    }
+
+    case "codebase_search": {
+      deleteZeroInts(args, ["top_k"]);
+      break;
+    }
+
+    case "tool_search": {
+      deleteZeroInts(args, ["limit"]);
+      break;
+    }
+
+    case "read_task_output": {
+      deleteZeroInts(args, ["tail_lines"]);
+      break;
+    }
+
+    case "web_smoke_check": {
+      deleteZeroInts(args, ["timeout_ms"]);
+      break;
+    }
+
+    case "verify_work": {
+      deleteEmptyStrings(args, ["model", "smoke_url"]);
       break;
     }
 
@@ -371,9 +403,9 @@ function deleteEmptyStrings(args: Record<string, unknown>, keys: readonly string
   }
 }
 
-function deleteNonPositiveInts(args: Record<string, unknown>, keys: readonly string[]): void {
+function deleteZeroInts(args: Record<string, unknown>, keys: readonly string[]): void {
   for (const key of keys) {
-    if (typeof args[key] === "number" && args[key] <= 0) {
+    if (typeof args[key] === "number" && args[key] === 0) {
       delete args[key];
     }
   }

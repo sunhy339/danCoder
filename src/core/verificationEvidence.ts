@@ -162,7 +162,7 @@ export function deriveTurnVerificationState(params: {
   verifierState?: VerificationState;
 }): VerificationState {
   if (!params.codeFilesModified) return "not_run";
-  if (params.aborted) return "aborted";
+  if (params.aborted || params.verifierState === "aborted") return "aborted";
   if (
     params.verifierState === "unavailable" ||
     params.verifierState === "malformed" ||
@@ -202,7 +202,7 @@ export function makeCommandEvidence(
 export function parseVerificationFailureMeta(content: string): { exitCode: number; timedOut: boolean } {
   const text = content || "";
   const timedOut = /\btimed?\s*out\b|timeout\s+exceeded/i.test(text);
-  const match = text.match(/(?:exit(?:\s+code)?|EXIT_CODE)[\s:=]+(-?\d+)/i);
+  const match = text.match(/(?:exited\s+with\s+code|exit(?:\s+code)?|EXIT_CODE)[\s:=]+(-?\d+)/i);
   const parsed = match ? Number.parseInt(match[1], 10) : NaN;
   const exitCode = Number.isFinite(parsed) && parsed !== 0 ? parsed : timedOut ? 124 : 1;
   return { exitCode, timedOut };
@@ -217,25 +217,52 @@ export function getCurrentEpochEvidence(
   );
 }
 
-export function hasPassingEmpiricalEvidenceForEpoch(
-  evidence: readonly VerificationEvidence[],
-  editEpoch: number,
-): boolean {
-  const epochItems = getCurrentEpochEvidence(evidence, editEpoch).filter(
-    (ev) => ev.kind === "command" || ev.kind === "browser_smoke",
-  );
+/**
+ * Single source of truth shared by ReActLoop and VerifierGate:
+ * Returns true iff the scoped evidence sequence has at least one passing empirical check
+ * (command or browser_smoke) with no subsequent failing or timed-out empirical check.
+ */
+export function hasPassingEmpiricalEvidence(evidence: readonly VerificationEvidence[]): boolean {
+  const empirical = evidence.filter((ev) => ev.kind === "command" || ev.kind === "browser_smoke");
   let lastPassIdx = -1;
-  for (let i = 0; i < epochItems.length; i++) {
-    const ev = epochItems[i];
+  for (let i = 0; i < empirical.length; i++) {
+    const ev = empirical[i];
     const passed = !ev.timedOut && (ev.exitCode === 0 || (ev.kind === "browser_smoke" && ev.exitCode === undefined));
     if (passed) lastPassIdx = i;
   }
   if (lastPassIdx < 0) return false;
-  for (let i = lastPassIdx + 1; i < epochItems.length; i++) {
-    const ev = epochItems[i];
+  for (let i = lastPassIdx + 1; i < empirical.length; i++) {
+    const ev = empirical[i];
     if (ev.timedOut || (typeof ev.exitCode === "number" && ev.exitCode !== 0)) {
       return false;
     }
   }
   return true;
+}
+
+export function hasPassingEmpiricalEvidenceForEpoch(
+  evidence: readonly VerificationEvidence[],
+  editEpoch: number,
+): boolean {
+  return hasPassingEmpiricalEvidence(getCurrentEpochEvidence(evidence, editEpoch));
+}
+
+export function formatStructuredTurnEvidence(evidence: readonly VerificationEvidence[]): string {
+  const empirical = evidence.filter((ev) => ev.kind === "command" || ev.kind === "browser_smoke");
+  if (empirical.length === 0) {
+    return "(none — no empirical verification commands have run for the current edit version)";
+  }
+  return empirical
+    .slice(-6)
+    .map((ev) => {
+      const cmd = ev.command || ev.kind;
+      const status = ev.timedOut
+        ? `exit=${ev.exitCode ?? 124}, timedOut=true`
+        : typeof ev.exitCode === "number"
+          ? `exit=${ev.exitCode}`
+          : "ok";
+      const snippet = (ev.summary || "").replace(/\r?\n+/g, " ").slice(0, 200);
+      return `- \`${cmd}\` (${status}): ${snippet}`;
+    })
+    .join("\n");
 }
