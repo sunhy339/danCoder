@@ -5,7 +5,7 @@ import { WebSocket, type WebSocketServer } from "ws";
 import type { ApprovalDecision, PlanApprovalDecision } from "../contracts/types.js";
 import { listForDisplay } from "../core/sessionListing.js";
 import type { AgentController } from "../input/agentController.js";
-import { isValidLoopbackHostHeader, isValidLoopbackOriginHeader } from "./bridgeSecurity.js";
+import { isAuthorizedBridgeRequest, isValidLoopbackHostHeader, isValidLoopbackOriginHeader } from "./bridgeSecurity.js";
 import type { BridgePendingPrompts } from "./bridgeStateBuilder.js";
 import type { ImBotManager } from "./imBotManager.js";
 import { isProxiedRequest } from "./mobileGateway.js";
@@ -315,6 +315,7 @@ export function attachBridgeTerminalWebSocket(
   host: string,
   controller: AgentController,
   ptyManager: PtyManager,
+  requiredAuthToken?: string,
 ): void {
   server.on("upgrade", (req, socket, head) => {
     if (
@@ -331,6 +332,11 @@ export function attachBridgeTerminalWebSocket(
       parsedUrl = new URL(req.url ?? "/", `http://${host}`);
     } catch {
       socket.write("HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    if (requiredAuthToken && !isAuthorizedBridgeRequest(req, parsedUrl, requiredAuthToken)) {
+      socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
       socket.destroy();
       return;
     }

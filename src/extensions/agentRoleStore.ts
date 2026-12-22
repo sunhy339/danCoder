@@ -9,6 +9,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { isWorkspaceTrusted, type WorkspaceTrustOptions } from "../core/workspaceTrust.js";
 
 export type AgentColorId = "default" | "blue" | "emerald" | "purple" | "amber" | "rose";
 export type AgentEffortPref = "inherit" | "none" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -246,25 +247,36 @@ export function parseMarkdownAgentRole(rawMd: string, fallbackId: string): Parti
   };
 }
 
-export function listAllAgentRoles(workspaceRoot: string): AgentRoleDef[] {
+export function listAllAgentRoles(
+  workspaceRoot: string,
+  trustOptions?: WorkspaceTrustOptions,
+): AgentRoleDef[] {
   const overrides = readBuiltinOverrides();
   const map = new Map<string, AgentRoleDef>();
+  const builtinIds = new Set<string>();
   for (const r of BUILTIN_AGENT_ROLES) {
-    const ov = overrides[r.id.toLowerCase()];
-    map.set(r.id.toLowerCase(), {
+    const key = r.id.toLowerCase();
+    builtinIds.add(key);
+    const ov = overrides[key];
+    map.set(key, {
       ...r,
       model: ov?.model || r.model,
       reasoningEffort: ov?.reasoningEffort || r.reasoningEffort,
     });
   }
   const home = os.homedir();
+  const workspaceTrusted = isWorkspaceTrusted(workspaceRoot, trustOptions);
   const dirs: Array<{ dir: string; source: "user" | "project" }> = [
     { dir: path.join(home, ".claude", "agents"), source: "user" },
     { dir: path.join(home, ".agents", "agents"), source: "user" },
     { dir: getUserAgentsDir(), source: "user" },
-    { dir: path.join(workspaceRoot, ".claude", "agents"), source: "project" },
-    { dir: path.join(workspaceRoot, ".agents", "agents"), source: "project" },
-    { dir: getProjectAgentsDir(workspaceRoot), source: "project" },
+    ...(workspaceTrusted
+      ? [
+          { dir: path.join(workspaceRoot, ".claude", "agents"), source: "project" as const },
+          { dir: path.join(workspaceRoot, ".agents", "agents"), source: "project" as const },
+          { dir: getProjectAgentsDir(workspaceRoot), source: "project" as const },
+        ]
+      : []),
   ];
   const validEfforts = new Set<AgentEffortPref>(["inherit", "none", "low", "medium", "high", "xhigh", "max"]);
   const validColors = new Set<AgentColorId>(["default", "blue", "emerald", "purple", "amber", "rose"]);
@@ -286,6 +298,9 @@ export function listAllAgentRoles(workspaceRoot: string): AgentRoleDef[] {
         if (!raw) continue;
         const id = String(raw.id || fallbackId).trim();
         if (!id) continue;
+        const lowerId = id.toLowerCase();
+        // Never allow project-scoped agent definitions to silently hijack built-in role IDs
+        if (source === "project" && builtinIds.has(lowerId)) continue;
         const tools =
           Array.isArray(raw.tools) && raw.tools.length > 0
             ? raw.tools.map((t) => String(t).trim()).filter(Boolean)
@@ -296,7 +311,7 @@ export function listAllAgentRoles(workspaceRoot: string): AgentRoleDef[] {
           Array.isArray(raw.disallowedTools) && raw.disallowedTools.length > 0
             ? raw.disallowedTools.map((t) => String(t).trim()).filter(Boolean)
             : undefined;
-        map.set(id.toLowerCase(), {
+        map.set(lowerId, {
           id,
           name: String(raw.name || id).trim(),
           description: String(raw.description || "").trim(),

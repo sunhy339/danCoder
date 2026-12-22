@@ -1,7 +1,64 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
+import type http from "node:http";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+
+export const BRIDGE_AUTH_COOKIE = "dancoder_bridge_token";
+export const BRIDGE_AUTH_HEADER = "x-dancoder-bridge-token";
+
+function safeTokenCompare(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function readCookieValue(cookieHeader: string | undefined, name: string): string | null {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    if (part.slice(0, idx).trim() === name) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return part.slice(idx + 1).trim();
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Validates unified Bridge session token from custom header, Authorization Bearer,
+ * HttpOnly SameSite=Strict cookie (issued on GET /), or WebSocket/SSE query param.
+ */
+export function isAuthorizedBridgeRequest(
+  req: http.IncomingMessage,
+  parsedUrl: URL,
+  expectedToken: string,
+): boolean {
+  if (!expectedToken) return false;
+  const rawHeader = req.headers[BRIDGE_AUTH_HEADER];
+  const headerToken = typeof rawHeader === "string" ? rawHeader.trim() : "";
+  if (headerToken && safeTokenCompare(headerToken, expectedToken)) return true;
+
+  const authHeader = typeof req.headers.authorization === "string" ? req.headers.authorization.trim() : "";
+  if (authHeader.startsWith("Bearer ")) {
+    const bearer = authHeader.slice("Bearer ".length).trim();
+    if (bearer && safeTokenCompare(bearer, expectedToken)) return true;
+  }
+
+  const cookieToken = readCookieValue(req.headers.cookie, BRIDGE_AUTH_COOKIE);
+  if (cookieToken && safeTokenCompare(cookieToken, expectedToken)) return true;
+
+  const queryToken = parsedUrl.searchParams.get("bridgeToken")?.trim() ?? "";
+  if (queryToken && safeTokenCompare(queryToken, expectedToken)) return true;
+
+  return false;
+}
 
 export function getStaticUiDir(fromMetaUrl: string): string | null {
   const here = path.dirname(fileURLToPath(fromMetaUrl));

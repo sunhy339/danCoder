@@ -3,6 +3,7 @@ import net from "node:net";
 import { z } from "zod";
 import type { ToolDefinition, WebSearchConfig } from "../contracts/types.js";
 import { proxyFetch } from "../core/proxyFetch.js";
+import { fetchPinnedHttpHop, resolveAndPinWebFetchTarget, type PinnedFetchResponse } from "./webFetchPinned.js";
 
 const MAX_WEB_FETCH_BYTES = 2 * 1024 * 1024; // 2 MB cap to prevent OOM on binary downloads
 const MAX_WEB_FETCH_REDIRECTS = 5;
@@ -495,30 +496,33 @@ export function createWebTools(
       const signal = combineAbortAndTimeout(ctx.abortSignal, 15000);
       let currentUrl = args.url;
       try {
-        let res: Response | null = null;
+        let res: PinnedFetchResponse | null = null;
         for (let hop = 0; hop <= MAX_WEB_FETCH_REDIRECTS; hop++) {
-          const blockedReason = await validateWebFetchUrlWithDns(currentUrl, securityOptions);
-          if (blockedReason) {
-            return { output: blockedReason, isError: true };
+          const pinned = await resolveAndPinWebFetchTarget(
+            currentUrl,
+            (u) => isBlockedWebFetchUrl(u, securityOptions),
+            (ip) => isBlockedIpAddress(ip, securityOptions),
+          );
+          if (!pinned.ok) {
+            return { output: pinned.reason, isError: true };
           }
-          res = await proxyFetch(currentUrl, {
-            headers: {
+          res = await fetchPinnedHttpHop(
+            pinned,
+            {
               "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) DanCoder/0.1",
               Accept: "text/html,application/json,text/plain",
             },
-            redirect: "manual",
             signal,
-          });
+            MAX_WEB_FETCH_BYTES,
+          );
           if (res.status >= 300 && res.status < 400) {
-            const loc = res.headers.get("location");
-            await res.body?.cancel?.().catch(() => {});
-            if (!loc) {
+            if (!res.location) {
               return { output: `web_fetch HTTP ${res.status} redirect without Location header for ${currentUrl}`, isError: true };
             }
             if (hop >= MAX_WEB_FETCH_REDIRECTS) {
               return { output: `web_fetch exceeded maximum redirects (${MAX_WEB_FETCH_REDIRECTS}) for ${args.url}`, isError: true };
             }
-            currentUrl = new URL(loc, currentUrl).toString();
+            currentUrl = new URL(res.location, currentUrl).toString();
             continue;
           }
           break;
@@ -526,13 +530,10 @@ export function createWebTools(
         if (!res) {
           return { output: `web_fetch failed: no response received for ${args.url}`, isError: true };
         }
-        if (!res.ok) {
-          await res.body?.cancel?.().catch(() => {});
+        if (res.status < 200 || res.status >= 300) {
           return { output: `web_fetch HTTP ${res.status} for ${currentUrl}`, isError: true };
         }
-        const ct = res.headers.get("content-type") ?? "";
-        const raw = await readResponseTextBounded(res, MAX_WEB_FETCH_BYTES);
-        const text = ct.includes("html") ? stripHtmlToText(raw) : raw.trim();
+        const text = res.contentType.includes("html") ? stripHtmlToText(res.body) : res.body.trim();
         const clipped =
           text.length > maxChars
             ? `${text.slice(0, maxChars)}\n... [truncated ${text.length - maxChars} chars]`

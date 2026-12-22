@@ -204,29 +204,15 @@ export function buildDockerRunArgs(
   const cpus = security.cpus?.trim() || "2";
   const pids = Math.max(32, Math.min(security.pidsLimit ?? 256, 2048));
   const tmpfsSize = security.tmpfsSize?.trim() || "256m";
-
   const args = [
-    "run",
-    "-d",
-    "--rm",
-    "--cap-drop",
-    "ALL",
-    "--security-opt",
-    "no-new-privileges:true",
-    "--pids-limit",
-    String(pids),
-    "--memory",
-    memory,
-    "--memory-swap",
-    memory,
-    "--cpus",
-    cpus,
-    "--tmpfs",
-    `/tmp:rw,noexec,nosuid,size=${tmpfsSize}`,
+    "run", "-d", "--rm", "--cap-drop", "ALL",
+    "--security-opt", "no-new-privileges:true",
+    "--pids-limit", String(pids),
+    "--memory", memory, "--memory-swap", memory,
+    "--cpus", cpus,
+    "--tmpfs", `/tmp:rw,noexec,nosuid,size=${tmpfsSize}`,
   ];
-  if (!security.allowNetwork) {
-    args.push("--network", "none");
-  }
+  if (!security.allowNetwork) args.push("--network", "none");
   args.push("-v", `${absWorkspace}:/workspace`, "-w", "/workspace", image, "sleep", "infinity");
   return args;
 }
@@ -400,6 +386,7 @@ export class NativeOsSandbox implements SandboxBackend {
   readonly mode = "os-sandbox" as const;
   private isolatedTmpDir: string | null = null;
   private cachedSafetyStatus: SandboxSafetyStatus | null = null;
+  private prepareFailedReason: string | null = null;
 
   constructor(private readonly probeCommand?: (bin: string, args: string[]) => boolean) {}
 
@@ -420,6 +407,7 @@ export class NativeOsSandbox implements SandboxBackend {
    * - Fallback without kernel guard -> "degraded" (if Docker available) or "not_supported"
    */
   getSafetyStatus(): SandboxSafetyStatus {
+    if (this.prepareFailedReason) return "degraded";
     if (this.cachedSafetyStatus !== null) return this.cachedSafetyStatus;
     if (process.platform === "linux") {
       this.cachedSafetyStatus = canUseBwrap() ? "isolated" : "not_supported";
@@ -491,14 +479,29 @@ export class NativeOsSandbox implements SandboxBackend {
         const runnerExe = winEngine === "native-mic" ? ensureWindowsSandboxRunner() : null;
         const wrapped = wrapPowerShellCommand(command, true);
         if (runnerExe) {
-          prepareWindowsSandboxWorkspace(absCwd, tmpDir);
+          const prep = prepareWindowsSandboxWorkspace(absCwd, tmpDir);
+          if (!prep.ok) {
+            this.prepareFailedReason = `Failed to apply Low Mandatory Integrity label on: ${prep.failedPaths.join(", ")}`;
+            return {
+              stdout: "",
+              stderr: `[os-sandbox] Refused to silently degrade: ${this.prepareFailedReason}. Check NTFS permissions or switch sandboxMode to "docker" / "local".`,
+              exitCode: 126,
+              timedOut: false,
+            };
+          }
+          this.prepareFailedReason = null;
           tempScriptPath = path.join(tmpDir, `sb-${crypto.randomBytes(6).toString("hex")}.ps1`);
           fs.writeFileSync(tempScriptPath, `\uFEFF${wrapped}`, "utf8");
           bin = runnerExe;
           args = [absCwd, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", tempScriptPath];
         } else {
-          bin = "powershell.exe";
-          args = ["-NoProfile", "-NonInteractive", "-Command", wrapped];
+          this.prepareFailedReason = "Windows native sandbox runner unavailable";
+          return {
+            stdout: "",
+            stderr: `[os-sandbox] Windows native sandbox runner is unavailable (no WSL2+bwrap and no native MIC runner). Switch sandboxMode to "docker" or "local" explicitly.`,
+            exitCode: 126,
+            timedOut: false,
+          };
         }
       }
     } else {

@@ -8,8 +8,10 @@ import { SessionStore } from "../core/sessionStore.js";
 import type { AgentController } from "../input/agentController.js";
 import { attachBridgeTerminalWebSocket, handleBridgeCoreApiRoutes } from "./bridgeCoreRoutes.js";
 import {
+  BRIDGE_AUTH_COOKIE,
   getMimeType,
   getStaticUiDir,
+  isAuthorizedBridgeRequest,
   isValidLoopbackHostHeader,
   isValidLoopbackOriginHeader,
   openUrlSafely,
@@ -45,6 +47,7 @@ import { WorkspaceRegistry } from "./workspaceRegistry.js";
 export interface DesktopBridgeHandle {
   url: string;
   port: number;
+  authToken: string;
   close(): Promise<void>;
 }
 
@@ -54,10 +57,12 @@ export interface DesktopBridgeHandle {
  */
 export async function startDesktopBridgeServer(
   controller: AgentController,
-  options: { port?: number; host?: string; workspacesFilePath?: string } = {},
+  options: { port?: number; host?: string; workspacesFilePath?: string; authToken?: string; requireAuth?: boolean } = {},
 ): Promise<DesktopBridgeHandle> {
   const host = options.host ?? "127.0.0.1";
   const desiredPort = options.port ?? 3847;
+  const authToken = options.authToken?.trim() || crypto.randomBytes(24).toString("base64url");
+  const requireAuth = options.requireAuth ?? !Boolean(process.env.VITEST);
   const sse = new SseRoutes();
   const recentChatMessageIds = new Map<string, number>();
   const pending = createBridgePendingPrompts();
@@ -213,7 +218,7 @@ export async function startDesktopBridgeServer(
   });
   schedulerEngine.start();
 
-  const mobileGateway = new MobileGateway({ getLocalPort: () => boundPort, localHost: host });
+  const mobileGateway = new MobileGateway({ getLocalPort: () => boundPort, localHost: host, bridgeAuthToken: authToken });
   const extraSseResponses = new Set<http.ServerResponse>();
   const trackSseResponse = (res: http.ServerResponse) => {
     extraSseResponses.add(res);
@@ -248,8 +253,17 @@ export async function startDesktopBridgeServer(
         return;
       }
 
+      if (requireAuth && pathname.startsWith("/api/") && !isAuthorizedBridgeRequest(req, parsedUrl, authToken)) {
+        sendJson(res, 401, { error: "Unauthorized: missing or invalid DanCoder Bridge session token." });
+        return;
+      }
+
       if (method === "GET" && (pathname === "/" || pathname === "/index.html")) {
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+        res.writeHead(200, {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store",
+          "Set-Cookie": `${BRIDGE_AUTH_COOKIE}=${encodeURIComponent(authToken)}; HttpOnly; SameSite=Strict; Path=/`,
+        });
         res.end(staticUiDir ? fs.readFileSync(path.join(staticUiDir, "index.html"), "utf8") : html);
         return;
       }
@@ -301,7 +315,7 @@ export async function startDesktopBridgeServer(
   });
 
   const wss = new WebSocketServer({ noServer: true });
-  attachBridgeTerminalWebSocket(server, wss, host, controller, ptyManager);
+  attachBridgeTerminalWebSocket(server, wss, host, controller, ptyManager, requireAuth ? authToken : undefined);
 
   await new Promise<void>((resolve, reject) => {
     const onError = (err: NodeJS.ErrnoException) => {
@@ -326,6 +340,7 @@ export async function startDesktopBridgeServer(
   return {
     url,
     port: addr.port,
+    authToken,
     close: async () => {
       unsubscribe();
       clearPendingPrompts();

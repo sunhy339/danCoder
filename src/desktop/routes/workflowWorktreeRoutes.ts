@@ -5,6 +5,7 @@ import {
   createIntegrationCopy,
   initWorkspaceGitRepo,
   inspectWorktreeDiff,
+  InvalidRequiredFilePathError,
   mergeWorktreeBranch,
   removeWorkflowWorktree,
   runWorktreeVerification,
@@ -103,12 +104,20 @@ export async function handleWorkflowWorktreeRoutes(ctx: RouteContext): Promise<b
     const requiredFiles = Array.isArray(body.requiredFiles)
       ? (body.requiredFiles as unknown[]).filter((f): f is string => typeof f === "string" && f.trim().length > 0)
       : undefined;
-    const report = await runWorktreeVerification({
-      worktreePath,
-      commands,
-      requiredFiles,
-    });
-    sendJson(res, 200, { ok: true, report });
+    try {
+      const report = await runWorktreeVerification({
+        worktreePath,
+        commands,
+        requiredFiles,
+      });
+      sendJson(res, 200, { ok: true, report });
+    } catch (err) {
+      if (err instanceof InvalidRequiredFilePathError) {
+        sendJson(res, 400, { ok: false, error: err.message });
+      } else {
+        throw err;
+      }
+    }
     return true;
   }
 
@@ -140,10 +149,19 @@ export async function handleWorkflowWorktreeRoutes(ctx: RouteContext): Promise<b
     const body = await readJsonBody(req);
     const branch = String(body.branch ?? "").trim();
     const expectedBaseCommit = typeof body.expectedBaseCommit === "string" ? body.expectedBaseCommit.trim() : undefined;
+    const expectedFingerprint = typeof body.expectedFingerprint === "string" ? body.expectedFingerprint.trim() : undefined;
+    const rawWt = typeof body.worktreePath === "string" ? body.worktreePath : "";
+    const worktreePath = rawWt.trim() ? resolveSafeWorktreePath(workspaceRoot, rawWt) : undefined;
+    if (rawWt.trim() && !worktreePath) {
+      sendJson(res, 400, { ok: false, error: "Invalid or out-of-scope worktree path" });
+      return true;
+    }
     const result = safeApplyWorktreeBranch({
       repoRoot: workspaceRoot,
       branch,
       expectedBaseCommit,
+      worktreePath: worktreePath ?? undefined,
+      expectedFingerprint,
     });
     sendJson(res, result.code, result);
     return true;

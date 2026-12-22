@@ -106,10 +106,11 @@ export const TeamDeliveryDrawer: React.FC<TeamDeliveryDrawerProps> = ({
     setApplyingKey(key);
     setNotice(null);
     try {
+      const expectedFingerprint = verifyMap[key]?.artifactFingerprint;
       const res = await fetch("/api/workflow/worktree/safe-apply", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ branch, worktreePath }),
+        body: JSON.stringify({ branch, worktreePath, expectedFingerprint }),
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {

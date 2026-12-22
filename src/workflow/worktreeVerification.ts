@@ -68,28 +68,103 @@ function safeGit(cwd: string, args: string[], trimLeading = true): string | null
   }
 }
 
+export class InvalidRequiredFilePathError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidRequiredFilePathError";
+  }
+}
+
+function isInsideCanonicalDir(rootCanonical: string, candidateCanonical: string): boolean {
+  const normRoot = process.platform === "win32" ? rootCanonical.toLowerCase() : rootCanonical;
+  const normCand = process.platform === "win32" ? candidateCanonical.toLowerCase() : candidateCanonical;
+  const rel = path.relative(normRoot, normCand);
+  return !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+/**
+ * Resolves a `requiredFiles` entry strictly inside `targetDir`, rejecting `../` traversal,
+ * absolute external paths, and symlink/NTFS-junction escapes outside `targetDir`.
+ */
+export function resolveContainedWorktreeFile(targetDir: string, relPath: string): string {
+  const root = path.resolve(targetDir);
+  const resolved = path.resolve(root, relPath);
+  if (!isInsideCanonicalDir(root, resolved)) {
+    throw new InvalidRequiredFilePathError(`requiredFiles 路径越界，拒绝检查目标目录外文件: "${relPath}"`);
+  }
+  const canonicalRoot = fs.existsSync(root) ? fs.realpathSync(root) : root;
+  if (fs.existsSync(resolved)) {
+    const canonicalTarget = fs.realpathSync(resolved);
+    if (!isInsideCanonicalDir(canonicalRoot, canonicalTarget)) {
+      throw new InvalidRequiredFilePathError(`requiredFiles 符号链接逃逸，拒绝检查目标目录外文件: "${relPath}"`);
+    }
+  }
+  return resolved;
+}
+
+const MAX_FULL_HASH_BYTES = 2 * 1024 * 1024;
+
+function hashFileContentStable(absPath: string): string {
+  try {
+    const st = fs.lstatSync(absPath);
+    if (st.isSymbolicLink()) return `symlink:${fs.readlinkSync(absPath)}`;
+    if (!st.isFile()) return `nonfile:${st.size}`;
+    if (st.size <= MAX_FULL_HASH_BYTES) {
+      return `sha256:${crypto.createHash("sha256").update(fs.readFileSync(absPath)).digest("hex")}`;
+    }
+    const fd = fs.openSync(absPath, "r");
+    try {
+      const head = Buffer.alloc(65536);
+      const tail = Buffer.alloc(65536);
+      fs.readSync(fd, head, 0, head.length, 0);
+      fs.readSync(fd, tail, 0, tail.length, Math.max(0, st.size - tail.length));
+      const h = crypto.createHash("sha256").update(String(st.size)).update(head).update(tail).digest("hex");
+      return `large:${st.size}:${h}`;
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return "missing";
+  }
+}
+
 export function computeWorktreeArtifactFingerprint(worktreePath: string): {
   headSha: string | null;
   changedFiles: string[];
   fingerprint: string;
 } {
   const headSha = safeGit(worktreePath, ["rev-parse", "HEAD"]);
-  const porcelain = safeGit(worktreePath, ["status", "--porcelain"], false) ?? "";
-  const diffStat = safeGit(worktreePath, ["diff", "--stat"]) ?? "";
+  const porcelain = safeGit(worktreePath, ["status", "--porcelain", "-uall"], false) ?? "";
   const changedFiles = porcelain
     .split(/\r?\n/)
     .map((line) => line.trimEnd())
     .filter((line) => line.trim().length > 0 && !line.includes(".dancoder/"))
     .map((line) => line.slice(3).trim().replace(/^"(.*)"$/, "$1"))
-    .slice(0, 80);
+    .sort()
+    .slice(0, 200);
 
-  const hash = crypto
-    .createHash("sha256")
-    .update(`${headSha ?? "nogit"}\n${porcelain}\n${diffStat}`)
-    .digest("hex")
-    .slice(0, 12);
+  const hasher = crypto.createHash("sha256");
+  hasher.update(`HEAD:${headSha ?? "nogit"}\n`);
+  hasher.update(`PORCELAIN:\n${porcelain}\n`);
 
-  return { headSha, changedFiles, fingerprint: hash };
+  const root = path.resolve(worktreePath);
+  const canonicalRoot = fs.existsSync(root) ? fs.realpathSync(root) : root;
+  for (const rel of changedFiles) {
+    const abs = path.resolve(root, rel);
+    if (!isInsideCanonicalDir(root, abs)) continue;
+    let contentDigest = "missing";
+    if (fs.existsSync(abs)) {
+      try {
+        const realAbs = fs.realpathSync(abs);
+        contentDigest = isInsideCanonicalDir(canonicalRoot, realAbs) ? hashFileContentStable(abs) : "external-symlink";
+      } catch {
+        contentDigest = "unreadable";
+      }
+    }
+    hasher.update(`FILE:${rel}=${contentDigest}\n`);
+  }
+
+  return { headSha, changedFiles, fingerprint: hasher.digest("hex").slice(0, 12) };
 }
 
 function tailAndRedact(raw: string, maxChars = 1200): string {
@@ -125,14 +200,18 @@ export async function runWorktreeVerification(input: {
 }): Promise<WorktreeVerificationReport> {
   const ranAt = Date.now();
   const targetDir = path.resolve(input.worktreePath);
-  const { headSha, changedFiles, fingerprint } = computeWorktreeArtifactFingerprint(targetDir);
+  const beforeSnap = computeWorktreeArtifactFingerprint(targetDir);
   const checks: VerificationCheckEvidence[] = [];
   const unverifiedItems: string[] = [];
 
-  // 1. Optional required file existence checks
+  // 1. Optional required file existence checks (strictly contained inside targetDir)
   if (Array.isArray(input.requiredFiles) && input.requiredFiles.length > 0) {
     const start = Date.now();
-    const missing = input.requiredFiles.filter((rel) => !fs.existsSync(path.resolve(targetDir, rel)));
+    const resolvedEntries = input.requiredFiles.map((rel) => ({
+      rel,
+      abs: resolveContainedWorktreeFile(targetDir, rel),
+    }));
+    const missing = resolvedEntries.filter((e) => !fs.existsSync(e.abs)).map((e) => e.rel);
     checks.push({
       id: "check_required_files",
       label: "关键文件存在性检查",
@@ -193,6 +272,23 @@ export async function runWorktreeVerification(input: {
     }
   }
 
+  // 3. Recompute content fingerprint AFTER verification commands so mutations during verification invalidate evidence
+  const afterSnap = computeWorktreeArtifactFingerprint(targetDir);
+  if (validCommands.length > 0 && beforeSnap.fingerprint !== afterSnap.fingerprint) {
+    checks.push({
+      id: "check_fingerprint_stability",
+      label: "验收产物内容一致性复核",
+      command: "recompute-worktree-content-fingerprint",
+      exitCode: 1,
+      passed: false,
+      timedOut: false,
+      durationMs: 0,
+      stdoutTail: "",
+      stderrTail: `验收期间工作树内容发生变化（${beforeSnap.fingerprint} -> ${afterSnap.fingerprint}），旧验收证据已失效，请重新验收。`,
+      ranAt: Date.now(),
+    });
+  }
+
   let status: DeliveryVerificationStatus;
   if (checks.length === 0) {
     status = "unverified";
@@ -208,9 +304,9 @@ export async function runWorktreeVerification(input: {
     worktreePath: targetDir,
     status,
     statusLabel: getDeliveryStatusLabel(status),
-    headSha,
-    artifactFingerprint: fingerprint,
-    changedFiles,
+    headSha: afterSnap.headSha,
+    artifactFingerprint: afterSnap.fingerprint,
+    changedFiles: afterSnap.changedFiles,
     checks,
     unverifiedItems,
     ranAt,

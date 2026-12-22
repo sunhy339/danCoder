@@ -334,15 +334,23 @@ export function ensureWindowsSandboxRunner(): string | null {
   return cachedRunnerExe;
 }
 
-function setLowIntegrityLabel(targetPath: string): void {
+export interface WindowsSandboxPrepResult {
+  ok: boolean;
+  failedPaths: string[];
+}
+
+export type LabelPathFn = (targetPath: string, isDir: boolean) => boolean;
+
+function defaultLabelPath(targetPath: string, isDir: boolean): boolean {
   try {
-    execFileSync("icacls", [targetPath, "/setintegritylevel", "(OI)(CI)L", "/Q"], {
+    execFileSync("icacls", [targetPath, "/setintegritylevel", isDir ? "(OI)(CI)L" : "L", "/Q"], {
       stdio: "ignore",
       timeout: 5000,
       windowsHide: true,
     });
+    return true;
   } catch {
-    // best-effort on non-NTFS or restricted paths
+    return false;
   }
 }
 
@@ -352,54 +360,64 @@ const SKIP_LABEL_DIRS = new Set(["node_modules", ".venv", "venv", "__pycache__",
  * Grants Low Mandatory Integrity `(OI)(CI)L` ONLY on the active workspace and
  * isolated per-session temp directory so the Low-Integrity sandboxed process
  * can write inside workspace+tmp while Windows NT Kernel blocks all writes elsewhere.
- * Uses a bounded directory walk that skips heavy dependency folders (`node_modules`, etc.)
- * anywhere in the tree so even monorepos initialize in milliseconds.
+ * Caches a directory ONLY after labeling succeeds so transient failures are retryable,
+ * and reports `{ ok, failedPaths }` so callers never silently claim isolation on failure.
  */
-export function prepareWindowsSandboxWorkspace(absCwd: string, tmpDir: string): void {
-  if (process.platform !== "win32") return;
-  const keyTmp = path.resolve(tmpDir).toLowerCase();
-  if (!labeledDirs.has(keyTmp)) {
-    setLowIntegrityLabel(tmpDir);
-    labeledDirs.add(keyTmp);
+export function prepareWindowsSandboxWorkspace(
+  absCwd: string,
+  tmpDir: string,
+  labelFn: LabelPathFn = defaultLabelPath,
+): WindowsSandboxPrepResult {
+  if (process.platform !== "win32" && labelFn === defaultLabelPath) {
+    return { ok: true, failedPaths: [] };
   }
-  const keyWs = path.resolve(absCwd).toLowerCase();
-  if (labeledDirs.has(keyWs)) return;
-  labeledDirs.add(keyWs);
+  const failedPaths: string[] = [];
 
-  setLowIntegrityLabel(absCwd);
-  const queue: Array<{ dir: string; depth: number }> = [{ dir: absCwd, depth: 0 }];
-  let budget = 250;
-  while (queue.length > 0 && budget > 0) {
-    const item = queue.shift()!;
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(item.dir, { withFileTypes: true });
-    } catch {
-      continue;
+  const keyTmp = path.resolve(tmpDir).toLowerCase();
+  let tmpOk = labeledDirs.has(keyTmp);
+  if (!tmpOk) {
+    tmpOk = labelFn(tmpDir, true);
+    if (tmpOk) labeledDirs.add(keyTmp);
+    else failedPaths.push(tmpDir);
+  }
+
+  const keyWs = path.resolve(absCwd).toLowerCase();
+  let wsOk = labeledDirs.has(keyWs);
+  if (!wsOk) {
+    wsOk = labelFn(absCwd, true);
+    if (!wsOk) {
+      failedPaths.push(absCwd);
+      return { ok: false, failedPaths };
     }
-    for (const entry of entries) {
-      if (budget <= 0) break;
-      if (entry.isSymbolicLink()) continue;
-      const full = path.join(item.dir, entry.name);
-      if (entry.isDirectory()) {
-        if (SKIP_LABEL_DIRS.has(entry.name)) continue;
-        setLowIntegrityLabel(full);
-        budget -= 1;
-        if (item.depth < 3) queue.push({ dir: full, depth: item.depth + 1 });
-      } else if (item.depth === 0) {
-        try {
-          execFileSync("icacls", [full, "/setintegritylevel", "L", "/Q"], {
-            stdio: "ignore",
-            timeout: 3000,
-            windowsHide: true,
-          });
-        } catch {
-          // continue best-effort
+    const queue: Array<{ dir: string; depth: number }> = [{ dir: absCwd, depth: 0 }];
+    let budget = 250;
+    while (queue.length > 0 && budget > 0) {
+      const item = queue.shift()!;
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(item.dir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      for (const entry of entries) {
+        if (budget <= 0) break;
+        if (entry.isSymbolicLink()) continue;
+        const full = path.join(item.dir, entry.name);
+        if (entry.isDirectory()) {
+          if (SKIP_LABEL_DIRS.has(entry.name)) continue;
+          if (!labelFn(full, true)) failedPaths.push(full);
+          budget -= 1;
+          if (item.depth < 3) queue.push({ dir: full, depth: item.depth + 1 });
+        } else if (item.depth === 0) {
+          if (!labelFn(full, false)) failedPaths.push(full);
+          budget -= 1;
         }
-        budget -= 1;
       }
     }
+    labeledDirs.add(keyWs);
   }
+
+  return { ok: tmpOk && wsOk, failedPaths };
 }
 
 export function resolveWindowsSandboxEngine(probe?: (bin: string, args: string[]) => boolean): WindowsSandboxEngine {

@@ -3,7 +3,10 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { maskSensitiveText } from "./templateResolver.js";
-import type { WorktreeVerificationReport } from "./worktreeVerification.js";
+import {
+  computeWorktreeArtifactFingerprint,
+  type WorktreeVerificationReport,
+} from "./worktreeVerification.js";
 
 function cleanGitEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env };
@@ -50,19 +53,12 @@ function normalizeRealPath(p: string): string {
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
 
-/**
- * Locate any linked worktree checked out on `branch` and auto-commit uncommitted edits
- * so `git merge` never silently drops dirty working-tree changes.
- */
-function snapshotDirtyBranchWorktree(repoRoot: string, branch: string): { ok: boolean; error?: string } {
+function findBranchWorktreePath(repoRoot: string, branch: string): string | null {
   const listRes = runGit(repoRoot, ["worktree", "list", "--porcelain"], 10_000, false);
-  if (!listRes.ok || !listRes.stdout) return { ok: true };
+  if (!listRes.ok || !listRes.stdout) return null;
 
   const targetRef = `refs/heads/${branch}`;
-  const repoKey = normalizeRealPath(repoRoot);
-  let matchedPath: string | null = null;
   let currentPath: string | null = null;
-
   for (const rawLine of listRes.stdout.split(/\r?\n/)) {
     const line = rawLine.trimEnd();
     if (!line) {
@@ -72,14 +68,21 @@ function snapshotDirtyBranchWorktree(repoRoot: string, branch: string): { ok: bo
     if (line.startsWith("worktree ")) {
       currentPath = line.slice("worktree ".length).trim();
     } else if (line.startsWith("branch ") && currentPath) {
-      const ref = line.slice("branch ".length).trim();
-      if (ref === targetRef) {
-        matchedPath = currentPath;
-        break;
+      if (line.slice("branch ".length).trim() === targetRef) {
+        return currentPath;
       }
     }
   }
+  return null;
+}
 
+/**
+ * Locate any linked worktree checked out on `branch` and auto-commit uncommitted edits
+ * so `git merge` never silently drops dirty working-tree changes.
+ */
+function snapshotDirtyBranchWorktree(repoRoot: string, branch: string): { ok: boolean; error?: string } {
+  const repoKey = normalizeRealPath(repoRoot);
+  const matchedPath = findBranchWorktreePath(repoRoot, branch);
   if (!matchedPath || !fs.existsSync(matchedPath)) return { ok: true };
   if (normalizeRealPath(matchedPath) === repoKey) return { ok: true };
 
@@ -282,9 +285,11 @@ export function createIntegrationCopy(
 export interface SafeApplyResult {
   ok: boolean;
   code: number;
-  reason?: "base_moved" | "workspace_dirty" | "merge_conflict" | "invalid_branch" | "no_changes";
+  reason?: "base_moved" | "workspace_dirty" | "merge_conflict" | "invalid_branch" | "no_changes" | "fingerprint_mismatch";
   expectedBaseCommit?: string;
   currentHead?: string;
+  expectedFingerprint?: string;
+  currentFingerprint?: string;
   dirtyFiles?: string[];
   mergedBranch?: string;
   error?: string;
@@ -292,17 +297,45 @@ export interface SafeApplyResult {
 
 /**
  * P0 Task 18 (E11): Safe Confirm-Apply into the user's main workspace.
- * Rechecks baseCommit and main workspace cleanliness before merging; aborts cleanly on conflict
- * and NEVER auto-pushes.
+ * Rechecks baseCommit, optional verified content fingerprint, and main workspace cleanliness
+ * before merging; aborts cleanly on conflict and NEVER auto-pushes.
  */
 export function safeApplyWorktreeBranch(input: {
   repoRoot: string;
   branch: string;
   expectedBaseCommit?: string;
+  worktreePath?: string;
+  expectedFingerprint?: string;
 }): SafeApplyResult {
   const branch = input.branch.trim();
   if (!branch) {
     return { ok: false, code: 400, reason: "invalid_branch", error: "缺少待应用的分支名" };
+  }
+
+  if (input.expectedFingerprint && input.expectedFingerprint.trim()) {
+    const verifyDir = input.worktreePath?.trim()
+      ? path.resolve(input.worktreePath.trim())
+      : findBranchWorktreePath(input.repoRoot, branch);
+    if (!verifyDir || !fs.existsSync(verifyDir)) {
+      return {
+        ok: false,
+        code: 409,
+        reason: "fingerprint_mismatch",
+        expectedFingerprint: input.expectedFingerprint.trim(),
+        error: "无法定位待应用分支对应的工作副本以复核验收指纹，请重新验收。",
+      };
+    }
+    const currentSnap = computeWorktreeArtifactFingerprint(verifyDir);
+    if (currentSnap.fingerprint !== input.expectedFingerprint.trim()) {
+      return {
+        ok: false,
+        code: 409,
+        reason: "fingerprint_mismatch",
+        expectedFingerprint: input.expectedFingerprint.trim(),
+        currentFingerprint: currentSnap.fingerprint,
+        error: `待应用工作副本在验收后发生了内容变化（期望 #${input.expectedFingerprint.trim()}，当前 #${currentSnap.fingerprint}），已拒绝应用，请重新验收。`,
+      };
+    }
   }
 
   // 1. Recheck base commit drift

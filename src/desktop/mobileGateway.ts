@@ -37,6 +37,7 @@ export interface MobileGatewayStatus {
 export interface MobileGatewayOptions {
   getLocalPort: () => number;
   localHost?: string;
+  bridgeAuthToken?: string;
 }
 
 const COOKIE_NAME = "dc_mobile_token";
@@ -286,11 +287,13 @@ export class MobileGateway {
   private sshAutoReconnect = false;
   private readonly localHost: string;
   private readonly getLocalPort: () => number;
+  private readonly bridgeAuthToken?: string;
   private readonly activeSockets = new Set<import("node:net").Socket>();
 
   constructor(options: MobileGatewayOptions) {
     this.getLocalPort = options.getLocalPort;
     this.localHost = options.localHost ?? "127.0.0.1";
+    this.bridgeAuthToken = options.bridgeAuthToken;
     this.token = crypto.randomBytes(24).toString("base64url");
     this.lanIp = detectPrimaryLanIp();
     this.cloudflaredAvailable = checkCloudflaredAvailable();
@@ -436,6 +439,9 @@ export class MobileGateway {
       delete headers[h];
     }
     headers.host = `${this.localHost}:${localPort}`;
+    if (this.bridgeAuthToken) {
+      headers["x-dancoder-bridge-token"] = this.bridgeAuthToken;
+    }
 
     const isSse = parsedUrl.pathname === "/api/events" || parsedUrl.pathname === "/api/teams/events";
 

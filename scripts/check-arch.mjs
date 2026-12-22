@@ -77,19 +77,42 @@ for (const full of files) {
     }
   }
 
-  // Layer DAG boundary rules (check all relative imports in file)
-  if (!isTest) {
-    for (const rule of LAYER_RULES) {
-      if (!rel.startsWith(rule.fromPrefix)) continue;
-      const forbidSet = new Set(rule.forbidTargets || []);
-      const importMatches = content.matchAll(/from\s+["'](\.[^"']+)["']/g);
-      for (const m of importMatches) {
-        const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(rel), m[1]));
+  // Strict allowlist Layer DAG boundary rules (static + dynamic relative imports; deny undeclared/unknown targets by default)
+  if (!isTest && rel.startsWith("src/")) {
+    const srcParts = rel.split("/");
+    const fromLayer = srcParts.length >= 3 ? srcParts[1] : null;
+    const matchedRule = fromLayer ? LAYER_RULES.find((r) => rel.startsWith(r.fromPrefix)) : null;
+    const knownLayers = Array.isArray(config.knownLayers) ? new Set(config.knownLayers) : null;
+
+    if (fromLayer && knownLayers && !knownLayers.has(fromLayer)) {
+      errors.push(`[LAYER-BOUNDARY] ${rel}: undeclared src layer "${fromLayer}" is not registered in arch.config.json`);
+    } else if (fromLayer && !matchedRule) {
+      errors.push(`[LAYER-BOUNDARY] ${rel}: src layer "${fromLayer}" has no allowTargets rule in arch.config.json`);
+    } else if (fromLayer && matchedRule) {
+      const allowSet = Array.isArray(matchedRule.allowTargets) ? new Set(matchedRule.allowTargets) : null;
+      const forbidSet = new Set(matchedRule.forbidTargets || []);
+      const staticImportMatches = content.matchAll(/^\s*(?:import|export)\s[\s\S]*?\sfrom\s+["'](\.[^"']+)["']/gm);
+      const dynamicImportMatches = content.matchAll(/\bimport\(\s*["'](\.[^"']+)["']\s*\)/g);
+      const allRelImports = [...staticImportMatches, ...dynamicImportMatches].map((m) => m[1]);
+      for (const imp of allRelImports) {
+        const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(rel), imp));
         const parts = resolved.split("/");
-        if (parts[0] === "src" && parts.length >= 2 && forbidSet.has(parts[1])) {
-          errors.push(
-            `[LAYER-BOUNDARY] ${rel}: layer "${rule.fromPrefix}" cannot import "${resolved}" (forbidden target "${parts[1]}")`,
-          );
+        if (parts[0] === "src" && parts.length >= 3) {
+          const targetLayer = parts[1];
+          if (targetLayer === fromLayer) continue;
+          // Ignore fake relative paths inside embedded fixture code strings (directory does not exist under src/)
+          if (!fs.existsSync(path.join(ROOT, "src", targetLayer))) continue;
+          if (allowSet !== null) {
+            if (!allowSet.has(targetLayer)) {
+              errors.push(
+                `[LAYER-BOUNDARY] ${rel}: layer "${matchedRule.fromPrefix}" is not allowed to import "${resolved}" (target "${targetLayer}" not in allowTargets [${[...allowSet].join(", ")}])`,
+              );
+            }
+          } else if (forbidSet.has(targetLayer)) {
+            errors.push(
+              `[LAYER-BOUNDARY] ${rel}: layer "${matchedRule.fromPrefix}" cannot import "${resolved}" (forbidden target "${targetLayer}")`,
+            );
+          }
         }
       }
     }

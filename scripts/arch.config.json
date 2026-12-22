@@ -5,30 +5,43 @@
     { "dir": "web/src", "exts": [".ts", ".tsx"] },
     { "dir": "electron", "exts": [".cjs", ".mjs", ".js"] }
   ],
+  "knownLayers": ["contracts", "core", "tools", "workflow", "extensions", "input", "desktop", "ui", "eval"],
   "layerRules": [
     {
       "fromPrefix": "src/contracts/",
-      "forbidTargets": ["core", "tools", "workflow", "extensions", "input", "desktop", "ui"]
+      "allowTargets": []
     },
     {
       "fromPrefix": "src/core/",
-      "forbidTargets": ["desktop", "ui", "input"]
+      "allowTargets": ["contracts", "tools"]
     },
     {
       "fromPrefix": "src/tools/",
-      "forbidTargets": ["desktop", "ui", "input"]
+      "allowTargets": ["contracts", "core"]
     },
     {
       "fromPrefix": "src/workflow/",
-      "forbidTargets": ["desktop", "ui", "input"]
+      "allowTargets": ["contracts", "core", "tools"]
     },
     {
       "fromPrefix": "src/extensions/",
-      "forbidTargets": ["desktop", "ui", "input"]
+      "allowTargets": ["contracts", "core", "tools", "workflow"]
     },
     {
       "fromPrefix": "src/input/",
-      "forbidTargets": ["desktop", "ui"]
+      "allowTargets": ["contracts", "core", "tools", "extensions"]
+    },
+    {
+      "fromPrefix": "src/ui/",
+      "allowTargets": ["contracts", "core", "tools", "input"]
+    },
+    {
+      "fromPrefix": "src/desktop/",
+      "allowTargets": ["contracts", "core", "tools", "workflow", "extensions", "input"]
+    },
+    {
+      "fromPrefix": "src/eval/",
+      "allowTargets": ["contracts", "core", "tools", "workflow", "extensions", "input"]
     }
   ],
   "forbiddenPatterns": [
