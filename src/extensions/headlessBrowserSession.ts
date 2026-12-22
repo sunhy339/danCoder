@@ -4,11 +4,25 @@ import { assertLoopbackSmokeUrl } from "./webSmokeVerifier.js";
 
 export type HeadlessActStep = {
   action: "click" | "fill" | "select" | "press" | "wait";
+  ref?: string;
   selector?: string;
   value?: string;
   key?: string;
   ms?: number;
 };
+
+/**
+ * Resolves a snapshot `@eN` / `eN` reference or raw selector into a Playwright selector string.
+ */
+export function resolveHeadlessTargetSelector(target?: string): string | null {
+  const raw = (target || "").trim();
+  if (!raw) return null;
+  const refMatch = /^@?(e\d+)$/i.exec(raw);
+  if (refMatch) {
+    return `[data-dc-ref="${refMatch[1]!.toLowerCase()}"]`;
+  }
+  return raw;
+}
 
 interface FailedHttp {
   method: string;
@@ -206,7 +220,7 @@ export class HeadlessBrowserSession {
     const snapshotTool: ToolDefinition<{ screenshot?: boolean; full_page?: boolean }> = {
       name: "web_browser_snapshot",
       description:
-        "Inspect the active headless browser page: returns visible text summary, interactive controls with CSS selectors, layout overflow check, console/HTTP errors, and (by default) a full-page screenshot for multimodal visual critique.",
+        "Inspect the active headless browser page: returns visible text summary, visible interactive controls AND clickable cards/rows tagged with stable @eN refs (pass ref='@eN' to web_browser_act), layout overflow check, console/HTTP errors, and (by default) a full-page screenshot for multimodal visual critique.",
       readOnly: true,
       deferred,
       riskLevel: "safe",
@@ -234,25 +248,60 @@ export class HeadlessBrowserSession {
             0,
             Math.round(document.documentElement.scrollWidth - document.documentElement.clientWidth),
           );
-          const els = Array.from(
-            document.querySelectorAll('a, button, input, textarea, select, [role="button"], [role="tab"]'),
-          ).slice(0, 45);
-          const esc = (v: string) => v.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-          const controls = els.map((el) => {
+          for (const prev of Array.from(document.querySelectorAll("[data-dc-ref]"))) {
+            prev.removeAttribute("data-dc-ref");
+          }
+          const isVisible = (el: Element): boolean => {
+            const style = window.getComputedStyle(el);
+            if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) return false;
+            const rect = el.getBoundingClientRect();
+            return rect.width > 1 && rect.height > 1;
+          };
+          const nativeSelector =
+            'a, button, input, textarea, select, [role="button"], [role="tab"], [role="menuitem"], [role="checkbox"], [role="switch"]';
+          const seen = new Set<Element>();
+          const picked: Array<{ el: Element; kind: string }> = [];
+          for (const el of Array.from(document.querySelectorAll(nativeSelector))) {
+            if (picked.length >= 60) break;
+            if (!isVisible(el) || seen.has(el)) continue;
+            seen.add(el);
+            picked.push({ el, kind: el.getAttribute("role") || el.tagName.toLowerCase() });
+          }
+          const clickableSelector = '[onclick], [tabindex="0"], [data-testid], article, tr, li, div';
+          for (const el of Array.from(document.querySelectorAll(clickableSelector))) {
+            if (picked.length >= 65) break;
+            if (seen.has(el) || !isVisible(el)) continue;
+            if (el.closest(nativeSelector)) continue;
+            const style = window.getComputedStyle(el);
+            const hasClickAttr = el.hasAttribute("onclick") || el.getAttribute("tabindex") === "0";
+            if (!hasClickAttr && style.cursor !== "pointer") continue;
+            // Skip large layout wrappers that merely inherit cursor:pointer
+            const rect = el.getBoundingClientRect();
+            if (rect.width > window.innerWidth * 0.92 && rect.height > window.innerHeight * 0.65) continue;
+            const labelText = (el.textContent || "").replace(/\s+/g, " ").trim();
+            if (!labelText) continue;
+            seen.add(el);
+            picked.push({ el, kind: el.tagName.toLowerCase() === "tr" ? "row" : "clickable" });
+          }
+          const controls = picked.map(({ el, kind }, i) => {
+            const ref = `e${i + 1}`;
+            el.setAttribute("data-dc-ref", ref);
             const tag = el.tagName.toLowerCase();
-            let sel = tag;
-            if (el.id) sel = `#${CSS.escape(el.id)}`;
-            else if (el.getAttribute("data-tab")) sel = `[data-tab="${esc(el.getAttribute("data-tab")!)}"]`;
-            else if (el.getAttribute("name")) sel = `${tag}[name="${esc(el.getAttribute("name")!)}"]`;
-            else if (el.getAttribute("aria-label")) sel = `${tag}[aria-label="${esc(el.getAttribute("aria-label")!)}"]`;
-            else if (el.getAttribute("placeholder")) sel = `${tag}[placeholder="${esc(el.getAttribute("placeholder")!)}"]`;
+            const rawVal =
+              tag === "input" || tag === "textarea" || tag === "select"
+                ? (el as HTMLInputElement).value
+                : "";
             const label =
-              (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 50) ||
+              (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60) ||
               el.getAttribute("aria-label") ||
               el.getAttribute("placeholder") ||
+              el.getAttribute("name") ||
               "";
+            const placeholder = el.getAttribute("placeholder");
+            const valHint = rawVal ? ` value="${rawVal.slice(0, 30)}"` : "";
+            const phHint = !label && placeholder ? ` placeholder="${placeholder.slice(0, 30)}"` : "";
             const disabled = (el as HTMLButtonElement).disabled ? " [disabled]" : "";
-            return `  - ${sel}: "${label}"${disabled}`;
+            return `  - @${ref} [${kind}] "${label}"${valHint}${phHint}${disabled}`;
           });
           return { text, overflow, controls };
         });
@@ -262,7 +311,7 @@ export class HeadlessBrowserSession {
         const lines = [
           `URL: ${url} | Title: "${title}" | horizontalOverflowPx: ${snap.overflow}`,
           ...diag,
-          `Interactive controls (${snap.controls.length}):`,
+          `Interactive elements (${snap.controls.length}, pass ref="@eN" to web_browser_act):`,
           ...snap.controls,
           `Visible text excerpt:\n${snap.text}`,
         ];
@@ -277,7 +326,7 @@ export class HeadlessBrowserSession {
     const actTool: ToolDefinition<{ steps: HeadlessActStep[]; screenshot?: boolean; full_page?: boolean }> = {
       name: "web_browser_act",
       description:
-        "Execute 1-8 interactive user steps (click, fill, select, press, wait) on the active headless browser page, report any resulting console/page/HTTP errors, and optionally return a fresh screenshot.",
+        "Execute 1-8 interactive user steps (click, fill, select, press, wait) on the active headless browser page using @eN refs from the latest web_browser_snapshot (or CSS/Playwright selectors), report any console/page/HTTP errors, and optionally return a fresh screenshot.",
       readOnly: true,
       deferred,
       riskLevel: "safe",
@@ -286,6 +335,7 @@ export class HeadlessBrowserSession {
           .array(
             z.object({
               action: z.enum(["click", "fill", "select", "press", "wait"]),
+              ref: z.string().min(1).optional(),
               selector: z.string().min(1).optional(),
               value: z.string().optional(),
               key: z.string().min(1).optional(),
@@ -307,7 +357,8 @@ export class HeadlessBrowserSession {
               type: "object",
               properties: {
                 action: { type: "string", enum: ["click", "fill", "select", "press", "wait"] },
-                selector: { type: "string", description: "CSS selector (required for click/fill/select/press)" },
+                ref: { type: "string", description: "Preferred @eN ref from the latest web_browser_snapshot (e.g. '@e12')" },
+                selector: { type: "string", description: "CSS/Playwright selector or @eN ref (fallback when ref is omitted)" },
                 value: { type: "string", description: "Text or option value (for fill/select)" },
                 key: { type: "string", description: "Key name (for press, e.g. 'Enter', 'Escape')" },
                 ms: { type: "integer", description: "Wait duration in ms (50-5000, for wait)" },
@@ -326,28 +377,51 @@ export class HeadlessBrowserSession {
         }
         const page = this.page;
         const doneLog: string[] = [];
-        for (const step of args.steps) {
+        for (let idx = 0; idx < args.steps.length; idx++) {
+          const step = args.steps[idx]!;
           if (step.action === "wait") {
             await page.waitForTimeout(step.ms ?? 300);
             doneLog.push(`wait(${step.ms ?? 300}ms)`);
             continue;
           }
-          if (!step.selector) {
-            return { output: `Action "${step.action}" requires a CSS selector.`, isError: true };
+          const rawTarget = step.ref || step.selector;
+          const resolved = resolveHeadlessTargetSelector(rawTarget);
+          if (!resolved) {
+            return { output: `Action "${step.action}" requires ref (e.g. "@e12") or selector.`, isError: true };
           }
-          const loc = page.locator(step.selector).first();
-          if (step.action === "click") {
-            await loc.click({ timeout: 5_000 });
-            doneLog.push(`click(${step.selector})`);
-          } else if (step.action === "fill") {
-            await loc.fill(step.value ?? "", { timeout: 5_000 });
-            doneLog.push(`fill(${step.selector})`);
-          } else if (step.action === "select") {
-            await loc.selectOption(step.value ?? "", { timeout: 5_000 });
-            doneLog.push(`select(${step.selector})`);
-          } else if (step.action === "press") {
-            await loc.press(step.key ?? "Enter", { timeout: 5_000 });
-            doneLog.push(`press(${step.selector}, ${step.key ?? "Enter"})`);
+          const loc = page.locator(resolved).first();
+          try {
+            if (resolved.startsWith('[data-dc-ref="') && (await loc.count()) === 0) {
+              throw new Error(`Ref ${rawTarget} is not present in the current DOM (stale or detached).`);
+            }
+            await loc.scrollIntoViewIfNeeded({ timeout: 3_000 }).catch(() => {});
+            if (step.action === "click") {
+              await loc.click({ timeout: 8_000 });
+              doneLog.push(`click(${rawTarget})`);
+            } else if (step.action === "fill") {
+              await loc.fill(step.value ?? "", { timeout: 8_000 });
+              doneLog.push(`fill(${rawTarget})`);
+            } else if (step.action === "select") {
+              await loc.selectOption(step.value ?? "", { timeout: 8_000 });
+              doneLog.push(`select(${rawTarget})`);
+            } else if (step.action === "press") {
+              await loc.press(step.key ?? "Enter", { timeout: 8_000 });
+              doneLog.push(`press(${rawTarget}, ${step.key ?? "Enter"})`);
+            }
+          } catch (err) {
+            const msg = err instanceof Error ? err.message.split("\n")[0] : String(err);
+            const img = (args.screenshot ?? true) ? await this.captureScreenshot(page, args.full_page ?? true) : undefined;
+            const diag = this.formatDiagnostics();
+            return {
+              output: [
+                doneLog.length > 0 ? `Completed before error: ${doneLog.join(" -> ")}` : "Completed before error: (none)",
+                `Step ${idx + 1} failed (${step.action} ${rawTarget}): ${msg}`,
+                "Hint: Take a fresh web_browser_snapshot() to obtain current @eN refs after DOM updates.",
+                ...diag,
+              ].join("\n"),
+              isError: true,
+              ...(img ? { images: [img] } : {}),
+            };
           }
           await page.waitForTimeout(180);
         }

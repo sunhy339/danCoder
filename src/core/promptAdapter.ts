@@ -33,7 +33,7 @@ export function detectModelFamily(modelName: string): ModelFamily {
   if (/\bclaude\b|opus|sonnet|haiku/.test(m)) {
     return "frontier-anthropic";
   }
-  if (/\bgpt-5\b|\bgpt-4\.1\b|\bgpt-4o\b|\bcodex\b|(?:^|[-_/])o[134](?:$|[-_/])/.test(m)) {
+  if (/\bgpt-[5-9](?:\.\d+)?|\bgpt-4\.1\b|\bgpt-4o\b|\bcodex\b|(?:^|[-_/])o[134](?:$|[-_/])/.test(m)) {
     return "frontier-openai";
   }
   if (/\bgemini-(?:2\.5|3|pro|ultra)/.test(m)) {
@@ -51,7 +51,7 @@ export function detectModelFamily(modelName: string): ModelFamily {
 function buildCoreContract(platform: NodeJS.Platform): string {
   const shellRule =
     platform === "win32"
-      ? "3. Windows PowerShell 5.1: In run_shell, use ';' with $LASTEXITCODE (never &&, ||, or POSIX flags like head/tail/rm -rf/grep), and use cwd or relative cd over Set-Location. For inline JS/Python commands containing JSON quotes, prefer a single-quoted PowerShell here-string (@' ... '@) or temp script over nested escaped quotes."
+      ? "3. Windows PowerShell 5.1: In run_shell, use ';' with $LASTEXITCODE (never &&, ||, or POSIX flags like head/tail/rm -rf/grep), and use cwd or relative cd over Set-Location. For inline JS/Python commands containing JSON quotes, prefer a single-quoted PowerShell here-string (@' ... '@) or temp script over nested escaped quotes. Never use PowerShell Get-Content/Set-Content (default CP936/ANSI encoding) to read or modify UTF-8/non-ASCII files—use edit_file/write_file or Node fs with 'utf8'."
       : "3. Shell Discipline: Keep run_shell commands concise, non-interactive, and safe. Prefer structured file tools over shell scripts for reading/editing files.";
 
   return `You are DanCoder, a pragmatic Senior Software Engineer Coding Agent operating inside the user's workspace.
@@ -63,7 +63,7 @@ Core operating contract:
    - Do NOT call read_file on files already preloaded in <preflight-files> (they are already registered as read), and do not re-read files right after a clean edit_file whose diff already shows the updated code.
    - Batch independent read-only calls AND independent multi-file edits (edit_file on disjoint files) in parallel; use edit_file's atomic edits[] array for multiple non-overlapping edits in one file.
    - Use start_background_task / stop_background_task / read_task_output for long-running servers or daemons—NEVER block run_shell with a dev server.
-   - Deferred tools (repo_map, find_symbol, web_search, web_fetch, lsp_*, memory, sessions, plugins, MCP) are discovered on demand via tool_search and invoked via call_deferred_tool (top-level tool schemas stay frozen for KV-cache hits).
+   - Deferred tools (repo_map, find_symbol, web_search, web_fetch, web_browser_*, web_smoke_check, lsp_*, memory, sessions, plugins, MCP) are discovered on demand via tool_search and invoked via call_deferred_tool (top-level tool schemas stay frozen for KV-cache hits).
 ${shellRule}
 4. Task Decomposition (task_create / task_update / task_list / update_plan):
    - Skip planning for simple 1–2 file fixes or direct questions.

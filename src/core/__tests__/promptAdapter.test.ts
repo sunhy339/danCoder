@@ -22,6 +22,8 @@ describe("Stage 2: Model-Aware Layered Prompt Adaptation", () => {
   it("classifies frontier, reasoning-open, and compact-local models accurately", () => {
     expect(detectModelFamily("claude-sonnet-4-5")).toBe("frontier-anthropic");
     expect(detectModelFamily("gpt-5.2")).toBe("frontier-openai");
+    expect(detectModelFamily("gpt-6.2-sol")).toBe("frontier-openai");
+    expect(detectModelFamily("gpt-6.3-astra")).toBe("frontier-openai");
     expect(detectModelFamily("o3-mini")).toBe("frontier-openai");
     expect(detectModelFamily("gemini-2.5-pro")).toBe("frontier-gemini");
     expect(detectModelFamily("deepseek-chat")).toBe("reasoning-open");
@@ -35,7 +37,11 @@ describe("Stage 2: Model-Aware Layered Prompt Adaptation", () => {
     const winPrompt = buildAdaptedBasePrompt({ model: "claude-opus-4", platform: "win32" });
     const linuxPrompt = buildAdaptedBasePrompt({ model: "claude-opus-4", platform: "linux" });
     expect(winPrompt).toContain("Windows PowerShell 5.1");
+    expect(winPrompt).toContain("Get-Content/Set-Content");
+    expect(winPrompt).toContain("web_browser_*");
+    expect(winPrompt).toContain("web_smoke_check");
     expect(linuxPrompt).not.toContain("Windows PowerShell 5.1");
+    expect(linuxPrompt).not.toContain("Get-Content/Set-Content");
     expect(linuxPrompt).toContain("Shell Discipline");
 
     const compactPrompt = buildAdaptedBasePrompt({ model: "qwen2.5-7b", platform: "linux" });
