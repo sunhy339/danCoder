@@ -262,9 +262,40 @@ export interface ImageChip {
   dataUrl: string;
 }
 
+export type VerificationState =
+  | "not_run"
+  | "review_passed"
+  | "empirical_passed"
+  | "blocked"
+  | "unavailable"
+  | "malformed"
+  | "aborted"
+  | "reminder_exhausted";
+
+export interface VerificationEvidence {
+  kind: "command" | "browser_smoke" | "static_scan" | "model_review" | "none";
+  command?: string;
+  exitCode?: number;
+  timedOut?: boolean;
+  complete: boolean;
+  truncated: boolean;
+  filesIncluded?: number;
+  filesTotal?: number;
+  charsIncluded?: number;
+  charsTotal?: number;
+  summary: string;
+}
+
 export type TimelineItem =
   | { id: string; kind: "user"; text: string; timestamp?: number; imagesCount?: number; images?: string[] }
-  | { id: string; kind: "assistant"; text: string; timestamp?: number }
+  | {
+      id: string;
+      kind: "assistant";
+      text: string;
+      timestamp?: number;
+      verificationState?: VerificationState;
+      verificationEvidence?: VerificationEvidence[];
+    }
   | { id: string; kind: "thinking"; text: string; streaming?: boolean; startedAt?: number; durationMs?: number }
   | {
       id: string;

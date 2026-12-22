@@ -102,6 +102,7 @@ export class ReActLoop {
       modifiedPaths: string[],
       finalText: string,
       abortSignal?: AbortSignal,
+      turnEvidence?: VerificationEvidence[],
     ) => Promise<{ passed: boolean; summary: string; blockingIssues: string[] }>,
     private readonly hasActiveBackgroundWork?: () => boolean,
     private readonly getRecentFilePaths?: () => string[],

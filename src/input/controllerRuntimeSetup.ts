@@ -327,7 +327,7 @@ export function createControllerReActLoop(host: ControllerSetupHost, toolPipelin
         permissionMode: host.permissionGate.getMode() as PermissionMode,
         abortSignal: meta?.abortSignal,
       }),
-    (userGoal, modifiedPaths, finalText, abortSignal) =>
+    (userGoal, modifiedPaths, finalText, abortSignal, turnEvidence) =>
       host.verifierGate.verify(
         host.config,
         host.getProvider(),
@@ -341,6 +341,7 @@ export function createControllerReActLoop(host: ControllerSetupHost, toolPipelin
           })(),
           finalAssistantText: finalText,
           recentMessages: host.getSession().getActiveViewMessages(),
+          turnEvidence,
         },
         abortSignal,
         (p) => host.buildProviderFromProfile(p),

@@ -1,6 +1,7 @@
 import { TimelineHistory } from "./timelineHistory";
 import { appendStreamText, updateTool } from "./streamText";
 import { createUseChatStore, shallowEqual } from "./useChatStore";
+import { attachTurnVerification } from "../lib/verificationUi";
 import type { AppNotification, AppState, TimelineItem } from "../types";
 
 export type ConnectionStatus = "connecting" | "connected" | "reconnecting";
@@ -778,7 +779,7 @@ export class ChatStore {
       case "turn_end": {
         this.resetStreamCursors(evSid);
         const now = Date.now();
-        updateTarget((prev) => sealRunningTimelineItems(prev, now));
+        updateTarget((prev) => attachTurnVerification(sealRunningTimelineItems(prev, now), ev));
         this.setSnapshot({ turnStartedAt: 0 });
         callbacks?.onRefreshState?.();
         break;

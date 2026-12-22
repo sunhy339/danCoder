@@ -41,6 +41,8 @@ export interface VerifierRunContext {
   finalAssistantText?: string;
   smokeUrl?: string;
   recentMessages?: ChatMessage[];
+  /** Structured empirical evidence already recorded by ReActLoop during the turn. */
+  turnEvidence?: VerificationEvidence[];
   modelOverride?: string;
 }
 
@@ -371,10 +373,24 @@ export class VerifierGate {
     }
 
     const verdict = parseVerifierVerdict(stepText);
-    const hasEmpiricalFail = Boolean(recentTestEvidence && /\(exit=[1-9]\d*\)/.test(recentTestEvidence));
+    const structuredEmpirical = (ctx.turnEvidence ?? []).filter(
+      (ev) => ev.kind === "command" || ev.kind === "browser_smoke",
+    );
+    const hasStructuredFail = structuredEmpirical.some(
+      (ev) => ev.timedOut || (typeof ev.exitCode === "number" && ev.exitCode !== 0),
+    );
+    const hasStructuredPass =
+      structuredEmpirical.some((ev) => !ev.timedOut && (ev.exitCode === 0 || ev.kind === "browser_smoke")) &&
+      !hasStructuredFail;
+    const hasTextEmpiricalFail = Boolean(recentTestEvidence && /\(exit=[1-9]\d*\)/.test(recentTestEvidence));
+    const hasTextEmpiricalPass = Boolean(
+      structuredEmpirical.length === 0 &&
+        recentTestEvidence &&
+        /\(exit=0\)/.test(recentTestEvidence) &&
+        !hasTextEmpiricalFail,
+    );
     const hasEmpiricalPass = Boolean(
-      (recentTestEvidence && /\(exit=0\)/.test(recentTestEvidence) && !hasEmpiricalFail) ||
-        (ctx.smokeUrl && smokeOk),
+      hasStructuredPass || hasTextEmpiricalPass || (ctx.smokeUrl && smokeOk),
     );
     const finalState: VerificationState = !verdict.passed
       ? (verdict.state ?? "blocked")

@@ -216,7 +216,12 @@ describe("Block 6: Frontend ChatStore & Authoritative State Sync", () => {
     store.applyServerEvent({ type: "tool_end", sessionId: "sess_a", callId: "t1", output: "line1\nline2", durationMs: 42, isError: false });
     store.applyServerEvent({ type: "text_delta", sessionId: "sess_a", delta: "All " });
     store.applyServerEvent({ type: "text_delta", sessionId: "sess_a", delta: "fixed." });
-    store.applyServerEvent({ type: "turn_end", sessionId: "sess_a" });
+    store.applyServerEvent({
+      type: "turn_end",
+      sessionId: "sess_a",
+      verificationState: "empirical_passed",
+      verificationEvidence: [{ kind: "command", command: "npm test", exitCode: 0, complete: true, truncated: false, summary: "30 passed" }],
+    });
 
     // Background event for another session must not leak into sess_a
     store.applyServerEvent({ type: "error", sessionId: "sess_other", message: "Other session err" });
@@ -236,6 +241,8 @@ describe("Block 6: Frontend ChatStore & Authoritative State Sync", () => {
     const assistant = tlA[2];
     if (assistant.kind === "assistant") {
       expect(assistant.text).toBe("All fixed.");
+      expect(assistant.verificationState).toBe("empirical_passed");
+      expect(assistant.verificationEvidence?.[0]?.command).toBe("npm test");
     }
     expect(store.getSnapshot().timelinesBySession["sess_other"]?.length).toBe(1);
   });

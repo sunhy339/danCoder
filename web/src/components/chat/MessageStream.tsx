@@ -27,6 +27,7 @@ import { ApprovalCard, QuestionCard, TurnChangedFilesCard, UserMessageContent } 
 import { SlashCommandCard } from "./SlashCommandCard";
 import { TimelineItemBoundary } from "./TimelineItemBoundary";
 import { TurnElapsedTimer } from "./TurnElapsedTimer";
+import { VerificationBadge } from "./VerificationBadge";
 import { WelcomeHero } from "./WelcomeEmptyState";
 import {
   extractTurnChangedFiles,
@@ -417,12 +418,13 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
               <MarkdownView content={item.text} streaming={isActivelyStreaming} />
             </DeferredOutput>
             {isFinalAssistantInTurn && !isActivelyStreaming ? (
-              <div className="mt-1.5 flex items-center gap-2">
+              <div className="mt-1.5 flex flex-wrap items-center gap-2">
                 {item.timestamp ? (
                   <span className="text-[11px] text-zinc-400 select-none tabular-nums">
                     {formatMsgTime(item.timestamp)}
                   </span>
                 ) : null}
+                <VerificationBadge state={item.verificationState} evidence={item.verificationEvidence} />
                 <div className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
                   <button
                     onClick={() => {

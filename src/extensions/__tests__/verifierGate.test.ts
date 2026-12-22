@@ -97,6 +97,33 @@ describe("Block 10: Independent Read-Only Verifier Gate", () => {
       expect(verdict.passed).toBe(false);
       expect(verdict.state).toBe("unavailable");
       expect(verdict.summary).toContain("unavailable");
+
+      // Structured turnEvidence takes precedence over prose regex: passing exitCode=0 -> empirical_passed
+      const passProvider: LLMProvider = {
+        name: "pass-provider",
+        async *stream(): AsyncIterable<StreamChunk> {
+          yield { type: "text_delta", delta: JSON.stringify({ passed: true, summary: "Looks good", blockingIssues: [], suggestions: [] }) };
+          yield { type: "done", finishReason: "stop" };
+        },
+      };
+      const withStructuredPass = await gate.verify(makeConfig(tmpDir), passProvider, {
+        workspaceRoot: tmpDir,
+        userGoal: "Verify big.ts",
+        modifiedPaths: ["big.ts"],
+        turnEvidence: [{ kind: "command", command: "npm test", exitCode: 0, timedOut: false, complete: true, truncated: false, summary: "ok" }],
+      });
+      expect(withStructuredPass.state).toBe("empirical_passed");
+      expect(withStructuredPass.empiricalPassed).toBe(true);
+
+      // Without empirical evidence, strict model review yields review_passed (NOT empirical_passed)
+      const reviewOnly = await gate.verify(makeConfig(tmpDir), passProvider, {
+        workspaceRoot: tmpDir,
+        userGoal: "Verify big.ts",
+        modifiedPaths: ["big.ts"],
+        turnEvidence: [],
+      });
+      expect(reviewOnly.state).toBe("review_passed");
+      expect(reviewOnly.empiricalPassed).toBe(false);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

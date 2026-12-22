@@ -69,6 +69,7 @@ export interface StopGateDeps {
     modifiedPaths: string[],
     finalText: string,
     abortSignal?: AbortSignal,
+    turnEvidence?: VerificationEvidence[],
   ) => Promise<{ passed: boolean; summary: string; blockingIssues: string[] }>;
   hasActiveBackgroundWork?: () => boolean;
 }
@@ -265,7 +266,13 @@ export async function runPostReplyStopGates(params: {
     state.verifierGateRan = true;
     try {
       eventBus.emit({ type: "system_notice", level: "info", message: `独立只读 Verifier 正在核查 ${state.modifiedCodePaths.size} 个改动文件...` });
-      const verdict = await deps.runIndependentVerifier(userText, [...state.modifiedCodePaths], stepText, abortSignal);
+      const verdict = await deps.runIndependentVerifier(
+        userText,
+        [...state.modifiedCodePaths],
+        stepText,
+        abortSignal,
+        state.verificationEvidence,
+      );
       const verdictState = (verdict as { state?: VerificationState }).state;
       const verdictEv = (verdict as { evidence?: VerificationEvidence[] }).evidence;
       if (Array.isArray(verdictEv)) state.verificationEvidence.push(...verdictEv);
