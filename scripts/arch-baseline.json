@@ -14,7 +14,6 @@
   "src/desktop/imBotManager.ts": 1014,
   "src/desktop/mobileGateway.ts": 1002,
   "web/src/components/TerminalDrawer.tsx": 945,
-  "src/core/contextManager.ts": 901,
   "web/src/components/pet/DesktopPetApp.tsx": 883,
   "src/desktop/routes/marketplaceRoutes.ts": 795,
   "src/desktop/skillMarketplace.ts": 786,

@@ -326,9 +326,12 @@ export class VerifierGate {
       const smoke = await runHeadlessWebSmoke({ url: ctx.smokeUrl, captureScreenshot: true });
       webSmokeReport = formatWebSmokeReport(smoke);
       smokeOk = smoke.ok;
+      const smokeTimedOut = Boolean(smoke.error && /\btimed?\s*out\b/i.test(smoke.error));
       evidence.push({
         kind: "browser_smoke",
-        complete: !smoke.error,
+        exitCode: smoke.ok ? 0 : smokeTimedOut ? 124 : 1,
+        timedOut: smokeTimedOut,
+        complete: !smoke.error && !smokeTimedOut,
         truncated: false,
         summary: webSmokeReport.split("\n")[0] ?? "Headless smoke check",
       });

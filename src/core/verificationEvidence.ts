@@ -227,13 +227,14 @@ export function hasPassingEmpiricalEvidence(evidence: readonly VerificationEvide
   let lastPassIdx = -1;
   for (let i = 0; i < empirical.length; i++) {
     const ev = empirical[i];
-    const passed = !ev.timedOut && (ev.exitCode === 0 || (ev.kind === "browser_smoke" && ev.exitCode === undefined));
+    // Fail-closed: both command and browser_smoke MUST have explicit exitCode === 0, complete === true, and !timedOut
+    const passed = !ev.timedOut && ev.complete && ev.exitCode === 0;
     if (passed) lastPassIdx = i;
   }
   if (lastPassIdx < 0) return false;
   for (let i = lastPassIdx + 1; i < empirical.length; i++) {
     const ev = empirical[i];
-    if (ev.timedOut || (typeof ev.exitCode === "number" && ev.exitCode !== 0)) {
+    if (ev.timedOut || !ev.complete || ev.exitCode !== 0) {
       return false;
     }
   }

@@ -7,6 +7,7 @@ import { AgentEventBus } from "../../core/eventBus.js";
 import { runShellCommand } from "../../workflow/workspaceGit.js";
 import { createCommandExecutionPolicy } from "../commandExecutionPolicy.js";
 import { createBuiltinTools } from "../builtinTools.js";
+import { NativeOsSandbox } from "../sandbox.js";
 import { normalizeToolArguments } from "../toolCallAdapter.js";
 import { PermissionGate } from "../permissionGate.js";
 
@@ -56,6 +57,24 @@ describe("Unified CommandExecutionPolicy", () => {
     expect(cfgRes.decision.decision).toBe("deny");
     expect(cfgRes.stderr).toContain("sandbox policy");
     expect(execSpy).not.toHaveBeenCalled();
+
+    if (process.platform === "win32") {
+      const noToolsSandbox = new NativeOsSandbox(() => false);
+      expect(noToolsSandbox.getSafetyStatus()).toBe("not_supported");
+      const withWslSandbox = new NativeOsSandbox((bin) => bin === "wsl");
+      expect(withWslSandbox.getSafetyStatus()).toBe("degraded");
+
+      const prevStrict = process.env.DANCODER_SANDBOX_FORCE_FAIL_WINDOWS;
+      process.env.DANCODER_SANDBOX_FORCE_FAIL_WINDOWS = "1";
+      try {
+        const strictRes = await noToolsSandbox.exec("echo hi", { cwd: ws, timeoutMs: 5000 });
+        expect(strictRes.exitCode).toBe(126);
+        expect(strictRes.stderr).toContain("strict os-sandbox policy");
+      } finally {
+        if (prevStrict === undefined) delete process.env.DANCODER_SANDBOX_FORCE_FAIL_WINDOWS;
+        else process.env.DANCODER_SANDBOX_FORCE_FAIL_WINDOWS = prevStrict;
+      }
+    }
   });
 
   it("enforces static deny rules across compound command segments and blocks outside/symlink cwd escapes", async () => {

@@ -234,13 +234,15 @@ export async function dispatchAndRecordToolBatch(params: {
           res.toolName === "web_browser_snapshot" ||
           res.toolName === "web_browser_act"
         ) {
-          state.empiricalPassed = true;
+          const exitCode = typeof res.exitCode === "number" ? res.exitCode : (res.timedOut ? 124 : 0);
+          const timedOut = Boolean(res.timedOut);
+          state.empiricalPassed = !timedOut && exitCode === 0;
           state.verificationEvidence.push(
             makeCommandEvidence(
               res.toolName === "run_shell" ? String(args.command ?? "run_shell") : res.toolName,
-              typeof res.exitCode === "number" ? res.exitCode : 0,
+              exitCode,
               (res.content || "passed").slice(0, 180),
-              { editEpoch: state.editEpoch, kind: res.toolName === "run_shell" ? "command" : "browser_smoke" },
+              { editEpoch: state.editEpoch, kind: res.toolName === "run_shell" ? "command" : "browser_smoke", timedOut },
             ),
           );
         }

@@ -88,6 +88,7 @@ function toAnthropicMessages(messages: ChatMessage[]): AnthropicMessage[] {
  */
 export class AnthropicNativeProvider implements LLMProvider {
   readonly name = "anthropic";
+  private readonly thinkingModeByModel = new Map<string, "adaptive" | "none">();
 
   constructor(
     private readonly options: {
@@ -141,14 +142,62 @@ export class AnthropicNativeProvider implements LLMProvider {
       ],
       messages: toAnthropicMessages(payload.messages),
     };
-    if (thinkingBudget) {
-      body.thinking = { type: "enabled", budget_tokens: thinkingBudget };
+    const effortMap: Record<string, "low" | "medium" | "high" | "max"> = {
+      low: "low",
+      medium: "medium",
+      high: "high",
+      xhigh: "max",
+      max: "max",
+    };
+    const learnedMode = this.thinkingModeByModel.get(payload.model);
+    if (thinkingBudget && learnedMode !== "none") {
+      if (learnedMode === "adaptive") {
+        body.thinking = { type: "adaptive" };
+        body.output_config = { effort: effortMap[payload.reasoningEffort ?? "high"] ?? "high" };
+      } else {
+        body.thinking = { type: "enabled", budget_tokens: thinkingBudget };
+      }
     }
     if (tools.length > 0) {
       body.tools = tools;
     }
 
-    const res = await this.fetchWithRetry(endpoint, body, payload.abortSignal);
+    let res: Response;
+    try {
+      res = await this.fetchWithRetry(endpoint, body, payload.abortSignal);
+    } catch (err) {
+      if (err instanceof ProviderHTTPError && err.status === 400 && body.thinking) {
+        if (learnedMode !== "adaptive") {
+          const adaptiveBody = {
+            ...body,
+            thinking: { type: "adaptive" },
+            output_config: { effort: effortMap[payload.reasoningEffort ?? "high"] ?? "high" },
+          };
+          try {
+            res = await this.fetchWithRetry(endpoint, adaptiveBody, payload.abortSignal);
+            this.thinkingModeByModel.set(payload.model, "adaptive");
+          } catch (adaptiveErr) {
+            if (adaptiveErr instanceof ProviderHTTPError && adaptiveErr.status === 400) {
+              const plainBody = { ...body };
+              delete plainBody.thinking;
+              delete plainBody.output_config;
+              res = await this.fetchWithRetry(endpoint, plainBody, payload.abortSignal);
+              this.thinkingModeByModel.set(payload.model, "none");
+            } else {
+              throw adaptiveErr;
+            }
+          }
+        } else {
+          const plainBody = { ...body };
+          delete plainBody.thinking;
+          delete plainBody.output_config;
+          res = await this.fetchWithRetry(endpoint, plainBody, payload.abortSignal);
+          this.thinkingModeByModel.set(payload.model, "none");
+        }
+      } else {
+        throw err;
+      }
+    }
     if (!res.body) throw new Error("Anthropic API returned an empty body.");
 
     const reader = res.body.getReader();

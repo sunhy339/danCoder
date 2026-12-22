@@ -141,3 +141,38 @@ export function interpretShellExitCode(
   }
   return { isError: exitCode !== 0 };
 }
+
+export function createBoundedStreamCollector(maxBytes: number, onOutput?: (chunk: string) => void) {
+  let content = "";
+  let bytes = 0;
+  let truncated = false;
+  return {
+    push(buf: Buffer) {
+      const text = buf.toString("utf8");
+      onOutput?.(text);
+      if (truncated) return;
+      if (bytes + buf.byteLength <= maxBytes) {
+        content += text;
+        bytes += buf.byteLength;
+      } else {
+        const remaining = Math.max(0, maxBytes - bytes);
+        if (remaining > 0) content += buf.subarray(0, remaining).toString("utf8");
+        truncated = true;
+        content += `\n...[output truncated after ${maxBytes} bytes]`;
+      }
+    },
+    appendNote(note: string) {
+      content += note;
+    },
+    value() {
+      return content;
+    },
+  };
+}
+
+export function wrapPowerShellCommand(command: string, withChcp: boolean): string {
+  const utf8Setup =
+    "$__dcUtf8 = New-Object System.Text.UTF8Encoding $false; [Console]::InputEncoding = $__dcUtf8; [Console]::OutputEncoding = $__dcUtf8; $OutputEncoding = $__dcUtf8; $global:LASTEXITCODE = $null; $global:__dcOk = $true; ";
+  const prefix = withChcp ? `chcp 65001 >$null; ${utf8Setup}` : utf8Setup;
+  return `${prefix}& {\n${command}\n$global:__dcOk = $?\n}; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE } elseif (-not $global:__dcOk) { exit 1 }`;
+}

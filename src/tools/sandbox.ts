@@ -10,7 +10,7 @@ import type {
 } from "../contracts/types.js";
 
 export { getTrustedReadOnlyRoots, resolveSafePath, resolveSafeReadPath } from "./pathSafety.js";
-import { isCatastrophicCommand } from "./sandboxShellGuards.js";
+import { createBoundedStreamCollector, isCatastrophicCommand, wrapPowerShellCommand } from "./sandboxShellGuards.js";
 export {
   getDestructiveCommandWarning,
   getSensitiveTargetMutationBlockReason,
@@ -22,45 +22,6 @@ export {
 import { buildSafeLocalShellEnv } from "./securityPolicies.js";
 
 const MAX_SANDBOX_STREAM_BYTES = 4 * 1024 * 1024;
-
-function createBoundedStreamCollector(maxBytes: number, onOutput?: (chunk: string) => void) {
-  let content = "";
-  let bytes = 0;
-  let truncated = false;
-  return {
-    push(buf: Buffer) {
-      const text = buf.toString("utf8");
-      onOutput?.(text);
-      if (truncated) return;
-      if (bytes + buf.byteLength <= maxBytes) {
-        content += text;
-        bytes += buf.byteLength;
-      } else {
-        const remaining = Math.max(0, maxBytes - bytes);
-        if (remaining > 0) {
-          content += buf.subarray(0, remaining).toString("utf8");
-          bytes += remaining;
-        }
-        truncated = true;
-        content += `\n...[output truncated after ${maxBytes} bytes]`;
-      }
-    },
-    appendNote(note: string) {
-      content += note;
-    },
-    value() {
-      return content;
-    },
-  };
-}
-
-function wrapPowerShellCommand(command: string, withChcp: boolean): string {
-  // Use BOM-less UTF-8 (`UTF8Encoding($false)`) so Windows PowerShell 5.1 never injects `\ufeff` into Python/Node pipes
-  const utf8Setup =
-    "$__dcUtf8 = New-Object System.Text.UTF8Encoding $false; [Console]::InputEncoding = $__dcUtf8; [Console]::OutputEncoding = $__dcUtf8; $OutputEncoding = $__dcUtf8; $global:LASTEXITCODE = $null; $global:__dcOk = $true; ";
-  const prefix = withChcp ? `chcp 65001 >$null; ${utf8Setup}` : utf8Setup;
-  return `${prefix}& {\n${command}\n$global:__dcOk = $?\n}; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE } elseif (-not $global:__dcOk) { exit 1 }`;
-}
 
 function runSpawned(
   file: string,
@@ -424,9 +385,46 @@ function canUseBwrap(): boolean {
  *  - Enforces full child process-tree termination on timeout/abort (Windows taskkill /T /F or POSIX -pid)
  *  - Auto-enhances with Linux `bwrap --unshare-net` or macOS `sandbox-exec` when available
  */
+export type SandboxSafetyStatus = "isolated" | "degraded" | "not_supported";
+
+let winOsSandboxWarned = false;
+
 export class NativeOsSandbox implements SandboxBackend {
   readonly mode = "os-sandbox" as const;
   private isolatedTmpDir: string | null = null;
+  private cachedSafetyStatus: SandboxSafetyStatus | null = null;
+
+  constructor(private readonly probeCommand?: (bin: string, args: string[]) => boolean) {}
+
+  private checkBin(bin: string, args: string[]): boolean {
+    if (this.probeCommand) return this.probeCommand(bin, args);
+    try {
+      execFileSync(bin, args, { stdio: "ignore", timeout: 1500, windowsHide: true });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Honestly reports whether kernel/OS-level filesystem & network isolation is active on the current host:
+   * - Linux (`bwrap`) / macOS (`sandbox-exec`) -> "isolated"
+   * - Windows (env/temp/process-tree guard only; no native kernel namespace) -> "degraded" if Docker/WSL exists, else "not_supported"
+   */
+  getSafetyStatus(): SandboxSafetyStatus {
+    if (this.cachedSafetyStatus !== null) return this.cachedSafetyStatus;
+    if (process.platform === "linux") {
+      this.cachedSafetyStatus = canUseBwrap() ? "isolated" : "not_supported";
+    } else if (process.platform === "darwin") {
+      this.cachedSafetyStatus = fs.existsSync("/usr/bin/sandbox-exec") ? "isolated" : "not_supported";
+    } else if (process.platform === "win32") {
+      const hasStrongerBackend = this.checkBin("docker", ["info"]) || this.checkBin("wsl", ["--version"]);
+      this.cachedSafetyStatus = hasStrongerBackend ? "degraded" : "not_supported";
+    } else {
+      this.cachedSafetyStatus = "not_supported";
+    }
+    return this.cachedSafetyStatus;
+  }
 
   private ensureTmpDir(): string {
     if (!this.isolatedTmpDir || !fs.existsSync(this.isolatedTmpDir)) {
@@ -440,6 +438,19 @@ export class NativeOsSandbox implements SandboxBackend {
       return {
         stdout: "",
         stderr: `Blocked catastrophic command: "${command}"`,
+        exitCode: 126,
+        timedOut: false,
+      };
+    }
+
+    if (
+      process.platform === "win32" &&
+      (process.env.DANCODER_SANDBOX_FORCE_FAIL_WINDOWS === "1" || process.env.DANCODER_SANDBOX_STRICT_OS === "1")
+    ) {
+      return {
+        stdout: "",
+        stderr:
+          "Blocked by strict os-sandbox policy: Windows NativeOsSandbox only isolates env/temp/process-tree without kernel filesystem/network namespace isolation. Switch to sandboxMode='docker' or unset DANCODER_SANDBOX_FORCE_FAIL_WINDOWS.",
         exitCode: 126,
         timedOut: false,
       };
@@ -556,7 +567,14 @@ export function createSandboxBackend(config: DanCoderConfig): SandboxBackend {
     return new DockerSandbox(config.dockerImage);
   }
   if (config.sandboxMode === "os-sandbox") {
-    return new NativeOsSandbox();
+    const backend = new NativeOsSandbox();
+    if (process.platform === "win32" && !winOsSandboxWarned && !process.env.VITEST && process.env.NODE_ENV !== "test") {
+      winOsSandboxWarned = true;
+      console.warn(
+        `[DanCoder] os-sandbox on Windows isolates secrets/temp/process-tree only (no kernel FS/network namespace). Use sandboxMode="docker" for strict OS isolation.`,
+      );
+    }
+    return backend;
   }
   return new LocalGuardedSandbox(config.customShellPath);
 }

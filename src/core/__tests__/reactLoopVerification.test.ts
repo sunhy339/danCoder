@@ -9,6 +9,7 @@ import { ContextManager } from "../contextManager.js";
 import { SessionStore } from "../sessionStore.js";
 import { ReActLoop, type ToolPipelineExecutor } from "../reactLoop.js";
 import { detectShellCodeEdits, isTrackedCodeFilePath, snapshotGitDirtyFiles } from "../verificationGates.js";
+import { hasPassingEmpiricalEvidence } from "../verificationEvidence.js";
 import { VerifierGate } from "../../extensions/verifierGate.js";
 
 function makeTempConfig(overrides?: Partial<DanCoderConfig>): { config: DanCoderConfig; dir: string } {
@@ -437,5 +438,29 @@ describe("ReActLoop fail-closed verification state machine", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("fails closed when browser_smoke has undefined exitCode or complete=false", () => {
+    expect(
+      hasPassingEmpiricalEvidence([
+        { kind: "browser_smoke", complete: true, truncated: false, summary: "missing exitCode" },
+      ]),
+    ).toBe(false);
+    expect(
+      hasPassingEmpiricalEvidence([
+        { kind: "browser_smoke", exitCode: 0, complete: false, truncated: false, summary: "incomplete smoke" },
+      ]),
+    ).toBe(false);
+    expect(
+      hasPassingEmpiricalEvidence([
+        { kind: "command", command: "npm test", exitCode: 0, complete: true, truncated: false, summary: "ok" },
+        { kind: "browser_smoke", complete: false, truncated: false, summary: "crashed smoke" },
+      ]),
+    ).toBe(false);
+    expect(
+      hasPassingEmpiricalEvidence([
+        { kind: "browser_smoke", exitCode: 0, timedOut: false, complete: true, truncated: false, summary: "clean smoke" },
+      ]),
+    ).toBe(true);
   });
 });
