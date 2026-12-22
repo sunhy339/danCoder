@@ -56,23 +56,15 @@ import {
 } from "./controllerTurnRuntime.js";
 import { clearControllerSession, type ControllerWorkspaceSwitchHost } from "./controllerSessionOps.js";
 
-export interface ControllerInternalBridge {
-  config: DanCoderConfig;
-  eventBus: AgentEventBus;
-  permissionGate: PermissionGate;
-  planTracker: PlanTracker;
-  backgroundTasks: BackgroundTaskManager;
-  sessionLoopManager: SessionLoopManager;
-  fileStateTracker: FileStateTracker;
-  headlessBrowser: HeadlessBrowserSession;
-  autoMemoryExtractor: AutoMemoryExtractor;
-  autoDream: AutoDreamConsolidator;
-  verifierGate: VerifierGate;
-  approvedContainerSubprojects: Set<string>;
-  sessionPermissionModes: Map<string, PermissionMode>;
-  defaultPermissionMode: PermissionMode;
-  skipExternalMcp: boolean;
-  turnState: ControllerTurnRuntimeState;
+/** Narrow mutable workspace-scoped service container shared across controller modules. */
+export interface WorkspaceServicesContainer {
+  readonly config: DanCoderConfig;
+  readonly eventBus: AgentEventBus;
+  readonly permissionGate: PermissionGate;
+  readonly planTracker: PlanTracker;
+  readonly backgroundTasks: BackgroundTaskManager;
+  readonly sessionLoopManager: SessionLoopManager;
+  readonly fileStateTracker: FileStateTracker;
   hookEngine: HookEngine;
   skillLoader: SkillLoader;
   memoryStore: MemoryStore;
@@ -88,6 +80,19 @@ export interface ControllerInternalBridge {
   acpHarness: AcpHarnessManager;
   goalRunner: GoalRunner;
   contextManager: ContextManager;
+}
+
+/** Narrow private runtime state & lifecycle callbacks owned by AgentController. */
+export interface ControllerRuntimeHandles {
+  headlessBrowser: HeadlessBrowserSession;
+  autoMemoryExtractor: AutoMemoryExtractor;
+  autoDream: AutoDreamConsolidator;
+  verifierGate: VerifierGate;
+  approvedContainerSubprojects: Set<string>;
+  sessionPermissionModes: Map<string, PermissionMode>;
+  defaultPermissionMode: PermissionMode;
+  skipExternalMcp: boolean;
+  turnState: ControllerTurnRuntimeState;
   getSandbox: () => SandboxBackend;
   setSandbox: (s: SandboxBackend) => void;
   getToolPipeline: () => ToolPipeline;
@@ -128,210 +133,196 @@ export interface ControllerInternalBridge {
   requestExit: () => void;
 }
 
-export function createControllerAdapters(b: ControllerInternalBridge) {
+export function createControllerAdapters(svc: WorkspaceServicesContainer, h: ControllerRuntimeHandles) {
   const setupHost: ControllerSetupHost = {
-    config: b.config,
-    eventBus: b.eventBus,
-    permissionGate: b.permissionGate,
-    planTracker: b.planTracker,
-    backgroundTasks: b.backgroundTasks,
-    fileStateTracker: b.fileStateTracker,
-    headlessBrowser: b.headlessBrowser,
-    verifierGate: b.verifierGate,
-    approvedContainerSubprojects: b.approvedContainerSubprojects,
-    getHookEngine: () => b.hookEngine,
-    getSkillLoader: () => b.skillLoader,
-    getMemoryStore: () => b.memoryStore,
-    getConnectorService: () => b.connectorService,
-    getMcpClient: () => b.mcpClient,
-    getCheckpointManager: () => b.checkpointManager,
-    getSubagentRunner: () => b.subagentRunner,
-    getPluginLoader: () => b.pluginLoader,
-    getDiagnosticsEngine: () => b.diagnosticsEngine,
-    getRepoMapEngine: () => b.repoMapEngine,
-    getPersistentLsp: () => b.persistentLsp,
-    getAcpHarness: () => b.acpHarness,
-    getContextManager: () => b.contextManager,
-    getSandbox: b.getSandbox,
-    getToolPipeline: () => b.getToolPipeline(),
-    getProvider: b.getProvider,
-    getSession: b.getSession,
-    isAgentTeamEnabled: b.isAgentTeamEnabled,
-    skipExternalMcp: b.skipExternalMcp,
-    buildProviderFromProfile: b.buildProviderFromProfile,
-    runAdversarialReview: b.runAdversarialReview,
-    listSavedSessions: b.listSavedSessions,
-    drainMatchingSteers: () => drainMatchingControllerSteers(b.turnState, b.getSession().sessionId, b.turnState.activeTurnSessionId),
-    getQueueLength: b.getQueueLength,
-    getCostAttributionTotalUsd: b.getCostAttributionTotalUsd,
+    config: svc.config,
+    eventBus: svc.eventBus,
+    permissionGate: svc.permissionGate,
+    planTracker: svc.planTracker,
+    backgroundTasks: svc.backgroundTasks,
+    fileStateTracker: svc.fileStateTracker,
+    headlessBrowser: h.headlessBrowser,
+    verifierGate: h.verifierGate,
+    approvedContainerSubprojects: h.approvedContainerSubprojects,
+    getHookEngine: () => svc.hookEngine,
+    getSkillLoader: () => svc.skillLoader,
+    getMemoryStore: () => svc.memoryStore,
+    getConnectorService: () => svc.connectorService,
+    getMcpClient: () => svc.mcpClient,
+    getCheckpointManager: () => svc.checkpointManager,
+    getSubagentRunner: () => svc.subagentRunner,
+    getPluginLoader: () => svc.pluginLoader,
+    getDiagnosticsEngine: () => svc.diagnosticsEngine,
+    getRepoMapEngine: () => svc.repoMapEngine,
+    getPersistentLsp: () => svc.persistentLsp,
+    getAcpHarness: () => svc.acpHarness,
+    getContextManager: () => svc.contextManager,
+    getSandbox: h.getSandbox,
+    getToolPipeline: () => h.getToolPipeline(),
+    getProvider: h.getProvider,
+    getSession: h.getSession,
+    isAgentTeamEnabled: h.isAgentTeamEnabled,
+    skipExternalMcp: h.skipExternalMcp,
+    buildProviderFromProfile: h.buildProviderFromProfile,
+    runAdversarialReview: h.runAdversarialReview,
+    listSavedSessions: h.listSavedSessions,
+    drainMatchingSteers: () => drainMatchingControllerSteers(h.turnState, h.getSession().sessionId, h.turnState.activeTurnSessionId),
+    getQueueLength: h.getQueueLength,
+    getCostAttributionTotalUsd: h.getCostAttributionTotalUsd,
   };
 
   const turnHost: ControllerTurnRuntimeHost = {
-    config: b.config,
-    eventBus: b.eventBus,
-    permissionGate: b.permissionGate,
-    planTracker: b.planTracker,
-    autoMemoryExtractor: b.autoMemoryExtractor,
-    autoDream: b.autoDream,
-    state: b.turnState,
-    getHookEngine: () => b.hookEngine,
-    getSkillLoader: () => b.skillLoader,
-    getMemoryStore: () => b.memoryStore,
-    getMcpClient: () => b.mcpClient,
-    getCheckpointManager: () => b.checkpointManager,
-    getSubagentRunner: () => b.subagentRunner,
-    getContextManager: () => b.contextManager,
-    getToolPipeline: b.getToolPipeline,
-    getProvider: b.getProvider,
-    getReActLoop: b.getReActLoop,
-    getSession: b.getSession,
-    isAgentTeamEnabled: b.isAgentTeamEnabled,
-    getActiveAcpEngine: b.getActiveAcpEngine,
+    config: svc.config,
+    eventBus: svc.eventBus,
+    permissionGate: svc.permissionGate,
+    planTracker: svc.planTracker,
+    autoMemoryExtractor: h.autoMemoryExtractor,
+    autoDream: h.autoDream,
+    state: h.turnState,
+    getHookEngine: () => svc.hookEngine,
+    getSkillLoader: () => svc.skillLoader,
+    getMemoryStore: () => svc.memoryStore,
+    getMcpClient: () => svc.mcpClient,
+    getCheckpointManager: () => svc.checkpointManager,
+    getSubagentRunner: () => svc.subagentRunner,
+    getContextManager: () => svc.contextManager,
+    getToolPipeline: h.getToolPipeline,
+    getProvider: h.getProvider,
+    getReActLoop: h.getReActLoop,
+    getSession: h.getSession,
+    isAgentTeamEnabled: h.isAgentTeamEnabled,
+    getActiveAcpEngine: h.getActiveAcpEngine,
     buildPreflightContext: (promptText, alreadyAttached) =>
-      buildPreflightContext(b.config.workspaceRoot, promptText, alreadyAttached, b.fileStateTracker),
-    clearPromptSuggestion: b.clearPromptSuggestion,
-    submitAcpTurn: b.submitAcpTurn,
+      buildPreflightContext(svc.config.workspaceRoot, promptText, alreadyAttached, svc.fileStateTracker),
+    clearPromptSuggestion: h.clearPromptSuggestion,
+    submitAcpTurn: h.submitAcpTurn,
   };
 
   const sessionOpsHost: ControllerWorkspaceSwitchHost = {
-    config: b.config,
-    permissionGate: b.permissionGate,
-    planTracker: b.planTracker,
-    backgroundTasks: b.backgroundTasks,
-    sessionLoopManager: b.sessionLoopManager,
-    fileStateTracker: b.fileStateTracker,
-    defaultPermissionMode: b.defaultPermissionMode,
-    surfacedMemoryTopics: b.turnState.surfacedMemoryTopics,
-    approvedContainerSubprojects: b.approvedContainerSubprojects,
-    sessionPermissionModes: b.sessionPermissionModes,
-    draftSessions: b.turnState.draftSessions,
-    isRunning: () => b.turnState.running,
-    interrupt: b.interrupt,
-    clearQueues: () => { b.turnState.steerQueue = []; b.turnState.followUpQueue = []; },
-    getSession: b.getSession,
-    setSession: b.setSession,
-    getHookEngine: () => b.hookEngine,
-    setHookEngine: (next) => { b.hookEngine = next; },
-    getSkillLoader: () => b.skillLoader,
-    setSkillLoader: (next) => { b.skillLoader = next; },
-    getMemoryStore: () => b.memoryStore,
-    setMemoryStore: (next) => { b.memoryStore = next; },
-    setKnowledgeTelemetry: (next) => { b.knowledgeTelemetry = next; },
-    setDiagnosticsEngine: (next) => { b.diagnosticsEngine = next; },
-    getRepoMapEngine: () => b.repoMapEngine,
-    setRepoMapEngine: (next) => { b.repoMapEngine = next; },
-    getPersistentLsp: () => b.persistentLsp,
-    setPersistentLsp: (next) => { b.persistentLsp = next; },
-    getAcpHarness: () => b.acpHarness,
-    setAcpHarness: (next) => { b.acpHarness = next; },
-    getGoalRunner: () => b.goalRunner,
-    setGoalRunner: (next) => { b.goalRunner = next; },
-    getCheckpointManager: () => b.checkpointManager,
-    setCheckpointManager: (next) => { b.checkpointManager = next; },
-    setContextManager: (next) => { b.contextManager = next; },
-    getSandbox: b.getSandbox,
-    setSandbox: b.setSandbox,
-    getPluginLoader: () => b.pluginLoader,
-    setPluginLoader: (next) => { b.pluginLoader = next; },
-    getSubagentRunner: () => b.subagentRunner,
-    setSubagentRunner: (next) => { b.subagentRunner = next; },
-    getReActLoop: b.getReActLoop,
-    setActiveAcpEngine: b.setActiveAcpEngine,
+    config: svc.config,
+    permissionGate: svc.permissionGate,
+    planTracker: svc.planTracker,
+    backgroundTasks: svc.backgroundTasks,
+    sessionLoopManager: svc.sessionLoopManager,
+    fileStateTracker: svc.fileStateTracker,
+    defaultPermissionMode: h.defaultPermissionMode,
+    surfacedMemoryTopics: h.turnState.surfacedMemoryTopics,
+    approvedContainerSubprojects: h.approvedContainerSubprojects,
+    sessionPermissionModes: h.sessionPermissionModes,
+    draftSessions: h.turnState.draftSessions,
+    isRunning: () => h.turnState.running,
+    interrupt: h.interrupt,
+    clearQueues: () => { h.turnState.steerQueue = []; h.turnState.followUpQueue = []; },
+    getSession: h.getSession,
+    setSession: h.setSession,
+    getHookEngine: () => svc.hookEngine, setHookEngine: (next) => { svc.hookEngine = next; },
+    getSkillLoader: () => svc.skillLoader, setSkillLoader: (next) => { svc.skillLoader = next; },
+    getMemoryStore: () => svc.memoryStore, setMemoryStore: (next) => { svc.memoryStore = next; },
+    setKnowledgeTelemetry: (next) => { svc.knowledgeTelemetry = next; },
+    setDiagnosticsEngine: (next) => { svc.diagnosticsEngine = next; },
+    getRepoMapEngine: () => svc.repoMapEngine, setRepoMapEngine: (next) => { svc.repoMapEngine = next; },
+    getPersistentLsp: () => svc.persistentLsp, setPersistentLsp: (next) => { svc.persistentLsp = next; },
+    getAcpHarness: () => svc.acpHarness, setAcpHarness: (next) => { svc.acpHarness = next; },
+    getGoalRunner: () => svc.goalRunner, setGoalRunner: (next) => { svc.goalRunner = next; },
+    getCheckpointManager: () => svc.checkpointManager, setCheckpointManager: (next) => { svc.checkpointManager = next; },
+    setContextManager: (next) => { svc.contextManager = next; },
+    getSandbox: h.getSandbox, setSandbox: h.setSandbox,
+    getPluginLoader: () => svc.pluginLoader, setPluginLoader: (next) => { svc.pluginLoader = next; },
+    getSubagentRunner: () => svc.subagentRunner, setSubagentRunner: (next) => { svc.subagentRunner = next; },
+    getReActLoop: h.getReActLoop,
+    setActiveAcpEngine: h.setActiveAcpEngine,
     registerBuiltInHooks: () => registerControllerBuiltInHooks(setupHost),
-    createAcpHarnessManager: b.createAcpHarnessManager,
+    createAcpHarnessManager: h.createAcpHarnessManager,
     createPluginLoader: (root) => createControllerPluginLoader(setupHost, root),
-    createSubagentRunner: b.createSubagentRunner,
-    rebuildLoop: b.rebuildLoop,
-    rebuildPipelineAndLoop: b.rebuildPipelineAndLoop,
-    applySessionPermissionMode: b.applySessionPermissionMode,
+    createSubagentRunner: h.createSubagentRunner,
+    rebuildLoop: h.rebuildLoop,
+    rebuildPipelineAndLoop: h.rebuildPipelineAndLoop,
+    applySessionPermissionMode: h.applySessionPermissionMode,
   };
 
   const slashHost: ControllerSlashRouterHost = {
-    config: b.config,
-    eventBus: b.eventBus,
-    permissionGate: b.permissionGate,
-    planTracker: b.planTracker,
-    backgroundTasks: b.backgroundTasks,
-    sessionLoopManager: b.sessionLoopManager,
-    fileStateTracker: b.fileStateTracker,
-    autoDream: b.autoDream,
-    getHookEngine: () => b.hookEngine,
-    setHookEngine: (next) => { b.hookEngine = next; },
-    getSkillLoader: () => b.skillLoader,
-    getMemoryStore: () => b.memoryStore,
-    getMcpClient: () => b.mcpClient,
-    getCheckpointManager: () => b.checkpointManager,
-    getSubagentRunner: () => b.subagentRunner,
-    setSubagentRunner: (next) => { b.subagentRunner = next; },
-    getPluginLoader: () => b.pluginLoader,
-    setPluginLoader: (next) => { b.pluginLoader = next; },
-    getRepoMapEngine: () => b.repoMapEngine,
-    getPersistentLsp: () => b.persistentLsp,
-    getAcpHarness: () => b.acpHarness,
-    getGoalRunner: () => b.goalRunner,
-    getContextManager: () => b.contextManager,
-    getSandbox: b.getSandbox,
+    config: svc.config,
+    eventBus: svc.eventBus,
+    permissionGate: svc.permissionGate,
+    planTracker: svc.planTracker,
+    backgroundTasks: svc.backgroundTasks,
+    sessionLoopManager: svc.sessionLoopManager,
+    fileStateTracker: svc.fileStateTracker,
+    autoDream: h.autoDream,
+    getHookEngine: () => svc.hookEngine, setHookEngine: (next) => { svc.hookEngine = next; },
+    getSkillLoader: () => svc.skillLoader,
+    getMemoryStore: () => svc.memoryStore,
+    getMcpClient: () => svc.mcpClient,
+    getCheckpointManager: () => svc.checkpointManager,
+    getSubagentRunner: () => svc.subagentRunner, setSubagentRunner: (next) => { svc.subagentRunner = next; },
+    getPluginLoader: () => svc.pluginLoader, setPluginLoader: (next) => { svc.pluginLoader = next; },
+    getRepoMapEngine: () => svc.repoMapEngine,
+    getPersistentLsp: () => svc.persistentLsp,
+    getAcpHarness: () => svc.acpHarness,
+    getGoalRunner: () => svc.goalRunner,
+    getContextManager: () => svc.contextManager,
+    getSandbox: h.getSandbox,
     setSandboxMode: (mode: SandboxMode) => {
-      b.config.sandboxMode = mode;
-      b.getSandbox().dispose?.();
-      b.setSandbox(createSandboxBackend(b.config));
-      b.rebuildPipelineAndLoop();
+      svc.config.sandboxMode = mode;
+      h.getSandbox().dispose?.();
+      h.setSandbox(createSandboxBackend(svc.config));
+      h.rebuildPipelineAndLoop();
     },
-    getToolPipeline: b.getToolPipeline,
-    getProvider: b.getProvider,
-    getReActLoop: b.getReActLoop,
-    getSession: b.getSession,
-    setSession: b.setSession,
-    isRunning: () => b.turnState.running,
-    getActiveAbort: () => b.turnState.activeAbort,
-    getActiveAcpEngine: b.getActiveAcpEngine,
-    setActiveAcpEngine: b.setActiveAcpEngine,
-    isAgentTeamEnabled: b.isAgentTeamEnabled,
-    setAgentTeamEnabled: b.setAgentTeamEnabled,
-    applySessionPermissionMode: b.applySessionPermissionMode,
+    getToolPipeline: h.getToolPipeline,
+    getProvider: h.getProvider,
+    getReActLoop: h.getReActLoop,
+    getSession: h.getSession,
+    setSession: h.setSession,
+    isRunning: () => h.turnState.running,
+    getActiveAbort: () => h.turnState.activeAbort,
+    getActiveAcpEngine: h.getActiveAcpEngine,
+    setActiveAcpEngine: h.setActiveAcpEngine,
+    isAgentTeamEnabled: h.isAgentTeamEnabled,
+    setAgentTeamEnabled: h.setAgentTeamEnabled,
+    applySessionPermissionMode: h.applySessionPermissionMode,
     clearSession: () => clearControllerSession(sessionOpsHost),
-    resumeSessionById: b.resumeSessionById,
+    resumeSessionById: h.resumeSessionById,
     buildDurableProgressAnchor: () => buildControllerDurableAnchor(setupHost),
-    runDoctorSummary: () => formatDoctorReport(b.getDoctorReport()),
-    listEvolutionReports: b.listEvolutionReports,
-    applyEvolutionSkill: b.applyEvolutionSkill,
-    rollbackEvolutionSkill: b.rollbackEvolutionSkill,
-    runEvolutionCycle: b.runEvolutionCycle,
-    runAdversarialReview: b.runAdversarialReview,
-    getRecentSessionMessages: b.getRecentSessionMessages,
+    runDoctorSummary: () => formatDoctorReport(h.getDoctorReport()),
+    listEvolutionReports: h.listEvolutionReports,
+    applyEvolutionSkill: h.applyEvolutionSkill,
+    rollbackEvolutionSkill: h.rollbackEvolutionSkill,
+    runEvolutionCycle: h.runEvolutionCycle,
+    runAdversarialReview: h.runAdversarialReview,
+    getRecentSessionMessages: h.getRecentSessionMessages,
     runGoalTurn: async (prompt, signal, iteration, goalPreview) => {
-      const sid = b.getSession().sessionId;
-      b.turnState.draftSessions.delete(sid);
-      b.clearPromptSuggestion(sid);
-      b.turnState.running = true;
-      b.turnState.activeTurnSessionId = sid;
-      b.turnState.activeAbort = new AbortController();
-      b.checkpointManager.beginTurn(`[Goal #${iteration}] ${goalPreview}`, b.getSession().getRecordCount());
-      const onAbort = () => b.turnState.activeAbort?.abort();
+      const sid = h.getSession().sessionId;
+      h.turnState.draftSessions.delete(sid);
+      h.clearPromptSuggestion(sid);
+      h.turnState.running = true;
+      h.turnState.activeTurnSessionId = sid;
+      h.turnState.activeAbort = new AbortController();
+      svc.checkpointManager.beginTurn(`[Goal #${iteration}] ${goalPreview}`, h.getSession().getRecordCount());
+      const onAbort = () => h.turnState.activeAbort?.abort();
       signal.addEventListener("abort", onAbort, { once: true });
       try {
-        const res = await b.getReActLoop().runTurn(b.getSession(), prompt, b.turnState.activeAbort.signal);
+        const res = await h.getReActLoop().runTurn(h.getSession(), prompt, h.turnState.activeAbort.signal);
         return { finalText: res.finalText, aborted: res.aborted };
       } finally {
         signal.removeEventListener("abort", onAbort);
-        b.turnState.activeAbort = null;
-        b.turnState.running = false;
-        b.turnState.activeTurnSessionId = null;
+        h.turnState.activeAbort = null;
+        h.turnState.running = false;
+        h.turnState.activeTurnSessionId = null;
       }
     },
-    handleConfigCommand: b.handleConfigCommand,
-    handlePermissionsCommand: b.handlePermissionsCommand,
-    handleDiffCommand: b.handleDiffCommand,
-    buildCommitPrompt: b.buildCommitPrompt,
+    handleConfigCommand: h.handleConfigCommand,
+    handlePermissionsCommand: h.handlePermissionsCommand,
+    handleDiffCommand: h.handleDiffCommand,
+    buildCommitPrompt: h.buildCommitPrompt,
     registerBuiltInHooks: () => registerControllerBuiltInHooks(setupHost),
     createPluginLoader: (root) => createControllerPluginLoader(setupHost, root),
-    createSubagentRunner: b.createSubagentRunner,
-    rebuildPipelineAndLoop: b.rebuildPipelineAndLoop,
-    submitInput: b.submitInput,
+    createSubagentRunner: h.createSubagentRunner,
+    rebuildPipelineAndLoop: h.rebuildPipelineAndLoop,
+    submitInput: h.submitInput,
     enqueueOrRunPrompt: (prompt) => enqueueOrRunControllerPrompt(turnHost, prompt),
     maskKey: (k) => (k ? (k.length <= 10 ? "***" : `${k.slice(0, 6)}...${k.slice(-4)}`) : "(not set)"),
-    updateProviderRuntime: b.updateProviderRuntime,
-    requestExit: b.requestExit,
+    updateProviderRuntime: h.updateProviderRuntime,
+    requestExit: h.requestExit,
   };
 
   return { setupHost, turnHost, sessionOpsHost, slashHost };

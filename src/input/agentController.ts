@@ -182,15 +182,7 @@ export class AgentController {
     this.provider = options?.provider ?? this.buildProvider();
     this.subagentRunner = this.createSubagentRunner();
 
-    const ctrl = this;
-    this.adapters = createControllerAdapters({
-      config: this.config,
-      eventBus: this.eventBus,
-      permissionGate: this.permissionGate,
-      planTracker: this.planTracker,
-      backgroundTasks: this.backgroundTasks,
-      sessionLoopManager: this.sessionLoopManager,
-      fileStateTracker: this.fileStateTracker,
+    this.adapters = createControllerAdapters(this, {
       headlessBrowser: this.headlessBrowser,
       autoMemoryExtractor: this.autoMemoryExtractor,
       autoDream: this.autoDream,
@@ -200,21 +192,6 @@ export class AgentController {
       defaultPermissionMode: this.defaultPermissionMode,
       skipExternalMcp: this.skipExternalMcp,
       turnState: this.turnState,
-      get hookEngine() { return ctrl.hookEngine; }, set hookEngine(v) { ctrl.hookEngine = v; },
-      get skillLoader() { return ctrl.skillLoader; }, set skillLoader(v) { ctrl.skillLoader = v; },
-      get memoryStore() { return ctrl.memoryStore; }, set memoryStore(v) { ctrl.memoryStore = v; },
-      get knowledgeTelemetry() { return ctrl.knowledgeTelemetry; }, set knowledgeTelemetry(v) { ctrl.knowledgeTelemetry = v; },
-      get connectorService() { return ctrl.connectorService; }, set connectorService(v) { ctrl.connectorService = v; },
-      get mcpClient() { return ctrl.mcpClient; }, set mcpClient(v) { ctrl.mcpClient = v; },
-      get checkpointManager() { return ctrl.checkpointManager; }, set checkpointManager(v) { ctrl.checkpointManager = v; },
-      get subagentRunner() { return ctrl.subagentRunner; }, set subagentRunner(v) { ctrl.subagentRunner = v; },
-      get pluginLoader() { return ctrl.pluginLoader; }, set pluginLoader(v) { ctrl.pluginLoader = v; },
-      get diagnosticsEngine() { return ctrl.diagnosticsEngine; }, set diagnosticsEngine(v) { ctrl.diagnosticsEngine = v; },
-      get repoMapEngine() { return ctrl.repoMapEngine; }, set repoMapEngine(v) { ctrl.repoMapEngine = v; },
-      get persistentLsp() { return ctrl.persistentLsp; }, set persistentLsp(v) { ctrl.persistentLsp = v; },
-      get acpHarness() { return ctrl.acpHarness; }, set acpHarness(v) { ctrl.acpHarness = v; },
-      get goalRunner() { return ctrl.goalRunner; }, set goalRunner(v) { ctrl.goalRunner = v; },
-      get contextManager() { return ctrl.contextManager; }, set contextManager(v) { ctrl.contextManager = v; },
       getSandbox: () => this.sandbox, setSandbox: (s) => { this.sandbox = s; },
       getToolPipeline: () => this.toolPipeline,
       getProvider: () => this.provider,
