@@ -1,9 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Background,
   BackgroundVariant,
   Controls,
-  MarkerType,
   MiniMap,
   ReactFlow,
   ReactFlowProvider,
@@ -14,75 +13,43 @@ import {
   type Node,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import {
-  Check,
-  ChevronDown,
-  ChevronRight,
-  Download,
-  FastForward,
-  FileText,
-  HelpCircle,
-  History,
-  LayoutGrid,
-  Loader2,
-  Play,
-  Plus,
-  RotateCcw,
-  Save,
-  ShieldCheck,
-  Sparkles,
-  Trash2,
-  Upload,
-  Workflow,
-  X,
-  XCircle,
-} from "lucide-react";
 import { toast } from "sonner";
 import { computeDagLayout, wouldCreateDagCycle } from "../lib/dagLayout";
-import { isPlainEnter, useEscapeKey } from "../lib/keyboard";
+import { useEscapeKey } from "../lib/keyboard";
 import { buildAvailableVariables, type WorkflowNodeKind } from "../lib/workflowPresets";
-import { Dropdown, type DropdownOption } from "./Dropdown";
-
+import type { DropdownOption } from "./Dropdown";
 import {
   AcpRichNode,
-  ADVANCED_NODE_MENU,
-  CORE_NODE_MENU,
-  CoreNodeForms,
   DeletableEdge,
   getHarnessBadgeStyle,
   getKindMeta,
-  getNodePreviewText,
-  NODE_CONTRACT_GUIDE,
   NODE_HEIGHT,
-  NODE_KIND_MENU,
   NODE_WIDTH,
-  NodeAdvancedSettings,
-  NodeLastRunTab,
-  NodeOutputSchemaSection,
   ResultReportDrawer,
-  confirmResume,
   RunHistoryDrawer,
-  SpecialtyNodeForms,
-  StartNodeForm,
   TrialRunDrawer,
   WorkflowCanvasDock,
   WorkflowCanvasOverlays,
   WorkflowEdgeLegend,
-  type AcpAgentStatus,
   type AcpFlowNodeData,
-  type AcpModelOption,
-  type AcpNodeRunResult,
-  type AcpPipelineRunReport,
   type AcpStartInputField,
-  type AcpToolOption,
   type AcpWorkflowDefinition,
   type AcpWorkflowNode,
   type AcpWorkflowStudioProps,
-  type DeletableEdgeData,
-  type LiveNodeState,
-  type PendingApprovalState,
-  type WorkspaceHints,
 } from "../features/workflow";
+import {
+  buildBlankWorkflowDefinition,
+  buildWorkflowFlowEdges,
+  buildWorkflowRfNodes,
+  computeInputKeyRefs,
+  createNewWorkflowNode,
+  createParallelBranchNode,
+  duplicateWorkflowNode,
+} from "../features/workflow/workflowNodeFactory";
+import { WorkflowStudioHeader } from "../features/workflow/WorkflowStudioHeader";
+import { WorkflowFailureBanner, WorkflowInspectorDrawer } from "../features/workflow/WorkflowInspectorDrawer";
+import { useWorkflowPipelineRunner } from "../features/workflow/useWorkflowPipelineRunner";
+import { useWorkflowCatalog } from "../features/workflow/useWorkflowCatalog";
 
 export type { AcpWorkflowStudioProps };
 
@@ -95,13 +62,6 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
   onSendToChat,
 }) => {
   const { fitView } = useReactFlow();
-  const [agents, setAgents] = useState<AcpAgentStatus[]>([]);
-  const [availableModels, setAvailableModels] = useState<AcpModelOption[]>([]);
-  const [availableTools, setAvailableTools] = useState<AcpToolOption[]>([]);
-  const [defaultModel, setDefaultModel] = useState<string>("");
-  const [hints, setHints] = useState<WorkspaceHints>({ workspaceRoot: "", scripts: [], dirs: [""] });
-  const [workflows, setWorkflows] = useState<AcpWorkflowDefinition[]>([]);
-  const [runHistory, setRunHistory] = useState<AcpPipelineRunReport[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [pinnedOutputs, setPinnedOutputs] = useState<Record<string, string>>({});
   const [pinnedStructuredOutputs, setPinnedStructuredOutputs] = useState<Record<string, Record<string, unknown>>>({});
@@ -110,23 +70,8 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
     name: "自定义多 Harness 编排",
     description: "",
     nodes: [
-      {
-        id: "start",
-        name: "开始输入",
-        kind: "start",
-        agent: "dancoder",
-        dependsOn: [],
-        promptTemplate: "",
-      },
-      {
-        id: "design",
-        name: "方案设计",
-        kind: "agent",
-        agent: "dancoder",
-        permissionMode: "readonly",
-        dependsOn: ["start"],
-        promptTemplate: "请针对目标输出技术方案：\n\n{{goal}}",
-      },
+      { id: "start", name: "开始输入", kind: "start", agent: "dancoder", dependsOn: [], promptTemplate: "" },
+      { id: "design", name: "方案设计", kind: "agent", agent: "dancoder", permissionMode: "readonly", dependsOn: ["start"], promptTemplate: "请针对目标输出技术方案：\n\n{{goal}}" },
     ],
   });
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>("design");
@@ -137,140 +82,42 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
   const [showAdvancedNodes, setShowAdvancedNodes] = useState(false);
   const [nextStepMenuOpen, setNextStepMenuOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
-
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [aiPrompt, setAiPrompt] = useState("");
-  const [generating, setGenerating] = useState(false);
   const [addDockMenuOpen, setAddDockMenuOpen] = useState(false);
   const [formInputs, setFormInputs] = useState<Record<string, string>>({});
   const [attachedFiles, setAttachedFiles] = useState<string[]>([]);
-  const [uploadingFile, setUploadingFile] = useState(false);
-
-  const uploadWorkflowFile = useCallback(async (file: File): Promise<string | null> => {
-    if (file.size > 15 * 1024 * 1024) {
-      toast.error(`文件「${file.name}」超过 15 MB 上限`);
-      return null;
-    }
-    setUploadingFile(true);
-    try {
-      const dataBase64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result ?? ""));
-        reader.onerror = () => reject(new Error("读取本地文件失败"));
-        reader.readAsDataURL(file);
-      });
-      const res = await fetch("/api/acp/upload", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: file.name,
-          mimeType: file.type || "application/octet-stream",
-          dataBase64,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok || !data.path) {
-        toast.error(data.error || "文件上传失败");
-        return null;
-      }
-      toast.success(`已上传到工作区：${data.path}`);
-      return String(data.path);
-    } catch (err) {
-      toast.error((err as Error).message || "文件上传失败");
-      return null;
-    } finally {
-      setUploadingFile(false);
-    }
-  }, []);
-
   const [goal, setGoal] = useState("");
   const [mockUpstream, setMockUpstream] = useState("");
-  const [running, setRunning] = useState(false);
-  const [testingNodeId, setTestingNodeId] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [confirmDeleteWf, setConfirmDeleteWf] = useState(false);
-
-  const [liveStates, setLiveStates] = useState<Record<string, LiveNodeState>>({});
-  const [liveProgress, setLiveProgress] = useState<Record<string, string>>({});
-  const [liveProgressLogs, setLiveProgressLogs] = useState<Record<string, string[]>>({});
-  const [liveResults, setLiveResults] = useState<Record<string, AcpNodeRunResult>>({});
-  const [lastRunReport, setLastRunReport] = useState<AcpPipelineRunReport | null>(null);
-  const [resultDrawerOpen, setResultDrawerOpen] = useState(false);
   const [outputViewMode, setOutputViewMode] = useState<"markdown" | "raw">("markdown");
   const [showRenderedInput, setShowRenderedInput] = useState(false);
-  const [pendingApproval, setPendingApproval] = useState<PendingApprovalState | null>(null);
-  const [approvalNote, setApprovalNote] = useState("");
-  const [resolvingApproval, setResolvingApproval] = useState(false);
-
-  const runAbortRef = useRef<AbortController | null>(null);
   const [rfNodes, setRfNodes, onNodesChange] = useNodesState<Node<AcpFlowNodeData>>([]);
+
+  const resetVisualsRef = React.useRef<() => void>(() => {});
+  const catalog = useWorkflowCatalog({
+    initialWorkflowId,
+    onConsumedInitialWorkflow,
+    draft,
+    setDraft,
+    setSelectedNodeId,
+    resetRunVisuals: () => resetVisualsRef.current(),
+    fitView,
+  });
+  const { agents, availableModels, availableTools, defaultModel, hints, workflows, runHistory, generating, saving, confirmDeleteWf, setConfirmDeleteWf, loadRunHistory } = catalog;
+
+  const runner = useWorkflowPipelineRunner({
+    draft, goal, setGoal, formInputs, setFormInputs, attachedFiles, pinnedOutputs,
+    pinnedStructuredOutputs, mockUpstream, setSelectedNodeId, setInspectorTab,
+    setPreviewOpen, setHistoryOpen, loadRunHistory,
+  });
+  resetVisualsRef.current = runner.resetRunVisuals;
 
   useEscapeKey(aiModalOpen, () => setAiModalOpen(false));
   useEscapeKey(addDockMenuOpen, () => setAddDockMenuOpen(false));
   useEscapeKey(historyOpen, () => setHistoryOpen(false));
-  useEscapeKey(resultDrawerOpen, () => setResultDrawerOpen(false));
+  useEscapeKey(runner.resultDrawerOpen, () => runner.setResultDrawerOpen(false));
   useEscapeKey(previewOpen, () => setPreviewOpen(false));
 
-  const loadRunHistory = useCallback(async () => {
-    try {
-      const r = await fetch("/api/acp/runs");
-      const d = (await r.json()) as { runs?: AcpPipelineRunReport[] };
-      if (Array.isArray(d.runs)) setRunHistory(d.runs);
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  const loadAll = useCallback(async () => {
-    try {
-      const [agRes, wfRes, hintRes] = await Promise.all([
-        fetch("/api/acp/agents").then((r) => r.json()),
-        fetch("/api/acp/workflows").then((r) => r.json()),
-        fetch("/api/acp/workspace-hints").then((r) => r.json()).catch(() => ({ scripts: [], dirs: [""] })),
-      ]);
-      const agList = Array.isArray(agRes.agents) ? (agRes.agents as AcpAgentStatus[]) : [];
-      const modelList = Array.isArray(agRes.models) ? (agRes.models as AcpModelOption[]) : [];
-      const toolList = Array.isArray(agRes.tools) ? (agRes.tools as AcpToolOption[]) : [];
-      const wfList = Array.isArray(wfRes.workflows) ? (wfRes.workflows as AcpWorkflowDefinition[]) : [];
-      setAgents(agList);
-      setAvailableModels(modelList);
-      setAvailableTools(toolList);
-      setDefaultModel(typeof agRes.defaultModel === "string" ? agRes.defaultModel : "");
-      setHints({
-        workspaceRoot: typeof hintRes.workspaceRoot === "string" ? hintRes.workspaceRoot : "",
-        scripts: Array.isArray(hintRes.scripts) ? hintRes.scripts : [],
-        dirs: Array.isArray(hintRes.dirs) ? hintRes.dirs : [""],
-      });
-      setWorkflows(wfList);
-      void loadRunHistory();
-      if (wfList.length > 0) {
-        setDraft((prev) => {
-          const wanted = initialWorkflowId ? wfList.find((w) => w.id === initialWorkflowId) : undefined;
-          if (wanted) {
-            setSelectedNodeId(wanted.nodes[0]?.id ?? null);
-            onConsumedInitialWorkflow?.();
-            return wanted;
-          }
-          const matched = wfList.find((w) => w.id === prev.id);
-          if (matched) return matched;
-          const first = wfList[0];
-          setSelectedNodeId(first.nodes[0]?.id ?? null);
-          return first;
-        });
-      }
-    } catch {
-      toast.error("加载 ACP 工作流配置失败");
-    }
-  }, [initialWorkflowId]);
-
-  useEffect(() => {
-    void loadAll();
-    return () => {
-      runAbortRef.current?.abort();
-    };
-  }, [loadAll]);
-
-  // Jump directly to requested workflow when navigated from Chat "去画布编辑" (consume once so later saves don't yank back)
   useEffect(() => {
     if (!initialWorkflowId || workflows.length === 0) return;
     const target = workflows.find((w) => w.id === initialWorkflowId);
@@ -282,16 +129,11 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
     setPinnedOutputs({});
     setPinnedStructuredOutputs({});
     setTimeout(() => void fitView({ padding: 0.2, duration: 240 }), 40);
-  }, [initialWorkflowId, workflows, onConsumedInitialWorkflow]);
+  }, [initialWorkflowId, workflows, onConsumedInitialWorkflow, draft.id, fitView]);
 
-  // Sync default values of Start node inputSchema into formInputs
   const startFields = useMemo<AcpStartInputField[]>(() => {
     const out: AcpStartInputField[] = [];
-    for (const n of draft.nodes) {
-      if (n.kind === "start" && Array.isArray(n.inputSchema)) {
-        out.push(...n.inputSchema);
-      }
-    }
+    for (const n of draft.nodes) if (n.kind === "start" && Array.isArray(n.inputSchema)) out.push(...n.inputSchema);
     return out;
   }, [draft.nodes]);
 
@@ -299,156 +141,23 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
     if (startFields.length === 0) return;
     setFormInputs((prev) => {
       const next = { ...prev };
-      for (const f of startFields) {
-        if (f.key && next[f.key] === undefined && f.defaultValue !== undefined) {
-          next[f.key] = f.defaultValue;
-        }
-      }
+      for (const f of startFields) if (f.key && next[f.key] === undefined && f.defaultValue !== undefined) next[f.key] = f.defaultValue;
       return next;
     });
   }, [startFields]);
 
-  const autoLayout = useMemo(
-    () => computeDagLayout(draft.nodes, { nodeWidth: NODE_WIDTH, nodeHeight: NODE_HEIGHT, gapX: 96, gapY: 48 }),
-    [draft.nodes],
-  );
+  const autoLayout = useMemo(() => computeDagLayout(draft.nodes, { nodeWidth: NODE_WIDTH, nodeHeight: NODE_HEIGHT, gapX: 96, gapY: 48 }), [draft.nodes]);
+  const selectedNode = useMemo(() => (selectedNodeId ? draft.nodes.find((n) => n.id === selectedNodeId) ?? null : null), [draft.nodes, selectedNodeId]);
+  const agentMap = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
 
-  const selectedNode = useMemo(
-    () => (selectedNodeId ? draft.nodes.find((n) => n.id === selectedNodeId) ?? null : null),
-    [draft.nodes, selectedNodeId],
-  );
-
-  const agentMap = useMemo(() => {
-    const m = new Map<string, AcpAgentStatus>();
-    for (const a of agents) m.set(a.id, a);
-    return m;
-  }, [agents]);
+  const handleUpdateNode = useCallback((nodeId: string, patch: Partial<AcpWorkflowNode>) => {
+    setDraft((prev) => ({ ...prev, nodes: prev.nodes.map((n) => (n.id === nodeId ? { ...n, ...patch } : n)) }));
+  }, []);
 
   const handleCreateNode = useCallback((kind: WorkflowNodeKind, parentId?: string) => {
     setDraft((prev) => {
-      const idx = prev.nodes.length + 1;
-      const prefix =
-        kind === "shell"
-          ? "cmd"
-          : kind === "approval"
-            ? "approve"
-            : kind === "condition"
-              ? "if"
-              : kind === "loop"
-                ? "loop"
-                : kind === "merge"
-                  ? "merge"
-                  : kind === "start"
-                    ? "start"
-                    : kind === "end"
-                      ? "end"
-                      : "node";
-      let nextId = `${prefix}_${idx}`;
-      const existingIds = new Set(prev.nodes.map((n) => n.id));
-      while (existingIds.has(nextId)) nextId = `${prefix}_${idx}_${Math.random().toString(36).slice(2, 4)}`;
-
-      const parent = parentId ? prev.nodes.find((n) => n.id === parentId) : undefined;
-      const basePos = parent?.position
-        ? { x: parent.position.x + NODE_WIDTH + 96, y: parent.position.y }
-        : undefined;
-
-      const defaults: Record<WorkflowNodeKind, Partial<AcpWorkflowNode>> = {
-        start: { name: "开始 / 入参", agent: "dancoder", promptTemplate: "", inputSchema: [] },
-        agent: {
-          name: `AI 节点 ${idx}`,
-          agent: "dancoder",
-          permissionMode: "workspace-write",
-          promptTemplate: parentId
-            ? `请基于上游产出继续推进目标：\n\n[原始目标]\n{{goal}}\n\n[上游产出]\n{{node.${parentId}.output}}`
-            : "请完成以下目标：\n\n{{goal}}",
-        },
-        loop: {
-          name: `自愈循环 ${idx}`,
-          agent: "dancoder",
-          permissionMode: "workspace-write",
-          loopMaxIterations: 3,
-          loopVerifyCommand: "npm test",
-          promptTemplate:
-            "请完成编码实现。若为第 {{loop.iteration}} 轮修复，请先解决上次验证报错：\n\n{{loop.last_error}}\n\n[目标]\n{{goal}}",
-        },
-        shell: {
-          name: `Shell 命令 ${idx}`,
-          agent: "dancoder",
-          shellCommand: "npm test",
-          promptTemplate: "",
-          timeoutMs: 120_000,
-        },
-        approval: {
-          name: `人工确认 ${idx}`,
-          agent: "dancoder",
-          promptTemplate: "",
-          approvalPrompt: "请审阅上游节点产出，确认后点击「通过并继续」。",
-        },
-        condition: {
-          name: `条件分支 ${idx}`,
-          agent: "dancoder",
-          promptTemplate: "",
-          conditionMode: "contains",
-          conditionPattern: "PASS",
-        },
-        merge: {
-          name: `合并汇总 ${idx}`,
-          agent: "dancoder",
-          promptTemplate: "",
-          mergeStrategy: "concat",
-        },
-        end: {
-          name: "汇总交付",
-          agent: "dancoder",
-          promptTemplate: "# 执行结果汇总\n\n目标：{{goal}}\n\n{{prev_output}}",
-        },
-        tool: {
-          name: `工具调用 ${idx}`,
-          agent: "dancoder",
-          promptTemplate: "",
-          toolName: "codebase_search",
-          toolArgsJson: '{\n  "query": "{{goal}}"\n}',
-        },
-        review: {
-          name: `对抗代码审查 ${idx}`,
-          agent: "dancoder",
-          promptTemplate: "",
-          reviewStaged: false,
-        },
-        iteration: {
-          name: `批量迭代 ${idx}`,
-          agent: "dancoder",
-          permissionMode: "readonly",
-          iterationSplit: "lines",
-          iterationConcurrency: 3,
-          iterationMaxItems: 10,
-          promptTemplate: "请针对第 {{iter.index}} 项条目完成分析与处理：\n\n{{iter.item}}",
-        },
-        image_gen: {
-          name: `图片生成 ${idx}`,
-          agent: "dancoder",
-          imageSize: "1024x1024",
-          imageOutputPath: "",
-          promptTemplate: "{{prev_output}}",
-        },
-        http: {
-          name: `HTTP 通知 ${idx}`,
-          agent: "dancoder",
-          httpMethod: "POST",
-          httpUrl: "",
-          httpBodyTemplate: '{\n  "msg_type": "text",\n  "content": { "text": "{{prev_output}}" }\n}',
-          promptTemplate: "",
-        },
-      };
-
-      const newNode: AcpWorkflowNode = {
-        id: nextId,
-        kind,
-        dependsOn: kind === "start" ? [] : parentId ? [parentId] : [],
-        position: basePos,
-        ...(defaults[kind] as Pick<AcpWorkflowNode, "name" | "agent" | "promptTemplate">),
-      };
-      setSelectedNodeId(nextId);
+      const newNode = createNewWorkflowNode(prev.nodes, kind, parentId);
+      setSelectedNodeId(newNode.id);
       setInspectorTab("settings");
       return { ...prev, nodes: [...prev.nodes, newNode] };
     });
@@ -456,27 +165,9 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
 
   const handleAddParallelBranch = useCallback((siblingId: string) => {
     setDraft((prev) => {
-      const sibling = prev.nodes.find((n) => n.id === siblingId);
-      if (!sibling) return prev;
-      const idx = prev.nodes.length + 1;
-      let nextId = `parallel_${idx}`;
-      const existing = new Set(prev.nodes.map((n) => n.id));
-      while (existing.has(nextId)) nextId = `parallel_${idx}_${Math.random().toString(36).slice(2, 4)}`;
-
-      const newNode: AcpWorkflowNode = {
-        id: nextId,
-        name: `并行分支 ${idx}`,
-        kind: "agent",
-        agent: "dancoder",
-        permissionMode: sibling.permissionMode ?? "readonly",
-        dependsOn: [...(sibling.dependsOn ?? [])],
-        dependsOnBranches: sibling.dependsOnBranches ? { ...sibling.dependsOnBranches } : undefined,
-        promptTemplate: "请与同级节点并行完成独立视角分析或任务：\n\n[目标]\n{{goal}}\n\n[上游]\n{{prev_output}}",
-        position: sibling.position
-          ? { x: sibling.position.x, y: sibling.position.y + NODE_HEIGHT + 44 }
-          : undefined,
-      };
-      setSelectedNodeId(nextId);
+      const newNode = createParallelBranchNode(prev.nodes, siblingId);
+      if (!newNode) return prev;
+      setSelectedNodeId(newNode.id);
       setInspectorTab("settings");
       toast.success("已添加同波次并行分支节点");
       return { ...prev, nodes: [...prev.nodes, newNode] };
@@ -485,178 +176,49 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
 
   const handleDuplicateNode = useCallback((nodeId: string) => {
     setDraft((prev) => {
-      const src = prev.nodes.find((n) => n.id === nodeId);
-      if (!src) return prev;
-      let nextId = `${src.id}_copy`;
-      const existing = new Set(prev.nodes.map((n) => n.id));
-      let n = 2;
-      while (existing.has(nextId)) nextId = `${src.id}_copy_${n++}`;
-      const copy: AcpWorkflowNode = {
-        ...JSON.parse(JSON.stringify(src)),
-        id: nextId,
-        name: `${src.name} (副本)`,
-        position: src.position ? { x: src.position.x + 32, y: src.position.y + 44 } : undefined,
-      };
-      setSelectedNodeId(nextId);
+      const copy = duplicateWorkflowNode(prev.nodes, nodeId);
+      if (!copy) return prev;
+      setSelectedNodeId(copy.id);
       return { ...prev, nodes: [...prev.nodes, copy] };
     });
   }, []);
 
   const handleDeleteNode = useCallback((nodeId: string) => {
     setDraft((prev) => {
-      if (prev.nodes.length <= 1) {
-        toast.error("编排图至少保留 1 个节点");
-        return prev;
-      }
+      if (prev.nodes.length <= 1) { toast.error("编排图至少保留 1 个节点"); return prev; }
       const nextNodes = prev.nodes
         .filter((n) => n.id !== nodeId)
         .map((n) => {
           const nextBranches = n.dependsOnBranches ? { ...n.dependsOnBranches } : undefined;
           if (nextBranches) delete nextBranches[nodeId];
-          return {
-            ...n,
-            dependsOn: (n.dependsOn ?? []).filter((d) => d !== nodeId),
-            dependsOnBranches: nextBranches,
-            ...(n.loopbackTargetNodeId === nodeId ? { loopbackTargetNodeId: undefined } : {}),
-          };
+          return { ...n, dependsOn: (n.dependsOn ?? []).filter((d) => d !== nodeId), dependsOnBranches: nextBranches, ...(n.loopbackTargetNodeId === nodeId ? { loopbackTargetNodeId: undefined } : {}) };
         });
       setSelectedNodeId((cur) => (cur === nodeId ? nextNodes[0]?.id ?? null : cur));
       return { ...prev, nodes: nextNodes };
     });
   }, []);
 
-  const handleTestNode = useCallback(
-    async (nodeId: string, overrides?: { mockUpstreamByNode?: Record<string, string>; mockStructuredByNode?: Record<string, Record<string, unknown>> }) => {
-      const targetNode = draft.nodes.find((n) => n.id === nodeId);
-      if (!targetNode || testingNodeId) return;
-      setSelectedNodeId(nodeId);
-      setTestingNodeId(nodeId);
-      setLiveStates((prev) => ({ ...prev, [nodeId]: "running" }));
-      try {
-        const res = await fetch("/api/acp/node/test", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            node: targetNode,
-            goal: goal.trim() || "单步试跑测试目标",
-            inputs: formInputs,
-            mockUpstream: mockUpstream.trim() || undefined, ...(overrides ?? {}),
-          }),
-        });
-        const data = (await res.json()) as { ok?: boolean; result?: AcpNodeRunResult; error?: string };
-        if (data.result) {
-          setLiveStates((prev) => ({ ...prev, [nodeId]: data.result!.status }));
-          setLiveResults((prev) => ({ ...prev, [nodeId]: data.result! }));
-          setInspectorTab("last_run");
-          if (data.result.status === "done") toast.success(`节点「${targetNode.name}」试跑成功`);
-          else toast.error(`节点试跑失败：${data.result.error || "未知错误"}`);
-        } else {
-          setLiveStates((prev) => ({ ...prev, [nodeId]: "error" }));
-          toast.error(data.error || "单步试跑失败");
-        }
-      } catch (err) {
-        setLiveStates((prev) => ({ ...prev, [nodeId]: "error" }));
-        toast.error(`试跑失败：${(err as Error).message}`);
-      } finally {
-        setTestingNodeId(null);
-      }
-    },
-    [draft.nodes, goal, formInputs, mockUpstream, testingNodeId],
-  );
-
-  const handleRunPipelineRef = useRef<
-    (
-      overridePinned?: Record<string, string>,
-      overrideParams?: {
-        goal?: string;
-        inputs?: Record<string, string>;
-        resumeFromRunId?: string;
-        rerunFromNodeId?: string;
-        pinnedStructuredOutputs?: Record<string, Record<string, unknown>>;
-      },
-    ) => Promise<void>
-  >(async () => {});
-
-  const handleResumeFromNode = useCallback(
-    (startNodeId: string) => {
-      if (!lastRunReport?.runId) {
-        toast.error("请先选择可验证的历史运行报告，单步测试结果不能用于续跑。");
-        return;
-      }
-      // The server verifies the persisted report; liveResults also contains unrelated node tests.
-      void handleRunPipelineRef.current({}, { resumeFromRunId: lastRunReport.runId, rerunFromNodeId: startNodeId });
-    },
-    [lastRunReport],
-  );
-
-  // Sync draft & live states into React Flow without breaking 60fps drag
   useEffect(() => {
-    setRfNodes((prevRfNodes) => {
-      const prevMap = new Map(prevRfNodes.map((n) => [n.id, n]));
-      return draft.nodes.map((node) => {
-        const existing = prevMap.get(node.id);
-        const fallbackPos = autoLayout.positions[node.id] ?? { x: 40, y: 40 };
-        const pos = node.position ?? existing?.position ?? { x: fallbackPos.x, y: fallbackPos.y };
-        const ag = agentMap.get(node.agent);
-        const res = liveResults[node.id];
-        const liveState: LiveNodeState = liveStates[node.id] ?? (res ? res.status : "idle");
-        const kind: WorkflowNodeKind = node.kind ?? "agent";
-
-        return {
-          id: node.id,
-          type: "acpRich",
-          position: pos,
-          selected: selectedNodeId === node.id,
-          data: {
-            nodeId: node.id,
-            name: node.name,
-            kind,
-            agent: node.agent,
-            modelLabel: node.model ? node.model : undefined,
-            available: ag ? ag.available : true,
-            liveState,
-            liveProgressText: liveProgress[node.id],
-            branchResult: res?.branchResult, durationMs: res?.durationMs, output: res?.output,
-            worktreePath: res?.worktreePath, worktreeBranch: res?.worktreeBranch, contractOutcome: res?.contractOutcome, stuckReason: res?.stuckReason,
-            previewText: getNodePreviewText(node),
-            ioBinding:
-              node.kind === "condition" && node.conditionVariable
-                ? { label: "判断", token: node.conditionVariable }
-                : node.kind === "end" && node.contextVariable
-                  ? { label: "回复", token: node.contextVariable }
-                  : (node.kind === "agent" || node.kind === "loop" || !node.kind) && node.contextVariable
-                    ? { label: "上下文", token: node.contextVariable }
-                    : undefined,
-            permissionMode: node.permissionMode,
-            retries: node.retries,
-            isPinned: Object.prototype.hasOwnProperty.call(pinnedOutputs, node.id),
-            onQuickAddChild: (pid, k) => handleCreateNode(k, pid),
-            onQuickAddParallel: handleAddParallelBranch,
-            onQuickResumeFrom: handleResumeFromNode,
-            onQuickTest: (nid) => void handleTestNode(nid),
-            onQuickDuplicate: handleDuplicateNode,
-            onQuickDelete: handleDeleteNode,
-          },
-        };
-      });
-    });
-  }, [
-    draft.nodes,
-    autoLayout,
-    agentMap,
-    liveStates,
-    liveProgress,
-    liveResults,
-    pinnedOutputs,
-    selectedNodeId,
-    setRfNodes,
-    handleCreateNode,
-    handleAddParallelBranch,
-    handleResumeFromNode,
-    handleTestNode,
-    handleDuplicateNode,
-    handleDeleteNode,
-  ]);
+    setRfNodes((prevRfNodes) =>
+      buildWorkflowRfNodes({
+        nodes: draft.nodes,
+        prevRfNodes,
+        autoLayoutPositions: autoLayout.positions,
+        agentMap,
+        liveStates: runner.liveStates,
+        liveProgress: runner.liveProgress,
+        liveResults: runner.liveResults,
+        pinnedOutputs,
+        selectedNodeId,
+        onQuickAddChild: (pid, k) => handleCreateNode(k, pid),
+        onQuickAddParallel: handleAddParallelBranch,
+        onQuickResumeFrom: runner.handleResumeFromNode,
+        onQuickTest: (nid) => void runner.handleTestNode(nid),
+        onQuickDuplicate: handleDuplicateNode,
+        onQuickDelete: handleDeleteNode,
+      }),
+    );
+  }, [draft.nodes, autoLayout, agentMap, runner.liveStates, runner.liveProgress, runner.liveResults, pinnedOutputs, selectedNodeId, setRfNodes, handleCreateNode, handleAddParallelBranch, runner.handleResumeFromNode, runner.handleTestNode, handleDuplicateNode, handleDeleteNode]);
 
   const handleDeleteEdgePair = useCallback((source: string, target: string) => {
     setDraft((prev) => ({
@@ -665,96 +227,23 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
         if (n.id !== target) return n;
         const nextBranches = n.dependsOnBranches ? { ...n.dependsOnBranches } : undefined;
         if (nextBranches) delete nextBranches[source];
-        return {
-          ...n,
-          dependsOn: (n.dependsOn ?? []).filter((d) => d !== source),
-          dependsOnBranches: nextBranches,
-        };
+        return { ...n, dependsOn: (n.dependsOn ?? []).filter((d) => d !== source), dependsOnBranches: nextBranches };
       }),
     }));
   }, []);
 
-  const flowEdges = useMemo<Edge<DeletableEdgeData>[]>(() => {
-    const nodeById = new Map(draft.nodes.map((n) => [n.id, n]));
-    const edges: Edge<DeletableEdgeData>[] = [];
-    for (const node of draft.nodes) {
-      const targetState = liveStates[node.id] ?? liveResults[node.id]?.status ?? "idle";
-      for (const depId of node.dependsOn ?? []) {
-        const srcNode = nodeById.get(depId);
-        const srcState = liveStates[depId] ?? liveResults[depId]?.status ?? "idle";
-        const isCondSrc = srcNode?.kind === "condition";
-        const branch = isCondSrc ? node.dependsOnBranches?.[depId] ?? "true" : undefined;
-        const isActiveFlow = targetState === "running" || targetState === "waiting_approval";
-        const isCompletedFlow = srcState === "done" && targetState === "done";
-        const isIncomingToSelected = Boolean(selectedNodeId) && node.id === selectedNodeId;
-        const isOutgoingFromSelected = Boolean(selectedNodeId) && depId === selectedNodeId;
-        const isRelatedToSelected = isIncomingToSelected || isOutgoingFromSelected;
-        const strokeColor = isActiveFlow
-          ? "#2563eb"
-          : isIncomingToSelected
-            ? "#2563eb"
-            : isOutgoingFromSelected
-              ? "#059669"
-              : isCompletedFlow
-                ? "#10b981"
-                : branch === "true"
-                  ? "#10b981"
-                  : branch === "false"
-                    ? "#f43f5e"
-                    : "#94a3b8";
-
-        edges.push({
-          id: `${depId}->${node.id}`,
-          type: "deletable",
-          source: depId,
-          sourceHandle: branch,
-          target: node.id,
-          animated: isActiveFlow || isRelatedToSelected,
-          style: {
-            stroke: strokeColor,
-            strokeWidth: isActiveFlow || isRelatedToSelected ? 2.4 : 1.75,
-            opacity: selectedNodeId && !isRelatedToSelected && !isActiveFlow ? 0.42 : 1,
-          },
-          markerEnd: { type: MarkerType.ArrowClosed, color: strokeColor, width: 16, height: 16 },
-          data: {
-            branchLabel: branch === "true" ? "通过" : branch === "false" ? "未通过" : undefined,
-            onDeleteEdge: handleDeleteEdgePair,
-          },
-        });
-      }
-      // Dashed orange loopback edge for condition nodes with bounded cross-node loopback
-      if (node.kind === "condition" && node.loopbackTargetNodeId && nodeById.has(node.loopbackTargetNodeId)) {
-        edges.push({
-          id: `loopback:${node.id}->${node.loopbackTargetNodeId}`,
-          source: node.id,
-          sourceHandle: node.loopbackBranch ?? "false",
-          target: node.loopbackTargetNodeId,
-          type: "deletable",
-          animated: true,
-          style: {
-            stroke: "#ea580c",
-            strokeWidth: 2,
-            strokeDasharray: "6 4",
-          },
-          markerEnd: { type: MarkerType.ArrowClosed, color: "#ea580c", width: 15, height: 15 },
-          data: {
-            branchLabel: `打回≤${node.loopbackMaxRounds ?? 2}轮`,
-            onDeleteEdge: () => handleUpdateNode(node.id, { loopbackTargetNodeId: undefined }),
-          },
-        });
-      }
-    }
-    return edges;
-  }, [draft.nodes, liveStates, liveResults, selectedNodeId, handleDeleteEdgePair]);
-
-  const resetRunVisuals = () => {
-    setLiveStates({});
-    setLiveProgress({});
-    setLiveProgressLogs({});
-    setLiveResults({});
-    setPendingApproval(null);
-    setApprovalNote("");
-  };
+  const flowEdges = useMemo(
+    () =>
+      buildWorkflowFlowEdges({
+        nodes: draft.nodes,
+        liveStates: runner.liveStates,
+        liveResults: runner.liveResults,
+        selectedNodeId,
+        onDeleteEdgePair: handleDeleteEdgePair,
+        onClearLoopback: (nid) => handleUpdateNode(nid, { loopbackTargetNodeId: undefined }),
+      }),
+    [draft.nodes, runner.liveStates, runner.liveResults, selectedNodeId, handleDeleteEdgePair, handleUpdateNode],
+  );
 
   const handleSelectWorkflow = (wfId: string) => {
     const found = workflows.find((w) => w.id === wfId);
@@ -762,69 +251,25 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
     setDraft(JSON.parse(JSON.stringify(found)) as AcpWorkflowDefinition);
     setSelectedNodeId(found.nodes[0]?.id ?? null);
     setPinnedOutputs({});
-    resetRunVisuals();
+    runner.resetRunVisuals();
     setConfirmDeleteWf(false);
     setTimeout(() => void fitView({ padding: 0.2, duration: 240 }), 40);
   };
 
   const handleCreateBlank = () => {
     setPinnedOutputs({});
-    const newId = `workflow-${Date.now().toString(36).slice(-4)}`;
-    setDraft({
-      id: newId,
-      name: "新建多 Harness 编排",
-      description: "",
-      builtin: false,
-      nodes: [
-        { id: "start", name: "开始 / 入参", kind: "start", agent: "dancoder", dependsOn: [], promptTemplate: "" },
-        {
-          id: "step_1",
-          name: "AI 执行节点",
-          kind: "agent",
-          agent: "dancoder",
-          permissionMode: "workspace-write",
-          dependsOn: ["start"],
-          promptTemplate: "请完成以下任务：\n\n{{goal}}",
-        },
-        {
-          id: "end",
-          name: "汇总交付",
-          kind: "end",
-          agent: "dancoder",
-          dependsOn: ["step_1"],
-          promptTemplate: "{{prev_output}}",
-        },
-      ],
-    });
+    setDraft(buildBlankWorkflowDefinition());
     setSelectedNodeId("step_1");
     setInspectorTab("settings");
-    resetRunVisuals();
+    runner.resetRunVisuals();
     setConfirmDeleteWf(false);
     setTimeout(() => void fitView({ padding: 0.24, duration: 220 }), 40);
   };
 
   const handleAutoArrange = () => {
-    const fresh = computeDagLayout(draft.nodes, {
-      nodeWidth: NODE_WIDTH,
-      nodeHeight: NODE_HEIGHT,
-      gapX: 96,
-      gapY: 48,
-    });
-    setDraft((prev) => ({
-      ...prev,
-      nodes: prev.nodes.map((n) => {
-        const p = fresh.positions[n.id];
-        return p ? { ...n, position: { x: p.x, y: p.y } } : n;
-      }),
-    }));
+    const fresh = computeDagLayout(draft.nodes, { nodeWidth: NODE_WIDTH, nodeHeight: NODE_HEIGHT, gapX: 96, gapY: 48 });
+    setDraft((prev) => ({ ...prev, nodes: prev.nodes.map((n) => (fresh.positions[n.id] ? { ...n, position: { x: fresh.positions[n.id]!.x, y: fresh.positions[n.id]!.y } } : n)) }));
     setTimeout(() => void fitView({ padding: 0.2, duration: 260 }), 30);
-  };
-
-  const handleUpdateNode = (nodeId: string, patch: Partial<AcpWorkflowNode>) => {
-    setDraft((prev) => ({
-      ...prev,
-      nodes: prev.nodes.map((n) => (n.id === nodeId ? { ...n, ...patch } : n)),
-    }));
   };
 
   const handleToggleDep = (node: AcpWorkflowNode, depId: string) => {
@@ -835,51 +280,31 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
       handleUpdateNode(node.id, { dependsOn: current.filter((d) => d !== depId), dependsOnBranches: nextBranches });
       return;
     }
-    if (wouldCreateDagCycle(draft.nodes, node.id, depId)) {
-      toast.error("该依赖会形成环路，已阻止（循环逻辑请使用 Loop 节点）");
-      return;
-    }
+    if (wouldCreateDagCycle(draft.nodes, node.id, depId)) { toast.error("该依赖会形成环路，已阻止（循环逻辑请使用 Loop 节点）"); return; }
     handleUpdateNode(node.id, { dependsOn: [...current, depId] });
   };
 
-  const handleIsValidConnection = useCallback(
-    (conn: Edge | Connection) => {
-      if (!conn.source || !conn.target || conn.source === conn.target) return false;
-      return !wouldCreateDagCycle(draft.nodes, conn.target, conn.source);
-    },
-    [draft.nodes],
-  );
+  const handleIsValidConnection = useCallback((conn: Edge | Connection) => Boolean(conn.source && conn.target && conn.source !== conn.target && !wouldCreateDagCycle(draft.nodes, conn.target, conn.source)), [draft.nodes]);
 
-  const handleConnect = useCallback(
-    (conn: Connection) => {
-      if (!conn.source || !conn.target) return;
-      if (wouldCreateDagCycle(draft.nodes, conn.target, conn.source)) {
-        toast.error("连接会形成环路，已阻止（循环逻辑请使用自愈 Loop 节点）");
-        return;
-      }
-      const branch: "true" | "false" | undefined =
-        conn.sourceHandle === "true" || conn.sourceHandle === "false" ? conn.sourceHandle : undefined;
-      setDraft((prev) => ({
-        ...prev,
-        nodes: prev.nodes.map((n): AcpWorkflowNode => {
-          if (n.id !== conn.target) return n;
-          const deps = n.dependsOn ?? [];
-          const nextDeps = deps.includes(conn.source!) ? deps : [...deps, conn.source!];
-          const nextBranches: Record<string, "true" | "false"> | undefined = branch
-            ? { ...(n.dependsOnBranches ?? {}), [conn.source!]: branch }
-            : n.dependsOnBranches;
-          return { ...n, dependsOn: nextDeps, dependsOnBranches: nextBranches };
-        }),
-      }));
-    },
-    [draft.nodes],
-  );
+  const handleConnect = useCallback((conn: Connection) => {
+    if (!conn.source || !conn.target) return;
+    if (wouldCreateDagCycle(draft.nodes, conn.target, conn.source)) { toast.error("连接会形成环路，已阻止（循环逻辑请使用自愈 Loop 节点）"); return; }
+    const branch: "true" | "false" | undefined = conn.sourceHandle === "true" || conn.sourceHandle === "false" ? conn.sourceHandle : undefined;
+    setDraft((prev) => ({
+      ...prev,
+      nodes: prev.nodes.map((n): AcpWorkflowNode => {
+        if (n.id !== conn.target) return n;
+        const deps = n.dependsOn ?? [];
+        const nextDeps = deps.includes(conn.source!) ? deps : [...deps, conn.source!];
+        const nextBranches = branch ? { ...(n.dependsOnBranches ?? {}), [conn.source!]: branch } : n.dependsOnBranches;
+        return { ...n, dependsOn: nextDeps, dependsOnBranches: nextBranches };
+      }),
+    }));
+  }, [draft.nodes]);
 
   const handleEdgesDelete = useCallback((deleted: Edge[]) => {
     if (deleted.length === 0) return;
-    const deletedLoopbackSources = new Set(
-      deleted.filter((e) => e.id.startsWith("loopback:")).map((e) => e.source),
-    );
+    const deletedLoopbackSources = new Set(deleted.filter((e) => e.id.startsWith("loopback:")).map((e) => e.source));
     const normalDeleted = deleted.filter((e) => !e.id.startsWith("loopback:"));
     setDraft((prev) => ({
       ...prev,
@@ -888,690 +313,126 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
         const clearLoopback = deletedLoopbackSources.has(n.id);
         if (toRemove.size === 0 && !clearLoopback) return n;
         const nextBranches = n.dependsOnBranches ? { ...n.dependsOnBranches } : undefined;
-        if (nextBranches) {
-          for (const sid of toRemove) delete nextBranches[sid];
-        }
-        return {
-          ...n,
-          dependsOn: (n.dependsOn ?? []).filter((d) => !toRemove.has(d)),
-          dependsOnBranches: nextBranches,
-          ...(clearLoopback ? { loopbackTargetNodeId: undefined } : {}),
-        };
+        if (nextBranches) for (const sid of toRemove) delete nextBranches[sid];
+        return { ...n, dependsOn: (n.dependsOn ?? []).filter((d) => !toRemove.has(d)), dependsOnBranches: nextBranches, ...(clearLoopback ? { loopbackTargetNodeId: undefined } : {}) };
       }),
     }));
   }, []);
 
   const handleNodeDragStop = useCallback((_ev: unknown, dragged: Node) => {
-    setDraft((prev) => ({
-      ...prev,
-      nodes: prev.nodes.map((n) =>
-        n.id === dragged.id
-          ? { ...n, position: { x: Math.round(dragged.position.x), y: Math.round(dragged.position.y) } }
-          : n,
-      ),
-    }));
+    setDraft((prev) => ({ ...prev, nodes: prev.nodes.map((n) => (n.id === dragged.id ? { ...n, position: { x: Math.round(dragged.position.x), y: Math.round(dragged.position.y) } } : n)) }));
   }, []);
 
-  const handleAiGenerate = async () => {
-    const desc = aiPrompt.trim();
-    if (!desc || generating) return;
-    setGenerating(true);
-    try {
-      const res = await fetch("/api/acp/workflows/generate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ description: desc }),
-      });
-      const data = await res.json();
-      if (!data.ok || !data.workflow) {
-        toast.error(data.error || "AI 生成编排图失败");
-        return;
-      }
-      setDraft(data.workflow as AcpWorkflowDefinition);
-      setSelectedNodeId(data.workflow.nodes?.[0]?.id ?? null);
-      setAiModalOpen(false);
-      resetRunVisuals();
-      toast.success(`已生成 ${data.workflow.nodes.length} 个节点的 DAG 编排图`);
-      setTimeout(() => void fitView({ padding: 0.2, duration: 280 }), 50);
-    } catch (err) {
-      toast.error(`生成失败：${(err as Error).message}`);
-    } finally {
-      setGenerating(false);
-    }
-  };
-
-  const handleSaveWorkflow = async () => {
-    if (saving) return;
-    setSaving(true);
-    try {
-      const res = await fetch("/api/acp/workflows", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(draft),
-      });
-      const data = await res.json();
-      if (!data.ok) {
-        toast.error(data.error || "保存失败");
-        return;
-      }
-      if (Array.isArray(data.workflows)) setWorkflows(data.workflows);
-      if (data.workflow) setDraft(data.workflow);
-      toast.success("编排模板已保存");
-    } catch (err) {
-      toast.error(`保存失败：${(err as Error).message}`);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleDeleteWorkflow = async () => {
-    if (!confirmDeleteWf) {
-      setConfirmDeleteWf(true);
-      return;
-    }
-    setConfirmDeleteWf(false);
-    try {
-      const res = await fetch(`/api/acp/workflows/${encodeURIComponent(draft.id)}`, { method: "DELETE" });
-      const data = await res.json();
-      if (!data.ok) {
-        toast.error(data.error || "删除失败");
-        return;
-      }
-      const nextList = Array.isArray(data.workflows) ? (data.workflows as AcpWorkflowDefinition[]) : [];
-      setWorkflows(nextList);
-      if (nextList[0]) {
-        setDraft(nextList[0]);
-        setSelectedNodeId(nextList[0].nodes[0]?.id ?? null);
-      }
-      toast.success("已删除自定义模板");
-    } catch (err) {
-      toast.error(`删除失败：${(err as Error).message}`);
-    }
-  };
-
-  const handleStopPipeline = () => {
-    runAbortRef.current?.abort();
-    runAbortRef.current = null;
-    setRunning(false);
-    setPendingApproval(null);
-    toast.info("已中止流水线运行");
-  };
-
-  const handleResolveApproval = async (approved: boolean) => {
-    if (!pendingApproval || resolvingApproval) return;
-    setResolvingApproval(true);
-    try {
-      const res = await fetch("/api/acp/pipeline/approve", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          runId: pendingApproval.runId,
-          nodeId: pendingApproval.nodeId,
-          approved,
-          note: approvalNote.trim() || undefined,
-        }),
-      });
-      const data = await res.json();
-      if (data.ok) {
-        toast.success(approved ? "已批准继续执行" : "已驳回并中止下游");
-        setPendingApproval(null);
-        setApprovalNote("");
-      } else {
-        toast.error(data.error || "审批响应失败");
-      }
-    } catch (err) {
-      toast.error(`审批提交失败：${(err as Error).message}`);
-    } finally {
-      setResolvingApproval(false);
-    }
-  };
-
-  const handleRunPipeline = async (
-    overridePinned?: Record<string, string>,
-    overrideParams?: {
-      goal?: string;
-      inputs?: Record<string, string>;
-      resumeFromRunId?: string;
-      rerunFromNodeId?: string;
-      pinnedStructuredOutputs?: Record<string, Record<string, unknown>>;
-      overrideWorkflow?: AcpWorkflowDefinition;
-    },
-  ) => {
-    const activeWf = overrideParams?.overrideWorkflow ?? draft;
-    const effectiveGoal = (overrideParams?.goal ?? goal).trim();
-    const effectiveInputs = overrideParams?.inputs ?? formInputs;
-    if (!effectiveGoal || running) {
-      if (!effectiveGoal) {
-        setPreviewOpen(true);
-        toast.error("请先在右侧「试运行」中输入本次任务目标");
-      }
-      return;
-    }
-    if (overrideParams?.goal !== undefined) setGoal(overrideParams.goal);
-    if (overrideParams?.inputs !== undefined) setFormInputs(overrideParams.inputs);
-    runAbortRef.current?.abort();
-    const ac = new AbortController();
-    runAbortRef.current = ac;
-    setRunning(true);
-    setResultDrawerOpen(false);
-
-    const effectivePinned = overridePinned ?? pinnedOutputs;
-    const effectiveStructuredPinned = overrideParams?.pinnedStructuredOutputs ?? pinnedStructuredOutputs;
-
-    try {
-      const requestRun = (confirmRerun = false) => fetch("/api/acp/pipeline/stream", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          confirmRerun,
-          resumeFromRunId: overrideParams?.resumeFromRunId,
-          rerunFromNodeId: overrideParams?.rerunFromNodeId,
-          workflowId: activeWf.id,
-          workflowName: activeWf.name,
-          goal: effectiveGoal,
-          inputs: effectiveInputs,
-          files: attachedFiles.length > 0 ? attachedFiles : undefined,
-          pinnedOutputs: Object.keys(effectivePinned).length > 0 ? effectivePinned : undefined,
-          pinnedStructuredOutputs:
-            effectiveStructuredPinned && Object.keys(effectiveStructuredPinned).length > 0
-              ? effectiveStructuredPinned
-              : undefined,
-          nodes: activeWf.nodes,
-        }),
-        signal: ac.signal,
-      });
-
-      let res = await requestRun();
-      if (res.status === 409 && overrideParams?.resumeFromRunId) {
-        const confirmed = await confirmResume(res, ac.signal);
-        if (!confirmed || ac.signal.aborted) return;
-        res = await requestRun(true);
-      }
-      if (!res.ok || !res.body) {
-        const errData = await res.json().catch(() => ({}));
-        toast.error(errData.error || "流水线启动失败");
-        return;
-      }
-
-      resetRunVisuals();
-      setLastRunReport(null);
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = "";
-      let finalReport: AcpPipelineRunReport | null = null;
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        let idx = buf.indexOf("\n\n");
-        while (idx !== -1) {
-          const block = buf.slice(0, idx).trim();
-          buf = buf.slice(idx + 2);
-          idx = buf.indexOf("\n\n");
-          const dataLine = block
-            .split("\n")
-            .find((l) => l.startsWith("data:"))
-            ?.slice(5)
-            .trim();
-          if (!dataLine) continue;
-          try {
-            const ev = JSON.parse(dataLine) as {
-              type: string;
-              runId?: string;
-              nodeId?: string;
-              name?: string;
-              message?: string;
-              prompt?: string;
-              upstreamPreview?: string;
-              result?: AcpNodeRunResult;
-              report?: AcpPipelineRunReport;
-              error?: string;
-            };
-            if (ev.type === "node_start" && ev.nodeId) {
-              setLiveStates((prev) => ({ ...prev, [ev.nodeId!]: "running" }));
-            } else if (ev.type === "node_progress" && ev.nodeId && ev.message) {
-              const nid = ev.nodeId;
-              const msg = ev.message;
-              setLiveProgress((prev) => ({ ...prev, [nid]: msg }));
-              setLiveProgressLogs((prev) => {
-                const cur = prev[nid] ?? [];
-                const next = cur.length >= 40 ? [...cur.slice(-39), msg] : [...cur, msg];
-                return { ...prev, [nid]: next };
-              });
-            } else if (ev.type === "node_waiting_approval" && ev.runId && ev.nodeId) {
-              setLiveStates((prev) => ({ ...prev, [ev.nodeId!]: "waiting_approval" }));
-              setPendingApproval({
-                runId: ev.runId,
-                nodeId: ev.nodeId,
-                name: ev.name || ev.nodeId,
-                prompt: ev.prompt || "",
-                upstreamPreview: ev.upstreamPreview || "",
-              });
-            } else if (
-              (ev.type === "node_done" || ev.type === "node_error" || ev.type === "node_skipped") &&
-              ev.result
-            ) {
-              const r = ev.result;
-              setLiveStates((prev) => ({ ...prev, [r.nodeId]: r.status }));
-              setLiveResults((prev) => ({ ...prev, [r.nodeId]: r }));
-              setLiveProgress((prev) => {
-                const copy = { ...prev };
-                delete copy[r.nodeId];
-                return copy;
-              });
-            } else if (ev.type === "pipeline_done" && ev.report) {
-              finalReport = ev.report;
-            } else if (ev.type === "pipeline_error" && ev.error) {
-              toast.error(ev.error);
-            }
-          } catch {
-            // ignore malformed SSE chunk
-          }
-        }
-      }
-
-      if (finalReport) {
-        setLastRunReport(finalReport);
-        if (overrideParams?.resumeFromRunId) toast.info(`本次续跑实际复用 ${finalReport.nodes.filter(n => n.pinned).length} 个节点`);
-        void loadRunHistory();
-        if (finalReport.ok) {
-          toast.success("流水线执行完成，已生成交付结果");
-          setResultDrawerOpen(true);
-        } else {
-          const firstErr = finalReport.nodes.find((n) => n.status === "error");
-          if (firstErr) {
-            setSelectedNodeId(firstErr.nodeId);
-            setInspectorTab("last_run");
-          }
-          toast.error("流水线部分节点失败，已保留上游缓存结果，可直接续跑");
-        }
-      }
-    } catch (err) {
-      if ((err as Error).name !== "AbortError") {
-        toast.error(`运行失败：${(err as Error).message}`);
-      }
-    } finally {
-      if (runAbortRef.current === ac) runAbortRef.current = null;
-      setRunning(false);
-      setPendingApproval(null);
-    }
-  };
-  handleRunPipelineRef.current = handleRunPipeline;
-
-  const handleReplayRun = (rep: AcpPipelineRunReport, openReport = false) => {
-    const nextStates: Record<string, LiveNodeState> = {};
-    const nextResults: Record<string, AcpNodeRunResult> = {};
-    for (const n of rep.nodes) {
-      nextStates[n.nodeId] = n.status;
-      nextResults[n.nodeId] = n;
-    }
-    setLiveStates(nextStates);
-    setLiveResults(nextResults);
-    setLastRunReport(rep);
-    if (rep.goal) setGoal(rep.goal);
-    if (rep.inputs) setFormInputs(rep.inputs);
-    setHistoryOpen(false);
-    if (openReport) {
-      setResultDrawerOpen(true);
-    } else {
-      toast.success(`已回放历史运行（${rep.nodes.length} 节点），可点击节点查看产出、打开交付报告或从此续跑`);
-    }
-  };
-
-  const selectedResult = selectedNode ? liveResults[selectedNode.id] : undefined;
+  const selectedResult = selectedNode ? runner.liveResults[selectedNode.id] : undefined;
   const selectedKind: WorkflowNodeKind = selectedNode?.kind ?? "agent";
-
-  const downstreamNodes = useMemo(() => {
-    if (!selectedNode) return [];
-    return draft.nodes.filter((n) => (n.dependsOn ?? []).includes(selectedNode.id));
-  }, [draft.nodes, selectedNode]);
-
-  const inputKeyRefs = useMemo(() => {
-    const map: Record<string, AcpWorkflowNode[]> = {};
-    for (const n of draft.nodes) {
-      if (n.kind === "start") continue;
-      const blob = [n.promptTemplate, n.shellCommand, n.toolArgsJson, n.loopVerifyCommand, n.approvalPrompt]
-        .filter(Boolean)
-        .join("\n");
-      const matches = blob.matchAll(/\{\{\s*input\.([a-zA-Z0-9_-]+)\s*\}\}/g);
-      const seen = new Set<string>();
-      for (const m of matches) {
-        const key = m[1];
-        if (!key || seen.has(key)) continue;
-        seen.add(key);
-        if (!map[key]) map[key] = [];
-        map[key].push(n);
-      }
-    }
-    return map;
-  }, [draft.nodes]);
-
-  const failedNodes = useMemo(
-    () => Object.values(liveResults).filter((r) => r.status === "error"),
-    [liveResults],
-  );
-  const doneNodesCount = useMemo(
-    () => Object.values(liveResults).filter((r) => r.status === "done").length,
-    [liveResults],
-  );
-
+  const downstreamNodes = useMemo(() => (selectedNode ? draft.nodes.filter((n) => (n.dependsOn ?? []).includes(selectedNode.id)) : []), [draft.nodes, selectedNode]);
+  const inputKeyRefs = useMemo(() => computeInputKeyRefs(draft.nodes), [draft.nodes]);
+  const failedNodes = useMemo(() => Object.values(runner.liveResults).filter((r) => r.status === "error"), [runner.liveResults]);
+  const doneNodesCount = useMemo(() => Object.values(runner.liveResults).filter((r) => r.status === "done").length, [runner.liveResults]);
   const resolvedFinalOutput = useMemo(() => {
-    if (!lastRunReport) return "";
-    if (lastRunReport.finalOutput) return lastRunReport.finalOutput;
-    const endDone = [...lastRunReport.nodes].reverse().find((n) => n.agent === "end" && n.status === "done");
-    const lastDone = [...lastRunReport.nodes].reverse().find((n) => n.status === "done");
+    if (!runner.lastRunReport) return "";
+    if (runner.lastRunReport.finalOutput) return runner.lastRunReport.finalOutput;
+    const endDone = [...runner.lastRunReport.nodes].reverse().find((n) => n.agent === "end" && n.status === "done");
+    const lastDone = [...runner.lastRunReport.nodes].reverse().find((n) => n.status === "done");
     return (endDone ?? lastDone)?.output ?? "";
-  }, [lastRunReport]);
-
-  const resolvedOutputFilePath = useMemo(() => {
-    if (!lastRunReport) return undefined;
-    return [...lastRunReport.nodes].reverse().find((n) => n.outputFilePath)?.outputFilePath;
-  }, [lastRunReport]);
-
-  const availableVars = useMemo(() => {
-    if (!selectedNode) return [];
-    return buildAvailableVariables({
-      selectedKind,
-      allNodes: draft.nodes,
-      selectedNodeId: selectedNode.id,
-      dependsOn: selectedNode.dependsOn ?? [],
-    });
-  }, [selectedNode, selectedKind, draft.nodes]);
-
+  }, [runner.lastRunReport]);
+  const resolvedOutputFilePath = useMemo(() => (runner.lastRunReport ? [...runner.lastRunReport.nodes].reverse().find((n) => n.outputFilePath)?.outputFilePath : undefined), [runner.lastRunReport]);
+  const availableVars = useMemo(() => (selectedNode ? buildAvailableVariables({ selectedKind, allNodes: draft.nodes, selectedNodeId: selectedNode.id, dependsOn: selectedNode.dependsOn ?? [] }) : []), [selectedNode, selectedKind, draft.nodes]);
   const workflowDropdownOptions = useMemo<DropdownOption[]>(() => {
     const opts: DropdownOption[] = [];
-    const exists = workflows.some((w) => w.id === draft.id);
-    if (!exists) {
-      opts.push({
-        value: "__unsaved__",
-        label: `${draft.name || "未命名编排"}（未保存）`,
-        dotClass: "bg-amber-400",
-      });
-    }
-    for (const w of workflows) {
-      opts.push({
-        value: w.id,
-        label: w.name,
-        description: `${w.builtin ? "内置模板" : "自定义"} · ${w.nodes.length} 节点${w.description ? ` · ${w.description}` : ""}`,
-        dotClass: w.builtin ? "bg-indigo-500" : "bg-emerald-500",
-      });
-    }
+    if (!workflows.some((w) => w.id === draft.id)) opts.push({ value: "__unsaved__", label: `${draft.name || "未命名编排"}（未保存）`, dotClass: "bg-amber-400" });
+    for (const w of workflows) opts.push({ value: w.id, label: w.name, description: `${w.builtin ? "内置模板" : "自定义"} · ${w.nodes.length} 节点${w.description ? ` · ${w.description}` : ""}`, dotClass: w.builtin ? "bg-indigo-500" : "bg-emerald-500" });
     return opts;
   }, [workflows, draft.id, draft.name]);
-
   const availableAgentsCount = useMemo(() => agents.filter((a) => a.available).length, [agents]);
 
   return (
     <div className="flex h-full flex-col overflow-hidden bg-[#f8fafc]">
-      {/* Minimal Single Header Bar (48px) — unified Dropdown + compact status pill + breathable right actions */}
-      <div className="flex h-12 shrink-0 items-center justify-between gap-2 border-b border-zinc-200/90 bg-white px-3.5">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-zinc-900 text-white">
-            <Workflow className="h-4 w-4" />
-          </div>
-          <Dropdown
-            searchable
-            maxWidthClass="max-w-[230px]"
-            value={workflows.some((w) => w.id === draft.id) ? draft.id : "__unsaved__"}
-            options={workflowDropdownOptions}
-            onChange={(val) => {
-              if (val && val !== "__unsaved__") handleSelectWorkflow(val);
-            }}
-          />
-          <input
-            type="text"
-            value={draft.name}
-            onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
-            title="点击修改当前工作流名称"
-            className="min-w-[110px] max-w-[210px] flex-1 truncate rounded-lg border border-transparent bg-transparent px-2 py-1 text-[12.5px] font-semibold text-zinc-900 outline-none hover:border-zinc-200 focus:border-zinc-300 focus:bg-white"
-          />
-          {agents.length > 0 && (
-            <span
-              title={agents.map((a) => `${a.available ? "●" : "○"} ${a.id} (${a.name})`).join("\n")}
-              className="hidden shrink-0 items-center gap-1.5 rounded-full border border-zinc-200/80 bg-zinc-50 px-2.5 py-0.5 text-[11px] font-medium text-zinc-600 lg:inline-flex"
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${availableAgentsCount > 0 ? "bg-emerald-500" : "bg-zinc-300"}`}
-              />
-              <span>
-                {availableAgentsCount}/{agents.length} 底座
-              </span>
-            </span>
-          )}
-        </div>
+      <WorkflowStudioHeader
+        draft={draft}
+        workflows={workflows}
+        workflowDropdownOptions={workflowDropdownOptions}
+        agents={agents}
+        availableAgentsCount={availableAgentsCount}
+        previewOpen={previewOpen}
+        running={runner.running}
+        lastRunReport={runner.lastRunReport}
+        resultDrawerOpen={runner.resultDrawerOpen}
+        historyOpen={historyOpen}
+        runHistoryCount={runHistory.length}
+        saving={saving}
+        confirmDeleteWf={confirmDeleteWf}
+        onSelectWorkflow={handleSelectWorkflow}
+        onChangeName={(name) => setDraft((prev) => ({ ...prev, name }))}
+        onTogglePreview={() => { setSelectedNodeId(null); setPreviewOpen((v) => !v); }}
+        onToggleResultDrawer={() => runner.setResultDrawerOpen((v) => !v)}
+        onToggleHistory={() => { setHistoryOpen((v) => !v); void loadRunHistory(); }}
+        onImportWorkflow={(wf) => {
+          setDraft(wf);
+          setSelectedNodeId(wf.nodes[0]?.id ?? null);
+          runner.resetRunVisuals();
+          setTimeout(() => void fitView({ padding: 0.2, duration: 240 }), 40);
+        }}
+        onCreateBlank={handleCreateBlank}
+        onSaveWorkflow={() => void catalog.handleSaveWorkflow()}
+        onDeleteWorkflow={() => void catalog.handleDeleteWorkflow()}
+        onResetConfirmDelete={() => setConfirmDeleteWf(false)}
+      />
 
-        <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedNodeId(null);
-              setPreviewOpen((v) => !v);
-            }}
-            className={`inline-flex items-center gap-1 rounded-lg px-3 py-1 text-[12px] font-medium cursor-pointer transition-colors ${
-              previewOpen
-                ? "border border-emerald-300 bg-emerald-50 text-emerald-700"
-                : "bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs"
-            }`}
-          >
-            {running ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5 fill-current" />}
-            <span>{running ? "运行中..." : "试运行"}</span>
-          </button>
-          {lastRunReport && (
-            <button
-              type="button"
-              onClick={() => setResultDrawerOpen((v) => !v)}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[12px] font-medium cursor-pointer ${
-                resultDrawerOpen
-                  ? "border-emerald-300 bg-emerald-50 text-emerald-700"
-                  : lastRunReport.ok
-                    ? "border-emerald-200 bg-emerald-50/70 text-emerald-700 hover:bg-emerald-50"
-                    : "border-rose-200 bg-rose-50/70 text-rose-700 hover:bg-rose-50"
-              }`}
-            >
-              <FileText className="h-3.5 w-3.5" />
-              <span>结果</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              setHistoryOpen((v) => !v);
-              void loadRunHistory();
-            }}
-            title={`运行历史 (${runHistory.length})`}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[12px] cursor-pointer ${
-              historyOpen
-                ? "border-indigo-300 bg-indigo-50 font-medium text-indigo-700"
-                : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
-            }`}
-          >
-            <History className="h-3.5 w-3.5" />
-            <span>历史 ({runHistory.length})</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              void navigator.clipboard.writeText(JSON.stringify(draft, null, 2));
-              toast.success("已复制当前编排图 JSON 到剪贴板");
-            }}
-            title="导出当前编排图为 JSON"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 cursor-pointer"
-          >
-            <Download className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={async () => {
-              try {
-                const raw = await navigator.clipboard.readText();
-                const parsed = JSON.parse(raw) as AcpWorkflowDefinition;
-                if (!parsed || !Array.isArray(parsed.nodes) || parsed.nodes.length === 0) {
-                  toast.error("剪贴板内容不是有效的编排图 JSON");
-                  return;
-                }
-                setDraft({
-                  id: parsed.id || `imported-${Date.now().toString(36).slice(-4)}`,
-                  name: parsed.name || "导入的编排图",
-                  description: parsed.description || "",
-                  nodes: parsed.nodes,
-                  builtin: false,
-                });
-                setSelectedNodeId(parsed.nodes[0]?.id ?? null);
-                resetRunVisuals();
-                toast.success(`已导入 ${parsed.nodes.length} 个节点的编排图`);
-                setTimeout(() => void fitView({ padding: 0.2, duration: 240 }), 40);
-              } catch {
-                toast.error("请先复制有效的编排图 JSON 到剪贴板再点导入");
-              }
-            }}
-            title="从剪贴板 JSON 导入编排图"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50 cursor-pointer"
-          >
-            <Upload className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={handleCreateBlank}
-            className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[12px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
-          >
-            新建空白
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleSaveWorkflow()}
-            disabled={saving}
-            className="inline-flex items-center gap-1 rounded-lg bg-zinc-900 px-3 py-1 text-[12px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer"
-          >
-            <Save className="h-3.5 w-3.5" />
-            <span>{saving ? "保存中..." : "保存模板"}</span>
-          </button>
-          {!draft.builtin && workflows.some((w) => w.id === draft.id) && (
-            <button
-              type="button"
-              onClick={() => void handleDeleteWorkflow()}
-              onMouseLeave={() => setConfirmDeleteWf(false)}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[12px] cursor-pointer ${
-                confirmDeleteWf
-                  ? "border-rose-300 bg-rose-50 text-rose-700"
-                  : "border-zinc-200 bg-white text-zinc-500 hover:text-rose-600"
-              }`}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span>{confirmDeleteWf ? "确认删除" : "删除"}</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Main Full-Bleed Canvas + Slide-out Inspector */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        {/* Run History Replay Drawer */}
         {historyOpen && (
           <RunHistoryDrawer
             runHistory={runHistory}
             onClose={() => setHistoryOpen(false)}
-            onReplayRun={handleReplayRun}
+            onReplayRun={runner.handleReplayRun}
             onResumeFromCheckpoint={(rep) => {
-              const matchedWf =
-                (rep.workflowId ? workflows.find((w) => w.id === rep.workflowId) : undefined) ??
-                workflows.find((w) => w.name === rep.workflowName);
+              const matchedWf = (rep.workflowId ? workflows.find((w) => w.id === rep.workflowId) : undefined) ?? workflows.find((w) => w.name === rep.workflowName);
               if (matchedWf && matchedWf.id !== draft.id) {
                 setDraft(JSON.parse(JSON.stringify(matchedWf)) as AcpWorkflowDefinition);
                 setSelectedNodeId(matchedWf.nodes[0]?.id ?? null);
               }
               const pinMap: Record<string, string> = {};
               const structMap: Record<string, Record<string, unknown>> = {};
-              for (const n of rep.nodes) {
-                if (n.status === "done") {
-                  pinMap[n.nodeId] = n.output;
-                  if (n.outputs) structMap[n.nodeId] = n.outputs;
-                }
-              }
+              for (const n of rep.nodes) if (n.status === "done") { pinMap[n.nodeId] = n.output; if (n.outputs) structMap[n.nodeId] = n.outputs; }
               setHistoryOpen(false);
               toast.info(`已从历史检查点恢复（复用 ${Object.keys(pinMap).length} 个已完成节点）`);
-              void handleRunPipeline(pinMap, {
-                goal: rep.goal,
-                inputs: rep.inputs ?? {},
-                pinnedStructuredOutputs: structMap,
-                overrideWorkflow: matchedWf,
-              });
+              void runner.handleRunPipeline(pinMap, { goal: rep.goal, inputs: rep.inputs ?? {}, pinnedStructuredOutputs: structMap, overrideWorkflow: matchedWf });
             }}
             onRerunWithInputs={(rep) => {
-              const matchedWf =
-                (rep.workflowId ? workflows.find((w) => w.id === rep.workflowId) : undefined) ??
-                workflows.find((w) => w.name === rep.workflowName);
+              const matchedWf = (rep.workflowId ? workflows.find((w) => w.id === rep.workflowId) : undefined) ?? workflows.find((w) => w.name === rep.workflowName);
               if (matchedWf && matchedWf.id !== draft.id) {
                 setDraft(JSON.parse(JSON.stringify(matchedWf)) as AcpWorkflowDefinition);
                 setSelectedNodeId(matchedWf.nodes[0]?.id ?? null);
               }
               setHistoryOpen(false);
-              void handleRunPipeline(undefined, {
-                goal: rep.goal,
-                inputs: rep.inputs ?? {},
-                overrideWorkflow: matchedWf,
-              });
+              void runner.handleRunPipeline(undefined, { goal: rep.goal, inputs: rep.inputs ?? {}, overrideWorkflow: matchedWf });
             }}
           />
         )}
+
         <div className="relative min-h-0 flex-1">
-          {/* n8n-style Failure Recovery Banner (makes checkpoint resume obvious) */}
-          {!running && !pendingApproval && failedNodes.length > 0 && (
-            <div className="absolute left-1/2 top-3 z-20 flex w-[640px] max-w-[94%] -translate-x-1/2 flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-white/95 px-4 py-2.5 shadow-lg backdrop-blur-md">
-              <div className="flex min-w-0 items-center gap-2">
-                <XCircle className="h-4 w-4 shrink-0 text-rose-600" />
-                <div className="min-w-0 text-[12px]">
-                  <span className="font-semibold text-rose-700">「{failedNodes[0]!.name}」执行失败</span>
-                  <span className="ml-1.5 text-zinc-500">
-                    {doneNodesCount > 0
-                      ? `上游 ${doneNodesCount} 个已成功节点的结果已保留，无需从头重跑`
-                      : "可检查报错或调整参数后单独重试"}
-                  </span>
-                </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => void handleTestNode(failedNodes[0]!.nodeId)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                  <span>仅重跑此节点</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleResumeFromNode(failedNodes[0]!.nodeId)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700 cursor-pointer"
-                >
-                  <FastForward className="h-3 w-3" />
-                  <span>从此继续跑完后续</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedNodeId(failedNodes[0]!.nodeId);
-                    setInspectorTab("last_run");
-                  }}
-                  className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] text-zinc-600 hover:bg-zinc-50 cursor-pointer"
-                >
-                  看报错
-                </button>
-              </div>
-            </div>
+          {!runner.running && !runner.pendingApproval && failedNodes.length > 0 && (
+            <WorkflowFailureBanner
+              failedNode={failedNodes[0]!}
+              doneNodesCount={doneNodesCount}
+              onRetryNode={(nid) => void runner.handleTestNode(nid)}
+              onResumeFromNode={runner.handleResumeFromNode}
+              onInspectError={(nid) => { setSelectedNodeId(nid); setInspectorTab("last_run"); }}
+            />
           )}
 
           <WorkflowCanvasOverlays
-            pendingApproval={pendingApproval}
-            approvalNote={approvalNote}
-            onChangeApprovalNote={setApprovalNote}
-            resolvingApproval={resolvingApproval}
-            onResolveApproval={(approved) => void handleResolveApproval(approved)}
+            pendingApproval={runner.pendingApproval}
+            approvalNote={runner.approvalNote}
+            onChangeApprovalNote={runner.setApprovalNote}
+            resolvingApproval={runner.resolvingApproval}
+            onResolveApproval={(approved) => void runner.handleResolveApproval(approved)}
             aiModalOpen={aiModalOpen}
             onCloseAiModal={() => setAiModalOpen(false)}
             aiPrompt={aiPrompt}
             onChangeAiPrompt={setAiPrompt}
             generating={generating}
-            onAiGenerate={() => void handleAiGenerate()}
+            onAiGenerate={() => void catalog.handleAiGenerate(aiPrompt, () => setAiModalOpen(false))}
           />
 
           <ReactFlow
@@ -1580,14 +441,8 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
             nodeTypes={NODE_TYPES}
             edgeTypes={EDGE_TYPES}
             onNodesChange={onNodesChange}
-            onNodeClick={(_ev, node) => {
-              setPreviewOpen(false);
-              setSelectedNodeId(node.id);
-            }}
-            onPaneClick={() => {
-              setSelectedNodeId(null);
-              setAddDockMenuOpen(false);
-            }}
+            onNodeClick={(_ev, node) => { setPreviewOpen(false); setSelectedNodeId(node.id); }}
+            onPaneClick={() => { setSelectedNodeId(null); setAddDockMenuOpen(false); }}
             onNodeDragStop={handleNodeDragStop}
             onConnect={handleConnect}
             onEdgesDelete={handleEdgesDelete}
@@ -1598,11 +453,7 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
             proOptions={{ hideAttribution: true }}
           >
             <Background variant={BackgroundVariant.Dots} gap={20} size={1.2} color="#cbd5e1" />
-            <Controls
-              showInteractive={false}
-              position="bottom-left"
-              className="!mb-20 !rounded-xl !border !border-zinc-200 !bg-white !shadow-sm"
-            />
+            <Controls showInteractive={false} position="bottom-left" className="!mb-20 !rounded-xl !border !border-zinc-200 !bg-white !shadow-sm" />
             <MiniMap
               pannable
               zoomable
@@ -1628,314 +479,69 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
           />
         </div>
 
-        {/* Slide-out Right Inspector Drawer (Dify 2-Tab: 设置 | 上次运行) */}
         {selectedNode && !previewOpen && (
-          <div className="flex w-[408px] shrink-0 flex-col border-l border-zinc-200 bg-white shadow-lg">
-            <div className="flex items-center justify-between gap-2 border-b border-zinc-200 px-4 py-3">
-              <div className="min-w-0">
-                <div className="truncate text-[13px] font-semibold text-zinc-900">{selectedNode.name}</div>
-                <div className="font-mono text-[10.5px] text-zinc-400">{getKindMeta(selectedKind).label}</div>
-              </div>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  title="查看节点说明"
-                  onClick={() => setShowNodeHelp((v) => !v)}
-                  className={`rounded-lg p-1 cursor-pointer ${
-                    showNodeHelp
-                      ? "bg-blue-50 text-blue-600"
-                      : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
-                  }`}
-                >
-                  <HelpCircle className="h-4 w-4" />
-                </button>
-                <button
-                  type="button"
-                  disabled={Boolean(testingNodeId)}
-                  onClick={() => void handleTestNode(selectedNode.id)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11.5px] font-medium text-indigo-700 hover:bg-indigo-100 disabled:opacity-50 cursor-pointer"
-                >
-                  {testingNodeId === selectedNode.id ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <Play className="h-3 w-3" />
-                  )}
-                  <span>单步试跑</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedNodeId(null)}
-                  className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-5 border-b border-zinc-200 bg-white px-4 pt-2.5 text-[12.5px]">
-              {(
-                [
-                  { id: "settings", label: "设置" },
-                  { id: "last_run", label: selectedResult ? "上次运行 ●" : "上次运行" },
-                ] as const
-              ).map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setInspectorTab(t.id)}
-                  className={`border-b-2 pb-2 font-semibold transition-colors cursor-pointer ${
-                    inspectorTab === t.id
-                      ? "border-blue-600 text-zinc-900"
-                      : "border-transparent text-zinc-400 hover:text-zinc-700"
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex-1 space-y-4 overflow-y-auto p-4">
-              {inspectorTab === "settings" && (
-                <>
-                  {/* Optional On-Demand Help Card (toggled by ? button in header) */}
-                  {showNodeHelp && (
-                    <div className="space-y-1.5 rounded-xl border border-blue-100 bg-blue-50/50 p-2.5 text-[11px] leading-relaxed text-zinc-600">
-                      <div>
-                        <span className="mr-1.5 rounded bg-white px-1.5 py-0.5 text-[10px] font-semibold text-zinc-700">
-                          说明
-                        </span>
-                        {NODE_CONTRACT_GUIDE[selectedKind].what}
-                      </div>
-                      <div>
-                        <span className="mr-1.5 rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
-                          输入
-                        </span>
-                        {NODE_CONTRACT_GUIDE[selectedKind].input}
-                      </div>
-                      <div>
-                        <span className="mr-1.5 rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
-                          输出
-                        </span>
-                        {NODE_CONTRACT_GUIDE[selectedKind].output}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Compact 1-line Upstream / Downstream Flow Chips */}
-                  {((selectedNode.dependsOn?.length ?? 0) > 0 || downstreamNodes.length > 0) && (
-                    <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-zinc-100 bg-zinc-50/70 px-2.5 py-1.5 text-[10.5px]">
-                      {(selectedNode.dependsOn?.length ?? 0) > 0 && (
-                        <>
-                          <span className="text-zinc-400">来自</span>
-                          {selectedNode.dependsOn!.map((depId) => {
-                            const depNode = draft.nodes.find((n) => n.id === depId);
-                            return (
-                              <button
-                                key={depId}
-                                type="button"
-                                onClick={() => setSelectedNodeId(depId)}
-                                className="rounded-md border border-zinc-200 bg-white px-1.5 py-0.5 font-medium text-zinc-700 hover:border-indigo-300 hover:text-indigo-700 cursor-pointer"
-                              >
-                                {depNode?.name ?? depId}
-                              </button>
-                            );
-                          })}
-                        </>
-                      )}
-                      {downstreamNodes.length > 0 && (
-                        <>
-                          <span className="text-zinc-400">→ 流向</span>
-                          {downstreamNodes.map((dn) => (
-                            <button
-                              key={dn.id}
-                              type="button"
-                              onClick={() => setSelectedNodeId(dn.id)}
-                              className="rounded-md border border-emerald-200 bg-emerald-50/60 px-1.5 py-0.5 font-medium text-emerald-700 hover:bg-emerald-100 cursor-pointer"
-                            >
-                              {dn.name}
-                            </button>
-                          ))}
-                        </>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Node Name */}
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-medium text-zinc-500">节点名称</label>
-                    <input
-                      type="text"
-                      value={selectedNode.name}
-                      onChange={(e) => handleUpdateNode(selectedNode.id, { name: e.target.value })}
-                      className="w-full rounded-xl border border-zinc-200 px-3 py-1.5 text-[12.5px] text-zinc-900 outline-none focus:border-zinc-400"
-                    />
-                  </div>
-
-                  {/* START Node: System Built-in Fields + Structured Input Schema Editor (Dify style) */}
-                  {/* Node-kind specific forms */}
-                  {selectedKind === "start" && (
-                    <StartNodeForm
-                      workflowId={draft.id}
-                      node={selectedNode}
-                      inputKeyRefs={inputKeyRefs}
-                      onUpdateNode={handleUpdateNode}
-                      onSelectNode={setSelectedNodeId}
-                    />
-                  )}
-
-                  <CoreNodeForms
-                    node={selectedNode}
-                    kind={selectedKind}
-                    allNodes={draft.nodes}
-                    agents={agents}
-                    availableModels={availableModels}
-                    defaultModel={defaultModel}
-                    hints={hints}
-                    availableVars={availableVars}
-                    onUpdateNode={handleUpdateNode}
-                  />
-
-                  <SpecialtyNodeForms
-                    node={selectedNode}
-                    kind={selectedKind}
-                    availableTools={availableTools}
-                    availableVars={availableVars}
-                    onUpdateNode={handleUpdateNode}
-                  />
-
-                  {selectedKind !== "start" && (
-                    <NodeOutputSchemaSection
-                      node={selectedNode}
-                      kind={selectedKind}
-                      allNodes={draft.nodes}
-                      open={showOutputSchema}
-                      onToggle={() => setShowOutputSchema((v) => !v)}
-                    />
-                  )}
-
-                  <NodeAdvancedSettings
-                    node={selectedNode}
-                    kind={selectedKind}
-                    allNodes={draft.nodes}
-                    agents={agents}
-                    hints={hints}
-                    availableVars={availableVars}
-                    open={showAdvancedSection}
-                    onToggle={() => setShowAdvancedSection((v) => !v)}
-                    onUpdateNode={handleUpdateNode}
-                    onToggleDep={handleToggleDep}
-                    onDeleteNode={handleDeleteNode}
-                  />
-
-                  {/* Dify-style "下一步" Direct Downstream Card */}
-                  {selectedKind !== "end" && (
-                    <div className="space-y-2 border-t border-zinc-100 pt-3">
-                      <div>
-                        <div className="text-[12px] font-semibold text-zinc-800">下一步</div>
-                        <div className="text-[10.5px] text-zinc-400">查看或添加此工作流中的下一个节点</div>
-                      </div>
-                      <div className="space-y-1.5">
-                        {downstreamNodes.map((dn) => (
-                          <button
-                            key={dn.id}
-                            type="button"
-                            onClick={() => setSelectedNodeId(dn.id)}
-                            className="flex w-full items-center justify-between rounded-xl border border-zinc-200 bg-white px-3 py-2 text-left text-[12px] font-medium text-zinc-800 shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-blue-300 hover:bg-blue-50/30 cursor-pointer"
-                          >
-                            <span className="truncate">{dn.name}</span>
-                            <span className="font-mono text-[10px] text-zinc-400">{getKindMeta(dn.kind ?? "agent").label}</span>
-                          </button>
-                        ))}
-                        <div className="relative">
-                          <div className="flex gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setNextStepMenuOpen((v) => !v)}
-                              className="flex flex-1 items-center justify-center gap-1 rounded-xl border border-dashed border-zinc-300 bg-zinc-50/70 py-2 text-[11.5px] font-medium text-zinc-600 hover:border-blue-400 hover:bg-blue-50/40 hover:text-blue-700 cursor-pointer"
-                            >
-                              <Plus className="h-3.5 w-3.5" />
-                              <span>{downstreamNodes.length > 0 ? "添加并行下游节点" : "选择下一个节点"}</span>
-                            </button>
-                          </div>
-                          {nextStepMenuOpen && (
-                            <div className="mt-1.5 grid grid-cols-2 gap-1 rounded-xl border border-zinc-200 bg-white p-1.5 shadow-lg">
-                              {NODE_KIND_MENU.filter((x) => x.kind !== "start").map((opt) => (
-                                <button
-                                  key={opt.kind}
-                                  type="button"
-                                  onClick={() => {
-                                    setNextStepMenuOpen(false);
-                                    handleCreateNode(opt.kind, selectedNode.id);
-                                  }}
-                                  className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] text-zinc-700 hover:bg-blue-50 hover:text-blue-700 cursor-pointer"
-                                >
-                                  <opt.Icon className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                                  <span className="truncate">{opt.label}</span>
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
-
-              {inspectorTab === "last_run" && (
-                <NodeLastRunTab
-                  node={selectedNode} allNodes={draft.nodes} liveResults={liveResults} goal={goal} formInputs={formInputs}
-                  result={selectedResult}
-                  liveState={liveStates[selectedNode.id]}
-                  liveProgress={liveProgress[selectedNode.id]}
-                  liveProgressLogs={liveProgressLogs[selectedNode.id]}
-                  mockUpstream={mockUpstream}
-                  onChangeMockUpstream={setMockUpstream}
-                  showRenderedInput={showRenderedInput}
-                  onToggleRenderedInput={() => setShowRenderedInput((v) => !v)}
-                  outputViewMode={outputViewMode}
-                  onToggleOutputViewMode={() => setOutputViewMode((m) => (m === "markdown" ? "raw" : "markdown"))}
-                  isPinned={Object.prototype.hasOwnProperty.call(pinnedOutputs, selectedNode.id)}
-                  onTogglePin={() => {
-                    const isPinned = Object.prototype.hasOwnProperty.call(pinnedOutputs, selectedNode.id);
-                    if (isPinned) {
-                      setPinnedOutputs((prev) => {
-                        const next = { ...prev };
-                        delete next[selectedNode.id];
-                        return next;
-                      });
-                      setPinnedStructuredOutputs((prev) => {
-                        const next = { ...prev };
-                        delete next[selectedNode.id];
-                        return next;
-                      });
-                      toast.info("已取消固定产出");
-                    } else if (selectedResult) {
-                      setPinnedOutputs((prev) => ({
-                        ...prev,
-                        [selectedNode.id]: selectedResult.output || "",
-                      }));
-                      if (selectedResult.outputs) {
-                        setPinnedStructuredOutputs((prev) => ({
-                          ...prev,
-                          [selectedNode.id]: selectedResult.outputs!,
-                        }));
-                      }
-                      toast.success("已固定此产出，下次运行直接复用零消耗");
-                    }
-                  }}
-                  onTestNode={(id, ov) => void handleTestNode(id, ov)}
-                  onResumeFromNode={handleResumeFromNode}
-                  onOpenAdvancedRetry={() => {
-                    setInspectorTab("settings");
-                    setShowAdvancedSection(true);
-                  }}
-                />
-              )}
-            </div>
-          </div>
+          <WorkflowInspectorDrawer
+            draft={draft}
+            selectedNode={selectedNode}
+            selectedKind={selectedKind}
+            selectedResult={selectedResult}
+            downstreamNodes={downstreamNodes}
+            inputKeyRefs={inputKeyRefs}
+            agents={agents}
+            availableModels={availableModels}
+            availableTools={availableTools}
+            defaultModel={defaultModel}
+            hints={hints}
+            availableVars={availableVars}
+            liveResults={runner.liveResults}
+            liveStates={runner.liveStates}
+            liveProgress={runner.liveProgress}
+            liveProgressLogs={runner.liveProgressLogs}
+            goal={goal}
+            formInputs={formInputs}
+            testingNodeId={runner.testingNodeId}
+            inspectorTab={inspectorTab}
+            showNodeHelp={showNodeHelp}
+            showOutputSchema={showOutputSchema}
+            showAdvancedSection={showAdvancedSection}
+            nextStepMenuOpen={nextStepMenuOpen}
+            mockUpstream={mockUpstream}
+            showRenderedInput={showRenderedInput}
+            outputViewMode={outputViewMode}
+            isPinned={Object.prototype.hasOwnProperty.call(pinnedOutputs, selectedNode.id)}
+            onSetInspectorTab={setInspectorTab}
+            onToggleNodeHelp={() => setShowNodeHelp((v) => !v)}
+            onToggleOutputSchema={() => setShowOutputSchema((v) => !v)}
+            onToggleAdvancedSection={() => setShowAdvancedSection((v) => !v)}
+            onOpenAdvancedRetry={() => { setInspectorTab("settings"); setShowAdvancedSection(true); }}
+            onToggleNextStepMenu={() => setNextStepMenuOpen((v) => !v)}
+            onCloseNextStepMenu={() => setNextStepMenuOpen(false)}
+            onClose={() => setSelectedNodeId(null)}
+            onSelectNode={setSelectedNodeId}
+            onUpdateNode={handleUpdateNode}
+            onToggleDep={handleToggleDep}
+            onDeleteNode={handleDeleteNode}
+            onCreateNode={handleCreateNode}
+            onTestNode={(id, ov) => void runner.handleTestNode(id, ov)}
+            onResumeFromNode={runner.handleResumeFromNode}
+            onChangeMockUpstream={setMockUpstream}
+            onToggleRenderedInput={() => setShowRenderedInput((v) => !v)}
+            onToggleOutputViewMode={() => setOutputViewMode((m) => (m === "markdown" ? "raw" : "markdown"))}
+            onTogglePin={() => {
+              const isPinned = Object.prototype.hasOwnProperty.call(pinnedOutputs, selectedNode.id);
+              if (isPinned) {
+                setPinnedOutputs((prev) => { const next = { ...prev }; delete next[selectedNode.id]; return next; });
+                setPinnedStructuredOutputs((prev) => { const next = { ...prev }; delete next[selectedNode.id]; return next; });
+                toast.info("已取消固定产出");
+              } else if (selectedResult) {
+                setPinnedOutputs((prev) => ({ ...prev, [selectedNode.id]: selectedResult.output || "" }));
+                if (selectedResult.outputs) setPinnedStructuredOutputs((prev) => ({ ...prev, [selectedNode.id]: selectedResult.outputs! }));
+                toast.success("已固定此产出，下次运行直接复用零消耗");
+              }
+            }}
+          />
         )}
-        {/* Right Trial Run Drawer */}
+
         {previewOpen && (
           <TrialRunDrawer
             draft={draft}
@@ -1945,51 +551,37 @@ const AcpWorkflowStudioInner: React.FC<AcpWorkflowStudioProps> = ({
             attachedFiles={attachedFiles}
             onAddAttachedFile={(fp) => setAttachedFiles((prev) => (prev.includes(fp) ? prev : [...prev, fp]))}
             onRemoveAttachedFile={(fp) => setAttachedFiles((prev) => prev.filter((x) => x !== fp))}
-            uploadingFile={uploadingFile}
-            onUploadFile={uploadWorkflowFile}
+            uploadingFile={runner.uploadingFile}
+            onUploadFile={runner.uploadWorkflowFile}
             goal={goal}
             onChangeGoal={setGoal}
-            running={running}
-            onRun={() => void handleRunPipeline()}
-            onStop={handleStopPipeline}
-            onReset={() => {
-              resetRunVisuals();
-              setLastRunReport(null);
-            }}
+            running={runner.running}
+            onRun={() => void runner.handleRunPipeline()}
+            onStop={runner.handleStopPipeline}
+            onReset={() => { runner.resetRunVisuals(); runner.setLastRunReport(null); }}
             onClose={() => setPreviewOpen(false)}
-            liveStates={liveStates}
-            liveResults={liveResults}
-            liveProgress={liveProgress}
-            liveProgressLogs={liveProgressLogs}
-            lastRunReport={lastRunReport}
+            liveStates={runner.liveStates}
+            liveResults={runner.liveResults}
+            liveProgress={runner.liveProgress}
+            liveProgressLogs={runner.liveProgressLogs}
+            lastRunReport={runner.lastRunReport}
             resolvedFinalOutput={resolvedFinalOutput}
             failedNodes={failedNodes}
-            onInspectNodeResult={(nodeId) => {
-              setPreviewOpen(false);
-              setSelectedNodeId(nodeId);
-              setInspectorTab("last_run");
-            }}
+            onInspectNodeResult={(nodeId) => { setPreviewOpen(false); setSelectedNodeId(nodeId); setInspectorTab("last_run"); }}
             onSendToChat={onSendToChat}
           />
         )}
-        {/* Final Deliverable Result Modal */}
-        {resultDrawerOpen && lastRunReport && (
+
+        {runner.resultDrawerOpen && runner.lastRunReport && (
           <ResultReportDrawer
-            report={lastRunReport}
+            report={runner.lastRunReport}
             resolvedFinalOutput={resolvedFinalOutput}
             resolvedOutputFilePath={resolvedOutputFilePath}
-            onClose={() => setResultDrawerOpen(false)}
-            onInspectNodeResult={(nodeId) => {
-              setSelectedNodeId(nodeId);
-              setInspectorTab("last_run");
-              setResultDrawerOpen(false);
-            }}
+            onClose={() => runner.setResultDrawerOpen(false)}
+            onInspectNodeResult={(nodeId) => { setSelectedNodeId(nodeId); setInspectorTab("last_run"); runner.setResultDrawerOpen(false); }}
             onRerunWithInputs={() => {
-              setResultDrawerOpen(false);
-              void handleRunPipeline(undefined, {
-                goal: lastRunReport.goal,
-                inputs: lastRunReport.inputs ?? {},
-              });
+              runner.setResultDrawerOpen(false);
+              void runner.handleRunPipeline(undefined, { goal: runner.lastRunReport!.goal, inputs: runner.lastRunReport!.inputs ?? {} });
             }}
             onSendToChat={onSendToChat}
           />

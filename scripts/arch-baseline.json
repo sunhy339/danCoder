@@ -1,8 +1,6 @@
 {
-  "web/src/components/AcpWorkflowStudio.tsx": 2007,
   "src/ui/InkApp.tsx": 1778,
   "src/desktop/mobileH5Template.ts": 1553,
-  "web/src/components/ChatArea.tsx": 1200,
   "src/extensions/persistentLsp.ts": 1460,
   "web/src/components/ConnectorsMarketplace.tsx": 1407,
   "src/extensions/repoMap.ts": 1255,
