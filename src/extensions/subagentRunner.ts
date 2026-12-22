@@ -29,7 +29,7 @@ import { ToolPipeline } from "../tools/toolPipeline.js";
 import { initWorkspaceGitRepo } from "../workflow/integrationWorktree.js";
 import { TeamCollaborationHub } from "./teamCollaboration.js";
 import { buildTeammatePromptAddendum, TeamAutonomousCoordinator } from "./teamAutonomousCoordinator.js";
-import { buildForkedContextSummary, createSubagentSkillTool, createSubagentWorktreeTool, isSubagentWorktreeCleanAndMerged, resolveSubagentModelSpec, revivePersistedSubagent, switchSubagentModel } from "./subagentLifecycle.js";
+import { buildForkedContextSummary, createSubagentSkillTool, createSubagentWorktreeTool, formatAvailableModelCatalog, isSubagentWorktreeCleanAndMerged, resolveSubagentModelSpec, revivePersistedSubagent, switchSubagentModel } from "./subagentLifecycle.js";
 import { HeadlessBrowserSession } from "./headlessBrowserSession.js";
 import type { SkillLoader } from "./skillLoader.js";
 import { createWebSmokeTool } from "./webSmokeVerifier.js";
@@ -152,7 +152,7 @@ export class SubagentRunner {
   readonly teamHub = new TeamCollaborationHub();
   readonly autonomousCoordinator: TeamAutonomousCoordinator;
   constructor(private readonly deps: SubagentDependencies) {
-    this.autonomousCoordinator = new TeamAutonomousCoordinator({
+    this.teamHub.setSessionDirProvider(deps.getParentSessionDir); this.autonomousCoordinator = new TeamAutonomousCoordinator({
       teamHub: this.teamHub, isTeamModeEnabled: () => (this.deps.isTeamModeEnabled ? this.deps.isTeamModeEnabled() : true),
       listActiveSummaries: () => [...this.agents.values()].map((a) => ({ id: a.id, role: a.role, status: a.status })),
       canWakeAgent: (id) => { const r = this.agents.get(id); return Boolean(r && !r.activePromise && r.status !== "running"); }, wakeAgent: (id, prompt) => this.sendFollowUp(id, prompt, { background: true }),
@@ -619,7 +619,7 @@ export class SubagentRunner {
     readOnly: boolean;
     traceCount: number;
     lastStep?: string;
-    branchName?: string; worktreePath?: string;
+    branchName?: string; worktreePath?: string; model?: string;
     worktreeMerged?: boolean;
   }> {
     try {
@@ -644,7 +644,7 @@ export class SubagentRunner {
     readOnly: boolean;
     traceCount: number;
     lastStep?: string;
-    branchName?: string; worktreePath?: string;
+    branchName?: string; worktreePath?: string; model?: string;
     worktreeMerged?: boolean;
   }> {
     const map = new Map<string, ReturnType<SubagentRunner["listSummaries"]>[number]>();
@@ -670,7 +670,7 @@ export class SubagentRunner {
         readOnly: r.readOnly,
         traceCount: r.trace.length,
         lastStep: r.trace[r.trace.length - 1],
-        branchName: r.branchName, worktreePath: r.worktreePath,
+        branchName: r.branchName, worktreePath: r.worktreePath, model: r.childConfig.model,
         worktreeMerged: r.worktreeMerged,
       });
     }
@@ -778,6 +778,7 @@ export class SubagentRunner {
       })
       .join("\n");
     const roleNamesList = availableRoles.map((r) => r.name).join(", ");
+    const modelCatalog = formatAvailableModelCatalog(this.deps.config);
 
     const delegateTool: ToolDefinition<{
       name?: string; role: string; task: string; model?: string; reasoning_effort?: ReasoningEffort;
@@ -800,7 +801,7 @@ export class SubagentRunner {
           name: { type: "string", description: "Short unique teammate name (e.g. 'core', 'frontend', 'tester'; letters/digits/hyphens/underscores)." },
           role: { type: "string", description: `Agent role name. Prefer a configured role (${roleNamesList}) or provide a concise custom title.` },
           task: { type: "string", description: "Self-contained task description" },
-          model: { type: "string", description: "Optional model override for this subagent (e.g. 'gpt-6.3-astra', 'gpt-6.2-sol', or 'profile:model'). Defaults to role/main model." },
+          model: { type: "string", description: `Optional model override for this subagent (configured: ${modelCatalog}; supports 'profile:model' syntax). Defaults to role/main model.` },
           reasoning_effort: { type: "string", enum: ["none", "low", "medium", "high", "xhigh", "max"], description: "Optional reasoning effort override" },
           read_only: { type: "boolean", description: "Optional override; defaults to the matched role's readOnly setting (or true for ad-hoc roles)" },
           max_steps: { type: "integer", description: "Max ReAct steps (default 20 read-only / 35 writable, max 80)" },

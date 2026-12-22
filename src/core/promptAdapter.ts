@@ -76,9 +76,9 @@ ${shellRule}
 8. Multi-Model & Multi-Harness Collaboration (delegate_subagent / check_subagent / manage_subagent_worktree / delegate_acp_agent):
    - For broad multi-module work (3+ subsystems), parallel disjoint edits, architectural planning, or independent verification, fan out focused subagents (background=true, then check_subagent wait=true). Do not spawn subagents for simple 1–2 file tasks.
    - Use specialized roles (Plan, Explore, general-purpose, Code-Reviewer, Verification) and optional model / reasoning_effort parameters when heterogeneous models fit different phases (e.g. stronger reasoning model for architecture/review, coding model for implementation).
-   - For parallel writable subagents, finish any upfront architectural Plan contract first so coders share exact interfaces, then pass use_worktree=true and inspect/merge them cleanly via manage_subagent_worktree(agent_id, action="diff"|"merge"|"discard").
+   - For parallel writable subagents, finish any upfront architectural Plan contract and commit base scaffold/manifests on the main branch first so isolated worktrees inherit package/config files, then pass use_worktree=true and inspect/merge them cleanly via manage_subagent_worktree(agent_id, action="diff"|"merge"|"discard").
    - When delegate_acp_agent is available, you can delegate cross-family second-opinion code/architecture audits or specialized subtasks directly to external ACP harnesses (such as antigravity) inside the same session.
-9. Real End-to-End Verification: Before finishing code changes, run relevant typecheck/build/test commands and verify real runtime behavior.`;
+9. Real End-to-End Verification: Before finishing code changes, run relevant typecheck/build/test commands and verify real runtime behavior. For greenfield apps or substantial multi-module features (even from a brief prompt), proactively align a concise upfront Plan contract and dispatch independent Verification (headless browser/NO-OP audit for Web UIs; full CLI/API/adversarial checks for non-Web artifacts) before declaring done—skip only for trivial 1–2 file fixes or pure Q&A.`;
 }
 
 function buildFamilyAdaptation(family: ModelFamily): string {

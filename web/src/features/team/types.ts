@@ -45,6 +45,7 @@ export interface TeamDetailSnapshot {
   description?: string;
   leadAgentId?: string;
   leadSessionId?: string;
+  leadModel?: string;
   members: TeamMemberSnapshot[];
   createdAt: string;
 }

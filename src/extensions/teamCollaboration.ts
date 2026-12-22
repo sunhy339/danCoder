@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { z } from "zod";
 import type { ToolDefinition } from "../contracts/types.js";
+import { appendMailboxRecord } from "./teamSessionHydrator.js";
 
 export type TeamProtocolType =
   | "direct"
@@ -65,7 +66,12 @@ export class TeamCollaborationHub {
   private readonly memberModels = new Map<string, string>();
   private readonly teamIsolatedCopy = new Map<string, boolean>();
   private rosterProvider: (() => Array<{ id: string; role: string; status: string }>) | null = null;
+  private sessionDirProvider: (() => string) | null = null;
   private taskSeq = 0;
+
+  setSessionDirProvider(provider: () => string): void {
+    this.sessionDirProvider = provider;
+  }
 
   private normalizeTeamKey(teamName: string): string {
     return teamName.trim().replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64).toLowerCase() || "default";
@@ -142,6 +148,9 @@ export class TeamCollaborationHub {
       readBy: new Set([from]),
     };
     this.messages.push(msg);
+    if (this.sessionDirProvider) {
+      appendMailboxRecord(this.sessionDirProvider(), { id: msg.id, from: msg.from, to: msg.to, body: msg.body, topic: msg.topic, summary: msg.summary, protocolType: msg.protocolType, timestamp: msg.timestamp });
+    }
     if (!(options?.noAutoWake ?? input.noAutoWake)) {
       this.emit({ type: "message_posted", message: msg });
     }

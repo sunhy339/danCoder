@@ -92,12 +92,16 @@ export const TeamReplayHeader: React.FC<TeamReplayHeaderProps> = ({
   const currentFrame = frames[clampedIdx];
   const lastFrame = frames[maxIdx];
   const startMs = Date.parse(snapshot?.team.createdAt || "") || nowMs;
-  const refEndMs = isActivelyRunning ? nowMs : (Date.parse(String(snapshot?.generatedAt || "")) || nowMs);
+  const completedEndMs = (snapshot?.team.members ?? []).reduce((max, m) => (m.finishedAt && m.finishedAt > max ? m.finishedAt : max), 0);
+  const taskEndMs = tasks.reduce((max, t) => (t.updatedAt && t.updatedAt > max ? t.updatedAt : max), 0);
+  const refEndMs = isActivelyRunning
+    ? nowMs
+    : (completedEndMs || taskEndMs || Date.parse(String(lastFrame?.at || snapshot?.generatedAt || "")) || nowMs);
   const liveElapsedSec = Math.max(0, Math.floor((refEndMs - startMs) / 1000));
   const currentSec = currentFrame?.elapsedSec ?? 0;
   const totalSec = lastFrame?.elapsedSec ?? liveElapsedSec;
   const clockStr = followingLive
-    ? new Date(nowMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+    ? new Date(isActivelyRunning ? nowMs : refEndMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })
     : currentFrame?.at
       ? new Date(currentFrame.at).toLocaleTimeString([], {
           hour: "2-digit",

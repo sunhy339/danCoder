@@ -160,7 +160,7 @@ export const AgentTeamWorkbenchModal: React.FC<AgentTeamWorkbenchModalProps> = (
           avatarSeed: 0,
           status: displayedStage.leadStatus,
           activity: displayedStage.leadActivity,
-          model: displayedSnapshot.team.members[0]?.model,
+          model: displayedSnapshot.team.leadModel || displayedSnapshot.team.members[0]?.model,
         }
       : null;
 

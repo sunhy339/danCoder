@@ -17,6 +17,11 @@ import type {
 import type { SubagentRunner } from "./subagentRunner.js";
 import { estimateUsageCostUsd } from "../core/costEstimator.js";
 import {
+  hydrateSessionMailboxMessages,
+  readSessionMetaModel,
+  readSubagentMetaModel,
+} from "./teamSessionHydrator.js";
+import {
   computeTeamStats,
   deriveReadableAgentName,
   hashSeed,
@@ -132,9 +137,10 @@ export class TeamWorkbenchService {
     }
 
     const teamName = this.getLiveTeamName(ctx.sessionId);
-    // Preserve persisted tasks & mailbox history across app restarts when in-memory hub is empty
     const existingArchive = this.readArchivedDanCoderTeam(teamName);
     const hasActiveMemoryMembers = summaries.some((s) => Boolean(ctx.subagentRunner.getDetail(s.id)));
+    const sessionLeadModel = ctx.parentSessionDir ? readSessionMetaModel(path.join(ctx.parentSessionDir, "session.jsonl")) : undefined;
+    const effectiveLeadModel = sessionLeadModel || ctx.model;
 
     const colorMap = new Map<string, AgentTeamColor>();
     colorMap.set("coordinator", "blue");
@@ -154,7 +160,8 @@ export class TeamWorkbenchService {
       const archivedMember = existingArchive?.team.members.find((am) => am.agentId === s.id);
       const modelOverride = this.getMemberModelOverride(teamName, s.id);
       const isExited = Boolean(ctx.subagentRunner.autonomousCoordinator?.isAgentExited(s.id));
-      const resolvedModel = modelOverride || archivedMember?.model || ctx.model;
+      const subMetaModel = readSubagentMetaModel(ctx.parentSessionDir, s.sessionId);
+      const resolvedModel = modelOverride || s.model || subMetaModel || archivedMember?.model || effectiveLeadModel;
       const tokens = s.tokens ?? 0;
       const costUsd =
         tokens > 0 && resolvedModel
@@ -251,13 +258,19 @@ export class TeamWorkbenchService {
       !hasActiveMemoryMembers &&
       Boolean(existingArchive?.messages && existingArchive.messages.length > 0);
 
+    const hydratedMessages =
+      hubMsgs.length === 0 && !useArchivedMessages && ctx.parentSessionDir
+        ? hydrateSessionMailboxMessages({ parentSessionDir: ctx.parentSessionDir, members, resolveName: resolveDisplayName, colorMap })
+        : [];
     const messages: TeamWorkbenchMessage[] = useArchivedMessages
       ? existingArchive!.messages.map((m) => ({
           ...m,
           from: resolveDisplayName(m.from) ?? m.from,
           to: m.to === "*" ? "*" : (resolveDisplayName(m.to) ?? m.to),
         }))
-      : hubMsgs.map((m) => ({
+      : hydratedMessages.length > 0
+        ? hydratedMessages
+        : hubMsgs.map((m) => ({
           id: m.id,
           from: resolveDisplayName(m.from) ?? m.from,
           to: m.to === "all" ? "*" : (resolveDisplayName(m.to) ?? m.to),
@@ -287,6 +300,7 @@ export class TeamWorkbenchService {
         title: readableTitle,
         leadAgentId: "coordinator",
         leadSessionId: ctx.sessionId,
+        leadModel: effectiveLeadModel,
         members,
         createdAt: new Date(earliest).toISOString(),
       },
@@ -507,61 +521,22 @@ export class TeamWorkbenchService {
           })
           .filter((m) => m.content.trim().length > 0);
         if (restoredMsgs.length > 0) {
-          return {
-            teamName: snap.team.name,
-            agentId: member.agentId,
-            source: snap.source,
-            canFollowUp: false,
-            status: member.status,
-            activity: member.activity,
-            branchName: member.branchName,
-            lastOutput: member.lastStep,
-            trace: member.lastStep ? [member.lastStep] : [],
-            messages: restoredMsgs,
-          };
+          return { teamName: snap.team.name, agentId: member.agentId, source: snap.source, canFollowUp: false, status: member.status, activity: member.activity, branchName: member.branchName, lastOutput: member.lastStep, trace: member.lastStep ? [member.lastStep] : [], messages: restoredMsgs };
         }
       }
     }
 
-    const relatedMsgs = snap.messages.filter(
-      (m) =>
-        m.from === member.agentId ||
-        m.from === member.name ||
-        m.to === member.agentId ||
-        m.to === member.name ||
-        m.to === "*",
-    );
+    const relatedMsgs = snap.messages.filter((m) => m.from === member.agentId || m.from === member.name || m.to === member.agentId || m.to === member.name || m.to === "*");
     return {
-      teamName: snap.team.name,
-      agentId: member.agentId,
-      source: snap.source,
-      canFollowUp: false,
-      status: member.status,
-      activity: member.activity,
-      branchName: member.branchName,
-      lastOutput: member.lastStep,
+      teamName: snap.team.name, agentId: member.agentId, source: snap.source, canFollowUp: false,
+      status: member.status, activity: member.activity, branchName: member.branchName, lastOutput: member.lastStep,
       trace: member.lastStep ? [member.lastStep] : [],
-      messages: relatedMsgs.map((m) => ({
-        role: m.from === "coordinator" ? "user" : "assistant",
-        content: `[${m.from} → ${m.to}] ${m.text}`,
-        timestamp: m.timestamp,
-      })),
+      messages: relatedMsgs.map((m) => ({ role: m.from === "coordinator" ? "user" : "assistant", content: `[${m.from} → ${m.to}] ${m.text}`, timestamp: m.timestamp })),
     };
   }
 
   private toSummary(snap: TeamWorkbenchSnapshot): TeamSummaryItem {
-    return {
-      name: snap.team.name,
-      title: snap.team.title,
-      source: snap.source,
-      memberCount: snap.stats.totalMembers,
-      activeCount: snap.stats.activeMembers,
-      completedTasks: snap.stats.completedTasks,
-      totalTasks: snap.stats.totalTasks,
-      isRunning: snap.stats.isRunning,
-      createdAt: snap.team.createdAt,
-      updatedAt: snap.generatedAt,
-    };
+    return { name: snap.team.name, title: snap.team.title, source: snap.source, memberCount: snap.stats.totalMembers, activeCount: snap.stats.activeMembers, completedTasks: snap.stats.completedTasks, totalTasks: snap.stats.totalTasks, isRunning: snap.stats.isRunning, createdAt: snap.team.createdAt, updatedAt: snap.generatedAt };
   }
 
   private readArchivedDanCoderTeam(teamName: string): TeamWorkbenchSnapshot | null {

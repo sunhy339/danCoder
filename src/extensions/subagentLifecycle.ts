@@ -69,6 +69,27 @@ export function resolveSubagentModelSpec(params: {
   return { model, reasoningEffort, profile };
 }
 
+/**
+ * Formats the user's actually configured main model, optional fastModel, and named ProviderProfiles
+ * for dynamic `delegate_subagent` tool discovery (zero hardcoded model identifiers).
+ */
+export function formatAvailableModelCatalog(config: DanCoderConfig): string {
+  const parts: string[] = [`main=${config.model}`];
+  if (config.fastModel && config.fastModel !== config.model) {
+    parts.push(`fast=${config.fastModel}`);
+  }
+  const seen = new Set<string>([config.model.toLowerCase()]);
+  for (const p of config.providers ?? []) {
+    if (!p?.name) continue;
+    const label = p.defaultModel?.trim() ? `${p.name}:${p.defaultModel.trim()}` : `${p.name}:<model>`;
+    const key = label.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    parts.push(label);
+  }
+  return parts.join(", ");
+}
+
 export function createSubagentSkillTool(skillLoader: SkillLoader): ToolDefinition<{ name: string }> {
   const loaded = new Set<string>();
   return {

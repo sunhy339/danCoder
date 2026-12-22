@@ -142,7 +142,7 @@ export const TeamFormationCanvas: React.FC<TeamFormationCanvasProps> = ({
     [snapshot.team.members],
   );
 
-  const leadModel = snapshot.team.members[0]?.model;
+  const leadModel = snapshot.team.leadModel || snapshot.team.members[0]?.model;
   const stage = useMemo(() => deriveTeamStage(snapshot), [snapshot]);
   const leadMsgStats = useMemo(
     () => computeMemberMessages({ agentId: "team-lead", name: "team-lead" }, snapshot.messages),
