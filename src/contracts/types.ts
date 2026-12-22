@@ -249,6 +249,13 @@ export type SessionRecord =
       text: string;
       isError?: boolean;
       timestamp: number;
+    }
+  | {
+      type: "verification";
+      turnId: string;
+      state: VerificationState;
+      evidence: VerificationEvidence[];
+      timestamp: number;
     };
 
 // core_transform_perceive -> core_transform_decide

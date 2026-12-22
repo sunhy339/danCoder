@@ -4,7 +4,7 @@ import crypto from "node:crypto";
 import { SessionWriter, assertIdle, drain, enqueue } from "./sessionWrites.js";
 import { sessionIndex } from './sessionIndex.js';
 import { replaceSessionLines, sessionLineBatches, sessionLines } from "./sessionLines.js";
-import type { ChatMessage, SessionRecord, TokenUsage } from "../contracts/types.js";
+import type { ChatMessage, SessionRecord, TokenUsage, VerificationEvidence, VerificationState } from "../contracts/types.js";
 
 function optionalFileStat(file: string): fs.Stats | undefined {
   try {
@@ -194,6 +194,10 @@ export class SessionStore {
     return text.trim() ? this.appendAsync(() => [{ type: "notice", text: text.trim(), isError, timestamp: Date.now() }]) : Promise.resolve();
   }
 
+  appendVerificationAsync(turnId: string, state: VerificationState, evidence: VerificationEvidence[]): Promise<void> {
+    return this.appendAsync(() => [{ type: "verification", turnId, state, evidence, timestamp: Date.now() }]);
+  }
+
   appendMessage(message: ChatMessage, usage?: TokenUsage): void {
     this.appendRecord(this.messageRecord(message, this.stepCounter + 1, usage));
   }
@@ -208,24 +212,13 @@ export class SessionStore {
   }
 
   appendSummaryAnchor(summary: string): void {
-    const msgCount = this.messageCount;
-    this.appendRecord({
-      type: "summary_anchor",
-      summary,
-      compactedUpToIndex: msgCount,
-      timestamp: Date.now(),
-    });
+    this.appendRecord({ type: "summary_anchor", summary, compactedUpToIndex: this.messageCount, timestamp: Date.now() });
   }
 
   appendNotice(text: string, isError = false): void {
     const clean = text.trim();
     if (!clean) return;
-    this.appendRecord({
-      type: "notice",
-      text: clean,
-      isError,
-      timestamp: Date.now(),
-    });
+    this.appendRecord({ type: "notice", text: clean, isError, timestamp: Date.now() });
   }
 
   getRecords(): readonly SessionRecord[] {

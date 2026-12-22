@@ -113,6 +113,8 @@ describe("ReActLoop fail-closed verification state machine", () => {
       expect(res.verificationState).toBe("unavailable");
       expect(res.transitions).toContain("independent_verifier_gate");
       expect(events[0]?.verificationState).toBe("unavailable");
+      const persistedVerification = session.getRecords().find((r) => r.type === "verification");
+      expect(persistedVerification).toMatchObject({ type: "verification", state: "unavailable" });
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

@@ -90,6 +90,16 @@ export function buildSessionTimeline(
       });
       continue;
     }
+    if (rec.type === "verification") {
+      for (let j = items.length - 1; j >= 0; j--) {
+        if (items[j]?.kind === "assistant") {
+          items[j].verificationState = rec.state;
+          items[j].verificationEvidence = rec.evidence;
+          break;
+        }
+      }
+      continue;
+    }
     if (rec.type !== "message") continue;
     const m = rec.message;
     const ts = rec.timestamp;

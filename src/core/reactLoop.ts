@@ -536,6 +536,9 @@ export class ReActLoop {
       reminderExhausted: sharedState.codeFilesModified && !sharedState.verifiedAfterEdit && sharedState.verificationNudgeCount >= 2,
       verifierState: sharedState.verifierState,
     });
+    if (finalVerificationState !== "not_run") {
+      await session.appendVerificationAsync(turnId, finalVerificationState, sharedState.verificationEvidence);
+    }
     this.eventBus.emit({
       type: "turn_end",
       turnId,
