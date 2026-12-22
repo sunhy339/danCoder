@@ -60,9 +60,9 @@ describe("Unified CommandExecutionPolicy", () => {
 
     if (process.platform === "win32") {
       const noToolsSandbox = new NativeOsSandbox(() => false);
-      expect(noToolsSandbox.getSafetyStatus()).toBe("not_supported");
-      const withWslSandbox = new NativeOsSandbox((bin) => bin === "wsl");
-      expect(withWslSandbox.getSafetyStatus()).toBe("degraded");
+      expect(noToolsSandbox.getSafetyStatus()).toBe("write_isolated");
+      const withWslBwrapSandbox = new NativeOsSandbox((bin) => bin === "wsl.exe");
+      expect(withWslBwrapSandbox.getSafetyStatus()).toBe("isolated");
 
       const prevStrict = process.env.DANCODER_SANDBOX_FORCE_FAIL_WINDOWS;
       process.env.DANCODER_SANDBOX_FORCE_FAIL_WINDOWS = "1";

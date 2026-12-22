@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -8,6 +9,12 @@ import type {
   SandboxExecOptions,
   SandboxExecResult,
 } from "../contracts/types.js";
+import {
+  buildWslBwrapArgs,
+  ensureWindowsSandboxRunner,
+  prepareWindowsSandboxWorkspace,
+  resolveWindowsSandboxEngine,
+} from "./windowsNativeSandbox.js";
 
 export { getTrustedReadOnlyRoots, resolveSafePath, resolveSafeReadPath } from "./pathSafety.js";
 import { createBoundedStreamCollector, isCatastrophicCommand, wrapPowerShellCommand } from "./sandboxShellGuards.js";
@@ -316,6 +323,8 @@ export function sanitizeEnvForSandbox(isolatedTmpDir: string): NodeJS.ProcessEnv
     clean[k] = v;
   }
   clean.TEMP = isolatedTmpDir; clean.TMP = isolatedTmpDir; clean.TMPDIR = isolatedTmpDir;
+  clean.NPM_CONFIG_CACHE = path.join(isolatedTmpDir, "npm-cache");
+  clean.PIP_CACHE_DIR = path.join(isolatedTmpDir, "pip-cache");
   clean.DANCODER_SANDBOX = "os-sandbox"; clean.PYTHONUTF8 = "1"; clean.PYTHONIOENCODING = "utf-8";
   return clean;
 }
@@ -385,9 +394,7 @@ function canUseBwrap(): boolean {
  *  - Enforces full child process-tree termination on timeout/abort (Windows taskkill /T /F or POSIX -pid)
  *  - Auto-enhances with Linux `bwrap --unshare-net` or macOS `sandbox-exec` when available
  */
-export type SandboxSafetyStatus = "isolated" | "degraded" | "not_supported";
-
-let winOsSandboxWarned = false;
+export type SandboxSafetyStatus = "isolated" | "write_isolated" | "degraded" | "not_supported";
 
 export class NativeOsSandbox implements SandboxBackend {
   readonly mode = "os-sandbox" as const;
@@ -407,9 +414,10 @@ export class NativeOsSandbox implements SandboxBackend {
   }
 
   /**
-   * Honestly reports whether kernel/OS-level filesystem & network isolation is active on the current host:
-   * - Linux (`bwrap`) / macOS (`sandbox-exec`) -> "isolated"
-   * - Windows (env/temp/process-tree guard only; no native kernel namespace) -> "degraded" if Docker/WSL exists, else "not_supported"
+   * Honestly reports OS-level isolation active on the current host:
+   * - Linux (`bwrap`) / macOS (`sandbox-exec`) / Windows (`wsl-bwrap`) -> "isolated" (full FS + network)
+   * - Windows native kernel (`native-mic`: Low Integrity S-1-16-4096 + Restricted Token + Job Object) -> "write_isolated"
+   * - Fallback without kernel guard -> "degraded" (if Docker available) or "not_supported"
    */
   getSafetyStatus(): SandboxSafetyStatus {
     if (this.cachedSafetyStatus !== null) return this.cachedSafetyStatus;
@@ -418,8 +426,14 @@ export class NativeOsSandbox implements SandboxBackend {
     } else if (process.platform === "darwin") {
       this.cachedSafetyStatus = fs.existsSync("/usr/bin/sandbox-exec") ? "isolated" : "not_supported";
     } else if (process.platform === "win32") {
-      const hasStrongerBackend = this.checkBin("docker", ["info"]) || this.checkBin("wsl", ["--version"]);
-      this.cachedSafetyStatus = hasStrongerBackend ? "degraded" : "not_supported";
+      const engine = resolveWindowsSandboxEngine(this.probeCommand);
+      if (engine === "wsl-bwrap") {
+        this.cachedSafetyStatus = "isolated";
+      } else if (engine === "native-mic") {
+        this.cachedSafetyStatus = "write_isolated";
+      } else {
+        this.cachedSafetyStatus = this.checkBin("docker", ["info"]) ? "degraded" : "not_supported";
+      }
     } else {
       this.cachedSafetyStatus = "not_supported";
     }
@@ -435,22 +449,19 @@ export class NativeOsSandbox implements SandboxBackend {
 
   async exec(command: string, options: SandboxExecOptions): Promise<SandboxExecResult> {
     if (isCatastrophicCommand(command)) {
-      return {
-        stdout: "",
-        stderr: `Blocked catastrophic command: "${command}"`,
-        exitCode: 126,
-        timedOut: false,
-      };
+      return { stdout: "", stderr: `Blocked catastrophic command: "${command}"`, exitCode: 126, timedOut: false };
     }
 
+    const winEngine = process.platform === "win32" ? resolveWindowsSandboxEngine(this.probeCommand) : "none";
     if (
       process.platform === "win32" &&
+      winEngine !== "wsl-bwrap" &&
       (process.env.DANCODER_SANDBOX_FORCE_FAIL_WINDOWS === "1" || process.env.DANCODER_SANDBOX_STRICT_OS === "1")
     ) {
       return {
         stdout: "",
         stderr:
-          "Blocked by strict os-sandbox policy: Windows NativeOsSandbox only isolates env/temp/process-tree without kernel filesystem/network namespace isolation. Switch to sandboxMode='docker' or unset DANCODER_SANDBOX_FORCE_FAIL_WINDOWS.",
+          "Blocked by strict os-sandbox policy: full network+FS namespace isolation on Windows requires WSL2+bwrap or sandboxMode='docker'.",
         exitCode: 126,
         timedOut: false,
       };
@@ -462,37 +473,34 @@ export class NativeOsSandbox implements SandboxBackend {
 
     let bin: string;
     let args: string[];
+    let tempScriptPath: string | null = null;
 
     if (canUseBwrap()) {
       bin = "bwrap";
-      args = [
-        "--ro-bind",
-        "/",
-        "/",
-        "--bind",
-        tmpDir,
-        "/tmp",
-        "--bind",
-        absCwd,
-        absCwd,
-        "--unshare-net",
-        "--die-with-parent",
-        "--chdir",
-        absCwd,
-        "--",
-        "sh",
-        "-c",
-        command,
-      ];
+      args = ["--ro-bind", "/", "/", "--bind", tmpDir, "/tmp", "--bind", absCwd, absCwd, "--unshare-net", "--die-with-parent", "--chdir", absCwd, "--", "sh", "-c", command];
     } else if (process.platform === "darwin" && fs.existsSync("/usr/bin/sandbox-exec")) {
       const escSeatbelt = (p: string) => p.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
       const profile = `(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath "${escSeatbelt(absCwd)}") (subpath "${escSeatbelt(tmpDir)}") (literal "/dev/null"))`;
       bin = "/usr/bin/sandbox-exec";
       args = ["-p", profile, "/bin/sh", "-c", command];
     } else if (process.platform === "win32") {
-      const wrapped = wrapPowerShellCommand(command, true);
-      bin = "powershell.exe";
-      args = ["-NoProfile", "-NonInteractive", "-Command", wrapped];
+      if (winEngine === "wsl-bwrap") {
+        bin = "wsl.exe";
+        args = buildWslBwrapArgs(absCwd, command);
+      } else {
+        const runnerExe = winEngine === "native-mic" ? ensureWindowsSandboxRunner() : null;
+        const wrapped = wrapPowerShellCommand(command, true);
+        if (runnerExe) {
+          prepareWindowsSandboxWorkspace(absCwd, tmpDir);
+          tempScriptPath = path.join(tmpDir, `sb-${crypto.randomBytes(6).toString("hex")}.ps1`);
+          fs.writeFileSync(tempScriptPath, `\uFEFF${wrapped}`, "utf8");
+          bin = runnerExe;
+          args = [absCwd, "powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", tempScriptPath];
+        } else {
+          bin = "powershell.exe";
+          args = ["-NoProfile", "-NonInteractive", "-Command", wrapped];
+        }
+      }
     } else {
       bin = "sh";
       args = ["-c", command];
@@ -517,6 +525,9 @@ export class NativeOsSandbox implements SandboxBackend {
         finished = true;
         clearTimeout(timer);
         options.abortSignal?.removeEventListener("abort", onAbort);
+        if (tempScriptPath) {
+          try { fs.rmSync(tempScriptPath, { force: true }); } catch { /* ignore */ }
+        }
         resolve({ stdout: stdoutBuf.value(), stderr: stderrBuf.value(), exitCode: code, timedOut });
       };
 
@@ -567,14 +578,7 @@ export function createSandboxBackend(config: DanCoderConfig): SandboxBackend {
     return new DockerSandbox(config.dockerImage);
   }
   if (config.sandboxMode === "os-sandbox") {
-    const backend = new NativeOsSandbox();
-    if (process.platform === "win32" && !winOsSandboxWarned && !process.env.VITEST && process.env.NODE_ENV !== "test") {
-      winOsSandboxWarned = true;
-      console.warn(
-        `[DanCoder] os-sandbox on Windows isolates secrets/temp/process-tree only (no kernel FS/network namespace). Use sandboxMode="docker" for strict OS isolation.`,
-      );
-    }
-    return backend;
+    return new NativeOsSandbox();
   }
   return new LocalGuardedSandbox(config.customShellPath);
 }
