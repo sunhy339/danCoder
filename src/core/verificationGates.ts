@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import type { SandboxBackend } from "../contracts/types.js";
 
 const CODE_FILE_EXT_RE =
-  /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|kts|cpp|cc|cxx|c|h|hpp|cs|rb|php|swift|scala|json|css|scss|html|htm|vue|svelte)$/i;
+  /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|kts|cpp|cc|cxx|c|h|hpp|cs|rb|php|swift|scala|dart|zig|lua|ex|exs|sql|tf|hcl|sh|bash|ps1|proto|graphql|gql|yaml|yml|toml|dockerfile|json|css|scss|html|htm|vue|svelte)$/i;
 
 const FRONTEND_UI_EXT_RE = /\.(?:tsx|jsx|html|htm|vue|svelte)$/i;
 
@@ -26,26 +26,47 @@ const TRIVIAL_NON_VERIFY_CMD_RE =
   /^\s*(?:(?:node|python3?|npm|pnpm|yarn|bun|go|cargo|java|javac|mvn|gradle|dotnet|git)\s+(?:-v|--version|version|help|--help)|ls|dir|pwd|cd|echo|cat|type|head|tail|Get-Content|Get-ChildItem|git\s+(?:status|log|diff|branch))\b/i;
 
 const REAL_VERIFY_CMD_RE =
-  /\b(?:vitest|jest|pytest|unittest|py_compile|mypy|flake8|ruff\s+check|eslint|biome\s+check|tsc\b|playwright|cypress|mocha|ava\b|tap\b|bun\s+test|deno\s+(?:test|check)|npm(?:\.cmd)?\s+(?:test|run\s+(?:test|build|typecheck|lint|check|verify))|pnpm\s+(?:test|build|typecheck|lint|check|run\s+(?:test|build|typecheck|lint|check))|yarn\s+(?:test|build|typecheck|lint|check)|npx(?:\.cmd)?\s+(?:vitest|jest|tsc|eslint|biome|tsx\s+--test|playwright)|node(?:\.exe)?\s+(?:--test|--check|[^\s;|&]*\.(?:test|spec)\.[cm]?js\b)|python3?\s+-m\s+(?:pytest|unittest|py_compile|mypy|ruff|flake8)|go\s+(?:test|vet|build)|cargo\s+(?:test|check|clippy|build)|mvn(?:\.cmd)?\b[^\n]*\b(?:test|verify|compile|test-compile|package|check)\b|(?:\.\/)?gradlew?(?:\.bat)?\b[^\n]*\b(?:test|check|build|compileJava|testClasses)\b|javac\b|dotnet\s+(?:test|build)|ctest\b|cmake\s+--build|make\s+(?:test|check|build)|rspec\b|phpunit\b|mix\s+test|swift\s+test)\b/i;
+  /\b(?:vitest|jest|pytest|unittest|py_compile|mypy|flake8|ruff\s+check|eslint|biome\s+check|tsc\b|playwright|cypress|mocha|ava\b|tap\b|bun\s+test|deno\s+(?:test|check)|npm(?:\.cmd)?\s+(?:test|run\s+(?:test|build|typecheck|lint|check|verify))|pnpm\s+(?:test|build|typecheck|lint|check|run\s+(?:test|build|typecheck|lint|check))|yarn\s+(?:test|build|typecheck|lint|check)|npx(?:\.cmd)?\s+(?:vitest|jest|tsc|eslint|biome|tsx\s+--test|playwright)|node(?:\.exe)?\s+(?:--test|--check|[^\s;|&]*\.(?:test|spec)\.[cm]?js\b)|(?:uv\s+run|poetry\s+run)\s+(?:pytest|mypy|ruff|unittest)|python3?\s+-m\s+(?:pytest|unittest|py_compile|mypy|ruff|flake8)|go\s+(?:test|vet|build)|cargo\s+(?:test|check|clippy|build)|mvn(?:\.cmd)?\b[^\n]*\b(?:test|verify|compile|test-compile|package|check)\b|(?:\.\/)?gradlew?(?:\.bat)?\b[^\n]*\b(?:test|check|build|compileJava|testClasses)\b|javac\b|dotnet\s+(?:test|build)|ctest\b|cmake\s+--build|make\s+(?:test|check|build)|just\s+(?:test|check|verify|build)|flutter\s+(?:test|analyze)|dart\s+(?:test|analyze)|zig\s+build\s+test|bazel\s+(?:test|build)|terraform\s+(?:validate|plan)|helm\s+lint|sqlfluff\s+lint|hadolint\b|rspec\b|phpunit\b|mix\s+test|swift\s+test)\b/i;
+
+function matchesConfiguredVerifyCommand(command: string, configuredVerifyCommands?: string[]): boolean {
+  if (!configuredVerifyCommands || configuredVerifyCommands.length === 0) return false;
+  const normCmd = command.trim().replace(/\s+/g, " ").toLowerCase();
+  if (!normCmd) return false;
+  for (const cfg of configuredVerifyCommands) {
+    const normCfg = cfg.trim().replace(/\s+/g, " ").toLowerCase();
+    if (!normCfg) continue;
+    if (normCmd === normCfg || normCmd.includes(normCfg)) return true;
+  }
+  return false;
+}
 
 /**
- * Returns true only for genuine build/compile/typecheck/lint/test shell commands,
- * rejecting trivial info commands like `node -v` or `python -c "print(1)"` while
- * recognizing polyglot ecosystems (JS/TS/Bun/Python/Java/Go/Rust/.NET/C++/Ruby/PHP).
+ * Returns true only for genuine build/compile/typecheck/lint/test shell commands
+ * OR any project-configured `verifyCommands`, rejecting trivial info commands like
+ * `node -v` while recognizing polyglot + IaC + custom-script ecosystems.
  */
-export function isVerificationShellCommand(command: string): boolean {
+export function isVerificationShellCommand(command: string, configuredVerifyCommands?: string[]): boolean {
   const trimmed = command.trim();
   if (!trimmed) return false;
+  if (matchesConfiguredVerifyCommand(trimmed, configuredVerifyCommands)) return true;
   if (TRIVIAL_NON_VERIFY_CMD_RE.test(trimmed) && !/[;&|]/.test(trimmed)) {
     return false;
   }
   return REAL_VERIFY_CMD_RE.test(trimmed);
 }
 
+function isVerifierRoleLabel(role: string, verifierRoleNames?: ReadonlySet<string>): boolean {
+  const norm = role.trim().toLowerCase();
+  if (!norm) return false;
+  if (verifierRoleNames?.has(norm)) return true;
+  return norm === "verification" || /\b(?:verif|qa|tester|test-runner|audit)\b|验收|验货/.test(norm);
+}
+
 export function isBrowserVerificationTool(
   toolName: string,
   args: Record<string, unknown>,
   isError: boolean,
+  options?: { verifierRoleNames?: ReadonlySet<string> },
 ): boolean {
   if (isError) return false;
   if (toolName === "web_smoke_check") {
@@ -57,7 +78,7 @@ export function isBrowserVerificationTool(
   if (toolName === "verify_work" && typeof args.smoke_url === "string" && args.smoke_url.trim().length > 0) {
     return true;
   }
-  if (toolName === "delegate_subagent" && String(args.role ?? "").trim().toLowerCase() === "verification") {
+  if (toolName === "delegate_subagent" && isVerifierRoleLabel(String(args.role ?? ""), options?.verifierRoleNames)) {
     return true;
   }
   return false;
@@ -88,6 +109,7 @@ export function isVerificationToolResult(
   toolName: string,
   args: Record<string, unknown>,
   isError: boolean,
+  options?: { configuredVerifyCommands?: string[]; verifierRoleNames?: ReadonlySet<string> },
 ): boolean {
   if (isError) return false;
   if (
@@ -99,11 +121,11 @@ export function isVerificationToolResult(
   ) {
     return true;
   }
-  if (toolName === "delegate_subagent" && String(args.role ?? "").trim().toLowerCase() === "verification") {
+  if (toolName === "delegate_subagent" && isVerifierRoleLabel(String(args.role ?? ""), options?.verifierRoleNames)) {
     return true;
   }
   if (toolName === "run_shell") {
-    return isVerificationShellCommand(String(args.command ?? ""));
+    return isVerificationShellCommand(String(args.command ?? ""), options?.configuredVerifyCommands);
   }
   return false;
 }

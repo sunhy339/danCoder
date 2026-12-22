@@ -48,12 +48,16 @@ export const GeneralSecurityAndAdvanced: React.FC<GeneralSecurityAndAdvancedProp
   const [maxSubagents, setMaxSubagents] = useState(String(state.maxConcurrentSubagents ?? 4));
   const [maxCostUsdInput, setMaxCostUsdInput] = useState(String(state.maxSessionCostUsd ?? 0));
   const [customShellInput, setCustomShellInput] = useState(state.customShellPath ?? "");
+  const [verifyCommandsInput, setVerifyCommandsInput] = useState((state.verifyCommands ?? []).join(" ; "));
+  const [additionalDirsInput, setAdditionalDirsInput] = useState((state.additionalDirs ?? []).join(" ; "));
   const [retentionDays, setRetentionDays] = useState(String(state.sessionRetentionDays ?? 0));
   const [verifierModelDraft, setVerifierModelDraft] = useState("");
 
   useEffect(() => { setMaxCtx(String(state.maxContextTokens)); }, [state.maxContextTokens, state.model]);
   useEffect(() => { setRatio(String(Math.round(state.compactThresholdRatio * 100))); }, [state.compactThresholdRatio]);
   useEffect(() => { setMaxCostUsdInput(String(state.maxSessionCostUsd ?? 0)); }, [state.maxSessionCostUsd]);
+  useEffect(() => { setVerifyCommandsInput((state.verifyCommands ?? []).join(" ; ")); }, [state.verifyCommands]);
+  useEffect(() => { setAdditionalDirsInput((state.additionalDirs ?? []).join(" ; ")); }, [state.additionalDirs]);
 
   const loadRuleSummary = async () => {
     try {
@@ -144,13 +148,24 @@ export const GeneralSecurityAndAdvanced: React.FC<GeneralSecurityAndAdvancedProp
             </div>
           </SettingsRow>
 
-          <SettingsRow title="命令执行隔离" description="选择运行终端命令时的安全隔离级别">
-            <div className="w-48">
+          <SettingsRow
+            title="命令执行隔离"
+            description={
+              state.sandboxSafetyStatus === "isolated"
+                ? "当前内核状态：全隔离（文件系统 + 断网 Namespace）"
+                : state.sandboxSafetyStatus === "write_isolated"
+                  ? "当前内核状态：Windows NT 低完整性写隔离 (S-1-16-4096) + Job Object"
+                  : state.sandboxSafetyStatus === "degraded"
+                    ? "当前内核状态：降级（建议启用 Docker 或 WSL2 + bwrap）"
+                    : "选择运行终端命令时的安全隔离级别"
+            }
+          >
+            <div className="w-52">
               <Dropdown
                 value={state.sandboxMode}
                 options={[
                   { value: "local", label: "本地护栏", description: "路径保护与高危命令拦截" },
-                  { value: "os-sandbox", label: "轻量隔离 (免 Docker)", description: "密钥脱敏、独立临时目录与进程树清理" },
+                  { value: "os-sandbox", label: "OS 内核沙盒 (免 Docker)", description: "Windows 低完整性写隔离 / Linux bwrap / macOS Seatbelt" },
                   { value: "docker", label: "Docker 容器隔离", description: "会话级无外网容器隔离" },
                 ]}
                 onChange={(v) => onQuickCommand(`/config set sandbox ${v}`)}
@@ -199,7 +214,7 @@ export const GeneralSecurityAndAdvanced: React.FC<GeneralSecurityAndAdvancedProp
               />
 
               {state.autoVerify && (
-                <SettingsRow title="独立验收模型（可选）" description="留空沿用主模型；建议配更强模型做跨模型验收（如 gpt-6.2-sol）">
+                <SettingsRow title="独立验收模型（可选）" description="留空沿用主模型；建议配更强推理模型做跨模型验收">
                   <div className="flex items-center gap-1.5">
                     <input
                       value={verifierModelDraft}
@@ -210,7 +225,7 @@ export const GeneralSecurityAndAdvanced: React.FC<GeneralSecurityAndAdvancedProp
                           toast.success("已更新独立验收模型");
                         }
                       }}
-                      placeholder="例如 gpt-6.2-sol"
+                      placeholder="例如高阶推理模型 ID"
                       className="w-40 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2.5 py-1 font-mono text-[12px] text-[var(--dc-text)] outline-none focus:border-[var(--dc-border-strong)]"
                     />
                     <button
@@ -385,6 +400,40 @@ export const GeneralSecurityAndAdvanced: React.FC<GeneralSecurityAndAdvancedProp
                       className="w-full rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2 py-1.5 font-mono text-[12px] text-[var(--dc-text)] outline-none"
                     />
                   </div>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-[12px] font-medium text-[var(--dc-text-2)]">自定义验收命令（verifyCommands，多条用 ; 分隔）</label>
+                  <input
+                    value={verifyCommandsInput}
+                    onChange={(e) => setVerifyCommandsInput(e.target.value)}
+                    onBlur={() => {
+                      const next = verifyCommandsInput.trim();
+                      if (next !== (state.verifyCommands ?? []).join(" ; ")) {
+                        onQuickCommand(`/config set verifyCommands ${next || "off"} --project`);
+                        toast.success("已更新项目验收命令");
+                      }
+                    }}
+                    placeholder="留空自动识别生态清单；例如 ./scripts/verify.sh ; cargo test"
+                    className="w-full rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--dc-text)] outline-none"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-[12px] font-medium text-[var(--dc-text-2)]">附加只读参考目录（additionalDirs，对标 --add-dir，用 ; 分隔）</label>
+                  <input
+                    value={additionalDirsInput}
+                    onChange={(e) => setAdditionalDirsInput(e.target.value)}
+                    onBlur={() => {
+                      const next = additionalDirsInput.trim();
+                      if (next !== (state.additionalDirs ?? []).join(" ; ")) {
+                        onQuickCommand(`/config set additionalDirs ${next || "off"} --project`);
+                        toast.success("已更新附加只读参考目录");
+                      }
+                    }}
+                    placeholder="例如 ../shared-sdk ; ../backend-api"
+                    className="w-full rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2.5 py-1.5 font-mono text-[12px] text-[var(--dc-text)] outline-none"
+                  />
                 </div>
 
                 <div className="sm:col-span-2">

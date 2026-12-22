@@ -74,13 +74,14 @@ export function computeControllerCostAttribution(
   subagents: Array<{ id: string; role: string; tokens: number; costUsd: number }>;
 } {
   const mainUsage = reactLoop.getCumulativeUsage();
-  const mainUsd = estimateUsageCostUsd(config.model, mainUsage);
+  const costOpts = { pricingOverrides: config.modelPricingOverrides, baseUrl: config.baseUrl };
+  const mainUsd = estimateUsageCostUsd(config.model, mainUsage, costOpts);
   const subModel = config.fastModel || config.model;
   const subagents = subagentRunner.listSummaries().map((s) => ({
     id: s.id,
     role: s.role,
     tokens: s.tokens,
-    costUsd: estimateTokensCostUsd(s.readOnly ? subModel : config.model, s.tokens),
+    costUsd: estimateTokensCostUsd(s.readOnly ? subModel : config.model, s.tokens, costOpts),
   }));
   const subagentsUsd = subagents.reduce((sum, s) => sum + s.costUsd, 0);
   return { mainUsd, subagentsUsd, totalUsd: mainUsd + subagentsUsd, budgetUsd: config.maxSessionCostUsd ?? 0, subagents };

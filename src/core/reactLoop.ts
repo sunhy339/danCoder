@@ -250,7 +250,10 @@ export class ReActLoop {
         const thresholdUsd = Math.max(configuredBudgetUsd, this.approvedBudgetUsd);
         const currentCostUsd = this.getSessionCostUsd
           ? this.getSessionCostUsd()
-          : estimateUsageCostUsd(sharedState.activeModelOverride || this.config.model, this.totalUsage);
+          : estimateUsageCostUsd(sharedState.activeModelOverride || this.config.model, this.totalUsage, {
+              pricingOverrides: this.config.modelPricingOverrides,
+              baseUrl: this.config.baseUrl,
+            });
         if (currentCostUsd >= thresholdUsd) {
           const decision = await this.eventBus.requestContinue(
             `当前会话预估费用已达 $${currentCostUsd.toFixed(4)}（预算上限 $${thresholdUsd.toFixed(2)}）。是否追加 $${configuredBudgetUsd.toFixed(2)} 预算继续执行？`,

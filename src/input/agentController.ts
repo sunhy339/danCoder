@@ -562,6 +562,15 @@ export class AgentController {
     );
   }
 
+  getSandboxSafetyStatus(): string {
+    if (this.config.sandboxMode === "docker") return "isolated";
+    if (this.config.sandboxMode === "os-sandbox") {
+      const sb = this.sandbox as unknown as { getSafetyStatus?: () => string };
+      if (typeof sb.getSafetyStatus === "function") return sb.getSafetyStatus();
+    }
+    return "local";
+  }
+
   retryLastTurn(mode: "continue" | "regenerate" = "continue", acpEngine?: AcpChatEngineRequest | null) {
     return retryControllerLastTurn(this.adapters.turnHost, mode, acpEngine);
   }

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { ToolDefinition } from "../contracts/types.js";
+import { inferAgentRoleKind, listAllAgentRoles } from "./agentRoleStore.js";
 import type { SubagentRecord } from "./subagentRunner.js";
 import type { SubagentToolsHost } from "./subagentTools.js";
 import type { TeamCollaborationHub } from "./teamCollaboration.js";
@@ -10,6 +11,11 @@ import { waitWithAbort } from "./subagentPersistence.js";
 export const SUBAGENT_SOFT_TOKEN_BUDGET = 600_000;
 export const SUBAGENT_WRAPUP_REMINDER_TOKENS = 500_000;
 export const SUBAGENT_STALL_WARN_SEC = 60;
+
+export interface SubagentGuardThresholds {
+  tokenBudget?: number;
+  stallWarnSec?: number;
+}
 
 /**
  * Resolves effective upstream agent IDs that a newly spawned subagent must wait for before starting.
@@ -23,8 +29,9 @@ export function resolveEffectiveUpstreamAgentIds(params: {
   useWorktree?: boolean;
   selfId: string;
   agents: ReadonlyMap<string, SubagentRecord>;
+  workspaceRoot?: string;
 }): { ids: string[]; autoLinkedPlan: boolean } {
-  const { explicitDependsOn, useWorktree, selfId, agents } = params;
+  const { explicitDependsOn, useWorktree, selfId, agents, workspaceRoot } = params;
   const selfLower = selfId.toLowerCase();
   const resolved: string[] = [];
   const seen = new Set<string>();
@@ -47,9 +54,13 @@ export function resolveEffectiveUpstreamAgentIds(params: {
   }
 
   if (useWorktree) {
+    const roles = workspaceRoot ? listAllAgentRoles(workspaceRoot) : [];
     for (const [id, rec] of agents) {
       if (id.toLowerCase() === selfLower) continue;
-      if (rec.status === "running" && rec.role.trim().toLowerCase() === "plan") {
+      const matched = roles.find(
+        (r) => r.id.toLowerCase() === rec.role.trim().toLowerCase() || r.name.toLowerCase() === rec.role.trim().toLowerCase(),
+      );
+      if (rec.status === "running" && inferAgentRoleKind(rec.role, matched) === "planner") {
         seen.add(id.toLowerCase());
         resolved.push(id);
       }
@@ -124,9 +135,11 @@ export async function waitForUpstreamContracts(params: {
  */
 export function formatSubagentHeartbeat(
   rec: SubagentRecord,
-  options?: { header?: string; nowMs?: number },
+  options?: { header?: string; nowMs?: number; thresholds?: SubagentGuardThresholds },
 ): string {
   const now = options?.nowMs ?? Date.now();
+  const tokenBudget = options?.thresholds?.tokenBudget ?? SUBAGENT_SOFT_TOKEN_BUDGET;
+  const stallWarnSec = options?.thresholds?.stallWarnSec ?? SUBAGENT_STALL_WARN_SEC;
   const elapsedSec = Math.max(0, Math.round((now - rec.startedAt) / 1000));
   const lastActivity = rec.lastTraceAt ?? rec.startedAt;
   const idleSec = Math.max(0, Math.round((now - lastActivity) / 1000));
@@ -143,14 +156,14 @@ export function formatSubagentHeartbeat(
   if (rec.branchName) {
     lines.push(`Worktree branch: ${rec.branchName}`);
   }
-  if (rec.status === "running" && idleSec >= SUBAGENT_STALL_WARN_SEC) {
+  if (rec.status === "running" && idleSec >= stallWarnSec) {
     lines.push(
       `⚠️ STALL WARNING: No tool progress for ${idleSec}s. Consider nudging via send_subagent_message("${rec.id}", "...") or checking for a hung command.`,
     );
   }
-  if (rec.tokens >= SUBAGENT_SOFT_TOKEN_BUDGET) {
+  if (rec.tokens >= tokenBudget) {
     lines.push(
-      `⚠️ TOKEN BUDGET WARNING: Subagent has consumed ${rec.tokens.toLocaleString()} tokens (>= ${SUBAGENT_SOFT_TOKEN_BUDGET.toLocaleString()}). Consider instructing it via send_subagent_message("${rec.id}", "...") to wrap up immediately and finish.`,
+      `⚠️ TOKEN BUDGET WARNING: Subagent has consumed ${rec.tokens.toLocaleString()} tokens (>= ${tokenBudget.toLocaleString()}). Consider instructing it via send_subagent_message("${rec.id}", "...") to wrap up immediately and finish.`,
     );
   }
   if (recentTrace.length > 0) {
@@ -163,8 +176,14 @@ export function formatSubagentHeartbeat(
 /**
  * Dynamic mid-turn reminder injected into long-running subagents to prevent runaway token burn.
  */
-export function buildSubagentDynamicReminders(rec: Pick<SubagentRecord, "tokens" | "role">): string[] {
-  if (rec.tokens < SUBAGENT_WRAPUP_REMINDER_TOKENS) return [];
+export function buildSubagentDynamicReminders(
+  rec: Pick<SubagentRecord, "tokens" | "role">,
+  thresholds?: SubagentGuardThresholds,
+): string[] {
+  const wrapupLimit = thresholds?.tokenBudget
+    ? Math.round(thresholds.tokenBudget * 0.83)
+    : SUBAGENT_WRAPUP_REMINDER_TOKENS;
+  if (rec.tokens < wrapupLimit) return [];
   return [
     `[SUBAGENT-BUDGET] You have already consumed ${rec.tokens.toLocaleString()} tokens in this ${rec.role} subtask. Stop extra refactoring/gold-plating, finish essential verification, stop any temp server, and return your concise final report now.`,
   ];
@@ -257,17 +276,32 @@ export function buildCheckAndSendSubagentTools(host: SubagentToolsHost): ToolDef
           const waitSec = Math.max(10, Math.min(600, Math.round(args.timeout_sec ?? 180)));
           const outcome = await waitWithAbort(rec.activePromise, ctx.abortSignal, waitSec * 1000);
           if (outcome === "timeout") {
-            return { isError: true, output: formatSubagentHeartbeat(rec, { header: `Wait timeout after ${waitSec}s.` }) };
+            return {
+              isError: true,
+              output: formatSubagentHeartbeat(rec, {
+                header: `Wait timeout after ${waitSec}s.`,
+                thresholds: { tokenBudget: deps.config.subagentTokenBudget, stallWarnSec: deps.config.subagentStallWarnSec },
+              }),
+            };
           }
           if (outcome === "aborted") {
-            return { output: formatSubagentHeartbeat(rec, { header: "Wait interrupted by parent abort signal." }) };
+            return {
+              output: formatSubagentHeartbeat(rec, {
+                header: "Wait interrupted by parent abort signal.",
+                thresholds: { tokenBudget: deps.config.subagentTokenBudget, stallWarnSec: deps.config.subagentStallWarnSec },
+              }),
+            };
           }
         } finally {
           clearInterval(heartbeat);
         }
       }
       if (rec.status === "running") {
-        return { output: formatSubagentHeartbeat(rec) };
+        return {
+          output: formatSubagentHeartbeat(rec, {
+            thresholds: { tokenBudget: deps.config.subagentTokenBudget, stallWarnSec: deps.config.subagentStallWarnSec },
+          }),
+        };
       }
       return { output: host.getSummary(args.agent_id) };
     },

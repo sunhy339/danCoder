@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { ToolDefinition } from "../contracts/types.js";
-import { resolveSafePath, resolveSafeReadPath } from "./sandbox.js";
+import { getTrustedReadOnlyRoots, resolveSafePath, resolveSafeReadPath } from "./sandbox.js";
 import type { FileStateTracker } from "./fileStateTracker.js";
 import { normalizeReadFileRange } from "./toolCallAdapter.js";
 import { fastGlobFiles, fastGrepFiles } from "./fastSearch.js";
@@ -167,7 +167,10 @@ export function createReadSearchBuiltinTools(fileStateTracker?: FileStateTracker
       if (isBlockedDevicePath(args.path)) {
         return { output: `Cannot read "${args.path}": device file would block or produce infinite output.`, isError: true };
       }
-      const abs = resolveSafeReadPath(ctx.workspaceRoot, args.path);
+      const abs = resolveSafeReadPath(ctx.workspaceRoot, args.path, [
+        ...getTrustedReadOnlyRoots(),
+        ...(ctx.additionalDirs ?? []),
+      ]);
       if (isBlockedDevicePath(abs)) {
         return { output: `Cannot read "${args.path}": device file would block or produce infinite output.`, isError: true };
       }

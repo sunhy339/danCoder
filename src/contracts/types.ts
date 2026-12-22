@@ -122,8 +122,16 @@ export interface DanCoderConfig {
   verifierModel?: string;
   /** Optional named ProviderProfile from `providers` used by VerifierGate for true cross-provider evaluation. */
   verifierProvider?: string;
-  /** Optional project-level deterministic verification commands (e.g. ["mvn -q test"], ["npm test"]) shared by Auto-Sensor, Subagents, and /goal. */
+  /** Optional project-level deterministic verification commands (e.g. ["mvn -q test"], ["npm test"]). */
   verifyCommands?: string[];
+  /** Optional extra read-only reference directories outside workspaceRoot (aligned with --add-dir). */
+  additionalDirs?: string[];
+  /** Optional per-model USD/1M token pricing overrides; local endpoints default to $0. */
+  modelPricingOverrides?: Record<string, { inputPerMillion: number; cachedInputPerMillion?: number; outputPerMillion: number }>;
+  /** Optional subagent guard thresholds (default 600k tokens, 60s stall, max 80 steps). */
+  subagentTokenBudget?: number;
+  subagentStallWarnSec?: number;
+  subagentMaxSteps?: number;
   /** Idle watchdog timeout (ms) for LLM SSE streaming before aborting hung connections (default 90000). */
   streamIdleTimeoutMs?: number;
   /** Max simultaneously running subagents (default 4). */
@@ -313,6 +321,7 @@ export interface LLMProvider {
 
 export interface ToolContext {
   workspaceRoot: string;
+  additionalDirs?: string[];
   sessionId: string;
   abortSignal?: AbortSignal;
   sandbox: SandboxBackend;

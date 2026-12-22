@@ -98,7 +98,7 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
       model: z.string().min(1).max(120).optional(),
       reasoning_effort: z.enum(["none", "low", "medium", "high", "xhigh", "max"]).optional(),
       read_only: z.boolean().optional(),
-      max_steps: z.number().int().positive().max(80).optional(),
+      max_steps: z.number().int().positive().max(200).optional(),
       background: z.boolean().optional(),
       use_worktree: z.boolean().optional(),
       fork_context: z.boolean().optional(),
@@ -140,7 +140,8 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
               matchedRole.disallowedTools?.some((t) => t.toLowerCase() === "write_file"),
           );
           const readOnly = roleRequiresShellVerify ? false : (args.read_only ?? matchedRole?.readOnly ?? true);
-          const maxSteps = Math.min(args.max_steps ?? (readOnly ? 20 : 35), 80);
+          const maxStepsCap = Math.max(20, Math.min(deps.config.subagentMaxSteps ?? 80, 200));
+          const maxSteps = Math.min(args.max_steps ?? (readOnly ? 20 : 35), maxStepsCap);
           const rawSlug = (args.name ?? "").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
           let agentId = rawSlug && rawSlug !== "team-lead" && rawSlug !== "coordinator" ? rawSlug : `sub_${crypto.randomBytes(3).toString("hex")}`;
           if (rawSlug && agents.has(agentId)) {
@@ -273,6 +274,7 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
             useWorktree: args.use_worktree,
             selfId: agentId,
             agents,
+            workspaceRoot: deps.config.workspaceRoot,
           });
           const childLoop = new ReActLoop(
             childConfig,
@@ -284,7 +286,12 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
             () => 0,
             () => {
               const live = agents.get(agentId);
-              return live ? buildSubagentDynamicReminders(live) : [];
+              return live
+                ? buildSubagentDynamicReminders(live, {
+                    tokenBudget: deps.config.subagentTokenBudget,
+                    stallWarnSec: deps.config.subagentStallWarnSec,
+                  })
+                : [];
             },
             readOnly ? undefined : (_paths, sig) => runLightweightVerifySensor(effectiveWorkspace, childConfig.verifyCommands, deps.getSandbox(), sig),
           );

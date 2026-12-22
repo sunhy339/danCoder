@@ -135,9 +135,15 @@ class DanCoderWinSandboxRunner {
         try {
             // Note: do NOT cap JobMemoryLimit (commit charge) because V8/Node and .NET CLR
             // reserve multi-GB virtual address cages at startup and fail with 0xC0000142 otherwise.
+            uint maxProcs = 256;
+            string envProcs = Environment.GetEnvironmentVariable("DANCODER_SANDBOX_MAX_PROCS");
+            uint parsedProcs;
+            if (!string.IsNullOrEmpty(envProcs) && uint.TryParse(envProcs, out parsedProcs) && parsedProcs >= 32 && parsedProcs <= 1024) {
+                maxProcs = parsedProcs;
+            }
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
             jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
-            jeli.BasicLimitInformation.ActiveProcessLimit = 64;
+            jeli.BasicLimitInformation.ActiveProcessLimit = maxProcs;
             Marshal.StructureToPtr(jeli, jPtr, false);
             SetInformationJobObject(hJob, JobObjectExtendedLimitInformation, jPtr, (uint)jSize);
         } finally {
@@ -340,7 +346,7 @@ function setLowIntegrityLabel(targetPath: string): void {
   }
 }
 
-const SKIP_LABEL_DIRS = new Set(["node_modules", ".venv", "venv", "__pycache__", "release", "target", ".next", "dist"]);
+const SKIP_LABEL_DIRS = new Set(["node_modules", ".venv", "venv", "__pycache__", "release", "target", ".next"]);
 
 /**
  * Grants Low Mandatory Integrity `(OI)(CI)L` ONLY on the active workspace and

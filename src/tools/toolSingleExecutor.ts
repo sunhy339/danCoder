@@ -88,7 +88,13 @@ export async function executeReadOnlyCodeModeSubcall(
   let isError = false;
   try {
     const outcome = await runScheduled(tool.name, abortSignal, () =>
-      tool.execute(finalArgs, { workspaceRoot: deps.config.workspaceRoot, sessionId: deps.getSessionId(), abortSignal, sandbox: deps.sandbox }),
+      tool.execute(finalArgs, {
+        workspaceRoot: deps.config.workspaceRoot,
+        additionalDirs: deps.config.additionalDirs,
+        sessionId: deps.getSessionId(),
+        abortSignal,
+        sandbox: deps.sandbox,
+      }),
     );
     rawOutput = outcome.output;
     isError = Boolean(outcome.isError);
@@ -255,6 +261,7 @@ export async function runSinglePipelineTool(
       execStartMs = Date.now();
       return tool.execute(finalArgs, {
         workspaceRoot: deps.config.workspaceRoot,
+        additionalDirs: deps.config.additionalDirs,
         sessionId: deps.getSessionId(),
         abortSignal,
         sandbox: deps.sandbox,

@@ -10,6 +10,7 @@ import type {
 import type { SessionStore } from "./sessionStore.js";
 import { ContextLengthExceededError } from "./llmProvider.js";
 import { buildAdaptedBasePrompt } from "./promptAdapter.js";
+import { loadInstructionSections } from "./instructionLoader.js";
 import { detectWorkspaceLayout } from "./workspaceBoundary.js";
 import { resolveCanonicalToolName } from "../tools/toolCallAdapter.js";
 import {
@@ -156,23 +157,17 @@ export class ContextManager {
         : this.config.outputStyle === "detailed"
           ? "\n- Output Style: Detailed — include clear step-by-step explanations and architectural rationale in final replies."
           : "";
-    const osInfo = `Runtime Environment:\n- OS: ${process.platform} (${process.arch})\n- Workspace Root: ${this.config.workspaceRoot}\n- Is Git Repository: ${layout.isGitRepo ? "Yes" : "No"}\n- Sandbox Mode: ${this.config.sandboxMode}${layoutNote}${shellNote}${styleNote}`;
+    const extraDirsNote =
+      this.config.additionalDirs && this.config.additionalDirs.length > 0
+        ? `\n- Additional Read-Only Reference Dirs: ${this.config.additionalDirs.join(", ")}`
+        : "";
+    const osInfo = `Runtime Environment:\n- OS: ${process.platform} (${process.arch})\n- Workspace Root: ${this.config.workspaceRoot}\n- Is Git Repository: ${layout.isGitRepo ? "Yes" : "No"}\n- Sandbox Mode: ${this.config.sandboxMode}${extraDirsNote}${layoutNote}${shellNote}${styleNote}`;
     sections.push(osInfo);
 
-    // Discover project instruction files (DANCODER.md, AGENTS.md, CLAUDE.md)
-    const ruleFiles = ["DANCODER.md", "AGENTS.md", "CLAUDE.md", ".dancoder/RULES.md"];
-    for (const rel of ruleFiles) {
-      const full = path.join(this.config.workspaceRoot, rel);
-      if (fs.existsSync(full)) {
-        try {
-          const content = fs.readFileSync(full, "utf8").trim();
-          if (content) {
-            sections.push(`Project Rules (${rel}):\n${content.slice(0, 8000)}`);
-          }
-        } catch {
-          // Ignore unreadable rule file
-        }
-      }
+    // Discover global user rules (~/.dancoder/DANCODER.md, ~/.claude/CLAUDE.md, ~/.codex/AGENTS.md)
+    // and workspace project rules (DANCODER.md, AGENTS.md, CLAUDE.md, .dancoder/RULES.md) with @import expansion
+    for (const ruleSection of loadInstructionSections(this.config.workspaceRoot)) {
+      sections.push(ruleSection);
     }
 
     for (const extra of extraStableSections) {

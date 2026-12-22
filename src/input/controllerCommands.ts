@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import path from "node:path";
 import type {
   DanCoderConfig,
   PermissionMode,
@@ -243,6 +244,13 @@ export function handleConfigCommand(ctx: ControllerCommandContext, arg: string):
       permissionmode: "permissionMode",
       sandbox: "sandboxMode",
       sandboxmode: "sandboxMode",
+      verifycommands: "verifyCommands",
+      verify_commands: "verifyCommands",
+      additionaldirs: "additionalDirs",
+      additional_dirs: "additionalDirs",
+      adddir: "additionalDirs",
+      subagenttokenbudget: "subagentTokenBudget",
+      subagentmaxsteps: "subagentMaxSteps",
     };
 
     const canonical = keyAliases[rawKey];
@@ -446,6 +454,49 @@ export function handleConfigCommand(ctx: ControllerCommandContext, arg: string):
       ctx.config.sandboxMode = rawVal as SandboxMode;
       patch.sandboxMode = rawVal;
       ctx.rebuildSandboxPipelineAndLoop();
+    } else if (canonical === "verifyCommands") {
+      const clear = ["off", "none", "clear", "-"].includes(rawVal.toLowerCase());
+      const list = clear
+        ? []
+        : positional
+            .slice(1)
+            .join(" ")
+            .split(/[;\n]/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+      ctx.config.verifyCommands = list.length > 0 ? list : undefined;
+      patch.verifyCommands = list;
+      displayVal = list.length > 0 ? list.join(" ; ") : "(auto-detect)";
+    } else if (canonical === "additionalDirs") {
+      const clear = ["off", "none", "clear", "-"].includes(rawVal.toLowerCase());
+      const list = clear
+        ? []
+        : positional
+            .slice(1)
+            .join(" ")
+            .split(/[;\n]/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+            .map((d) => path.resolve(ctx.config.workspaceRoot, d));
+      ctx.config.additionalDirs = list;
+      patch.additionalDirs = list;
+      displayVal = list.length > 0 ? list.join(" ; ") : "(none)";
+    } else if (canonical === "subagentTokenBudget") {
+      const n = parseShorthandInt(rawVal);
+      if (!Number.isFinite(n) || n < 50_000 || n > 10_000_000) {
+        return `Invalid subagentTokenBudget "${rawVal}". Must be between 50k and 10M.`;
+      }
+      ctx.config.subagentTokenBudget = n;
+      patch.subagentTokenBudget = n;
+      displayVal = `${n.toLocaleString()} tokens`;
+    } else if (canonical === "subagentMaxSteps") {
+      const n = Math.round(Number(rawVal));
+      if (!Number.isFinite(n) || n < 10 || n > 200) {
+        return `Invalid subagentMaxSteps "${rawVal}". Must be between 10 and 200.`;
+      }
+      ctx.config.subagentMaxSteps = n;
+      patch.subagentMaxSteps = n;
+      displayVal = `${n} steps`;
     }
 
     if (scope === "user") {

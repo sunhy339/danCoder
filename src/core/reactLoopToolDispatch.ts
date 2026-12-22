@@ -226,7 +226,8 @@ export async function dispatchAndRecordToolBatch(params: {
         }
       }
 
-      if (!shellMutatedCode && isVerificationToolResult(res.toolName, args, Boolean(res.isError))) {
+      const verifyOpts = { configuredVerifyCommands: config.verifyCommands };
+      if (!shellMutatedCode && isVerificationToolResult(res.toolName, args, Boolean(res.isError), verifyOpts)) {
         state.verifiedAfterEdit = true;
         if (
           res.toolName === "run_shell" ||
@@ -247,7 +248,7 @@ export async function dispatchAndRecordToolBatch(params: {
           );
         }
         if (isBrowserVerificationTool(res.toolName, args, Boolean(res.isError))) state.uiBrowserVerified = true;
-      } else if (res.isError && isVerificationToolResult(res.toolName, args, false)) {
+      } else if (res.isError && isVerificationToolResult(res.toolName, args, false, verifyOpts)) {
         if (
           res.toolName === "run_shell" ||
           res.toolName === "web_smoke_check" ||

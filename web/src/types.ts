@@ -85,6 +85,9 @@ export interface AppState {
   reasoningEffort: "none" | "low" | "medium" | "high" | "xhigh" | "max";
   permissionMode: "default" | "auto-edit" | "plan" | "dontAsk" | "bypass";
   sandboxMode: "local" | "os-sandbox" | "docker";
+  sandboxSafetyStatus?: "isolated" | "write_isolated" | "degraded" | "not_supported" | "local";
+  verifyCommands?: string[];
+  additionalDirs?: string[];
   fastModel?: string;
   fallbackModel?: string;
   autoVerify?: boolean;

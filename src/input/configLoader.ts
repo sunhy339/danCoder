@@ -37,6 +37,14 @@ interface PartialSettingsFile {
   verifierModel?: string;
   verifierProvider?: string;
   verifyCommands?: string[];
+  additionalDirs?: string[];
+  modelPricingOverrides?: Record<
+    string,
+    { inputPerMillion: number; cachedInputPerMillion?: number; outputPerMillion: number }
+  >;
+  subagentTokenBudget?: number;
+  subagentStallWarnSec?: number;
+  subagentMaxSteps?: number;
   streamIdleTimeoutMs?: number;
   maxConcurrentSubagents?: number;
   maxSessionCostUsd?: number;
@@ -97,6 +105,14 @@ export interface CliConfigOverrides {
   verifierModel?: string;
   verifierProvider?: string;
   verifyCommands?: string[];
+  additionalDirs?: string[];
+  modelPricingOverrides?: Record<
+    string,
+    { inputPerMillion: number; cachedInputPerMillion?: number; outputPerMillion: number }
+  >;
+  subagentTokenBudget?: number;
+  subagentStallWarnSec?: number;
+  subagentMaxSteps?: number;
   streamIdleTimeoutMs?: number;
   maxConcurrentSubagents?: number;
   maxSessionCostUsd?: number;
@@ -361,6 +377,39 @@ export function loadConfig(
       userSettings.sandboxMode ??
       envSandbox ??
       "local",
+    additionalDirs: [
+      ...new Set(
+        [
+          ...(overrides.additionalDirs ?? []),
+          ...(userSettings.additionalDirs ?? []),
+          ...(projectSettings.additionalDirs ?? []),
+          ...((process.env.DANCODER_ADDITIONAL_DIRS ?? "")
+            .split(/[;\n]/)
+            .map((s) => s.trim())
+            .filter(Boolean)),
+        ].map((d) => path.resolve(workspaceRoot, d)),
+      ),
+    ],
+    modelPricingOverrides: {
+      ...(userSettings.modelPricingOverrides ?? {}),
+      ...(projectSettings.modelPricingOverrides ?? {}),
+      ...(overrides.modelPricingOverrides ?? {}),
+    },
+    subagentTokenBudget:
+      overrides.subagentTokenBudget ??
+      projectSettings.subagentTokenBudget ??
+      userSettings.subagentTokenBudget ??
+      parsePositiveIntEnv(process.env.DANCODER_SUBAGENT_TOKEN_BUDGET),
+    subagentStallWarnSec:
+      overrides.subagentStallWarnSec ??
+      projectSettings.subagentStallWarnSec ??
+      userSettings.subagentStallWarnSec ??
+      parsePositiveIntEnv(process.env.DANCODER_SUBAGENT_STALL_WARN_SEC),
+    subagentMaxSteps:
+      overrides.subagentMaxSteps ??
+      projectSettings.subagentMaxSteps ??
+      userSettings.subagentMaxSteps ??
+      parsePositiveIntEnv(process.env.DANCODER_SUBAGENT_MAX_STEPS),
     dockerImage:
       overrides.dockerImage ?? projectSettings.dockerImage ?? userSettings.dockerImage ?? "node:22-alpine",
     maxContextTokens:
