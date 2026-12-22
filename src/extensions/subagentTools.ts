@@ -25,10 +25,16 @@ import {
   resolveSubagentModelSpec,
 } from "./subagentLifecycle.js";
 import { buildTeammatePromptAddendum, type TeamAutonomousCoordinator } from "./teamAutonomousCoordinator.js";
+import {
+  buildCheckAndSendSubagentTools,
+  buildSubagentDynamicReminders,
+  resolveEffectiveUpstreamAgentIds,
+  waitForUpstreamContracts,
+} from "./subagentCoordinationHelpers.js";
 import type { TeamCollaborationHub } from "./teamCollaboration.js";
 import type { SubagentQueue } from "./subagentQueue.js";
 import type { SubagentDependencies, SubagentRecord, SubagentRunner } from "./subagentRunner.js";
-import { extractFallbackAssistantText, waitWithAbort, type SubagentSummaryItem } from "./subagentPersistence.js";
+import { extractFallbackAssistantText, type SubagentSummaryItem } from "./subagentPersistence.js";
 import { createSubagentWorktree, runGitSync } from "./subagentWorktree.js";
 
 export interface SubagentToolsHost {
@@ -78,10 +84,11 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
     background?: boolean;
     use_worktree?: boolean;
     fork_context?: boolean;
+    depends_on?: string[];
   }> = {
     name: "delegate_subagent",
     description:
-      `Delegate a self-contained subtask to an isolated subagent ONLY when it genuinely adds value. Direct-First rule: for single-stream coding slices, bug fixes, or targeted 1-5 file edits, do the work directly yourself to reuse the main prompt cache and avoid handoff overhead. Use delegate_subagent ONLY when: (1) 2+ independent workstreams can genuinely run in parallel, (2) broad noisy read-only exploration would bloat the main context (use Explore), or (3) independent adversarial Verification or an explicit user/team request calls for it. NEVER spawn a single subagent for a sequential coding task and immediately block waiting on check_subagent. Always pass a short readable \`name\` (e.g. 'core', 'frontend', 'tester', matching the task board owner). Pass optional \`model\` / \`reasoning_effort\` to run heterogeneous models in one session (or 'profile:model' for another provider profile). Set use_worktree=true (with read_only=false) to isolate parallel edits in a dedicated git worktree (merge via manage_subagent_worktree), and fork_context=true to pass recent codebase findings.\n\nAvailable agent roles (prefer exact role names so their specialized prompts, tool guardrails, and model overrides apply):\n${roleCatalogLines}`,
+      `Delegate a self-contained subtask to an isolated subagent ONLY when it genuinely adds value. Direct-First rule: for single-stream coding slices, bug fixes, or targeted 1-5 file edits, do the work directly yourself to reuse the main prompt cache and avoid handoff overhead. Use delegate_subagent ONLY when: (1) 2+ independent workstreams can genuinely run in parallel, (2) broad noisy read-only exploration would bloat the main context (use Explore), or (3) independent adversarial Verification or an explicit user/team request calls for it. NEVER spawn a single subagent for a sequential coding task and immediately block waiting on check_subagent. Always pass a short readable \`name\` (e.g. 'core', 'frontend', 'tester', matching the task board owner). Pass \`depends_on: ["design"]\` when a writable worktree depends on an upstream Plan/contract agent so it automatically receives the locked contract before editing. Pass optional \`model\` / \`reasoning_effort\` to run heterogeneous models in one session (or 'profile:model' for another provider profile). Set use_worktree=true (with read_only=false) to isolate parallel edits in a dedicated git worktree (merge via manage_subagent_worktree), and fork_context=true to pass recent codebase findings.\n\nAvailable agent roles (prefer exact role names so their specialized prompts, tool guardrails, and model overrides apply):\n${roleCatalogLines}`,
     readOnly: true,
     riskLevel: "safe",
     schema: z.object({
@@ -95,6 +102,7 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
       background: z.boolean().optional(),
       use_worktree: z.boolean().optional(),
       fork_context: z.boolean().optional(),
+      depends_on: z.array(z.string().min(1).max(32)).max(8).optional(),
     }),
     jsonSchema: {
       type: "object",
@@ -109,6 +117,7 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
         background: { type: "boolean", description: "If true, returns agent_id once a slot opens and execution starts. Requests wait up to 60s when busy." },
         use_worktree: { type: "boolean", description: "If true (requires read_only=false), creates an isolated git worktree branch (merge via manage_subagent_worktree)" },
         fork_context: { type: "boolean", description: "If true, inherits a compact summary of the coordinator's inspected files & recent findings to skip redundant reads" },
+        depends_on: { type: "array", items: { type: "string" }, description: "Optional upstream subagent IDs to await before starting; their final contracts are automatically injected." },
       },
       required: ["role", "task"],
     },
@@ -179,18 +188,23 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
           const ac = new AbortController();
 
           childBus.subscribe((ev) => {
+            const liveRec = agents.get(agentId);
             if (ev.type === "tool_start") {
+              if (liveRec) liveRec.lastTraceAt = Date.now();
               trace.push(`[tool] ${ev.toolName}(${JSON.stringify(ev.args).slice(0, 70)})`);
             } else if (ev.type === "tool_end") {
+              if (liveRec) liveRec.lastTraceAt = Date.now();
               trace.push(`[${ev.isError ? "err" : "ok"} ${ev.durationMs}ms] ${ev.toolName}: ${ev.summary.slice(0, 70)}`);
             } else if (ev.type === "ask_approval") {
-              const liveSignal = agents.get(agentId)?.abortController.signal ?? ac.signal;
+              const liveSignal = liveRec?.abortController.signal ?? ac.signal;
               void deps.parentEventBus
                 .requestApproval({ ...ev.request, summary: `[subagent:${args.role}] ${ev.request.summary}` }, args.background ? liveSignal : ctx.abortSignal)
                 .then(ev.resolve);
             } else if (ev.type === "step_usage") {
-              const r = agents.get(agentId);
-              if (r) r.tokens = Math.max(r.tokens, ev.cumulative.totalTokens);
+              if (liveRec) {
+                liveRec.tokens = Math.max(liveRec.tokens, ev.cumulative.totalTokens);
+                liveRec.lastTraceAt = Date.now();
+              }
             } else if (ev.type === "ask_continue") {
               ev.resolve({ continueRunning: false });
             }
@@ -254,6 +268,12 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
             sharedCacheKey,
           );
 
+          const upstreamDep = resolveEffectiveUpstreamAgentIds({
+            explicitDependsOn: args.depends_on,
+            useWorktree: args.use_worktree,
+            selfId: agentId,
+            agents,
+          });
           const childLoop = new ReActLoop(
             childConfig,
             childContext,
@@ -262,10 +282,14 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
             childBus,
             () => [],
             () => 0,
-            undefined,
+            () => {
+              const live = agents.get(agentId);
+              return live ? buildSubagentDynamicReminders(live) : [];
+            },
             readOnly ? undefined : (_paths, sig) => runLightweightVerifySensor(effectiveWorkspace, childConfig.verifyCommands, deps.getSandbox(), sig),
           );
 
+          const nowStart = Date.now();
           const record: SubagentRecord = {
             id: agentId,
             role: args.role,
@@ -274,7 +298,9 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
             status: "running",
             worktreePath,
             branchName,
-            startedAt: Date.now(),
+            dependsOn: upstreamDep.ids.length > 0 ? upstreamDep.ids : undefined,
+            startedAt: nowStart,
+            lastTraceAt: nowStart,
             tokens: 0,
             trace,
             lastOutput: "",
@@ -314,10 +340,21 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
                 { agent_id: agentId, role: args.role, read_only: readOnly, background: isBackground },
                 ac.signal,
               );
+              const upstreamContracts =
+                upstreamDep.ids.length > 0
+                  ? await waitForUpstreamContracts({
+                      upstreamIds: upstreamDep.ids,
+                      agents,
+                      teamHub,
+                      downstreamId: agentId,
+                      abortSignal: ac.signal,
+                    })
+                  : { contractBlock: "", waitedIds: [], timedOutIds: [] };
               const forkedBlock = args.fork_context ? buildForkedContextSummary(deps.getParentMessages?.()) : "";
               const teamBlock = buildTeammatePromptAddendum(agentId, host.listSummaries()).trim();
               const wtHint = worktreePath ? `[Isolated Git Worktree: ${worktreePath} (branch: ${branchName})]` : "";
               const effectiveTask = [
+                upstreamContracts.contractBlock,
                 args.task,
                 wtHint,
                 teamBlock,
@@ -476,111 +513,10 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
       ),
   };
 
-  const checkTool: ToolDefinition<{ agent_id: string; wait?: boolean; timeout_sec?: number }> = {
-    name: "check_subagent",
-    description: "Check status, trace, and output of a spawned subagent by agent_id. Set wait=true to wait until it finishes (default 180s, max 600s).",
-    readOnly: true,
-    riskLevel: "safe",
-    schema: z.object({
-      agent_id: z.string().min(1),
-      wait: z.boolean().optional(),
-      timeout_sec: z.number().min(10).max(600).optional(),
-    }),
-    jsonSchema: {
-      type: "object",
-      properties: {
-        agent_id: { type: "string", description: "Subagent ID (e.g. sub_a1b2c3)" },
-        wait: { type: "boolean", description: "If true, wait for the subagent to finish before returning" },
-        timeout_sec: { type: "number", description: "Wait timeout in seconds (10-600, default 180)" },
-      },
-      required: ["agent_id"],
-    },
-    execute: async (args, ctx) => {
-      const rec = agents.get(args.agent_id);
-      if (!rec) {
-        const persisted = host.loadPersistedSummaries().find((s) => s.id === args.agent_id);
-        if (persisted) {
-          let savedReply = "";
-          try {
-            const subSessionFile = path.join(deps.getParentSessionDir(), "subagents", persisted.sessionId ?? persisted.id, "session.jsonl");
-            if (fs.existsSync(subSessionFile)) {
-              const lines = fs.readFileSync(subSessionFile, "utf8").trim().split(/\r?\n/);
-              for (let i = lines.length - 1; i >= 0; i--) {
-                const row = JSON.parse(lines[i]) as { type?: string; message?: { role?: string; content?: string } };
-                if (row.type === "message" && row.message?.role === "assistant" && row.message.content?.trim()) {
-                  savedReply = row.message.content.trim().slice(0, 3000);
-                  break;
-                }
-              }
-            }
-          } catch {
-            // best-effort fallback
-          }
-          const statusText = persisted.status === "running" ? "interrupted (previous session restarted)" : persisted.status;
-          const summaryLines = [
-            `Subagent #${persisted.id} (${persisted.role}) [restored from disk]`,
-            `Status: ${statusText} | Tokens: ${persisted.tokens} | Steps: ${persisted.traceCount}`,
-            `Task: ${persisted.task}`,
-          ];
-          if (persisted.lastStep) summaryLines.push(`Last step: ${persisted.lastStep}`);
-          if (savedReply) summaryLines.push(`\nLast assistant output:\n${savedReply}`);
-          return { output: summaryLines.join("\n") };
-        }
-        return { output: `Subagent "${args.agent_id}" not found.`, isError: true };
-      }
-      if (args.wait && rec.activePromise) {
-        if (host.isNested(ctx.sessionId)) return { isError: true, output: "Nested subagent cannot wait; check again with wait=false." };
-        let lastTraceLen = rec.trace.length;
-        ctx.onOutput?.(`正在等待子 Agent「${rec.role}」(#${rec.id}) 完成...\n`);
-        const heartbeat = setInterval(() => {
-          if (rec.status !== "running") return;
-          const sec = Math.round((Date.now() - rec.startedAt) / 1000);
-          if (rec.trace.length > lastTraceLen) {
-            const latest = rec.trace[rec.trace.length - 1];
-            lastTraceLen = rec.trace.length;
-            ctx.onOutput?.(`[${sec}s] ${latest}\n`);
-          } else {
-            ctx.onOutput?.(`[${sec}s] 子 Agent「${rec.role}」仍在运行中 (${rec.trace.length} 步)...\n`);
-          }
-        }, 4000);
-        try {
-          const waitSec = Math.max(10, Math.min(600, Math.round(args.timeout_sec ?? 180)));
-          const outcome = await waitWithAbort(rec.activePromise, ctx.abortSignal, waitSec * 1000);
-          if (outcome === "timeout") return { isError: true, output: `Wait timeout after ${waitSec}s.\n${host.getSummary(args.agent_id)}` };
-          if (outcome === "aborted") {
-            return { output: `Wait interrupted by parent abort signal. Current subagent snapshot:\n${host.getSummary(args.agent_id)}` };
-          }
-        } finally {
-          clearInterval(heartbeat);
-        }
-      }
-      return { output: host.getSummary(args.agent_id) };
-    },
-  };
-
-  const sendTool: ToolDefinition<{ agent_id: string; message: string }> = {
-    name: "send_subagent_message",
-    description: "Send a follow-up message to an existing subagent (reusing its full conversation context) and return its reply.",
-    readOnly: true,
-    riskLevel: "safe",
-    schema: z.object({ agent_id: z.string().min(1), message: z.string().min(1) }),
-    jsonSchema: {
-      type: "object",
-      properties: {
-        agent_id: { type: "string", description: "Existing subagent ID" },
-        message: { type: "string", description: "Follow-up question or instruction" },
-      },
-      required: ["agent_id", "message"],
-    },
-    execute: async (args, ctx) => {
-      const res = await host.sendFollowUp(args.agent_id, args.message, {
-        background: false,
-        source: ctx.sessionId,
-        abortSignal: ctx.abortSignal,
-      });
-      return { output: res.output, isError: res.isError };
-    },
-  };
-
-  return [delegateTool, checkTool, sendTool, createSubagentWorktreeTool(host.runner), ...teamHub.createTools("coordinator")];
+  return [
+    delegateTool,
+    ...buildCheckAndSendSubagentTools(host),
+    createSubagentWorktreeTool(host.runner),
+    ...teamHub.createTools("coordinator"),
+  ];
 }

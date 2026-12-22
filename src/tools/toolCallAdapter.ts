@@ -333,6 +333,11 @@ export function normalizeToolArguments(
       aliasKey(args, "reasoning_effort", ["reasoningEffort", "effort"]);
       deleteEmptyStrings(args, ["name", "model", "reasoning_effort"]);
       deleteZeroInts(args, ["max_steps"]);
+      if (Array.isArray(args.depends_on)) {
+        const cleaned = args.depends_on.map((x) => String(x ?? "").trim()).filter(Boolean);
+        if (cleaned.length > 0) args.depends_on = cleaned;
+        else delete args.depends_on;
+      }
       break;
     }
 

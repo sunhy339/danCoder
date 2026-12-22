@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Check, FileDiff, GitBranch, GitMerge, Pencil } from "lucide-react";
 import { MarkdownView } from "../../components/MarkdownView";
 import { AgentTeamAvatar } from "./AgentTeamPill";
+import { WorktreeDiffDrawer } from "./WorktreeDiffDrawer";
 import {
   computeMemberMessages,
   getMemberStatusMeta,
@@ -50,9 +51,7 @@ export const TeamMemberProfilePanel: React.FC<TeamMemberProfilePanelProps> = ({
   const [editingModel, setEditingModel] = useState(false);
   const [modelDraft, setModelDraft] = useState(member.model ?? "");
   const [savingModel, setSavingModel] = useState(false);
-  const [diffText, setDiffText] = useState<string | null>(null);
-  const [diffOpen, setDiffOpen] = useState(false);
-  const [diffLoading, setDiffLoading] = useState(false);
+  const [diffDrawerOpen, setDiffDrawerOpen] = useState(false);
   const [merging, setMerging] = useState(false);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
 
@@ -75,24 +74,6 @@ export const TeamMemberProfilePanel: React.FC<TeamMemberProfilePanelProps> = ({
       }
     } finally {
       setSavingModel(false);
-    }
-  };
-
-  const handleToggleDiff = async () => {
-    if (diffOpen) {
-      setDiffOpen(false);
-      return;
-    }
-    setDiffOpen(true);
-    setDiffLoading(true);
-    try {
-      const res = await fetch(`/api/teams/current/members/${encodeURIComponent(member.agentId)}/diff`);
-      const data = (await res.json().catch(() => ({}))) as { diff?: { available?: boolean; diff?: string; stat?: string; error?: string } };
-      setDiffText(data.diff?.diff || data.diff?.stat || data.diff?.error || "(暂无文件改动)");
-    } catch {
-      setDiffText("读取 Diff 失败");
-    } finally {
-      setDiffLoading(false);
     }
   };
 
@@ -240,11 +221,11 @@ export const TeamMemberProfilePanel: React.FC<TeamMemberProfilePanelProps> = ({
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => void handleToggleDiff()}
+                    onClick={() => setDiffDrawerOpen(true)}
                     className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
                   >
                     <FileDiff className="h-3 w-3" />
-                    <span>{diffOpen ? "收起 Diff" : "查看 Diff"}</span>
+                    <span>审查 Diff</span>
                   </button>
                   {!member.worktreeMerged && (
                     <button
@@ -258,11 +239,6 @@ export const TeamMemberProfilePanel: React.FC<TeamMemberProfilePanelProps> = ({
                     </button>
                   )}
                 </div>
-              )}
-              {diffOpen && (
-                <pre className="max-h-40 overflow-auto rounded-lg border border-zinc-200 bg-zinc-950 p-2 font-mono text-[10px] leading-relaxed text-zinc-200">
-                  {diffLoading ? "加载 Diff 中..." : diffText}
-                </pre>
               )}
             </div>
           )}
@@ -396,6 +372,19 @@ export const TeamMemberProfilePanel: React.FC<TeamMemberProfilePanelProps> = ({
             查看 {member.name} 的执行过程
           </button>
         </div>
+      )}
+
+      {member.branchName && (
+        <WorktreeDiffDrawer
+          open={diffDrawerOpen}
+          agentId={member.agentId}
+          memberName={member.name}
+          branchName={member.branchName}
+          worktreeMerged={member.worktreeMerged}
+          isLive={isLive}
+          onClose={() => setDiffDrawerOpen(false)}
+          onRefresh={onRefresh}
+        />
       )}
     </div>
   );

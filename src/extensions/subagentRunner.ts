@@ -75,7 +75,9 @@ export interface SubagentRecord {
   worktreePath?: string;
   branchName?: string;
   worktreeMerged?: boolean;
+  dependsOn?: string[];
   startedAt: number;
+  lastTraceAt?: number;
   finishedAt?: number;
   tokens: number;
   trace: string[];
