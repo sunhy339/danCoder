@@ -130,6 +130,33 @@ describe("toolCallAdapter", () => {
         run_in_background: true,
       }),
     ).toEqual({ role: "Explore", task: "inspect src", background: true });
+
+    expect(
+      normalizeToolArguments("delegate_subagent", {
+        role: "Explore",
+        task: "inspect src",
+        name: "",
+        model: "",
+        reasoning_effort: "   ",
+        max_steps: 0,
+      }),
+    ).toEqual({ role: "Explore", task: "inspect src" });
+
+    expect(
+      normalizeToolArguments("run_shell", { command: "npm test", cwd: "", timeout_ms: 0 }),
+    ).toEqual({ command: "npm test" });
+
+    expect(
+      normalizeToolArguments("grep", { pattern: "foo", dir: "", file_pattern: "" }),
+    ).toEqual({ pattern: "foo" });
+
+    expect(
+      normalizeToolArguments("glob", { pattern: "**/*.ts", dir: "" }),
+    ).toEqual({ pattern: "**/*.ts" });
+
+    expect(
+      normalizeToolArguments("check_subagent", { id: "sub_1", timeout_sec: 0 }),
+    ).toEqual({ id: "sub_1" });
   });
 
   it("supports read_file absolute end_line and line-count limit cleanly with explicit errors", async () => {

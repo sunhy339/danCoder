@@ -214,7 +214,108 @@ describe("ReActLoop fail-closed verification state machine", () => {
       expect(verifier).toHaveBeenCalledTimes(1);
       expect(res.transitions).toContain("independent_verifier_gate");
       expect(res.finalText).toBe("Fixed null input and re-tested.");
+      expect(res.verificationState).toBe("empirical_passed");
       expect(res.verificationEvidence?.length).toBeGreaterThanOrEqual(2);
+      expect(res.verificationEvidence?.[0]?.editEpoch).toBe(1);
+      expect(res.verificationEvidence?.[1]?.editEpoch).toBe(2);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("invalidates stale editEpoch evidence when code is edited again without re-verifying", async () => {
+    const { config, dir } = makeTempConfig({ autoVerify: false });
+    try {
+      const bus = new AgentEventBus();
+      const ctx = new ContextManager(config);
+      const session = new SessionStore(dir, dir, "test-model", "s4");
+      const provider = makeScriptedProvider([
+        [
+          { type: "tool_call_delta", index: 0, id: "c1", name: "edit_file", argumentsDelta: JSON.stringify({ path: "src/app.ts", old_string: "a", new_string: "b" }) },
+          { type: "done", finishReason: "tool_calls" },
+        ],
+        [
+          { type: "tool_call_delta", index: 0, id: "c2", name: "run_shell", argumentsDelta: JSON.stringify({ command: "npm test" }) },
+          { type: "done", finishReason: "tool_calls" },
+        ],
+        [
+          { type: "tool_call_delta", index: 0, id: "c3", name: "edit_file", argumentsDelta: JSON.stringify({ path: "src/app.ts", old_string: "b", new_string: "c" }) },
+          { type: "done", finishReason: "tool_calls" },
+        ],
+        [{ type: "text_delta", delta: "Tweaked one more line, done!" }, { type: "done", finishReason: "stop" }],
+        [{ type: "text_delta", delta: "Still done without re-testing." }, { type: "done", finishReason: "stop" }],
+        [{ type: "text_delta", delta: "Final answer without epoch-2 verification." }, { type: "done", finishReason: "stop" }],
+      ]);
+      const pipeline: ToolPipelineExecutor = {
+        getToolSchemas: () => [],
+        executeBatch: async (batch: ToolCallBatch) => ({
+          turnId: batch.turnId,
+          step: batch.step,
+          results: batch.calls.map((c) => ({
+            callId: c.id,
+            toolName: c.name,
+            content: c.name === "run_shell" ? "Tests passed" : "edited",
+            isError: false,
+            durationMs: 3,
+          })),
+        }),
+      };
+
+      const loop = new ReActLoop(config, ctx, provider, pipeline, bus, () => [], () => 0);
+      const res = await loop.runTurn(session, "update app", new AbortController().signal);
+      expect(res.verificationState).toBe("reminder_exhausted");
+      expect(res.verificationEvidence).toHaveLength(1);
+      expect(res.verificationEvidence?.[0]).toMatchObject({ kind: "command", exitCode: 0, editEpoch: 1 });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("records failed and timed-out verification commands into verificationEvidence", async () => {
+    const { config, dir } = makeTempConfig({ autoVerify: false });
+    try {
+      const bus = new AgentEventBus();
+      const ctx = new ContextManager(config);
+      const session = new SessionStore(dir, dir, "test-model", "s5");
+      const provider = makeScriptedProvider([
+        [
+          { type: "tool_call_delta", index: 0, id: "c1", name: "edit_file", argumentsDelta: JSON.stringify({ path: "src/app.ts", old_string: "a", new_string: "b" }) },
+          { type: "done", finishReason: "tool_calls" },
+        ],
+        [
+          { type: "tool_call_delta", index: 0, id: "c2", name: "run_shell", argumentsDelta: JSON.stringify({ command: "npm test" }) },
+          { type: "done", finishReason: "tool_calls" },
+        ],
+        [{ type: "text_delta", delta: "Tests failed, stopping anyway." }, { type: "done", finishReason: "stop" }],
+        [{ type: "text_delta", delta: "Still stopping." }, { type: "done", finishReason: "stop" }],
+        [{ type: "text_delta", delta: "Done." }, { type: "done", finishReason: "stop" }],
+      ]);
+      const pipeline: ToolPipelineExecutor = {
+        getToolSchemas: () => [],
+        executeBatch: async (batch: ToolCallBatch) => ({
+          turnId: batch.turnId,
+          step: batch.step,
+          results: batch.calls.map((c) => ({
+            callId: c.id,
+            toolName: c.name,
+            content: c.name === "run_shell" ? "Command timed out after 10000ms (exit code 124)" : "edited",
+            isError: c.name === "run_shell",
+            durationMs: 10000,
+          })),
+        }),
+      };
+
+      const loop = new ReActLoop(config, ctx, provider, pipeline, bus, () => [], () => 0);
+      const res = await loop.runTurn(session, "test timeout", new AbortController().signal);
+      expect(res.verificationState).toBe("reminder_exhausted");
+      expect(res.verificationEvidence).toHaveLength(1);
+      expect(res.verificationEvidence?.[0]).toMatchObject({
+        kind: "command",
+        command: "npm test",
+        exitCode: 124,
+        timedOut: true,
+        editEpoch: 1,
+      });
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

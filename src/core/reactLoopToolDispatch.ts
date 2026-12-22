@@ -4,6 +4,7 @@ import type {
   ToolCall,
   ToolResultBatch,
   VerificationEvidence,
+  VerificationState,
 } from "../contracts/types.js";
 import type { AgentEventBus } from "./eventBus.js";
 import type { ContextManager } from "./contextManager.js";
@@ -11,7 +12,7 @@ import type { SessionStore } from "./sessionStore.js";
 import type { StreamingToolRunner } from "../tools/streamingToolExecutor.js";
 import { enforceBatchToolResultBudget } from "../tools/outputGuard.js";
 import { normalizeToolArguments, resolveCanonicalToolName } from "../tools/toolCallAdapter.js";
-import { makeCommandEvidence } from "./verificationEvidence.js";
+import { makeCommandEvidence, parseVerificationFailureMeta } from "./verificationEvidence.js";
 import {
   detectShellCodeEdits,
   isBrowserVerificationTool,
@@ -35,10 +36,12 @@ export interface ToolDispatchState {
   consecutiveCallFailures: Map<string, number>;
   gitDirtyBaseline: Set<string> | null | undefined;
   codeFilesModified: boolean;
+  editEpoch: number;
   modifiedCodePaths: Set<string>;
   verifiedAfterEdit: boolean;
   uiBrowserVerified: boolean;
   empiricalPassed: boolean;
+  verifierState?: VerificationState;
   verificationNudgeCount: number;
   verificationEvidence: VerificationEvidence[];
   recentCallSignatures: string[];
@@ -192,8 +195,11 @@ export async function dispatchAndRecordToolBatch(params: {
       const p = String(args.path ?? "");
       if (isTrackedCodeFilePath(p)) {
         state.codeFilesModified = true;
+        state.editEpoch += 1;
         if (p) state.modifiedCodePaths.add(p);
         state.verifiedAfterEdit = false;
+        state.empiricalPassed = false;
+        state.verifierState = undefined;
         if (isFrontendUiFilePath(p)) state.uiBrowserVerified = false;
         state.verificationNudgeCount = 0;
       }
@@ -211,17 +217,44 @@ export async function dispatchAndRecordToolBatch(params: {
             res.toolName === "run_shell" ? String(args.command ?? "run_shell") : res.toolName,
             0,
             (res.content || "passed").slice(0, 180),
+            { editEpoch: state.editEpoch, kind: res.toolName === "run_shell" ? "command" : "browser_smoke" },
           ),
         );
       }
       if (isBrowserVerificationTool(res.toolName, args, Boolean(res.isError))) state.uiBrowserVerified = true;
+    } else if (res.isError && isVerificationToolResult(res.toolName, args, false)) {
+      if (
+        res.toolName === "run_shell" ||
+        res.toolName === "web_smoke_check" ||
+        res.toolName === "web_browser_snapshot" ||
+        res.toolName === "web_browser_act"
+      ) {
+        const failMeta = parseVerificationFailureMeta(res.content);
+        state.empiricalPassed = false;
+        state.verifiedAfterEdit = false;
+        state.verificationEvidence.push(
+          makeCommandEvidence(
+            res.toolName === "run_shell" ? String(args.command ?? "run_shell") : res.toolName,
+            failMeta.exitCode,
+            (res.content || "failed").slice(0, 180),
+            {
+              timedOut: failMeta.timedOut,
+              editEpoch: state.editEpoch,
+              kind: res.toolName === "run_shell" ? "command" : "browser_smoke",
+            },
+          ),
+        );
+      }
     } else if (res.toolName === "run_shell" && !res.isError && state.gitDirtyBaseline !== undefined) {
       const shellDiff = detectShellCodeEdits(config.workspaceRoot, state.gitDirtyBaseline);
       state.gitDirtyBaseline = shellDiff.nextSnapshot;
       if (shellDiff.changedPaths.length > 0) {
         state.codeFilesModified = true;
+        state.editEpoch += 1;
         for (const cp of shellDiff.changedPaths) state.modifiedCodePaths.add(cp);
         state.verifiedAfterEdit = false;
+        state.empiricalPassed = false;
+        state.verifierState = undefined;
         state.verificationNudgeCount = 0;
       }
     }

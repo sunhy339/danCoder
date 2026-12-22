@@ -302,12 +302,15 @@ export function normalizeToolArguments(
     case "run_shell": {
       aliasKey(args, "command", ["cmd", "script", "shell_command", "command_line"]);
       aliasKey(args, "timeout_ms", ["timeout", "timeoutMs"]);
+      deleteEmptyStrings(args, ["cwd"]);
+      deleteNonPositiveInts(args, ["timeout_ms"]);
       break;
     }
 
     case "glob": {
       aliasKey(args, "pattern", ["glob", "glob_pattern", "query"]);
       aliasKey(args, "dir", ["path", "directory", "folder", "cwd", "root"]);
+      deleteEmptyStrings(args, ["dir"]);
       break;
     }
 
@@ -315,6 +318,7 @@ export function normalizeToolArguments(
       aliasKey(args, "pattern", ["query", "regex", "search", "text"]);
       aliasKey(args, "dir", ["path", "directory", "folder", "cwd", "root"]);
       aliasKey(args, "file_pattern", ["glob", "include", "filePattern", "files"]);
+      deleteEmptyStrings(args, ["dir", "file_pattern"]);
       break;
     }
 
@@ -327,6 +331,13 @@ export function normalizeToolArguments(
       aliasKey(args, "use_worktree", ["useWorktree", "worktree"]);
       aliasKey(args, "model", ["model_name", "modelName"]);
       aliasKey(args, "reasoning_effort", ["reasoningEffort", "effort"]);
+      deleteEmptyStrings(args, ["name", "model", "reasoning_effort"]);
+      deleteNonPositiveInts(args, ["max_steps"]);
+      break;
+    }
+
+    case "check_subagent": {
+      deleteNonPositiveInts(args, ["timeout_sec"]);
       break;
     }
 
@@ -350,6 +361,22 @@ export function normalizeToolArguments(
   }
 
   return args;
+}
+
+function deleteEmptyStrings(args: Record<string, unknown>, keys: readonly string[]): void {
+  for (const key of keys) {
+    if (typeof args[key] === "string" && args[key].trim() === "") {
+      delete args[key];
+    }
+  }
+}
+
+function deleteNonPositiveInts(args: Record<string, unknown>, keys: readonly string[]): void {
+  for (const key of keys) {
+    if (typeof args[key] === "number" && args[key] <= 0) {
+      delete args[key];
+    }
+  }
 }
 
 function formatIssuePath(pathSegments: readonly (string | number)[]): string {

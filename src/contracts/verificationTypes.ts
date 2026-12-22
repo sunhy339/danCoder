@@ -25,6 +25,7 @@ export interface VerificationEvidence {
   command?: string;
   exitCode?: number;
   timedOut?: boolean;
+  editEpoch?: number;
   complete: boolean;
   truncated: boolean;
   filesIncluded?: number;

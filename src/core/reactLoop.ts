@@ -16,7 +16,7 @@ import { recordUsageEntry } from "./usageLedger.js";
 import type { StreamingToolRunner } from "../tools/streamingToolExecutor.js";
 import { createTurnBudgetTracker } from "./tokenBudget.js";
 import { estimateUsageCostUsd } from "./costEstimator.js";
-import { deriveTurnVerificationState } from "./verificationEvidence.js";
+import { deriveTurnVerificationState, hasPassingEmpiricalEvidenceForEpoch } from "./verificationEvidence.js";
 import { isGenuineHandbackToUser } from "./verificationGates.js";
 import {
   computeSingleCallKey,
@@ -179,6 +179,7 @@ export class ReActLoop {
       activeModelOverride: undefined,
       usedFallbackModel: undefined,
       codeFilesModified: false,
+      editEpoch: 0,
       modifiedCodePaths: new Set<string>(),
       verifiedAfterEdit: false,
       uiBrowserVerified: false,
@@ -443,6 +444,7 @@ export class ReActLoop {
               content: stepResult.text,
               thinking: stepResult.thinking || undefined,
               toolCalls: stepResult.toolCalls.length > 0 ? stepResult.toolCalls : undefined,
+              turnId,
             },
             stepResult.usage,
           );
@@ -533,7 +535,7 @@ export class ReActLoop {
     const finalVerificationState = deriveTurnVerificationState({
       codeFilesModified: sharedState.codeFilesModified,
       aborted,
-      empiricalPassed: sharedState.empiricalPassed,
+      empiricalPassed: hasPassingEmpiricalEvidenceForEpoch(sharedState.verificationEvidence, sharedState.editEpoch),
       reminderExhausted: sharedState.codeFilesModified && !sharedState.verifiedAfterEdit && sharedState.verificationNudgeCount >= 2,
       verifierState: sharedState.verifierState,
     });

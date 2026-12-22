@@ -213,6 +213,7 @@ export interface ChatMessage {
   truncatedRef?: string;
   durationMs?: number;
   diff?: string;
+  turnId?: string;
   timestamp?: number;
 }
 

@@ -91,12 +91,27 @@ export function buildSessionTimeline(
       continue;
     }
     if (rec.type === "verification") {
-      for (let j = items.length - 1; j >= 0; j--) {
-        if (items[j]?.kind === "assistant") {
-          items[j].verificationState = rec.state;
-          items[j].verificationEvidence = rec.evidence;
-          break;
+      let targetIdx = -1;
+      if (rec.turnId) {
+        for (let j = items.length - 1; j >= 0; j--) {
+          if (items[j]?.kind === "assistant" && items[j]?.turnId === rec.turnId) {
+            targetIdx = j;
+            break;
+          }
         }
+      }
+      if (targetIdx < 0) {
+        for (let j = items.length - 1; j >= 0; j--) {
+          if (items[j]?.kind === "user") break;
+          if (items[j]?.kind === "assistant") {
+            targetIdx = j;
+            break;
+          }
+        }
+      }
+      if (targetIdx >= 0) {
+        items[targetIdx].verificationState = rec.state;
+        items[targetIdx].verificationEvidence = rec.evidence;
       }
       continue;
     }
@@ -130,6 +145,7 @@ export function buildSessionTimeline(
           kind: "assistant",
           text: m.content,
           timestamp: ts,
+          ...(m.turnId ? { turnId: m.turnId } : {}),
         });
       }
       if (m.toolCalls && m.toolCalls.length > 0) {

@@ -25,6 +25,58 @@ const KIND_LABELS: Record<VerificationEvidence["kind"], string> = {
   none: "无证据",
 };
 
+export const VerificationEvidenceList: React.FC<{ evidence?: VerificationEvidence[] }> = ({ evidence }) => {
+  const list = Array.isArray(evidence) ? evidence : [];
+  if (list.length === 0) {
+    return (
+      <div className="rounded-lg bg-[var(--dc-surface-2)] px-2.5 py-2 text-[11px] text-[var(--dc-muted)]">
+        本回合未记录结构化验证命令或审查证据。
+      </div>
+    );
+  }
+  const maxEpoch = Math.max(0, ...list.map((e) => (typeof e.editEpoch === "number" ? e.editEpoch : 0)));
+  return (
+    <div className="max-h-[220px] space-y-1.5 overflow-y-auto pr-0.5">
+      {list.map((ev, idx) => {
+        const isStaleEpoch = maxEpoch > 0 && typeof ev.editEpoch === "number" && ev.editEpoch < maxEpoch;
+        return (
+          <div
+            key={`${ev.kind}_${idx}`}
+            className="rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] p-2"
+          >
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="inline-flex items-center gap-1 font-medium text-[var(--dc-text)]">
+                <Terminal className="h-3 w-3 text-[var(--dc-muted)]" />
+                {KIND_LABELS[ev.kind] ?? ev.kind}
+              </span>
+              <div className="flex items-center gap-1.5 font-mono text-[10.5px]">
+                {isStaleEpoch ? <span className="text-zinc-500">旧版本 #{ev.editEpoch}</span> : null}
+                {ev.timedOut ? <span className="text-amber-600">超时</span> : null}
+                {typeof ev.exitCode === "number" ? (
+                  <span className={ev.exitCode === 0 ? "text-emerald-600" : "text-rose-600"}>
+                    exit={ev.exitCode}
+                  </span>
+                ) : null}
+                {ev.truncated || !ev.complete ? <span className="text-amber-600">部分覆盖</span> : null}
+              </div>
+            </div>
+            {ev.command ? (
+              <div className="mt-1 truncate font-mono text-[11px] text-[var(--dc-text-2)]" title={ev.command}>
+                $ {ev.command}
+              </div>
+            ) : null}
+            {ev.summary ? (
+              <div className="mt-1 line-clamp-2 whitespace-pre-wrap break-words text-[11px] text-[var(--dc-muted)]">
+                {ev.summary}
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
 export const VerificationBadge: React.FC<VerificationBadgeProps> = ({ state, evidence }) => {
   const meta = getVerificationBadgeMeta(state);
   if (!meta) return null;
@@ -63,47 +115,7 @@ export const VerificationBadge: React.FC<VerificationBadgeProps> = ({ state, evi
           <span className="text-[11px] text-[var(--dc-muted)] font-mono">{state}</span>
         </div>
         <p className="mb-2 text-[11.5px] leading-relaxed text-[var(--dc-text-2)]">{meta.description}</p>
-        {list.length === 0 ? (
-          <div className="rounded-lg bg-[var(--dc-surface-2)] px-2.5 py-2 text-[11px] text-[var(--dc-muted)]">
-            本回合未记录结构化验证命令或审查证据。
-          </div>
-        ) : (
-          <div className="max-h-[220px] space-y-1.5 overflow-y-auto pr-0.5">
-            {list.map((ev, idx) => (
-              <div
-                key={`${ev.kind}_${idx}`}
-                className="rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] p-2"
-              >
-                <div className="flex items-center justify-between gap-2 text-[11px]">
-                  <span className="inline-flex items-center gap-1 font-medium text-[var(--dc-text)]">
-                    <Terminal className="h-3 w-3 text-[var(--dc-muted)]" />
-                    {KIND_LABELS[ev.kind] ?? ev.kind}
-                  </span>
-                  <div className="flex items-center gap-1.5 font-mono text-[10.5px]">
-                    {typeof ev.exitCode === "number" ? (
-                      <span className={ev.exitCode === 0 ? "text-emerald-600" : "text-rose-600"}>
-                        exit={ev.exitCode}
-                      </span>
-                    ) : null}
-                    {ev.truncated || !ev.complete ? (
-                      <span className="text-amber-600">部分覆盖</span>
-                    ) : null}
-                  </div>
-                </div>
-                {ev.command ? (
-                  <div className="mt-1 truncate font-mono text-[11px] text-[var(--dc-text-2)]" title={ev.command}>
-                    $ {ev.command}
-                  </div>
-                ) : null}
-                {ev.summary ? (
-                  <div className="mt-1 line-clamp-2 whitespace-pre-wrap break-words text-[11px] text-[var(--dc-muted)]">
-                    {ev.summary}
-                  </div>
-                ) : null}
-              </div>
-            ))}
-          </div>
-        )}
+        <VerificationEvidenceList evidence={list} />
       </PopoverContent>
     </Popover>
   );

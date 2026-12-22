@@ -16,6 +16,7 @@ import { HookEngine } from "../tools/hookEngine.js";
 import { PermissionGate } from "../tools/permissionGate.js";
 import { createSandboxBackend } from "../tools/sandbox.js";
 import { ToolPipeline } from "../tools/toolPipeline.js";
+import { runEditEpochStaleEvidenceScenario } from "./harnessEditEpochBench.js";
 
 export interface HarnessScenarioResult {
   id: string;
@@ -555,11 +556,9 @@ async function runVerifierGateScenario(): Promise<HarnessScenarioResult> {
 export async function runHarnessRegressionBenchmark(): Promise<HarnessBenchmarkReport> {
   const started = Date.now();
   const results: HarnessScenarioResult[] = [
-    await runLivingPlanGateScenario(),
-    await runFileStateGuardScenario(),
-    await runFaultRecoveryScenario(),
-    await runStreamingEarlyDispatchScenario(),
-    await runVerifierGateScenario(),
+    await runLivingPlanGateScenario(), await runFileStateGuardScenario(),
+    await runFaultRecoveryScenario(), await runStreamingEarlyDispatchScenario(),
+    await runVerifierGateScenario(), await runEditEpochStaleEvidenceScenario(),
   ];
   const passed = results.filter((r) => r.passed).length;
   return {

@@ -9,7 +9,7 @@ import { SessionWriteError } from "./sessionWrites.js";
 import { isMaxOutputTokensFinish } from "./llmProvider.js";
 import { sleepWithAbort } from "./reactRecovery.js";
 import { evaluateTurnTokenBudget, type TurnBudgetTracker } from "./tokenBudget.js";
-import { makeCommandEvidence } from "./verificationEvidence.js";
+import { getCurrentEpochEvidence, makeCommandEvidence, parseVerificationFailureMeta } from "./verificationEvidence.js";
 import {
   buildHardVerificationGateReminder,
   buildUiBrowserGateReminder,
@@ -28,6 +28,7 @@ export interface StopGateMutableState {
   activeModelOverride?: string;
   usedFallbackModel?: string;
   codeFilesModified: boolean;
+  editEpoch: number;
   modifiedCodePaths: Set<string>;
   verifiedAfterEdit: boolean;
   uiBrowserVerified: boolean;
@@ -171,9 +172,19 @@ export async function runPostReplyStopGates(params: {
         if (sensor.ran && sensor.passed) {
           state.verifiedAfterEdit = true;
           state.empiricalPassed = true;
-          state.verificationEvidence.push(makeCommandEvidence(sensor.command ?? "verify", 0, sensor.output ?? "passed"));
+          state.verificationEvidence.push(
+            makeCommandEvidence(sensor.command ?? "verify", 0, sensor.output ?? "passed", { editEpoch: state.editEpoch }),
+          );
           eventBus.emit({ type: "system_notice", level: "info", message: `自动验证通过（${sensor.command}），未消耗额外模型轮次。` });
         } else if (sensor.ran && !sensor.passed) {
+          const failMeta = parseVerificationFailureMeta(sensor.output ?? "");
+          state.empiricalPassed = false;
+          state.verificationEvidence.push(
+            makeCommandEvidence(sensor.command ?? "verify", failMeta.exitCode, sensor.output ?? "failed", {
+              timedOut: failMeta.timedOut,
+              editEpoch: state.editEpoch,
+            }),
+          );
           state.verificationNudgeCount += 1;
           state.transitions.push("verification_gate");
           await session.appendMessageAsync({
@@ -271,11 +282,15 @@ export async function runPostReplyStopGates(params: {
         [...state.modifiedCodePaths],
         stepText,
         abortSignal,
-        state.verificationEvidence,
+        getCurrentEpochEvidence(state.verificationEvidence, state.editEpoch),
       );
       const verdictState = (verdict as { state?: VerificationState }).state;
       const verdictEv = (verdict as { evidence?: VerificationEvidence[] }).evidence;
-      if (Array.isArray(verdictEv)) state.verificationEvidence.push(...verdictEv);
+      if (Array.isArray(verdictEv)) {
+        state.verificationEvidence.push(
+          ...verdictEv.map((ev) => (ev.editEpoch === undefined ? { ...ev, editEpoch: state.editEpoch } : ev)),
+        );
+      }
       if (!verdict.passed) {
         state.verifierState = verdictState ?? "blocked";
         state.transitions.push("independent_verifier_gate");

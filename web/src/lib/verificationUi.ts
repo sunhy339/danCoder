@@ -50,6 +50,21 @@ export function getVerificationBadgeMeta(state?: VerificationState): Verificatio
   }
 }
 
+const activeTurnIdBySession = new Map<string, string>();
+
+export function trackTurnStreamEvent(sid: string, ev: Record<string, unknown>): void {
+  if (!sid) return;
+  if (ev.type === "turn_start" && typeof ev.turnId === "string" && ev.turnId) {
+    activeTurnIdBySession.set(sid, ev.turnId);
+  } else if (ev.type === "turn_end") {
+    activeTurnIdBySession.delete(sid);
+  }
+}
+
+export function getActiveTurnId(sid: string): string | undefined {
+  return sid ? activeTurnIdBySession.get(sid) : undefined;
+}
+
 export function attachTurnVerification(
   items: TimelineItem[],
   ev: Record<string, unknown>,
@@ -60,10 +75,24 @@ export function attachTurnVerification(
   const evidence = Array.isArray(ev.verificationEvidence)
     ? (ev.verificationEvidence as VerificationEvidence[])
     : undefined;
+  const turnId = typeof ev.turnId === "string" && ev.turnId ? ev.turnId : undefined;
+
+  if (turnId) {
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it.kind === "assistant" && it.turnId === turnId) {
+        const copy = items.slice();
+        copy[i] = { ...it, verificationState: state, verificationEvidence: evidence };
+        return copy;
+      }
+    }
+  }
+
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i];
     if (it.kind === "user") break;
     if (it.kind === "assistant") {
+      if (turnId && it.turnId && it.turnId !== turnId) continue;
       const copy = items.slice();
       copy[i] = { ...it, verificationState: state, verificationEvidence: evidence };
       return copy;

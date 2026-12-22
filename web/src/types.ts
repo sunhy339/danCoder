@@ -277,6 +277,7 @@ export interface VerificationEvidence {
   command?: string;
   exitCode?: number;
   timedOut?: boolean;
+  editEpoch?: number;
   complete: boolean;
   truncated: boolean;
   filesIncluded?: number;
@@ -293,6 +294,7 @@ export type TimelineItem =
       kind: "assistant";
       text: string;
       timestamp?: number;
+      turnId?: string;
       verificationState?: VerificationState;
       verificationEvidence?: VerificationEvidence[];
     }

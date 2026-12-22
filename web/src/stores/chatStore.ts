@@ -1,7 +1,7 @@
 import { TimelineHistory } from "./timelineHistory";
 import { appendStreamText, updateTool } from "./streamText";
 import { createUseChatStore, shallowEqual } from "./useChatStore";
-import { attachTurnVerification } from "../lib/verificationUi";
+import { attachTurnVerification, getActiveTurnId, trackTurnStreamEvent } from "../lib/verificationUi";
 import type { AppNotification, AppState, TimelineItem } from "../types";
 
 export type ConnectionStatus = "connecting" | "connected" | "reconnecting";
@@ -492,6 +492,7 @@ export class ChatStore {
       return Math.max(1, Math.round(this.streamMetrics.chars / 3.5 / elapsedS));
     };
 
+    trackTurnStreamEvent(evSid, ev);
     switch (ev.type) {
       case "sync_state": {
         if (ev.state) {
@@ -539,7 +540,7 @@ export class ChatStore {
           cur.activeStepStreamIds.add(id);
           items = [...items, thinking
             ? { id, kind: "thinking", text: delta, streaming: true, startedAt: now }
-            : { id, kind: "assistant", text: delta, timestamp: now }];
+            : { id, kind: "assistant", text: delta, timestamp: now, turnId: getActiveTurnId(evSid) }];
         }
         this.setSnapshot({
           tokensPerSec,
@@ -778,8 +779,7 @@ export class ChatStore {
       }
       case "turn_end": {
         this.resetStreamCursors(evSid);
-        const now = Date.now();
-        updateTarget((prev) => attachTurnVerification(sealRunningTimelineItems(prev, now), ev));
+        updateTarget((prev) => attachTurnVerification(sealRunningTimelineItems(prev, Date.now()), ev));
         this.setSnapshot({ turnStartedAt: 0 });
         callbacks?.onRefreshState?.();
         break;
