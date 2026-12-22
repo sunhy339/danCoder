@@ -521,9 +521,8 @@ export class AcpHarnessManager {
                 maxIterations: maxIter,
               });
               const sh = await runShellCommand(renderedVerifyCmd, {
-                cwd,
-                timeoutMs: Math.min(node.timeoutMs ?? 120_000, 120_000),
-                abortSignal: opts.abortSignal,
+                cwd, workspaceRoot: this.workspaceRoot, allowedRoots: [this.workspaceRoot, cwd], source: "acp",
+                timeoutMs: Math.min(node.timeoutMs ?? 120_000, 120_000), abortSignal: opts.abortSignal,
               });
               lastVerifyOut = [
                 `$ ${renderedVerifyCmd} (exit: ${sh.exitCode})`,

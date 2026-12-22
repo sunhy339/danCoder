@@ -1,6 +1,9 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import type { CommandSource, SandboxBackend } from "../contracts/types.js";
+import type { PermissionGate } from "../tools/permissionGate.js";
+import { createCommandExecutionPolicy } from "../tools/commandExecutionPolicy.js";
 import { budgetTextValue } from "./templateResolver.js";
 
 export interface WorkspaceGitSnapshot {
@@ -121,82 +124,40 @@ export function getWorkspaceGitDelta(
   return { branch: postSnap.branch, changedFiles: deltaFiles.slice(0, 60), diff };
 }
 
-export function runShellCommand(
+export async function runShellCommand(
   command: string,
-  opts: { cwd: string; timeoutMs?: number; abortSignal?: AbortSignal },
+  opts: {
+    cwd: string;
+    timeoutMs?: number;
+    abortSignal?: AbortSignal;
+    workspaceRoot?: string;
+    allowedRoots?: string[];
+    permissionGate?: PermissionGate;
+    sandbox?: SandboxBackend;
+    source?: CommandSource;
+  },
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
-  return new Promise((resolve, reject) => {
-    const isWin = process.platform === "win32";
-    const shell = isWin ? "powershell.exe" : "/bin/sh";
-    const args = isWin ? ["-NoProfile", "-Command", command] : ["-c", command];
-    const child = spawn(shell, args, {
-      cwd: opts.cwd,
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-      detached: !isWin,
-    });
-
-    const MAX_BUF = 64 * 1024;
-    let stdout = "";
-    let stderr = "";
-    let settled = false;
-
-    const finish = (fn: () => void) => {
-      if (settled) return;
-      settled = true;
-      if (timer) clearTimeout(timer);
-      opts.abortSignal?.removeEventListener("abort", onAbort);
-      fn();
-    };
-
-    const killTree = () => {
-      try {
-        if (isWin && child.pid) {
-          execFileSync("taskkill", ["/pid", String(child.pid), "/t", "/f"], {
-            stdio: "ignore",
-            timeout: 2000,
-            windowsHide: true,
-          });
-        } else if (!isWin && child.pid) {
-          process.kill(-child.pid, "SIGKILL");
-        } else {
-          child.kill("SIGKILL");
-        }
-      } catch {
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          // ignore
-        }
-      }
-    };
-
-    const onAbort = () => {
-      killTree();
-      finish(() => reject(new Error("Shell command aborted.")));
-    };
-
-    if (opts.abortSignal?.aborted) {
-      onAbort();
-      return;
-    }
-    opts.abortSignal?.addEventListener("abort", onAbort, { once: true });
-
-    const timeoutMs = Math.max(1000, opts.timeoutMs ?? 120_000);
-    const timer = setTimeout(() => {
-      killTree();
-      finish(() => reject(new Error(`Shell command timed out after ${Math.round(timeoutMs / 1000)}s.`)));
-    }, timeoutMs);
-
-    child.stdout?.on("data", (chunk: Buffer) => {
-      if (stdout.length < MAX_BUF) stdout += chunk.toString("utf8");
-    });
-    child.stderr?.on("data", (chunk: Buffer) => {
-      if (stderr.length < MAX_BUF) stderr += chunk.toString("utf8");
-    });
-    child.on("error", (err) => finish(() => reject(err)));
-    child.on("close", (code) => {
-      finish(() => resolve({ stdout: stdout.trim(), stderr: stderr.trim(), exitCode: code ?? 1 }));
-    });
+  const policy = createCommandExecutionPolicy({
+    workspaceRoot: opts.workspaceRoot,
+    allowedRoots: opts.allowedRoots,
+    permissionGate: opts.permissionGate,
+    sandbox: opts.sandbox,
   });
+  const res = await policy.execute({
+    command,
+    cwd: opts.cwd,
+    source: opts.source ?? "workflow",
+    timeoutMs: opts.timeoutMs,
+    abortSignal: opts.abortSignal,
+  });
+  if (res.aborted) {
+    throw new Error("Shell command aborted.");
+  }
+  if (res.timedOut) {
+    throw new Error(`Shell command timed out after ${Math.round(Math.max(1000, opts.timeoutMs ?? 120_000) / 1000)}s.`);
+  }
+  if (res.decision.decision === "catastrophic" || res.decision.decision === "deny") {
+    throw new Error(res.stderr || res.decision.reason);
+  }
+  return { stdout: res.stdout, stderr: res.stderr, exitCode: res.exitCode };
 }

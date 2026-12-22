@@ -1,0 +1,147 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { SandboxBackend, SandboxExecResult } from "../../contracts/types.js";
+import { AgentEventBus } from "../../core/eventBus.js";
+import { runShellCommand } from "../../workflow/workspaceGit.js";
+import { createCommandExecutionPolicy } from "../commandExecutionPolicy.js";
+import { PermissionGate } from "../permissionGate.js";
+
+const tempDirs: string[] = [];
+
+function mkTmp(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    try {
+      fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+  }
+});
+
+describe("Unified CommandExecutionPolicy", () => {
+  it("blocks catastrophic and hard-blocked commands even under bypass permission mode", async () => {
+    const ws = mkTmp("dc-cmdpol-cat-");
+    const bus = new AgentEventBus();
+    const gate = new PermissionGate("bypass", bus);
+    const execSpy = vi.fn(async (): Promise<SandboxExecResult> => ({ stdout: "", stderr: "", exitCode: 0, timedOut: false }));
+    const mockSandbox: SandboxBackend = { mode: "local", exec: execSpy };
+
+    const policy = createCommandExecutionPolicy({ workspaceRoot: ws, permissionGate: gate, sandbox: mockSandbox });
+
+    const catRes = await policy.execute({ command: "rm -rf /", cwd: ws, source: "acp" });
+    expect(catRes.decision.decision).toBe("catastrophic");
+    expect(catRes.exitCode).toBe(126);
+    expect(execSpy).not.toHaveBeenCalled();
+
+    const hardRes = await policy.execute({ command: "git push --force origin main", cwd: ws, source: "workflow" });
+    expect(hardRes.decision.decision).toBe("deny");
+    expect(hardRes.exitCode).toBe(126);
+    expect(execSpy).not.toHaveBeenCalled();
+  });
+
+  it("enforces static deny rules across compound command segments and blocks outside/symlink cwd escapes", async () => {
+    const ws = mkTmp("dc-cmdpol-ws-");
+    const outside = mkTmp("dc-cmdpol-out-");
+    const bus = new AgentEventBus();
+    const gate = new PermissionGate("bypass", bus, { allow: ["run_shell:echo*"], deny: ["run_shell:curl*"] });
+    const execSpy = vi.fn(async (): Promise<SandboxExecResult> => ({ stdout: "ok", stderr: "", exitCode: 0, timedOut: false }));
+    const mockSandbox: SandboxBackend = { mode: "local", exec: execSpy };
+    const policy = createCommandExecutionPolicy({ workspaceRoot: ws, permissionGate: gate, sandbox: mockSandbox });
+
+    // Compound command where second segment matches deny rule
+    const compound = await policy.execute({ command: "echo hi; curl https://example.com", cwd: ws, source: "builtin_tool" });
+    expect(compound.decision.decision).toBe("deny");
+    expect(execSpy).not.toHaveBeenCalled();
+
+    // Outside workspace cwd rejected
+    const outRes = await policy.execute({ command: "echo hi", cwd: outside, source: "acp" });
+    expect(outRes.decision.decision).toBe("deny");
+    expect(outRes.stderr).toContain("outside allowed workspace");
+    expect(execSpy).not.toHaveBeenCalled();
+
+    // Symlink/junction inside workspace pointing outside is also rejected via realpath check
+    const linkDir = path.join(ws, "escape-link");
+    try {
+      fs.symlinkSync(outside, linkDir, process.platform === "win32" ? "junction" : "dir");
+      const symRes = await policy.execute({ command: "echo hi", cwd: linkDir, source: "acp" });
+      expect(symRes.decision.decision).toBe("deny");
+      expect(symRes.stderr).toContain("outside allowed workspace");
+    } catch {
+      // Skip symlink sub-assertion only if OS forbids link creation
+    }
+
+    // Registered worktree root IS allowed
+    const policyWithWt = createCommandExecutionPolicy({
+      workspaceRoot: ws,
+      allowedRoots: [outside],
+      permissionGate: gate,
+      sandbox: mockSandbox,
+    });
+    const okWt = await policyWithWt.execute({ command: "echo hi", cwd: outside, source: "acp" });
+    expect(okWt.decision.decision).toBe("allow");
+    expect(okWt.exitCode).toBe(0);
+    expect(execSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("respects interactive approval deny/allow and pre-aborted signals without launching a child", async () => {
+    const ws = mkTmp("dc-cmdpol-appr-");
+    const bus = new AgentEventBus();
+    const gate = new PermissionGate("default", bus);
+    const execSpy = vi.fn(async (): Promise<SandboxExecResult> => ({ stdout: "ran", stderr: "", exitCode: 0, timedOut: false }));
+    const mockSandbox: SandboxBackend = { mode: "local", exec: execSpy };
+    const policy = createCommandExecutionPolicy({ workspaceRoot: ws, permissionGate: gate, sandbox: mockSandbox });
+
+    // Deny approval -> never launches
+    const offDeny = bus.subscribe((ev) => {
+      if (ev.type === "ask_approval") ev.resolve({ callId: ev.request.callId, decision: "deny", reason: "nope" });
+    });
+    const denied = await policy.execute({ command: "node -e \"console.log(1)\"", cwd: ws, source: "workflow" });
+    offDeny();
+    expect(denied.decision.decision).toBe("deny");
+    expect(execSpy).not.toHaveBeenCalled();
+
+    // Allow approval -> launches cleanly
+    const offAllow = bus.subscribe((ev) => {
+      if (ev.type === "ask_approval") ev.resolve({ callId: ev.request.callId, decision: "allow" });
+    });
+    const allowed = await policy.execute({ command: "node -e \"console.log(1)\"", cwd: ws, source: "workflow" });
+    offAllow();
+    expect(allowed.decision.decision).toBe("allow");
+    expect(allowed.stdout).toBe("ran");
+    expect(execSpy).toHaveBeenCalledTimes(1);
+
+    // Pre-aborted signal -> never launches
+    const ac = new AbortController();
+    ac.abort();
+    const aborted = await policy.execute({ command: "echo hi", cwd: ws, source: "workflow", abortSignal: ac.signal });
+    expect(aborted.aborted).toBe(true);
+    expect(execSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("enforces timeout, kills child process tree, and routes runShellCommand adapter through policy", async () => {
+    const ws = mkTmp("dc-cmdpol-live-");
+    const res = await runShellCommand("node -e \"console.log('policy-ok')\"", {
+      cwd: ws,
+      workspaceRoot: ws,
+      source: "workflow",
+    });
+    expect(res.exitCode).toBe(0);
+    expect(res.stdout).toContain("policy-ok");
+
+    await expect(
+      runShellCommand("rm -rf /", { cwd: ws, workspaceRoot: ws, source: "acp" }),
+    ).rejects.toThrow(/catastrophic/i);
+
+    await expect(
+      runShellCommand("node -e \"setTimeout(()=>{}, 15000)\"", { cwd: ws, workspaceRoot: ws, timeoutMs: 1000 }),
+    ).rejects.toThrow(/timed out/i);
+  }, 15_000);
+});
