@@ -7,7 +7,6 @@
   "src/extensions/acpHarnessManager.ts": 1511,
   "src/extensions/persistentLsp.ts": 1460,
   "web/src/components/ConnectorsMarketplace.tsx": 1407,
-  "src/core/reactLoop.ts": 1321,
   "src/extensions/repoMap.ts": 1255,
   "src/eval/evalRunner.ts": 1249,
   "src/extensions/subagentRunner.ts": 1206,
