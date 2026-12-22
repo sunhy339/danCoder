@@ -107,6 +107,13 @@ export function attachTurnVerification(
   return items;
 }
 
+function evidenceSignature(list?: VerificationEvidence[]): string {
+  if (!list || list.length === 0) return "";
+  return list
+    .map((e) => `${e.kind}|${e.command ?? ""}|${e.exitCode ?? ""}|${e.timedOut ? 1 : 0}|${e.editEpoch ?? ""}|${e.complete ? 1 : 0}|${e.summary}`)
+    .join(";");
+}
+
 export function hasVerificationMetadataUpdate(
   existing: TimelineItem[],
   incoming?: TimelineItem[],
@@ -119,6 +126,6 @@ export function hasVerificationMetadataUpdate(
   return (
     lastExisting.verificationState !== lastIncoming.verificationState ||
     lastExisting.verificationEditEpoch !== lastIncoming.verificationEditEpoch ||
-    (lastExisting.verificationEvidence?.length ?? 0) !== (lastIncoming.verificationEvidence?.length ?? 0)
+    evidenceSignature(lastExisting.verificationEvidence) !== evidenceSignature(lastIncoming.verificationEvidence)
   );
 }

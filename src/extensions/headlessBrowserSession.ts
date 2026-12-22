@@ -4,42 +4,22 @@ import { assertLoopbackSmokeUrl } from "./webSmokeVerifier.js";
 
 export type HeadlessActStep = {
   action: "click" | "fill" | "select" | "press" | "wait";
-  ref?: string;
-  selector?: string;
-  value?: string;
-  key?: string;
-  ms?: number;
+  ref?: string; selector?: string; value?: string; key?: string; ms?: number;
 };
 
-/**
- * Resolves a snapshot `@eN` / `eN` reference or raw selector into a Playwright selector string.
- */
+/** Resolves a snapshot `@eN` / `eN` reference or raw selector into a Playwright selector string. */
 export function resolveHeadlessTargetSelector(target?: string): string | null {
   const raw = (target || "").trim();
   if (!raw) return null;
   const refMatch = /^@?(e\d+)$/i.exec(raw);
-  if (refMatch) {
-    return `[data-dc-ref="${refMatch[1]!.toLowerCase()}"]`;
-  }
-  return raw;
+  return refMatch ? `[data-dc-ref="${refMatch[1]!.toLowerCase()}"]` : raw;
 }
 
-interface FailedHttp {
-  method: string;
-  status: number;
-  url: string;
-}
+interface FailedHttp { method: string; status: number; url: string }
 
 interface PageEffectFingerprint {
-  url: string;
-  textHash: number;
-  domCount: number;
-  openOverlays: number;
-  inputHash: number;
-  activeEditable: boolean;
-  activeSig: string;
-  requestCount: number;
-  errCount: number;
+  url: string; textHash: number; domCount: number; openOverlays: number;
+  inputHash: number; activeEditable: boolean; activeSig: string; requestCount: number; errCount: number;
 }
 
 async function launchHeadlessBrowser(): Promise<import("playwright-core").Browser> {
@@ -419,7 +399,14 @@ export class HeadlessBrowserSession {
             if (noHandlerTag) suspiciousNoHandler++;
             return `  - @${ref} [${kind}] "${label}"${valHint}${phHint}${disabled}${noHandlerTag}`;
           });
-          return { text, overflow, controls, suspiciousNoHandler };
+          const emptyCharts: string[] = [];
+          for (const svg of Array.from(document.querySelectorAll("svg"))) {
+            const r = svg.getBoundingClientRect();
+            if (r.width >= 120 && r.height >= 80 && svg.querySelectorAll("path,rect,circle,polygon,polyline").length === 0) {
+              emptyCharts.push(`svg(${Math.round(r.width)}x${Math.round(r.height)})`);
+            }
+          }
+          return { text, overflow, controls, suspiciousNoHandler, emptyCharts };
         });
 
         const img = (args.screenshot ?? true) ? await this.captureScreenshot(page, args.full_page ?? true) : undefined;
@@ -427,6 +414,7 @@ export class HeadlessBrowserSession {
         const lines = [
           `URL: ${url} | Title: "${title}" | horizontalOverflowPx: ${snap.overflow}`,
           ...diag,
+          ...(snap.emptyCharts.length > 0 ? [`⚠️ Empty chart SVG container(s) with 0 rendered data shapes: ${snap.emptyCharts.join(", ")}`] : []),
           ...(snap.suspiciousNoHandler > 0
             ? [`Suspicious buttons/links without detected click handler: ${snap.suspiciousNoHandler} (marked [no-handler?]; click via web_browser_act to verify if dead)`]
             : []),
@@ -445,7 +433,7 @@ export class HeadlessBrowserSession {
     const actTool: ToolDefinition<{ steps: HeadlessActStep[]; screenshot?: boolean; full_page?: boolean }> = {
       name: "web_browser_act",
       description:
-        "Execute 1-8 interactive user steps (click, fill, select, press, wait) on the active headless browser page using @eN refs from the latest web_browser_snapshot (or CSS/Playwright selectors), report any console/page/HTTP errors, and optionally return a fresh screenshot.",
+        "Execute 1-15 interactive user steps (click, fill, select, press, wait) on the active headless browser page using @eN refs from the latest web_browser_snapshot (or CSS/Playwright selectors), report any console/page/HTTP errors, and optionally return a fresh screenshot.",
       readOnly: true,
       deferred,
       riskLevel: "safe",
@@ -462,7 +450,7 @@ export class HeadlessBrowserSession {
             }),
           )
           .min(1)
-          .max(8),
+          .max(15),
         screenshot: z.boolean().optional(),
         full_page: z.boolean().optional(),
       }),

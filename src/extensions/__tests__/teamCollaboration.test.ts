@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { TeamCollaborationHub } from "../teamCollaboration.js";
+import { TeamAutonomousCoordinator } from "../teamAutonomousCoordinator.js";
+import { resolveSubagentModelSpec, formatAvailableModelCatalog } from "../subagentLifecycle.js";
+import { isBrowserVerificationTool } from "../../core/verificationGates.js";
+import { normalizeToolArguments } from "../../tools/toolCallAdapter.js";
 
 describe("TeamCollaborationHub", () => {
   it("supports peer-to-peer messages, broadcasts, and unread tracking", () => {
@@ -68,5 +72,77 @@ describe("TeamCollaborationHub", () => {
     expect(createRes.output).toContain("T1");
     const claimRes = await boardA.execute({ action: "claim", task_id: "T1" }, {} as any);
     expect(claimRes.output).toContain('Claimed T1');
+  });
+
+  it("auto-posts DAG handoff messages and infers specialized Verification role on downstream unlock", async () => {
+    const hub = new TeamCollaborationHub();
+    const spawnTeammate = vi.fn().mockResolvedValue(undefined);
+    const coord = new TeamAutonomousCoordinator({
+      teamHub: hub,
+      isTeamModeEnabled: () => true,
+      listActiveSummaries: () => [{ id: "backend", role: "general-purpose", status: "running" }],
+      canWakeAgent: () => false,
+      wakeAgent: async () => ({ ok: false }),
+      spawnTeammate,
+    });
+    try {
+      const t1 = hub.createTask({ title: "Build REST API", owner: "backend" });
+      hub.createTask({ title: "Run E2E acceptance verification", owner: "acceptance", dependsOn: [t1.id] });
+      hub.claimTask(t1.id, "backend");
+      hub.updateTask(t1.id, { status: "done", note: "Endpoints /api/items ready on port 3000" }, "backend");
+
+      const handoff = hub.listAllMessages().find((m) => m.topic === "handoff" && m.to === "acceptance");
+      expect(handoff).toBeDefined();
+      expect(handoff?.from).toBe("backend");
+      expect(handoff?.body).toContain("Endpoints /api/items ready");
+      expect(spawnTeammate).toHaveBeenCalledWith(
+        expect.objectContaining({ name: "acceptance", role: "Verification" }),
+      );
+    } finally {
+      coord.dispose();
+    }
+  });
+
+  it("routes Verification & Code-Reviewer subagents to verifierModel automatically without hardcoded models", () => {
+    const hub = new TeamCollaborationHub();
+    const cfg = {
+      model: "impl-model",
+      fastModel: "fast-model",
+      verifierModel: "review-model",
+      verifierProvider: "audit-gw",
+      reasoningEffort: "medium" as const,
+      providers: [{ name: "audit-gw", baseUrl: "https://audit.invalid/v1", apiKey: "k", defaultModel: "review-model" }],
+    } as any;
+
+    const verifySpec = resolveSubagentModelSpec({
+      agentId: "qa",
+      matchedRole: { id: "verification", name: "Verification", description: "", systemPrompt: "", readOnly: false, tools: ["*"], builtIn: true, source: "built-in", model: "inherit", reasoningEffort: "inherit", color: "blue", enabled: true },
+      config: cfg,
+      teamHub: hub,
+      readOnly: false,
+    });
+    expect(verifySpec.model).toBe("review-model");
+    expect(verifySpec.profile?.name).toBe("audit-gw");
+    expect(formatAvailableModelCatalog(cfg)).toContain("verifier=audit-gw:review-model");
+
+    // Browser verification gate requires real screenshot (screenshot: false cannot bypass visual QA)
+    expect(isBrowserVerificationTool("web_browser_snapshot", { screenshot: false }, false)).toBe(false);
+    expect(isBrowserVerificationTool("web_browser_snapshot", { screenshot: true }, false)).toBe(true);
+    expect(isBrowserVerificationTool("web_browser_snapshot", {}, false)).toBe(true);
+
+    // web_browser_act strips empty OpenAI strict fields inside steps[] while preserving fill value=""
+    expect(
+      normalizeToolArguments("web_browser_act", {
+        steps: [
+          { action: "click", ref: "@e1", selector: "", key: "", value: "", ms: 0 },
+          { action: "fill", ref: "", selector: "#q", value: "", ms: 0 },
+        ],
+      }),
+    ).toEqual({
+      steps: [
+        { action: "click", ref: "@e1" },
+        { action: "fill", selector: "#q", value: "" },
+      ],
+    });
   });
 });

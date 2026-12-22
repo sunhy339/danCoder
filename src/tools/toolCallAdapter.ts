@@ -373,6 +373,20 @@ export function normalizeToolArguments(
       break;
     }
 
+    case "web_browser_act": {
+      if (Array.isArray(args.steps)) {
+        args.steps = args.steps.map((item) => {
+          if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+          const copy: Record<string, unknown> = { ...(item as Record<string, unknown>) };
+          deleteEmptyStrings(copy, ["ref", "selector", "key"]);
+          if (copy.action !== "fill") deleteEmptyStrings(copy, ["value"]);
+          deleteZeroInts(copy, ["ms"]);
+          return copy;
+        });
+      }
+      break;
+    }
+
     case "web_fetch": {
       aliasKey(args, "url", ["uri", "href", "link"]);
       break;

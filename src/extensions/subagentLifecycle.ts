@@ -24,7 +24,7 @@ const VALID_EFFORTS = new Set<ReasoningEffort>(["none", "low", "medium", "high",
 /**
  * Resolves the effective model, optional cross-profile ProviderProfile (via "profile:model" syntax),
  * and reasoningEffort for a spawned subagent.
- * Priority: explicit tool arg > teamHub member override > role override > fastModel (readOnly) > main model.
+ * Priority: explicit tool arg > teamHub member override > role override > verifierModel (Verification/Code-Reviewer) > fastModel (readOnly) > main model.
  */
 export function resolveSubagentModelSpec(params: {
   requestedModel?: string;
@@ -36,12 +36,21 @@ export function resolveSubagentModelSpec(params: {
   readOnly: boolean;
 }): { model: string; reasoningEffort: ReasoningEffort; profile?: ProviderProfile } {
   const { requestedModel, requestedEffort, agentId, matchedRole, config, teamHub, readOnly } = params;
-  const useFastModel = readOnly && Boolean(config.fastModel);
+  const roleKey = `${matchedRole?.id ?? ""} ${matchedRole?.name ?? ""}`.toLowerCase();
+  const isVerifierRole = /\b(?:verification|code-reviewer)\b/.test(roleKey);
+  const configuredVerifierSpec =
+    isVerifierRole && config.verifierModel?.trim()
+      ? config.verifierProvider?.trim()
+        ? `${config.verifierProvider.trim()}:${config.verifierModel.trim()}`
+        : config.verifierModel.trim()
+      : "";
+  const useFastModel = !configuredVerifierSpec && readOnly && Boolean(config.fastModel);
   const reqModel = requestedModel?.trim();
   const rawSpec =
     (reqModel && reqModel.toLowerCase() !== "inherit" ? reqModel : "") ||
     teamHub.getMemberModel(agentId) ||
     (matchedRole?.model && matchedRole.model !== "inherit" ? matchedRole.model : "") ||
+    configuredVerifierSpec ||
     (useFastModel ? config.fastModel! : config.model);
 
   let model = rawSpec;
@@ -77,6 +86,10 @@ export function formatAvailableModelCatalog(config: DanCoderConfig): string {
   const parts: string[] = [`main=${config.model}`];
   if (config.fastModel && config.fastModel !== config.model) {
     parts.push(`fast=${config.fastModel}`);
+  }
+  if (config.verifierModel && config.verifierModel !== config.model) {
+    const vLabel = config.verifierProvider ? `${config.verifierProvider}:${config.verifierModel}` : config.verifierModel;
+    parts.push(`verifier=${vLabel}`);
   }
   const seen = new Set<string>([config.model.toLowerCase()]);
   for (const p of config.providers ?? []) {

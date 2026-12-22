@@ -9,7 +9,7 @@ import type {
   ToolDefinition,
 } from "../contracts/types.js";
 import type { PermissionGate } from "./permissionGate.js";
-import { isCatastrophicCommand, LocalGuardedSandbox } from "./sandbox.js";
+import { getSensitiveTargetMutationBlockReason, isCatastrophicCommand, LocalGuardedSandbox } from "./sandbox.js";
 import { getHardBlockedShellReason } from "./securityPolicies.js";
 
 export interface CommandExecutionPolicyOptions {
@@ -45,7 +45,9 @@ function resolveRealOrAbs(targetPath: string): string {
 }
 
 function isInsideRoot(targetReal: string, rootReal: string): boolean {
-  const rel = path.relative(rootReal, targetReal);
+  const normTarget = process.platform === "win32" ? targetReal.toLowerCase() : targetReal;
+  const normRoot = process.platform === "win32" ? rootReal.toLowerCase() : rootReal;
+  const rel = path.relative(normRoot, normTarget);
   if (rel === "") return true;
   if (path.isAbsolute(rel)) return false;
   return rel !== ".." && !rel.startsWith(`..${path.sep}`);
@@ -116,6 +118,15 @@ export function createCommandExecutionPolicy(
         decision: "deny",
         source: "hard_block",
         reason: `Blocked by security policy: ${hardBlock}.`,
+      };
+    }
+
+    const sensitiveBlock = getSensitiveTargetMutationBlockReason(command);
+    if (sensitiveBlock) {
+      return {
+        decision: "deny",
+        source: "sandbox_boundary",
+        reason: `Blocked by security policy: ${sensitiveBlock}.`,
       };
     }
 

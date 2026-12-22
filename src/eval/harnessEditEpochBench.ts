@@ -193,7 +193,8 @@ export async function runCrossLayerVerificationTruthScenario(): Promise<HarnessS
     execFileSync("git", ["config", "user.email", "bench@example.com"], { cwd: dir, stdio: "ignore", windowsHide: true });
     execFileSync("git", ["config", "user.name", "Bench"], { cwd: dir, stdio: "ignore", windowsHide: true });
     fs.writeFileSync(path.join(dir, "app.mjs"), "export const v = 1;\n", "utf8");
-    execFileSync("git", ["add", "app.mjs"], { cwd: dir, stdio: "ignore", windowsHide: true });
+    fs.writeFileSync(path.join(dir, "app.test.mjs"), 'import test from "node:test"; test("ok", () => {});\n', "utf8");
+    execFileSync("git", ["add", "app.mjs", "app.test.mjs"], { cwd: dir, stdio: "ignore", windowsHide: true });
     execFileSync("git", ["commit", "-m", "init"], { cwd: dir, stdio: "ignore", windowsHide: true });
 
     const cfg = { ...makeBenchConfig(dir), autoVerify: true };
@@ -243,7 +244,7 @@ export async function runCrossLayerVerificationTruthScenario(): Promise<HarnessS
           return;
         }
         if (mainStep === 3) {
-          yield { type: "tool_call_delta", index: 0, id: "t3", name: "run_shell", argumentsDelta: JSON.stringify({ command: "node --check app.mjs" }) };
+          yield { type: "tool_call_delta", index: 0, id: "t3", name: "run_shell", argumentsDelta: JSON.stringify({ command: "node --test app.test.mjs" }) };
           yield { type: "done", finishReason: "tool_calls" };
           return;
         }

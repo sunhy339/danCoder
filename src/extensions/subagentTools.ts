@@ -358,6 +358,36 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
               record.lastOutput = `${header}\n\n${effectiveText || "(empty output)"}${wtNote}`;
               host.persistIndex();
 
+              const alreadyReported = teamHub
+                .listAllMessages()
+                .some((m) => m.from === agentId && m.to === "coordinator" && m.protocolType !== "idle_notification");
+              if (!alreadyReported) {
+                const reportBody = (effectiveText || "(empty output)").slice(0, 600);
+                teamHub.postMessage(
+                  {
+                    from: agentId,
+                    to: "coordinator",
+                    topic: result.aborted ? "aborted" : "report",
+                    summary: `${args.role} ${result.aborted ? "已中止" : "已完成"}: ${reportBody.replace(/\s+/g, " ").slice(0, 60)}`,
+                    protocolType: "direct",
+                    body: reportBody,
+                  },
+                  { noAutoWake: true },
+                );
+              }
+              if (!args.background) {
+                for (const t of teamHub.listTasks().filter((x) => x.owner === agentId && x.status === "in_progress")) {
+                  teamHub.updateTask(
+                    t.id,
+                    {
+                      status: result.aborted ? "pending" : "done",
+                      note: t.note || (effectiveText || "已完成").replace(/\s+/g, " ").slice(0, 140),
+                    },
+                    agentId,
+                  );
+                }
+              }
+
               deps.parentEventBus.emit({
                 type: "system_notice",
                 level: "info",
@@ -372,6 +402,17 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
                 ? `Subagent failed: ${(err as Error).message}\n\nPartial output before failure:\n${partial}`
                 : `Subagent failed: ${(err as Error).message}`;
               host.persistIndex();
+              teamHub.postMessage(
+                {
+                  from: agentId,
+                  to: "coordinator",
+                  topic: "error",
+                  summary: `${args.role} 执行失败: ${(err as Error).message.slice(0, 60)}`,
+                  protocolType: "direct",
+                  body: record.lastOutput.slice(0, 600),
+                },
+                { noAutoWake: true },
+              );
               deps.parentEventBus.emit({
                 type: "system_notice",
                 level: "error",

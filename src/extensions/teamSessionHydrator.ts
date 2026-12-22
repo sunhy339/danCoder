@@ -140,6 +140,27 @@ function scanJsonlForTeamMessages(
           });
         } else if (
           senderId === "coordinator" &&
+          name === "delegate_subagent" &&
+          typeof args.task === "string"
+        ) {
+          const target = typeof args.name === "string" && args.name.trim()
+            ? args.name.trim()
+            : typeof args.role === "string" && args.role.trim()
+              ? args.role.trim()
+              : "worker";
+          seq += 1;
+          out.push({
+            id: typeof tc.id === "string" ? tc.id : `hist-dispatch-${seq}`,
+            from: "coordinator",
+            to: target,
+            body: args.task.trim(),
+            topic: "task-dispatch",
+            summary: args.task.replace(/\s+/g, " ").trim().slice(0, 50),
+            protocolType: "task_assignment",
+            timestamp: lineTs + seq,
+          });
+        } else if (
+          senderId === "coordinator" &&
           name === "send_subagent_message" &&
           typeof args.agent_id === "string" &&
           typeof args.message === "string"
@@ -194,13 +215,18 @@ export function hydrateSessionMailboxMessages(params: {
   }
 
   return records.map((m) => {
-    const isBroadcast = m.to === "all" || m.to === "*";
+    const isBroadcast = m.to === "all" || m.to === "*" || m.protocolType === "broadcast";
+    const isSystem =
+      m.protocolType === "idle_notification" ||
+      m.protocolType === "shutdown_request" ||
+      m.protocolType === "shutdown_approved" ||
+      m.protocolType === "shutdown_rejected";
     return {
       id: m.id,
       from: resolveName(m.from) ?? m.from,
       to: isBroadcast ? "*" : (resolveName(m.to) ?? m.to),
-      kind: isBroadcast ? "broadcast" : "direct",
-      topic: m.topic,
+      kind: isSystem ? "system" : isBroadcast ? "broadcast" : "direct",
+      topic: m.topic ?? (m.protocolType === "task_assignment" ? "task-dispatch" : undefined),
       summary: m.summary,
       text: m.body,
       timestamp: new Date(m.timestamp).toISOString(),

@@ -270,16 +270,25 @@ export class TeamWorkbenchService {
         }))
       : hydratedMessages.length > 0
         ? hydratedMessages
-        : hubMsgs.map((m) => ({
-          id: m.id,
-          from: resolveDisplayName(m.from) ?? m.from,
-          to: m.to === "all" ? "*" : (resolveDisplayName(m.to) ?? m.to),
-          kind: m.to === "all" ? "broadcast" : "direct",
-          topic: m.topic,
-          text: m.body,
-          timestamp: new Date(m.timestamp).toISOString(),
-          color: colorMap.get(m.from) ?? "cyan",
-        }));
+        : hubMsgs.map((m) => {
+          const isBroadcast = m.to === "all" || m.to === "*" || m.protocolType === "broadcast";
+          const isSystem =
+            m.protocolType === "idle_notification" ||
+            m.protocolType === "shutdown_request" ||
+            m.protocolType === "shutdown_approved" ||
+            m.protocolType === "shutdown_rejected";
+          return {
+            id: m.id,
+            from: resolveDisplayName(m.from) ?? m.from,
+            to: isBroadcast ? "*" : (resolveDisplayName(m.to) ?? m.to),
+            kind: isSystem ? "system" : isBroadcast ? "broadcast" : "direct",
+            topic: m.topic ?? (m.protocolType === "task_assignment" ? "task-dispatch" : undefined),
+            summary: m.summary,
+            text: m.body,
+            timestamp: new Date(m.timestamp).toISOString(),
+            color: colorMap.get(m.from) ?? "cyan",
+          };
+        });
 
     const earliest = members.reduce(
       (min, m) => (m.startedAt && m.startedAt < min ? m.startedAt : min),

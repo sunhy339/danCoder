@@ -47,6 +47,15 @@ describe("Unified CommandExecutionPolicy", () => {
     expect(hardRes.decision.decision).toBe("deny");
     expect(hardRes.exitCode).toBe(126);
     expect(execSpy).not.toHaveBeenCalled();
+
+    const sshRes = await policy.execute({ command: "echo hack >> ~/.ssh/authorized_keys", cwd: ws, source: "builtin_tool" });
+    expect(sshRes.decision.decision).toBe("deny");
+    expect(sshRes.stderr).toContain("sandbox policy");
+
+    const cfgRes = await policy.execute({ command: "Set-Content .dancoder/settings.json '{}'", cwd: ws, source: "builtin_tool" });
+    expect(cfgRes.decision.decision).toBe("deny");
+    expect(cfgRes.stderr).toContain("sandbox policy");
+    expect(execSpy).not.toHaveBeenCalled();
   });
 
   it("enforces static deny rules across compound command segments and blocks outside/symlink cwd escapes", async () => {

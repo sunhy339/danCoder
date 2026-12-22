@@ -42,6 +42,15 @@ function formatMessagesAsXml(messages: TeamMessage[]): string {
     .join("\n\n");
 }
 
+function inferRoleFromTeammateAndTask(owner: string, task: SharedTaskItem): string {
+  const hint = `${owner} ${task.title}`.toLowerCase();
+  if (/(?:verif|accept|qa|e2e|smoke|test-runner|验收|测试)/.test(hint)) return "Verification";
+  if (/(?:review|audit|critic|审查|复核)/.test(hint)) return "Code-Reviewer";
+  if (/(?:plan|architect|design|规划|架构)/.test(hint)) return "Plan";
+  if (/(?:explore|research|scout|调研|探索)/.test(hint)) return "Explore";
+  return "general-purpose";
+}
+
 function formatClaimedTaskPrompt(task: SharedTaskItem): string {
   return (
     `[Team Auto-Claimed Task] 你已自动认领刚解锁的共享任务 ${task.id}「${task.title}」。` +
@@ -101,6 +110,24 @@ export class TeamAutonomousCoordinator {
 
       if (ev.type === "task_updated" && ev.newlyUnlocked.length > 0) {
         const activeSummaries = this.runtime.listActiveSummaries();
+        const senderId = ev.task.owner?.trim() || "coordinator";
+        const handoffDetail = ev.task.note?.trim() || `已完成 ${ev.task.id}「${ev.task.title}」`;
+        // 0. Automatically emit structured peer-to-peer handoff messages along every unlocked DAG edge
+        for (const unlocked of ev.newlyUnlocked) {
+          const targetOwner = unlocked.owner?.trim() || "all";
+          if (targetOwner.toLowerCase() === senderId.toLowerCase()) continue;
+          this.runtime.teamHub.postMessage(
+            {
+              from: senderId,
+              to: targetOwner,
+              topic: "handoff",
+              summary: `交接 ${ev.task.id} → ${unlocked.id}`,
+              protocolType: targetOwner === "all" ? "broadcast" : "direct",
+              body: `上游任务 ${ev.task.id}「${ev.task.title}」已完成，下游任务 ${unlocked.id}「${unlocked.title}」已解锁。\n交接说明：${handoffDetail}`,
+            },
+            { noAutoWake: true },
+          );
+        }
         // 1. Auto-spawn designated owners for newly unlocked downstream tasks if not yet spawned
         if (this.runtime.spawnTeammate) {
           for (const task of ev.newlyUnlocked) {
@@ -114,7 +141,8 @@ export class TeamAutonomousCoordinator {
             const unreadPeerMsgs = this.runtime.teamHub.readInbox(owner, { unreadOnly: true, markAsRead: true });
             const peerContext = unreadPeerMsgs.length > 0 ? `\n\n上游队友发来的消息：\n${formatMessagesAsXml(unreadPeerMsgs)}` : "";
             const spawnPrompt = `${formatClaimedTaskPrompt(task)}${peerContext}`;
-            void this.runtime.spawnTeammate({ name: owner, role: "general-purpose", task: spawnPrompt })
+            const inferredRole = inferRoleFromTeammateAndTask(owner, task);
+            void this.runtime.spawnTeammate({ name: owner, role: inferredRole, task: spawnPrompt })
               .finally(() => { this.spawningOwners.delete(ownerLower); });
           }
         }

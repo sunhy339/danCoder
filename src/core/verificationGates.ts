@@ -43,8 +43,11 @@ export function isBrowserVerificationTool(
   isError: boolean,
 ): boolean {
   if (isError) return false;
-  if (toolName === "web_browser_snapshot" || toolName === "web_browser_act" || toolName === "web_smoke_check") {
+  if (toolName === "web_smoke_check") {
     return true;
+  }
+  if (toolName === "web_browser_snapshot" || toolName === "web_browser_act") {
+    return args.screenshot !== false;
   }
   if (toolName === "verify_work" && typeof args.smoke_url === "string" && args.smoke_url.trim().length > 0) {
     return true;
