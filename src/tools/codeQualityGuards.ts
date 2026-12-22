@@ -167,20 +167,23 @@ export function collectStaticQualityDiagnostics(
     .filter((l) => l.length > 0);
   if (nonEmptyLines.length >= 20) {
     const isHtml = ext === ".html" || ext === ".htm";
+    const isCss = ext === ".css" || ext === ".scss";
     const stripped = nonEmptyLines.map((l) =>
       l
         .replace(/data:[^"'\s)]+;base64,[A-Za-z0-9+/=]{80,}/g, "DATA_URI")
         .replace(/\bd="[^"]{120,}"/g, 'd="SVG_PATH"'),
     );
     const avgLen = stripped.reduce((s, l) => s + l.length, 0) / stripped.length;
+    const minLineLen = isCss ? 90 : 105;
+    const minAvgLen = isCss ? 95 : 105;
     const denseLines = stripped.filter((l) => {
-      if (l.length < 105) return false;
+      if (l.length < minLineLen) return false;
       const count = isHtml
         ? (l.match(/<[a-z!/][^>]*>/gi) || []).length
         : (l.match(/;|\{/g) || []).length;
       return count >= (isHtml ? 5 : 3);
     }).length;
-    if (avgLen > 105 && denseLines >= Math.max(8, Math.ceil(stripped.length * 0.28))) {
+    if (avgLen > minAvgLen && denseLines >= Math.max(isCss ? 6 : 8, Math.ceil(stripped.length * (isCss ? 0.25 : 0.28)))) {
       findings.push({
         code: "CRAMMED_MULTI_STATEMENT_LINES",
         message:

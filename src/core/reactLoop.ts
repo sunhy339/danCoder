@@ -33,8 +33,8 @@ import { normalizeToolArguments, resolveCanonicalToolName } from "../tools/toolC
 import { createTurnBudgetTracker, evaluateTurnTokenBudget } from "./tokenBudget.js";
 import { estimateUsageCostUsd } from "./costEstimator.js";
 import {
-  buildHardVerificationGateReminder, detectShellCodeEdits, isGenuineHandbackToUser,
-  isTrackedCodeFilePath, isVerificationToolResult, snapshotGitDirtyFiles,
+  buildHardVerificationGateReminder, buildUiBrowserGateReminder, detectShellCodeEdits, isBrowserVerificationTool, isFrontendUiFilePath,
+  isGenuineHandbackToUser, isTrackedCodeFilePath, isVerificationToolResult, needsUiBrowserVerification, snapshotGitDirtyFiles,
 } from "./verificationGates.js";
 
 export interface ToolPipelineExecutor {
@@ -285,8 +285,8 @@ export class ReActLoop {
     let doomLoopWarned = false;
     let codeFilesModified = false;
     const modifiedCodePaths = new Set<string>();
-    let verifiedAfterEdit = false;
-    let verificationNudgeCount = 0;
+    let verifiedAfterEdit = false; let uiBrowserVerified = false;
+    let verificationNudgeCount = 0; let uiBrowserGateNudged = false;
     let gitDirtyBaseline: Set<string> | null | undefined;
     let planCompletionNudged = false; let verifierGateRan = false; let stepBudgetWarned = false;
     let lastContextTokens = 0;
@@ -765,35 +765,17 @@ export class ReActLoop {
           }
 
           // 3c. Deterministic Auto-Verification Sensor & Hard Verification Gate (up to 2 blocks, no verbal escape hatch)
-          if (
-            codeFilesModified &&
-            !verifiedAfterEdit &&
-            verificationNudgeCount < 2 &&
-            (stepLimit === 0 || step < stepLimit) &&
-            this.config.permissionMode !== "plan"
-          ) {
+          if (codeFilesModified && !verifiedAfterEdit && verificationNudgeCount < 2 && (stepLimit === 0 || step < stepLimit) && this.config.permissionMode !== "plan") {
             if (this.runAutoVerificationSensor && verificationNudgeCount === 0) {
               try {
                 const sensor = await this.runAutoVerificationSensor([...modifiedCodePaths], abortSignal);
                 if (sensor.ran && sensor.passed) {
                   verifiedAfterEdit = true;
-                  this.eventBus.emit({
-                    type: "system_notice",
-                    level: "info",
-                    message: `自动验证通过（${sensor.command}），未消耗额外模型轮次。`,
-                  });
+                  this.eventBus.emit({ type: "system_notice", level: "info", message: `自动验证通过（${sensor.command}），未消耗额外模型轮次。` });
                 } else if (sensor.ran && !sensor.passed) {
-                  verificationNudgeCount += 1;
-                  transitions.push("verification_gate");
-                  await session.appendMessageAsync({
-                    role: "user",
-                    content: `<system-reminder>Auto-verification sensor FAILED (${sensor.command}):\n${(sensor.output ?? "").slice(0, 1500)}\nFix the failure above and re-verify before giving your final answer.</system-reminder>`,
-                  });
-                  this.eventBus.emit({
-                    type: "system_notice",
-                    level: "warn",
-                    message: `自动验证未通过（${sensor.command}），已将报错反馈给模型修复。`,
-                  });
+                  verificationNudgeCount += 1; transitions.push("verification_gate");
+                  await session.appendMessageAsync({ role: "user", content: `<system-reminder>Auto-verification sensor FAILED (${sensor.command}):\n${(sensor.output ?? "").slice(0, 1500)}\nFix the failure above and re-verify before giving your final answer.</system-reminder>` });
+                  this.eventBus.emit({ type: "system_notice", level: "warn", message: `自动验证未通过（${sensor.command}），已将报错反馈给模型修复。` });
                   continue;
                 }
               } catch (error) {
@@ -809,6 +791,13 @@ export class ReActLoop {
             }
           } else if (codeFilesModified && !verifiedAfterEdit && verificationNudgeCount >= 2) {
             this.eventBus.emit({ type: "system_notice", level: "warn", message: "⚠️ 代码已修改，但连续 2 次门禁后仍未观测到实测验证通过，请人工复核改动。" });
+          }
+
+          if (codeFilesModified && verifiedAfterEdit && !uiBrowserGateNudged && (stepLimit === 0 || step < stepLimit) && this.config.permissionMode !== "plan" && stepResult.text.trim().length > 0 && !this.hasActiveBackgroundWork?.() && !isHandingBackToUser(stepResult.text) && needsUiBrowserVerification([...modifiedCodePaths], uiBrowserVerified)) {
+            uiBrowserGateNudged = true; transitions.push("verification_gate");
+            await session.appendMessageAsync({ role: "user", content: buildUiBrowserGateReminder([...modifiedCodePaths]) });
+            this.eventBus.emit({ type: "system_notice", level: "info", message: "UI Browser Gate: 前端界面尚未经过真实无头浏览器截图与死按钮验收，正在触发独立浏览器核验。" });
+            continue;
           }
 
           // 3d. Plan Completion Gate: prevent premature finish while tracked tasks remain pending/in_progress
@@ -1137,10 +1126,12 @@ export class ReActLoop {
               codeFilesModified = true;
               if (p) modifiedCodePaths.add(p);
               verifiedAfterEdit = false;
+              if (isFrontendUiFilePath(p)) uiBrowserVerified = false;
               verificationNudgeCount = 0;
             }
           } else if (isVerificationToolResult(res.toolName, args, Boolean(res.isError))) {
             verifiedAfterEdit = true;
+            if (isBrowserVerificationTool(res.toolName, args, Boolean(res.isError))) uiBrowserVerified = true;
           } else if (res.toolName === "run_shell" && !res.isError && gitDirtyBaseline !== undefined) {
             const shellDiff = detectShellCodeEdits(this.config.workspaceRoot, gitDirtyBaseline);
             gitDirtyBaseline = shellDiff.nextSnapshot;

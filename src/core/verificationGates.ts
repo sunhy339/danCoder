@@ -6,8 +6,14 @@ import type { SandboxBackend } from "../contracts/types.js";
 const CODE_FILE_EXT_RE =
   /\.(ts|tsx|js|jsx|mjs|cjs|py|go|rs|java|kt|kts|cpp|cc|cxx|c|h|hpp|cs|rb|php|swift|scala|json|css|scss|html|htm|vue|svelte)$/i;
 
+const FRONTEND_UI_EXT_RE = /\.(?:tsx|jsx|html|htm|vue|svelte)$/i;
+
 export function isTrackedCodeFilePath(filePath: string): boolean {
   return CODE_FILE_EXT_RE.test(filePath.trim());
+}
+
+export function isFrontendUiFilePath(filePath: string): boolean {
+  return FRONTEND_UI_EXT_RE.test(filePath.trim());
 }
 
 const TRIVIAL_NON_VERIFY_CMD_RE =
@@ -30,6 +36,41 @@ export function isVerificationShellCommand(command: string): boolean {
   return REAL_VERIFY_CMD_RE.test(trimmed);
 }
 
+export function isBrowserVerificationTool(
+  toolName: string,
+  args: Record<string, unknown>,
+  isError: boolean,
+): boolean {
+  if (isError) return false;
+  if (toolName === "web_browser_snapshot" || toolName === "web_browser_act" || toolName === "web_smoke_check") {
+    return true;
+  }
+  if (toolName === "verify_work" && typeof args.smoke_url === "string" && args.smoke_url.trim().length > 0) {
+    return true;
+  }
+  if (toolName === "delegate_subagent" && String(args.role ?? "").trim().toLowerCase() === "verification") {
+    return true;
+  }
+  return false;
+}
+
+export function needsUiBrowserVerification(modifiedPaths: string[], browserVerified: boolean): boolean {
+  if (browserVerified) return false;
+  const uiFiles = modifiedPaths.filter((p) => isFrontendUiFilePath(p));
+  if (uiFiles.length === 0) return false;
+  const hasHtmlEntry = uiFiles.some((p) => /\.html?$/i.test(p));
+  return hasHtmlEntry || modifiedPaths.length >= 2;
+}
+
+export function buildUiBrowserGateReminder(modifiedPaths: string[]): string {
+  const uiList = modifiedPaths.filter((p) => isFrontendUiFilePath(p)).slice(0, 5).join(", ");
+  return (
+    `<system-reminder>UI Browser Verification Gate: You built/modified frontend UI files [${uiList}] without observing the rendered page in a real headless browser. ` +
+    `A build check alone cannot catch visual overlaps/clipping or dead buttons. ` +
+    `Before giving your final answer, either dispatch delegate_subagent(role="Verification") or run headless web_browser_open -> web_browser_snapshot(screenshot=true) -> web_browser_act on the running loopback app to visually inspect the layout, verify 0 console/HTTP errors, and confirm zero [no-handler?] / NO-OP CLICK dead controls (then stop any temp server).</system-reminder>`
+  );
+}
+
 /**
  * Unified language-agnostic signal determining whether a tool call counts as real
  * post-edit verification evidence.
@@ -40,7 +81,16 @@ export function isVerificationToolResult(
   isError: boolean,
 ): boolean {
   if (isError) return false;
-  if (toolName === "lsp_diagnostics" || toolName === "verify_work" || toolName === "web_smoke_check") {
+  if (
+    toolName === "lsp_diagnostics" ||
+    toolName === "verify_work" ||
+    toolName === "web_smoke_check" ||
+    toolName === "web_browser_snapshot" ||
+    toolName === "web_browser_act"
+  ) {
+    return true;
+  }
+  if (toolName === "delegate_subagent" && String(args.role ?? "").trim().toLowerCase() === "verification") {
     return true;
   }
   if (toolName === "run_shell") {

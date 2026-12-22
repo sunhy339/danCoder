@@ -99,7 +99,7 @@ describe("Layer-4 headless web smoke verifier", () => {
       getPlanSnapshot: () => null,
     });
     expect(tools.map((t) => t.name)).toEqual(["verify_work", "web_smoke_check"]);
-    expect(tools[0].deferred).toBeFalsy();
+    expect(tools[0].deferred).toBe(true);
     expect(tools[1].deferred).toBe(true);
 
     const messages: ChatMessage[] = [

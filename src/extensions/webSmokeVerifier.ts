@@ -34,6 +34,7 @@ export interface WebSmokeResult {
   failedRequests: WebSmokeFailedRequest[];
   assertionFailures: string[];
   horizontalOverflowPx: number;
+  suspiciousNoHandlerButtons?: string[];
   screenshot?: ImageAttachment;
   durationMs: number;
   error?: string;
@@ -174,6 +175,47 @@ export async function runHeadlessWebSmoke(req: WebSmokeRequest): Promise<WebSmok
       .evaluate(() => Math.max(0, Math.round(document.documentElement.scrollWidth - document.documentElement.clientWidth)))
       .catch(() => 0);
 
+    const suspiciousNoHandlerButtons = await page
+      .evaluate(() => {
+        const out: string[] = [];
+        for (const el of Array.from(document.querySelectorAll('button, [role="button"], a[href="#"]')).slice(0, 60)) {
+          const st = window.getComputedStyle(el);
+          const r = el.getBoundingClientRect();
+          if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0 || r.width <= 1 || r.height <= 1) continue;
+          if ((el as HTMLButtonElement).disabled) continue;
+          const tag = el.tagName.toLowerCase();
+          if (tag === "button" && el.closest("form")) {
+            const bt = (el.getAttribute("type") || "").toLowerCase();
+            if (bt === "" || bt === "submit" || bt === "reset") continue;
+          }
+          if (el.hasAttribute("popovertarget") || el.hasAttribute("aria-controls") || el.hasAttribute("aria-expanded") || el.hasAttribute("aria-haspopup") || el.hasAttribute("data-state")) continue;
+          let wired = false;
+          let cur: Element | null = el;
+          for (let d = 0; d < 3 && cur && !wired; d++) {
+            const anyEl = cur as unknown as Record<string, unknown>;
+            if (typeof anyEl.onclick === "function" || typeof anyEl.onmousedown === "function" || typeof anyEl.onpointerdown === "function" || cur.hasAttribute("onclick") || anyEl._vei || anyEl.__ngContext__) {
+              wired = true;
+              break;
+            }
+            const pk = Object.keys(anyEl).find((k) => k.startsWith("__reactProps$"));
+            if (pk) {
+              const rp = anyEl[pk] as Record<string, unknown> | undefined;
+              if (rp && (typeof rp.onClick === "function" || typeof rp.onMouseDown === "function" || typeof rp.onPointerDown === "function" || typeof rp.onKeyDown === "function")) {
+                wired = true;
+                break;
+              }
+            }
+            cur = cur.parentElement;
+          }
+          if (!wired) {
+            const label = (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 40) || el.getAttribute("aria-label") || tag;
+            out.push(label);
+          }
+        }
+        return out;
+      })
+      .catch(() => [] as string[]);
+
     let screenshot: ImageAttachment | undefined;
     if (req.captureScreenshot) {
       try {
@@ -211,6 +253,7 @@ export async function runHeadlessWebSmoke(req: WebSmokeRequest): Promise<WebSmok
       failedRequests,
       assertionFailures,
       horizontalOverflowPx,
+      ...(suspiciousNoHandlerButtons.length > 0 ? { suspiciousNoHandlerButtons } : {}),
       ...(screenshot ? { screenshot } : {}),
       durationMs: Date.now() - start,
     };
@@ -244,6 +287,9 @@ export function formatWebSmokeReport(res: WebSmokeResult): string {
   if (res.error) lines.push(`- Runtime error: ${res.error}`);
   if (res.assertionFailures.length > 0) {
     lines.push(`- DOM/Text assertion failures (${res.assertionFailures.length}): ${res.assertionFailures.slice(0, 6).join(" | ")}`);
+  }
+  if (res.suspiciousNoHandlerButtons && res.suspiciousNoHandlerButtons.length > 0) {
+    lines.push(`- Suspicious visible buttons without click handler (${res.suspiciousNoHandlerButtons.length}): ${res.suspiciousNoHandlerButtons.slice(0, 8).join(" | ")}`);
   }
   if (res.pageErrors.length > 0) {
     lines.push(`- Uncaught page errors (${res.pageErrors.length}): ${res.pageErrors.slice(0, 4).join(" | ")}`);

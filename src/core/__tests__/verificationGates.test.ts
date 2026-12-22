@@ -4,9 +4,11 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  isBrowserVerificationTool,
   isGenuineHandbackToUser,
   isVerificationShellCommand,
   isVerificationToolResult,
+  needsUiBrowserVerification,
   resolveWorkspaceVerifyCommands,
 } from "../verificationGates.js";
 import { ReActLoop } from "../reactLoop.js";
@@ -84,11 +86,23 @@ describe("Systemic Anti-Laziness & Polyglot Verification Gates (v0.2.9)", () => 
     expect(isVerificationShellCommand("bun test")).toBe(true);
 
     expect(isVerificationToolResult("web_smoke_check", {}, false)).toBe(true);
+    expect(isVerificationToolResult("web_browser_snapshot", {}, false)).toBe(true);
+    expect(isVerificationToolResult("web_browser_act", {}, false)).toBe(true);
+    expect(isVerificationToolResult("delegate_subagent", { role: "Verification" }, false)).toBe(true);
+    expect(isVerificationToolResult("delegate_subagent", { role: "Explore" }, false)).toBe(false);
     expect(isVerificationToolResult("verify_work", {}, false)).toBe(true);
     expect(isVerificationToolResult("lsp_diagnostics", {}, false)).toBe(true);
     expect(isVerificationToolResult("run_shell", { command: "node -v" }, false)).toBe(false);
     expect(isVerificationToolResult("run_shell", { command: "mvn -q test" }, false)).toBe(true);
     expect(isVerificationToolResult("run_shell", { command: "mvn -q test" }, true)).toBe(false);
+
+    expect(isBrowserVerificationTool("web_browser_snapshot", {}, false)).toBe(true);
+    expect(isBrowserVerificationTool("verify_work", { goal: "x" }, false)).toBe(false);
+    expect(isBrowserVerificationTool("verify_work", { goal: "x", smoke_url: "http://127.0.0.1:3000" }, false)).toBe(true);
+    expect(isBrowserVerificationTool("delegate_subagent", { role: "Verification" }, false)).toBe(true);
+    expect(needsUiBrowserVerification(["src/index.ts", "src/cli.ts"], false)).toBe(false);
+    expect(needsUiBrowserVerification(["index.html", "src/main.jsx"], false)).toBe(true);
+    expect(needsUiBrowserVerification(["index.html", "src/main.jsx"], true)).toBe(false);
   });
 
   it("prioritizes project verifyCommands, resolves polyglot manifests, and blocks untrusted project verifyCommands", async () => {

@@ -320,7 +320,7 @@ export function buildVerifierPrompt(
     "Evaluate whether the actual code changes satisfy the user's goal and active plan with zero regressions.",
     "",
     "Rules:",
-    "1. Only report REAL blocking defects in `blockingIssues`: missing requirements, unfinished TODO/placeholder stubs, broken imports/types, unhandled edge cases, browser auth mismatches (e.g. location.href navigating to Bearer-protected /api/*), DOM XSS sinks, failed headless web smoke checks, or unwired code.",
+    "1. Only report REAL blocking defects in `blockingIssues`: missing requirements, unfinished TODO/placeholder stubs, broken imports/types, unhandled edge cases, browser auth mismatches (e.g. location.href navigating to Bearer-protected /api/*), DOM XSS sinks, failed headless web smoke checks, visible dead/unwired buttons (`Suspicious visible buttons without click handler`), visual layout overlap/clipping visible in the attached screenshot, or unwired code.",
     "2. Do NOT fail verification for minor style nitpicks, naming preferences, or optional refactors (put those in `suggestions`).",
     "3. Output ONLY a JSON object matching:",
     '   { "passed": boolean, "summary": "1-sentence verdict", "blockingIssues": ["..."], "suggestions": ["..."] }',
@@ -363,9 +363,11 @@ export class VerifierGate {
     const staticFindings = collectStaticFindingsSummary(ctx.workspaceRoot, ctx.modifiedPaths);
     const recentTestEvidence = extractRecentTestEvidence(ctx.recentMessages);
     let webSmokeReport: string | undefined;
+    let smokeImages: import("../contracts/types.js").ImageAttachment[] | undefined;
     if (ctx.smokeUrl) {
-      const smoke = await runHeadlessWebSmoke({ url: ctx.smokeUrl });
+      const smoke = await runHeadlessWebSmoke({ url: ctx.smokeUrl, captureScreenshot: true });
       webSmokeReport = formatWebSmokeReport(smoke);
+      if (smoke.screenshot) smokeImages = [smoke.screenshot];
     }
     const prompt = buildVerifierPrompt(ctx, diffText, {
       staticFindings,
@@ -379,8 +381,8 @@ export class VerifierGate {
         model: target.model,
         reasoningEffort: config.reasoningEffort === "none" ? "none" : "medium",
         stablePrefix:
-          "You are DanCoder Independent Verifier. You strictly audit code diffs for correctness and completeness and reply with JSON.",
-        messages: [{ role: "user", content: prompt }],
+          "You are DanCoder Independent Verifier. You strictly audit code diffs and any attached UI screenshots for correctness, dead controls, visual overlaps, and completeness and reply with JSON.",
+        messages: [{ role: "user", content: prompt, ...(smokeImages ? { images: smokeImages } : {}) }],
         tools: [],
         abortSignal,
       }),
@@ -402,8 +404,9 @@ export class VerifierGate {
     return {
       name: "verify_work",
       description:
-        "Invoke an independent read-only Verifier (optionally using a different verifierModel/verifierProvider) to audit current workspace diffs with static security checks and optional headless browser smoke verification.",
+        "Quick single-shot read-only diff verifier (deferred; for full interactive Web UI or CLI/app acceptance prefer delegate_subagent(role='Verification') with real browser/shell probing).",
       readOnly: true,
+      deferred: true,
       riskLevel: "safe",
       schema: z.object({
         goal: z.string().min(1),
