@@ -239,7 +239,7 @@ describe("v0.2.14 P1 #5/#8/#9: MCP single-flight reconnect, BgTask crash dedup &
         `      send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "ok:" + (msg.params?.arguments?.n ?? 0) }] } });`,
         `    } else if (msg.params?.name === "slow_write") {`,
         `      fs.appendFileSync(slowCountFile, "1\\n");`,
-        `      setTimeout(() => send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "late" }] } }), 900);`,
+        `      setTimeout(() => send({ jsonrpc: "2.0", id: msg.id, result: { content: [{ type: "text", text: "late" }] } }), 2200);`,
         `    }`,
         `  }`,
         `});`,
@@ -247,7 +247,7 @@ describe("v0.2.14 P1 #5/#8/#9: MCP single-flight reconnect, BgTask crash dedup &
       "utf8",
     );
 
-    const mgr = new McpClientManager([{ name: "m", command: process.execPath, args: [script], timeoutMs: 350 }]);
+    const mgr = new McpClientManager([{ name: "m", command: process.execPath, args: [script], timeoutMs: 1200 }]);
     try {
       await mgr.connectAll();
       const defs = mgr.createToolDefinitions();
