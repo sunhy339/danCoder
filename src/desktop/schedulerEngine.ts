@@ -15,6 +15,7 @@ export interface ScheduledTask {
   name: string;
   description?: string;
   prompt: string;
+  workspaceRoot?: string;
   model?: string;
   timezone?: string;
   notifyOnComplete?: boolean;
@@ -43,6 +44,7 @@ export interface CreateScheduledTaskInput {
   name: string;
   description?: string;
   prompt: string;
+  workspaceRoot?: string;
   model?: string;
   timezone?: string;
   notifyOnComplete?: boolean;
@@ -55,7 +57,7 @@ export interface CreateScheduledTaskInput {
 export type UpdateScheduledTaskInput = Partial<
   Pick<
     ScheduledTask,
-    "name" | "description" | "prompt" | "model" | "timezone" | "notifyOnComplete" | "scheduleType" | "intervalMinutes" | "cronExpr" | "enabled"
+    "name" | "description" | "prompt" | "workspaceRoot" | "model" | "timezone" | "notifyOnComplete" | "scheduleType" | "intervalMinutes" | "cronExpr" | "enabled"
   >
 >;
 
@@ -273,6 +275,7 @@ export class SchedulerEngine {
       name,
       description: input.description?.trim() || undefined,
       prompt,
+      workspaceRoot: input.workspaceRoot?.trim() || undefined,
       model: input.model?.trim() || undefined,
       timezone: input.timezone?.trim() || "Asia/Shanghai",
       notifyOnComplete: input.notifyOnComplete ?? true,
@@ -299,6 +302,7 @@ export class SchedulerEngine {
       description:
         patch.description !== undefined ? patch.description.trim() || undefined : cur.description,
       prompt: patch.prompt !== undefined ? patch.prompt.trim() || cur.prompt : cur.prompt,
+      workspaceRoot: patch.workspaceRoot !== undefined ? patch.workspaceRoot.trim() || undefined : cur.workspaceRoot,
       model: patch.model !== undefined ? patch.model.trim() || undefined : cur.model,
       timezone: patch.timezone !== undefined ? patch.timezone.trim() || cur.timezone : cur.timezone,
       notifyOnComplete:

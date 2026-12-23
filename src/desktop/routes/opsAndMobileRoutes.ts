@@ -115,6 +115,7 @@ export async function handleOpsAndMobileRoutes(ctx: RouteContext): Promise<boole
         name: name || "定时任务",
         description: typeof body.description === "string" ? body.description : undefined,
         prompt,
+        workspaceRoot: typeof body.workspaceRoot === "string" ? body.workspaceRoot : undefined,
         model: typeof body.model === "string" ? body.model : undefined,
         timezone: typeof body.timezone === "string" ? body.timezone : undefined,
         notifyOnComplete: body.notifyOnComplete !== undefined ? Boolean(body.notifyOnComplete) : true,

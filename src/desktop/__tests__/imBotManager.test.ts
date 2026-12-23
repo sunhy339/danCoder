@@ -2,6 +2,11 @@ import crypto from "node:crypto";
 import http from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  buildFeishuApprovalCard,
+  buildFeishuHelpCard,
+  buildFeishuReplyCardForCommand,
+} from "../feishuCardBuilder.js";
+import {
   generateShortApprovalCode,
   ImBotManager,
   ImMessageBuffer,
@@ -141,5 +146,15 @@ describe("ImBotManager (Webhooks HMAC Signing, Approval Relay & Burst Debounce)"
     expect(replies[3]).toBe("agent(DanCoder):检查构建");
 
     expect(await bot.handleCommonImCommand("普通聊天消息", "feishu", pushReply)).toBe(false);
+
+    // Verify Feishu interactive card builders
+    const helpCard = buildFeishuHelpCard();
+    expect(helpCard.header.template).toBe("indigo");
+    expect(helpCard.elements[0]?.tag).toBe("markdown");
+    const statusCard = buildFeishuReplyCardForCommand("/status", "当前项目: QuickClipV2\n当前模型: gpt-6-luna");
+    expect(statusCard.header.template).toBe("green");
+    const approvalCard = buildFeishuApprovalCard({ toolName: "run_shell", summary: "npm test", code: "abcde" });
+    expect(approvalCard.header.template).toBe("orange");
+    expect(JSON.stringify(approvalCard)).toContain("yes abcde");
   });
 });

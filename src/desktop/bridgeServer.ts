@@ -258,7 +258,34 @@ export async function startDesktopBridgeServer(
   imBotManagerRef = imBotManager;
 
   const schedulerEngine = new SchedulerEngine({
-    runPrompt: (prompt, task) => controller.runEphemeralChat([{ role: "user", content: prompt }], { model: task?.model }),
+    runPrompt: async (prompt, task) => {
+      const trimmed = prompt.trim();
+      if (trimmed.startsWith("/wf ")) {
+        if (controller.isRunning()) {
+          return "当前主会话有任务正在执行，本次定时工作流已跳过，请稍后手动触发。";
+        }
+        let finalReply = "";
+        const unsub = controller.eventBus.subscribe((ev) => {
+          if (ev.type === "turn_end" && typeof ev.finalText === "string" && ev.finalText.trim()) {
+            finalReply = ev.finalText.trim();
+          }
+        });
+        try {
+          await controller.submitInput(trimmed);
+          return finalReply || "定时工作流执行完成。";
+        } finally {
+          unsub();
+        }
+      }
+      const wsLabel = task?.workspaceRoot ? path.basename(task.workspaceRoot) : "";
+      const systemPrompt = wsLabel
+        ? `You are DanCoder running a scheduled task for project "${wsLabel}". Produce a concise, structured result.`
+        : "You are DanCoder running a general-purpose scheduled task. Produce a concise, structured result.";
+      return controller.runEphemeralChat([{ role: "user", content: prompt }], {
+        model: task?.model,
+        systemPrompt,
+      });
+    },
     onNotification: (notification) => {
       broadcast({ type: "notification", notification });
       void imBotManager.broadcastTaskNotification(notification.title, notification.body).catch(() => {});

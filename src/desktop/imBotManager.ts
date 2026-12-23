@@ -1,176 +1,35 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { proxyFetch } from "../core/proxyFetch.js";
+import {
+  buildFeishuApprovalCard,
+  buildFeishuCard,
+  buildFeishuReplyCardForCommand,
+  type FeishuInteractiveCard,
+} from "./feishuCardBuilder.js";
+import {
+  DEFAULT_IM_CONFIG,
+  generateShortApprovalCode,
+  getImConfigPath,
+  ImMessageBuffer,
+  maskSecret,
+  parseImApprovalReply,
+  type ImBotCallbacks,
+  type ImBotConfig,
+  type ImLogEntry,
+  type ImStatusSnapshot,
+} from "./imBotHelpers.js";
 
-export interface ImBotConfig {
-  telegram: {
-    enabled: boolean;
-    botToken: string;
-    allowedChatIds: string;
-    proxyUrl: string;
-    autoStart: boolean;
-  };
-  feishu: {
-    enabled: boolean;
-    webhookUrl: string;
-    secret: string;
-  };
-  feishuApp: {
-    enabled: boolean;
-    appId: string;
-    appSecret: string;
-    domain: "feishu" | "lark";
-    allowedChatIds?: string;
-    autoStart: boolean;
-  };
-  dingtalk: {
-    enabled: boolean;
-    webhookUrl: string;
-    secret: string;
-  };
-  wecom: {
-    enabled: boolean;
-    webhookUrl: string;
-  };
-  notifyOnTaskComplete: boolean;
-}
-
-export interface ImLogEntry {
-  time: number;
-  channel: "telegram" | "feishu" | "dingtalk" | "wecom" | "system";
-  direction: "in" | "out" | "info" | "error";
-  summary: string;
-}
-
-export interface ImStatusSnapshot {
-  config: ImBotConfig;
-  telegramRunning: boolean;
-  telegramBotUsername: string | null;
-  telegramLastError: string | null;
-  feishuBotRunning: boolean;
-  feishuBotLastError: string | null;
-  logs: ImLogEntry[];
-}
-
-const DEFAULT_IM_CONFIG: ImBotConfig = {
-  telegram: {
-    enabled: false,
-    botToken: "",
-    allowedChatIds: "",
-    proxyUrl: "",
-    autoStart: false,
-  },
-  feishu: {
-    enabled: false,
-    webhookUrl: "",
-    secret: "",
-  },
-  feishuApp: {
-    enabled: false,
-    appId: "",
-    appSecret: "",
-    domain: "feishu",
-    allowedChatIds: "",
-    autoStart: false,
-  },
-  dingtalk: {
-    enabled: false,
-    webhookUrl: "",
-    secret: "",
-  },
-  wecom: {
-    enabled: false,
-    webhookUrl: "",
-  },
-  notifyOnTaskComplete: true,
+export {
+  generateShortApprovalCode,
+  ImMessageBuffer,
+  parseImApprovalReply,
+  type ImBotCallbacks,
+  type ImBotConfig,
+  type ImLogEntry,
+  type ImStatusSnapshot,
 };
-
-function getConfigPath(): string {
-  return path.join(os.homedir(), ".dancoder", "im-config.json");
-}
-
-function maskSecret(val: string): string {
-  if (!val || val.length <= 8) return val ? "••••" : "";
-  return `${val.slice(0, 4)}••••${val.slice(-4)}`;
-}
-
-const APPROVAL_CODE_ALPHABET = "abcdefghijkmnopqrstuvwxyz"; // 25 letters (omits 'l' to avoid 1/I confusion)
-const IM_APPROVAL_REPLY_RE = /^\s*(y|yes|approve|允许|同意|n|no|deny|拒绝)\s+([a-km-z]{5})\s*$/i;
-
-/**
- * Generates a deterministic 5-letter lowercase phone-friendly approval code (omits 'l').
- */
-export function generateShortApprovalCode(seed: string): string {
-  const hash = crypto.createHash("sha256").update(seed).digest();
-  let code = "";
-  for (let i = 0; i < 5; i++) {
-    code += APPROVAL_CODE_ALPHABET[hash[i]! % APPROVAL_CODE_ALPHABET.length];
-  }
-  return code;
-}
-
-/**
- * Strictly parses an IM permission approval reply (`yes <5-letter-code>` or `no <5-letter-code>`).
- * Returns null for ordinary chat messages so casual conversation never accidentally triggers approvals.
- */
-export function parseImApprovalReply(
-  text: string,
-): { behavior: "allow" | "deny"; code: string } | null {
-  const m = IM_APPROVAL_REPLY_RE.exec(text || "");
-  if (!m) return null;
-  const verb = m[1]!.toLowerCase();
-  const code = m[2]!.toLowerCase();
-  const allow = verb === "y" || verb === "yes" || verb === "approve" || verb === "允许" || verb === "同意";
-  return { behavior: allow ? "allow" : "deny", code };
-}
-
-/**
- * Debounce buffer for rapid-fire IM messages on the same chat key:
- * coalesces bursts sent within `windowMs` into a single newline-joined prompt.
- */
-export class ImMessageBuffer {
-  private buckets = new Map<string, { texts: string[]; onFlush: (merged: string) => void; timer: NodeJS.Timeout }>();
-
-  constructor(private readonly windowMs = 1200) {}
-
-  push(key: string, text: string, onFlush: (merged: string) => void): void {
-    const existing = this.buckets.get(key);
-    if (existing) {
-      clearTimeout(existing.timer);
-      existing.texts.push(text);
-      existing.onFlush = onFlush;
-      existing.timer = setTimeout(() => { this.buckets.delete(key); existing.onFlush(existing.texts.join("\n")); }, this.windowMs);
-      return;
-    }
-    const entry = {
-      texts: [text],
-      onFlush,
-      timer: setTimeout(() => { this.buckets.delete(key); entry.onFlush(entry.texts.join("\n")); }, this.windowMs),
-    };
-    this.buckets.set(key, entry);
-  }
-
-  clear(): void {
-    for (const b of this.buckets.values()) clearTimeout(b.timer);
-    this.buckets.clear();
-  }
-}
-
-export interface ImBotCallbacks {
-  getStatusText: () => string;
-  interruptCurrent: () => void;
-  startNewSession: () => string | Promise<string>;
-  runPromptAndGetReply: (prompt: string) => Promise<string>;
-  /** Optional workspace listing & switching across all IM channels (`/ws` / `/projects`). */
-  listWorkspacesText?: () => string;
-  switchWorkspace?: (target: string) => Promise<string> | string;
-  /** Optional full Agent session runner (tools + ReAct loop + IM permission relay). Triggered via `/agent <task>`. */
-  runAgentSessionPrompt?: (prompt: string) => Promise<string>;
-  /** Optional multi-source racing hook: resolves a pending tool approval from IM. Returns true if claimed. */
-  resolvePendingApproval?: (callId: string, decision: "allow" | "deny") => boolean;
-}
 
 /**
  * Multi-channel IM integration manager:
@@ -188,7 +47,7 @@ export class ImBotManager {
   private feishuBotRunning = false;
   private feishuBotLastError: string | null = null;
   private feishuWsClient: { close?: (params?: { force?: boolean }) => void } | null = null;
-  private feishuApiClient: { im: { v1: { message: { create: (args: { params: { receive_id_type: "chat_id" }; data: { receive_id: string; msg_type: "text"; content: string } }) => Promise<unknown> } } } } | null = null;
+  private feishuApiClient: { im: { v1: { message: { create: (args: { params: { receive_id_type: "chat_id" }; data: { receive_id: string; msg_type: "text" | "interactive"; content: string } }) => Promise<unknown> } } } } | null = null;
   private activeFeishuChatId: string | null = null;
   private feishuSeenMsgIds = new Set<string>();
   private logs: ImLogEntry[] = [];
@@ -224,7 +83,7 @@ export class ImBotManager {
 
   private loadConfig(): ImBotConfig {
     try {
-      const file = getConfigPath();
+      const file = getImConfigPath();
       if (!fs.existsSync(file)) return structuredClone(DEFAULT_IM_CONFIG);
       const raw = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<ImBotConfig>;
       return {
@@ -244,7 +103,7 @@ export class ImBotManager {
   }
 
   private saveConfig(): void {
-    const file = getConfigPath();
+    const file = getImConfigPath();
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(this.config, null, 2), { encoding: "utf8", mode: 0o600 });
@@ -368,11 +227,19 @@ export class ImBotManager {
         for (let i = 0; i < clean.length; i += 3500) {
           await client.im.v1.message.reply({
             path: { message_id: messageId },
-            data: {
-              msg_type: "text",
-              content: JSON.stringify({ text: clean.slice(i, i + 3500) }),
-            },
+            data: { msg_type: "text", content: JSON.stringify({ text: clean.slice(i, i + 3500) }) },
           });
+        }
+      };
+
+      const replyCard = async (messageId: string, card: FeishuInteractiveCard, fallbackText: string) => {
+        try {
+          await client.im.v1.message.reply({
+            path: { message_id: messageId },
+            data: { msg_type: "interactive", content: JSON.stringify(card) },
+          });
+        } catch {
+          await replyText(messageId, fallbackText);
         }
       };
 
@@ -414,14 +281,24 @@ export class ImBotManager {
 
           void (async () => {
             try {
-              const handled = await this.handleCommonImCommand(text, "feishu", (reply) => replyText(msgId, reply));
+              const handled = await this.handleCommonImCommand(text, "feishu", async (reply) => {
+                if (reply.length <= 3200) {
+                  await replyCard(msgId, buildFeishuReplyCardForCommand(text, reply), reply);
+                } else {
+                  await replyText(msgId, reply);
+                }
+              });
               if (handled) return;
               const bucketKey = `feishu:${chatId || openId || msgId}`;
               this.messageBuffer.push(bucketKey, text, (merged) => {
                 void (async () => {
                   try {
                     const reply = await this.callbacks.runPromptAndGetReply(merged);
-                    await replyText(msgId, reply);
+                    if (reply.length <= 3200) {
+                      await replyCard(msgId, buildFeishuCard({ title: "DanCoder", markdown: reply, template: "wathet" }), reply);
+                    } else {
+                      await replyText(msgId, reply);
+                    }
                     this.pushLog("feishu", "out", `已回复飞书消息 (${reply.length} 字)`);
                   } catch (err) {
                     const errMsg = (err as Error).message || String(err);
@@ -453,6 +330,7 @@ export class ImBotManager {
       this.feishuBotRunning = true;
       this.feishuBotLastError = null;
       this.config.feishuApp.enabled = true;
+      this.config.feishuApp.autoStart = true;
       this.saveConfig();
       this.pushLog("feishu", "info", `飞书双向长连接已启动 (${maskSecret(appId)})`);
       return { ok: true };
@@ -520,6 +398,7 @@ export class ImBotManager {
       this.telegramRunning = true;
       const pollGen = ++this.telegramPollGen;
       this.config.telegram.enabled = true;
+      this.config.telegram.autoStart = true;
       this.saveConfig();
       this.pushLog("telegram", "info", `已连接 @${this.telegramBotUsername} (${maskSecret(token)})`);
       void this.pollTelegramLoop(pollGen);
@@ -566,6 +445,18 @@ export class ImBotManager {
         .filter(Boolean),
     );
     return Boolean((chatId && allowSet.has(chatId)) || (openId && allowSet.has(openId)));
+  }
+
+  private async sendFeishuChatCard(chatId: string, card: FeishuInteractiveCard, fallbackText: string): Promise<void> {
+    if (!this.feishuApiClient || !chatId) return;
+    try {
+      await this.feishuApiClient.im.v1.message.create({
+        params: { receive_id_type: "chat_id" },
+        data: { receive_id: chatId, msg_type: "interactive", content: JSON.stringify(card) },
+      });
+    } catch {
+      await this.sendFeishuChatText(chatId, fallbackText);
+    }
   }
 
   private async sendFeishuChatText(chatId: string, text: string): Promise<void> {
@@ -927,8 +818,14 @@ export class ImBotManager {
           feishuTargets.add(id);
         }
       }
+      const approvalCard = buildFeishuApprovalCard({
+        toolName: req.toolName,
+        summary: req.summary,
+        riskLevel: req.riskLevel,
+        code,
+      });
       for (const cid of feishuTargets) {
-        void this.sendFeishuChatText(cid, promptText).catch(() => {});
+        void this.sendFeishuChatCard(cid, approvalCard, promptText).catch(() => {});
       }
     }
     this.pushLog("system", "out", `已转发审批请求 ${req.toolName} (code=${code})`);

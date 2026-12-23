@@ -369,6 +369,7 @@ export interface ScheduledTask {
   name: string;
   description?: string;
   prompt: string;
+  workspaceRoot?: string;
   model?: string;
   timezone?: string;
   notifyOnComplete?: boolean;
