@@ -1006,9 +1006,9 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
         </div>
       )}
 
-      {/* Right-Edge Conversation Turn Scrubber (works seamlessly with virtualized offscreen turns) */}
+      {/* Left-Edge Fine Conversation Turn Tick Rail (cc-haha style) */}
       {useMemo(() => userTurns.length >= 2 && (
-        <div className="pointer-events-auto absolute right-2.5 top-1/2 z-20 -translate-y-1/2 flex flex-col items-end gap-1.5 py-2">
+        <div className="pointer-events-auto absolute left-1.5 top-1/2 z-20 -translate-y-1/2 flex flex-col items-start gap-1.5 py-2">
           {userTurns.map((u, idx) => {
             const isCur = activeTurnId ? activeTurnId === u.id : idx === userTurns.length - 1;
             const preview = u.text.replace(/\s+/g, " ").slice(0, 28);
@@ -1021,17 +1021,17 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
                   setActiveTurnId(u.id);
                 }}
                 title={`#${idx + 1} ${preview}`}
-                className="group relative flex h-2.5 items-center justify-end pl-3 cursor-pointer"
+                className="group relative flex h-2 items-center justify-start pr-3 cursor-pointer"
               >
-                <span className="pointer-events-none absolute right-5 hidden whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] text-zinc-700 shadow-md group-hover:block">
+                <span className="pointer-events-none absolute left-5 hidden whitespace-nowrap rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2.5 py-1 text-[11.5px] text-[var(--dc-text-2)] shadow-[var(--dc-shadow-md)] group-hover:block">
                   {preview}
                   {u.text.length > 28 ? "…" : ""}
                 </span>
                 <span
-                  className={`block h-[2px] rounded-full transition-all ${
+                  className={`block h-[1.5px] rounded-full transition-all ${
                     isCur
-                      ? "w-3.5 bg-zinc-800"
-                      : "w-2 bg-zinc-300 group-hover:w-3.5 group-hover:bg-zinc-600"
+                      ? "w-3 bg-[var(--dc-brand)]"
+                      : "w-1.5 bg-[var(--dc-border-strong)] group-hover:w-3 group-hover:bg-[var(--dc-muted)]"
                   }`}
                 />
               </button>

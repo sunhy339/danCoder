@@ -550,9 +550,9 @@ export const Inspector: React.FC<InspectorProps> = ({
 
   return (
     <aside className="relative flex h-full w-full flex-col bg-[var(--dc-bg)]">
-      {/* Fully Dynamic Closeable Multi-Tab Bar — exact h-11 alignment */}
-      <div className={`flex h-11 shrink-0 items-center border-b border-[var(--dc-border)] bg-[var(--dc-surface-2)] pl-2 ${isElectron ? (isMacElectron ? "electron-drag pr-2" : "electron-drag pr-[152px]") : "pr-2"}`}>
-        <div className={`no-scrollbar flex min-w-0 items-center gap-1 overflow-x-auto ${isElectron ? "electron-no-drag" : ""}`}>
+      {/* Flat cc-haha-style Multi-Tab Strip — clean white surface, hairline divider */}
+      <div className={`flex h-11 shrink-0 items-center border-b border-[var(--dc-border)] bg-[var(--dc-bg)] pl-2.5 ${isElectron ? (isMacElectron ? "electron-drag pr-2" : "electron-drag pr-[152px]") : "pr-2"}`}>
+        <div className={`no-scrollbar flex min-w-0 items-center gap-0.5 overflow-x-auto ${isElectron ? "electron-no-drag" : ""}`}>
           {openTabs.map((ot) => {
             const isAct = currentOpenTab?.id === ot.id;
             return (
@@ -560,22 +560,22 @@ export const Inspector: React.FC<InspectorProps> = ({
                 key={ot.id}
                 ref={isAct ? activeTabElRef : null}
                 onClick={() => setActiveTab(ot.id)}
-                className={`group inline-flex shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1 text-[12px] transition-colors cursor-pointer ${
+                className={`group inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px] transition-colors cursor-pointer ${
                   isAct
-                    ? "bg-[var(--dc-surface)] font-medium text-[var(--dc-text)] shadow-[var(--dc-shadow-sm)] ring-1 ring-[var(--dc-border)]"
-                    : "text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
+                    ? "bg-[var(--dc-surface-2)] font-medium text-[var(--dc-text)]"
+                    : "text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text-2)]"
                 }`}
               >
                 {renderTabIcon(ot)}
-                <span className="max-w-[116px] truncate">{ot.title}</span>
+                <span className="max-w-[128px] truncate">{ot.title}</span>
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
                     onCloseTab(ot.id);
                   }}
                   title="关闭标签页"
-                  className={`rounded p-0.5 text-[var(--dc-muted)] hover:bg-[var(--dc-active)] hover:text-[var(--dc-text)] cursor-pointer ${
-                    isAct ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                  className={`rounded p-0.5 text-[var(--dc-subtle)] hover:bg-[var(--dc-active)] hover:text-[var(--dc-text)] cursor-pointer ${
+                    isAct ? "opacity-70 hover:opacity-100" : "opacity-0 group-hover:opacity-100"
                   }`}
                 >
                   <X className="h-3 w-3" />

@@ -8,6 +8,7 @@
   --dc-sidebar: #f7f7f5;
   --dc-surface: #ffffff;
   --dc-surface-2: #f5f5f3;
+  --dc-code-bg: #f9f9f7;
   --dc-border: rgba(0, 0, 0, 0.065);
   --dc-border-strong: rgba(0, 0, 0, 0.13);
   --dc-text: #18181b;
@@ -66,6 +67,7 @@ html.dark {
   --dc-sidebar: #101216;
   --dc-surface: #181b22;
   --dc-surface-2: #1f232c;
+  --dc-code-bg: #1b1f27;
   --dc-border: rgba(255, 255, 255, 0.08);
   --dc-border-strong: rgba(255, 255, 255, 0.15);
   --dc-text: #eceef2;
@@ -493,6 +495,36 @@ html.dark .bg-amber-50, html.dark .bg-amber-50\/60 { background-color: rgba(210,
 
 .dc-composer-flash {
   animation: dc-composer-flash 520ms ease-out;
+}
+
+/* cc-haha-inspired calm warm JSON syntax tokens */
+.dc-json-code .hljs-attr {
+  color: #b45309;
+}
+.dc-json-code .hljs-string {
+  color: #15803d;
+}
+.dc-json-code .hljs-number,
+.dc-json-code .hljs-literal {
+  color: #0369a1;
+}
+.dc-json-code .hljs-punctuation {
+  color: var(--dc-muted);
+}
+html.dark .dc-json-code .hljs-attr {
+  color: #f59e0b;
+}
+html.dark .dc-json-code .hljs-string {
+  color: #4ade80;
+}
+html.dark .dc-json-code .hljs-number,
+html.dark .dc-json-code .hljs-literal {
+  color: #38bdf8;
+}
+
+.dc-thinking-fade {
+  mask-image: linear-gradient(to bottom, #000 68%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 68%, transparent 100%);
 }
 
 @media (prefers-reduced-motion: reduce) {

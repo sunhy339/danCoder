@@ -247,4 +247,20 @@ describe("Block 7: Activity Model & Markdown Security Utilities", () => {
     expect(notice).toEqual({ toolName: "web_smoke_check", label: "页面截图", count: 1 });
     expect(parseToolImageAttachmentNotice("普通用户提问")).toBeNull();
   });
+
+  it("produces cc-haha style summaries with thinking counts, monospace target split, and shell toolSummary", () => {
+    const items: ActivityTimelineItem[] = [
+      { id: "th1", kind: "thinking", text: "Checking...", durationMs: 400 },
+      { id: "th2", kind: "thinking", text: "Verifying...", durationMs: 300 },
+      makeTool({ id: "r1", callId: "cr1", toolName: "read_file", args: { path: "web/src/index.css" }, output: "a\nb\nc", durationMs: 100 }),
+      makeTool({ id: "e1", callId: "ce1", toolName: "edit_file", args: { path: "web/src/index.css" }, durationMs: 120 }),
+      makeTool({ id: "s1", callId: "cs1", toolName: "run_shell", args: { command: "npm test", toolSummary: "Inspect QuickClipV2 files" }, output: "ok", durationMs: 500 }),
+    ];
+    const readDesc = describeTool(items[2] as ToolItem);
+    expect(readDesc.verb).toBe("读取");
+    expect(readDesc.target).toBe("index.css");
+    const shellDesc = describeTool(items[4] as ToolItem);
+    expect(shellDesc.label).toBe("Inspect QuickClipV2 files");
+    expect(buildGroupSummary(items).title).toBe("思考 2 次、读取 1 个文件、编辑 1 个文件、运行 1 条命令");
+  });
 });

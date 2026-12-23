@@ -60,8 +60,8 @@ export const InlineHtmlPreview: React.FC<{
 
   return (
     <div className="flex h-full flex-col bg-[var(--dc-surface-2)]">
-      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 text-[11px]">
-        <div className="flex items-center gap-1 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] p-0.5">
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--dc-border)] bg-[var(--dc-bg)] px-3 text-[11.5px]">
+        <div className="flex items-center gap-0.5 rounded-lg bg-[var(--dc-surface-2)] p-0.5">
           {(
             [
               ["desktop", "桌面", Monitor],
@@ -228,25 +228,25 @@ export const DeliverablePreviewPane: React.FC<DeliverablePreviewPaneProps> = ({
 
   return (
     <div className="flex h-full flex-col bg-[var(--dc-bg)]">
-      {/* Header + Deliverable Quick Switcher */}
-      <div className="shrink-0 border-b border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-2">
+      {/* Calm cc-haha Deliverable Bar: borderless neutral actions & quiet pills */}
+      <div className="shrink-0 border-b border-[var(--dc-border)] bg-[var(--dc-bg)] px-3 py-2">
         <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[12px] font-medium text-[var(--dc-text)]">
-            <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--dc-brand)]" />
+          <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[12px] font-medium text-[var(--dc-text-2)]">
+            <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--dc-muted)]" />
             <span>成果预览</span>
-            <span className="rounded-full bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--dc-muted)]">
+            <span className="font-mono text-[11px] tabular-nums text-[var(--dc-subtle)]">
               {items.length}
             </span>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-0.5">
             {activeItem && activeItem.kind !== "pdf" && (
               <button
                 type="button"
                 onClick={() => setViewMode((m) => (m === "preview" ? "source" : "preview"))}
                 title={viewMode === "preview" ? "查看源码" : "切回实时预览"}
-                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2 py-1 text-[11px] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-[11.5px] text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
               >
-                {viewMode === "preview" ? <Code2 className="h-3 w-3 shrink-0" /> : <Eye className="h-3 w-3 shrink-0" />}
+                {viewMode === "preview" ? <Code2 className="h-3.5 w-3.5 shrink-0" /> : <Eye className="h-3.5 w-3.5 shrink-0" />}
                 <span>{viewMode === "preview" ? "源码" : "预览"}</span>
               </button>
             )}
@@ -255,7 +255,7 @@ export const DeliverablePreviewPane: React.FC<DeliverablePreviewPaneProps> = ({
                 type="button"
                 onClick={() => onOpenFileTab(activeItem.path)}
                 title="在文件标签页中编辑"
-                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2 py-1 text-[11px] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 text-[11.5px] text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
               >
                 <Pencil className="h-3 w-3 shrink-0" />
                 <span>编辑</span>
@@ -265,7 +265,7 @@ export const DeliverablePreviewPane: React.FC<DeliverablePreviewPaneProps> = ({
               type="button"
               onClick={handleManualRefresh}
               title="重新扫描工作区成果"
-              className="shrink-0 rounded-lg p-1 text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
+              className="shrink-0 rounded-md p-1 text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loadingList ? "animate-spin" : ""}`} />
             </button>
@@ -284,9 +284,9 @@ export const DeliverablePreviewPane: React.FC<DeliverablePreviewPaneProps> = ({
           </div>
         )}
 
-        {/* Deliverable Pills Strip */}
+        {/* Quiet Neutral Deliverable Switcher Strip */}
         {filteredItems.length > 0 && (
-          <div className="no-scrollbar mt-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          <div className="no-scrollbar mt-1.5 flex items-center gap-1 overflow-x-auto pb-0.5">
             {filteredItems.map((it) => {
               const isAct = activeItem?.path === it.path;
               return (
@@ -298,27 +298,27 @@ export const DeliverablePreviewPane: React.FC<DeliverablePreviewPaneProps> = ({
                     setViewMode("preview");
                   }}
                   title={it.path}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] transition-colors cursor-pointer ${
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11.5px] transition-colors cursor-pointer ${
                     isAct
-                      ? "border-[var(--dc-brand)] bg-[var(--dc-brand-soft)] font-medium text-[var(--dc-brand-ink)]"
-                      : "border-[var(--dc-border)] bg-[var(--dc-surface-2)] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)]"
+                      ? "bg-[var(--dc-active)] font-medium text-[var(--dc-text)]"
+                      : "text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text-2)]"
                   }`}
                 >
                   {it.kind === "html" ? (
-                    <Globe className="h-3 w-3 text-[var(--dc-wn)]" />
+                    <Globe className="h-3 w-3 text-[var(--dc-muted)]" />
                   ) : it.hasMermaid ? (
-                    <GitBranch className="h-3 w-3 text-[var(--dc-brand)]" />
+                    <GitBranch className="h-3 w-3 text-[var(--dc-muted)]" />
                   ) : (
                     <FileText className="h-3 w-3 text-[var(--dc-muted)]" />
                   )}
-                  <span className="max-w-[160px] truncate">{it.path}</span>
+                  <span className="max-w-[168px] truncate font-mono text-[11.5px]">{it.path}</span>
                   {it.kind === "html" && (
-                    <span className="rounded bg-[var(--dc-wn-soft)] px-1 text-[9px] font-medium text-[var(--dc-wn-ink)]">
+                    <span className="rounded bg-[var(--dc-surface)] px-1 py-0.5 text-[9.5px] font-normal text-[var(--dc-subtle)]">
                       {it.isBuildOutput ? "构建" : it.isSourceEntry ? "源码" : "原型"}
                     </span>
                   )}
                   {it.hasMermaid && (
-                    <span className="rounded bg-[var(--dc-brand-soft)] px-1 text-[9px] font-medium text-[var(--dc-brand-ink)]">
+                    <span className="rounded bg-[var(--dc-surface)] px-1 py-0.5 text-[9.5px] font-normal text-[var(--dc-subtle)]">
                       图
                     </span>
                   )}

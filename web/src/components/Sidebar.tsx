@@ -420,9 +420,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       onSwitchWorkspace(ws.path);
                     }
                   }}
-                  className={`group relative flex items-center justify-between rounded-lg px-2 py-1.5 text-[13px] transition-all cursor-pointer ${
+                  className={`group relative flex items-center justify-between rounded-lg px-2 py-1.5 text-[12.5px] transition-colors cursor-pointer ${
                     isActiveWs
-                      ? "bg-[var(--dc-active)] font-semibold text-[var(--dc-text)]"
+                      ? "font-semibold text-[var(--dc-text)] hover:bg-[var(--dc-hover)]"
                       : "font-medium text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
                   }`}
                 >
@@ -546,15 +546,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               e.stopPropagation();
                               setOpenSessionMenuId(s.sessionId);
                             }}
-                            className={`group relative flex w-full items-center justify-between gap-1.5 rounded-lg py-1.5 pl-3 pr-2 text-left transition-all cursor-pointer ${
+                            className={`group relative flex w-full items-center justify-between gap-1.5 rounded-lg py-1.5 pl-2.5 pr-2 text-left transition-colors cursor-pointer ${
                               isActive
-                                ? "bg-[var(--dc-surface)] text-[var(--dc-text)] font-medium shadow-[var(--dc-shadow-sm)] ring-1 ring-[var(--dc-border)]"
+                                ? "bg-[var(--dc-active)] text-[var(--dc-text)] font-medium"
                                 : "text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
                             }`}
                           >
-                            {isActive && (
-                              <span className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r-full bg-[var(--dc-brand)]" />
-                            )}
                             {isRenaming ? (
                               <input
                                 autoFocus

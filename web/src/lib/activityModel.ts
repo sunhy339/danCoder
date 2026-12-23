@@ -134,10 +134,7 @@ export function classifyTool(toolName: string): ToolCategory {
 }
 
 export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
-  category: ToolCategory;
-  label: string;
-  filePath?: string;
-  metaRight?: string;
+  category: ToolCategory; label: string; verb?: string; target?: string; filePath?: string; metaRight?: string;
 } {
   const unwrapped = unwrapDeferredToolItem(item);
   if (unwrapped) return describeTool(unwrapped);
@@ -348,7 +345,7 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
 
   if (cat === "edit") {
     const verb = lowerName.includes("write") ? "写入" : "编辑";
-    return { category: cat, label: file ? `${verb} ${file}` : `${verb}文件`, filePath: rawPath || undefined };
+    return { category: cat, verb: file ? verb : undefined, target: file || undefined, label: file ? `${verb} ${file}` : `${verb}文件`, filePath: rawPath || undefined };
   }
   if (cat === "shell") {
     if (lowerName.includes("start_background_task")) {
@@ -371,10 +368,8 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
       const tid = typeof args.task_id === "string" ? args.task_id : "";
       return { category: cat, label: tid ? `停止后台任务 · ${tid}` : "停止后台任务" };
     }
-    const cmd =
-      (typeof args.command === "string" && args.command) ||
-      (typeof args.cmd === "string" && args.cmd) ||
-      item.toolName;
+    const summaryHint = (typeof args.toolSummary === "string" && args.toolSummary.trim()) || (typeof args.description === "string" && args.description.trim()) || "";
+    const cmd = (typeof args.command === "string" && args.command) || (typeof args.cmd === "string" && args.cmd) || item.toolName;
     const cwd = typeof args.cwd === "string" && args.cwd.trim() ? args.cwd.trim() : "";
     const shortCmd = cmd.trim().replace(/\s+/g, " ");
     const { cleanOutput } = parseShellOutput(fullOutput || "", item.status === "error");
@@ -386,7 +381,9 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
       isHereString ||
       (/\b(?:node|python3?|py)\s+-[ec]\s+/i.test(shortCmd) && shortCmd.length > 72);
 
-    if (isInlineScript) {
+    if (summaryHint) {
+      shellLabel = summaryHint.length > 72 ? `${summaryHint.slice(0, 72)}…` : summaryHint;
+    } else if (isInlineScript) {
       if (/playwright|chromium|puppeteer|CDP|newCDPSession/i.test(cmd)) {
         shellLabel = cwd ? `运行浏览器检查脚本 · ${cwd}` : "运行浏览器检查脚本";
       } else if (/\|\s*node\b|\bnode\s+-e\b/i.test(cmd)) {
@@ -429,7 +426,7 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
       const lines = countOutputLines(fullOutput);
       if (lines > 0) readMeta = `${lines} 行`;
     }
-    return { category: cat, label: file ? `读取 ${file}` : `读取文件`, filePath: rawPath || undefined, metaRight: readMeta };
+    return { category: cat, verb: file ? "读取" : undefined, target: file || undefined, label: file ? `读取 ${file}` : `读取文件`, filePath: rawPath || undefined, metaRight: readMeta };
   }
   if (cat === "search") {
     const q =
@@ -527,7 +524,7 @@ export function buildGroupSummary(items: readonly ActivityTimelineItem[]): {
   let memoryWrites = 0;
   let memoryReads = 0;
   let others = 0;
-  let hasThinking = false;
+  let thinkingCount = 0;
   let totalMs = 0;
   let running = false;
   let hasBlockingError = false;
@@ -538,7 +535,7 @@ export function buildGroupSummary(items: readonly ActivityTimelineItem[]): {
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
     if (it.kind === "thinking") {
-      hasThinking = true;
+      thinkingCount++;
       if (it.streaming) running = true;
       if (it.durationMs) totalMs += it.durationMs;
       continue;
@@ -591,13 +588,14 @@ export function buildGroupSummary(items: readonly ActivityTimelineItem[]): {
   }
 
   const parts: string[] = [];
+  if (thinkingCount > 0 && items.length > thinkingCount) parts.push(`思考 ${thinkingCount} 次`);
+  if (reads > 0) parts.push(`读取 ${reads} 个文件`);
   if (edits > 0) parts.push(`编辑 ${editedFiles.size || edits} 个文件`);
   if (bgStarts > 0) parts.push(`启动 ${bgStarts} 个后台服务`);
   if (bgStops > 0) parts.push(`停止 ${bgStops} 个后台服务`);
   if (bgReads > 0) parts.push(`查看 ${bgReads} 次任务日志`);
   if (shells > 0) parts.push(`运行 ${shells} 条命令`);
   if (subagents > 0) parts.push(`子代理协作 ${subagents} 次`);
-  if (reads > 0) parts.push(`查看 ${reads} 项代码`);
   if (searches > 0) parts.push(`搜索 ${searches} 次`);
   if (browserChecks > 0) parts.push(`页面检查 ${browserChecks} 次`);
   if (webs > 0) parts.push(`联网检索 ${webs} 次`);
@@ -605,7 +603,7 @@ export function buildGroupSummary(items: readonly ActivityTimelineItem[]): {
   if (memoryReads > 0) parts.push(`查阅 ${memoryReads} 条记忆`);
   if (plans > 0) parts.push(`更新计划`);
   if (others > 0) parts.push(`调用 ${others} 个工具`);
-  if (parts.length === 0 && hasThinking) parts.push("已思考");
+  if (parts.length === 0 && thinkingCount > 0) parts.push("已思考");
 
   return {
     title: parts.length > 0 ? parts.join("、") : "执行步骤",
