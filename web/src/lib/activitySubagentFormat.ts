@@ -53,13 +53,24 @@ export function formatSubagentStep(step?: string): string {
   return cleaned;
 }
 
-export function parseToolImageAttachmentNotice(text: string): { toolName: string; count: number } | null {
+export function parseToolImageAttachmentNotice(text: string): { toolName: string; label: string; count: number } | null {
   if (!text || !text.includes("<tool-image-attachment>")) return null;
   if (!/^\s*<tool-image-attachment>[\s\S]*<\/tool-image-attachment>\s*$/i.test(text)) return null;
   const countMatch = text.match(/Attached\s+(\d+)\s+image/i);
   const toolMatch = text.match(/by tool call\(s\):\s*([a-zA-Z0-9_.-]+)/i);
+  const toolName = toolMatch?.[1] || "tool";
+  const lower = toolName.toLowerCase();
+  const label =
+    lower === "web_smoke_check" || lower === "web_browser_snapshot"
+      ? "页面截图"
+      : lower === "capture_window"
+        ? "窗口截图"
+        : lower === "computer_use"
+          ? "桌面截图"
+          : "工具截图";
   return {
-    toolName: toolMatch?.[1] || "tool",
+    toolName,
+    label,
     count: countMatch ? Number(countMatch[1]) : 1,
   };
 }
@@ -93,22 +104,29 @@ export function describeBrowserWebTool(
 ): { category: "web"; label: string } | null {
   if (lowerName === "web_smoke_check") {
     const u = typeof args.url === "string" ? args.url.trim() : "";
-    return { category: "web", label: u ? `无头网页冒烟验收 · ${u.replace(/^https?:\/\//, "").slice(0, 36)}` : "无头网页冒烟验收" };
+    return { category: "web", label: u ? `页面检查 · ${u.replace(/^https?:\/\//, "").slice(0, 36)}` : "页面检查" };
   }
   if (lowerName === "web_browser_open") {
     const u = typeof args.url === "string" ? args.url.trim() : "";
-    return { category: "web", label: u ? `无头浏览器打开 · ${u.replace(/^https?:\/\//, "").slice(0, 36)}` : "无头浏览器打开页面" };
+    return { category: "web", label: u ? `打开页面 · ${u.replace(/^https?:\/\//, "").slice(0, 36)}` : "打开页面" };
   }
   if (lowerName === "web_browser_snapshot") {
-    return { category: "web", label: args.screenshot ? "无头浏览器快照与截图" : "无头浏览器状态快照" };
+    return { category: "web", label: args.screenshot ? "页面截图" : "读取页面" };
   }
   if (lowerName === "web_browser_act") {
     const action = typeof args.action === "string" ? args.action : "操作";
     const ref = typeof args.ref === "string" ? args.ref : "";
-    return { category: "web", label: ref ? `浏览器交互 · ${action} ${ref}` : `浏览器交互 · ${action}` };
+    const actCn: Record<string, string> = { click: "点击", fill: "输入", type: "输入", press: "按键", scroll: "滚动", hover: "悬停", select: "选择" };
+    const verb = actCn[action.toLowerCase()] ?? action;
+    return { category: "web", label: ref ? `页面操作 · ${verb} ${ref}` : `页面操作 · ${verb}` };
   }
   if (lowerName === "web_browser_close") {
-    return { category: "web", label: "关闭无头浏览器" };
+    return { category: "web", label: "关闭页面" };
   }
   return null;
+}
+
+export function isBrowserVerifyToolName(name: string): boolean {
+  const n = name.toLowerCase();
+  return n === "web_smoke_check" || n.startsWith("web_browser_");
 }

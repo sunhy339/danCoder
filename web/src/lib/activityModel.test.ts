@@ -231,8 +231,11 @@ describe("Block 7: Activity Model & Markdown Security Utilities", () => {
       }),
     );
     expect(deferred.category).toBe("web");
-    expect(deferred.label).toContain("无头网页冒烟验收");
+    expect(deferred.label).toContain("页面检查");
     expect(deferred.label).toContain("127.0.0.1:5173");
+    expect(buildGroupSummary([
+      makeTool({ id: "d1", callId: "cd1", toolName: "call_deferred_tool", args: { name: "web_smoke_check", arguments: { url: "http://127.0.0.1:5173/" } } }),
+    ]).title).toBe("页面检查 1 次");
 
     expect(formatSubagentPermissionLabel("Verification", false)).toEqual({ label: "仅验货", isReadWrite: false });
     expect(formatSubagentDisplayName("Verification", "在工作区 D:\\py\\ShipBoard 做复验", "browser-verifier")).toBe("browser-verifier");
@@ -241,7 +244,7 @@ describe("Block 7: Activity Model & Markdown Security Utilities", () => {
     const notice = parseToolImageAttachmentNotice(
       "<tool-image-attachment>\nAttached 1 image(s) produced by tool call(s): web_smoke_check(call_123).\n</tool-image-attachment>",
     );
-    expect(notice).toEqual({ toolName: "web_smoke_check", count: 1 });
+    expect(notice).toEqual({ toolName: "web_smoke_check", label: "页面截图", count: 1 });
     expect(parseToolImageAttachmentNotice("普通用户提问")).toBeNull();
   });
 });

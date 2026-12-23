@@ -66,8 +66,12 @@ export async function handleFileAndPreviewRoutes(ctx: RouteContext): Promise<boo
       size: number;
       mtimeMs: number;
       hasMermaid: boolean;
+      isSourceEntry?: boolean;
+      isBuildOutput?: boolean;
       priority: number;
     }> = [];
+    const distIndexAbs = path.join(controller.config.workspaceRoot, "dist", "index.html");
+    const hasDistIndex = fs.existsSync(distIndexAbs) && fs.statSync(distIndexAbs).isFile();
     const walk = (dir: string, depth: number) => {
       if (depth > 6 || items.length >= 80) return;
       let ents: fs.Dirent[];
@@ -93,23 +97,41 @@ export async function handleFileAndPreviewRoutes(ctx: RouteContext): Promise<boo
         try { stat = fs.statSync(full); } catch { continue; }
         const rel = path.relative(controller.config.workspaceRoot, full).replace(/\\/g, "/");
         let hasMermaid = false;
+        let isSourceEntry = false;
         if (kind === "markdown" && stat.size <= 512_000) {
+          try { hasMermaid = /```mermaid\b/i.test(fs.readFileSync(full, "utf8")); } catch { /* ignore */ }
+        } else if (kind === "html" && stat.size <= 64_000) {
           try {
-            hasMermaid = /```mermaid\b/i.test(fs.readFileSync(full, "utf8"));
+            const rawHtml = fs.readFileSync(full, "utf8");
+            isSourceEntry = /<script[^>]+src=["']\/src\/[^"']+\.(?:[jt]sx?|mjs)["']/i.test(rawHtml);
           } catch { /* ignore */ }
         }
         const lower = rel.toLowerCase();
         const priority =
           lower === "readme.md" ? 0
-            : kind === "html" && /prototype|demo|index\.html$/.test(lower) ? 1
+            : kind === "html" && !isSourceEntry && /prototype|demo|index\.html$/.test(lower) ? 1
               : kind === "markdown" && /(prd|spec|arch|design|流程|架构|竞品|方案)/.test(lower) ? 2
                 : kind === "markdown" ? 3
-                  : kind === "html" ? 4
-                    : 5;
-        items.push({ path: rel, name: e.name, kind, size: stat.size, mtimeMs: stat.mtimeMs, hasMermaid, priority });
+                  : kind === "html" && !isSourceEntry ? 4
+                    : kind === "html" ? 6
+                      : 5;
+        items.push({ path: rel, name: e.name, kind, size: stat.size, mtimeMs: stat.mtimeMs, hasMermaid, isSourceEntry, priority });
       }
     };
     walk(controller.config.workspaceRoot, 0);
+    if (hasDistIndex) {
+      const stat = fs.statSync(distIndexAbs);
+      items.push({
+        path: "dist/index.html",
+        name: "dist/index.html",
+        kind: "html",
+        size: stat.size,
+        mtimeMs: stat.mtimeMs,
+        hasMermaid: false,
+        isBuildOutput: true,
+        priority: 1,
+      });
+    }
     items.sort((a, b) => a.priority - b.priority || b.mtimeMs - a.mtimeMs || a.path.localeCompare(b.path));
     sendJson(res, 200, {
       workspaceRoot: controller.config.workspaceRoot,
@@ -316,6 +338,25 @@ export async function handleFileAndPreviewRoutes(ctx: RouteContext): Promise<boo
         return true;
       }
       const ext = path.extname(abs).toLowerCase();
+      if (ext === ".html" || ext === ".htm") {
+        let html = fs.readFileSync(abs, "utf8");
+        const relDir = path.posix.dirname(rel.replace(/\\/g, "/"));
+        const baseDirUrl =
+          relDir && relDir !== "."
+            ? `${prefix}/${relDir.split("/").map(encodeURIComponent).join("/")}/`
+            : `${prefix}/`;
+        // Rewrite Vite/SPA root-relative asset URLs (/assets/...) to the preview directory
+        html = html.replace(
+          /\b(src|href)=["']\/((?:assets|static|images|img|css|js|fonts)\/[^"']+)["']/gi,
+          `$1="${baseDirUrl}$2"`,
+        );
+        // Safe in-memory Storage shim when running inside an opaque-origin sandbox iframe
+        const storageShim = `<script>(function(){var mk=function(){var m={};return{get length(){return Object.keys(m).length},key:function(i){return Object.keys(m)[i]||null},getItem:function(k){return Object.prototype.hasOwnProperty.call(m,k)?m[k]:null},setItem:function(k,v){m[String(k)]=String(v)},removeItem:function(k){delete m[String(k)]},clear:function(){m={}}}};try{void window.localStorage}catch(e){try{Object.defineProperty(window,"localStorage",{value:mk()})}catch(_){}}try{void window.sessionStorage}catch(e){try{Object.defineProperty(window,"sessionStorage",{value:mk()})}catch(_){}}})();</script>`;
+        html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => `${m}${storageShim}`) : `${storageShim}${html}`;
+        res.writeHead(200, { "Content-Type": PREVIEW_MIME_MAP[ext], "Cache-Control": "no-store" });
+        res.end(html);
+        return true;
+      }
       res.writeHead(200, {
         "Content-Type": PREVIEW_MIME_MAP[ext] ?? "application/octet-stream",
         "Cache-Control": "no-store",

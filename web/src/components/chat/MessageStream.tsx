@@ -328,7 +328,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
           <TimelineItemBoundary key={item.id} itemId={item.id}>
             <div className="flex flex-col items-start gap-1">
               <div className="max-w-[78%] rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-2">
-                <div className="mb-1.5 font-mono text-[11px] text-[var(--dc-muted)]">工具视觉快照 · {toolImgNotice.toolName} ({toolImgNotice.count})</div>
+                <div className="mb-1.5 text-[11.5px] font-medium text-[var(--dc-muted)]">{toolImgNotice.label}{toolImgNotice.count > 1 ? ` · ${toolImgNotice.count} 张` : ""}</div>
                 {item.images && item.images.length > 0 ? <MediaAttachmentList items={item.images} /> : null}
               </div>
             </div>

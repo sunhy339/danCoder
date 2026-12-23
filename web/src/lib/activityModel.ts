@@ -5,6 +5,7 @@ import {
   formatSubagentPermissionLabel,
   formatSubagentRoleLabel,
   formatSubagentStep,
+  isBrowserVerifyToolName,
   parseToolImageAttachmentNotice,
   unwrapDeferredToolItem,
 } from "./activitySubagentFormat";
@@ -207,7 +208,7 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
     const q = typeof args.query === "string" ? args.query.trim() : "";
     return {
       category: "search",
-      label: q ? `发现扩展工具 · ${q.slice(0, 40)}` : "发现扩展工具",
+      label: q ? `查找工具 · ${q.slice(0, 40)}` : "查找工具",
     };
   }
   if (lowerName === "delegate_acp_agent") {
@@ -522,6 +523,7 @@ export function buildGroupSummary(items: readonly ActivityTimelineItem[]): {
   let searches = 0;
   let plans = 0;
   let webs = 0;
+  let browserChecks = 0;
   let memoryWrites = 0;
   let memoryReads = 0;
   let others = 0;
@@ -577,7 +579,9 @@ export function buildGroupSummary(items: readonly ActivityTimelineItem[]): {
     } else if (info.category === "plan") {
       plans++;
     } else if (info.category === "web") {
-      webs++;
+      const effName = unwrapDeferredToolItem(it)?.toolName ?? it.toolName;
+      if (isBrowserVerifyToolName(effName)) browserChecks++;
+      else webs++;
     } else if (info.category === "memory") {
       if (tn === "memory_write") memoryWrites++;
       else memoryReads++;
@@ -595,7 +599,8 @@ export function buildGroupSummary(items: readonly ActivityTimelineItem[]): {
   if (subagents > 0) parts.push(`子代理协作 ${subagents} 次`);
   if (reads > 0) parts.push(`查看 ${reads} 项代码`);
   if (searches > 0) parts.push(`搜索 ${searches} 次`);
-  if (webs > 0) parts.push(`网页检索 ${webs} 次`);
+  if (browserChecks > 0) parts.push(`页面检查 ${browserChecks} 次`);
+  if (webs > 0) parts.push(`联网检索 ${webs} 次`);
   if (memoryWrites > 0) parts.push(`保存了 ${memoryWrites} 条记忆`);
   if (memoryReads > 0) parts.push(`查阅 ${memoryReads} 条记忆`);
   if (plans > 0) parts.push(`更新计划`);

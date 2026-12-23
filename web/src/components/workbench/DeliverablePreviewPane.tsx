@@ -27,6 +27,8 @@ export interface DeliverableItem {
   size: number;
   mtimeMs: number;
   hasMermaid: boolean;
+  isSourceEntry?: boolean;
+  isBuildOutput?: boolean;
 }
 
 type ViewportSize = "desktop" | "tablet" | "mobile";
@@ -312,7 +314,7 @@ export const DeliverablePreviewPane: React.FC<DeliverablePreviewPaneProps> = ({
                   <span className="max-w-[160px] truncate">{it.path}</span>
                   {it.kind === "html" && (
                     <span className="rounded bg-[var(--dc-wn-soft)] px-1 text-[9px] font-medium text-[var(--dc-wn-ink)]">
-                      原型
+                      {it.isBuildOutput ? "构建" : it.isSourceEntry ? "源码" : "原型"}
                     </span>
                   )}
                   {it.hasMermaid && (
@@ -340,6 +342,32 @@ export const DeliverablePreviewPane: React.FC<DeliverablePreviewPaneProps> = ({
             <div className="font-medium text-[var(--dc-text-2)]">当前工作区暂无可预览成果</div>
             <div className="max-w-xs text-[11px] leading-relaxed">
               生成 Markdown 文档、Mermaid 流程图或 HTML 交互原型后，这里会自动发现并实时渲染。
+            </div>
+          </div>
+        ) : activeItem.kind === "html" && activeItem.isSourceEntry && viewMode === "preview" ? (
+          <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center text-[12px] text-[var(--dc-muted)]">
+            <FileCode2 className="h-8 w-8 text-[var(--dc-subtle)]" />
+            <div className="font-medium text-[var(--dc-text)]">此文件为前端源码入口（引用了 /src/ 模块）</div>
+            <div className="max-w-sm text-[11.5px] leading-relaxed">
+              浏览器无法直接静态运行未打包的源码入口。请查看已构建产物 <span className="font-mono text-[var(--dc-text-2)]">dist/index.html</span>，或在启动开发服务器后通过浏览器标签预览。
+            </div>
+            <div className="flex items-center gap-2">
+              {items.some((i) => i.path === "dist/index.html") && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedPath("dist/index.html")}
+                  className="rounded-lg bg-[var(--dc-brand)] px-3 py-1.5 text-[12px] font-medium text-[var(--dc-accent-fg)] hover:opacity-90 cursor-pointer"
+                >
+                  打开 dist/index.html 实时预览
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setViewMode("source")}
+                className="rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-1.5 text-[12px] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer"
+              >
+                查看 HTML 源码
+              </button>
             </div>
           </div>
         ) : activeItem.kind === "html" && viewMode === "preview" ? (

@@ -795,7 +795,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                         <span>{mode === "edit" ? "完成" : "编辑"}</span>
                       </button>
                     )}
-                    {isHtml && (
+                    {isHtml && mode !== "preview" && (
                       <button
                         onClick={() => openPreviewInBrowser(currentOpenTab.path)}
                         className="inline-flex items-center gap-1 rounded-lg border border-[var(--dc-wn-border)] bg-[var(--dc-wn-soft)] px-2 py-1 text-[12px] font-medium text-[var(--dc-wn-ink)] hover:opacity-90 cursor-pointer"
