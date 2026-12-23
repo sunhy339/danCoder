@@ -58,16 +58,18 @@ export class ImBotManager {
 
   constructor(private readonly callbacks: ImBotCallbacks) {
     this.config = this.loadConfig();
-    if (this.config.telegram.enabled && this.config.telegram.autoStart && this.config.telegram.botToken) {
-      void this.startTelegram().catch(() => {});
-    }
-    if (
-      this.config.feishuApp.enabled &&
-      this.config.feishuApp.autoStart &&
-      this.config.feishuApp.appId &&
-      this.config.feishuApp.appSecret
-    ) {
-      void this.startFeishuBot().catch(() => {});
+    if (!process.env.VITEST) {
+      if (this.config.telegram.enabled && this.config.telegram.autoStart && this.config.telegram.botToken) {
+        void this.startTelegram().catch(() => {});
+      }
+      if (
+        this.config.feishuApp.enabled &&
+        this.config.feishuApp.autoStart &&
+        this.config.feishuApp.appId &&
+        this.config.feishuApp.appSecret
+      ) {
+        void this.startFeishuBot().catch(() => {});
+      }
     }
   }
 
