@@ -1,31 +1,25 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  AlertCircle, ArrowDown, Check, ChevronDown, ChevronUp, Copy,
-  ListTree, Loader2, Minimize2, RotateCcw, Search, X,
-} from "lucide-react";
+import { Loader2 } from "lucide-react";
 import type { AppState, CheckpointEntry, TimelineItem } from "../../types";
 import { useChatStore } from "../../stores/chatStore";
 import { StatusDot } from "../ui/Badge";
-import { ZoomableImage } from "../ui/ZoomableImage";
-import { MediaAttachmentList } from "./MediaAttachmentPreview";
-import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
-import { DiffView, MarkdownView } from "../MarkdownView";
-import { ActivityGroup } from "../ActivityGroup";
-import { DeferredOutput } from "./DeferredOutput";
 import { HistoryButton } from "./HistoryButton";
-import { ApprovalCard, QuestionCard, TurnChangedFilesCard, UserMessageContent } from "./ChatCards";
-import { SlashCommandCard } from "./SlashCommandCard";
-import { TimelineItemBoundary } from "./TimelineItemBoundary";
+import { TurnChangedFilesCard } from "./ChatCards";
 import { TurnElapsedTimer } from "./TurnElapsedTimer";
-import { VerificationBadge } from "./VerificationBadge";
 import { WelcomeHero } from "./WelcomeEmptyState";
+import { MessageEntryRenderer } from "./MessageEntryRenderer";
+import { MessageNavigationOverlays } from "./MessageNavigationOverlays";
 import {
-  extractTurnChangedFiles, formatSubagentDisplayName, formatSubagentStep,
-  groupTimelineEntries, parseToolImageAttachmentNotice, type GroupedTimelineEntry,
+  extractTurnChangedFiles,
+  formatSubagentDisplayName,
+  formatSubagentStep,
+  groupTimelineEntries,
+  type GroupedTimelineEntry,
 } from "../../lib/activityModel";
 import {
+  activeTurnAt,
   buildLayoutOffsets,
-  activeTurnAt, computeVirtualWindow,
+  computeVirtualWindow,
   DEFAULT_OVERSCAN_PX,
   DEFAULT_ROW_GAP_PX,
   sessionHeightStore,
@@ -34,13 +28,6 @@ import {
 
 const EMPTY_TIMELINE: TimelineItem[] = [];
 const useScrollLayout = typeof window === "undefined" ? useEffect : React.useLayoutEffect;
-
-function formatMsgTime(ts?: number): string {
-  if (!ts || !Number.isFinite(ts)) return "";
-  const d = new Date(ts);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getMonth() + 1}月${d.getDate()}日 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
 
 function getEntryId(entry: GroupedTimelineEntry): string {
   return entry.kind === "activity_group" ? entry.id : entry.item.id;
@@ -71,8 +58,13 @@ const MeasuredVirtualRow: React.FC<{
 };
 
 interface MessageStreamProps {
-  sessionId: string; wsName: string; engineName?: string; timeline?: TimelineItem[]; busy: boolean;
-  turnStartedAt?: number; elapsedSec?: number;
+  sessionId: string;
+  wsName: string;
+  engineName?: string;
+  timeline?: TimelineItem[];
+  busy: boolean;
+  turnStartedAt?: number;
+  elapsedSec?: number;
   agentStatus: { state: string; step: number };
   latestCheckpoint?: CheckpointEntry;
   pendingApprovalCallIds: Set<string>;
@@ -91,7 +83,14 @@ interface MessageStreamProps {
 }
 
 export const MessageStream: React.FC<MessageStreamProps> = ({
-  sessionId, wsName, engineName, timeline: timelineProp, busy, turnStartedAt = 0, agentStatus, latestCheckpoint,
+  sessionId,
+  wsName,
+  engineName,
+  timeline: timelineProp,
+  busy,
+  turnStartedAt = 0,
+  agentStatus,
+  latestCheckpoint,
   pendingApprovalCallIds,
   subagents,
   onSend,
@@ -139,9 +138,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
 
   const timelineIndexById = useMemo(() => {
     const map = new Map<string, number>();
-    for (let i = 0; i < timeline.length; i++) {
-      map.set(timeline[i].id, i);
-    }
+    for (let i = 0; i < timeline.length; i++) map.set(timeline[i].id, i);
     return map;
   }, [timeline]);
 
@@ -149,9 +146,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
     const map = new Map<string, number>();
     for (let i = 0; i < groupedTimeline.length; i++) {
       const e = groupedTimeline[i];
-      if (e.kind === "single" && e.item.kind === "user") {
-        map.set(e.item.id, i);
-      }
+      if (e.kind === "single" && e.item.kind === "user") map.set(e.item.id, i);
     }
     return map;
   }, [groupedTimeline]);
@@ -162,7 +157,6 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
     [sessionId, widthBucket],
   );
 
-  // Track container dimensions for virtualization viewport & width-bucket invalidation
   useEffect(() => {
     const el = scrollBoxRef.current;
     if (!el) return;
@@ -186,10 +180,14 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
     };
   }, []);
 
-  // Ctrl+F / Cmd+F opens in-conversation search when messages exist
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f" && timeline.length > 0 && !(e.target as HTMLElement | null)?.closest?.(".xterm, .cm-editor")) {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.key.toLowerCase() === "f" &&
+        timeline.length > 0 &&
+        !(e.target as HTMLElement | null)?.closest?.(".xterm, .cm-editor")
+      ) {
         e.preventDefault();
         setSearchOpen(true);
         requestAnimationFrame(() => searchInputRef.current?.focus());
@@ -216,7 +214,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
     });
     return rows;
   }, [groupedTimeline, searching]);
-  const searchMatches = useMemo(() => searchRows.filter(row => row.text.includes(query)), [searchRows, query]);
+  const searchMatches = useMemo(() => searchRows.filter((row) => row.text.includes(query)), [searchRows, query]);
 
   useEffect(() => {
     if (searchMatches.length === 0) {
@@ -227,7 +225,6 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
     if (clamped !== searchCursor) setSearchCursor(clamped);
   }, [searchMatches.length, searchCursor]);
 
-  // Reset scroll/virtualization anchors cleanly whenever active sessionId changes
   useEffect(() => {
     pendingJump.current = null;
     setExpandedCompactIds({});
@@ -239,7 +236,6 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
     setHighlightedItemId(null);
     setIsNearBottom(true);
     setScrollTop(0);
-    // The follow-bottom layout effect handles both initial mount and session changes.
   }, [sessionId]);
 
   const layout = useMemo(
@@ -255,14 +251,14 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
     if (!node) return;
     pendingJump.current = null;
     node.scrollIntoView({ block: node.offsetHeight > el.clientHeight ? "start" : "center" });
-    // Let the scroll/measurement frame synchronize actual offsets together.
   });
+
   const jumpToEntry = useCallback(
     (entryIdx: number, itemId: string) => {
       setIsNearBottom(false);
       pendingJump.current = itemId;
       if (layout) setScrollTop(layout.offsets[entryIdx]);
-      setExpandedCompactIds(prev => ({ ...prev, [itemId]: true }));
+      setExpandedCompactIds((prev) => ({ ...prev, [itemId]: true }));
       setHighlightedItemId(itemId);
       if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
       highlightTimerRef.current = window.setTimeout(() => {
@@ -275,8 +271,6 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
 
   const virtualWin = useMemo(() => {
     if (!useVirtual || !layout) return null;
-    // pinTail extends the end only. Start at the estimated bottom on first paint,
-    // and never force the tail into a history window while generation continues.
     const top = isNearBottom ? Math.max(0, layout.totalHeight - viewportHeight) : scrollTop;
     return computeVirtualWindow(layout.offsets, top, viewportHeight, DEFAULT_OVERSCAN_PX);
   }, [useVirtual, layout, scrollTop, viewportHeight, isNearBottom]);
@@ -297,405 +291,19 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
     [heightMap],
   );
 
-  // Smart auto-scroll: follow new tokens only while user stays near bottom
   useScrollLayout(() => {
     const el = scrollBoxRef.current;
     if (!el || !isNearBottom) return;
     el.scrollTop = el.scrollHeight;
   }, [sessionId, timeline, isNearBottom, layout]);
 
-  const renderEntry = (entry: GroupedTimelineEntry, entryIdx: number): React.ReactNode => {
-    if (entry.kind === "activity_group") {
-      return (
-        <TimelineItemBoundary key={entry.id} itemId={entry.id}>
-          <ActivityGroup
-            groupId={entry.id}
-            items={entry.items}
-            defaultExpanded={false}
-            pendingApprovalCallIds={pendingApprovalCallIds}
-            subagents={subagents}
-            onOpenDiffTab={onOpenDiffTab}
-            onOpenFileTab={onOpenFileTab}
-          />
-        </TimelineItemBoundary>
-      );
-    }
-    const item = entry.item;
-    if (item.kind === "user") {
-      const toolImgNotice = parseToolImageAttachmentNotice(item.text);
-      if (toolImgNotice) {
-        return (
-          <TimelineItemBoundary key={item.id} itemId={item.id}>
-            <div className="flex flex-col items-start gap-1">
-              <div className="max-w-[78%] rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-2">
-                <div className="mb-1.5 text-[11.5px] font-medium text-[var(--dc-muted)]">{toolImgNotice.label}{toolImgNotice.count > 1 ? ` · ${toolImgNotice.count} 张` : ""}</div>
-                {item.images && item.images.length > 0 ? <MediaAttachmentList items={item.images} /> : null}
-              </div>
-            </div>
-          </TimelineItemBoundary>
-        );
-      }
-      const isHighlighted = highlightedItemId === item.id;
-      return (
-        <TimelineItemBoundary key={item.id} itemId={item.id}>
-          <div
-            ref={(el) => {
-              itemNodeRefs.current[item.id] = el;
-            }}
-            className={`group flex flex-col items-end gap-1 rounded-2xl transition-shadow duration-300 ${
-              isHighlighted ? "ring-2 ring-[var(--dc-brand)]/60 ring-offset-4 ring-offset-[var(--dc-bg)]" : ""
-            }`}
-          >
-            <div className="max-w-[82%] rounded-2xl rounded-br-md bg-[var(--dc-bubble)] px-4 py-2.5 text-[14.5px] leading-relaxed text-zinc-900 whitespace-pre-wrap">
-              {item.images && item.images.length > 0 ? (
-                <MediaAttachmentList items={item.images} />
-              ) : item.imagesCount ? (
-                <div className="mb-1 font-mono text-[11px] text-zinc-500">
-                  [已附加 {item.imagesCount} 个媒体文件]
-                </div>
-              ) : null}
-              <UserMessageContent text={item.text} onOpenFileTab={onOpenFileTab} />
-            </div>
-            <div className="flex items-center gap-2 pr-1">
-              <div className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-                <button
-                  onClick={() => {
-                    navigator.clipboard?.writeText(item.text);
-                  }}
-                  className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
-                >
-                  复制
-                </button>
-                <button
-                  onClick={() => onEditUserMessage(item.text)}
-                  className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
-                >
-                  重新编辑
-                </button>
-                {!busy && (
-                  <button
-                    onClick={() => onSend(item.text)}
-                    className="rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
-                  >
-                    重新发送
-                  </button>
-                )}
-              </div>
-              {item.timestamp ? (
-                <span className="text-[11px] text-zinc-400 select-none tabular-nums">
-                  {formatMsgTime(item.timestamp)}
-                </span>
-              ) : null}
-            </div>
-          </div>
-        </TimelineItemBoundary>
-      );
-    }
-    if (item.kind === "assistant") {
-      const idxInTl = timelineIndexById.get(item.id) ?? -1;
-      const nextItem = idxInTl >= 0 ? timeline[idxInTl + 1] : undefined;
-      const isFinalAssistantInTurn = !nextItem || nextItem.kind === "user";
-      const isActivelyStreaming = busy && entryIdx === groupedTimeline.length - 1;
-      const prevUserMsg = (() => {
-        for (let k = idxInTl - 1; k >= 0; k--) {
-          const prev = timeline[k];
-          if (prev.kind === "user" && prev.text.trim()) return prev.text;
-        }
-        return "";
-      })();
-      const isHighlighted = highlightedItemId === item.id;
-      return (
-        <TimelineItemBoundary key={item.id} itemId={item.id}>
-          <div
-            ref={(el) => {
-              itemNodeRefs.current[item.id] = el;
-            }}
-            className={`group rounded-2xl transition-shadow duration-300 ${
-              isHighlighted ? "ring-2 ring-[var(--dc-brand)]/60 ring-offset-4 ring-offset-[var(--dc-bg)]" : ""
-            }`}
-          >
-            <DeferredOutput text={item.text}>
-              <MarkdownView content={item.text} streaming={isActivelyStreaming} />
-            </DeferredOutput>
-            {isFinalAssistantInTurn && !isActivelyStreaming ? (
-              <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                {item.timestamp ? (
-                  <span className="text-[11px] text-zinc-400 select-none tabular-nums">
-                    {formatMsgTime(item.timestamp)}
-                  </span>
-                ) : null}
-                <VerificationBadge state={item.verificationState} evidence={item.verificationEvidence} editEpoch={item.verificationEditEpoch} />
-                <div className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-                  <button
-                    onClick={() => {
-                      navigator.clipboard?.writeText(item.text);
-                    }}
-                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
-                  >
-                    <Copy className="h-3 w-3" /> 复制全文
-                  </button>
-                  {prevUserMsg && !busy && (
-                    <button
-                      onClick={() =>
-                        entryIdx === groupedTimeline.length - 1
-                          ? onRetry("regenerate")
-                          : onSend(prevUserMsg)
-                      }
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-[var(--dc-hover)] hover:text-zinc-700 cursor-pointer"
-                    >
-                      <RotateCcw className="h-3 w-3" /> 重新生成
-                    </button>
-                  )}
-                </div>
-              </div>
-            ) : null}
-          </div>
-        </TimelineItemBoundary>
-      );
-    }
-    if (item.kind === "approval") {
-      if (!item.resolved) return null;
-      return (
-        <TimelineItemBoundary key={item.id} itemId={item.id}>
-          <ApprovalCard item={item} onResolve={onResolveApproval} />
-        </TimelineItemBoundary>
-      );
-    }
-    if (item.kind === "question") {
-      if (!item.resolved) return null;
-      return (
-        <TimelineItemBoundary key={item.id} itemId={item.id}>
-          <QuestionCard item={item} onResolve={onResolveQuestion} />
-        </TimelineItemBoundary>
-      );
-    }
-    if (item.kind === "plan_approval") {
-      const done = Boolean(item.resolved);
-      if (done) {
-        return (
-          <TimelineItemBoundary key={item.id} itemId={item.id}>
-            <div className="inline-flex max-w-full items-center gap-2 rounded-lg px-2 py-1 text-[12px] text-zinc-400">
-              <Check className="h-3.5 w-3.5 shrink-0 text-purple-600" />
-              <span className="truncate">计划已处理 · {item.plan.goal}</span>
-              <span className="shrink-0 font-mono text-[11px]">[{item.resolved}]</span>
-            </div>
-          </TimelineItemBoundary>
-        );
-      }
-      return (
-        <TimelineItemBoundary key={item.id} itemId={item.id}>
-          <div className="rounded-2xl border border-purple-200 bg-purple-50/60 p-4 space-y-2.5">
-            <div className="text-[13.5px] font-semibold text-purple-900">
-              计划已就绪：{item.plan.goal}
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                onClick={() => onResolvePlan(item.planId, "approve_auto_edit")}
-                className="rounded-lg bg-zinc-900 px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
-              >
-                批准并自动编辑执行
-              </button>
-              <button
-                onClick={() => onResolvePlan(item.planId, "approve_default")}
-                className="rounded-lg border border-zinc-300 bg-white px-3.5 py-1.5 text-[12px] text-zinc-800 hover:bg-zinc-50 cursor-pointer"
-              >
-                批准（逐步审批）
-              </button>
-              <button
-                onClick={() => onResolvePlan(item.planId, "keep_planning")}
-                className="rounded-lg border border-zinc-200 bg-white px-3.5 py-1.5 text-[12px] text-zinc-500 cursor-pointer"
-              >
-                继续完善计划
-              </button>
-            </div>
-          </div>
-        </TimelineItemBoundary>
-      );
-    }
-    if (item.kind !== "notice") return null;
-    const isCompactNotice =
-      !item.isError &&
-      /上下文(?:自动)?压缩完成|Compacted conversation|上下文已压缩/i.test(item.text);
-    if (isCompactNotice) {
-      const isExpanded = Boolean(expandedCompactIds[item.id]);
-      const firstLine = item.text.split(/\r?\n/).find((l) => l.trim()) ?? "以上历史已自动压缩为上下文摘要";
-      return (
-        <TimelineItemBoundary key={item.id} itemId={item.id}>
-          <div
-            ref={(el) => {
-              itemNodeRefs.current[item.id] = el;
-            }}
-            className="my-2 select-none"
-          >
-            <div className="flex items-center gap-3">
-              <span className="h-px flex-1 bg-[var(--dc-border)]" />
-              <button
-                type="button"
-                onClick={() =>
-                  setExpandedCompactIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
-                }
-                className="inline-flex max-w-[85%] items-center gap-1.5 rounded-full border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3 py-1 text-[11.5px] font-medium text-[var(--dc-text-2)] hover:border-[var(--dc-border-strong)] hover:text-[var(--dc-text)] transition-colors cursor-pointer"
-              >
-                <Minimize2 className="h-3 w-3 shrink-0 text-[var(--dc-muted)]" />
-                <span className="truncate">{firstLine}</span>
-                {item.text.includes("\n") && (
-                  <ChevronDown
-                    className={`h-3 w-3 shrink-0 text-[var(--dc-muted)] transition-transform ${isExpanded ? "rotate-180" : ""}`}
-                  />
-                )}
-              </button>
-              <span className="h-px flex-1 bg-[var(--dc-border)]" />
-            </div>
-            {isExpanded && item.text.includes("\n") && (
-              <div className="mt-2 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-3.5 py-2.5 text-[12px] text-[var(--dc-text-2)]">
-                <pre className="whitespace-pre-wrap break-words font-mono leading-relaxed">{item.text}</pre>
-              </div>
-            )}
-          </div>
-        </TimelineItemBoundary>
-      );
-    }
-    if (!item.isError && item.text.trim() === "已停止") {
-      return (
-        <TimelineItemBoundary key={item.id} itemId={item.id}>
-          <div
-            ref={(el) => {
-              itemNodeRefs.current[item.id] = el;
-            }}
-            className="py-1.5 text-center text-[12px] text-zinc-400 select-none"
-          >
-            已停止
-          </div>
-        </TimelineItemBoundary>
-      );
-    }
-    const isDiff = item.text.includes("diff --git ") || item.text.includes("\n@@ ");
-    const isMultiLine = item.text.includes("\n");
-    if (isDiff) {
-      return (
-        <TimelineItemBoundary key={item.id} itemId={item.id}>
-          <div
-            ref={(el) => {
-              itemNodeRefs.current[item.id] = el;
-            }}
-          >
-            <DeferredOutput text={item.text} diff>
-              <DiffView diff={item.text} maxLines={Infinity} />
-            </DeferredOutput>
-          </div>
-        </TimelineItemBoundary>
-      );
-    }
-    const lastUserText = (() => {
-      for (let k = timeline.length - 1; k >= 0; k--) {
-        const it = timeline[k];
-        if (it.kind === "user" && it.text.trim()) return it.text;
-      }
-      return "";
-    })();
-    const isLastEntry = entryIdx === groupedTimeline.length - 1;
+  const registerItemNode = useCallback((id: string, el: HTMLDivElement | null) => {
+    itemNodeRefs.current[id] = el;
+  }, []);
 
-    if (item.isError) {
-      const raw = item.text.trim();
-      let summary = raw;
-      let detail = "";
-      const httpJson = /^HTTP\s+(\d+)\s*:\s*(\{[\s\S]*\})$/i.exec(raw);
-      if (httpJson) {
-        const code = httpJson[1];
-        try {
-          const parsed = JSON.parse(httpJson[2]) as { error?: { message?: string }; message?: string };
-          const innerMsg = parsed.error?.message || parsed.message || "";
-          summary = innerMsg ? `请求失败 (HTTP ${code})：${innerMsg}` : `请求失败 (HTTP ${code})`;
-          detail = raw;
-        } catch {
-          summary = raw.split(/\r?\n/)[0] || raw;
-          if (raw.includes("\n")) detail = raw;
-        }
-      } else if (raw.includes("\n")) {
-        summary = raw.split(/\r?\n/)[0] || raw;
-        detail = raw;
-      }
-      const isExpanded = Boolean(expandedCompactIds[item.id]);
-      return (
-        <TimelineItemBoundary key={item.id} itemId={item.id}>
-          <div
-            ref={(el) => {
-              itemNodeRefs.current[item.id] = el;
-            }}
-            className="space-y-1.5 py-1"
-          >
-            <div className="flex items-start justify-between gap-3 text-[13px] leading-relaxed text-rose-600/90">
-              <div className="flex min-w-0 items-start gap-2">
-                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-500" />
-                <span className="break-words">{summary}</span>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                {detail && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setExpandedCompactIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
-                    }
-                    className="rounded-md px-1.5 py-0.5 text-[11.5px] text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
-                  >
-                    {isExpanded ? "收起详情" : "详情"}
-                  </button>
-                )}
-                {isLastEntry && !busy && (
-                  <button
-                    type="button"
-                    onClick={() => onRetry("continue")}
-                    className="inline-flex items-center gap-1 rounded-md border border-zinc-200/90 bg-white px-2 py-0.5 text-[11.5px] font-medium text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900 transition-colors cursor-pointer"
-                  >
-                    <RotateCcw className="h-3 w-3" />
-                    <span>重试</span>
-                  </button>
-                )}
-              </div>
-            </div>
-            {detail && isExpanded && (
-              <pre className="ml-5.5 overflow-x-auto rounded-lg bg-zinc-50 px-3 py-2 font-mono text-[11.5px] leading-relaxed text-zinc-500 whitespace-pre-wrap break-words">
-                {detail}
-              </pre>
-            )}
-          </div>
-        </TimelineItemBoundary>
-      );
-    }
-
-    if (!isMultiLine) {
-      return (
-        <TimelineItemBoundary key={item.id} itemId={item.id}>
-          <div
-            ref={(el) => {
-              itemNodeRefs.current[item.id] = el;
-            }}
-            className="py-1 text-[12.5px] leading-relaxed text-zinc-400"
-          >
-            <span className="break-words">{item.text}</span>
-          </div>
-        </TimelineItemBoundary>
-      );
-    }
-    return (
-      <TimelineItemBoundary key={item.id} itemId={item.id}>
-        <div
-          ref={(el) => {
-            itemNodeRefs.current[item.id] = el;
-          }}
-        >
-          <SlashCommandCard
-            text={item.text}
-            onPrefillComposer={onEditUserMessage}
-            onQuickCommand={onQuickCommand}
-            onOpenWorkflowPane={onOpenWorkflowPane}
-            onOpenWorkflowStudio={onOpenWorkflowStudio}
-            onOpenDiffTab={onOpenDiffTab}
-          />
-        </div>
-      </TimelineItemBoundary>
-    );
-  };
+  const toggleCompactExpanded = useCallback((id: string) => {
+    setExpandedCompactIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  }, []);
 
   const latestRunningTool = useMemo(() => {
     for (let i = timeline.length - 1; i >= 0; i -= 1) {
@@ -736,6 +344,35 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
     return null;
   }, [timeline, subagents]);
 
+  const renderEntry = (entry: GroupedTimelineEntry, entryIdx: number) => (
+    <MessageEntryRenderer
+      key={getEntryId(entry)}
+      entry={entry}
+      entryIdx={entryIdx}
+      totalEntries={groupedTimeline.length}
+      timeline={timeline}
+      timelineIndexById={timelineIndexById}
+      busy={busy}
+      highlightedItemId={highlightedItemId}
+      expandedCompactIds={expandedCompactIds}
+      pendingApprovalCallIds={pendingApprovalCallIds}
+      subagents={subagents}
+      registerItemNode={registerItemNode}
+      onToggleCompactExpanded={toggleCompactExpanded}
+      onSend={onSend}
+      onRetry={onRetry}
+      onEditUserMessage={onEditUserMessage}
+      onQuickCommand={onQuickCommand}
+      onOpenDiffTab={onOpenDiffTab}
+      onOpenFileTab={onOpenFileTab}
+      onOpenWorkflowPane={onOpenWorkflowPane}
+      onOpenWorkflowStudio={onOpenWorkflowStudio}
+      onResolveApproval={onResolveApproval}
+      onResolveQuestion={onResolveQuestion}
+      onResolvePlan={onResolvePlan}
+    />
+  );
+
   return (
     <>
       <div
@@ -750,13 +387,11 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
           const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
           setIsNearBottom(dist < 120);
 
-          if (useVirtual) {
-            if (scrollRafRef.current === null) {
-              scrollRafRef.current = requestAnimationFrame(() => {
-                scrollRafRef.current = null;
-                if (scrollBoxRef.current) setScrollTop(scrollBoxRef.current.scrollTop);
-              });
-            }
+          if (useVirtual && scrollRafRef.current === null) {
+            scrollRafRef.current = requestAnimationFrame(() => {
+              scrollRafRef.current = null;
+              if (scrollBoxRef.current) setScrollTop(scrollBoxRef.current.scrollTop);
+            });
           }
 
           let current: string | null = null;
@@ -765,9 +400,7 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
           } else {
             for (const u of userTurns) {
               const node = itemNodeRefs.current[u.id];
-              if (node && node.offsetTop <= el.scrollTop + 140) {
-                current = u.id;
-              }
+              if (node && node.offsetTop <= el.scrollTop + 140) current = u.id;
             }
           }
           if (current !== activeTurnId) setActiveTurnId(current);
@@ -842,219 +475,31 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
         </div>
       </div>
 
-      {/* Top-Right Long-Conversation Navigation (Turn Outline + Ctrl+F In-Session Search) */}
-      {(userTurns.length >= 2 || searchOpen) && (
-        <div className="pointer-events-auto absolute right-4 top-16 z-30 flex items-center gap-1.5">
-          {searchOpen ? (
-            <div className="flex items-center gap-1.5 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2.5 py-1 shadow-[var(--dc-shadow-overlay)]">
-              <Search className="h-3.5 w-3.5 shrink-0 text-[var(--dc-muted)]" />
-              <input
-                ref={searchInputRef}
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  setSearchCursor(0);
-                }}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing || (e.nativeEvent as KeyboardEvent).keyCode === 229) return;
-                  if (e.key === "Enter" && searchMatches.length > 0) {
-                    e.preventDefault();
-                    const next = e.shiftKey
-                      ? (searchCursor - 1 + searchMatches.length) % searchMatches.length
-                      : (searchCursor + 1) % searchMatches.length;
-                    setSearchCursor(next);
-                    const hit = searchMatches[next];
-                    if (hit) jumpToEntry(hit.entryIdx, hit.itemId);
-                  } else if (e.key === "Escape") {
-                    setSearchOpen(false);
-                    setSearchQuery("");
-                  }
-                }}
-                placeholder="搜索本会话内容..."
-                className="w-40 bg-transparent text-[12px] text-[var(--dc-text)] outline-none placeholder:text-[var(--dc-muted)]"
-              />
-              {searchQuery.trim() && (
-                <span className="font-mono text-[11px] tabular-nums text-[var(--dc-muted)]">
-                  {searchMatches.length > 0 ? `${searchCursor + 1}/${searchMatches.length}` : "0/0"}
-                </span>
-              )}
-              <button
-                type="button"
-                disabled={searchMatches.length === 0}
-                title="上一个匹配 (Shift+Enter)"
-                onClick={() => {
-                  if (searchMatches.length === 0) return;
-                  const next = (searchCursor - 1 + searchMatches.length) % searchMatches.length;
-                  setSearchCursor(next);
-                  jumpToEntry(searchMatches[next].entryIdx, searchMatches[next].itemId);
-                }}
-                className="rounded p-0.5 text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] disabled:opacity-35 cursor-pointer"
-              >
-                <ChevronUp className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                disabled={searchMatches.length === 0}
-                title="下一个匹配 (Enter)"
-                onClick={() => {
-                  if (searchMatches.length === 0) return;
-                  const next = (searchCursor + 1) % searchMatches.length;
-                  setSearchCursor(next);
-                  jumpToEntry(searchMatches[next].entryIdx, searchMatches[next].itemId);
-                }}
-                className="rounded p-0.5 text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] disabled:opacity-35 cursor-pointer"
-              >
-                <ChevronDown className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                title="关闭搜索 (Esc)"
-                onClick={() => {
-                  setSearchOpen(false);
-                  setSearchQuery("");
-                }}
-                className="rounded p-0.5 text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setSearchOpen(true);
-                requestAnimationFrame(() => searchInputRef.current?.focus());
-              }}
-              title="搜索本会话内容 (Ctrl+F)"
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)]/90 px-2 text-[11.5px] text-[var(--dc-text-2)] shadow-[var(--dc-shadow-sm)] backdrop-blur-xs hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
-            >
-              <Search className="h-3 w-3" />
-            </button>
-          )}
-
-          {userTurns.length >= 2 && (
-            <Popover open={outlineOpen} onOpenChange={setOutlineOpen}>
-              <PopoverTrigger asChild>
-                <button
-                  type="button"
-                  title="对话轮次目录（快速跳转）"
-                  className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)]/90 px-2.5 text-[11.5px] font-medium text-[var(--dc-text-2)] shadow-[var(--dc-shadow-sm)] backdrop-blur-xs hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer outline-none"
-                >
-                  <ListTree className="h-3.5 w-3.5 text-[var(--dc-muted)]" />
-                  <span className="tabular-nums">{userTurns.length} 轮</span>
-                </button>
-              </PopoverTrigger>
-              <PopoverContent align="end" side="bottom" sideOffset={6} className="w-76 p-0 overflow-hidden">
-                <div className="border-b border-[var(--dc-border)] px-3 py-2">
-                  <div className="flex items-center gap-1.5 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-2 py-1">
-                    <Search className="h-3 w-3 shrink-0 text-[var(--dc-muted)]" />
-                    <input
-                      value={outlineFilter}
-                      onChange={(e) => setOutlineFilter(e.target.value)}
-                      placeholder={`筛选 ${userTurns.length} 轮提问...`}
-                      className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--dc-text)] outline-none placeholder:text-[var(--dc-muted)]"
-                    />
-                    {outlineFilter && (
-                      <button
-                        type="button"
-                        onClick={() => setOutlineFilter("")}
-                        className="text-[var(--dc-muted)] hover:text-[var(--dc-text)] cursor-pointer"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <div className="max-h-72 overflow-y-auto p-1.5 space-y-0.5">
-                  {outlineOpen && userTurns
-                    .map((u, idx) => ({ u, idx }))
-                    .filter(
-                      ({ u }) =>
-                        !outlineFilter.trim() ||
-                        u.text.toLowerCase().includes(outlineFilter.trim().toLowerCase()),
-                    )
-                    .map(({ u, idx }) => {
-                      const isCur = activeTurnId ? activeTurnId === u.id : idx === userTurns.length - 1;
-                      const preview = u.text.replace(/\s+/g, " ").trim();
-                      return (
-                        <button
-                          key={u.id}
-                          type="button"
-                          onClick={() => {
-                            const eIdx = entryIndexByUserId.get(u.id);
-                            if (eIdx !== undefined) jumpToEntry(eIdx, u.id);
-                            setActiveTurnId(u.id);
-                            setOutlineOpen(false);
-                          }}
-                          className={`flex w-full items-start gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] transition-colors cursor-pointer ${
-                            isCur
-                              ? "bg-[var(--dc-brand-soft)] font-medium text-[var(--dc-brand-ink)]"
-                              : "text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
-                          }`}
-                        >
-                          <span className="shrink-0 font-mono text-[10.5px] tabular-nums opacity-70 pt-0.5">
-                            #{idx + 1}
-                          </span>
-                          <span className="min-w-0 flex-1 line-clamp-2 leading-snug">{preview}</span>
-                        </button>
-                      );
-                    })}
-                </div>
-              </PopoverContent>
-            </Popover>
-          )}
-        </div>
-      )}
-
-      {/* Left-Edge Fine Conversation Turn Tick Rail (cc-haha style) */}
-      {useMemo(() => userTurns.length >= 2 && (
-        <div className="pointer-events-auto absolute left-1.5 top-1/2 z-20 -translate-y-1/2 flex flex-col items-start gap-1.5 py-2">
-          {userTurns.map((u, idx) => {
-            const isCur = activeTurnId ? activeTurnId === u.id : idx === userTurns.length - 1;
-            const preview = u.text.replace(/\s+/g, " ").slice(0, 28);
-            return (
-              <button
-                key={u.id}
-                onClick={() => {
-                  const eIdx = entryIndexByUserId.get(u.id);
-                  if (eIdx !== undefined) jumpToEntry(eIdx, u.id);
-                  setActiveTurnId(u.id);
-                }}
-                title={`#${idx + 1} ${preview}`}
-                className="group relative flex h-2 items-center justify-start pr-3 cursor-pointer"
-              >
-                <span className="pointer-events-none absolute left-5 hidden whitespace-nowrap rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2.5 py-1 text-[11.5px] text-[var(--dc-text-2)] shadow-[var(--dc-shadow-md)] group-hover:block">
-                  {preview}
-                  {u.text.length > 28 ? "…" : ""}
-                </span>
-                <span
-                  className={`block h-[1.5px] rounded-full transition-all ${
-                    isCur
-                      ? "w-3 bg-[var(--dc-brand)]"
-                      : "w-1.5 bg-[var(--dc-border-strong)] group-hover:w-3 group-hover:bg-[var(--dc-muted)]"
-                  }`}
-                />
-              </button>
-            );
-          })}
-        </div>
-      ), [userTurns, activeTurnId, entryIndexByUserId, jumpToEntry])}
-
-      {/* Floating Jump-to-Latest Pill */}
-      {!isNearBottom && (
-        <button
-          type="button"
-          onClick={() => {
-            const el = scrollBoxRef.current;
-            if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-            setIsNearBottom(true);
-          }}
-          className="absolute bottom-36 right-6 z-30 inline-flex items-center gap-1.5 rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--dc-text)] shadow-[0_4px_16px_rgba(0,0,0,0.08)] hover:bg-[var(--dc-surface-2)] transition-all cursor-pointer"
-        >
-          <ArrowDown className="h-3.5 w-3.5" />
-          <span>回到最新</span>
-        </button>
-      )}
+      <MessageNavigationOverlays
+        userTurns={userTurns}
+        activeTurnId={activeTurnId}
+        entryIndexByUserId={entryIndexByUserId}
+        searchOpen={searchOpen}
+        searchQuery={searchQuery}
+        searchCursor={searchCursor}
+        searchMatches={searchMatches}
+        searchInputRef={searchInputRef}
+        outlineOpen={outlineOpen}
+        outlineFilter={outlineFilter}
+        isNearBottom={isNearBottom}
+        onSetSearchOpen={setSearchOpen}
+        onSetSearchQuery={setSearchQuery}
+        onSetSearchCursor={setSearchCursor}
+        onSetOutlineOpen={setOutlineOpen}
+        onSetOutlineFilter={setOutlineFilter}
+        onSetActiveTurnId={setActiveTurnId}
+        onJumpToEntry={jumpToEntry}
+        onScrollToBottom={() => {
+          const el = scrollBoxRef.current;
+          if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+          setIsNearBottom(true);
+        }}
+      />
     </>
   );
 };
