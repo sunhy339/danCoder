@@ -228,34 +228,23 @@ export const DeliverablePreviewPane: React.FC<DeliverablePreviewPaneProps> = ({
     <div className="flex h-full flex-col bg-[var(--dc-bg)]">
       {/* Header + Deliverable Quick Switcher */}
       <div className="shrink-0 border-b border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-2">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--dc-text)]">
-            <Layers className="h-3.5 w-3.5 text-[var(--dc-brand)]" />
-            <span>成果实时预览</span>
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[12px] font-medium text-[var(--dc-text)]">
+            <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--dc-brand)]" />
+            <span>成果预览</span>
             <span className="rounded-full bg-[var(--dc-surface-2)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--dc-muted)]">
               {items.length}
             </span>
           </div>
-          <div className="flex items-center gap-1">
-            {items.length > 5 && (
-              <div className="flex items-center gap-1 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-2 py-0.5">
-                <Search className="h-3 w-3 text-[var(--dc-subtle)]" />
-                <input
-                  value={filter}
-                  onChange={(e) => setFilter(e.target.value)}
-                  placeholder="筛选文档/原型..."
-                  className="w-24 bg-transparent text-[11px] text-[var(--dc-text)] outline-none placeholder:text-[var(--dc-subtle)]"
-                />
-              </div>
-            )}
+          <div className="flex shrink-0 items-center gap-1">
             {activeItem && activeItem.kind !== "pdf" && (
               <button
                 type="button"
                 onClick={() => setViewMode((m) => (m === "preview" ? "source" : "preview"))}
                 title={viewMode === "preview" ? "查看源码" : "切回实时预览"}
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2 py-1 text-[11px] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2 py-1 text-[11px] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer"
               >
-                {viewMode === "preview" ? <Code2 className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+                {viewMode === "preview" ? <Code2 className="h-3 w-3 shrink-0" /> : <Eye className="h-3 w-3 shrink-0" />}
                 <span>{viewMode === "preview" ? "源码" : "预览"}</span>
               </button>
             )}
@@ -264,9 +253,9 @@ export const DeliverablePreviewPane: React.FC<DeliverablePreviewPaneProps> = ({
                 type="button"
                 onClick={() => onOpenFileTab(activeItem.path)}
                 title="在文件标签页中编辑"
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2 py-1 text-[11px] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface)] px-2 py-1 text-[11px] text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] cursor-pointer"
               >
-                <Pencil className="h-3 w-3" />
+                <Pencil className="h-3 w-3 shrink-0" />
                 <span>编辑</span>
               </button>
             )}
@@ -274,12 +263,24 @@ export const DeliverablePreviewPane: React.FC<DeliverablePreviewPaneProps> = ({
               type="button"
               onClick={handleManualRefresh}
               title="重新扫描工作区成果"
-              className="rounded-lg p-1 text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
+              className="shrink-0 rounded-lg p-1 text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loadingList ? "animate-spin" : ""}`} />
             </button>
           </div>
         </div>
+
+        {items.length > 5 && (
+          <div className="mt-1.5 flex items-center gap-1.5 rounded-lg border border-[var(--dc-border)] bg-[var(--dc-surface-2)] px-2 py-1">
+            <Search className="h-3 w-3 shrink-0 text-[var(--dc-subtle)]" />
+            <input
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder="筛选文档、Mermaid 图或 HTML 原型..."
+              className="w-full bg-transparent text-[11px] text-[var(--dc-text)] outline-none placeholder:text-[var(--dc-subtle)]"
+            />
+          </div>
+        )}
 
         {/* Deliverable Pills Strip */}
         {filteredItems.length > 0 && (
