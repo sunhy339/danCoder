@@ -1,25 +1,41 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import type { ImageAttachment } from "../contracts/types.js";
 import { proxyFetch } from "../core/proxyFetch.js";
 import {
   buildFeishuApprovalCard,
   buildFeishuCard,
+  buildFeishuHelpCard,
+  buildFeishuProgressCard,
   buildFeishuReplyCardForCommand,
+  buildFeishuStatusCard,
+  buildFeishuWorkspacesCard,
   type FeishuInteractiveCard,
 } from "./feishuCardBuilder.js";
 import {
+  bufferOrStreamToImageAttachment,
+  buildTelegramApprovalKeyboard,
+  buildTelegramWorkspacesKeyboard,
   DEFAULT_IM_CONFIG,
   generateShortApprovalCode,
   getImConfigPath,
+  ImChatMemory,
   ImMessageBuffer,
   maskSecret,
   parseImApprovalReply,
+  shouldHandleImGroupMessage,
   type ImBotCallbacks,
   type ImBotConfig,
   type ImLogEntry,
   type ImStatusSnapshot,
 } from "./imBotHelpers.js";
+
+import {
+  postDingTalkWebhook,
+  postFeishuWebhook,
+  postWeComWebhook,
+} from "./imWebhookSender.js";
 
 export {
   generateShortApprovalCode,
@@ -55,6 +71,7 @@ export class ImBotManager {
   private pendingRelayByCode = new Map<string, { callId: string; toolName: string; summary: string }>();
   private relayCodeByCallId = new Map<string, string>();
   private messageBuffer = new ImMessageBuffer(1200);
+  private chatMemory = new ImChatMemory(24);
 
   constructor(private readonly callbacks: ImBotCallbacks) {
     this.config = this.loadConfig();
@@ -234,20 +251,72 @@ export class ImBotManager {
         }
       };
 
-      const replyCard = async (messageId: string, card: FeishuInteractiveCard, fallbackText: string) => {
+      const replyCard = async (messageId: string, card: FeishuInteractiveCard, fallbackText: string): Promise<string | null> => {
         try {
-          await client.im.v1.message.reply({
+          const resp = (await client.im.v1.message.reply({
             path: { message_id: messageId },
             data: { msg_type: "interactive", content: JSON.stringify(card) },
-          });
+          })) as { data?: { message_id?: string } };
+          return resp?.data?.message_id ?? null;
         } catch {
           await replyText(messageId, fallbackText);
+          return null;
+        }
+      };
+
+      const patchCard = async (cardMessageId: string | null, card: FeishuInteractiveCard): Promise<void> => {
+        if (!cardMessageId) return;
+        try {
+          await client.im.v1.message.patch({
+            path: { message_id: cardMessageId },
+            data: { content: JSON.stringify(card) },
+          });
+        } catch {
+          // ignore transient rate limits
         }
       };
 
       const dispatcher = new lark.EventDispatcher({}).register({
+        "card.action.trigger": async (data: {
+          operator?: { open_id?: string };
+          context?: { open_chat_id?: string };
+          action?: { value?: Record<string, string> };
+        }) => {
+          const openId = data?.operator?.open_id || "";
+          const chatId = data?.context?.open_chat_id || "";
+          const val = data?.action?.value ?? {};
+          if (!this.isFeishuAllowed(chatId, openId)) {
+            return { toast: { type: "error", content: "未授权操作" } };
+          }
+          if (chatId) this.activeFeishuChatId = chatId;
+          const chatKey = `feishu:${chatId || openId}`;
+          if (val.kind === "approval" && val.code && (val.behavior === "allow" || val.behavior === "deny")) {
+            const entry = this.pendingRelayByCode.get(val.code);
+            const res = this.tryHandleApprovalReply(`${val.behavior === "allow" ? "yes" : "no"} ${val.code}`, "feishu");
+            const card = entry
+              ? buildFeishuApprovalCard({ toolName: entry.toolName, summary: entry.summary, code: val.code, resolved: val.behavior })
+              : buildFeishuCard({ title: "权限审批", markdown: res.matched ? res.reply : "审批已处理", template: "grey" });
+            return { toast: { type: "success", content: res.matched ? res.reply : "已处理" }, card: { type: "raw", data: card } };
+          }
+          if (val.kind === "switch_ws" && val.target && this.callbacks.switchWorkspace) {
+            const msg = await this.callbacks.switchWorkspace(val.target);
+            const wsCard = buildFeishuWorkspacesCard(this.callbacks.listWorkspacesText?.() ?? msg, this.callbacks.listWorkspaces?.());
+            return { toast: { type: "success", content: msg.slice(0, 60) }, card: { type: "raw", data: wsCard } };
+          }
+          if (val.kind === "cmd" && val.cmd) {
+            if (val.cmd === "/status") return { card: { type: "raw", data: buildFeishuStatusCard(this.callbacks.getStatusText()) } };
+            if (val.cmd === "/ws") return { card: { type: "raw", data: buildFeishuWorkspacesCard(this.callbacks.listWorkspacesText?.() ?? "", this.callbacks.listWorkspaces?.()) } };
+            if (val.cmd === "/help") return { card: { type: "raw", data: buildFeishuHelpCard() } };
+            if (val.cmd === "/new") {
+              this.chatMemory.clear(chatKey);
+              const sid = await this.callbacks.startNewSession();
+              return { toast: { type: "success", content: "已清空多轮记忆并新建会话" }, card: { type: "raw", data: buildFeishuCard({ title: "已开启新会话", markdown: `会话 ID：\`${sid}\`\n多轮上下文记忆已重置。`, template: "grey" }) } };
+            }
+          }
+          return { toast: { type: "info", content: "已收到交互" } };
+        },
         "im.message.receive_v1": async (data: {
-          message?: { message_id?: string; chat_id?: string; message_type?: string; content?: string };
+          message?: { message_id?: string; chat_id?: string; chat_type?: string; message_type?: string; content?: string; mentions?: Array<{ key?: string }> };
           sender?: { sender_id?: { open_id?: string } };
         }) => {
           const msg = data?.message;
@@ -260,16 +329,23 @@ export class ImBotManager {
             const first = this.feishuSeenMsgIds.values().next().value;
             if (first) this.feishuSeenMsgIds.delete(first);
           }
-          if (msg.message_type !== "text" || !msg.content) return;
+          if (!msg.content || (msg.message_type !== "text" && msg.message_type !== "image")) return;
           let text = "";
+          let imageKey = "";
           try {
-            const parsed = JSON.parse(msg.content) as { text?: string };
-            text = String(parsed.text ?? "").replace(/@_user_\d+\s*/g, "").trim();
+            const parsed = JSON.parse(msg.content) as { text?: string; image_key?: string };
+            if (msg.message_type === "image") {
+              imageKey = String(parsed.image_key ?? "").trim();
+              text = "请分析这张图片的内容，并指出关键信息或问题。";
+            } else {
+              text = String(parsed.text ?? "").replace(/@_user_\d+\s*/g, "").trim();
+            }
           } catch {
             return;
           }
-          if (!text) return;
-          this.pushLog("feishu", "in", text);
+          if (!text && !imageKey) return;
+          if (!shouldHandleImGroupMessage({ isGroup: msg.chat_type === "group", text, mentionedBot: Boolean(msg.mentions?.length) })) return;
+          this.pushLog("feishu", "in", imageKey ? `[图片] ${text}` : text);
 
           if (!this.isFeishuAllowed(chatId, openId)) {
             void replyText(
@@ -280,35 +356,69 @@ export class ImBotManager {
             return;
           }
           if (chatId) this.activeFeishuChatId = chatId;
+          const chatKey = `feishu:${chatId || openId || msgId}`;
 
           void (async () => {
             try {
-              const handled = await this.handleCommonImCommand(text, "feishu", async (reply) => {
+              let images: ImageAttachment[] | undefined;
+              if (imageKey) {
+                const rawRes = await client.im.v1.messageResource.get({ path: { message_id: msgId, file_key: imageKey }, params: { type: "image" } }).catch(() => null);
+                const att = await bufferOrStreamToImageAttachment(rawRes, `feishu-${imageKey}.png`);
+                if (att) images = [att];
+              }
+              const isAgentCmd = text.startsWith("/agent ");
+              const startedAt = Date.now();
+              let progressId: string | null = null;
+              let lastPatchAt = 0;
+              const pushProgress = (stage: string, partial?: string) => {
+                const now = Date.now();
+                if (!progressId || now - lastPatchAt < 1400) return;
+                lastPatchAt = now;
+                void patchCard(progressId, buildFeishuProgressCard({ stage, partial, elapsedSec: Math.round((now - startedAt) / 1000), isAgent: isAgentCmd }));
+              };
+              const sendFinal = async (reply: string, cmdForCard: string) => {
                 if (reply.length <= 3200) {
-                  await replyCard(msgId, buildFeishuReplyCardForCommand(text, reply), reply);
+                  const card = buildFeishuReplyCardForCommand(cmdForCard, reply, this.callbacks.listWorkspaces?.());
+                  if (progressId) await patchCard(progressId, card);
+                  else await replyCard(msgId, card, reply);
                 } else {
+                  if (progressId) await patchCard(progressId, buildFeishuCard({ title: "DanCoder", markdown: `${reply.slice(0, 3100)}\n\n…（完整内容见下方补充消息）`, template: "wathet" }));
                   await replyText(msgId, reply);
                 }
+              };
+
+              if (isAgentCmd) {
+                progressId = await replyCard(msgId, buildFeishuProgressCard({ stage: "已接收任务，正在启动执行...", isAgent: true }), "⏳ 正在执行任务...");
+              }
+              const handled = await this.handleCommonImCommand(text, "feishu", (reply) => sendFinal(reply, text), {
+                chatKey,
+                images,
+                onAgentProgress: (stage) => pushProgress(stage),
               });
               if (handled) return;
-              const bucketKey = `feishu:${chatId || openId || msgId}`;
-              this.messageBuffer.push(bucketKey, text, (merged) => {
-                void (async () => {
-                  try {
-                    const reply = await this.callbacks.runPromptAndGetReply(merged);
-                    if (reply.length <= 3200) {
-                      await replyCard(msgId, buildFeishuCard({ title: "DanCoder", markdown: reply, template: "wathet" }), reply);
-                    } else {
-                      await replyText(msgId, reply);
-                    }
-                    this.pushLog("feishu", "out", `已回复飞书消息 (${reply.length} 字)`);
-                  } catch (err) {
-                    const errMsg = (err as Error).message || String(err);
-                    this.pushLog("feishu", "error", `回复失败: ${errMsg}`);
-                    await replyText(msgId, `执行失败: ${errMsg}`).catch(() => {});
-                  }
-                })();
-              });
+
+              const runChatTurn = async (promptText: string) => {
+                try {
+                  progressId = await replyCard(msgId, buildFeishuProgressCard({ stage: images ? "正在解析图片并思考..." : "正在思考..." }), "⏳ 正在思考...");
+                  const history = this.chatMemory.getHistory(chatKey);
+                  const reply = await this.callbacks.runPromptAndGetReply(promptText, {
+                    history,
+                    images,
+                    onTextDelta: (acc) => pushProgress("正在生成回复...", acc),
+                  });
+                  this.chatMemory.recordTurn(chatKey, promptText, reply);
+                  await sendFinal(reply, "");
+                  this.pushLog("feishu", "out", `已回复飞书消息 (${reply.length} 字)`);
+                } catch (err) {
+                  const errMsg = (err as Error).message || String(err);
+                  this.pushLog("feishu", "error", `回复失败: ${errMsg}`);
+                  const errCard = buildFeishuCard({ title: "执行失败", markdown: errMsg, template: "red" });
+                  if (progressId) await patchCard(progressId, errCard);
+                  else await replyText(msgId, `执行失败: ${errMsg}`).catch(() => {});
+                }
+              };
+              if (images) await runChatTurn(text);
+              else this.messageBuffer.push(chatKey, text, (merged) => { void runChatTurn(merged); });
             } catch (err) {
               const errMsg = (err as Error).message || String(err);
               this.pushLog("feishu", "error", `回复失败: ${errMsg}`);
@@ -474,18 +584,49 @@ export class ImBotManager {
     });
   }
 
-  private async sendTelegramText(chatId: string | number, text: string): Promise<void> {
+  private async sendTelegramText(
+    chatId: string | number,
+    text: string,
+    replyMarkup?: Record<string, unknown>,
+  ): Promise<number | null> {
     const chunks: string[] = [];
     const clean = text.trim() || "(空回复)";
     for (let i = 0; i < clean.length; i += 3800) {
       chunks.push(clean.slice(i, i + 3800));
     }
-    for (const chunk of chunks) {
-      await this.tgCall("sendMessage", {
+    let firstMsgId: number | null = null;
+    for (let i = 0; i < chunks.length; i++) {
+      const r = await this.tgCall<{ message_id?: number }>("sendMessage", {
         chat_id: chatId,
-        text: chunk,
+        text: chunks[i],
+        ...(i === chunks.length - 1 && replyMarkup ? { reply_markup: replyMarkup } : {}),
       });
+      if (firstMsgId === null && r.result?.message_id) firstMsgId = r.result.message_id;
     }
+    return firstMsgId;
+  }
+
+  private async editTelegramText(chatId: string | number, messageId: number | null, text: string): Promise<void> {
+    if (!messageId) return;
+    await this.tgCall("editMessageText", {
+      chat_id: chatId,
+      message_id: messageId,
+      text: (text.trim() || "(空回复)").slice(0, 3900),
+    }).catch(() => {});
+  }
+
+  private async downloadTelegramPhoto(fileId: string): Promise<ImageAttachment | null> {
+    const fileRes = await this.tgCall<{ file_path?: string }>("getFile", { file_id: fileId });
+    const filePath = fileRes.result?.file_path;
+    if (!filePath) return null;
+    const token = this.config.telegram.botToken.trim();
+    const res = await proxyFetch(
+      `https://api.telegram.org/file/bot${token}/${filePath}`,
+      { signal: AbortSignal.timeout(15_000) },
+      this.getTelegramProxy(),
+    );
+    if (!res.ok) return null;
+    return bufferOrStreamToImageAttachment(await res.arrayBuffer(), `tg-${fileId}.jpg`, "image/jpeg");
   }
 
   private async pollTelegramLoop(pollGen: number): Promise<void> {
@@ -496,11 +637,19 @@ export class ImBotManager {
         const res = await this.tgCall<
           Array<{
             update_id: number;
-            message?: { chat?: { id: number }; text?: string; from?: { username?: string } };
+            callback_query?: { id: string; data?: string; message?: { message_id: number; chat?: { id: number } } };
+            message?: {
+              chat?: { id: number; type?: string };
+              text?: string;
+              caption?: string;
+              photo?: Array<{ file_id: string }>;
+              reply_to_message?: { from?: { username?: string } };
+              from?: { username?: string };
+            };
           }>
         >(
           "getUpdates",
-          { offset: this.telegramOffset, timeout: 25, allowed_updates: ["message"] },
+          { offset: this.telegramOffset, timeout: 25, allowed_updates: ["message", "callback_query"] },
           ac.signal,
           40_000,
         );
@@ -513,19 +662,32 @@ export class ImBotManager {
         this.telegramLastError = null;
         for (const upd of res.result ?? []) {
           this.telegramOffset = Math.max(this.telegramOffset, upd.update_id + 1);
+          if (upd.callback_query) {
+            void this.handleTelegramCallback(upd.callback_query);
+            continue;
+          }
           const msg = upd.message;
           const chatId = msg?.chat?.id;
-          const text = msg?.text?.trim();
+          const photo = msg?.photo?.[msg.photo.length - 1];
+          const rawText = (msg?.text ?? msg?.caption ?? "").trim();
+          const text = rawText || (photo ? "请分析这张图片的内容，并指出关键信息或问题。" : "");
           if (!chatId || !text) continue;
-
+          const isGroup = msg?.chat?.type === "group" || msg?.chat?.type === "supergroup";
+          const botTag = this.telegramBotUsername ? `@${this.telegramBotUsername.toLowerCase()}` : "";
+          const mentionedBot = Boolean(botTag && rawText.toLowerCase().includes(botTag));
+          const isReplyToBot = Boolean(
+            this.telegramBotUsername &&
+            msg?.reply_to_message?.from?.username?.toLowerCase() === this.telegramBotUsername.toLowerCase(),
+          );
+          if (!shouldHandleImGroupMessage({ isGroup, text, mentionedBot, isReplyToBot })) continue;
+          const cleanText = botTag ? text.replace(new RegExp(`@${this.telegramBotUsername}\\b`, "gi"), "").trim() : text;
           if (!this.isChatAllowed(String(chatId))) {
             this.pushLog("telegram", "info", `已拦截未授权 Chat ID: ${chatId}`);
             await this.sendTelegramText(chatId, `未授权的 Chat ID (${chatId})，请在 DanCoder 设置 → IM 接入中将其加入白名单。`);
             continue;
           }
-
-          this.pushLog("telegram", "in", `[${chatId}] ${text}`);
-          void this.handleTelegramMessage(chatId, text);
+          this.pushLog("telegram", "in", `[${chatId}] ${photo ? "[图片] " : ""}${cleanText}`);
+          void this.handleTelegramMessage(chatId, cleanText, photo?.file_id);
         }
       } catch (err) {
         if (!this.telegramRunning) break;
@@ -539,17 +701,49 @@ export class ImBotManager {
     }
   }
 
+  private async handleTelegramCallback(cb: { id: string; data?: string; message?: { message_id: number; chat?: { id: number } } }): Promise<void> {
+    const chatId = cb.message?.chat?.id;
+    const msgId = cb.message?.message_id ?? null;
+    if (!chatId || !this.isChatAllowed(String(chatId))) {
+      await this.tgCall("answerCallbackQuery", { callback_query_id: cb.id, text: "未授权操作" }).catch(() => {});
+      return;
+    }
+    const data = cb.data ?? "";
+    if (data.startsWith("approval:")) {
+      const [, behavior, code] = data.split(":");
+      const res = this.tryHandleApprovalReply(`${behavior === "allow" ? "yes" : "no"} ${code}`, "telegram");
+      const msg = res.matched ? res.reply : "审批已处理";
+      await this.tgCall("answerCallbackQuery", { callback_query_id: cb.id, text: msg.slice(0, 120) }).catch(() => {});
+      await this.editTelegramText(chatId, msgId, msg);
+      return;
+    }
+    if (data.startsWith("ws:") && this.callbacks.switchWorkspace) {
+      const target = data.slice(3);
+      const msg = await this.callbacks.switchWorkspace(target);
+      await this.tgCall("answerCallbackQuery", { callback_query_id: cb.id, text: msg.slice(0, 120) }).catch(() => {});
+      await this.editTelegramText(chatId, msgId, msg);
+      return;
+    }
+    await this.tgCall("answerCallbackQuery", { callback_query_id: cb.id, text: "已收到" }).catch(() => {});
+  }
+
   async handleCommonImCommand(
     text: string,
     channel: "telegram" | "feishu",
     sendReply: (msg: string) => Promise<void>,
-    extraHint?: { chatId?: number; onBeforeAgent?: () => void },
+    extraHint?: {
+      chatId?: number;
+      chatKey?: string;
+      images?: ImageAttachment[];
+      onBeforeAgent?: () => void;
+      onAgentProgress?: (stage: string) => void;
+    },
   ): Promise<boolean> {
     const relayRes = this.tryHandleApprovalReply(text, channel);
     if (relayRes.matched) { await sendReply(relayRes.reply); return true; }
     if (text === "/start" || text === "/help") {
       const idLine = extraHint?.chatId !== undefined ? `你的 Chat ID: ${extraHint.chatId}\n\n` : "";
-      await sendReply(`DanCoder 远程助手已就绪。\n${idLine}可用指令：\n/status - 查看当前项目与模型状态\n/ws - 查看项目列表，或 /ws <序号/名称> 切换项目\n/agent <任务> - 在当前项目中运行完整工具链（支持远程审批）\n/new - 开启新会话\n/stop - 中断当前任务\n直接发消息将进行通用轻量对话（不访问本机文件）。`);
+      await sendReply(`DanCoder 远程助手已就绪。\n${idLine}可用指令：\n/status - 查看当前项目与模型状态\n/ws - 查看项目列表，或 /ws <序号/名称> 切换项目\n/agent <任务> - 在当前项目中运行完整工具链（支持远程审批与进度刷新）\n/new - 清空多轮记忆并开启新会话\n/stop - 中断当前任务\n直接发消息或图片将进行多轮通用对话（不访问本机文件）。`);
       return true;
     }
     if (text === "/status") { await sendReply(this.callbacks.getStatusText()); return true; }
@@ -567,12 +761,19 @@ export class ImBotManager {
       return true;
     }
     if (text === "/stop") { this.callbacks.interruptCurrent(); await sendReply("已发送中断信号。"); return true; }
-    if (text === "/new") { const sid = await this.callbacks.startNewSession(); await sendReply(`已新建会话: ${sid}`); return true; }
+    if (text === "/new" || text === "/clear") {
+      if (extraHint?.chatKey) this.chatMemory.clear(extraHint.chatKey);
+      const sid = await this.callbacks.startNewSession();
+      await sendReply(`已清空多轮记忆并新建会话: ${sid}`);
+      return true;
+    }
     if (text === "/agent" || text.startsWith("/agent ")) {
       const task = text.slice(6).trim();
       if (!task) { await sendReply("用法: /agent <任务描述>（将在当前选定项目中运行完整工具链与权限审批中继，可先用 /ws 切换项目）"); return true; }
       extraHint?.onBeforeAgent?.();
-      const reply = await (this.callbacks.runAgentSessionPrompt ?? this.callbacks.runPromptAndGetReply)(task);
+      const reply = this.callbacks.runAgentSessionPrompt
+        ? await this.callbacks.runAgentSessionPrompt(task, { images: extraHint?.images, onProgress: extraHint?.onAgentProgress })
+        : await this.callbacks.runPromptAndGetReply(task, { images: extraHint?.images });
       await sendReply(reply);
       this.pushLog(channel, "out", `已回复 Agent 任务 (${reply.length} 字)`);
       return true;
@@ -580,36 +781,69 @@ export class ImBotManager {
     return false;
   }
 
-  private async handleTelegramMessage(chatId: number, text: string): Promise<void> {
+  private async handleTelegramMessage(chatId: number, text: string, photoFileId?: string): Promise<void> {
     this.activeTelegramChatId = chatId;
+    const chatKey = `tg:${chatId}`;
     try {
+      const images = photoFileId ? await this.downloadTelegramPhoto(photoFileId).then((a) => (a ? [a] : undefined)) : undefined;
+      let progressMsgId: number | null = null;
+      let lastEditAt = 0;
+      const pushTgProgress = (stage: string, partial?: string) => {
+        const now = Date.now();
+        if (!progressMsgId || now - lastEditAt < 1500) return;
+        lastEditAt = now;
+        const body = partial?.trim() ? `${partial.trim().slice(-3200)}\n\n⏳ ${stage}` : `⏳ ${stage}`;
+        void this.editTelegramText(chatId, progressMsgId, body);
+      };
+      if (text.startsWith("/agent ")) {
+        progressMsgId = await this.sendTelegramText(chatId, "⏳ 已接收任务，正在执行...");
+      }
       const handled = await this.handleCommonImCommand(
         text,
         "telegram",
-        (reply) => this.sendTelegramText(chatId, reply),
+        async (reply) => {
+          if (text === "/ws" || text === "/projects") {
+            const ws = this.callbacks.listWorkspaces?.();
+            await this.sendTelegramText(chatId, reply, ws && ws.length > 0 ? buildTelegramWorkspacesKeyboard(ws) : undefined);
+          } else if (progressMsgId && reply.length <= 3800) {
+            await this.editTelegramText(chatId, progressMsgId, reply);
+          } else {
+            await this.sendTelegramText(chatId, reply);
+          }
+        },
         {
           chatId,
-          onBeforeAgent: () => {
-            void this.tgCall("sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
-          },
+          chatKey,
+          images,
+          onBeforeAgent: () => { void this.tgCall("sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {}); },
+          onAgentProgress: (stage) => pushTgProgress(stage),
         },
       );
       if (handled) return;
 
-      this.messageBuffer.push(`tg:${chatId}`, text, (merged) => {
-        void (async () => {
-          try {
-            void this.tgCall("sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
-            const reply = await this.callbacks.runPromptAndGetReply(merged);
-            await this.sendTelegramText(chatId, reply);
-            this.pushLog("telegram", "out", `[${chatId}] 已回复 (${reply.length} 字)`);
-          } catch (err) {
-            const msg = (err as Error).message || String(err);
-            this.pushLog("telegram", "error", `处理失败: ${msg}`);
-            await this.sendTelegramText(chatId, `执行失败: ${msg}`).catch(() => {});
-          }
-        })();
-      });
+      const runTgChat = async (promptText: string) => {
+        try {
+          void this.tgCall("sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
+          progressMsgId = await this.sendTelegramText(chatId, images ? "⏳ 正在解析图片并思考..." : "⏳ 正在思考...");
+          const history = this.chatMemory.getHistory(chatKey);
+          const reply = await this.callbacks.runPromptAndGetReply(promptText, {
+            history,
+            images,
+            onTextDelta: (acc) => pushTgProgress("正在生成回复...", acc),
+          });
+          this.chatMemory.recordTurn(chatKey, promptText, reply);
+          if (progressMsgId && reply.length <= 3800) await this.editTelegramText(chatId, progressMsgId, reply);
+          else await this.sendTelegramText(chatId, reply);
+          this.pushLog("telegram", "out", `[${chatId}] 已回复 (${reply.length} 字)`);
+        } catch (err) {
+          const msg = (err as Error).message || String(err);
+          this.pushLog("telegram", "error", `处理失败: ${msg}`);
+          if (progressMsgId) await this.editTelegramText(chatId, progressMsgId, `执行失败: ${msg}`);
+          else await this.sendTelegramText(chatId, `执行失败: ${msg}`).catch(() => {});
+        }
+      };
+      if (images) await runTgChat(text);
+      else this.messageBuffer.push(chatKey, text, (merged) => { void runTgChat(merged); });
     } catch (err) {
       const msg = (err as Error).message || String(err);
       this.pushLog("telegram", "error", `处理失败: ${msg}`);
@@ -618,107 +852,15 @@ export class ImBotManager {
   }
 
   async sendFeishu(title: string, body: string): Promise<{ ok: boolean; error?: string }> {
-    const url = this.config.feishu.webhookUrl.trim();
-    if (!url) return { ok: false, error: "未配置飞书 Webhook 地址" };
-    const payload: Record<string, unknown> = {
-      msg_type: "text",
-      content: { text: `${title}\n\n${body}` },
-    };
-    const secret = this.config.feishu.secret.trim();
-    if (secret) {
-      const timestamp = String(Math.floor(Date.now() / 1000));
-      const strToSign = `${timestamp}\n${secret}`;
-      const sign = crypto.createHmac("sha256", strToSign).update("").digest("base64");
-      payload.timestamp = timestamp;
-      payload.sign = sign;
-    }
-    try {
-      const res = await proxyFetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(8000),
-      });
-      const json = (await res.json().catch(() => ({}))) as { code?: number; StatusCode?: number; msg?: string };
-      const ok = res.ok && (json.code === 0 || json.StatusCode === 0 || (json.code === undefined && json.StatusCode === undefined));
-      if (!ok) {
-        const err = json.msg || `HTTP ${res.status}`;
-        this.pushLog("feishu", "error", `推送失败: ${err}`);
-        return { ok: false, error: err };
-      }
-      this.pushLog("feishu", "out", `推送成功: ${title}`);
-      return { ok: true };
-    } catch (err) {
-      const msg = (err as Error).message;
-      this.pushLog("feishu", "error", `推送异常: ${msg}`);
-      return { ok: false, error: msg };
-    }
+    return postFeishuWebhook(this.config.feishu, title, body, (c, d, s) => this.pushLog(c, d, s));
   }
 
   async sendDingTalk(title: string, body: string): Promise<{ ok: boolean; error?: string }> {
-    let url = this.config.dingtalk.webhookUrl.trim();
-    if (!url) return { ok: false, error: "未配置钉钉 Webhook 地址" };
-    const secret = this.config.dingtalk.secret.trim();
-    if (secret) {
-      const timestamp = Date.now();
-      const sign = encodeURIComponent(
-        crypto.createHmac("sha256", secret).update(`${timestamp}\n${secret}`).digest("base64"),
-      );
-      url += `${url.includes("?") ? "&" : "?"}timestamp=${timestamp}&sign=${sign}`;
-    }
-    try {
-      const res = await proxyFetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          msgtype: "markdown",
-          markdown: { title, text: `### ${title}\n\n${body}` },
-        }),
-        signal: AbortSignal.timeout(8000),
-      });
-      const json = (await res.json().catch(() => ({}))) as { errcode?: number; errmsg?: string };
-      const ok = res.ok && (json.errcode === 0 || json.errcode === undefined);
-      if (!ok) {
-        const err = json.errmsg || `HTTP ${res.status}`;
-        this.pushLog("dingtalk", "error", `推送失败: ${err}`);
-        return { ok: false, error: err };
-      }
-      this.pushLog("dingtalk", "out", `推送成功: ${title}`);
-      return { ok: true };
-    } catch (err) {
-      const msg = (err as Error).message;
-      this.pushLog("dingtalk", "error", `推送异常: ${msg}`);
-      return { ok: false, error: msg };
-    }
+    return postDingTalkWebhook(this.config.dingtalk, title, body, (c, d, s) => this.pushLog(c, d, s));
   }
 
   async sendWeCom(title: string, body: string): Promise<{ ok: boolean; error?: string }> {
-    const url = this.config.wecom.webhookUrl.trim();
-    if (!url) return { ok: false, error: "未配置企业微信 Webhook 地址" };
-    try {
-      const res = await proxyFetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          msgtype: "markdown",
-          markdown: { content: `**${title}**\n\n${body}` },
-        }),
-        signal: AbortSignal.timeout(8000),
-      });
-      const json = (await res.json().catch(() => ({}))) as { errcode?: number; errmsg?: string };
-      const ok = res.ok && (json.errcode === 0 || json.errcode === undefined);
-      if (!ok) {
-        const err = json.errmsg || `HTTP ${res.status}`;
-        this.pushLog("wecom", "error", `推送失败: ${err}`);
-        return { ok: false, error: err };
-      }
-      this.pushLog("wecom", "out", `推送成功: ${title}`);
-      return { ok: true };
-    } catch (err) {
-      const msg = (err as Error).message;
-      this.pushLog("wecom", "error", `推送异常: ${msg}`);
-      return { ok: false, error: msg };
-    }
+    return postWeComWebhook(this.config.wecom, title, body, (c, d, s) => this.pushLog(c, d, s));
   }
 
   async testChannel(
@@ -766,77 +908,38 @@ export class ImBotManager {
    * Registers a pending tool approval request for IM remote approval and pushes a short-code prompt
    * to any connected Telegram chat. Returns the generated 5-letter short code.
    */
-  relayApprovalRequest(req: {
-    callId: string;
-    toolName: string;
-    summary: string;
-    riskLevel?: string;
-  }): string {
+  relayApprovalRequest(req: { callId: string; toolName: string; summary: string; riskLevel?: string }): string {
     const existing = this.relayCodeByCallId.get(req.callId);
     if (existing) return existing;
 
     let code = generateShortApprovalCode(req.callId);
-    let salt = 0;
-    while (this.pendingRelayByCode.has(code) && salt < 10) {
-      salt += 1;
+    for (let salt = 1; this.pendingRelayByCode.has(code) && salt <= 10; salt++) {
       code = generateShortApprovalCode(`${req.callId}:${salt}`);
     }
-    this.pendingRelayByCode.set(code, {
-      callId: req.callId,
-      toolName: req.toolName,
-      summary: req.summary,
-    });
+    this.pendingRelayByCode.set(code, { callId: req.callId, toolName: req.toolName, summary: req.summary });
     this.relayCodeByCallId.set(req.callId, code);
 
     const riskTag = req.riskLevel ? ` [${req.riskLevel}]` : "";
-    const promptText =
-      `⚠️ DanCoder 权限审批请求${riskTag}\n` +
-      `工具: ${req.toolName}\n` +
-      `详情: ${req.summary.slice(0, 240)}\n\n` +
-      `回复 "yes ${code}" 允许，或 "no ${code}" 拒绝。`;
+    const promptText = `⚠️ DanCoder 权限审批请求${riskTag}\n工具: ${req.toolName}\n详情: ${req.summary.slice(0, 240)}\n\n回复 "yes ${code}" 允许，或 "no ${code}" 拒绝。`;
 
     if (this.telegramRunning && this.config.telegram.botToken) {
-      const targetChatIds = new Set<string>();
-      if (this.activeTelegramChatId !== null) {
-        targetChatIds.add(String(this.activeTelegramChatId));
-      } else {
-        for (const id of this.config.telegram.allowedChatIds.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean)) {
-          targetChatIds.add(id);
-        }
-      }
-      for (const cid of targetChatIds) {
-        void this.sendTelegramText(cid, promptText).catch(() => {});
-      }
+      const targets = this.activeTelegramChatId !== null
+        ? [String(this.activeTelegramChatId)]
+        : this.config.telegram.allowedChatIds.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
+      const tgKb = buildTelegramApprovalKeyboard(code);
+      for (const cid of new Set(targets)) void this.sendTelegramText(cid, promptText, tgKb).catch(() => {});
     }
     if (this.feishuBotRunning && this.feishuApiClient) {
-      const feishuTargets = new Set<string>();
-      if (this.activeFeishuChatId) {
-        feishuTargets.add(this.activeFeishuChatId);
-      } else {
-        for (const id of (this.config.feishuApp.allowedChatIds ?? "")
-          .split(/[\s,;]+/)
-          .map((s) => s.trim())
-          .filter((s) => s.startsWith("oc_"))) {
-          feishuTargets.add(id);
-        }
-      }
-      const approvalCard = buildFeishuApprovalCard({
-        toolName: req.toolName,
-        summary: req.summary,
-        riskLevel: req.riskLevel,
-        code,
-      });
-      for (const cid of feishuTargets) {
-        void this.sendFeishuChatCard(cid, approvalCard, promptText).catch(() => {});
-      }
+      const targets = this.activeFeishuChatId
+        ? [this.activeFeishuChatId]
+        : (this.config.feishuApp.allowedChatIds ?? "").split(/[\s,;]+/).map((s) => s.trim()).filter((s) => s.startsWith("oc_"));
+      const approvalCard = buildFeishuApprovalCard({ toolName: req.toolName, summary: req.summary, riskLevel: req.riskLevel, code });
+      for (const cid of new Set(targets)) void this.sendFeishuChatCard(cid, approvalCard, promptText).catch(() => {});
     }
     this.pushLog("system", "out", `已转发审批请求 ${req.toolName} (code=${code})`);
     return code;
   }
 
-  /**
-   * Clears a relayed approval code once resolved by local UI, abort, or another channel.
-   */
   clearRelayedApproval(callId: string): void {
     const code = this.relayCodeByCallId.get(callId);
     if (!code) return;
@@ -844,45 +947,27 @@ export class ImBotManager {
     this.pendingRelayByCode.delete(code);
   }
 
-  /**
-   * Checks whether an inbound IM message is a structured permission reply (`yes <code>` / `no <code>`)
-   * and claims the pending approval via `callbacks.resolvePendingApproval`.
-   */
   tryHandleApprovalReply(
     text: string,
     channel: "telegram" | "feishu",
   ): { matched: true; reply: string } | { matched: false } {
     const parsed = parseImApprovalReply(text);
     if (!parsed) return { matched: false };
-
     const entry = this.pendingRelayByCode.get(parsed.code);
-    if (!entry) {
-      return {
-        matched: true,
-        reply: `审批码 "${parsed.code}" 不存在或已被其他终端处理。`,
-      };
-    }
-
+    if (!entry) return { matched: true, reply: `审批码 "${parsed.code}" 不存在或已被其他终端处理。` };
     this.clearRelayedApproval(entry.callId);
     const claimed = this.callbacks.resolvePendingApproval?.(entry.callId, parsed.behavior) ?? false;
-    if (!claimed) {
-      return {
-        matched: true,
-        reply: `审批 [${entry.toolName}] (${parsed.code}) 已被其他终端处理。`,
-      };
-    }
+    if (!claimed) return { matched: true, reply: `审批 [${entry.toolName}] (${parsed.code}) 已被其他终端处理。` };
     const actionLabel = parsed.behavior === "allow" ? "已允许" : "已拒绝";
     this.pushLog(channel, "in", `远程审批 ${actionLabel}: ${entry.toolName} (${parsed.code})`);
-    return {
-      matched: true,
-      reply: `✅ ${actionLabel}工具调用: ${entry.toolName} (${parsed.code})`,
-    };
+    return { matched: true, reply: `✅ ${actionLabel}工具调用: ${entry.toolName} (${parsed.code})` };
   }
 
   dispose(): void {
     this.stopTelegram();
     this.stopFeishuBot();
     this.messageBuffer.clear();
+    this.chatMemory.clearAll();
     this.pendingRelayByCode.clear();
     this.relayCodeByCallId.clear();
   }

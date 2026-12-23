@@ -1,5 +1,6 @@
 import type {
   DanCoderConfig,
+  ImageAttachment,
   LLMProvider,
   PermissionMode,
   ProviderProtocol,
@@ -114,8 +115,13 @@ export interface ControllerSlashRouterHost {
 export async function runControllerEphemeralChat(
   config: DanCoderConfig,
   provider: LLMProvider,
-  messages: Array<{ role: "user" | "assistant"; content: string }>,
-  options?: { systemPrompt?: string; model?: string; reasoningEffort?: ReasoningEffort },
+  messages: Array<{ role: "user" | "assistant"; content: string; images?: ImageAttachment[] }>,
+  options?: {
+    systemPrompt?: string;
+    model?: string;
+    reasoningEffort?: ReasoningEffort;
+    onTextDelta?: (accumulated: string) => void;
+  },
 ): Promise<string> {
   const stablePrefix =
     options?.systemPrompt ??
@@ -125,10 +131,17 @@ export async function runControllerEphemeralChat(
     model: options?.model || config.model,
     reasoningEffort: options?.reasoningEffort || "low",
     stablePrefix,
-    messages: messages.map((m) => ({ role: m.role, content: m.content })),
+    messages: messages.map((m) => ({
+      role: m.role,
+      content: m.content,
+      ...(m.images && m.images.length > 0 ? { images: m.images } : {}),
+    })),
     tools: [],
   })) {
-    if (chunk.type === "text_delta") out += chunk.delta;
+    if (chunk.type === "text_delta") {
+      out += chunk.delta;
+      options?.onTextDelta?.(out);
+    }
   }
   return out.trim();
 }

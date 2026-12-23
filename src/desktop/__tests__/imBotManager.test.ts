@@ -4,8 +4,17 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   buildFeishuApprovalCard,
   buildFeishuHelpCard,
+  buildFeishuProgressCard,
   buildFeishuReplyCardForCommand,
+  buildFeishuWorkspacesCard,
 } from "../feishuCardBuilder.js";
+import {
+  bufferOrStreamToImageAttachment,
+  buildTelegramApprovalKeyboard,
+  buildTelegramWorkspacesKeyboard,
+  ImChatMemory,
+  shouldHandleImGroupMessage,
+} from "../imBotHelpers.js";
 import {
   generateShortApprovalCode,
   ImBotManager,
@@ -156,5 +165,37 @@ describe("ImBotManager (Webhooks HMAC Signing, Approval Relay & Burst Debounce)"
     const approvalCard = buildFeishuApprovalCard({ toolName: "run_shell", summary: "npm test", code: "abcde" });
     expect(approvalCard.header.template).toBe("orange");
     expect(JSON.stringify(approvalCard)).toContain("yes abcde");
+    expect(JSON.stringify(approvalCard)).toContain('"kind":"approval"');
+
+    const progressCard = buildFeishuProgressCard({ stage: "正在执行工具：run_shell", elapsedSec: 4, isAgent: true });
+    expect(progressCard.header.title.content).toContain("正在执行任务");
+    expect(JSON.stringify(progressCard)).toContain("run_shell");
+
+    const wsCard = buildFeishuWorkspacesCard("", [{ name: "QuickClipV2", active: true }, { name: "DanCoder", active: false }]);
+    expect(JSON.stringify(wsCard)).toContain('"kind":"switch_ws"');
+
+    // Per-chat rolling memory
+    const mem = new ImChatMemory(4);
+    mem.recordTurn("feishu:c1", "q1", "a1");
+    mem.recordTurn("feishu:c1", "q2", "a2");
+    mem.recordTurn("feishu:c1", "q3", "a3");
+    expect(mem.getHistory("feishu:c1").map((m) => m.content)).toEqual(["q2", "a2", "q3", "a3"]);
+    mem.clear("feishu:c1");
+    expect(mem.getHistory("feishu:c1")).toEqual([]);
+
+    // Group chat noise filter
+    expect(shouldHandleImGroupMessage({ isGroup: false, text: "随便聊聊", mentionedBot: false })).toBe(true);
+    expect(shouldHandleImGroupMessage({ isGroup: true, text: "同事们中午吃啥", mentionedBot: false })).toBe(false);
+    expect(shouldHandleImGroupMessage({ isGroup: true, text: "帮我看看这个报错", mentionedBot: true })).toBe(true);
+    expect(shouldHandleImGroupMessage({ isGroup: true, text: "/status", mentionedBot: false })).toBe(true);
+    expect(shouldHandleImGroupMessage({ isGroup: true, text: "yes abcde", mentionedBot: false })).toBe(true);
+
+    // Telegram keyboards & image attachment decoding
+    expect(buildTelegramApprovalKeyboard("abcde").inline_keyboard[0]?.[0]?.callback_data).toBe("approval:allow:abcde");
+    expect(buildTelegramWorkspacesKeyboard([{ name: "QuickClipV2", active: true }]).inline_keyboard[0]?.[0]?.callback_data).toBe("ws:1");
+    const pngBuf = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const img = await bufferOrStreamToImageAttachment(pngBuf, "shot.png");
+    expect(img?.mimeType).toBe("image/png");
+    expect(img?.dataUrl.startsWith("data:image/png;base64,")).toBe(true);
   });
 });

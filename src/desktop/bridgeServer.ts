@@ -172,6 +172,17 @@ export async function startDesktopBridgeServer(
       const projectName = path.basename(controller.config.workspaceRoot) || "workspace";
       return `DanCoder 运行状态\n当前项目: ${projectName}\n当前模型: ${controller.config.model}\n状态: ${controller.isRunning() ? "任务执行中" : "空闲就绪"}\n提示: 发送 /ws 可查看或切换项目，发送 /agent <任务> 可在当前项目中执行完整任务。`;
     },
+    listWorkspaces: () => {
+      const list = workspaceRegistry.list();
+      const activeNorm = path.resolve(controller.config.workspaceRoot).toLowerCase();
+      if (list.length === 0) {
+        return [{ name: path.basename(controller.config.workspaceRoot) || "workspace", active: true }];
+      }
+      return list.map((w) => ({
+        name: w.name,
+        active: path.resolve(w.path).toLowerCase() === activeNorm,
+      }));
+    },
     listWorkspacesText: () => {
       const list = workspaceRegistry.list();
       const activeNorm = path.resolve(controller.config.workspaceRoot).toLowerCase();
@@ -215,27 +226,34 @@ export async function startDesktopBridgeServer(
       broadcast({ type: "state_snapshot", state: buildStateSnapshot(), forceHydrate: true });
       return controller.getSessionId();
     },
-    runPromptAndGetReply: (prompt: string) =>
-      controller.runEphemeralChat([{ role: "user", content: prompt }], {
+    runPromptAndGetReply: (prompt, opts) => {
+      const history = (opts?.history ?? []).map((m) => ({ role: m.role, content: m.content }));
+      const messages = [...history, { role: "user" as const, content: prompt, images: opts?.images }];
+      return controller.runEphemeralChat(messages, {
+        onTextDelta: opts?.onTextDelta,
         systemPrompt: [
           "You are DanCoder, a general-purpose AI assistant responding via IM (Feishu / Telegram).",
-          "You can assist with everyday Q&A, writing, brainstorming, research, product/project planning, analysis, and software/engineering topics.",
+          "You can assist with everyday Q&A, writing, brainstorming, research, product/project planning, image analysis, and software/engineering topics.",
           "IMPORTANT: You are currently in lightweight chat mode with NO local file, shell, or workspace tools.",
           "- Never claim you can directly read/edit files or run commands in this message; if the user wants you to work on a local project, tell them to send `/agent <任务>` (and `/ws` to view or switch projects).",
           "- Never mention or expose raw local filesystem paths.",
-          "- Format replies as clean plain text without raw Markdown backticks or `**` wrappers so they read naturally in IM chat.",
-          "- Be concise, clear, and helpful.",
+          "- Be concise, clear, and well-structured.",
         ].join("\n"),
-      }),
-    runAgentSessionPrompt: async (prompt: string) => {
+      });
+    },
+    runAgentSessionPrompt: async (prompt, opts) => {
       let finalReply = "";
       const unsub = controller.eventBus.subscribe((ev) => {
-        if (ev.type === "turn_end" && typeof ev.finalText === "string" && ev.finalText.trim()) {
+        if (ev.type === "tool_start") {
+          opts?.onProgress?.(`正在执行工具：${ev.toolName}`);
+        } else if (ev.type === "thinking_delta") {
+          opts?.onProgress?.("正在深度思考与规划...");
+        } else if (ev.type === "turn_end" && typeof ev.finalText === "string" && ev.finalText.trim()) {
           finalReply = ev.finalText.trim();
         }
       });
       try {
-        await controller.submitInput(prompt);
+        await controller.submitInput(prompt, opts?.images);
         return finalReply || "任务已执行完成（无文本输出）。";
       } finally {
         unsub();

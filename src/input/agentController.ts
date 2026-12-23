@@ -439,7 +439,7 @@ export class AgentController {
   }
   getSessionTimeline(limit = 400, end?: number): Array<Record<string, unknown>> { return buildSessionTimeline(this.session.getRecords(), limit, end); }
   getQueueLength(): number { return this.turnState.steerQueue.length + this.turnState.followUpQueue.length; }
-  runEphemeralChat(messages: Array<{ role: "user" | "assistant"; content: string }>, options?: { systemPrompt?: string; model?: string; reasoningEffort?: ReasoningEffort }): Promise<string> { return runControllerEphemeralChat(this.config, this.provider, messages, options); }
+  runEphemeralChat(messages: Array<{ role: "user" | "assistant"; content: string; images?: ImageAttachment[] }>, options?: { systemPrompt?: string; model?: string; reasoningEffort?: ReasoningEffort; onTextDelta?: (accumulated: string) => void }): Promise<string> { return runControllerEphemeralChat(this.config, this.provider, messages, options); }
   cyclePermissionMode(): PermissionMode {
     const order: PermissionMode[] = ["default", "auto-edit", "plan"];
     const next = order[(order.indexOf(this.permissionGate.getMode()) + 1) % order.length];

@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import os from "node:os";
 import path from "node:path";
+import type { ImageAttachment } from "../contracts/types.js";
 
 export interface ImBotConfig {
   telegram: {
@@ -52,50 +53,48 @@ export interface ImStatusSnapshot {
   logs: ImLogEntry[];
 }
 
+export interface ImChatTurn {
+  role: "user" | "assistant";
+  content: string;
+  images?: ImageAttachment[];
+}
+
+export interface ImWorkspaceOption {
+  name: string;
+  active: boolean;
+}
+
 export interface ImBotCallbacks {
   getStatusText: () => string;
   interruptCurrent: () => void;
   startNewSession: () => string | Promise<string>;
-  runPromptAndGetReply: (prompt: string) => Promise<string>;
-  /** Optional workspace listing & switching across all IM channels (`/ws` / `/projects`). */
+  runPromptAndGetReply: (
+    prompt: string,
+    opts?: {
+      history?: ImChatTurn[];
+      images?: ImageAttachment[];
+      onTextDelta?: (accumulated: string) => void;
+    },
+  ) => Promise<string>;
+  listWorkspaces?: () => ImWorkspaceOption[];
   listWorkspacesText?: () => string;
   switchWorkspace?: (target: string) => Promise<string> | string;
-  /** Optional full Agent session runner (tools + ReAct loop + IM permission relay). Triggered via `/agent <task>`. */
-  runAgentSessionPrompt?: (prompt: string) => Promise<string>;
-  /** Optional multi-source racing hook: resolves a pending tool approval from IM. Returns true if claimed. */
+  runAgentSessionPrompt?: (
+    prompt: string,
+    opts?: {
+      images?: ImageAttachment[];
+      onProgress?: (stage: string) => void;
+    },
+  ) => Promise<string>;
   resolvePendingApproval?: (callId: string, decision: "allow" | "deny") => boolean;
 }
 
 export const DEFAULT_IM_CONFIG: ImBotConfig = {
-  telegram: {
-    enabled: false,
-    botToken: "",
-    allowedChatIds: "",
-    proxyUrl: "",
-    autoStart: true,
-  },
-  feishu: {
-    enabled: false,
-    webhookUrl: "",
-    secret: "",
-  },
-  feishuApp: {
-    enabled: false,
-    appId: "",
-    appSecret: "",
-    domain: "feishu",
-    allowedChatIds: "",
-    autoStart: true,
-  },
-  dingtalk: {
-    enabled: false,
-    webhookUrl: "",
-    secret: "",
-  },
-  wecom: {
-    enabled: false,
-    webhookUrl: "",
-  },
+  telegram: { enabled: false, botToken: "", allowedChatIds: "", proxyUrl: "", autoStart: true },
+  feishu: { enabled: false, webhookUrl: "", secret: "" },
+  feishuApp: { enabled: false, appId: "", appSecret: "", domain: "feishu", allowedChatIds: "", autoStart: true },
+  dingtalk: { enabled: false, webhookUrl: "", secret: "" },
+  wecom: { enabled: false, webhookUrl: "" },
   notifyOnTaskComplete: true,
 };
 
@@ -108,12 +107,10 @@ export function maskSecret(val: string): string {
   return `${val.slice(0, 4)}••••${val.slice(-4)}`;
 }
 
-const APPROVAL_CODE_ALPHABET = "abcdefghijkmnopqrstuvwxyz"; // 25 letters (omits 'l' to avoid 1/I confusion)
+const APPROVAL_CODE_ALPHABET = "abcdefghijkmnopqrstuvwxyz"; // 25 letters (omits 'l')
 const IM_APPROVAL_REPLY_RE = /^\s*(y|yes|approve|允许|同意|n|no|deny|拒绝)\s+([a-km-z]{5})\s*$/i;
+const IM_SLASH_CMD_RE = /^\/(?:help|start|status|ws|projects|agent|new|clear|stop)\b/i;
 
-/**
- * Generates a deterministic 5-letter lowercase phone-friendly approval code (omits 'l').
- */
 export function generateShortApprovalCode(seed: string): string {
   const hash = crypto.createHash("sha256").update(seed).digest();
   let code = "";
@@ -123,9 +120,6 @@ export function generateShortApprovalCode(seed: string): string {
   return code;
 }
 
-/**
- * Strictly parses an IM permission approval reply (`yes <5-letter-code>` or `no <5-letter-code>`).
- */
 export function parseImApprovalReply(
   text: string,
 ): { behavior: "allow" | "deny"; code: string } | null {
@@ -138,8 +132,58 @@ export function parseImApprovalReply(
 }
 
 /**
- * Debounce buffer for rapid-fire IM messages on the same chat key.
+ * Group chat noise filter:
+ * - Private chats (p2p / private) always pass.
+ * - Group chats only pass when explicitly @mentioned, replying to the bot, using a slash command,
+ *   or replying with a structured approval code.
  */
+export function shouldHandleImGroupMessage(opts: {
+  isGroup: boolean;
+  text: string;
+  mentionedBot: boolean;
+  isReplyToBot?: boolean;
+}): boolean {
+  if (!opts.isGroup) return true;
+  if (opts.mentionedBot || opts.isReplyToBot) return true;
+  const trimmed = opts.text.trim();
+  if (IM_SLASH_CMD_RE.test(trimmed)) return true;
+  if (parseImApprovalReply(trimmed)) return true;
+  return false;
+}
+
+/**
+ * Per-chat rolling multi-turn conversation memory for lightweight IM chats.
+ */
+export class ImChatMemory {
+  private sessions = new Map<string, ImChatTurn[]>();
+
+  constructor(private readonly maxMessages = 24, private readonly maxChats = 64) {}
+
+  getHistory(chatKey: string): ImChatTurn[] {
+    return [...(this.sessions.get(chatKey) ?? [])];
+  }
+
+  recordTurn(chatKey: string, userText: string, assistantText: string): void {
+    const cur = this.sessions.get(chatKey) ?? [];
+    cur.push({ role: "user", content: userText.slice(0, 4000) });
+    cur.push({ role: "assistant", content: assistantText.slice(0, 4000) });
+    if (cur.length > this.maxMessages) cur.splice(0, cur.length - this.maxMessages);
+    this.sessions.set(chatKey, cur);
+    if (this.sessions.size > this.maxChats) {
+      const oldest = this.sessions.keys().next().value;
+      if (oldest) this.sessions.delete(oldest);
+    }
+  }
+
+  clear(chatKey: string): void {
+    this.sessions.delete(chatKey);
+  }
+
+  clearAll(): void {
+    this.sessions.clear();
+  }
+}
+
 export class ImMessageBuffer {
   private buckets = new Map<string, { texts: string[]; onFlush: (merged: string) => void; timer: NodeJS.Timeout }>();
 
@@ -165,5 +209,77 @@ export class ImMessageBuffer {
   clear(): void {
     for (const b of this.buckets.values()) clearTimeout(b.timer);
     this.buckets.clear();
+  }
+}
+
+export function buildTelegramApprovalKeyboard(code: string): {
+  inline_keyboard: Array<Array<{ text: string; callback_data: string }>>;
+} {
+  return {
+    inline_keyboard: [[
+      { text: "✅ 允许执行", callback_data: `approval:allow:${code}` },
+      { text: "❌ 拒绝", callback_data: `approval:deny:${code}` },
+    ]],
+  };
+}
+
+export function buildTelegramWorkspacesKeyboard(workspaces: ImWorkspaceOption[]): {
+  inline_keyboard: Array<Array<{ text: string; callback_data: string }>>;
+} {
+  const rows: Array<Array<{ text: string; callback_data: string }>> = [];
+  const slice = workspaces.slice(0, 8);
+  for (let i = 0; i < slice.length; i += 2) {
+    const pair = slice.slice(i, i + 2).map((w, offset) => ({
+      text: `${w.active ? "✓ " : ""}${w.name.slice(0, 20)}`,
+      callback_data: `ws:${i + offset + 1}`,
+    }));
+    rows.push(pair);
+  }
+  return { inline_keyboard: rows };
+}
+
+const MAX_IM_IMAGE_BYTES = 6 * 1024 * 1024;
+
+export async function bufferOrStreamToImageAttachment(
+  source: unknown,
+  fallbackName: string,
+  mimeType = "image/png",
+): Promise<ImageAttachment | null> {
+  try {
+    let buf: Buffer | null = null;
+    if (Buffer.isBuffer(source)) {
+      buf = source;
+    } else if (source instanceof ArrayBuffer) {
+      buf = Buffer.from(source);
+    } else if (source && typeof (source as { getReadableStream?: () => NodeJS.ReadableStream }).getReadableStream === "function") {
+      const stream = (source as { getReadableStream: () => NodeJS.ReadableStream }).getReadableStream();
+      const chunks: Buffer[] = [];
+      let total = 0;
+      for await (const chunk of stream) {
+        const b = Buffer.isBuffer(chunk) ? chunk : typeof chunk === "string" ? Buffer.from(chunk) : Buffer.from(chunk as Uint8Array);
+        total += b.length;
+        if (total > MAX_IM_IMAGE_BYTES) return null;
+        chunks.push(b);
+      }
+      buf = Buffer.concat(chunks);
+    }
+    if (!buf || buf.length === 0 || buf.length > MAX_IM_IMAGE_BYTES) return null;
+    const detectedMime =
+      buf[0] === 0xff && buf[1] === 0xd8
+        ? "image/jpeg"
+        : buf[0] === 0x89 && buf[1] === 0x50
+          ? "image/png"
+          : buf[0] === 0x47 && buf[1] === 0x49
+            ? "image/gif"
+            : buf[0] === 0x52 && buf[1] === 0x49
+              ? "image/webp"
+              : mimeType;
+    return {
+      path: fallbackName,
+      mimeType: detectedMime,
+      dataUrl: `data:${detectedMime};base64,${buf.toString("base64")}`,
+    };
+  } catch {
+    return null;
   }
 }

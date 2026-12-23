@@ -521,7 +521,7 @@ export const ImSettingsSection: React.FC = () => {
           )}
         </div>
         <p className="text-[11.5px] text-zinc-400">
-          配置指引：在飞书开放平台开启「机器人」能力 → 事件与回调选择「使用长连接接收事件」→ 订阅 <code className="font-mono">im.message.receive_v1</code> 并发布版本即可。
+          配置指引：在飞书开放平台开启「机器人」能力 → 事件与回调选择「使用长连接接收事件」→ 订阅 <code className="font-mono">im.message.receive_v1</code>，并在「回调配置」订阅 <code className="font-mono">card.action.trigger</code>（支持卡片按钮一键审批与切换项目），发布版本即可。
         </p>
       </div>
 
