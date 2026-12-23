@@ -12,6 +12,7 @@ import type { SessionStore } from "./sessionStore.js";
 import type { StreamingToolRunner } from "../tools/streamingToolExecutor.js";
 import { enforceBatchToolResultBudget } from "../tools/outputGuard.js";
 import { normalizeToolArguments, resolveCanonicalToolName } from "../tools/toolCallAdapter.js";
+import { isTrackedDocumentDeliverablePath } from "./deliverableQualityGate.js";
 import { makeCommandEvidence, parseVerificationFailureMeta } from "./verificationEvidence.js";
 import {
   detectShellCodeEdits,
@@ -38,6 +39,8 @@ export interface ToolDispatchState {
   codeFilesModified: boolean;
   editEpoch: number;
   modifiedCodePaths: Set<string>;
+  modifiedDocPaths: Set<string>;
+  usedWebResearch: boolean;
   verifiedAfterEdit: boolean;
   uiBrowserVerified: boolean;
   empiricalPassed: boolean;
@@ -193,6 +196,9 @@ export async function dispatchAndRecordToolBatch(params: {
     const args = normalizeToolArguments(res.toolName, rawArgs);
     if (!res.isError && (res.toolName === "edit_file" || res.toolName === "write_file")) {
       const p = String(args.path ?? "");
+      if (isTrackedDocumentDeliverablePath(p)) {
+        state.modifiedDocPaths.add(p);
+      }
       if (isTrackedCodeFilePath(p)) {
         state.codeFilesModified = true;
         state.editEpoch += 1;
@@ -207,6 +213,9 @@ export async function dispatchAndRecordToolBatch(params: {
         }
       }
     } else {
+      if (!res.isError && (res.toolName === "web_search" || res.toolName === "web_fetch")) {
+        state.usedWebResearch = true;
+      }
       let shellMutatedCode = false;
       if (res.toolName === "run_shell" && state.gitDirtyBaseline !== undefined) {
         const shellDiff = detectShellCodeEdits(config.workspaceRoot, state.gitDirtyBaseline);

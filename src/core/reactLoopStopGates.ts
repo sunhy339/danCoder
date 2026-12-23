@@ -9,6 +9,7 @@ import { SessionWriteError } from "./sessionWrites.js";
 import { isMaxOutputTokensFinish } from "./llmProvider.js";
 import { sleepWithAbort } from "./reactRecovery.js";
 import { evaluateTurnTokenBudget, type TurnBudgetTracker } from "./tokenBudget.js";
+import { buildDeliverableQualityReminder, inspectDocumentDeliverables } from "./deliverableQualityGate.js";
 import { getCurrentEpochEvidence, makeCommandEvidence, parseVerificationFailureMeta } from "./verificationEvidence.js";
 import {
   buildHardVerificationGateReminder,
@@ -30,6 +31,9 @@ export interface StopGateMutableState {
   codeFilesModified: boolean;
   editEpoch: number;
   modifiedCodePaths: Set<string>;
+  modifiedDocPaths: Set<string>;
+  usedWebResearch: boolean;
+  docQualityNudged: boolean;
   verifiedAfterEdit: boolean;
   uiBrowserVerified: boolean;
   empiricalPassed: boolean;
@@ -236,6 +240,38 @@ export async function runPostReplyStopGates(params: {
     await session.appendMessageAsync({ role: "user", content: buildUiBrowserGateReminder([...state.modifiedCodePaths]) });
     eventBus.emit({ type: "system_notice", level: "info", message: "UI Browser Gate: 前端界面尚未经过真实无头浏览器截图与死按钮验收，正在触发独立浏览器核验。" });
     return { action: "continue" };
+  }
+
+  // 3c-doc. Deterministic Deliverable Quality Gate for substantive non-code / document packages
+  if (
+    state.modifiedDocPaths.size > 0 &&
+    !state.docQualityNudged &&
+    (stepLimit === 0 || step < stepLimit) &&
+    config.permissionMode !== "plan" &&
+    stepText.trim().length > 0 &&
+    !deps.hasActiveBackgroundWork?.() &&
+    !isGenuineHandbackToUser(stepText)
+  ) {
+    const docAudit = inspectDocumentDeliverables({
+      workspaceRoot: config.workspaceRoot,
+      modifiedDocPaths: [...state.modifiedDocPaths],
+      userGoal: userText,
+      usedWebResearch: state.usedWebResearch,
+    });
+    if (docAudit.applicable && !docAudit.passed) {
+      state.docQualityNudged = true;
+      state.transitions.push("deliverable_quality_gate");
+      await session.appendMessageAsync({
+        role: "user",
+        content: buildDeliverableQualityReminder(docAudit),
+      });
+      eventBus.emit({
+        type: "system_notice",
+        level: "info",
+        message: `Deliverable Quality Gate: 检测到 ${docAudit.issues.length} 项文档/调研深度缺口（${docAudit.issues.map((i) => i.code).join(", ")}），已触发红队自审深化。`,
+      });
+      return { action: "continue" };
+    }
   }
 
   // 3d. Plan Completion Gate: prevent premature finish while tracked tasks remain incomplete

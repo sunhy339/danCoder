@@ -42,6 +42,7 @@ export type LoopTransitionReason =
   | "reactive_compact_retry"
   | "model_fallback_retry"
   | "verification_gate"
+  | "deliverable_quality_gate"
   | "independent_verifier_gate"
   | "plan_completion_gate"
   | "stop_hook_blocking"

@@ -182,6 +182,7 @@ export class ReActLoop {
       codeFilesModified: false,
       editEpoch: 0,
       modifiedCodePaths: new Set<string>(),
+      modifiedDocPaths: new Set<string>(), usedWebResearch: false, docQualityNudged: false,
       verifiedAfterEdit: false,
       uiBrowserVerified: false,
       empiricalPassed: false,

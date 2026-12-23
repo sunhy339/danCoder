@@ -11,6 +11,7 @@ import { runLightweightVerifySensor } from "../core/verificationGates.js";
 import { SessionStore } from "../core/sessionStore.js";
 import { recordUsageEntry } from "../core/usageLedger.js";
 import { createBuiltinTools } from "../tools/builtinTools.js";
+import { createWebTools } from "../tools/webTools.js";
 import { FileStateTracker } from "../tools/fileStateTracker.js";
 import { PermissionGate } from "../tools/permissionGate.js";
 import { ToolPipeline } from "../tools/toolPipeline.js";
@@ -219,6 +220,7 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
           const { createWebSmokeTool } = await import("./webSmokeVerifier.js");
           const allBuiltin = [
             ...createBuiltinTools({ fileStateTracker: childFileTracker }),
+            ...createWebTools(deps.config.webSearch),
             createWebSmokeTool({ deferred: false }),
             ...headlessBrowser.createTools({ deferred: false }),
             ...skillTools,
