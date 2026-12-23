@@ -43,6 +43,7 @@ export function deriveTeamStage(snapshot: TeamWorkbenchSnapshot | null): TeamSta
     (m) => m.activity === "active" || m.status === "running",
   ).length;
   const failedMembers = members.filter((m) => m.status === "error").length;
+  const stoppedMembers = members.filter((m) => m.activity === "stopped").length;
   const isRunning = activeMembers > 0 || Boolean(snapshot?.stats.isRunning);
   const allDone = !isRunning && totalTasks > 0 && completedTasks >= totalTasks;
   const isArchived = snapshot?.source === "archive" || snapshot?.source === "external-claude";
@@ -85,6 +86,21 @@ export function deriveTeamStage(snapshot: TeamWorkbenchSnapshot | null): TeamSta
       leadStatus: "error",
       leadActivity: "stopped",
       dotClass: failedMembers > 0 ? "bg-rose-500" : "bg-amber-500",
+      completedTasks,
+      inProgressTasks,
+      pendingReadyTasks,
+      blockedTasks,
+      totalTasks,
+    };
+  }
+  if (stoppedMembers > 0 && activeMembers === 0) {
+    return {
+      key: "idle",
+      label: "已停止",
+      leadSubtitle: "成员已停止运行",
+      leadStatus: "idle",
+      leadActivity: "stopped",
+      dotClass: "bg-amber-500",
       completedTasks,
       inProgressTasks,
       pendingReadyTasks,

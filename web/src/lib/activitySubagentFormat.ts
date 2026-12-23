@@ -141,3 +141,68 @@ export function isBrowserVerifyToolName(name: string): boolean {
   const n = name.toLowerCase();
   return n === "web_smoke_check" || n.startsWith("web_browser_");
 }
+
+export interface ParsedSubagentReport {
+  role: string;
+  agentId: string;
+  model?: string;
+  tokens?: number;
+  status?: "completed" | "aborted" | "error";
+  sessionId?: string;
+  body: string;
+  isEmptyOutput: boolean;
+}
+
+export function formatCompactTokens(tokens?: number): string {
+  if (typeof tokens !== "number" || !Number.isFinite(tokens) || tokens <= 0) return "";
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
+  if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}k`;
+  return String(Math.round(tokens));
+}
+
+/**
+ * Parses DanCoder's structured subagent report protocol header:
+ * `[Subagent Report · <role> (#<id>) | model: <m> | tokens: <n>( | status: <s>)? | session: <sid>]\n\n<body>`
+ */
+export function parseSubagentReport(raw?: string): ParsedSubagentReport | null {
+  if (!raw || !raw.trim()) return null;
+  const text = raw.replace(/\r\n/g, "\n").trim();
+  const m = /^\[Subagent Report\s*[·•-]\s*([^|\]]+?)\s*\(#([^)\]]+)\)\s*\|([^\]]+)\]\s*(?:\n+([\s\S]*))?$/i.exec(text);
+  if (!m) return null;
+
+  const role = m[1].trim();
+  const agentId = m[2].trim();
+  const metaRaw = m[3];
+  const rawBody = (m[4] ?? "").trim();
+
+  let model: string | undefined;
+  let tokens: number | undefined;
+  let status: ParsedSubagentReport["status"];
+  let sessionId: string | undefined;
+
+  for (const seg of metaRaw.split("|")) {
+    const idx = seg.indexOf(":");
+    if (idx < 0) continue;
+    const key = seg.slice(0, idx).trim().toLowerCase();
+    const val = seg.slice(idx + 1).trim();
+    if (!val) continue;
+    if (key === "model") model = val;
+    else if (key === "tokens") {
+      const n = Number(val);
+      if (Number.isFinite(n)) tokens = n;
+    } else if (key === "status") {
+      const lower = val.toLowerCase();
+      if (lower === "aborted" || lower === "stopped") status = "aborted";
+      else if (lower === "error" || lower === "failed") status = "error";
+      else if (lower === "completed" || lower === "ok") status = "completed";
+    } else if (key === "session") sessionId = val;
+  }
+
+  const isEmptyOutput = !rawBody || /^\(empty output\)$/i.test(rawBody);
+  const body = isEmptyOutput ? "" : rawBody;
+  if (!status && /^\[Subagent aborted\]/i.test(body)) {
+    status = "aborted";
+  }
+
+  return { role, agentId, model, tokens, status, sessionId, body, isEmptyOutput };
+}

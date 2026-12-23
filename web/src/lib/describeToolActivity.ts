@@ -1,9 +1,11 @@
 import type { TimelineItem } from "../types";
 import {
   describeBrowserWebTool,
+  formatCompactTokens,
   formatSubagentDisplayName,
   formatSubagentRoleLabel,
   formatSubagentStep,
+  parseSubagentReport,
   unwrapDeferredToolItem,
 } from "./activitySubagentFormat";
 
@@ -132,6 +134,17 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
   const fullOutput = item.detailUrl ? undefined : item.output;
   const webDesc = describeBrowserWebTool(lowerName, args);
   if (webDesc) return webDesc;
+  if (lowerName === "load_skill") {
+    const argName = typeof args.name === "string" ? args.name.trim() : "";
+    const outMatch = !argName && item.output ? /<skill\s+name="([^"]+)"/i.exec(item.output) : null;
+    const skillName = argName || outMatch?.[1]?.trim() || "";
+    return {
+      category: "read",
+      verb: "加载技能",
+      target: skillName || undefined,
+      label: skillName ? `加载技能 ${skillName}` : "加载技能",
+    };
+  }
   if (lowerName === "memory_write") {
     const topic = typeof args.topic === "string" ? args.topic.trim() : "";
     const memType = typeof args.type === "string" ? args.type.trim() : "";
@@ -267,12 +280,34 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
       (typeof args.task === "string" && args.task) ||
       (typeof args.description === "string" && args.description) ||
       "";
-    const title = formatSubagentDisplayName(role, rawTask);
-    const roleLabel = formatSubagentRoleLabel(role);
+    const argName = typeof args.name === "string" ? args.name.trim() : "";
+    const parsedReport = parseSubagentReport(fullOutput ?? item.output);
+    const roleLabel = formatSubagentRoleLabel(parsedReport?.role || role);
+    const resolvedName = argName || parsedReport?.agentId || "";
+    const taskTitle = rawTask.trim() ? formatSubagentDisplayName(role, rawTask) : "";
+
+    let metaRight: string | undefined;
+    if (args.background) {
+      metaRight = "后台并行";
+    } else if (parsedReport?.status === "aborted") {
+      metaRight = "已中止";
+    } else if (parsedReport?.tokens && parsedReport.tokens > 0) {
+      metaRight = `${formatCompactTokens(parsedReport.tokens)} tokens`;
+    }
+
+    if (resolvedName) {
+      return {
+        category: "subagent",
+        verb: `委派 ${roleLabel}`,
+        target: resolvedName,
+        label: `委派 ${roleLabel} · ${resolvedName}`,
+        metaRight,
+      };
+    }
     return {
       category: "subagent",
-      label: rawTask.trim() ? `派发子代理 · ${title}` : `派发子代理 · ${roleLabel}`,
-      metaRight: args.background ? "后台并行" : undefined,
+      label: taskTitle ? `委派 ${roleLabel} · ${taskTitle}` : `委派 ${roleLabel}`,
+      metaRight,
     };
   }
   if (lowerName === "check_subagent") {

@@ -6,11 +6,13 @@ import {
   computeToolErrorSeverity,
   describeTool,
   extractTurnChangedFiles,
+  formatCompactTokens,
   formatSubagentDisplayName,
   formatSubagentPermissionLabel,
   formatSubagentStep,
   groupTimelineEntries,
   parseShellOutput,
+  parseSubagentReport,
   parseToolImageAttachmentNotice,
   type ActivityTimelineItem,
 } from "./activityModel";
@@ -235,7 +237,11 @@ describe("Block 7: Activity Model & Markdown Security Utilities", () => {
     expect(deferred.label).toContain("127.0.0.1:5173");
     expect(buildGroupSummary([
       makeTool({ id: "d1", callId: "cd1", toolName: "call_deferred_tool", args: { name: "web_smoke_check", arguments: { url: "http://127.0.0.1:5173/" } } }),
-    ]).title).toBe("页面检查 1 次");
+    ]).title).toBe("页面检查 · 127.0.0.1:5173/");
+    expect(buildGroupSummary([
+      makeTool({ id: "d1", callId: "cd1", toolName: "call_deferred_tool", args: { name: "web_smoke_check", arguments: { url: "http://127.0.0.1:5173/" } } }),
+      makeTool({ id: "d2", callId: "cd2", toolName: "web_browser_snapshot", args: { screenshot: true } }),
+    ]).title).toBe("页面检查 2 次");
 
     expect(formatSubagentPermissionLabel("Verification", false)).toEqual({ label: "仅验货", isReadWrite: false });
     expect(formatSubagentDisplayName("Verification", "在工作区 D:\\py\\ShipBoard 做复验", "browser-verifier")).toBe("browser-verifier");
@@ -250,7 +256,7 @@ describe("Block 7: Activity Model & Markdown Security Utilities", () => {
     expect(parseToolImageAttachmentNotice("普通用户提问")).toBeNull();
   });
 
-  it("produces cc-haha style summaries with thinking counts, monospace target split, and shell toolSummary", () => {
+  it("produces clean mainstream group summaries without thinking-count noise, formats load_skill, and parses subagent reports", () => {
     const items: ActivityTimelineItem[] = [
       { id: "th1", kind: "thinking", text: "Checking...", durationMs: 400 },
       { id: "th2", kind: "thinking", text: "Verifying...", durationMs: 300 },
@@ -263,6 +269,56 @@ describe("Block 7: Activity Model & Markdown Security Utilities", () => {
     expect(readDesc.target).toBe("index.css");
     const shellDesc = describeTool(items[4] as ToolItem);
     expect(shellDesc.label).toBe("Inspect QuickClipV2 files");
-    expect(buildGroupSummary(items).title).toBe("思考 2 次、读取 1 个文件、编辑 1 个文件、运行 1 条命令");
+    expect(buildGroupSummary(items).title).toBe("读取 1 个文件、编辑 1 个文件、运行 1 条命令");
+    expect(buildGroupSummary([{ id: "thOnly", kind: "thinking", text: "Just thinking", durationMs: 200 }]).title).toBe("已思考");
+
+    const skillItem = makeTool({ id: "sk1", callId: "csk1", toolName: "load_skill", args: { name: "code-review" } });
+    expect(describeTool(skillItem)).toMatchObject({
+      category: "read",
+      verb: "加载技能",
+      target: "code-review",
+      label: "加载技能 code-review",
+    });
+    expect(buildGroupSummary([{ id: "thSk", kind: "thinking", text: "need skill" }, skillItem]).title).toBe("加载技能 code-review");
+
+    const reportOutput =
+      "[Subagent Report · Code-Reviewer (#redteam) | model: gpt-6.3-astra | tokens: 4862 | session: 2026-12-23T13-58-45_bfa21a]\n\n### Findings\n- Looks good";
+    const subItem = makeTool({
+      id: "sub1",
+      callId: "csub1",
+      toolName: "delegate_subagent",
+      args: { role: "Code-Reviewer", name: "redteam", task: "审查工作区" },
+      output: reportOutput,
+    });
+    expect(describeTool(subItem)).toMatchObject({
+      category: "subagent",
+      verb: "委派 红队审查",
+      target: "redteam",
+      label: "委派 红队审查 · redteam",
+      metaRight: "4.9k tokens",
+    });
+    expect(formatCompactTokens(4862)).toBe("4.9k");
+    expect(parseSubagentReport(reportOutput)).toEqual({
+      role: "Code-Reviewer",
+      agentId: "redteam",
+      model: "gpt-6.3-astra",
+      tokens: 4862,
+      status: undefined,
+      sessionId: "2026-12-23T13-58-45_bfa21a",
+      body: "### Findings\n- Looks good",
+      isEmptyOutput: false,
+    });
+
+    const abortedReport = parseSubagentReport(
+      "[Subagent Report · Code-Reviewer (#redteam) | model: gpt-6.3-astra | tokens: 4862 | status: aborted | session: 2026-12-23T13-58-45_bfa21a]\n\n[Subagent aborted] 子代理任务已被中止",
+    );
+    expect(abortedReport?.status).toBe("aborted");
+    expect(abortedReport?.isEmptyOutput).toBe(false);
+
+    const legacyEmpty = parseSubagentReport(
+      "[Subagent Report · Code-Reviewer (#redteam) | model: gpt-6.3-astra | tokens: 4862 | session: 2026-12-23T13-58-45_bfa21a]\n\n(empty output)",
+    );
+    expect(legacyEmpty?.isEmptyOutput).toBe(true);
+    expect(legacyEmpty?.body).toBe("");
   });
 });

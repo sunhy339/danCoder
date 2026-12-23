@@ -251,7 +251,11 @@ export const TeamReplayHeader: React.FC<TeamReplayHeaderProps> = ({
           <span className="hidden text-[11.5px] text-zinc-400 lg:inline">
             {activeCount > 0
               ? `${activeCount} 位成员正在协作执行中`
-              : "等待成员认领下一批任务，或点击右侧回看历史"}
+              : stage.key === "completed"
+                ? "全部任务已完成，可点击右侧回看历史"
+                : stage.leadActivity === "stopped"
+                  ? "团队已停止运行，可恢复未完成任务或回看历史"
+                  : "等待成员认领下一批任务，或点击右侧回看历史"}
           </span>
           <button
             type="button"

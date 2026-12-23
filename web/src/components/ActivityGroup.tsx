@@ -21,6 +21,7 @@ import { DiffView } from "./MarkdownView";
 import { ToolDetail } from "./chat/ToolDetail";
 import { DeferredOutput } from "./chat/DeferredOutput";
 import { GenericToolCard, ShellToolCard, ThinkingProse } from "./chat/ActivityToolCards";
+import { SubagentReportCard } from "./chat/SubagentReportCard";
 import {
   buildGroupSummary,
   computeToolErrorSeverity,
@@ -29,6 +30,7 @@ import {
   fmtDuration,
   formatSubagentDisplayName,
   formatSubagentStep,
+  parseSubagentReport,
   type ActivityTimelineItem,
   type ToolCategory,
 } from "../lib/activityModel";
@@ -412,6 +414,17 @@ export const ActivityGroup: React.FC<ActivityGroupProps> = memo(({
                                 : "正在执行中..."}
                             </span>
                           </div>
+                        ) : info.category === "subagent" &&
+                          (resolved.toolName === "delegate_subagent" ||
+                            resolved.toolName === "spawn_subagent" ||
+                            Boolean(parseSubagentReport(resolved.output))) ? (
+                          <SubagentReportCard
+                            output={resolved.output || ""}
+                            isError={resolved.status === "error"}
+                            severity={severity}
+                            durationMs={resolved.durationMs}
+                            args={resolved.args || {}}
+                          />
                         ) : (
                           <GenericToolCard
                             category={info.category}

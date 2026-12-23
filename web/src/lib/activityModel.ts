@@ -1,13 +1,16 @@
 import type { TimelineItem } from "../types";
 import type { ChangedFileSummary } from "../components/chat/ChatCards";
 import {
+  formatCompactTokens,
   formatSubagentDisplayName,
   formatSubagentPermissionLabel,
   formatSubagentRoleLabel,
   formatSubagentStep,
   isBrowserVerifyToolName,
+  parseSubagentReport,
   parseToolImageAttachmentNotice,
   unwrapDeferredToolItem,
+  type ParsedSubagentReport,
 } from "./activitySubagentFormat";
 import {
   baseName,
@@ -30,12 +33,15 @@ export {
   describeTool,
   detectShellLabel,
   fmtDuration,
+  formatCompactTokens,
   formatSubagentDisplayName,
   formatSubagentPermissionLabel,
   formatSubagentRoleLabel,
   formatSubagentStep,
   parseShellOutput,
+  parseSubagentReport,
   parseToolImageAttachmentNotice,
+  type ParsedSubagentReport,
   type ToolCategory,
   type ToolErrorSeverity,
 };
@@ -76,6 +82,7 @@ export function buildGroupSummary(items: readonly ActivityTimelineItem[]): {
   let bgStops = 0;
   let bgReads = 0;
   let subagents = 0;
+  let skills = 0;
   let reads = 0;
   let searches = 0;
   let plans = 0;
@@ -85,6 +92,8 @@ export function buildGroupSummary(items: readonly ActivityTimelineItem[]): {
   let memoryReads = 0;
   let others = 0;
   let thinkingCount = 0;
+  let toolCount = 0;
+  let onlyToolItem: Extract<TimelineItem, { kind: "tool" }> | null = null;
   let totalMs = 0;
   let running = false;
   let hasBlockingError = false;
@@ -100,6 +109,8 @@ export function buildGroupSummary(items: readonly ActivityTimelineItem[]): {
       if (it.durationMs) totalMs += it.durationMs;
       continue;
     }
+    toolCount++;
+    onlyToolItem = toolCount === 1 ? it : null;
     if (it.status === "running") running = true;
     if (it.durationMs) totalMs += it.durationMs;
 
@@ -107,16 +118,20 @@ export function buildGroupSummary(items: readonly ActivityTimelineItem[]): {
     if (severity === "blocking") hasBlockingError = true;
     else if (severity === "recovered") recoveredErrorCount++;
 
-    const tn = it.toolName.toLowerCase();
-    if (tn.includes("start_background_task")) {
+    const effName = (unwrapDeferredToolItem(it)?.toolName ?? it.toolName).toLowerCase();
+    if (effName === "load_skill") {
+      skills++;
+      continue;
+    }
+    if (effName.includes("start_background_task")) {
       bgStarts++;
       continue;
     }
-    if (tn.includes("stop_background_task")) {
+    if (effName.includes("stop_background_task")) {
       bgStops++;
       continue;
     }
-    if (tn.includes("read_task_output")) {
+    if (effName.includes("read_task_output")) {
       bgReads++;
       continue;
     }
@@ -136,26 +151,42 @@ export function buildGroupSummary(items: readonly ActivityTimelineItem[]): {
     } else if (info.category === "plan") {
       plans++;
     } else if (info.category === "web") {
-      const effName = unwrapDeferredToolItem(it)?.toolName ?? it.toolName;
       if (isBrowserVerifyToolName(effName)) browserChecks++;
       else webs++;
     } else if (info.category === "memory") {
-      if (tn === "memory_write") memoryWrites++;
+      if (effName === "memory_write") memoryWrites++;
       else memoryReads++;
     } else {
       others++;
     }
   }
 
+  // Single-tool activity group (with or without preceding thinking):
+  // show the crisp human-readable tool action directly (Claude Code / Cursor style)
+  // instead of noisy "思考 1 次、调用 1 个工具".
+  if (toolCount === 1 && onlyToolItem) {
+    const onlyInfo = describeTool(onlyToolItem);
+    const singleLabel = onlyInfo.label.trim();
+    if (singleLabel) {
+      return {
+        title: singleLabel.length > 60 ? `${singleLabel.slice(0, 60)}…` : singleLabel,
+        totalMs,
+        running,
+        hasBlockingError,
+        recoveredErrorCount,
+      };
+    }
+  }
+
   const parts: string[] = [];
-  if (thinkingCount > 0 && items.length > thinkingCount) parts.push(`思考 ${thinkingCount} 次`);
+  if (skills > 0) parts.push(`加载 ${skills} 个技能`);
   if (reads > 0) parts.push(`读取 ${reads} 个文件`);
   if (edits > 0) parts.push(`编辑 ${editedFiles.size || edits} 个文件`);
   if (bgStarts > 0) parts.push(`启动 ${bgStarts} 个后台服务`);
   if (bgStops > 0) parts.push(`停止 ${bgStops} 个后台服务`);
   if (bgReads > 0) parts.push(`查看 ${bgReads} 次任务日志`);
   if (shells > 0) parts.push(`运行 ${shells} 条命令`);
-  if (subagents > 0) parts.push(`子代理协作 ${subagents} 次`);
+  if (subagents > 0) parts.push(`委派 ${subagents} 个子代理`);
   if (searches > 0) parts.push(`搜索 ${searches} 次`);
   if (browserChecks > 0) parts.push(`页面检查 ${browserChecks} 次`);
   if (webs > 0) parts.push(`联网检索 ${webs} 次`);
@@ -163,7 +194,7 @@ export function buildGroupSummary(items: readonly ActivityTimelineItem[]): {
   if (memoryReads > 0) parts.push(`查阅 ${memoryReads} 条记忆`);
   if (plans > 0) parts.push(`更新计划`);
   if (others > 0) parts.push(`调用 ${others} 个工具`);
-  if (parts.length === 0 && thinkingCount > 0) parts.push("已思考");
+  if (parts.length === 0 && thinkingCount > 0) parts.push(running ? "思考中..." : "已思考");
 
   return {
     title: parts.length > 0 ? parts.join("、") : "执行步骤",

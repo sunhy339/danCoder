@@ -75,20 +75,34 @@ export const ChatRunProgressCard: React.FC<ChatRunProgressCardProps> = ({
   );
 
   const firstBlocker = blockers[0] ?? null;
+  const allMembersStopped =
+    team.members.length > 0 &&
+    !activeMember &&
+    team.members.every((m) => m.activity === "stopped" || m.activity === "exited" || m.status === "error");
 
   const progressHeadline =
     counts.total > 0
-      ? `已通过 ${counts.completed}/${counts.total} 项` +
-        (counts.running > 0 ? `，${counts.running} 项运行中` : "") +
-        (counts.waiting > 0 ? `，${counts.waiting} 项等待` : "") +
-        (counts.blocked > 0 ? `，${counts.blocked} 项阻塞` : "")
+      ? counts.completed === counts.total
+        ? `已完成 ${counts.completed}/${counts.total} 项`
+        : allMembersStopped && counts.running === 0
+          ? `已停止 · 已完成 ${counts.completed}/${counts.total} 项` +
+            (counts.blocked > 0 ? `，${counts.blocked} 项受阻` : "")
+          : `已完成 ${counts.completed}/${counts.total} 项` +
+            (counts.running > 0 ? `，${counts.running} 项进行中` : "") +
+            (counts.waiting > 0 ? `，${counts.waiting} 项待执行` : "") +
+            (counts.blocked > 0 ? `，${counts.blocked} 项受阻` : "")
       : `${team.members.length} 位成员 · ${stage.label}`;
 
+  const activeStepText = activeMember ? formatSubagentStep(activeMember.lastStep) : "";
   const currentActionText = activeMember
-    ? `当前动作：${activeMember.name} ${activeMember.lastStep ? `· ${activeMember.lastStep}` : "正在执行中"}`
+    ? `当前执行：${activeMember.name}${activeStepText ? ` · ${activeStepText}` : " 正在执行中"}`
     : stage.key === "completed" || stage.key === "archived"
-      ? "所有步骤已完成，可查看成果与验收报告"
-      : "等待成员认领或处理下一步任务";
+      ? "全部协作步骤已完成，可打开工作台查看详情"
+      : firstBlocker
+        ? firstBlocker.reason
+        : allMembersStopped
+          ? "子代理已停止，未继续执行后续任务"
+          : "等待成员认领下一项任务";
 
   const recentMessages = useMemo(() => messages.slice(-6).reverse(), [messages]);
 

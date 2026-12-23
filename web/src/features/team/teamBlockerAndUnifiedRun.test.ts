@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deriveTaskBlockerInfo } from "./teamStateUtils";
+import { deriveTaskBlockerInfo, deriveTeamStage } from "./teamStateUtils";
 import { useUnifiedRunStore } from "../../stores/unifiedRunStore";
 import type { TeamMemberSnapshot, TeamWorkbenchSnapshot, TeamWorkbenchTask } from "./types";
 
@@ -70,5 +70,36 @@ describe("P0 Tasks 07, 10, 11: Blocker Root Cause & Unified Run Store", () => {
 
     useUnifiedRunStore.getState().requestFocus({ view: "team", agentId: "backend", taskId: "T1" });
     expect(useUnifiedRunStore.getState().focusTarget?.agentId).toBe("backend");
+  });
+
+  it("reports stopped stage when all members stopped without active workers", () => {
+    const stoppedSnapshot = {
+      source: "live",
+      team: {
+        name: "review-team",
+        title: "Review Team",
+        createdAt: "2026-12-23T13:58:00Z",
+        members: [
+          {
+            agentId: "redteam",
+            name: "redteam",
+            role: "Code-Reviewer",
+            status: "idle",
+            activity: "stopped",
+            color: "blue",
+            avatarSeed: 1,
+          },
+        ],
+      },
+      tasks: [
+        { id: "T1", subject: "红队复核", status: "pending", owner: "redteam", blockedBy: [], blocks: [] },
+      ],
+      messages: [],
+      stats: { totalMembers: 1, activeMembers: 0, isRunning: false },
+    } as unknown as TeamWorkbenchSnapshot;
+
+    const stage = deriveTeamStage(stoppedSnapshot);
+    expect(stage.label).toBe("已停止");
+    expect(stage.leadActivity).toBe("stopped");
   });
 });
