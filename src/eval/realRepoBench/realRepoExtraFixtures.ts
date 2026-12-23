@@ -8,7 +8,7 @@ export const EXTRA_REAL_REPO_BENCH_CASES: RealRepoBenchCase[] = [
     prompt: [
       "Fix two UI bugs in `src/dashboard.mjs`:",
       "1. `renderBarChartSvg(points)` currently returns an empty `<svg>` with zero `<rect>` elements. Render one `<rect>` per data point with positive `width` and proportional `height` inside `<svg viewBox=\"0 0 320 120\">`.",
-      "2. `mountDashboard(root, initialPoints)` wires an `#add-metric` button, but clicking it currently does nothing. Bind its click listener so clicking adds a new point `{ label: 'New', value: 42 }`, updates `state.points`, and re-renders both `#metric-count` and `#chart-host`.",
+      "2. `mountDashboard(root, initialPoints)` receives `root = { countEl, chartEl, addButton }`, but clicking `root.addButton` currently does nothing. Bind a `'click'` listener on `root.addButton` (`root.addButton?.addEventListener('click', ...)`) so clicking adds a new point `{ label: 'New', value: 42 }`, updates `state.points`, and re-renders both `root.countEl` and `root.chartEl`.",
     ].join("\n"),
     files: {
       "package.json": JSON.stringify({ name: "bench-web-chart", type: "module" }, null, 2),

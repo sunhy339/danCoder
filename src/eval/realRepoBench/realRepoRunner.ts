@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { estimateUsageCostUsd } from "../../core/costEstimator.js";
 import {
   REAL_REPO_BENCH_CASES,
   applyReferencePatch,
@@ -143,7 +144,7 @@ function runDanCoderCli(params: {
   effort?: string;
   timeoutMs: number;
 }): Promise<{ exitCode: number; stdout: string; stderr: string; timedOut: boolean }> {
-  const args = [params.cliEntry, "--mode", "bypass", "-p", params.prompt];
+  const args = [params.cliEntry, "--mode", "bypass", "--json", "-p", params.prompt];
   if (params.model) args.push("--model", params.model);
   if (params.effort) args.push("--effort", params.effort);
 
@@ -176,10 +177,47 @@ function runDanCoderCli(params: {
   });
 }
 
-function parseTokenTelemetry(text: string): { tokens: number; cachedTokens: number; costUsd: number } {
-  const tokenMatch = text.match(/tokens[=:\s]+([\d,]+)/i);
-  const cachedMatch = text.match(/cached[=:\s]+([\d,]+)/i);
-  const costMatch = text.match(/\$([0-9]+(?:\.[0-9]+)?)/);
+function parseTokenTelemetry(
+  stdout: string,
+  stderr: string,
+  model: string,
+): { tokens: number; cachedTokens: number; costUsd: number } {
+  let promptTokens = 0;
+  let completionTokens = 0;
+  let totalTokens = 0;
+  let cachedTokens = 0;
+
+  for (const line of stdout.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("{")) continue;
+    try {
+      const ev = JSON.parse(trimmed) as {
+        type?: string;
+        usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number; cachedTokens?: number };
+      };
+      if ((ev.type === "turn_end" || ev.type === "status_update") && ev.usage) {
+        const u = ev.usage;
+        if (typeof u.totalTokens === "number" && u.totalTokens >= totalTokens) {
+          promptTokens = u.promptTokens ?? promptTokens;
+          completionTokens = u.completionTokens ?? completionTokens;
+          totalTokens = u.totalTokens;
+          cachedTokens = u.cachedTokens ?? cachedTokens;
+        }
+      }
+    } catch {
+      // ignore non-JSON line
+    }
+  }
+
+  if (totalTokens > 0) {
+    const costUsd = estimateUsageCostUsd(model, { promptTokens, completionTokens, totalTokens, cachedTokens });
+    return { tokens: totalTokens, cachedTokens, costUsd };
+  }
+
+  const combined = `${stdout}\n${stderr}`;
+  const tokenMatch = combined.match(/tokens[=:\s]+([\d,]+)/i);
+  const cachedMatch = combined.match(/cached[=:\s]+([\d,]+)/i);
+  const costMatch = combined.match(/\$([0-9]+(?:\.[0-9]+)?)/);
   const toNum = (m: RegExpMatchArray | null) => (m ? Number(m[1]!.replace(/,/g, "")) || 0 : 0);
   return {
     tokens: toNum(tokenMatch),
@@ -236,7 +274,7 @@ async function runSingleCase(
       timeoutMs: options.timeoutMs,
     });
     const oracle = await runFixtureOracle(caseDef, repoDir);
-    const telemetry = parseTokenTelemetry(`${cliRes.stdout}\n${cliRes.stderr}`);
+    const telemetry = parseTokenTelemetry(cliRes.stdout, cliRes.stderr, options.model ?? "default");
     return {
       id: caseDef.id,
       title: caseDef.title,
