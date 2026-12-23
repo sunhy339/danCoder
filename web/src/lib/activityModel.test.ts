@@ -6,8 +6,12 @@ import {
   computeToolErrorSeverity,
   describeTool,
   extractTurnChangedFiles,
+  formatSubagentDisplayName,
+  formatSubagentPermissionLabel,
+  formatSubagentStep,
   groupTimelineEntries,
   parseShellOutput,
+  parseToolImageAttachmentNotice,
   type ActivityTimelineItem,
 } from "./activityModel";
 import {
@@ -215,5 +219,29 @@ describe("Block 7: Activity Model & Markdown Security Utilities", () => {
     expect(d1.label).toBe("保存记忆 · feedback_novel_preferences.md");
     expect(d1.metaRight).toBe("偏好纠偏");
     expect(buildGroupSummary([m1, m2]).title).toBe("保存了 2 条记忆");
+  });
+
+  it("unwraps call_deferred_tool, formats Verification permission & empty STDOUT steps, and detects tool image notices", () => {
+    const deferred = describeTool(
+      makeTool({
+        id: "d1",
+        callId: "cd1",
+        toolName: "call_deferred_tool",
+        args: { name: "web_smoke_check", arguments: { url: "http://127.0.0.1:5173/" } },
+      }),
+    );
+    expect(deferred.category).toBe("web");
+    expect(deferred.label).toContain("无头网页冒烟验收");
+    expect(deferred.label).toContain("127.0.0.1:5173");
+
+    expect(formatSubagentPermissionLabel("Verification", false)).toEqual({ label: "仅验货", isReadWrite: false });
+    expect(formatSubagentDisplayName("Verification", "在工作区 D:\\py\\ShipBoard 做复验", "browser-verifier")).toBe("browser-verifier");
+    expect(formatSubagentStep("[ok 1989ms] run_shell: STDOUT:")).toBe("命令执行完成");
+
+    const notice = parseToolImageAttachmentNotice(
+      "<tool-image-attachment>\nAttached 1 image(s) produced by tool call(s): web_smoke_check(call_123).\n</tool-image-attachment>",
+    );
+    expect(notice).toEqual({ toolName: "web_smoke_check", count: 1 });
+    expect(parseToolImageAttachmentNotice("普通用户提问")).toBeNull();
   });
 });

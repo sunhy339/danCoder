@@ -1,4 +1,21 @@
 import type { TimelineItem } from "../types";
+import {
+  describeBrowserWebTool,
+  formatSubagentDisplayName,
+  formatSubagentPermissionLabel,
+  formatSubagentRoleLabel,
+  formatSubagentStep,
+  parseToolImageAttachmentNotice,
+  unwrapDeferredToolItem,
+} from "./activitySubagentFormat";
+
+export {
+  formatSubagentDisplayName,
+  formatSubagentPermissionLabel,
+  formatSubagentRoleLabel,
+  formatSubagentStep,
+  parseToolImageAttachmentNotice,
+};
 import type { ChangedFileSummary } from "../components/chat/ChatCards";
 
 export type ActivityTimelineItem =
@@ -53,44 +70,6 @@ export function countOutputLines(output?: string): number {
   let lines = text ? 1 : 0;
   for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) lines++;
   return lines;
-}
-
-export function formatSubagentRoleLabel(role?: string): string {
-  const r = (role ?? "").trim();
-  const lower = r.toLowerCase();
-  if (!r || lower === "general-purpose" || lower === "general") return "通用实现";
-  if (lower === "explore") return "代码探索";
-  if (lower === "plan") return "架构规划";
-  if (lower === "verification" || lower === "verify") return "独立验收";
-  return r;
-}
-
-export function formatSubagentDisplayName(role?: string, task?: string, fallbackId?: string): string {
-  const roleLabel = formatSubagentRoleLabel(role);
-  const cleanedTask = (task ?? "")
-    .replace(/\s+/g, " ")
-    .replace(/^(?:please\s+)?(?:implement\s+only|implement|create|build|write|verify|inspect|check|add|update|fix)\s+/i, "")
-    .trim();
-  if (cleanedTask) {
-    const maxLen = 32;
-    const preview =
-      cleanedTask.length <= maxLen
-        ? cleanedTask
-        : `${cleanedTask.slice(0, maxLen).replace(/\s+\S*$/, "").trim() || cleanedTask.slice(0, maxLen)}…`;
-    return preview;
-  }
-  return roleLabel || fallbackId || "子代理";
-}
-
-export function formatSubagentStep(step?: string): string {
-  if (!step) return "";
-  return step
-    .replace(/^\[(?:ok|err)\s+\d+(?:\.\d+)?m?s\]\s*/i, "")
-    .replace(/^write_file:\s*(?:Wrote\s+)?/i, "写入 ")
-    .replace(/^edit_file:\s*(?:Edited\s+)?/i, "编辑 ")
-    .replace(/^read_file:\s*/i, "读取 ")
-    .replace(/^run_shell:\s*(?:STDOUT:\s*)?/i, "执行命令 ")
-    .trim();
 }
 
 function shortSubagentTag(id: string): string | undefined {
@@ -159,6 +138,9 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
   filePath?: string;
   metaRight?: string;
 } {
+  const unwrapped = unwrapDeferredToolItem(item);
+  if (unwrapped) return describeTool(unwrapped);
+
   const cat = classifyTool(item.toolName);
   const args = item.args || {};
   const rawPath =
@@ -170,6 +152,8 @@ export function describeTool(item: Extract<TimelineItem, { kind: "tool" }>): {
   const file = baseName(rawPath);
   const lowerName = item.toolName.toLowerCase();
   const fullOutput = item.detailUrl ? undefined : item.output;
+  const webDesc = describeBrowserWebTool(lowerName, args);
+  if (webDesc) return webDesc;
   if (lowerName === "memory_write") {
     const topic = typeof args.topic === "string" ? args.topic.trim() : "";
     const memType = typeof args.type === "string" ? args.type.trim() : "";

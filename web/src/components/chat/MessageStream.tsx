@@ -1,17 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertCircle,
-  ArrowDown,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  Copy,
-  ListTree,
-  Loader2,
-  Minimize2,
-  RotateCcw,
-  Search,
-  X,
+  AlertCircle, ArrowDown, Check, ChevronDown, ChevronUp, Copy,
+  ListTree, Loader2, Minimize2, RotateCcw, Search, X,
 } from "lucide-react";
 import type { AppState, CheckpointEntry, TimelineItem } from "../../types";
 import { useChatStore } from "../../stores/chatStore";
@@ -30,11 +20,8 @@ import { TurnElapsedTimer } from "./TurnElapsedTimer";
 import { VerificationBadge } from "./VerificationBadge";
 import { WelcomeHero } from "./WelcomeEmptyState";
 import {
-  extractTurnChangedFiles,
-  formatSubagentDisplayName,
-  formatSubagentStep,
-  groupTimelineEntries,
-  type GroupedTimelineEntry,
+  extractTurnChangedFiles, formatSubagentDisplayName, formatSubagentStep,
+  groupTimelineEntries, parseToolImageAttachmentNotice, type GroupedTimelineEntry,
 } from "../../lib/activityModel";
 import {
   buildLayoutOffsets,
@@ -335,6 +322,19 @@ export const MessageStream: React.FC<MessageStreamProps> = ({
     }
     const item = entry.item;
     if (item.kind === "user") {
+      const toolImgNotice = parseToolImageAttachmentNotice(item.text);
+      if (toolImgNotice) {
+        return (
+          <TimelineItemBoundary key={item.id} itemId={item.id}>
+            <div className="flex flex-col items-start gap-1">
+              <div className="max-w-[78%] rounded-xl border border-[var(--dc-border)] bg-[var(--dc-surface)] px-3 py-2">
+                <div className="mb-1.5 font-mono text-[11px] text-[var(--dc-muted)]">工具视觉快照 · {toolImgNotice.toolName} ({toolImgNotice.count})</div>
+                {item.images && item.images.length > 0 ? <MediaAttachmentList items={item.images} /> : null}
+              </div>
+            </div>
+          </TimelineItemBoundary>
+        );
+      }
       const isHighlighted = highlightedItemId === item.id;
       return (
         <TimelineItemBoundary key={item.id} itemId={item.id}>

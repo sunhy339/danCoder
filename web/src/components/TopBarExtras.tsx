@@ -6,7 +6,8 @@ import {
 } from "lucide-react";
 import type { AppState } from "../types";
 import { computePlanProgress, getBlockingStepIds } from "../lib/workbenchUtils";
-import { formatSubagentDisplayName, formatSubagentRoleLabel, formatSubagentStep } from "../lib/activityModel";
+import { formatSubagentDisplayName, formatSubagentPermissionLabel, formatSubagentRoleLabel, formatSubagentStep } from "../lib/activityModel";
+import { useChatStore } from "../stores/chatStore";
 import { MarkdownView } from "./MarkdownView";
 import { AgentTurnRichView } from "./chat/AgentTurnRichView";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
@@ -667,6 +668,7 @@ export const ActivityPopoverButton: React.FC<{
 }> = ({ state, onRefreshState, onQuickCommand, onOpenSubagent }) => {
   const [open, setOpen] = useState(false);
   const [stoppingTaskId, setStoppingTaskId] = useState<string | null>(null);
+  const isAgentRunning = useChatStore((s) => s.agentStatus.state !== "idle");
 
   const steps = state.plan?.steps ?? [];
   const planProgress = computePlanProgress(steps);
@@ -674,34 +676,21 @@ export const ActivityPopoverButton: React.FC<{
   const subagents = state.subagents ?? [];
   const bgTasks = state.backgroundTasks ?? [];
   const hasRunning =
-    planProgress.inProgress > 0 ||
+    (isAgentRunning && planProgress.inProgress > 0) ||
     subagents.some((a) => a.status === "running") ||
     bgTasks.some((t) => t.status === "running");
 
   const clearDoneTasks = async () => {
-    try {
-      const res = await fetch("/api/tasks/clear-done", { method: "POST" });
-      if (res.ok) {
-        onRefreshState();
-      }
-    } catch {
-      // ignore
-    }
+    try { const res = await fetch("/api/tasks/clear-done", { method: "POST" }); if (res.ok) onRefreshState(); } catch { /* ignore */ }
   };
 
   const stopBackgroundTask = async (taskId: string) => {
     if (stoppingTaskId) return;
     setStoppingTaskId(taskId);
     try {
-      const res = await fetch(`/api/background-tasks/${encodeURIComponent(taskId)}/stop`, {
-        method: "POST",
-      });
+      const res = await fetch(`/api/background-tasks/${encodeURIComponent(taskId)}/stop`, { method: "POST" });
       if (res.ok) onRefreshState();
-    } catch {
-      // ignore
-    } finally {
-      setStoppingTaskId(null);
-    }
+    } catch { /* ignore */ } finally { setStoppingTaskId(null); }
   };
 
   const statusMeta = (status: string) => {
@@ -789,8 +778,10 @@ export const ActivityPopoverButton: React.FC<{
                       <div key={s.id} className="flex items-start gap-2.5 text-[12px]">
                         {s.status === "done" ? (
                           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[var(--dc-ok)]" />
-                        ) : s.status === "in_progress" ? (
+                        ) : s.status === "in_progress" && isAgentRunning ? (
                           <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-[var(--dc-brand)]" />
+                        ) : s.status === "in_progress" ? (
+                          <Circle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--dc-wn)]" />
                         ) : s.status === "failed" ? (
                           <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--dc-er)]" />
                         ) : (
@@ -862,9 +853,10 @@ export const ActivityPopoverButton: React.FC<{
                               <span className="truncate text-[13px] font-medium text-[var(--dc-text)]">
                                 {formatSubagentDisplayName(a.role, a.task, a.id)}
                               </span>
-                              <Badge tone={a.readOnly ? "neutral" : "warning"}>
-                                {formatSubagentRoleLabel(a.role)} · {a.readOnly ? "只读" : "读写"}
-                              </Badge>
+                              {(() => {
+                                const perm = formatSubagentPermissionLabel(a.role, a.readOnly);
+                                return <Badge tone={perm.isReadWrite ? "warning" : "neutral"}>{formatSubagentRoleLabel(a.role)} · {perm.label}</Badge>;
+                              })()}
                             </div>
                             {(a.lastStep || a.tokens > 0) && (
                               <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-[var(--dc-muted)]">

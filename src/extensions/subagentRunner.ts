@@ -325,7 +325,7 @@ export class SubagentRunner {
   }
 
   getDetail(id: string): SubagentDetailView | null {
-    return buildSubagentDetail(this.agents, id);
+    return buildSubagentDetail(this.agents, id, this.deps.getParentSessionDir());
   }
 
   getSummary(arg = ""): string {

@@ -106,6 +106,23 @@ export async function runHeadlessWebSmoke(req: WebSmokeRequest): Promise<WebSmok
     browser = await launchHeadlessChromium();
     const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1280, height: 800 } });
     const page = await context.newPage();
+    await page.addInitScript(() => {
+      const orig = EventTarget.prototype.addEventListener;
+      EventTarget.prototype.addEventListener = function (
+        type: string,
+        listener: EventListenerOrEventListenerObject | null,
+        options?: boolean | AddEventListenerOptions,
+      ) {
+        if (type === "click" || type === "pointerdown" || type === "mousedown" || type === "keydown") {
+          try {
+            (this as unknown as Record<string, unknown>).__dcClickWired = true;
+          } catch {
+            // ignore non-extensible host objects
+          }
+        }
+        return orig.call(this, type, listener, options);
+      };
+    });
 
     page.on("console", (msg) => {
       if (msg.type() === "error") {
@@ -191,9 +208,17 @@ export async function runHeadlessWebSmoke(req: WebSmokeRequest): Promise<WebSmok
           if (el.hasAttribute("popovertarget") || el.hasAttribute("aria-controls") || el.hasAttribute("aria-expanded") || el.hasAttribute("aria-haspopup") || el.hasAttribute("data-state")) continue;
           let wired = false;
           let cur: Element | null = el;
-          for (let d = 0; d < 3 && cur && !wired; d++) {
+          for (let d = 0; d < 6 && cur && !wired; d++) {
             const anyEl = cur as unknown as Record<string, unknown>;
-            if (typeof anyEl.onclick === "function" || typeof anyEl.onmousedown === "function" || typeof anyEl.onpointerdown === "function" || cur.hasAttribute("onclick") || anyEl._vei || anyEl.__ngContext__) {
+            if (
+              anyEl.__dcClickWired === true ||
+              typeof anyEl.onclick === "function" ||
+              typeof anyEl.onmousedown === "function" ||
+              typeof anyEl.onpointerdown === "function" ||
+              cur.hasAttribute("onclick") ||
+              anyEl._vei ||
+              anyEl.__ngContext__
+            ) {
               wired = true;
               break;
             }
@@ -206,6 +231,9 @@ export async function runHeadlessWebSmoke(req: WebSmokeRequest): Promise<WebSmok
               }
             }
             cur = cur.parentElement;
+          }
+          if (!wired && (document as unknown as Record<string, unknown>).__dcClickWired === true) {
+            wired = true;
           }
           if (!wired) {
             const label = (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 40) || el.getAttribute("aria-label") || tag;

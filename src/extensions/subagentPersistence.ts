@@ -141,33 +141,105 @@ export function buildSubagentSummaryList(
 export function buildSubagentDetail(
   agents: ReadonlyMap<string, SubagentRecord>,
   id: string,
+  parentSessionDir?: string,
 ): SubagentDetailView | null {
-  const rec = agents.get(id.trim());
-  if (!rec) return null;
-  const rawMsgs = rec.session.getActiveViewMessages();
-  const messages = rawMsgs
-    .filter((m) => m.role === "user" || m.role === "assistant" || m.role === "tool")
-    .map((m) => ({
-      role: m.role,
-      content: typeof m.content === "string" ? m.content : "",
-      toolName: m.toolName,
-    }))
-    .filter((m) => m.content.trim().length > 0);
+  const trimmed = id.trim();
+  const rec = agents.get(trimmed);
+  if (rec) {
+    const rawMsgs = rec.session.getActiveViewMessages();
+    const messages = rawMsgs
+      .filter((m) => m.role === "user" || m.role === "assistant" || m.role === "tool")
+      .map((m) => ({
+        role: m.role,
+        content: typeof m.content === "string" ? m.content : "",
+        toolName: m.toolName,
+      }))
+      .filter((m) => m.content.trim().length > 0);
+    return {
+      id: rec.id,
+      role: rec.role,
+      task: rec.task,
+      status: rec.status,
+      readOnly: rec.readOnly,
+      worktreePath: rec.worktreePath,
+      branchName: rec.branchName,
+      worktreeMerged: rec.worktreeMerged,
+      canFollowUp: true,
+      startedAt: rec.startedAt,
+      finishedAt: rec.finishedAt,
+      tokens: rec.tokens,
+      trace: rec.trace.slice(-60),
+      lastOutput: rec.lastOutput,
+      messages: messages.slice(-40),
+    };
+  }
+
+  // Fallback: hydrate historical / post-restart subagent detail directly from disk snapshot
+  if (!parentSessionDir) return null;
+  const persisted = loadPersistedSubagentSummaries(parentSessionDir).find(
+    (s) => s.id === trimmed || s.sessionId === trimmed,
+  );
+  if (!persisted) return null;
+
+  const messages: Array<{ role: string; content: string; toolName?: string }> = [];
+  const trace: string[] = [];
+  let lastAssistant = "";
+  const jsonlPath = persisted.sessionId
+    ? path.join(parentSessionDir, "subagents", persisted.sessionId, "session.jsonl")
+    : "";
+  const hasJsonl = Boolean(jsonlPath && fs.existsSync(jsonlPath));
+
+  if (hasJsonl) {
+    try {
+      const lines = fs.readFileSync(jsonlPath, "utf8").split(/\r?\n/).filter((l) => l.trim().length > 0);
+      for (const line of lines) {
+        let entry: Record<string, unknown>;
+        try {
+          entry = JSON.parse(line) as Record<string, unknown>;
+        } catch {
+          continue;
+        }
+        const msg = (entry.message ?? entry) as Record<string, unknown>;
+        const role = typeof msg.role === "string" ? msg.role : "";
+        const content = typeof msg.content === "string" ? msg.content : "";
+        const toolName = typeof msg.toolName === "string" ? msg.toolName : undefined;
+        if ((role === "user" || role === "assistant" || role === "tool") && content.trim()) {
+          messages.push({ role, content, toolName });
+        }
+        if (role === "assistant" && content.trim()) {
+          lastAssistant = content.trim();
+        }
+        if (role === "tool" && toolName) {
+          const firstLine = content
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .find((l) => l.length > 0 && !/^(?:STDOUT|STDERR):?$/i.test(l));
+          trace.push(`${toolName}: ${(firstLine || "completed").slice(0, 120)}`);
+        }
+      }
+    } catch {
+      // keep metadata-only fallback
+    }
+  }
+  if (trace.length === 0 && persisted.lastStep) {
+    trace.push(persisted.lastStep);
+  }
+
   return {
-    id: rec.id,
-    role: rec.role,
-    task: rec.task,
-    status: rec.status,
-    readOnly: rec.readOnly,
-    worktreePath: rec.worktreePath,
-    branchName: rec.branchName,
-    worktreeMerged: rec.worktreeMerged,
-    canFollowUp: true,
-    startedAt: rec.startedAt,
-    finishedAt: rec.finishedAt,
-    tokens: rec.tokens,
-    trace: rec.trace.slice(-60),
-    lastOutput: rec.lastOutput,
+    id: persisted.id,
+    role: persisted.role,
+    task: persisted.task,
+    status: persisted.status === "running" ? "aborted" : persisted.status,
+    readOnly: persisted.readOnly,
+    worktreePath: persisted.worktreePath,
+    branchName: persisted.branchName,
+    worktreeMerged: persisted.worktreeMerged,
+    canFollowUp: hasJsonl,
+    startedAt: persisted.startedAt,
+    finishedAt: persisted.finishedAt,
+    tokens: persisted.tokens,
+    trace: trace.slice(-60),
+    lastOutput: lastAssistant || persisted.lastStep || "",
     messages: messages.slice(-40),
   };
 }

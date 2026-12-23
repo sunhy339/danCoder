@@ -389,6 +389,24 @@ export function prepareWindowsSandboxWorkspace(
       failedPaths.push(absCwd);
       return { ok: false, failedPaths };
     }
+    // Pin Medium Mandatory Integrity on skipped binary/release directories (e.g. Electron release/, node_modules/)
+    // so packaged `.exe` binaries never inherit Low Mandatory Integrity and crash Chromium sandbox with 0x80000003.
+    if (labelFn === defaultLabelPath) {
+      for (const keepMed of ["release", "node_modules"]) {
+        const sub = path.join(absCwd, keepMed);
+        if (fs.existsSync(sub)) {
+          try {
+            execFileSync("icacls", [sub, "/setintegritylevel", "(OI)(CI)M", "/Q"], {
+              stdio: "ignore",
+              timeout: 4000,
+              windowsHide: true,
+            });
+          } catch {
+            // best-effort protection
+          }
+        }
+      }
+    }
     const queue: Array<{ dir: string; depth: number }> = [{ dir: absCwd, depth: 0 }];
     let budget = 250;
     while (queue.length > 0 && budget > 0) {

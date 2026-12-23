@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import type { TeamWorkbenchSnapshot } from "./types";
 import { AgentTeamAvatar } from "./AgentTeamPill";
+import { formatSubagentStep } from "../../lib/activityModel";
 import {
   deriveTaskBlockerInfo,
   deriveTeamStage,
@@ -218,7 +219,7 @@ export const ChatRunProgressCard: React.FC<ChatRunProgressCardProps> = ({
                       <div className="min-w-0">
                         <div className="truncate text-[12px] font-semibold text-zinc-900">{m.name}</div>
                         <div className="truncate text-[10.5px] text-zinc-500">
-                          {m.lastStep || m.role || "待命中"}
+                          {formatSubagentStep(m.lastStep) || m.role || "待命中"}
                         </div>
                       </div>
                     </div>
