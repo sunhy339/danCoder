@@ -261,21 +261,45 @@ export async function startDesktopBridgeServer(
       if (!imBoundProjectPath) {
         return "当前处于「通用模式」（未绑定本地项目），暂不操作本机文件。\n请先发送 /ws 查看项目列表并点击绑定目标项目，再发送 /agent <任务>。";
       }
+      if (controller.isRunning()) {
+        return "当前有另一个任务正在执行中，请等待完成或先发送 /stop 中断后再发起新任务。";
+      }
+      const boundNorm = path.resolve(imBoundProjectPath).toLowerCase();
+      const curNorm = path.resolve(controller.config.workspaceRoot).toLowerCase();
+      if (boundNorm !== curNorm) {
+        clearPendingPrompts();
+        await SessionStore.flushAll();
+        controller.switchWorkspace(imBoundProjectPath);
+        ptyManager.setCwd(imBoundProjectPath);
+        sessionContextTokens.delete(controller.getSessionId());
+        broadcast({ type: "state_snapshot", state: buildStateSnapshot(), forceHydrate: true });
+      }
       let finalReply = "";
+      let turnAborted = false;
       const unsub = controller.eventBus.subscribe((ev) => {
         if (ev.type === "tool_start") {
           opts?.onProgress?.(`正在执行工具：${ev.toolName}`);
         } else if (ev.type === "thinking_delta") {
           opts?.onProgress?.("正在深度思考与规划...");
-        } else if (ev.type === "turn_end" && typeof ev.finalText === "string" && ev.finalText.trim()) {
-          finalReply = ev.finalText.trim();
+        } else if (ev.type === "turn_end") {
+          if (ev.aborted) turnAborted = true;
+          if (typeof ev.finalText === "string" && ev.finalText.trim()) {
+            finalReply = ev.finalText.trim();
+          }
         }
       });
       try {
+        broadcast({ type: "state_snapshot", state: buildStateSnapshot(), forceHydrate: true });
         await controller.submitInput(prompt, opts?.images);
+        if (turnAborted) {
+          return finalReply
+            ? `${finalReply}\n\n⚠️ （任务中途被中断，以上为中止前输出）`
+            : "⚠️ 任务已被中断（例如通过 /stop 或桌面端停止），尚未生成最终报告。";
+        }
         return finalReply || "任务已执行完成（无文本输出）。";
       } finally {
         unsub();
+        broadcast({ type: "state_snapshot", state: buildStateSnapshot(), forceHydrate: true });
       }
     },
     resolvePendingApproval: (callId: string, decision: "allow" | "deny") => {

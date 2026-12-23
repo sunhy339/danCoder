@@ -42,12 +42,23 @@ export function formatSubagentDisplayName(role?: string, task?: string, fallback
 
 export function formatSubagentStep(step?: string): string {
   if (!step) return "";
-  const cleaned = step
+  const raw = step
     .replace(/^\[(?:ok|err)\s+\d+(?:\.\d+)?m?s\]\s*/i, "")
+    .replace(/^\[tool\]\s*/i, "")
+    .trim();
+  const skillXmlMatch = /^load_skill:\s*<skill\s+name="([^"]+)"/i.exec(raw);
+  if (skillXmlMatch) return `加载技能 ${skillXmlMatch[1]}`;
+  const skillCallMatch = /^load_skill\(\s*\{\s*"name"\s*:\s*"([^"]+)"/i.exec(raw);
+  if (skillCallMatch) return `加载技能 ${skillCallMatch[1]}`;
+  const cleaned = raw
+    .replace(/^load_skill:\s*/i, "加载技能 ")
     .replace(/^write_file:\s*(?:Wrote\s+)?/i, "写入 ")
     .replace(/^edit_file:\s*(?:Edited\s+)?/i, "编辑 ")
     .replace(/^read_file:\s*/i, "读取 ")
     .replace(/^run_shell:\s*(?:STDOUT:\s*|STDERR:\s*)?/i, "执行命令 ")
+    .replace(/<skill\s+name="([^"]+)"[^>]*>/gi, "$1")
+    .replace(/<\/?[a-z_][a-z0-9_-]*(?:\s+[^>]*)?>/gi, "")
+    .replace(/\s+/g, " ")
     .trim();
   if (cleaned === "执行命令" || /^STDOUT:?$/i.test(cleaned)) return "命令执行完成";
   return cleaned;

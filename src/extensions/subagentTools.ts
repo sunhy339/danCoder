@@ -47,7 +47,7 @@ export interface SubagentToolsHost {
   teamHub: TeamCollaborationHub;
   autonomousCoordinator: TeamAutonomousCoordinator;
   isNested: (source?: string) => boolean;
-  persistIndex: () => void;
+  persistIndex: (targetSessionDir?: string) => void;
   listSummaries: () => SubagentSummaryItem[];
   loadPersistedSummaries: () => SubagentSummaryItem[];
   getSummary: (arg?: string) => string;
@@ -212,11 +212,17 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
             }
           });
 
-          const subSessionsRoot = path.join(deps.getParentSessionDir(), "subagents");
+          const birthParentSessionDir = deps.getParentSessionDir();
+          const subSessionsRoot = path.join(birthParentSessionDir, "subagents");
           const childSession = new SessionStore(subSessionsRoot, childConfig.workspaceRoot, childConfig.model);
           const childFileTracker = deps.fileStateTracker ? new FileStateTracker() : undefined;
           const headlessBrowser = new HeadlessBrowserSession();
-          const skillTools = deps.skillLoader && deps.skillLoader.listSkills().length > 0 ? [createSubagentSkillTool(deps.skillLoader)] : [];
+          const taskExplicitlyRequestsSkill = /\bload_skill\b|@skill:/i.test(args.task);
+          const exposeSkillsToSubagent = !readOnly || taskExplicitlyRequestsSkill;
+          const skillTools =
+            exposeSkillsToSubagent && deps.skillLoader && deps.skillLoader.listSkills().length > 0
+              ? [createSubagentSkillTool(deps.skillLoader)]
+              : [];
           const { createWebSmokeTool } = await import("./webSmokeVerifier.js");
           const allBuiltin = [
             ...createBuiltinTools({ fileStateTracker: childFileTracker }),
@@ -257,15 +263,15 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
             () => childSession.sessionId,
           );
 
-          const parentSessionId = path.basename(deps.getParentSessionDir()) || "default";
+          const parentSessionId = path.basename(birthParentSessionDir) || "default";
           const sharedCacheKey = worktreePath
             ? `${parentSessionId}:sub:${agentId}:${childConfig.model}`
             : `${parentSessionId}:sub:${readOnly ? "ro" : "rw"}:${childConfig.model}`;
-          const skillCatalog = deps.skillLoader?.buildPromptSection() ?? "";
+          const skillCatalog = exposeSkillsToSubagent ? (deps.skillLoader?.buildPromptSection() ?? "") : "";
           const childContext = new ContextManager(
             childConfig,
             [
-              `Subagent Role: ${matchedRole?.name || args.role}${matchedRole?.systemPrompt ? `\nRole Instructions: ${matchedRole.systemPrompt}` : ""}\nYou are running in an isolated subagent context (${readOnly ? "READ-ONLY" : "READ-WRITE"}). Only inspect local workspace files if the delegated task explicitly concerns the local codebase; for general industry/conceptual research, do NOT read unrelated local files. Focus strictly on the delegated task and return a concise, high-density structured summary with exact file paths, interface contracts, and verified command evidence.`,
+              `Subagent Role: ${matchedRole?.name || args.role}${matchedRole?.systemPrompt ? `\nRole Instructions: ${matchedRole.systemPrompt}` : ""}\nYou are running in an isolated subagent context (${readOnly ? "READ-ONLY" : "READ-WRITE"}). Only inspect local workspace files if the delegated task explicitly concerns the local codebase; for general industry/conceptual research, do NOT read unrelated local files. Do NOT waste turns re-loading workflow/review skills already handled by the coordinator; directly inspect the target files/evidence and return a concise, high-density structured summary with exact file paths, interface contracts, and verified command evidence.`,
               ...(skillCatalog ? [skillCatalog] : []),
             ],
             sharedCacheKey,
@@ -305,6 +311,7 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
             task: args.task,
             readOnly,
             status: "running",
+            parentSessionDir: birthParentSessionDir,
             worktreePath,
             branchName,
             dependsOn: upstreamDep.ids.length > 0 ? upstreamDep.ids : undefined,
@@ -320,16 +327,19 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
             activePromise: null,
           };
           agents.set(agentId, record);
-          host.persistIndex();
+          host.persistIndex(birthParentSessionDir);
           teamHub.bindDispatchedTask(agentId, args.task);
-          const dispatchMsg = teamHub.postMessage({
-            from: "coordinator",
-            to: agentId,
-            topic: "task-dispatch",
-            summary: args.task.replace(/\s+/g, " ").trim().slice(0, 50),
-            protocolType: "task_assignment",
-            body: args.task,
-          });
+          const dispatchMsg = teamHub.postMessage(
+            {
+              from: "coordinator",
+              to: agentId,
+              topic: "task-dispatch",
+              summary: args.task.replace(/\s+/g, " ").trim().slice(0, 50),
+              protocolType: "task_assignment",
+              body: args.task,
+            },
+            { sessionDir: birthParentSessionDir },
+          );
           dispatchMsg.readBy.add(agentId);
 
           const runWork = async (): Promise<string> => {
@@ -401,15 +411,20 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
                 wtNote = `\n[Worktree Branch: ${branchName} | Path: ${worktreePath}]\nChanged files:\n${st.out || "(no changes)"}`;
               }
               const effectiveText = result.finalText.trim() || extractFallbackAssistantText(childSession);
-              const header = `[Subagent Report · ${args.role} (#${agentId}) | model: ${childConfig.model} | tokens: ${record.tokens} | session: ${childSession.sessionId}]`;
-              record.lastOutput = `${header}\n\n${effectiveText || "(empty output)"}${wtNote}`;
-              host.persistIndex();
+              const lastStepBrief = trace.length > 0 ? trace[trace.length - 1]!.replace(/\s+/g, " ").slice(0, 100) : "";
+              const statusTag = result.aborted ? " | status: aborted" : "";
+              const header = `[Subagent Report · ${args.role} (#${agentId}) | model: ${childConfig.model} | tokens: ${record.tokens}${statusTag} | session: ${childSession.sessionId}]`;
+              const fallbackBody = result.aborted
+                ? `(子代理已被中止，尚未产出最终报告${lastStepBrief ? `；中止前最后一步：${lastStepBrief}` : ""})`
+                : "(empty output)";
+              record.lastOutput = `${header}\n\n${effectiveText || fallbackBody}${wtNote}`;
+              host.persistIndex(birthParentSessionDir);
 
               const alreadyReported = teamHub
                 .listAllMessages()
                 .some((m) => m.from === agentId && m.to === "coordinator" && m.protocolType !== "idle_notification");
               if (!alreadyReported) {
-                const reportBody = (effectiveText || "(empty output)").slice(0, 600);
+                const reportBody = (effectiveText || fallbackBody).slice(0, 600);
                 teamHub.postMessage(
                   {
                     from: agentId,
@@ -419,18 +434,22 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
                     protocolType: "direct",
                     body: reportBody,
                   },
-                  { noAutoWake: true },
+                  { noAutoWake: true, sessionDir: birthParentSessionDir },
                 );
               }
               if (!args.background) {
                 const fgBlocked = !result.aborted && hasBlockingOrUnfinishedOutput(effectiveText);
-                const brief = (effectiveText || "已完成").replace(/\s+/g, " ").trim().slice(0, 140);
+                const brief = (effectiveText || (result.aborted ? "任务已中止" : "已完成")).replace(/\s+/g, " ").trim().slice(0, 140);
                 for (const t of teamHub.listTasks().filter((x) => x.owner === agentId && x.status === "in_progress")) {
                   teamHub.updateTask(
                     t.id,
                     {
-                      status: result.aborted ? "pending" : fgBlocked ? "blocked" : "done",
-                      note: fgBlocked ? `子代理输出含阻塞/未完成信号，已拒绝自动标为 done：${brief}` : t.note || brief,
+                      status: result.aborted ? "blocked" : fgBlocked ? "blocked" : "done",
+                      note: result.aborted
+                        ? "子代理已中止，未产出最终报告"
+                        : fgBlocked
+                          ? `子代理输出含阻塞/未完成信号，已拒绝自动标为 done：${brief}`
+                          : t.note || brief,
                     },
                     agentId,
                   );
@@ -450,7 +469,7 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
               record.lastOutput = partial
                 ? `Subagent failed: ${(err as Error).message}\n\nPartial output before failure:\n${partial}`
                 : `Subagent failed: ${(err as Error).message}`;
-              host.persistIndex();
+              host.persistIndex(birthParentSessionDir);
               teamHub.postMessage(
                 {
                   from: agentId,
@@ -460,7 +479,7 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
                   protocolType: "direct",
                   body: record.lastOutput.slice(0, 600),
                 },
-                { noAutoWake: true },
+                { noAutoWake: true, sessionDir: birthParentSessionDir },
               );
               deps.parentEventBus.emit({
                 type: "system_notice",
@@ -516,7 +535,7 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
             };
           }
           const report = await promise;
-          return { output: report, isError: record.status === "error" };
+          return { output: report, isError: record.status === "error" || record.status === "aborted" };
         },
         { source: ctx.sessionId, nested: host.isNested(ctx.sessionId) },
       ),

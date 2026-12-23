@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildSubagentDetail, persistSubagentIndex } from "../subagentPersistence.js";
+import { TeamCollaborationHub } from "../teamCollaboration.js";
 
 const tmpDirs: string[] = [];
 function makeTmp(prefix: string): string {
@@ -54,5 +55,29 @@ describe("buildSubagentDetail historical disk fallback", () => {
     expect(detail!.messages).toHaveLength(3);
     expect(detail!.trace).toEqual(["run_shell: All 12 tests passed"]);
     expect(detail!.lastOutput).toContain("PASS: 0 console errors");
+  });
+
+  it("isolates TeamCollaborationHub mailbox writes to birth sessionDir even after active session switches", () => {
+    const sessionA = makeTmp("dc-sess-a-");
+    const sessionB = makeTmp("dc-sess-b-");
+    let currentDir = sessionA;
+    const hub = new TeamCollaborationHub();
+    hub.setSessionDirProvider(() => currentDir);
+
+    hub.postMessage(
+      { from: "coordinator", to: "redteam", topic: "task-dispatch", body: "Audit QuickClipV2" },
+      { sessionDir: sessionA },
+    );
+    // Simulate desktop switching active session while subagent finishes asynchronously
+    currentDir = sessionB;
+    hub.postMessage(
+      { from: "redteam", to: "coordinator", topic: "aborted", body: "(子代理已被中止)" },
+      { noAutoWake: true, sessionDir: sessionA },
+    );
+
+    const mailboxA = fs.readFileSync(path.join(sessionA, "team-mailbox.jsonl"), "utf8");
+    expect(mailboxA).toContain("Audit QuickClipV2");
+    expect(mailboxA).toContain("aborted");
+    expect(fs.existsSync(path.join(sessionB, "team-mailbox.jsonl"))).toBe(false);
   });
 });

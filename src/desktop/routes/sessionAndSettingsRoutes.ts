@@ -209,6 +209,13 @@ export async function handleSessionAndSettingsRoutes(ctx: RouteContext): Promise
       sendJson(res, 400, { error: "Valid sessionId is required" });
       return true;
     }
+    if (controller.isRunning() && sessionId !== controller.getSessionId() && body.force !== true) {
+      sendJson(res, 409, {
+        ok: false,
+        error: "当前会话有任务正在执行中（含飞书/远程任务），为避免中断已暂停切换；请先停止当前任务后再切换会话。",
+      });
+      return true;
+    }
     await SessionStore.flushAll();
     if (workspacePath) {
       const absTarget = path.resolve(workspacePath);

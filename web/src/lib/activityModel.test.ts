@@ -240,6 +240,8 @@ describe("Block 7: Activity Model & Markdown Security Utilities", () => {
     expect(formatSubagentPermissionLabel("Verification", false)).toEqual({ label: "仅验货", isReadWrite: false });
     expect(formatSubagentDisplayName("Verification", "在工作区 D:\\py\\ShipBoard 做复验", "browser-verifier")).toBe("browser-verifier");
     expect(formatSubagentStep("[ok 1989ms] run_shell: STDOUT:")).toBe("命令执行完成");
+    expect(formatSubagentStep('load_skill: <skill name="code-review" source="C:\\Users\\ADMIN\\.agents\\skills\\code-review\\SKILL.md">')).toBe("加载技能 code-review");
+    expect(formatSubagentStep('[tool] load_skill({"name":"code-review"})')).toBe("加载技能 code-review");
 
     const notice = parseToolImageAttachmentNotice(
       "<tool-image-attachment>\nAttached 1 image(s) produced by tool call(s): web_smoke_check(call_123).\n</tool-image-attachment>",

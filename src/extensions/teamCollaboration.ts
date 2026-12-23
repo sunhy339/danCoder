@@ -129,7 +129,7 @@ export class TeamCollaborationHub {
       protocolType?: TeamProtocolType;
       noAutoWake?: boolean;
     },
-    options?: { noAutoWake?: boolean },
+    options?: { noAutoWake?: boolean; sessionDir?: string },
   ): TeamMessage {
     const from = input.from.trim().replace(/^@+/, "") || "unknown";
     const rawTo = input.to.trim().replace(/^@+/, "") || "all";
@@ -148,8 +148,9 @@ export class TeamCollaborationHub {
       readBy: new Set([from]),
     };
     this.messages.push(msg);
-    if (this.sessionDirProvider) {
-      appendMailboxRecord(this.sessionDirProvider(), { id: msg.id, from: msg.from, to: msg.to, body: msg.body, topic: msg.topic, summary: msg.summary, protocolType: msg.protocolType, timestamp: msg.timestamp });
+    const targetDir = options?.sessionDir || this.sessionDirProvider?.();
+    if (targetDir) {
+      appendMailboxRecord(targetDir, { id: msg.id, from: msg.from, to: msg.to, body: msg.body, topic: msg.topic, summary: msg.summary, protocolType: msg.protocolType, timestamp: msg.timestamp });
     }
     if (!(options?.noAutoWake ?? input.noAutoWake)) {
       this.emit({ type: "message_posted", message: msg });

@@ -322,6 +322,7 @@ export async function dispatchAndRecordToolBatch(params: {
   }
 
   if (abortSignal.aborted) {
+    await session.appendNoticeAsync("已停止", false);
     return { aborted: true };
   }
 

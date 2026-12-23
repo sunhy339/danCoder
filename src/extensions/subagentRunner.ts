@@ -73,6 +73,7 @@ export interface SubagentRecord {
   task: string;
   readOnly: boolean;
   status: "running" | "done" | "error" | "aborted";
+  parentSessionDir?: string;
   worktreePath?: string;
   branchName?: string;
   worktreeMerged?: boolean;
@@ -159,7 +160,7 @@ export class SubagentRunner {
       workspaceRoot: this.deps.config.workspaceRoot,
       agents: this.agents,
       loadPersistedSummaries: () => this.loadPersistedSummaries(),
-      persistIndex: () => this.persistIndex(),
+      persistIndex: (dir?: string) => this.persistIndex(dir),
       options,
     });
   }
@@ -170,7 +171,7 @@ export class SubagentRunner {
       workspaceRoot: this.deps.config.workspaceRoot,
       agents: this.agents,
       loadPersistedSummaries: () => this.loadPersistedSummaries(),
-      persistIndex: () => this.persistIndex(),
+      persistIndex: (dir?: string) => this.persistIndex(dir),
     });
   }
 
@@ -278,7 +279,7 @@ export class SubagentRunner {
           rec.activePromise = null;
           queueMicrotask(() => this.queue.drain());
           options?.abortSignal?.removeEventListener("abort", onAbort);
-          this.persistIndex();
+          this.persistIndex(rec.parentSessionDir);
           void this.autonomousCoordinator.onTurnFinished({
             agentId,
             role: rec.role,
@@ -312,8 +313,9 @@ export class SubagentRunner {
     return false;
   }
 
-  private persistIndex(): void {
-    persistSubagentIndex(this.deps.getParentSessionDir(), this.listSummaries());
+  private persistIndex(targetSessionDir?: string): void {
+    const dir = targetSessionDir || this.deps.getParentSessionDir();
+    persistSubagentIndex(dir, buildSubagentSummaryList(dir, this.agents));
   }
 
   private loadPersistedSummaries(): SubagentSummaryItem[] {
@@ -346,7 +348,7 @@ export class SubagentRunner {
       teamHub: this.teamHub,
       autonomousCoordinator: this.autonomousCoordinator,
       isNested: (source) => this.isNested(source),
-      persistIndex: () => this.persistIndex(),
+      persistIndex: (dir?: string) => this.persistIndex(dir),
       listSummaries: () => this.listSummaries(),
       loadPersistedSummaries: () => this.loadPersistedSummaries(),
       getSummary: (arg) => this.getSummary(arg),
