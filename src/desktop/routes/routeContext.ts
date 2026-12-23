@@ -24,6 +24,7 @@ export interface RouteContext {
   broadcast?: (ev: Record<string, unknown>) => void;
   clearPendingPrompts?: (sessionId?: string) => void;
   trackSseResponse?: (res: http.ServerResponse) => void;
+  previewToken?: string;
 }
 
 const MAX_JSON_BODY_BYTES = 28 * 1024 * 1024; // 28 MB hard cap for multimodal uploads

@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { execFile, spawn } from "node:child_process";
@@ -28,9 +29,21 @@ const PREVIEW_MIME_MAP: Record<string, string> = {
   ".avif": "image/avif",
   ".bmp": "image/bmp",
   ".ico": "image/x-icon",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".wasm": "application/wasm",
+  ".map": "application/json; charset=utf-8",
   ".txt": "text/plain; charset=utf-8",
   ".pdf": "application/pdf",
 };
+
+function safePreviewTokenEquals(actual: string, expected: string): boolean {
+  const a = Buffer.from(actual, "utf8");
+  const b = Buffer.from(expected, "utf8");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 /**
  * Handles workspace file tree, search, read/save, OS explorer reveal,
@@ -325,15 +338,29 @@ export async function handleFileAndPreviewRoutes(ctx: RouteContext): Promise<boo
 
   if (method === "GET" && (pathname.startsWith("/api/preview") || pathname.startsWith("/workspace-preview"))) {
     try {
-      const prefix = pathname.startsWith("/api/preview") ? "/api/preview" : "/workspace-preview";
+      const isTokenizedAssetRoute = pathname.startsWith("/workspace-preview");
+      const prefix = isTokenizedAssetRoute ? "/workspace-preview" : "/api/preview";
       let rel = decodeURIComponent(pathname.slice(prefix.length)).replace(/^\/+/, "");
+      const corsHeaders: Record<string, string> = {};
+      if (isTokenizedAssetRoute && ctx.previewToken) {
+        const slashIdx = rel.indexOf("/");
+        const providedToken = slashIdx >= 0 ? rel.slice(0, slashIdx) : rel;
+        if (!providedToken || !safePreviewTokenEquals(providedToken, ctx.previewToken)) {
+          res.writeHead(401, { "Content-Type": "text/plain; charset=utf-8" });
+          res.end("Unauthorized preview asset request");
+          return true;
+        }
+        rel = slashIdx >= 0 ? rel.slice(slashIdx + 1) : "";
+        corsHeaders["Access-Control-Allow-Origin"] = "*";
+        corsHeaders["Cross-Origin-Resource-Policy"] = "cross-origin";
+      }
       if (!rel) rel = "index.html";
       let abs = resolveSafePath(controller.config.workspaceRoot, rel);
       if (fs.existsSync(abs) && fs.statSync(abs).isDirectory()) {
         abs = path.join(abs, "index.html");
       }
       if (!fs.existsSync(abs) || fs.statSync(abs).isDirectory()) {
-        res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+        res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", ...corsHeaders });
         res.end(`Preview file not found: ${rel}`);
         return true;
       }
@@ -341,25 +368,29 @@ export async function handleFileAndPreviewRoutes(ctx: RouteContext): Promise<boo
       if (ext === ".html" || ext === ".htm") {
         let html = fs.readFileSync(abs, "utf8");
         const relDir = path.posix.dirname(rel.replace(/\\/g, "/"));
+        const assetPrefix = ctx.previewToken ? `/workspace-preview/${ctx.previewToken}` : prefix;
         const baseDirUrl =
           relDir && relDir !== "."
-            ? `${prefix}/${relDir.split("/").map(encodeURIComponent).join("/")}/`
-            : `${prefix}/`;
-        // Rewrite Vite/SPA root-relative asset URLs (/assets/...) to the preview directory
+            ? `${assetPrefix}/${relDir.split("/").map(encodeURIComponent).join("/")}/`
+            : `${assetPrefix}/`;
+        // Rewrite Vite/SPA root-relative asset URLs (/assets/...) to the tokenized preview directory
         html = html.replace(
           /\b(src|href)=["']\/((?:assets|static|images|img|css|js|fonts)\/[^"']+)["']/gi,
           `$1="${baseDirUrl}$2"`,
         );
-        // Safe in-memory Storage shim when running inside an opaque-origin sandbox iframe
+        // Inject <base> + safe in-memory Storage shim for opaque-origin sandboxed iframes
+        const baseTag = /<base\b/i.test(html) ? "" : `<base href="${baseDirUrl}">`;
         const storageShim = `<script>(function(){var mk=function(){var m={};return{get length(){return Object.keys(m).length},key:function(i){return Object.keys(m)[i]||null},getItem:function(k){return Object.prototype.hasOwnProperty.call(m,k)?m[k]:null},setItem:function(k,v){m[String(k)]=String(v)},removeItem:function(k){delete m[String(k)]},clear:function(){m={}}}};try{void window.localStorage}catch(e){try{Object.defineProperty(window,"localStorage",{value:mk()})}catch(_){}}try{void window.sessionStorage}catch(e){try{Object.defineProperty(window,"sessionStorage",{value:mk()})}catch(_){}}})();</script>`;
-        html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => `${m}${storageShim}`) : `${storageShim}${html}`;
-        res.writeHead(200, { "Content-Type": PREVIEW_MIME_MAP[ext], "Cache-Control": "no-store" });
+        const injected = `${baseTag}${storageShim}`;
+        html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (m) => `${m}${injected}`) : `${injected}${html}`;
+        res.writeHead(200, { "Content-Type": PREVIEW_MIME_MAP[ext], "Cache-Control": "no-store", ...corsHeaders });
         res.end(html);
         return true;
       }
       res.writeHead(200, {
         "Content-Type": PREVIEW_MIME_MAP[ext] ?? "application/octet-stream",
         "Cache-Control": "no-store",
+        ...corsHeaders,
       });
       const stream = fs.createReadStream(abs);
       stream.on("error", () => {

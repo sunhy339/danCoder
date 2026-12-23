@@ -62,6 +62,7 @@ export async function startDesktopBridgeServer(
   const host = options.host ?? "127.0.0.1";
   const desiredPort = options.port ?? 3847;
   const authToken = options.authToken?.trim() || crypto.randomBytes(24).toString("base64url");
+  const previewToken = crypto.createHmac("sha256", authToken).update("workspace-preview-v1").digest("base64url").slice(0, 24);
   const requireAuth = options.requireAuth ?? !Boolean(process.env.VITEST);
   const sse = new SseRoutes();
   const recentChatMessageIds = new Map<string, number>();
@@ -248,7 +249,7 @@ export async function startDesktopBridgeServer(
     const pathname = parsedUrl.pathname;
 
     try {
-      if (pathname.startsWith("/api/") && isProxiedRequest(req.headers)) {
+      if ((pathname.startsWith("/api/") || pathname.startsWith("/workspace-preview/")) && isProxiedRequest(req.headers)) {
         sendJson(res, 403, { error: "Direct reverse-proxy access to local bridge API is blocked. Use MobileGateway with token auth." });
         return;
       }
@@ -289,6 +290,7 @@ export async function startDesktopBridgeServer(
       const routeCtx: RouteContext = {
         req, res, method, pathname, parsedUrl, controller, workspaceRegistry, ptyManager, imBotManager,
         schedulerEngine, mobileGateway, sessionContextTokens, buildStateSnapshot, broadcast, clearPendingPrompts, trackSseResponse,
+        previewToken,
       };
       if (await handleFileAndPreviewRoutes(routeCtx) || await handleMarketplaceRoutes(routeCtx)) return;
       if (await handleGitAndWorkspaceRoutes(routeCtx) || await handleStudioExtrasRoutes(routeCtx)) return;
