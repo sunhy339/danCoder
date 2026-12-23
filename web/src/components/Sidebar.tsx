@@ -4,7 +4,9 @@ import {
   Copy, Download, EyeOff, Folder, FolderOpen, MoreHorizontal, Pencil, Pin,
   PinOff, Plus, Search, Settings, Smartphone, SquarePen, Store, Trash2, Workflow, X,
 } from "lucide-react";
-import { SessionEngineBadge, WorkspaceBranchBadgeRow } from "./sidebar/WorkspaceGitBadges";
+import { WorkspaceBranchBadgeRow } from "./sidebar/WorkspaceGitBadges";
+import { SidebarSessionRow } from "./sidebar/SidebarSessionRow";
+import { formatRelTime, groupSessionsByTime, sameWorkspacePath } from "./sidebar/sidebarHelpers";
 import type { AppNotification, SessionSummary, WorkspaceEntry } from "../types";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "./ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -40,60 +42,6 @@ interface SidebarProps {
   onMarkAllRead: () => void;
   onCollapse: () => void;
   onOpenFilesTab: () => void;
-}
-
-function sameWorkspacePath(a: string, b: string): boolean {
-  const norm = (p: string) => p.replace(/[\\/]+$/, "").replace(/\\/g, "/").toLowerCase();
-  return norm(a) === norm(b);
-}
-
-function formatRelTime(ts: number): string {
-  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return "刚刚";
-  const mins = Math.floor(diffSec / 60);
-  if (mins < 60) return `${mins}分钟前`;
-  const hrs = Math.floor(mins / 60);
-  if (hrs < 24) return `${hrs}小时前`;
-  return `${Math.floor(hrs / 24)}天前`;
-}
-
-function groupSessionsByTime(
-  sessions: SessionSummary[],
-  pinnedIds: string[],
-): Array<{ label: string; items: SessionSummary[] }> {
-  const pinnedSet = new Set(pinnedIds);
-  const pinned: SessionSummary[] = [];
-  const today: SessionSummary[] = [];
-  const yesterday: SessionSummary[] = [];
-  const last7Days: SessionSummary[] = [];
-  const earlier: SessionSummary[] = [];
-
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const startOfYesterday = startOfToday - 24 * 60 * 60 * 1000;
-  const startOfLast7Days = startOfToday - 7 * 24 * 60 * 60 * 1000;
-
-  for (const s of sessions) {
-    if (pinnedSet.has(s.sessionId)) {
-      pinned.push(s);
-    } else if (s.createdAt >= startOfToday) {
-      today.push(s);
-    } else if (s.createdAt >= startOfYesterday) {
-      yesterday.push(s);
-    } else if (s.createdAt >= startOfLast7Days) {
-      last7Days.push(s);
-    } else {
-      earlier.push(s);
-    }
-  }
-
-  return [
-    { label: "置顶", items: pinned },
-    { label: "今天", items: today },
-    { label: "昨天", items: yesterday },
-    { label: "近 7 天", items: last7Days },
-    { label: "更早", items: earlier },
-  ].filter((g) => g.items.length > 0);
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -521,164 +469,36 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 {!isFolded && <WorkspaceBranchBadgeRow gitBranch={ws.gitBranch} isWorktree={ws.isWorktree} />}
                 {!isFolded && sortedWsSessions.length > 0 && (
                   <div className="space-y-0.5 pl-2">
-                    {sortedWsSessions.map((s) => {
-                        const isPinned = pinnedSessions.includes(s.sessionId);
-                        const isActive = activeView === "chat" && isActiveWs && s.sessionId === activeSessionId;
-                        const needsAttention = Boolean(attentionSessionIds?.has(s.sessionId));
-                        const isRunning = runningSessionId === s.sessionId;
-                        const isRenaming = renamingSessionId === s.sessionId;
-                        const isMenuOpen = openSessionMenuId === s.sessionId;
-                        const submitRename = () => {
+                    {sortedWsSessions.map((s) => (
+                      <SidebarSessionRow
+                        key={`${ws.path}::${s.sessionId}`}
+                        session={s}
+                        workspacePath={ws.path}
+                        isPinned={pinnedSessions.includes(s.sessionId)}
+                        isActive={activeView === "chat" && isActiveWs && s.sessionId === activeSessionId}
+                        needsAttention={Boolean(attentionSessionIds?.has(s.sessionId))}
+                        isRunning={runningSessionId === s.sessionId}
+                        isRenaming={renamingSessionId === s.sessionId}
+                        renameDraft={renameDraft}
+                        isMenuOpen={openSessionMenuId === s.sessionId}
+                        formatRelTime={formatRelTime}
+                        onResumeSession={onResumeSession}
+                        onSetOpenMenuId={setOpenSessionMenuId}
+                        onTogglePinSession={togglePinSession}
+                        onStartRename={(id, preview) => {
+                          setRenameDraft(preview);
+                          setRenamingSessionId(id);
+                        }}
+                        onRenameDraftChange={setRenameDraft}
+                        onCancelRename={() => setRenamingSessionId(null)}
+                        onSubmitRename={(id, prevPreview) => {
                           const trimmed = renameDraft.trim();
                           setRenamingSessionId(null);
-                          if (trimmed && trimmed !== s.preview) {
-                            onRenameSession?.(s.sessionId, trimmed);
-                          }
-                        };
-                        return (
-                          <div
-                            key={`${ws.path}::${s.sessionId}`}
-                            onClick={() => {
-                              if (!isRenaming) onResumeSession(s.sessionId, ws.path);
-                            }}
-                            onContextMenu={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setOpenSessionMenuId(s.sessionId);
-                            }}
-                            className={`group relative flex w-full items-center justify-between gap-1.5 rounded-lg py-1.5 pl-2.5 pr-2 text-left transition-colors cursor-pointer ${
-                              isActive
-                                ? "bg-[var(--dc-active)] text-[var(--dc-text)] font-medium"
-                                : "text-[var(--dc-text-2)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
-                            }`}
-                          >
-                            {isRenaming ? (
-                              <input
-                                autoFocus
-                                value={renameDraft}
-                                onClick={(e) => e.stopPropagation()}
-                                onChange={(e) => setRenameDraft(e.target.value)}
-                                onBlur={submitRename}
-                                onKeyDown={(e) => {
-                                  if (e.nativeEvent.isComposing || (e.nativeEvent as KeyboardEvent).keyCode === 229) return;
-                                  if (e.key === "Enter") submitRename();
-                                  if (e.key === "Escape") setRenamingSessionId(null);
-                                }}
-                                className="flex-1 min-w-0 rounded border border-[var(--dc-brand-border)] bg-[var(--dc-surface)] px-1.5 py-0.5 text-[12px] text-[var(--dc-text)] outline-none"
-                              />
-                            ) : (
-                              <>
-                                <span className="inline-flex min-w-0 flex-1 items-center gap-1.5">
-                                  {needsAttention ? (
-                                    <StatusDot tone="warning" pulse title="等待审批或回复" />
-                                  ) : isRunning ? (
-                                    <StatusDot tone="brand" pulse title="后台执行中" />
-                                  ) : isPinned ? (
-                                    <Pin className="h-3 w-3 shrink-0 text-[var(--dc-brand)]" />
-                                  ) : null}
-                                  <span className="truncate text-[13px]">{s.preview}</span>
-                                </span>
-                                <span className={`inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-[var(--dc-muted)] ${isMenuOpen ? "hidden" : "group-hover:hidden"}`}>
-                                  <SessionEngineBadge sessionId={s.sessionId} engine={s.engine} />
-                                  {formatRelTime(s.createdAt)}
-                                </span>
-                                <div
-                                  className={`shrink-0 items-center ${isMenuOpen ? "flex" : "hidden group-hover:flex"}`}
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  <DropdownMenu
-                                    open={isMenuOpen}
-                                    onOpenChange={(open) => setOpenSessionMenuId(open ? s.sessionId : null)}
-                                  >
-                                    <DropdownMenuTrigger asChild>
-                                      <button
-                                        type="button"
-                                        className={`flex h-5 w-5 items-center justify-center rounded-md cursor-pointer outline-none ${
-                                          isMenuOpen
-                                            ? "bg-[var(--dc-active)] text-[var(--dc-text)]"
-                                            : "text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)]"
-                                        }`}
-                                      >
-                                        <MoreHorizontal className="h-3.5 w-3.5" />
-                                      </button>
-                                    </DropdownMenuTrigger>
-                                    <DropdownMenuContent align="end" sideOffset={4} className="w-40">
-                                      <DropdownMenuItem onSelect={() => togglePinSession(s.sessionId)}>
-                                        {isPinned ? (
-                                          <>
-                                            <PinOff className="h-3.5 w-3.5 text-[var(--dc-muted)]" />
-                                            <span>取消置顶</span>
-                                          </>
-                                        ) : (
-                                          <>
-                                            <Pin className="h-3.5 w-3.5 text-[var(--dc-muted)]" />
-                                            <span>置顶对话</span>
-                                          </>
-                                        )}
-                                      </DropdownMenuItem>
-                                      <DropdownMenuItem
-                                        onSelect={() => {
-                                          setRenameDraft(s.preview);
-                                          setRenamingSessionId(s.sessionId);
-                                        }}
-                                      >
-                                        <Pencil className="h-3.5 w-3.5 text-[var(--dc-muted)]" />
-                                        <span>重命名</span>
-                                      </DropdownMenuItem>
-                                      <DropdownMenuItem
-                                        onSelect={async () => {
-                                          try {
-                                            const res = await fetch(
-                                              `/api/sessions/${encodeURIComponent(s.sessionId)}/export`,
-                                            );
-                                            const data = await res.json();
-                                              if (!res.ok || !data.markdown) {
-                                                return;
-                                              }
-                                              const blob = new Blob([data.markdown], {
-                                                type: "text/markdown;charset=utf-8",
-                                              });
-                                              const url = URL.createObjectURL(blob);
-                                              const a = document.createElement("a");
-                                              const safeName = (data.title || s.sessionId)
-                                                .replace(/[\\/:*?"<>|]+/g, "_")
-                                                .slice(0, 48);
-                                              a.href = url;
-                                              a.download = `${safeName}.md`;
-                                              a.click();
-                                              URL.revokeObjectURL(url);
-                                            } catch {
-                                              // ignore export failure
-                                            }
-                                          }}
-                                        >
-                                          <Download className="h-3.5 w-3.5 text-[var(--dc-muted)]" />
-                                          <span>导出 Markdown</span>
-                                        </DropdownMenuItem>
-                                        <DropdownMenuItem
-                                          onSelect={() => {
-                                            navigator.clipboard?.writeText(s.sessionId);
-                                          }}
-                                        >
-                                          <Copy className="h-3.5 w-3.5 text-[var(--dc-muted)]" />
-                                          <span>复制 ID</span>
-                                        </DropdownMenuItem>
-                                        <DropdownMenuSeparator />
-                                        <DropdownMenuItem
-                                          onSelect={() => setPendingDeleteSession(s)}
-                                          className="text-[var(--dc-er)] focus:bg-[var(--dc-er-soft)] focus:text-[var(--dc-er-ink)]"
-                                        >
-                                        <Trash2 className="h-3.5 w-3.5" />
-                                        <span>删除会话</span>
-                                      </DropdownMenuItem>
-                                    </DropdownMenuContent>
-                                  </DropdownMenu>
-                                </div>
-                              </>
-                            )}
-                          </div>
-                        );
-                    })}
+                          if (trimmed && trimmed !== prevPreview) onRenameSession?.(id, trimmed);
+                        }}
+                        onRequestDelete={setPendingDeleteSession}
+                      />
+                    ))}
                   </div>
                 )}
               </div>

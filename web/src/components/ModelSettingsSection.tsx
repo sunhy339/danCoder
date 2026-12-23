@@ -1,168 +1,19 @@
 import React, { useMemo, useState } from "react";
-import {
-  Check,
-  CheckCircle2,
-  Copy,
-  Cpu,
-  ExternalLink,
-  Eye,
-  EyeOff,
-  Loader2,
-  Plus,
-  RefreshCw,
-  Sparkles,
-  XCircle,
-} from "lucide-react";
+import { Check, CheckCircle2, Loader2, Plus, Sparkles, XCircle } from "lucide-react";
 import type { AppState } from "../types";
-import { Dropdown } from "./Dropdown";
 import { SettingsPageHeader } from "./settings/SettingsPrimitives";
-import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
+import { ActiveRuntimeModelCard } from "./settings/ActiveRuntimeModelCard";
 import { InlineFeedbackBanner } from "./ui/ConfirmModal";
-
-type ProviderProtocol = "openai" | "openai-responses" | "anthropic" | "gemini" | "azure-openai";
-type ProxyMode = "system" | "direct" | "custom";
-
-interface ProviderPreset {
-  id: string;
-  label: string;
-  name: string;
-  protocol: ProviderProtocol;
-  baseUrl: string;
-  defaultModel: string;
-  keyUrl?: string;
-  badge?: string;
-}
-
-const PROTOCOL_OPTIONS: Array<{ value: ProviderProtocol; label: string; description: string }> = [
-  { value: "openai", label: "OpenAI Chat Completions", description: "/v1/chat/completions（DeepSeek / GLM / Kimi / 通用中转）" },
-  { value: "openai-responses", label: "OpenAI Responses API", description: "/v1/responses（GPT-5 / GPT-6 / Codex / o3 / o4 原生）" },
-  { value: "anthropic", label: "Anthropic Messages", description: "/v1/messages（Claude 3.7 / 4 原生思考与缓存）" },
-  { value: "gemini", label: "Google Gemini", description: "streamGenerateContent（Gemini 2.5 / 3 原生思考流）" },
-  { value: "azure-openai", label: "Azure OpenAI / Foundry", description: "api-key 鉴权 + api-version 参数" },
-];
-
-const PROVIDER_PRESETS: ProviderPreset[] = [
-  {
-    id: "deepseek",
-    label: "DeepSeek",
-    name: "DeepSeek",
-    protocol: "openai",
-    baseUrl: "https://api.deepseek.com/v1",
-    defaultModel: "deepseek-chat",
-    keyUrl: "https://platform.deepseek.com/api_keys",
-  },
-  {
-    id: "zhipu",
-    label: "智谱 GLM",
-    name: "智谱 GLM",
-    protocol: "openai",
-    baseUrl: "https://open.bigmodel.cn/api/paas/v4",
-    defaultModel: "glm-4.5",
-    keyUrl: "https://open.bigmodel.cn/usercenter/apikeys",
-  },
-  {
-    id: "kimi",
-    label: "Kimi",
-    name: "Kimi",
-    protocol: "openai",
-    baseUrl: "https://api.moonshot.cn/v1",
-    defaultModel: "kimi-k2-0711-preview",
-    keyUrl: "https://platform.moonshot.cn/console/api-keys",
-  },
-  {
-    id: "minimax",
-    label: "MiniMax",
-    name: "MiniMax",
-    protocol: "anthropic",
-    baseUrl: "https://api.minimax.chat/anthropic",
-    defaultModel: "MiniMax-M1",
-    keyUrl: "https://platform.minimaxi.com/user-center/basic-information/interface-key",
-  },
-  {
-    id: "openrouter",
-    label: "OpenRouter",
-    name: "OpenRouter",
-    protocol: "openai",
-    baseUrl: "https://openrouter.ai/api/v1",
-    defaultModel: "anthropic/claude-sonnet-4",
-    keyUrl: "https://openrouter.ai/keys",
-    badge: "聚合",
-  },
-  {
-    id: "openai",
-    label: "OpenAI",
-    name: "OpenAI",
-    protocol: "openai",
-    baseUrl: "https://api.openai.com/v1",
-    defaultModel: "gpt-4.1",
-    keyUrl: "https://platform.openai.com/api-keys",
-  },
-  {
-    id: "anthropic",
-    label: "Anthropic",
-    name: "Anthropic",
-    protocol: "anthropic",
-    baseUrl: "https://api.anthropic.com",
-    defaultModel: "claude-sonnet-4-20250514",
-    keyUrl: "https://console.anthropic.com/settings/keys",
-  },
-  {
-    id: "gemini",
-    label: "Google Gemini",
-    name: "Google Gemini",
-    protocol: "gemini",
-    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
-    defaultModel: "gemini-2.5-pro",
-    keyUrl: "https://aistudio.google.com/apikey",
-  },
-  {
-    id: "lmstudio",
-    label: "LM Studio",
-    name: "LM Studio",
-    protocol: "openai",
-    baseUrl: "http://127.0.0.1:1234/v1",
-    defaultModel: "local-model",
-  },
-  {
-    id: "ollama",
-    label: "Ollama",
-    name: "Ollama",
-    protocol: "openai",
-    baseUrl: "http://127.0.0.1:11434/v1",
-    defaultModel: "qwen2.5-coder:14b",
-  },
-  {
-    id: "custom",
-    label: "自定义模型 API",
-    name: "自定义模型 API",
-    protocol: "openai",
-    baseUrl: "",
-    defaultModel: "",
-  },
-];
-
-interface ProviderRow {
-  name: string;
-  protocol: ProviderProtocol;
-  baseUrl: string;
-  defaultModel?: string;
-  apiVersion?: string;
-  imageGenEnabled?: boolean;
-  imageGenProtocol?: "openai-images" | "gemini" | "openai-chat";
-  imageGenModel?: string;
-  imageGenBaseUrl?: string;
-  hasImageGenApiKey?: boolean;
-  proxyMode?: ProxyMode;
-  proxyUrl?: string;
-}
-
-interface TestState {
-  loading: boolean;
-  ok?: boolean;
-  latencyMs?: number;
-  modelCount?: number;
-  error?: string;
-}
+import {
+  PROTOCOL_OPTIONS,
+  PROVIDER_PRESETS,
+  type ProviderPreset,
+  type ProviderProtocol,
+  type ProviderRow,
+  type ProxyMode,
+  type TestState,
+} from "./settings/modelProviderPresets";
+import { ModelProviderEditModal } from "./settings/ModelProviderEditModal";
 
 interface ModelSettingsSectionProps {
   state: AppState;
@@ -663,420 +514,54 @@ export const ModelSettingsSection: React.FC<ModelSettingsSectionProps> = ({
       </div>
 
       {/* Active Runtime Model & Effort Settings Card (macOS Grouped Style) */}
-      <div className="pt-2">
-        <div className="mb-2.5">
-          <h2 className="text-[14px] font-semibold text-zinc-900">当前会话默认模型</h2>
-          <p className="mt-0.5 text-[12px] text-zinc-500">
-            控制当前工作区使用的默认模型与推理思考深度，实时生效无需重启。
-          </p>
-        </div>
-        <div className="divide-y divide-zinc-100 rounded-2xl border border-[var(--dc-border)] bg-white shadow-[var(--dc-shadow-sm)]">
-          <div className="flex items-center justify-between gap-4 px-4 py-3.5">
-            <div>
-              <div className="text-[13.5px] font-medium text-zinc-900">当前活动模型</div>
-              <div className="mt-0.5 text-[12px] text-zinc-400">
-                可从当前供应商拉取的模型列表中快速切换。
-              </div>
-            </div>
-            <div className="w-56 shrink-0">
-              <Dropdown
-                searchable
-                value={state.model}
-                options={modelOpts}
-                onChange={(v) => onQuickCommand(`/config set model ${v}`)}
-                maxWidthClass="max-w-none"
-              />
-            </div>
-          </div>
+      <ActiveRuntimeModelCard state={state} modelOpts={modelOpts} onQuickCommand={onQuickCommand} />
 
-          <div className="flex items-center justify-between gap-4 px-4 py-3.5">
-            <div>
-              <div className="text-[13.5px] font-medium text-zinc-900">推理思考强度</div>
-              <div className="mt-0.5 text-[12px] text-zinc-400">
-                支持深度思考的模型将按此档位分配推理预算。
-              </div>
-            </div>
-            <div className="w-56 shrink-0">
-              <Dropdown
-                value={state.reasoningEffort}
-                options={[
-                  { value: "none", label: "无 (关闭思考)" },
-                  { value: "low", label: "低 (快速响应)" },
-                  { value: "medium", label: "中 (均衡推荐)" },
-                  { value: "high", label: "高 (深度推理)" },
-                  { value: "xhigh", label: "超高 (xhigh)" },
-                  { value: "max", label: "极限 (max)" },
-                ]}
-                onChange={(v) => onQuickCommand(`/config set effort ${v}`)}
-                maxWidthClass="max-w-none"
-              />
-            </div>
-          </div>
 
-          <div className="flex items-center justify-between gap-4 px-4 py-3.5">
-            <div className="flex items-center gap-2.5">
-              <Cpu className="h-4 w-4 text-zinc-400" />
-              <div>
-                <div className="text-[13.5px] font-medium text-zinc-900">当前通信协议与窗口</div>
-                <div className="mt-0.5 font-mono text-[11.5px] text-zinc-400">
-                  {state.protocol || "openai"} · 最大上下文 {(state.maxContextTokens / 1000).toFixed(0)}k tokens
-                </div>
-              </div>
-            </div>
-            <span className="rounded-lg bg-zinc-100 px-2.5 py-1 font-mono text-[11.5px] text-zinc-600">
-              已就绪
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* Add / Edit Model Provider Dialog */}
-      <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-        <DialogContent className="max-w-[560px] p-0 overflow-hidden">
-          <div className="border-b border-zinc-100 px-6 py-4">
-            <DialogTitle className="text-[16px] font-semibold text-zinc-900">
-              {editingOriginalName ? "编辑模型配置" : "添加模型"}
-            </DialogTitle>
-          </div>
-
-          <div className="max-h-[75vh] overflow-y-auto px-6 py-4 space-y-4">
-            {modalFeedback && (
-              <InlineFeedbackBanner
-                message={modalFeedback.text}
-                tone={modalFeedback.tone}
-                onDismiss={() => setModalFeedback(null)}
-              />
-            )}
-            {/* Presets */}
-            <div>
-              <div className="mb-2 text-[12px] font-medium text-zinc-600">预设</div>
-              <div className="flex flex-wrap gap-1.5">
-                {PROVIDER_PRESETS.map((preset) => {
-                  const active = selectedPresetId === preset.id;
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => applyPreset(preset)}
-                      className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[12px] transition-all cursor-pointer ${
-                        active
-                          ? "border-blue-500 bg-blue-50/70 font-medium text-blue-700"
-                          : "border-zinc-200 bg-white text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50"
-                      }`}
-                    >
-                      <span>{preset.label}</span>
-                      {preset.badge && (
-                        <span className="rounded bg-amber-100 px-1 text-[9.5px] font-medium text-amber-700">
-                          {preset.badge}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Config Name */}
-            <div>
-              <label className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">
-                配置名称 <span className="text-rose-500">*</span>
-              </label>
-              <input
-                value={provName}
-                onChange={(e) => setProvName(e.target.value)}
-                placeholder="输入服务商名称"
-                className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-[13px] text-zinc-900 outline-none focus:border-blue-500"
-              />
-            </div>
-
-            {/* API Protocol Dropdown */}
-            <div>
-              <label className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">API 协议格式</label>
-              <Dropdown
-                value={provProtocol}
-                options={PROTOCOL_OPTIONS}
-                onChange={(v) => setProvProtocol(v as ProviderProtocol)}
-                maxWidthClass="max-w-none"
-              />
-            </div>
-
-            {/* Base URL */}
-            <div>
-              <label className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">
-                接口地址 <span className="text-rose-500">*</span>
-              </label>
-              <input
-                value={provUrl}
-                onChange={(e) => setProvUrl(e.target.value)}
-                placeholder="https://api.deepseek.com/v1"
-                className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 font-mono text-[12.5px] text-zinc-900 outline-none focus:border-blue-500"
-              />
-            </div>
-
-            {/* API Key */}
-            <div>
-              <div className="mb-1.5 flex items-center justify-between">
-                <label className="text-[12.5px] font-medium text-zinc-700">
-                  API 密钥 {editingOriginalName ? <span className="font-normal text-zinc-400">(留空保持当前)</span> : <span className="text-rose-500">*</span>}
-                </label>
-                {activePreset?.keyUrl && (
-                  <a
-                    href={activePreset.keyUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-[12px] text-blue-600 hover:underline"
-                  >
-                    <span>获取 API Key</span>
-                    <ExternalLink className="h-3 w-3" />
-                  </a>
-                )}
-              </div>
-              <div className="relative">
-                <input
-                  type={showKey ? "text" : "password"}
-                  value={provKey}
-                  onChange={(e) => setProvKey(e.target.value)}
-                  placeholder={editingOriginalName ? "留空保持当前，或点击右侧复制/查看" : "sk-..."}
-                  className="w-full rounded-xl border border-zinc-200 bg-white py-2 pl-3.5 pr-18 font-mono text-[12.5px] text-zinc-900 outline-none focus:border-blue-500"
-                />
-                <div className="absolute right-2 top-1/2 flex -translate-y-1/2 items-center gap-0.5">
-                  <button
-                    type="button"
-                    disabled={loadingKey}
-                    onClick={() => void handleCopyKey()}
-                    title={copiedKey ? "已复制 API 密钥" : "复制当前 API 密钥"}
-                    className="rounded-md p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 disabled:opacity-40 cursor-pointer"
-                  >
-                    {copiedKey ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={loadingKey}
-                    onClick={() => void handleToggleShowKey()}
-                    title={showKey ? "隐藏密钥" : "显示密钥"}
-                    className="rounded-md p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 disabled:opacity-40 cursor-pointer"
-                  >
-                    {loadingKey ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : showKey ? (
-                      <EyeOff className="h-4 w-4" />
-                    ) : (
-                      <Eye className="h-4 w-4" />
-                    )}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Default Model + Fetch Models */}
-            <div>
-              <div className="mb-1.5 flex items-center justify-between">
-                <label className="text-[12.5px] font-medium text-zinc-700">
-                  主模型 <span className="text-rose-500">*</span>
-                </label>
-                <button
-                  type="button"
-                  disabled={fetchingModels || !provUrl.trim()}
-                  onClick={() => void handleFetchModels()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2.5 py-1 text-[11.5px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-45 cursor-pointer"
-                >
-                  {fetchingModels ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                  ) : (
-                    <RefreshCw className="h-3 w-3" />
-                  )}
-                  <span>获取模型</span>
-                </button>
-              </div>
-              <input
-                value={provModel}
-                onChange={(e) => setProvModel(e.target.value)}
-                placeholder="输入模型 ID"
-                className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 font-mono text-[12.5px] text-zinc-900 outline-none focus:border-blue-500"
-              />
-              {fetchedModels.length > 0 && (
-                <div className="mt-2 max-h-28 overflow-y-auto rounded-xl border border-zinc-200/80 bg-[#FAFAFA] p-2">
-                  <div className="mb-1 text-[11px] text-zinc-400">点击选择接口返回的模型：</div>
-                  <div className="flex flex-wrap gap-1">
-                    {fetchedModels.map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setProvModel(m)}
-                        className={`rounded-md border px-2 py-0.5 font-mono text-[11px] cursor-pointer ${
-                          provModel === m
-                            ? "border-blue-500 bg-blue-50 text-blue-700 font-medium"
-                            : "border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300"
-                        }`}
-                      >
-                        {m}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Per-Provider Network Proxy */}
-            <div className="rounded-xl border border-zinc-200/90 bg-[#FAFAFA] px-3.5 py-3 space-y-2.5">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <div className="text-[12.5px] font-medium text-zinc-900">网络代理</div>
-                  <div className="text-[11.5px] text-zinc-500">
-                    按服务商单独指定直连或代理（适合国内直连 + 海外代理混用）
-                  </div>
-                </div>
-                <div className="inline-flex shrink-0 rounded-lg border border-zinc-200 bg-white p-0.5 text-[11.5px]">
-                  {(
-                    [
-                      { id: "system", label: "跟随全局" },
-                      { id: "direct", label: "直连" },
-                      { id: "custom", label: "自定义" },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setProvProxyMode(opt.id)}
-                      className={`rounded-md px-2 py-1 font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                        provProxyMode === opt.id
-                          ? "bg-zinc-900 text-white"
-                          : "text-zinc-600 hover:bg-zinc-100"
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              {provProxyMode === "custom" && (
-                <div>
-                  <label className="mb-1 block text-[11.5px] font-medium text-zinc-600">
-                    HTTP / HTTPS 代理地址
-                  </label>
-                  <input
-                    value={provProxyUrl}
-                    onChange={(e) => setProvProxyUrl(e.target.value)}
-                    placeholder="http://127.0.0.1:7890"
-                    className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
-                  />
-                </div>
-              )}
-            </div>
-
-            {/* Image Generation Toggle */}
-            <div className="rounded-xl border border-zinc-200/90 bg-[#FAFAFA] px-3.5 py-3 space-y-2.5">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <div className="text-[12.5px] font-medium text-zinc-900">启用图片生成</div>
-                  <div className="text-[11.5px] text-zinc-500">
-                    允许对话通过该服务商生成图片（复用上方 API 密钥，不写进 Skill）
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={provImageGen}
-                  onClick={() => setProvImageGen((v) => !v)}
-                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                    provImageGen ? "bg-zinc-900" : "bg-zinc-300"
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform ${
-                      provImageGen ? "translate-x-5" : "translate-x-0.5"
-                    }`}
-                  />
-                </button>
-              </div>
-              {provImageGen && (
-                <div className="space-y-3 border-t border-zinc-200/80 pt-3">
-                  <div>
-                    <label className="mb-1 block text-[11.5px] font-medium text-zinc-700">图片 API 协议</label>
-                    <Dropdown
-                      value={provImageProto}
-                      onChange={(v) =>
-                        setProvImageProto(v as "openai-images" | "gemini" | "openai-chat")
-                      }
-                      maxWidthClass="max-w-none"
-                      triggerClassName="rounded-lg border-zinc-200 bg-white px-3 py-1.5 text-[12px] text-zinc-800 font-normal"
-                      menuClassName="w-[340px]"
-                      options={[
-                        { value: "openai-images", label: "OpenAI 兼容 Images (/images/generations)" },
-                        { value: "gemini", label: "Google Gemini 原生生图 (:generateContent)" },
-                        { value: "openai-chat", label: "Chat Completions 多模态中转 (/chat/completions)" },
-                      ]}
-                    />
-                    <p className="mt-1 text-[11px] text-zinc-400">
-                      选择服务商支持的图片 API 格式；使用中转站时以中转站对外提供的格式为准。
-                    </p>
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-[11.5px] font-medium text-zinc-700">
-                      生图模型 <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      value={provImageModel}
-                      onChange={(e) => setProvImageModel(e.target.value)}
-                      placeholder={
-                        provImageProto === "gemini"
-                          ? "gemini-2.5-flash-image-preview"
-                          : "gpt-image-1 / dall-e-3 / flux"
-                      }
-                      className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
-                    />
-                    <p className="mt-1 text-[11px] text-zinc-400">
-                      必填，请填写该上游暴露的生图模型 ID。
-                    </p>
-                  </div>
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1 block text-[11.5px] font-medium text-zinc-700">生图 API 地址</label>
-                      <input
-                        value={provImageBaseUrl}
-                        onChange={(e) => setProvImageBaseUrl(e.target.value)}
-                        placeholder="https://api.example.com/v1"
-                        className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
-                      />
-                      <p className="mt-1 text-[11px] text-zinc-400">可选，留空则复用聊天服务商的接口地址。</p>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-[11.5px] font-medium text-zinc-700">生图 API Key</label>
-                      <input
-                        type="password"
-                        value={provImageApiKey}
-                        onChange={(e) => setProvImageApiKey(e.target.value)}
-                        placeholder={provHasImageApiKey ? "已保存（留空保持不变）" : "sk-..."}
-                        className="w-full rounded-lg border border-zinc-200 bg-white px-3 py-1.5 font-mono text-[12px] text-zinc-800 outline-none focus:border-zinc-400"
-                      />
-                      <p className="mt-1 text-[11px] text-zinc-400">可选，留空则复用聊天服务商的 API Key。</p>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="flex items-center justify-end gap-2 border-t border-zinc-100 bg-[#FAFAFA] px-6 py-3.5">
-            <button
-              type="button"
-              onClick={() => setModalOpen(false)}
-              className="rounded-xl border border-zinc-200 bg-white px-4 py-1.5 text-[13px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              disabled={saving || !provUrl.trim()}
-              onClick={() => void handleSaveProvider()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-4 py-1.5 text-[13px] font-medium text-white hover:bg-zinc-800 disabled:opacity-45 cursor-pointer"
-            >
-              {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              <span>{editingOriginalName ? "保存并启用" : "添加"}</span>
-            </button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <ModelProviderEditModal
+        modalOpen={modalOpen}
+        setModalOpen={setModalOpen}
+        editingOriginalName={editingOriginalName}
+        modalFeedback={modalFeedback}
+        setModalFeedback={setModalFeedback}
+        selectedPresetId={selectedPresetId}
+        activePreset={activePreset}
+        applyPreset={applyPreset}
+        provName={provName}
+        setProvName={setProvName}
+        provProtocol={provProtocol}
+        setProvProtocol={setProvProtocol}
+        provUrl={provUrl}
+        setProvUrl={setProvUrl}
+        provKey={provKey}
+        setProvKey={setProvKey}
+        showKey={showKey}
+        copiedKey={copiedKey}
+        loadingKey={loadingKey}
+        handleToggleShowKey={handleToggleShowKey}
+        handleCopyKey={handleCopyKey}
+        provModel={provModel}
+        setProvModel={setProvModel}
+        fetchingModels={fetchingModels}
+        fetchedModels={fetchedModels}
+        handleFetchModels={handleFetchModels}
+        provProxyMode={provProxyMode}
+        setProvProxyMode={setProvProxyMode}
+        provProxyUrl={provProxyUrl}
+        setProvProxyUrl={setProvProxyUrl}
+        provImageGen={provImageGen}
+        setProvImageGen={setProvImageGen}
+        provImageProto={provImageProto}
+        setProvImageProto={setProvImageProto}
+        provImageModel={provImageModel}
+        setProvImageModel={setProvImageModel}
+        provImageBaseUrl={provImageBaseUrl}
+        setProvImageBaseUrl={setProvImageBaseUrl}
+        provImageApiKey={provImageApiKey}
+        setProvImageApiKey={setProvImageApiKey}
+        provHasImageApiKey={provHasImageApiKey}
+        saving={saving}
+        handleSaveProvider={handleSaveProvider}
+      />
     </>
   );
 };
