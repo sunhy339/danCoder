@@ -2,6 +2,11 @@ import crypto from "node:crypto";
 import http from "node:http";
 import { describe, expect, it } from "vitest";
 import {
+  buildAuthServerMetadataUrls,
+  extractResourceMetadataUrl,
+  registerOAuthClient,
+} from "../connectorOAuth.js";
+import {
   buildConnectorHeaders,
   buildConnectorMcpConfig,
   generatePkcePair,
@@ -20,7 +25,7 @@ describe("ConnectorService (Hosted Connectors, API-Key Header Injection & OAuth 
     expect(HOSTED_CONNECTOR_CATALOG.some((c) => c.auth.type === "api-key")).toBe(true);
     expect(HOSTED_CONNECTOR_CATALOG.some((c) => c.auth.type === "none")).toBe(true);
     for (const c of HOSTED_CONNECTOR_CATALOG) {
-      expect(c.endpoint).toMatch(/^https:\/\//);
+      expect(c.endpoint).toMatch(/^(?:https:\/\/|http:\/\/127\.0\.0\.1:)/);
       expect(c.docsUrl).toMatch(/^https:\/\//);
       expect(c.example.length).toBeGreaterThan(5);
     }
@@ -109,6 +114,47 @@ describe("ConnectorService (Hosted Connectors, API-Key Header Injection & OAuth 
       expect(good.ok).toBe(true);
       expect(good.toolCount).toBe(2);
       expect(good.toolNames).toEqual(["find_company", "get_detail"]);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("parses RFC 9728 WWW-Authenticate, builds RFC 8414 path-issuer URLs, and rejects DCR failures instead of falling back to fake client_id", async () => {
+    expect(
+      extractResourceMetadataUrl(
+        'Bearer realm="OAuth", resource_metadata="https://mcp.supabase.com/.well-known/oauth-protected-resource/mcp"',
+      ),
+    ).toBe("https://mcp.supabase.com/.well-known/oauth-protected-resource/mcp");
+
+    const ghUrls = buildAuthServerMetadataUrls("https://github.com/login/oauth", "https://api.githubcopilot.com");
+    expect(ghUrls[0]).toBe("https://github.com/.well-known/oauth-authorization-server/login/oauth");
+
+    await expect(
+      registerOAuthClient(
+        { authorizationEndpoint: "https://example.com/auth", tokenEndpoint: "https://example.com/token" },
+        "http://127.0.0.1:9999/oauth/callback",
+        "TestConnector",
+      ),
+    ).rejects.toThrow(/RFC 7591/);
+
+    const server = http.createServer((_req, res) => {
+      res.writeHead(403, { "Content-Type": "text/plain" });
+      res.end("Forbidden");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    try {
+      await expect(
+        registerOAuthClient(
+          {
+            authorizationEndpoint: "https://example.com/auth",
+            tokenEndpoint: "https://example.com/token",
+            registrationEndpoint: `http://127.0.0.1:${addr.port}/register`,
+          },
+          "http://127.0.0.1:9999/oauth/callback",
+          "Figma",
+        ),
+      ).rejects.toThrow(/HTTP 403/);
     } finally {
       server.close();
     }

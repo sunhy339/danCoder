@@ -6,6 +6,11 @@ import path from "node:path";
 import type { McpServerConfig } from "../contracts/types.js";
 import { proxyFetch } from "../core/proxyFetch.js";
 import { HOSTED_CONNECTOR_CATALOG } from "./connectorCatalog.js";
+import {
+  discoverMcpOAuthMetadata,
+  registerOAuthClient,
+  type DiscoveredOAuthMeta,
+} from "./connectorOAuth.js";
 
 export { HOSTED_CONNECTOR_CATALOG };
 
@@ -51,6 +56,7 @@ export interface ConnectorStoredState {
     expiresAt?: number;
     tokenEndpoint?: string;
     clientId?: string;
+    clientSecret?: string;
   };
   toolCount?: number;
   toolNames?: string[];
@@ -251,61 +257,6 @@ export function generatePkcePair(): { verifier: string; challenge: string } {
   return { verifier, challenge };
 }
 
-interface DiscoveredOAuthMeta {
-  authorizationEndpoint: string;
-  tokenEndpoint: string;
-  registrationEndpoint?: string;
-}
-
-async function discoverMcpOAuthMetadata(endpoint: string): Promise<DiscoveredOAuthMeta> {
-  const u = new URL(endpoint);
-  const origin = u.origin;
-
-  // Step 1: RFC 9728 Protected Resource Metadata
-  let authServerBase = origin;
-  try {
-    const prmRes = await proxyFetch(`${origin}/.well-known/oauth-protected-resource`, {
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (prmRes.ok) {
-      const prm = (await prmRes.json()) as { authorization_servers?: string[] };
-      if (Array.isArray(prm.authorization_servers) && prm.authorization_servers[0]) {
-        authServerBase = prm.authorization_servers[0].replace(/\/+$/, "");
-      }
-    }
-  } catch {
-    // fallback to origin
-  }
-
-  // Step 2: RFC 8414 Authorization Server Metadata
-  const metaUrls = [
-    `${authServerBase}/.well-known/oauth-authorization-server`,
-    `${origin}/.well-known/oauth-authorization-server`,
-    `${authServerBase}/.well-known/openid-configuration`,
-  ];
-  for (const url of metaUrls) {
-    try {
-      const res = await proxyFetch(url, { signal: AbortSignal.timeout(15_000) });
-      if (!res.ok) continue;
-      const meta = (await res.json()) as {
-        authorization_endpoint?: string;
-        token_endpoint?: string;
-        registration_endpoint?: string;
-      };
-      if (meta.authorization_endpoint && meta.token_endpoint) {
-        return {
-          authorizationEndpoint: meta.authorization_endpoint,
-          tokenEndpoint: meta.token_endpoint,
-          registrationEndpoint: meta.registration_endpoint,
-        };
-      }
-    } catch {
-      // try next
-    }
-  }
-  throw new Error(`未能从 ${origin} 发现标准 MCP OAuth 2.0 元数据（.well-known/oauth-authorization-server）。`);
-}
-
 interface ActiveOAuthFlow {
   connectorId: string;
   state: string;
@@ -365,13 +316,14 @@ export class ConnectorService {
     const def = this.getDef(id);
     if (!def || def.auth.type !== "oauth") return null;
     const st = loadConnectorState(id);
-    if (!st?.oauth?.refreshToken || !st.oauth.tokenEndpoint) return null;
+    if (!st?.oauth?.refreshToken || !st.oauth.tokenEndpoint || !st.oauth.clientId) return null;
     try {
       const body = new URLSearchParams({
         grant_type: "refresh_token",
         refresh_token: st.oauth.refreshToken,
-        client_id: st.oauth.clientId || "dancoder-desktop",
+        client_id: st.oauth.clientId,
       });
+      if (st.oauth.clientSecret) body.set("client_secret", st.oauth.clientSecret);
       const r = await proxyFetch(st.oauth.tokenEndpoint, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
@@ -595,30 +547,16 @@ export class ConnectorService {
         .replace(/"/g, "&quot;")
         .replace(/'/g, "&#39;");
 
-    // Dynamic Client Registration (RFC 7591): always register for the current ephemeral redirectUri
-    const existing = loadConnectorState(id);
-    let clientId = existing?.oauth?.clientId || "dancoder-desktop";
-    if (meta.registrationEndpoint) {
-      try {
-        const regRes = await proxyFetch(meta.registrationEndpoint, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            client_name: "DanCoder Desktop",
-            redirect_uris: [redirectUri],
-            grant_types: ["authorization_code", "refresh_token"],
-            response_types: ["code"],
-            token_endpoint_auth_method: "none",
-          }),
-          signal: AbortSignal.timeout(15_000),
-        });
-        if (regRes.ok) {
-          const reg = (await regRes.json()) as { client_id?: string };
-          if (reg.client_id) clientId = reg.client_id;
-        }
-      } catch {
-        // fallback to cached/default clientId
-      }
+    // Dynamic Client Registration (RFC 7591): register for the current ephemeral redirectUri, never fall back to fake client_id
+    let clientId: string;
+    let clientSecret: string | undefined;
+    try {
+      const registered = await registerOAuthClient(meta, redirectUri, def.name);
+      clientId = registered.clientId;
+      clientSecret = registered.clientSecret;
+    } catch (err) {
+      server.close();
+      return { ok: false, error: (err as Error).message };
     }
 
     const timer = setTimeout(() => {
@@ -671,6 +609,7 @@ export class ConnectorService {
           client_id: clientId,
           code_verifier: verifier,
         });
+        if (clientSecret) tokenBody.set("client_secret", clientSecret);
         const tokRes = await proxyFetch(meta.tokenEndpoint, {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
@@ -711,6 +650,7 @@ export class ConnectorService {
             expiresAt: tok.expires_in ? Date.now() + tok.expires_in * 1000 : undefined,
             tokenEndpoint: meta.tokenEndpoint,
             clientId,
+            ...(clientSecret ? { clientSecret } : {}),
           },
           updatedAt: Date.now(),
         };
