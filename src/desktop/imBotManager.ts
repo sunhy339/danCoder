@@ -163,6 +163,9 @@ export interface ImBotCallbacks {
   interruptCurrent: () => void;
   startNewSession: () => string | Promise<string>;
   runPromptAndGetReply: (prompt: string) => Promise<string>;
+  /** Optional workspace listing & switching across all IM channels (`/ws` / `/projects`). */
+  listWorkspacesText?: () => string;
+  switchWorkspace?: (target: string) => Promise<string> | string;
   /** Optional full Agent session runner (tools + ReAct loop + IM permission relay). Triggered via `/agent <task>`. */
   runAgentSessionPrompt?: (prompt: string) => Promise<string>;
   /** Optional multi-source racing hook: resolves a pending tool approval from IM. Returns true if claimed. */
@@ -411,44 +414,8 @@ export class ImBotManager {
 
           void (async () => {
             try {
-              const relayRes = this.tryHandleApprovalReply(text, "feishu");
-              if (relayRes.matched) {
-                await replyText(msgId, relayRes.reply);
-                return;
-              }
-              if (text === "/help" || text === "/start") {
-                await replyText(
-                  msgId,
-                  "DanCoder 飞书远程助手已就绪。\n可用指令：\n/status - 查看工作区与模型状态\n/agent <任务> - 在主会话运行完整工具链（支持远程审批）\n/new - 开启新会话\n/stop - 中断当前任务\n直接发消息即可让 DanCoder 轻量问答。",
-                );
-                return;
-              }
-              if (text === "/status") {
-                await replyText(msgId, this.callbacks.getStatusText());
-                return;
-              }
-              if (text === "/stop") {
-                this.callbacks.interruptCurrent();
-                await replyText(msgId, "已发送中断信号。");
-                return;
-              }
-              if (text === "/new") {
-                const sid = await this.callbacks.startNewSession();
-                await replyText(msgId, `已新建会话: ${sid}`);
-                return;
-              }
-              if (text.startsWith("/agent ")) {
-                const task = text.slice(7).trim();
-                if (!task) {
-                  await replyText(msgId, "用法: /agent <任务描述>（将在主会话中运行完整工具链与权限审批中继）");
-                  return;
-                }
-                const runner = this.callbacks.runAgentSessionPrompt ?? this.callbacks.runPromptAndGetReply;
-                const reply = await runner(task);
-                await replyText(msgId, reply);
-                this.pushLog("feishu", "out", `已回复飞书 Agent 任务 (${reply.length} 字)`);
-                return;
-              }
+              const handled = await this.handleCommonImCommand(text, "feishu", (reply) => replyText(msgId, reply));
+              if (handled) return;
               const bucketKey = `feishu:${chatId || openId || msgId}`;
               this.messageBuffer.push(bucketKey, text, (merged) => {
                 void (async () => {
@@ -679,48 +646,62 @@ export class ImBotManager {
     }
   }
 
+  async handleCommonImCommand(
+    text: string,
+    channel: "telegram" | "feishu",
+    sendReply: (msg: string) => Promise<void>,
+    extraHint?: { chatId?: number; onBeforeAgent?: () => void },
+  ): Promise<boolean> {
+    const relayRes = this.tryHandleApprovalReply(text, channel);
+    if (relayRes.matched) { await sendReply(relayRes.reply); return true; }
+    if (text === "/start" || text === "/help") {
+      const idLine = extraHint?.chatId !== undefined ? `你的 Chat ID: ${extraHint.chatId}\n\n` : "";
+      await sendReply(`DanCoder 远程助手已就绪。\n${idLine}可用指令：\n/status - 查看当前项目与模型状态\n/ws - 查看项目列表，或 /ws <序号/名称> 切换项目\n/agent <任务> - 在当前项目中运行完整工具链（支持远程审批）\n/new - 开启新会话\n/stop - 中断当前任务\n直接发消息将进行通用轻量对话（不访问本机文件）。`);
+      return true;
+    }
+    if (text === "/status") { await sendReply(this.callbacks.getStatusText()); return true; }
+    if (text === "/ws" || text === "/projects") {
+      await sendReply(this.callbacks.listWorkspacesText ? this.callbacks.listWorkspacesText() : "当前未启用多项目切换。");
+      return true;
+    }
+    if (text.startsWith("/ws ") || text.startsWith("/projects ")) {
+      const target = text.replace(/^\/(?:ws|projects)\s+/i, "").trim();
+      if (!target) { await sendReply(this.callbacks.listWorkspacesText?.() ?? "用法: /ws <项目序号或名称>"); return true; }
+      if (!this.callbacks.switchWorkspace) { await sendReply("当前未启用远程项目切换。"); return true; }
+      const resMsg = await this.callbacks.switchWorkspace(target);
+      await sendReply(resMsg);
+      this.pushLog(channel, "info", resMsg);
+      return true;
+    }
+    if (text === "/stop") { this.callbacks.interruptCurrent(); await sendReply("已发送中断信号。"); return true; }
+    if (text === "/new") { const sid = await this.callbacks.startNewSession(); await sendReply(`已新建会话: ${sid}`); return true; }
+    if (text === "/agent" || text.startsWith("/agent ")) {
+      const task = text.slice(6).trim();
+      if (!task) { await sendReply("用法: /agent <任务描述>（将在当前选定项目中运行完整工具链与权限审批中继，可先用 /ws 切换项目）"); return true; }
+      extraHint?.onBeforeAgent?.();
+      const reply = await (this.callbacks.runAgentSessionPrompt ?? this.callbacks.runPromptAndGetReply)(task);
+      await sendReply(reply);
+      this.pushLog(channel, "out", `已回复 Agent 任务 (${reply.length} 字)`);
+      return true;
+    }
+    return false;
+  }
+
   private async handleTelegramMessage(chatId: number, text: string): Promise<void> {
     this.activeTelegramChatId = chatId;
     try {
-      const relayRes = this.tryHandleApprovalReply(text, "telegram");
-      if (relayRes.matched) {
-        await this.sendTelegramText(chatId, relayRes.reply);
-        return;
-      }
-      if (text === "/start" || text === "/help") {
-        await this.sendTelegramText(
+      const handled = await this.handleCommonImCommand(
+        text,
+        "telegram",
+        (reply) => this.sendTelegramText(chatId, reply),
+        {
           chatId,
-          `DanCoder 远程助手已就绪。\n你的 Chat ID: ${chatId}\n\n可用指令：\n/status - 查看工作区与模型状态\n/agent <任务> - 在主会话运行完整工具链（支持远程审批）\n/new - 开启新会话\n/stop - 中断当前任务\n直接发送消息即可让 DanCoder 轻量问答。`,
-        );
-        return;
-      }
-      if (text === "/status") {
-        await this.sendTelegramText(chatId, this.callbacks.getStatusText());
-        return;
-      }
-      if (text === "/stop") {
-        this.callbacks.interruptCurrent();
-        await this.sendTelegramText(chatId, "已发送中断信号。");
-        return;
-      }
-      if (text === "/new") {
-        const sid = await this.callbacks.startNewSession();
-        await this.sendTelegramText(chatId, `已新建会话: ${sid}`);
-        return;
-      }
-      if (text.startsWith("/agent ")) {
-        const task = text.slice(7).trim();
-        if (!task) {
-          await this.sendTelegramText(chatId, "用法: /agent <任务描述>（将在主会话中运行完整工具链与权限审批中继）");
-          return;
-        }
-        void this.tgCall("sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
-        const runner = this.callbacks.runAgentSessionPrompt ?? this.callbacks.runPromptAndGetReply;
-        const reply = await runner(task);
-        await this.sendTelegramText(chatId, reply);
-        this.pushLog("telegram", "out", `[${chatId}] 已回复 Agent 任务 (${reply.length} 字)`);
-        return;
-      }
+          onBeforeAgent: () => {
+            void this.tgCall("sendChatAction", { chat_id: chatId, action: "typing" }).catch(() => {});
+          },
+        },
+      );
+      if (handled) return;
 
       this.messageBuffer.push(`tg:${chatId}`, text, (merged) => {
         void (async () => {

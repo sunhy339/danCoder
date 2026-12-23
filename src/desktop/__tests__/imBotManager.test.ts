@@ -108,4 +108,38 @@ describe("ImBotManager (Webhooks HMAC Signing, Approval Relay & Burst Debounce)"
     expect(merged).toEqual(["第一句\n第二句"]);
     expect(generateShortApprovalCode("seed_a")).toBe(generateShortApprovalCode("seed_a"));
   });
+
+  it("handles unified /help, /ws, /ws <target>, and /agent commands consistently across IM channels", async () => {
+    let activeProject = "QuickClipV2";
+    const replies: string[] = [];
+    const bot = new ImBotManager({
+      getStatusText: () => `当前项目: ${activeProject}`,
+      listWorkspacesText: () => `可用项目列表：\n1. QuickClipV2${activeProject === "QuickClipV2" ? " (当前)" : ""}\n2. DanCoder`,
+      switchWorkspace: (target) => {
+        activeProject = target === "2" ? "DanCoder" : target;
+        return `已切换当前项目至「${activeProject}」`;
+      },
+      interruptCurrent: () => {},
+      startNewSession: () => "sess_2",
+      runPromptAndGetReply: async (p) => `chat:${p}`,
+      runAgentSessionPrompt: async (p) => `agent(${activeProject}):${p}`,
+    });
+    cleanups.push(() => bot.dispose());
+
+    const pushReply = async (msg: string) => { replies.push(msg); };
+    expect(await bot.handleCommonImCommand("/help", "feishu", pushReply)).toBe(true);
+    expect(replies[0]).toContain("/ws");
+    expect(replies[0]).toContain("/agent");
+
+    expect(await bot.handleCommonImCommand("/ws", "telegram", pushReply)).toBe(true);
+    expect(replies[1]).toContain("QuickClipV2 (当前)");
+
+    expect(await bot.handleCommonImCommand("/ws 2", "feishu", pushReply)).toBe(true);
+    expect(replies[2]).toContain("DanCoder");
+
+    expect(await bot.handleCommonImCommand("/agent 检查构建", "telegram", pushReply)).toBe(true);
+    expect(replies[3]).toBe("agent(DanCoder):检查构建");
+
+    expect(await bot.handleCommonImCommand("普通聊天消息", "feishu", pushReply)).toBe(false);
+  });
 });

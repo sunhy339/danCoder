@@ -168,8 +168,47 @@ export async function startDesktopBridgeServer(
   const workspaceRegistry = new WorkspaceRegistry({ filePath: options.workspacesFilePath });
 
   const imBotManager = new ImBotManager({
-    getStatusText: () =>
-      `DanCoder 运行状态\n工作区: ${controller.config.workspaceRoot}\n当前模型: ${controller.config.model}\n会话 ID: ${controller.getSessionId()}\n状态: ${controller.isRunning() ? "任务执行中" : "空闲就绪"}`,
+    getStatusText: () => {
+      const projectName = path.basename(controller.config.workspaceRoot) || "workspace";
+      return `DanCoder 运行状态\n当前项目: ${projectName}\n当前模型: ${controller.config.model}\n状态: ${controller.isRunning() ? "任务执行中" : "空闲就绪"}\n提示: 发送 /ws 可查看或切换项目，发送 /agent <任务> 可在当前项目中执行完整任务。`;
+    },
+    listWorkspacesText: () => {
+      const list = workspaceRegistry.list();
+      const activeNorm = path.resolve(controller.config.workspaceRoot).toLowerCase();
+      if (list.length === 0) {
+        return `当前项目: ${path.basename(controller.config.workspaceRoot) || "workspace"}`;
+      }
+      const lines = list.map((w, idx) => {
+        const isCurrent = path.resolve(w.path).toLowerCase() === activeNorm;
+        return `${idx + 1}. ${w.name}${isCurrent ? " (当前)" : ""}`;
+      });
+      return `可用项目列表：\n${lines.join("\n")}\n\n发送 /ws <序号或项目名> 即可切换。`;
+    },
+    switchWorkspace: async (target: string) => {
+      if (controller.isRunning()) {
+        return "当前有任务正在运行，请先发送 /stop 中断后再切换项目。";
+      }
+      const list = workspaceRegistry.list();
+      const q = target.trim();
+      let matched = /^\d+$/.test(q) ? list[Number(q) - 1] : undefined;
+      if (!matched) {
+        const lower = q.toLowerCase();
+        matched =
+          list.find((w) => w.name.toLowerCase() === lower) ??
+          list.find((w) => w.name.toLowerCase().includes(lower));
+      }
+      if (!matched) {
+        return `未找到匹配的项目「${q}」，请先发送 /ws 查看可用项目列表。`;
+      }
+      clearPendingPrompts();
+      await SessionStore.flushAll();
+      controller.switchWorkspace(matched.path);
+      ptyManager.setCwd(matched.path);
+      sessionContextTokens.delete(controller.getSessionId());
+      workspaceRegistry.add(matched.path, { touch: false });
+      broadcast({ type: "state_snapshot", state: buildStateSnapshot(), forceHydrate: true });
+      return `已切换当前项目至「${matched.name}」，现在可以用 /agent <任务> 在该项目中执行操作。`;
+    },
     interruptCurrent: () => controller.interrupt(),
     startNewSession: async () => {
       await controller.submitInput("/clear");
@@ -178,7 +217,15 @@ export async function startDesktopBridgeServer(
     },
     runPromptAndGetReply: (prompt: string) =>
       controller.runEphemeralChat([{ role: "user", content: prompt }], {
-        systemPrompt: `You are DanCoder responding via IM remote control. Current workspace: ${controller.config.workspaceRoot}. Be concise, clear, and helpful.`,
+        systemPrompt: [
+          "You are DanCoder, a general-purpose AI assistant responding via IM (Feishu / Telegram).",
+          "You can assist with everyday Q&A, writing, brainstorming, research, product/project planning, analysis, and software/engineering topics.",
+          "IMPORTANT: You are currently in lightweight chat mode with NO local file, shell, or workspace tools.",
+          "- Never claim you can directly read/edit files or run commands in this message; if the user wants you to work on a local project, tell them to send `/agent <任务>` (and `/ws` to view or switch projects).",
+          "- Never mention or expose raw local filesystem paths.",
+          "- Format replies as clean plain text without raw Markdown backticks or `**` wrappers so they read naturally in IM chat.",
+          "- Be concise, clear, and helpful.",
+        ].join("\n"),
       }),
     runAgentSessionPrompt: async (prompt: string) => {
       let finalReply = "";
