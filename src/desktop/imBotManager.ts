@@ -404,6 +404,7 @@ export class ImBotManager {
                   const reply = await this.callbacks.runPromptAndGetReply(promptText, {
                     history,
                     images,
+                    onProgress: (stage) => pushProgress(stage),
                     onTextDelta: (acc) => pushProgress("正在生成回复...", acc),
                   });
                   this.chatMemory.recordTurn(chatKey, promptText, reply);
@@ -743,7 +744,7 @@ export class ImBotManager {
     if (relayRes.matched) { await sendReply(relayRes.reply); return true; }
     if (text === "/start" || text === "/help") {
       const idLine = extraHint?.chatId !== undefined ? `你的 Chat ID: ${extraHint.chatId}\n\n` : "";
-      await sendReply(`DanCoder 远程助手已就绪。\n${idLine}可用指令：\n/status - 查看当前项目与模型状态\n/ws - 查看项目列表，或 /ws <序号/名称> 切换项目\n/agent <任务> - 在当前项目中运行完整工具链（支持远程审批与进度刷新）\n/new - 清空多轮记忆并开启新会话\n/stop - 中断当前任务\n直接发消息或图片将进行多轮通用对话（不访问本机文件）。`);
+      await sendReply(`DanCoder 远程助手已就绪（默认通用模式）。\n${idLine}可用指令：\n/status - 查看当前运行模式、可用能力与模型状态\n/ws - 切换「通用模式（不绑项目）」或绑定本地项目（/ws 0 退回通用模式）\n/agent <任务> - 在已绑定的项目中运行完整工具链（支持远程审批与进度刷新）\n/new - 清空多轮记忆并开启新会话\n/stop - 中断当前任务\n直接发消息或图片即可多轮对话、联网搜索/抓取及调用在线 MCP 工具（不触碰本机文件）。`);
       return true;
     }
     if (text === "/status") { await sendReply(this.callbacks.getStatusText()); return true; }
@@ -829,6 +830,7 @@ export class ImBotManager {
           const reply = await this.callbacks.runPromptAndGetReply(promptText, {
             history,
             images,
+            onProgress: (stage) => pushTgProgress(stage),
             onTextDelta: (acc) => pushTgProgress("正在生成回复...", acc),
           });
           this.chatMemory.recordTurn(chatKey, promptText, reply);

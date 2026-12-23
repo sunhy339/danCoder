@@ -50,6 +50,7 @@ import { saveProjectAllowRule } from "./configLoader.js";
 import { buildProviderFromParams } from "./controllerHelpers.js";
 import { buildDoctorReport, buildDoctorReportAsync, type DoctorReport } from "./harnessSensors.js";
 import { buildCommitPrompt, handleConfigCommand, handleDiffCommand, handlePermissionsCommand } from "./controllerCommands.js";
+import { runOnlineAssistantChat, selectSafeOnlineTools } from "./onlineAssistantChat.js";
 import { createControllerAdapters } from "./controllerAdapters.js";
 import {
   createControllerPluginLoader,
@@ -440,6 +441,8 @@ export class AgentController {
   getSessionTimeline(limit = 400, end?: number): Array<Record<string, unknown>> { return buildSessionTimeline(this.session.getRecords(), limit, end); }
   getQueueLength(): number { return this.turnState.steerQueue.length + this.turnState.followUpQueue.length; }
   runEphemeralChat(messages: Array<{ role: "user" | "assistant"; content: string; images?: ImageAttachment[] }>, options?: { systemPrompt?: string; model?: string; reasoningEffort?: ReasoningEffort; onTextDelta?: (accumulated: string) => void }): Promise<string> { return runControllerEphemeralChat(this.config, this.provider, messages, options); }
+  listOnlineGeneralTools(): string[] { return selectSafeOnlineTools(this.toolPipeline.listTools()).map((t) => t.name); }
+  runOnlineAssistantChat(messages: Array<{ role: "user" | "assistant"; content: string; images?: ImageAttachment[] }>, options: { systemPrompt: string; model?: string; reasoningEffort?: ReasoningEffort; onProgress?: (stage: string) => void; onTextDelta?: (accumulated: string) => void }): Promise<string> { return runOnlineAssistantChat({ config: this.config, provider: this.provider, sandbox: this.sandbox, allTools: this.toolPipeline.listTools(), messages, ...options }); }
   cyclePermissionMode(): PermissionMode {
     const order: PermissionMode[] = ["default", "auto-edit", "plan"];
     const next = order[(order.indexOf(this.permissionGate.getMode()) + 1) % order.length];

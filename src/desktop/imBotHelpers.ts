@@ -60,6 +60,7 @@ export interface ImChatTurn {
 }
 
 export interface ImWorkspaceOption {
+  id?: string;
   name: string;
   active: boolean;
 }
@@ -73,6 +74,7 @@ export interface ImBotCallbacks {
     opts?: {
       history?: ImChatTurn[];
       images?: ImageAttachment[];
+      onProgress?: (stage: string) => void;
       onTextDelta?: (accumulated: string) => void;
     },
   ) => Promise<string>;
@@ -231,7 +233,7 @@ export function buildTelegramWorkspacesKeyboard(workspaces: ImWorkspaceOption[])
   for (let i = 0; i < slice.length; i += 2) {
     const pair = slice.slice(i, i + 2).map((w, offset) => ({
       text: `${w.active ? "✓ " : ""}${w.name.slice(0, 20)}`,
-      callback_data: `ws:${i + offset + 1}`,
+      callback_data: `ws:${w.id ?? String(i + offset + 1)}`,
     }));
     rows.push(pair);
   }

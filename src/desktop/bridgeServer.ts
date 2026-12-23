@@ -167,40 +167,53 @@ export async function startDesktopBridgeServer(
   const ptyManager = new PtyManager({ cwd: controller.config.workspaceRoot });
   const workspaceRegistry = new WorkspaceRegistry({ filePath: options.workspacesFilePath });
 
+  // IM defaults to General Mode (not bound to any local project until user picks one via /ws)
+  let imBoundProjectPath: string | null = null;
   const imBotManager = new ImBotManager({
     getStatusText: () => {
-      const projectName = path.basename(controller.config.workspaceRoot) || "workspace";
-      return `DanCoder 运行状态\n当前项目: ${projectName}\n当前模型: ${controller.config.model}\n状态: ${controller.isRunning() ? "任务执行中" : "空闲就绪"}\n提示: 发送 /ws 可查看或切换项目，发送 /agent <任务> 可在当前项目中执行完整任务。`;
+      const onlineTools = controller.listOnlineGeneralTools();
+      const mcpCount = onlineTools.filter((n) => n.startsWith("mcp__")).length;
+      const capBase = mcpCount > 0 ? `多轮对话 · 看图分析 · 联网检索 · 在线 MCP (${mcpCount} 个工具)` : "多轮对话 · 看图分析 · 联网检索";
+      if (!imBoundProjectPath) {
+        return `运行模式: 通用模式（未绑定本地项目）\n可用能力: ${capBase}\n当前模型: ${controller.config.model}\n状态: ${controller.isRunning() ? "任务执行中" : "空闲就绪"}\n提示: 直接发消息或图片即可对话与联网检索；需要操作本机项目请先发 /ws 选择项目。`;
+      }
+      const projectName = path.basename(imBoundProjectPath) || "workspace";
+      return `运行模式: 项目模式 · ${projectName}\n可用能力: 项目完整工具链 (/agent) · ${capBase}\n当前模型: ${controller.config.model}\n状态: ${controller.isRunning() ? "任务执行中" : "空闲就绪"}\n提示: 发送 /ws 0 可退回通用模式，发送 /agent <任务> 在「${projectName}」中执行操作。`;
     },
     listWorkspaces: () => {
       const list = workspaceRegistry.list();
-      const activeNorm = path.resolve(controller.config.workspaceRoot).toLowerCase();
-      if (list.length === 0) {
-        return [{ name: path.basename(controller.config.workspaceRoot) || "workspace", active: true }];
-      }
-      return list.map((w) => ({
-        name: w.name,
-        active: path.resolve(w.path).toLowerCase() === activeNorm,
-      }));
+      const boundNorm = imBoundProjectPath ? path.resolve(imBoundProjectPath).toLowerCase() : null;
+      return [
+        { id: "0", name: "通用模式（不绑项目）", active: !boundNorm },
+        ...list.map((w, idx) => ({
+          id: String(idx + 1),
+          name: w.name,
+          active: boundNorm !== null && path.resolve(w.path).toLowerCase() === boundNorm,
+        })),
+      ];
     },
     listWorkspacesText: () => {
       const list = workspaceRegistry.list();
-      const activeNorm = path.resolve(controller.config.workspaceRoot).toLowerCase();
-      if (list.length === 0) {
-        return `当前项目: ${path.basename(controller.config.workspaceRoot) || "workspace"}`;
-      }
-      const lines = list.map((w, idx) => {
-        const isCurrent = path.resolve(w.path).toLowerCase() === activeNorm;
-        return `${idx + 1}. ${w.name}${isCurrent ? " (当前)" : ""}`;
-      });
-      return `可用项目列表：\n${lines.join("\n")}\n\n发送 /ws <序号或项目名> 即可切换。`;
+      const boundNorm = imBoundProjectPath ? path.resolve(imBoundProjectPath).toLowerCase() : null;
+      const lines = [
+        `0. 通用模式（不绑项目）${!boundNorm ? " (当前)" : ""}`,
+        ...list.map((w, idx) => {
+          const isCurrent = boundNorm !== null && path.resolve(w.path).toLowerCase() === boundNorm;
+          return `${idx + 1}. ${w.name}${isCurrent ? " (当前)" : ""}`;
+        }),
+      ];
+      return `可用模式与项目列表：\n${lines.join("\n")}\n\n发送 /ws 0 切回通用模式，或 /ws <序号或项目名> 绑定项目。`;
     },
     switchWorkspace: async (target: string) => {
+      const q = target.trim();
+      if (/^(?:0|off|none|general|通用|退出|解绑)$/i.test(q)) {
+        imBoundProjectPath = null;
+        return "已切回「通用模式」（未绑定本地项目），直接发消息即可多轮对话、看图分析与联网/MCP 检索。";
+      }
       if (controller.isRunning()) {
         return "当前有任务正在运行，请先发送 /stop 中断后再切换项目。";
       }
       const list = workspaceRegistry.list();
-      const q = target.trim();
       let matched = /^\d+$/.test(q) ? list[Number(q) - 1] : undefined;
       if (!matched) {
         const lower = q.toLowerCase();
@@ -209,8 +222,9 @@ export async function startDesktopBridgeServer(
           list.find((w) => w.name.toLowerCase().includes(lower));
       }
       if (!matched) {
-        return `未找到匹配的项目「${q}」，请先发送 /ws 查看可用项目列表。`;
+        return `未找到匹配的项目「${q}」，请先发送 /ws 查看列表（/ws 0 切回通用模式）。`;
       }
+      imBoundProjectPath = matched.path;
       clearPendingPrompts();
       await SessionStore.flushAll();
       controller.switchWorkspace(matched.path);
@@ -218,7 +232,7 @@ export async function startDesktopBridgeServer(
       sessionContextTokens.delete(controller.getSessionId());
       workspaceRegistry.add(matched.path, { touch: false });
       broadcast({ type: "state_snapshot", state: buildStateSnapshot(), forceHydrate: true });
-      return `已切换当前项目至「${matched.name}」，现在可以用 /agent <任务> 在该项目中执行操作。`;
+      return `已绑定项目「${matched.name}」，现在可以用 /agent <任务> 在该项目中执行操作（发送 /ws 0 可随时退回通用模式）。`;
     },
     interruptCurrent: () => controller.interrupt(),
     startNewSession: async () => {
@@ -229,19 +243,24 @@ export async function startDesktopBridgeServer(
     runPromptAndGetReply: (prompt, opts) => {
       const history = (opts?.history ?? []).map((m) => ({ role: m.role, content: m.content }));
       const messages = [...history, { role: "user" as const, content: prompt, images: opts?.images }];
-      return controller.runEphemeralChat(messages, {
+      return controller.runOnlineAssistantChat(messages, {
+        onProgress: opts?.onProgress,
         onTextDelta: opts?.onTextDelta,
         systemPrompt: [
           "You are DanCoder, a general-purpose AI assistant responding via IM (Feishu / Telegram).",
-          "You can assist with everyday Q&A, writing, brainstorming, research, product/project planning, image analysis, and software/engineering topics.",
-          "IMPORTANT: You are currently in lightweight chat mode with NO local file, shell, or workspace tools.",
-          "- Never claim you can directly read/edit files or run commands in this message; if the user wants you to work on a local project, tell them to send `/agent <任务>` (and `/ws` to view or switch projects).",
+          "You can assist with everyday Q&A, writing, brainstorming, research, product/project planning, image analysis, web search, online MCP tools, and software/engineering questions.",
+          "IMPORTANT: You are currently in General Online Mode with access ONLY to safe online tools (web_search, web_fetch, and connected online MCP tools). You have NO local filesystem or shell tools.",
+          "- Use web_search / web_fetch / connected MCP tools whenever fresh external information or documentation is helpful.",
+          "- Never claim you can directly read/edit local files or run local commands in this mode; if the user wants to work on a local project, tell them to pick a project with `/ws` and run `/agent <任务>`.",
           "- Never mention or expose raw local filesystem paths.",
           "- Be concise, clear, and well-structured.",
         ].join("\n"),
       });
     },
     runAgentSessionPrompt: async (prompt, opts) => {
+      if (!imBoundProjectPath) {
+        return "当前处于「通用模式」（未绑定本地项目），暂不操作本机文件。\n请先发送 /ws 查看项目列表并点击绑定目标项目，再发送 /agent <任务>。";
+      }
       let finalReply = "";
       const unsub = controller.eventBus.subscribe((ev) => {
         if (ev.type === "tool_start") {

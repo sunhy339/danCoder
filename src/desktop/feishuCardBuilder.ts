@@ -73,14 +73,14 @@ export function buildFeishuProgressCard(options: {
 export function buildFeishuHelpCard(): FeishuInteractiveCard {
   const md = [
     "**常用指令**",
-    "- `/status`　查看当前选定项目、模型与运行状态",
-    "- `/ws`　查看并一键切换目标项目",
-    "- `/agent <任务>`　在当前项目中执行完整工具链（实时刷新进度）",
+    "- `/status`　查看当前运行模式、可用能力与模型状态",
+    "- `/ws`　切换「通用模式（不绑项目）」或绑定本地项目",
+    "- `/agent <任务>`　在已绑定的项目中执行完整工具链（实时刷新进度）",
     "- `/new`　清空当前多轮对话记忆并开启新会话",
     "- `/stop`　立即中断当前正在运行的任务",
     "",
-    "**多模态 & 群聊支持**",
-    "- 直接发送图片可自动进行多模态看图分析",
+    "**默认通用模式能力**",
+    "- 支持多轮对话、图片分析、联网搜索/抓取与在线 MCP 服务（不触碰本机文件）",
     "- 群聊中仅响应 `@机器人` 或斜杠指令，避免打扰群内对话",
   ].join("\n");
   return buildFeishuCard({
@@ -89,10 +89,10 @@ export function buildFeishuHelpCard(): FeishuInteractiveCard {
     template: "indigo",
     actions: [
       { tag: "button", text: { tag: "plain_text", content: "查看状态" }, type: "default", value: { kind: "cmd", cmd: "/status" } },
-      { tag: "button", text: { tag: "plain_text", content: "切换项目" }, type: "primary", value: { kind: "cmd", cmd: "/ws" } },
+      { tag: "button", text: { tag: "plain_text", content: "模式 / 项目" }, type: "primary", value: { kind: "cmd", cmd: "/ws" } },
       { tag: "button", text: { tag: "plain_text", content: "清空记忆" }, type: "default", value: { kind: "cmd", cmd: "/new" } },
     ],
-    footer: "直接发消息 = 多轮通用对话（不访问本机文件） · 操作项目请用 /agent",
+    footer: "默认通用模式（联网/在线 MCP，不访问本机文件） · 操作项目请先 /ws 绑定再用 /agent",
   });
 }
 
@@ -110,19 +110,19 @@ export function buildFeishuStatusCard(statusText: string): FeishuInteractiveCard
     markdown: lines.join("\n"),
     template: "green",
     actions: [
-      { tag: "button", text: { tag: "plain_text", content: "切换项目" }, type: "default", value: { kind: "cmd", cmd: "/ws" } },
+      { tag: "button", text: { tag: "plain_text", content: "模式 / 项目" }, type: "default", value: { kind: "cmd", cmd: "/ws" } },
       { tag: "button", text: { tag: "plain_text", content: "使用帮助" }, type: "default", value: { kind: "cmd", cmd: "/help" } },
     ],
-    footer: "发送 /agent <任务> 在当前项目中执行完整工具链",
+    footer: "直接发消息即可对话与联网检索 · 需操作本机项目请先 /ws 绑定项目",
   });
 }
 
 export function buildFeishuWorkspacesCard(
   wsText: string,
-  items?: Array<{ name: string; active: boolean }>,
+  items?: Array<{ id?: string; name: string; active: boolean }>,
 ): FeishuInteractiveCard {
   const lines = items && items.length > 0
-    ? items.map((w, i) => `${i + 1}. ${w.active ? `**${w.name}（当前）**` : w.name}`)
+    ? items.map((w, i) => `${w.id ?? i + 1}. ${w.active ? `**${w.name}（当前）**` : w.name}`)
     : wsText
         .split(/\r?\n/)
         .map((l) => l.trim())
@@ -133,15 +133,15 @@ export function buildFeishuWorkspacesCard(
     tag: "button",
     text: { tag: "plain_text", content: `${w.active ? "✓ " : ""}${w.name.slice(0, 16)}` },
     type: w.active ? "primary" : "default",
-    value: { kind: "switch_ws", target: String(i + 1) },
+    value: { kind: "switch_ws", target: w.id ?? String(i + 1) },
   }));
 
   return buildFeishuCard({
-    title: "可用项目列表",
+    title: "运行模式与项目切换",
     markdown: lines.length > 0 ? lines.join("\n") : wsText,
     template: "blue",
     actions: actions.length > 0 ? actions : undefined,
-    footer: "点击上方按钮或回复 /ws <序号或名称> 即可切换当前项目",
+    footer: "点击上方按钮或回复 /ws 0 切回通用模式，/ws <序号> 绑定本地项目",
   });
 }
 
@@ -177,7 +177,7 @@ export function buildFeishuApprovalCard(req: {
 export function buildFeishuReplyCardForCommand(
   commandText: string,
   replyText: string,
-  workspaces?: Array<{ name: string; active: boolean }>,
+  workspaces?: Array<{ id?: string; name: string; active: boolean }>,
 ): FeishuInteractiveCard {
   const cmd = commandText.trim();
   if (cmd === "/help" || cmd === "/start") return buildFeishuHelpCard();

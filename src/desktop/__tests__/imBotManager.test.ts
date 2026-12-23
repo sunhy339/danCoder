@@ -1,6 +1,8 @@
 import crypto from "node:crypto";
 import http from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
+import type { DanCoderConfig, LLMProvider, SandboxBackend, ToolDefinition } from "../../contracts/types.js";
+import { runOnlineAssistantChat, selectSafeOnlineTools } from "../../input/onlineAssistantChat.js";
 import {
   buildFeishuApprovalCard,
   buildFeishuHelpCard,
@@ -197,5 +199,62 @@ describe("ImBotManager (Webhooks HMAC Signing, Approval Relay & Burst Debounce)"
     const img = await bufferOrStreamToImageAttachment(pngBuf, "shot.png");
     expect(img?.mimeType).toBe("image/png");
     expect(img?.dataUrl.startsWith("data:image/png;base64,")).toBe(true);
+  });
+
+  it("allows only safe online tools (web_search/web_fetch/MCP) in IM general mode and executes live tool progress", async () => {
+    const mkTool = (name: string, readOnly = true, output = "ok"): ToolDefinition<any> => ({
+      name,
+      description: name,
+      readOnly,
+      riskLevel: readOnly ? "safe" : "moderate",
+      schema: { safeParse: (v: unknown) => ({ success: true, data: v }) } as any,
+      jsonSchema: { type: "object", properties: {} },
+      execute: async () => ({ output, isError: false }),
+    });
+    const allTools = [
+      mkTool("read_file", true),
+      mkTool("edit_file", false),
+      mkTool("run_shell", false),
+      mkTool("desktop_click", false),
+      mkTool("web_search", true, "Found: React 19 released"),
+      mkTool("web_fetch", true),
+      mkTool("mcp__conn_context7__query-docs", true, "useActionState docs"),
+    ];
+    const safe = selectSafeOnlineTools(allTools).map((t) => t.name);
+    expect(safe).toEqual(["web_search", "web_fetch", "mcp__conn_context7__query-docs"]);
+
+    let turn = 0;
+    const provider: LLMProvider = {
+      name: "mock-online",
+      async *stream() {
+        turn++;
+        if (turn === 1) {
+          yield {
+            type: "tool_call_delta",
+            index: 0,
+            id: "tc1",
+            name: "web_search",
+            argumentsDelta: JSON.stringify({ query: "React 19" }),
+          };
+          yield { type: "tool_call_done", index: 0 };
+          yield { type: "done", finishReason: "tool_calls" };
+        } else {
+          yield { type: "text_delta", delta: "React 19 已发布。" };
+          yield { type: "done", finishReason: "stop" };
+        }
+      },
+    };
+    const stages: string[] = [];
+    const reply = await runOnlineAssistantChat({
+      config: { model: "test-model" } as DanCoderConfig,
+      provider,
+      sandbox: { mode: "local", exec: async () => ({ stdout: "", stderr: "", exitCode: 0, timedOut: false }) } as SandboxBackend,
+      allTools,
+      messages: [{ role: "user", content: "查一下 React 19" }],
+      systemPrompt: "general assistant",
+      onProgress: (s) => stages.push(s),
+    });
+    expect(stages).toContain("正在联网搜索资料...");
+    expect(reply).toBe("React 19 已发布。");
   });
 });
