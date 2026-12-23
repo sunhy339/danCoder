@@ -10,6 +10,7 @@ import type {
   ToolDefinition,
 } from "../contracts/types.js";
 import type { AgentEventBus } from "../core/eventBus.js";
+import { isLoopbackBaseUrl } from "../core/localModelProfile.js";
 import type { ReActLoop } from "../core/reactLoop.js";
 import type { SessionStore } from "../core/sessionStore.js";
 import type { FileStateTracker } from "../tools/fileStateTracker.js";
@@ -97,7 +98,10 @@ export interface SubagentRecord {
 export class SubagentRunner {
   private agents = new Map<string, SubagentRecord>();
   private runningCount = () => [...this.agents.values()].filter((a) => a.status === "running").length;
-  private limit = () => Math.max(1, Math.min(16, this.deps.config.maxConcurrentSubagents ?? 4));
+  private limit = () =>
+    isLoopbackBaseUrl(this.deps.config.baseUrl) && !this.deps.isTeamModeEnabled?.()
+      ? 1
+      : Math.max(1, Math.min(16, this.deps.config.maxConcurrentSubagents ?? 4));
   private queue = new SubagentQueue(() => this.runningCount() < this.limit());
   private readonly turn = new AsyncLocalStorage<SubagentRecord>();
   private readonly pendingFollowUps = new Set<string>();

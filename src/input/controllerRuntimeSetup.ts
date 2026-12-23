@@ -192,7 +192,7 @@ export function createControllerToolPipeline(host: ControllerSetupHost): ToolPip
 
   const lspTools = host.getPersistentLsp().createTools().map((t) => ({ ...t, deferred: true }));
   const managePluginsTool = { ...host.getPluginLoader().createManageTool(), deferred: true };
-  const webTools = createWebTools(host.config.webSearch).map((t) => ({ ...t, deferred: true }));
+  const webTools = createWebTools(host.config.webSearch);
   const repoMapTools = host.getRepoMapEngine().createTools().map((t) => (t.name === "codebase_search" ? t : { ...t, deferred: true }));
   const memoryTools = host.getMemoryStore().createTools().map((t) => (t.name === "memory_write" ? t : { ...t, deferred: true }));
   const bgTaskTools = host.backgroundTasks.createTools();

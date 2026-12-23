@@ -9,6 +9,7 @@ import type {
   ToolResultBatch,
 } from "../contracts/types.js";
 import type { AgentEventBus } from "../core/eventBus.js";
+import { COMPACT_LOCAL_DEFERRED_TOOL_NAMES, isCompactLocalExecution } from "../core/localModelProfile.js";
 import type { ToolPipelineExecutor } from "../core/reactLoop.js";
 import type { HookEngine } from "./hookEngine.js";
 import type { PermissionGate } from "./permissionGate.js";
@@ -82,7 +83,7 @@ export class ToolPipeline implements ToolPipelineExecutor {
         searchDeferred: (query, limit) => this.searchAndActivateDeferred(query, limit),
         listVisibleDeferredNames: () =>
           [...this.registry.values()]
-            .filter((t) => t.deferred && this.isToolVisibleInCurrentMode(t))
+            .filter((t) => this.isToolEffectivelyDeferred(t) && this.isToolVisibleInCurrentMode(t))
             .map((t) => t.name)
             .sort(),
       }),
@@ -114,7 +115,13 @@ export class ToolPipeline implements ToolPipelineExecutor {
   }
 
   searchAndActivateDeferred(query: string, limit = 8): ToolDefinition<any>[] {
-    const top = searchDeferredTools(this.registry, query, limit, (t) => this.isToolVisibleInCurrentMode(t));
+    const top = searchDeferredTools(
+      this.registry,
+      query,
+      limit,
+      (t) => this.isToolVisibleInCurrentMode(t),
+      (t) => this.isToolEffectivelyDeferred(t),
+    );
     for (const t of top) {
       if (!this.activatedDeferred.has(t.name)) {
         this.activatedDeferred.add(t.name);
@@ -166,13 +173,23 @@ export class ToolPipeline implements ToolPipelineExecutor {
     return true;
   }
 
+  private isToolEffectivelyDeferred(t: ToolDefinition<any>): boolean {
+    if (t.deferred) return true;
+    if (this.coordinatorMode) return false;
+    if (isCompactLocalExecution(this.config)) {
+      if (this.permissionGate.getMode() === "plan" && t.name === "exit_plan_mode") return false;
+      return COMPACT_LOCAL_DEFERRED_TOOL_NAMES.has(t.name);
+    }
+    return false;
+  }
+
   getToolSchemas(): LLMToolSchema[] {
     const isPlanMode = this.permissionGate.getMode() === "plan";
     return [...this.registry.values()]
       .filter((t) => {
         if (!this.isToolVisibleInCurrentMode(t)) return false;
         if (isPlanMode && t.name === "exit_plan_mode") return true;
-        return !t.deferred;
+        return !this.isToolEffectivelyDeferred(t);
       })
       .sort((a, b) => a.name.localeCompare(b.name))
       .map((t) => ({ name: t.name, description: t.description, parameters: t.jsonSchema }));

@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type {
+  AssistantStepResult,
   DanCoderConfig,
   ImageAttachment,
   LLMProvider,
@@ -18,6 +19,7 @@ import type { SessionStore } from "./sessionStore.js";
 import { SessionWriteError } from "./sessionWrites.js";
 import type { StreamingToolRunner } from "../tools/streamingToolExecutor.js";
 import { resolveCanonicalToolName } from "../tools/toolCallAdapter.js";
+import { rescueTextEmbeddedToolCalls } from "../tools/toolCallTextFallback.js";
 
 export interface ToolPipelineExecutor {
   getToolSchemas(): LLMToolSchema[];
@@ -49,6 +51,19 @@ export type LoopTransitionReason =
   | "token_budget_continuation"
   | "repeat_failure_circuit_breaker"
   | "doom_loop_reflect";
+
+export function applyTextToolCallRescue(
+  stepResult: AssistantStepResult,
+  toolSchemas: readonly LLMToolSchema[],
+): boolean {
+  if (stepResult.aborted || stepResult.toolCalls.length > 0 || !stepResult.text) return false;
+  const known = new Set(toolSchemas.map((t) => t.name));
+  const rescued = rescueTextEmbeddedToolCalls(stepResult.text, known);
+  if (rescued.toolCalls.length === 0) return false;
+  stepResult.toolCalls = rescued.toolCalls;
+  stepResult.text = rescued.cleanedText;
+  return true;
+}
 
 export const REPEAT_FAILURE_CIRCUIT_BREAKER_THRESHOLD = 2;
 export const MAX_OUTPUT_TOKENS_RECOVERY_LIMIT = 3;

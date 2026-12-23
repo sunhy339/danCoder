@@ -46,6 +46,7 @@ export function searchDeferredTools(
   query: string,
   limit: number,
   isVisible: (tool: ToolDefinition<any>) => boolean,
+  isDeferred: (tool: ToolDefinition<any>) => boolean = (t) => Boolean(t.deferred),
 ): ToolDefinition<any>[] {
   const tokens = query
     .toLowerCase()
@@ -54,7 +55,7 @@ export function searchDeferredTools(
   const scored: Array<{ tool: ToolDefinition<any>; score: number }> = [];
 
   for (const tool of registry.values()) {
-    if (!tool.deferred || !isVisible(tool)) continue;
+    if (!isDeferred(tool) || !isVisible(tool)) continue;
     const hay = `${tool.name} ${tool.description}`.toLowerCase();
     let score = 0;
     for (const tok of tokens) {

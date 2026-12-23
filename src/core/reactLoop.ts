@@ -19,7 +19,7 @@ import { estimateUsageCostUsd } from "./costEstimator.js";
 import { deriveTurnVerificationState, hasPassingEmpiricalEvidenceForEpoch } from "./verificationEvidence.js";
 import { isGenuineHandbackToUser } from "./verificationGates.js";
 import {
-  computeSingleCallKey,
+  applyTextToolCallRescue, computeSingleCallKey,
   computeTaskReminderTurnCounts,
   drainSteerNotesToSession,
   formatDrainedSteerNotes,
@@ -441,7 +441,8 @@ export class ReActLoop {
           this.contextManager.calibrateFromUsage(built.estimatedTokens, stepResult.usage.promptTokens);
         }
 
-        // 3. ACT: Persist AssistantMessage to JSONL
+        // 3. ACT: Rescue text-embedded tool calls (strict allowlist) & persist AssistantMessage
+        applyTextToolCallRescue(stepResult, toolSchemas);
         if (stepResult.text || stepResult.toolCalls.length > 0) {
           await session.appendMessageAsync(
             {

@@ -8,77 +8,11 @@ import { createCommandExecutionPolicy } from "./commandExecutionPolicy.js";
 import type { FileStateTracker } from "./fileStateTracker.js";
 import { checkMinifiedSourceGuard, formatStaticQualityDiagnostics } from "./codeQualityGuards.js";
 import { createReadSearchBuiltinTools, suggestSimilarFileInDir } from "./builtinReadSearchTools.js";
+import { locateEditMatches, preserveMatchedIndentation, restoreCurlyQuotes } from "./editFileMatcher.js";
 
 export interface BuiltinToolsOptions {
   /** Optional session-scoped file state & write-lock guard (read-before-edit, mtime/sha1 staleness, path locks). */
   fileStateTracker?: FileStateTracker;
-}
-
-function normalizeCurlyQuotes(str: string): string {
-  return str
-    .replaceAll("\u2018", "'")
-    .replaceAll("\u2019", "'")
-    .replaceAll("\u201c", '"')
-    .replaceAll("\u201d", '"');
-}
-
-function restoreCurlyQuotes(oldStr: string, actualOld: string, newStr: string): string {
-  if (oldStr === actualOld) return newStr;
-  const hasDouble = actualOld.includes("\u201c") || actualOld.includes("\u201d");
-  const hasSingle = actualOld.includes("\u2018") || actualOld.includes("\u2019");
-  if (!hasDouble && !hasSingle) return newStr;
-
-  const isOpening = (chars: string[], idx: number): boolean => {
-    if (idx === 0) return true;
-    const prev = chars[idx - 1];
-    return prev === " " || prev === "\t" || prev === "\n" || prev === "\r" || prev === "(" || prev === "[" || prev === "{";
-  };
-
-  let out = newStr;
-  if (hasDouble) {
-    const chars = [...out];
-    out = chars
-      .map((ch, i) => (ch === '"' ? (isOpening(chars, i) ? "\u201c" : "\u201d") : ch))
-      .join("");
-  }
-  if (hasSingle) {
-    const chars = [...out];
-    out = chars
-      .map((ch, i) => {
-        if (ch !== "'") return ch;
-        const prev = i > 0 ? chars[i - 1] : "";
-        const next = i + 1 < chars.length ? chars[i + 1] : "";
-        if (/[A-Za-z]/.test(prev) && /[A-Za-z]/.test(next)) return "\u2019";
-        return isOpening(chars, i) ? "\u2018" : "\u2019";
-      })
-      .join("");
-  }
-  return out;
-}
-
-/**
- * When an indentation-insensitive match succeeded (e.g., spaces in old_str matched tabs on disk),
- * preserve the disk indentation on lines where new_str kept old_str's indentation unchanged.
- */
-function preserveMatchedIndentation(oldStr: string, actualOld: string, newStr: string): string {
-  if (oldStr === actualOld) return newStr;
-  const oldLines = oldStr.replace(/\r\n/g, "\n").split("\n");
-  const actualLines = actualOld.replace(/\r\n/g, "\n").split("\n");
-  const newLines = newStr.replace(/\r\n/g, "\n").split("\n");
-  if (oldLines.length !== actualLines.length || oldLines.length !== newLines.length) {
-    return newStr;
-  }
-  return newLines
-    .map((line, i) => {
-      const oldIndent = oldLines[i]?.match(/^[ \t]*/)?.[0] ?? "";
-      const actualIndent = actualLines[i]?.match(/^[ \t]*/)?.[0] ?? "";
-      const newIndent = line.match(/^[ \t]*/)?.[0] ?? "";
-      if (oldIndent === newIndent && oldIndent !== actualIndent) {
-        return actualIndent + line.slice(newIndent.length);
-      }
-      return line;
-    })
-    .join("\n");
 }
 
 function buildSimpleDiff(filePath: string, oldStr: string, newStr: string): string {
@@ -94,6 +28,7 @@ function buildSimpleDiff(filePath: string, oldStr: string, newStr: string): stri
 export function createBuiltinTools(options?: BuiltinToolsOptions): ToolDefinition<any>[] {
   const fileStateTracker = options?.fileStateTracker;
   const readSearchTools = createReadSearchBuiltinTools(fileStateTracker);
+  const consecutiveEditFailures = new Map<string, number>();
 
 function quickSyntaxCheck(absPath: string, content: string): string | null {
   const ext = path.extname(absPath).toLowerCase();
@@ -291,125 +226,9 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
           return text;
         };
 
-        // 1. Validate all edits atomically against the original file (unique or replace_all, non-overlapping)
-        //    Supports exact match, curly-quote normalized match, CRLF/trailing-ws line match, and indentation-insensitive match.
-        const locateAll = (
-          haystack: string,
-          needle: string,
-          replaceAll: boolean,
-        ):
-          | { status: "ok"; matches: Array<{ start: number; end: number; actualOld: string; fuzzyIndent: boolean }> }
-          | { status: "not_found" }
-          | { status: "multiple"; count: number } => {
-          // Tier-1: exact substring match
-          const exactMatches: Array<{ start: number; end: number; actualOld: string; fuzzyIndent: boolean }> = [];
-          let searchFrom = 0;
-          while (true) {
-            const idx = haystack.indexOf(needle, searchFrom);
-            if (idx === -1) break;
-            exactMatches.push({ start: idx, end: idx + needle.length, actualOld: needle, fuzzyIndent: false });
-            searchFrom = idx + Math.max(1, needle.length);
-            if (!replaceAll && exactMatches.length > 1) {
-              // Count remaining for clearer message
-              while (haystack.indexOf(needle, searchFrom) !== -1) {
-                exactMatches.push({ start: 0, end: 0, actualOld: "", fuzzyIndent: false });
-                searchFrom = haystack.indexOf(needle, searchFrom) + Math.max(1, needle.length);
-              }
-              return { status: "multiple", count: exactMatches.length };
-            }
-          }
-          if (exactMatches.length > 0) {
-            return { status: "ok", matches: exactMatches };
-          }
-
-          // Tier-1b: curly-quote normalized match (e.g., straight quotes from model matching curly quotes in file)
-          const normNeedle = normalizeCurlyQuotes(needle);
-          const normHay = normalizeCurlyQuotes(haystack);
-          if (normNeedle !== needle || normHay !== haystack) {
-            const quoteMatches: Array<{ start: number; end: number; actualOld: string; fuzzyIndent: boolean }> = [];
-            let qFrom = 0;
-            while (true) {
-              const idx = normHay.indexOf(normNeedle, qFrom);
-              if (idx === -1) break;
-              const actualOld = haystack.slice(idx, idx + normNeedle.length);
-              quoteMatches.push({ start: idx, end: idx + normNeedle.length, actualOld, fuzzyIndent: false });
-              qFrom = idx + Math.max(1, normNeedle.length);
-              if (!replaceAll && quoteMatches.length > 1) {
-                return { status: "multiple", count: quoteMatches.length };
-              }
-            }
-            if (quoteMatches.length > 0) {
-              return { status: "ok", matches: quoteMatches };
-            }
-          }
-
-          // Tier-2: line-by-line match ignoring CRLF vs LF and trailing horizontal whitespace
-          const hayLines: Array<{ start: number; end: number; trimmed: string }> = [];
-          let pos = 0;
-          const reLine = /[^\n]*(\n|$)/g;
-          let m: RegExpExecArray | null;
-          while ((m = reLine.exec(haystack)) !== null) {
-            if (m[0].length === 0) break;
-            const rawLine = m[0];
-            const noNl = rawLine.replace(/\r?\n$/, "");
-            hayLines.push({
-              start: pos,
-              end: pos + noNl.length,
-              trimmed: noNl.replace(/[ \t]+$/, ""),
-            });
-            pos += rawLine.length;
-          }
-          const needleLines = needle.replace(/\r\n/g, "\n").split("\n").map((l) => l.replace(/[ \t]+$/, ""));
-          if (needleLines.length === 0) return { status: "not_found" };
-
-          const hits: Array<{ start: number; end: number; actualOld: string; fuzzyIndent: boolean }> = [];
-          for (let i = 0; i <= hayLines.length - needleLines.length; i++) {
-            let ok = true;
-            for (let j = 0; j < needleLines.length; j++) {
-              if (hayLines[i + j]!.trimmed !== needleLines[j]) {
-                ok = false;
-                break;
-              }
-            }
-            if (ok) {
-              const start = hayLines[i]!.start;
-              const end = hayLines[i + needleLines.length - 1]!.end;
-              hits.push({ start, end, actualOld: haystack.slice(start, end), fuzzyIndent: false });
-              if (!replaceAll && hits.length > 1) return { status: "multiple", count: hits.length };
-            }
-          }
-          if (hits.length > 0) {
-            return { status: "ok", matches: hits };
-          }
-
-          // Tier-3 Fallback: indentation-insensitive unique block match (trims both leading & trailing whitespace)
-          // Never used for replace_all to avoid unintended wide mutations across different indent levels.
-          const needleBothTrimmed = needleLines.map((l) => normalizeCurlyQuotes(l.trim()));
-          if (!replaceAll && needleBothTrimmed.some((l) => l.length > 0)) {
-            const fuzzyHits: Array<{ start: number; end: number; actualOld: string; fuzzyIndent: boolean }> = [];
-            for (let i = 0; i <= hayLines.length - needleBothTrimmed.length; i++) {
-              let ok = true;
-              for (let j = 0; j < needleBothTrimmed.length; j++) {
-                if (normalizeCurlyQuotes(hayLines[i + j]!.trimmed.trim()) !== needleBothTrimmed[j]) {
-                  ok = false;
-                  break;
-                }
-              }
-              if (ok) {
-                const start = hayLines[i]!.start;
-                const end = hayLines[i + needleBothTrimmed.length - 1]!.end;
-                fuzzyHits.push({ start, end, actualOld: haystack.slice(start, end), fuzzyIndent: true });
-                if (fuzzyHits.length > 1) return { status: "multiple", count: fuzzyHits.length };
-              }
-            }
-            if (fuzzyHits.length === 1) {
-              return { status: "ok", matches: fuzzyHits };
-            }
-          }
-          return { status: "not_found" };
-        };
-
-      const findNearestSnippet = (haystack: string, needle: string): string => {
+        // 1. Validate all edits atomically against the original file using the 6-tier progressive matcher
+        //    (exact -> curly-quote -> CRLF/trailing-ws -> indent-flexible -> ws-normalized -> escape-normalized -> block-anchor).
+        const findNearestSnippet = (haystack: string, needle: string): string => {
         const firstNonEmpty = needle
           .replace(/\r\n/g, "\n")
           .split("\n")
@@ -434,7 +253,7 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
 
       batch.forEach((ed) => {
         const replaceAll = Boolean(ed.replace_all);
-        const res = locateAll(original, ed.old_str, replaceAll);
+        const res = locateEditMatches(original, ed.old_str, replaceAll);
         if (res.status === "not_found") {
           const hint = findNearestSnippet(original, ed.old_str);
           errors.push(
@@ -464,11 +283,19 @@ function quickSyntaxCheck(absPath: string, content: string): string | null {
       });
 
       if (errors.length > 0) {
+        const failCount = (consecutiveEditFailures.get(abs) ?? 0) + 1;
+        consecutiveEditFailures.set(abs, failCount);
+        const totalLines = original.split(/\r?\n/).length;
+        const wholeFileTip =
+          failCount >= 2 && totalLines <= 250
+            ? `\nTip: ${args.path} is ${totalLines} lines (<=250) and edit_file failed ${failCount} times consecutively. You may update the full file cleanly in one shot using write_file.`
+            : "";
         return {
-          output: `Atomic edit aborted (file unchanged):\n${errors.join("\n")}`,
+          output: `Atomic edit aborted (file unchanged):\n${errors.join("\n")}${wholeFileTip}`,
           isError: true,
         };
       }
+      consecutiveEditFailures.delete(abs);
 
       // Check for overlapping ranges
       located.sort((a, b) => a.start - b.start);

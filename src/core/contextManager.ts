@@ -179,11 +179,12 @@ export class ContextManager {
 
   getStablePrefix(modelOverride?: string): string {
     const activeModel = (modelOverride || this.config.model || "").trim();
-    const cached = this.stablePrefixByModel.get(activeModel);
+    const cacheKey = `${activeModel}@@${this.config.baseUrl ?? ""}`;
+    const cached = this.stablePrefixByModel.get(cacheKey);
     if (cached !== undefined) return cached;
-    const base = buildAdaptedBasePrompt({ model: activeModel });
+    const base = buildAdaptedBasePrompt({ model: activeModel, baseUrl: this.config.baseUrl });
     const full = this.stableEnvSuffix ? `${base}\n\n---\n\n${this.stableEnvSuffix}` : base;
-    setBoundedMap(this.stablePrefixByModel, activeModel, full, 32);
+    setBoundedMap(this.stablePrefixByModel, cacheKey, full, 32);
     return full;
   }
 

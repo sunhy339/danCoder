@@ -20,6 +20,7 @@ import type { MemoryStore } from "../extensions/memoryStore.js";
 import type { PlanTracker } from "../extensions/planTracker.js";
 import { generatePromptSuggestion } from "../extensions/promptSuggestion.js";
 import { generateSessionTitle } from "../extensions/sessionTitleGenerator.js";
+import { buildLocalRuleSessionTitle, isLoopbackBaseUrl } from "../core/localModelProfile.js";
 import type { SkillLoader } from "../extensions/skillLoader.js";
 import type { SubagentRunner } from "../extensions/subagentRunner.js";
 import { prepareAcpRetryPrompt, resolveAcpRetryEngine, type AcpChatEngineRequest } from "./acpChatTurn.js";
@@ -133,6 +134,14 @@ export function scheduleControllerAutoSessionTitle(
   const currentTitle = SessionStore.readAutoTitle(sessionsDir, sessionId) || undefined;
   if (currentTitle && userTurnCount > 1 && userTurnCount % 4 !== 0) return;
 
+  if (isLoopbackBaseUrl(host.config.baseUrl)) {
+    const ruleTitle = buildLocalRuleSessionTitle(msgs);
+    if (ruleTitle && ruleTitle !== currentTitle && SessionStore.setAutoTitle(sessionsDir, sessionId, ruleTitle)) {
+      host.eventBus.emit({ type: "session_title_updated", sessionId, title: ruleTitle });
+    }
+    return;
+  }
+
   host.state.titleGenAbortBySession.get(sessionId)?.abort();
   const ac = new AbortController();
   host.state.titleGenAbortBySession.set(sessionId, ac);
@@ -156,6 +165,9 @@ function triggerPromptSuggestion(
   sid: string,
   usage: { promptTokens?: number; cachedTokens?: number },
 ): void {
+  // Never fire speculative side-channel prompts against a local single-slot loopback server
+  // (e.g. llama-server -np 1), which would evict the main conversation's KV cache.
+  if (isLoopbackBaseUrl(host.config.baseUrl)) return;
   const { state } = host;
   state.suggestionAbort?.abort();
   const sugAbort = new AbortController();

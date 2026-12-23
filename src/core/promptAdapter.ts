@@ -19,14 +19,36 @@ export type ModelFamily =
   | "generic";
 
 /**
+ * Returns true when `baseUrl` points to a local loopback inference server
+ * (e.g., llama-server, Ollama, LM Studio, vLLM on localhost / 127.0.0.1 / ::1).
+ */
+export function isLoopbackBaseUrl(baseUrl?: string): boolean {
+  const raw = (baseUrl || "").trim();
+  if (!raw) return false;
+  try {
+    const u = new URL(raw);
+    const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    return (
+      host === "localhost" ||
+      host === "::1" ||
+      host === "0.0.0.0" ||
+      host.endsWith(".localhost") ||
+      host.startsWith("127.")
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Classifies a model identifier into a prompt-adaptation family.
  */
 export function detectModelFamily(modelName: string): ModelFamily {
   const m = (modelName || "").trim().toLowerCase();
   if (!m) return "generic";
 
-  // Compact / small parameter tags take priority when explicitly specified (e.g. qwen2.5-7b, llama3-8b)
-  if (/(?:^|[-_:/])(?:[1-9]|1[0-4]|2[0-9]|3[0-2])b(?:$|[-_:/])|\bollama\b|\bphi-|\bgemma\b|\bcodellama\b/.test(m)) {
+  // Compact / small parameter tags & local quantization markers take priority (e.g. 7b..32b, gguf, q4_k_m, mlx)
+  if (/(?:^|[-_:/])(?:[1-9]|1[0-4]|2[0-9]|3[0-2])b(?:$|[-_:/])|\bollama\b|\bphi-|\bgemma\b|\bcodellama\b|\bgguf\b|\bmlx\b|(?:^|[-_])q[2-8]_[0km]/i.test(m)) {
     return "compact-local";
   }
 
@@ -121,12 +143,37 @@ function buildFamilyAdaptation(family: ModelFamily): string {
   }
 }
 
+function buildCompactCoreContract(platform: NodeJS.Platform): string {
+  const shellRule =
+    platform === "win32"
+      ? "3. Windows PowerShell 5.1: Use ';' with $LASTEXITCODE (never &&, ||, or POSIX flags like head/tail/rm -rf/grep). Never use Get-Content/Set-Content for UTF-8 files—use read_file/edit_file/write_file or Node fs."
+      : "3. Shell: Keep run_shell commands concise, non-interactive, and safe. Prefer file tools over shell scripts.";
+
+  return `You are DanCoder, a pragmatic General-Purpose Engineering & Knowledge-Work Agent in the user's workspace.
+
+Core rules:
+1. Scope: Answer general questions directly without reading files. For workspace tasks, read only relevant files first (skip re-reading files in <preflight-files>).
+2. Tools: Prefer read_file, edit_file, write_file, glob, grep, list_dir over shell I/O. Use web_search / web_fetch for real-world competitors, market facts, or current docs. Extra tools (browser, subagents, tasks, skills, memory, LSP, MCP) can be found via tool_search and run via call_deferred_tool when needed.
+${shellRule}
+4. Quality: Write complete, modular, working code with zero dead UI controls or stubs. For PRDs, specs, research reports, and READMEs, write review-ready depth (executive summary, real web-verified benchmarks, concrete rules/schemas/edge cases, quantified KPIs)—never bare outlines.
+5. Execution: Prefer direct sequential work over spawning parallel background subagents on local single-slot models. Keep chat replies concise (in the user's language) while keeping saved files thorough.
+6. Verify: Before finishing, run real build/typecheck/test commands and report exact observed results.`;
+}
+
 export function buildAdaptedBasePrompt(options: {
   model: string;
   platform?: NodeJS.Platform;
+  baseUrl?: string;
 }): string {
   const family = detectModelFamily(options.model);
-  const core = buildCoreContract(options.platform ?? process.platform);
+  const useCompact = family === "compact-local";
+  const core = useCompact
+    ? buildCompactCoreContract(options.platform ?? process.platform)
+    : buildCoreContract(options.platform ?? process.platform);
   const adaptation = buildFamilyAdaptation(family);
-  return `${core}\n\n${adaptation}`;
+  const localLoopbackNote =
+    !useCompact && isLoopbackBaseUrl(options.baseUrl)
+      ? "\n- Local loopback endpoint detected: prefer direct sequential execution over parallel background subagents to preserve single-slot KV-cache hits."
+      : "";
+  return `${core}\n\n${adaptation}${localLoopbackNote}`;
 }
