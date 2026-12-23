@@ -17,55 +17,15 @@ import { Dropdown } from "./Dropdown";
 import { SettingsPageHeader } from "./settings/SettingsPrimitives";
 import { Dialog, DialogContent, DialogTitle } from "./ui/dialog";
 
-type AgentColorId = "default" | "blue" | "emerald" | "purple" | "amber" | "rose";
-type AgentEffortPref = "inherit" | "none" | "low" | "medium" | "high" | "xhigh" | "max";
-
-interface AgentRoleItem {
-  id: string;
-  name: string;
-  description: string;
-  systemPrompt: string;
-  readOnly: boolean;
-  builtIn: boolean;
-  source: "built-in" | "user" | "project";
-  model: string;
-  reasoningEffort: AgentEffortPref;
-  tools: string[];
-  disallowedTools?: string[];
-  color: AgentColorId;
-  enabled: boolean;
-}
-
-const COLOR_STYLES: Record<AgentColorId, { iconBg: string; iconText: string; dot: string; label: string }> = {
-  default: { iconBg: "bg-zinc-100", iconText: "text-zinc-600", dot: "bg-zinc-500", label: "默认" },
-  blue: { iconBg: "bg-blue-50", iconText: "text-blue-600", dot: "bg-blue-500", label: "蓝色" },
-  emerald: { iconBg: "bg-emerald-50", iconText: "text-emerald-600", dot: "bg-emerald-500", label: "绿色" },
-  purple: { iconBg: "bg-purple-50", iconText: "text-purple-600", dot: "bg-purple-500", label: "紫色" },
-  amber: { iconBg: "bg-amber-50", iconText: "text-amber-600", dot: "bg-amber-500", label: "琥珀色" },
-  rose: { iconBg: "bg-rose-50", iconText: "text-rose-600", dot: "bg-rose-500", label: "红色" },
-};
-
-const EFFORT_LABELS: Record<AgentEffortPref, string> = {
-  inherit: "继承主 Agent",
-  none: "关闭",
-  low: "低 (Low)",
-  medium: "中 (Medium)",
-  high: "高 (High)",
-  xhigh: "超高 (xhigh)",
-  max: "极限 (max)",
-};
-
-const READONLY_TOOLS = ["read_file", "glob", "grep", "list_dir"];
-const ALL_BUILTIN_TOOL_NAMES = [
-  "read_file",
-  "write_file",
-  "edit_file",
-  "delete_file",
-  "list_dir",
-  "glob",
-  "grep",
-  "run_shell",
-];
+import {
+  COLOR_STYLES,
+  EFFORT_LABELS,
+  READONLY_TOOLS,
+  type AgentColorId,
+  type AgentEffortPref,
+  type AgentRoleItem,
+} from "./settings/agentRoleMeta";
+import { AgentRoleEditModal } from "./settings/AgentRoleEditModal";
 
 export const AgentsSettingsSection: React.FC<{ models?: string[] }> = ({ models = [] }) => {
   const [agents, setAgents] = useState<AgentRoleItem[]>([]);
@@ -573,178 +533,35 @@ export const AgentsSettingsSection: React.FC<{ models?: string[] }> = ({ models 
         </div>
       )}
 
-      {/* Create / Edit Agent Modal */}
-      <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-        <DialogContent className="max-w-xl p-0 overflow-hidden">
-          <div className="border-b border-zinc-100 px-6 py-4">
-            <DialogTitle className="text-[17px] font-semibold text-zinc-900">
-              {editingAgent ? `编辑 Agent · ${editingAgent.name}` : "创建 Agent"}
-            </DialogTitle>
-          </div>
 
-          <div className="max-h-[75vh] overflow-y-auto px-6 py-4 space-y-4">
-            {/* Scope Selector */}
-            <div>
-              <label className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">
-                配置范围 <span className="text-rose-500">*</span>
-              </label>
-              <div className="grid grid-cols-2 gap-2.5">
-                {[
-                  { id: "user" as const, label: "用户", icon: <User className="h-4 w-4" /> },
-                  { id: "project" as const, label: "项目", icon: <Folder className="h-4 w-4" /> },
-                ].map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setScope(opt.id)}
-                    className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-[13px] font-medium transition-all cursor-pointer ${
-                      scope === opt.id
-                        ? "border-blue-500 bg-blue-50/50 text-zinc-900 ring-1 ring-blue-500/20"
-                        : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
-                    }`}
-                  >
-                    <span className={scope === opt.id ? "text-blue-600" : "text-zinc-400"}>{opt.icon}</span>
-                    <span>{opt.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Name */}
-            <div>
-              <label className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">
-                名称 <span className="text-rose-500">*</span>
-              </label>
-              <input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="code-reviewer"
-                className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-[13px] text-zinc-900 outline-none focus:border-blue-500"
-              />
-            </div>
-
-            {/* Description */}
-            <div>
-              <label className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">
-                描述 <span className="text-rose-500">*</span>
-              </label>
-              <input
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="说明主 Agent 应在什么场景下委派给它。"
-                className="w-full rounded-xl border border-zinc-200 bg-white px-3.5 py-2 text-[13px] text-zinc-900 outline-none focus:border-blue-500"
-              />
-            </div>
-
-            {/* System Prompt */}
-            <div>
-              <label className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">
-                系统提示词 <span className="text-rose-500">*</span>
-              </label>
-              <textarea
-                rows={5}
-                value={systemPrompt}
-                onChange={(e) => setSystemPrompt(e.target.value)}
-                placeholder="定义这个 Agent 的职责、边界和预期输出。"
-                className="w-full resize-y rounded-xl border border-zinc-200 bg-white px-3.5 py-2.5 text-[13px] leading-relaxed text-zinc-900 outline-none focus:border-blue-500"
-              />
-            </div>
-
-            {/* Model + Reasoning Effort */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">模型</label>
-                <Dropdown
-                  value={model}
-                  options={modelOptions}
-                  onChange={setModel}
-                  searchable
-                  maxWidthClass="max-w-none"
-                />
-              </div>
-              <div>
-                <label className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">思考强度</label>
-                <Dropdown
-                  value={effort}
-                  options={effortOptions}
-                  onChange={(v) => setEffort(v as AgentEffortPref)}
-                  maxWidthClass="max-w-none"
-                />
-              </div>
-            </div>
-
-            {/* Tools */}
-            <div className="space-y-2">
-              <label className="block text-[12.5px] font-medium text-zinc-700">工具</label>
-              <Dropdown
-                value={toolMode}
-                options={[
-                  { value: "all", label: "全部工具", description: "不限制工具，该 Agent 可使用全部内置工具" },
-                  { value: "readonly", label: "仅只读探索工具", description: "仅允许 read_file / glob / grep / list_dir" },
-                  { value: "custom", label: "自定义工具白名单", description: "手动勾选允许使用的工具" },
-                ]}
-                onChange={(v) => setToolMode(v as "all" | "readonly" | "custom")}
-                maxWidthClass="max-w-none"
-              />
-              {toolMode === "custom" && (
-                <div className="flex flex-wrap gap-1.5 rounded-xl border border-zinc-200 bg-[#FAFAFA] p-2.5">
-                  {ALL_BUILTIN_TOOL_NAMES.map((t) => {
-                    const checked = customTools.includes(t);
-                    return (
-                      <button
-                        key={t}
-                        type="button"
-                        onClick={() =>
-                          setCustomTools((prev) =>
-                            prev.includes(t) ? prev.filter((x) => x !== t) : [...prev, t],
-                          )
-                        }
-                        className={`rounded-lg border px-2 py-1 font-mono text-[11.5px] transition-colors cursor-pointer ${
-                          checked
-                            ? "border-zinc-900 bg-zinc-900 text-white"
-                            : "border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-50"
-                        }`}
-                      >
-                        {t}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Color */}
-            <div>
-              <label className="mb-1.5 block text-[12.5px] font-medium text-zinc-700">颜色</label>
-              <Dropdown
-                value={color}
-                options={colorOptions}
-                onChange={(v) => setColor(v as AgentColorId)}
-                maxWidthClass="max-w-none"
-              />
-            </div>
-          </div>
-
-          <div className="flex items-center justify-end gap-2 border-t border-zinc-100 bg-[#FAFAFA] px-6 py-3.5">
-            <button
-              type="button"
-              onClick={() => setModalOpen(false)}
-              className="rounded-xl border border-zinc-200 bg-white px-4 py-1.5 text-[13px] font-medium text-zinc-700 hover:bg-zinc-50 cursor-pointer"
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              disabled={saving || !name.trim() || !systemPrompt.trim()}
-              onClick={() => void saveAgent()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-zinc-900 px-4 py-1.5 text-[13px] font-medium text-white hover:bg-zinc-800 disabled:opacity-45 cursor-pointer"
-            >
-              {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-              <span>保存</span>
-            </button>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <AgentRoleEditModal
+        modalOpen={modalOpen}
+        setModalOpen={setModalOpen}
+        editingAgent={editingAgent}
+        scope={scope}
+        setScope={setScope}
+        name={name}
+        setName={setName}
+        description={description}
+        setDescription={setDescription}
+        systemPrompt={systemPrompt}
+        setSystemPrompt={setSystemPrompt}
+        model={model}
+        setModel={setModel}
+        effort={effort}
+        setEffort={setEffort}
+        toolMode={toolMode}
+        setToolMode={setToolMode}
+        customTools={customTools}
+        setCustomTools={setCustomTools}
+        color={color}
+        setColor={setColor}
+        modelOptions={modelOptions}
+        effortOptions={effortOptions}
+        colorOptions={colorOptions}
+        saving={saving}
+        saveAgent={saveAgent}
+      />
     </>
   );
 };

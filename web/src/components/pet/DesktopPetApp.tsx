@@ -1,13 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { AlertCircle, ExternalLink, Sparkles, Timer, Workflow, X, Zap } from "lucide-react";
-import { Dropdown } from "../Dropdown";
 import {
   CAT_MOOD_GIFS,
-  PetDispatchTab,
-  PetQuickTab,
-  PetToolsTab,
-  SpriteAvatar,
-  formatTimer,
   playSoftChime,
   type ClipPreviewState,
   type PetConfig,
@@ -17,6 +10,9 @@ import {
   type QuickMode,
   type WorkflowSummary,
 } from "../../features/pet";
+import { streamPetQuickRequest, uploadDroppedPetFile } from "../../features/pet/petQuickStream";
+import { DesktopPetExpandedPanel } from "./DesktopPetExpandedPanel";
+import { DesktopPetAvatar } from "./DesktopPetAvatar";
 
 export const DesktopPetApp: React.FC = () => {
   const [expanded, setExpanded] = useState(false);
@@ -319,80 +315,27 @@ export const DesktopPetApp: React.FC = () => {
 
       const t0 = performance.now();
       let firstTokenMs: number | null = null;
-
       try {
-        const res = await fetch("/api/pet/quick", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            prompt: q,
-            mode,
-            model: fastModelLabel || undefined,
-            images: img ? [img] : undefined,
-          }),
+        await streamPetQuickRequest({
+          prompt: q,
+          mode,
+          model: fastModelLabel || undefined,
+          image: img,
           signal: abort.signal,
+          onModel: (m) => setFastModelLabel(m),
+          onDelta: (t) => setAnswer((prev) => prev + t),
+          onDone: ({ modelUsed, firstTokenMs, totalSec }) => {
+            const ttft = firstTokenMs !== null ? `首字 ${(firstTokenMs / 1000).toFixed(1)}s · ` : "";
+            setAnswerMeta(`${modelUsed || "快模型"} · ${ttft}共 ${totalSec}s`);
+          },
+          onErrorEvent: (msg) => {
+            setAnswer(`❌ ${msg}`);
+            flashNotice(msg, "error", 5000);
+          },
         });
-        if (!res.ok || !res.body) {
-          let errMsg = `HTTP ${res.status}`;
-          try {
-            const j = (await res.json()) as { error?: string };
-            if (j?.error) errMsg = j.error;
-          } catch {
-            const t = await res.text().catch(() => "");
-            if (t) errMsg = t;
-          }
-          throw new Error(errMsg);
-        }
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buf = "";
-        let modelUsed = fastModelLabel;
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buf += decoder.decode(value, { stream: true });
-          const frames = buf.split("\n\n");
-          buf = frames.pop() ?? "";
-          for (const frame of frames) {
-            let evType = "message";
-            let dataStr = "";
-            for (const line of frame.split(/\r?\n/)) {
-              if (line.startsWith("event:")) evType = line.slice(6).trim();
-              else if (line.startsWith("data:")) dataStr += line.slice(5).trim();
-            }
-            if (!dataStr) continue;
-            try {
-              const payload = JSON.parse(dataStr) as { text?: string; model?: string; durationMs?: number; message?: string };
-              if (evType === "meta" && payload.model) {
-                modelUsed = payload.model;
-                setFastModelLabel(payload.model);
-              } else if (evType === "delta" && payload.text) {
-                if (firstTokenMs === null) firstTokenMs = Math.round(performance.now() - t0);
-                setAnswer((prev) => prev + payload.text);
-              } else if (evType === "done") {
-                const totalS = ((payload.durationMs ?? performance.now() - t0) / 1000).toFixed(1);
-                const ttft = firstTokenMs !== null ? `首字 ${(firstTokenMs / 1000).toFixed(1)}s · ` : "";
-                setAnswerMeta(`${modelUsed || "快模型"} · ${ttft}共 ${totalS}s`);
-              } else if (evType === "error") {
-                const msg = payload.message || "请求失败";
-                setAnswer(`❌ ${msg}`);
-                flashNotice(msg, "error", 5000);
-              }
-            } catch {
-              // ignore malformed SSE chunk
-            }
-          }
-        }
         setMood("happy");
         scheduleTimeout(() => setMood((m) => (m === "happy" ? "idle" : m)), 2000);
       } catch (err) {
-        if (!abort.signal.aborted) {
-          const msg = err instanceof Error ? err.message : String(err);
-          setAnswer(`❌ ${msg}`);
-          flashNotice(msg, "error", 5000);
-          setMood("idle");
-        }
       } finally {
         setStreaming(false);
       }
@@ -524,42 +467,19 @@ export const DesktopPetApp: React.FC = () => {
       if (!file) return;
 
       await toggleExpanded(true, "quick");
-
-      const reader = new FileReader();
-      reader.onload = async () => {
-        const dataUrl = String(reader.result || "");
-        if (file.type.startsWith("image/")) {
-          const img: QuickImage = { path: file.name, mimeType: file.type, dataUrl };
-          setAttachedImage(img);
-          setPrompt(`请分析这张图片：${file.name}`);
-          flashNotice(`已拖入图片：${file.name}`);
-          return;
-        }
-        // Upload non-image file to workspace .dancoder/uploads/ for workflows
-        try {
-          const res = await fetch("/api/acp/upload", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              name: file.name,
-              mimeType: file.type || "application/octet-stream",
-              dataBase64: dataUrl,
-            }),
-          });
-          const data = (await res.json()) as { ok?: boolean; path?: string; error?: string };
-          if (data.ok && data.path) {
-            setAttachedFileRel(data.path);
-            setWfGoal(`请处理拖入的文件：${data.path}`);
-            setPrompt((prev) => prev || `请分析处理这个文件：${file.name}`);
-            flashNotice(`已上传至工作区：${file.name}（可交给任意 Agent 或工作流）`, "success");
-          } else {
-            flashNotice(data.error || "文件上传失败", "error");
-          }
-        } catch {
-          flashNotice("文件上传失败", "error");
-        }
-      };
-      reader.readAsDataURL(file);
+      const uploaded = await uploadDroppedPetFile(file);
+      if (uploaded.kind === "image") {
+        setAttachedImage(uploaded.image);
+        setPrompt(`请分析这张图片：${file.name}`);
+        flashNotice(`已拖入图片：${file.name}`);
+      } else if (uploaded.kind === "file") {
+        setAttachedFileRel(uploaded.path);
+        setWfGoal(`请处理拖入的文件：${uploaded.path}`);
+        setPrompt((prev) => prev || `请分析处理这个文件：${file.name}`);
+        flashNotice(`已上传至工作区：${file.name}（可交给任意 Agent 或工作流）`, "success");
+      } else {
+        flashNotice(uploaded.error, "error");
+      }
     },
     [toggleExpanded, flashNotice],
   );
@@ -593,54 +513,6 @@ export const DesktopPetApp: React.FC = () => {
     [flashNotice],
   );
 
-  // Smooth main-process cursor-tracked drag (immune to Windows DPI scaling & fast-move drop)
-  const onAvatarPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    const targetEl = e.currentTarget;
-    const pointerId = e.pointerId;
-    try {
-      targetEl.setPointerCapture(pointerId);
-    } catch {
-      // ignore if capture is unavailable
-    }
-
-    if (window.dancoderDesktop?.startPetDrag && window.dancoderDesktop?.stopPetDrag) {
-      let ended = false;
-      void window.dancoderDesktop.startPetDrag();
-      const finish = async () => {
-        if (ended) return;
-        ended = true;
-        try {
-          if (targetEl.hasPointerCapture(pointerId)) {
-            targetEl.releasePointerCapture(pointerId);
-          }
-        } catch {
-          // ignore
-        }
-        window.removeEventListener("pointerup", onEnd);
-        window.removeEventListener("pointercancel", onEnd);
-        window.removeEventListener("mouseup", onEnd);
-        window.removeEventListener("blur", onEnd);
-        const res = await window.dancoderDesktop?.stopPetDrag?.().catch(() => ({ moved: false }));
-        if (!res?.moved) {
-          void toggleExpanded(!expanded);
-        }
-      };
-      const onEnd = () => {
-        void finish();
-      };
-      window.addEventListener("pointerup", onEnd);
-      window.addEventListener("pointercancel", onEnd);
-      window.addEventListener("mouseup", onEnd);
-      window.addEventListener("blur", onEnd);
-      return;
-    }
-
-    // Fallback for browser preview
-    void toggleExpanded(!expanded);
-  };
-
   return (
     <div
       className="flex h-screen w-screen flex-col items-end justify-end select-none bg-transparent p-1.5"
@@ -651,232 +523,69 @@ export const DesktopPetApp: React.FC = () => {
       onDragLeave={() => setDragOver(false)}
       onDrop={(e) => void handleDropFile(e)}
     >
-      {/* Expanded Glass Panel */}
-      {expanded && (
-        <div className="mb-2 flex w-[376px] max-h-[364px] flex-col overflow-hidden rounded-2xl border border-zinc-200/90 bg-white/95 text-zinc-800 shadow-[0_16px_44px_rgba(15,23,42,0.22)] backdrop-blur-xl">
-          {/* Header */}
-          <div className="flex items-center justify-between gap-1.5 border-b border-zinc-100 px-3 py-2">
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
-                <Sparkles className="h-3 w-3" />
-              </span>
-              <span className="shrink-0 text-[12px] font-semibold text-zinc-900">桌面助手</span>
-              {availableModels.length > 0 && (
-                <Dropdown
-                  value={fastModelLabel}
-                  onChange={async (nextModel) => {
-                    setFastModelLabel(nextModel);
-                    await fetch("/api/pet/config", {
-                      method: "POST",
-                      headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ model: nextModel }),
-                    }).catch(() => {});
-                    flashNotice(`已切换桌宠模型：${nextModel}`, "success", 2000);
-                  }}
-                  maxWidthClass="max-w-[140px]"
-                  triggerClassName="rounded-full border-zinc-200/80 bg-zinc-50 px-2 py-0.5 font-mono text-[10px] text-zinc-600 hover:bg-zinc-100"
-                  menuClassName="w-[220px]"
-                  options={availableModels.map((m) => ({ value: m, label: m }))}
-                />
-              )}
-            </div>
-            <div className="flex shrink-0 items-center gap-1">
-              <button
-                type="button"
-                title="打开 DanCoder 主窗口"
-                onClick={() => void window.dancoderDesktop?.showMainWindow?.()}
-                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
-              >
-                <ExternalLink className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                title="收起 (Esc)"
-                onClick={() => void toggleExpanded(false)}
-                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 cursor-pointer"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-
-          {/* Inline Visible Status / Error Banner */}
-          {panelAlert && (
-            <div
-              className={`flex items-center justify-between gap-2 border-b px-3 py-1.5 text-[11px] ${
-                panelAlert.kind === "error"
-                  ? "border-rose-200 bg-rose-50 text-rose-700"
-                  : panelAlert.kind === "warn"
-                    ? "border-amber-200 bg-amber-50 text-amber-800"
-                    : panelAlert.kind === "success"
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                      : "border-indigo-200 bg-indigo-50 text-indigo-700"
-              }`}
-            >
-              <div className="flex min-w-0 items-center gap-1.5">
-                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">{panelAlert.text}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPanelAlert(null)}
-                className="shrink-0 rounded p-0.5 opacity-70 hover:opacity-100 cursor-pointer"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </div>
-          )}
-
-          {/* Tab Strip */}
-          <div className="flex items-center gap-1 border-b border-zinc-100 bg-zinc-50/70 px-2.5 py-1.5">
-            {(
-              [
-                { id: "quick", label: "极速问答", icon: Zap },
-                { id: "tools", label: "番茄钟 / 备忘", icon: Timer },
-                { id: "workflows", label: "派发 / 换肤", icon: Workflow },
-              ] as const
-            ).map((t) => {
-              const Icon = t.icon;
-              const active = tab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setTab(t.id)}
-                  className={`inline-flex flex-1 items-center justify-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
-                    active
-                      ? "bg-white text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80"
-                      : "text-zinc-500 hover:text-zinc-800"
-                  }`}
-                >
-                  <Icon className="h-3 w-3" />
-                  <span>{t.label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Tab 1: L1 Ultra-fast Quick Chat & Clipboard */}
-          {tab === "quick" && (
-            <PetQuickTab
-              clipPreview={clipPreview}
-              refreshClipboardPreview={refreshClipboardPreview}
-              streaming={streaming}
-              runClipboardAction={runClipboardAction}
-              attachClipboardImage={attachClipboardImage}
-              attachedFileRel={attachedFileRel}
-              clearAttachedFile={clearAttachedFile}
-              attachedImage={attachedImage}
-              setAttachedImage={setAttachedImage}
-              prompt={prompt}
-              setPrompt={setPrompt}
-              inputRef={inputRef}
-              runQuick={runQuick}
-              abortQuick={() => quickAbortRef.current?.abort()}
-              answer={answer}
-              answerMeta={answerMeta}
-              fastModelLabel={fastModelLabel}
-              streamElapsedSec={streamElapsedSec}
-              copied={copied}
-              onCopyAnswer={async () => {
-                if (window.dancoderDesktop?.writeClipboardText) {
-                  await window.dancoderDesktop.writeClipboardText(answer);
-                } else {
-                  await navigator.clipboard.writeText(answer);
-                }
-                setCopied(true);
-                scheduleTimeout(() => setCopied(false), 1500);
-              }}
-              onDispatchToMain={handleDispatchToMain}
-              flashNotice={flashNotice}
-            />
-          )}
-
-          {/* Tab 2: L0 Pomodoro & Instant Memo */}
-          {tab === "tools" && (
-            <PetToolsTab
-              timerSec={timerSec}
-              timerRunning={timerRunning}
-              customMinutes={customMinutes}
-              setCustomMinutes={setCustomMinutes}
-              onStartTimer={(label, sec) => {
-                setTimerLabel(label);
-                setTimerSec(sec);
-                setTimerRunning(true);
-              }}
-              onToggleTimerRunning={() => setTimerRunning((v) => !v)}
-              onResetTimer={() => {
-                setTimerRunning(false);
-                setTimerSec(0);
-              }}
-              memoText={memoText}
-              setMemoText={setMemoText}
-              memoSavedMsg={memoSavedMsg}
-              onSaveMemo={handleSaveMemo}
-            />
-          )}
-
-          {/* Tab 3: L2 Single Agent / Workflow Dispatch & Custom Skin */}
-          {tab === "workflows" && (
-            <PetDispatchTab
-              attachedFileRel={attachedFileRel}
-              clearAttachedFile={clearAttachedFile}
-              wfGoal={wfGoal}
-              setWfGoal={setWfGoal}
-              workflows={workflows}
-              onDispatchToMain={handleDispatchToMain}
-              petConfig={petConfig}
-              mood={mood}
-              setMood={setMood}
-              onPickSkin={handlePickSkin}
-              onSelectSkinPreset={handleSelectSkinPreset}
-            />
-          )}
-        </div>
-      )}
-
-      {/* Floating Mini Status / Timer Pill above Avatar */}
-      {!expanded && (bubbleNotice || timerSec > 0 || mood === "busy") && (
-        <div
-          onClick={() => void toggleExpanded(true, timerSec > 0 ? "tools" : "quick")}
-          className="mb-1 max-w-[120px] truncate rounded-full border border-zinc-200/90 bg-white/95 px-2.5 py-0.5 text-[10.5px] font-medium text-zinc-700 shadow-md cursor-pointer"
-        >
-          {bubbleNotice
-            ? bubbleNotice
-            : timerSec > 0
-              ? `🍅 ${formatTimer(timerSec)}`
-              : "⚡ 执行中..."}
-        </div>
-      )}
-
-      {/* Pet Avatar (Click to toggle, Drag to move, Drop file/image to process) */}
-      <div
-        onPointerDown={onAvatarPointerDown}
-        title="点击展开/收起 · 按住拖动位置 · 拖入文件/图片秒处理 · Alt+Space 呼出"
-        className="relative flex h-[106px] w-[106px] cursor-grab items-center justify-center active:cursor-grabbing"
-      >
-        {petConfig.skinType === "custom" && petConfig.skinPath ? (
-          <img
-            src={`/api/pet/skin?v=${skinVer}`}
-            alt="DanCoder Pet"
-            draggable={false}
-            className={`h-[96px] w-[96px] select-none rounded-2xl object-contain drop-shadow-[0_8px_16px_rgba(15,23,42,0.22)] transition-transform duration-200 ${
-              mood === "alert" ? "animate-bounce" : dragOver ? "scale-110 ring-2 ring-emerald-400" : "hover:scale-105"
-            }`}
-          />
-        ) : petConfig.skinType === "sprite" ? (
-          <SpriteAvatar mood={mood} blinking={blinking} dragOver={dragOver} />
-        ) : (
-          <img
-            src={CAT_MOOD_GIFS[mood]}
-            alt={`橘猫助手 (${mood})`}
-            draggable={false}
-            className={`h-[104px] w-[104px] select-none object-contain drop-shadow-[0_6px_14px_rgba(15,23,42,0.24)] transition-transform duration-200 ${
-              dragOver ? "scale-110" : "hover:scale-105"
-            }`}
-          />
-        )}
-      </div>
+      <DesktopPetExpandedPanel
+        expanded={expanded}
+        tab={tab}
+        setTab={setTab}
+        mood={mood}
+        setMood={setMood}
+        petConfig={petConfig}
+        fastModelLabel={fastModelLabel}
+        setFastModelLabel={setFastModelLabel}
+        availableModels={availableModels}
+        panelAlert={panelAlert}
+        setPanelAlert={setPanelAlert}
+        clipPreview={clipPreview}
+        prompt={prompt}
+        setPrompt={setPrompt}
+        attachedImage={attachedImage}
+        setAttachedImage={setAttachedImage}
+        attachedFileRel={attachedFileRel}
+        answer={answer}
+        answerMeta={answerMeta}
+        streaming={streaming}
+        streamElapsedSec={streamElapsedSec}
+        copied={copied}
+        setCopied={setCopied}
+        quickAbortRef={quickAbortRef}
+        inputRef={inputRef}
+        timerSec={timerSec}
+        setTimerSec={setTimerSec}
+        timerRunning={timerRunning}
+        setTimerRunning={setTimerRunning}
+        setTimerLabel={setTimerLabel}
+        customMinutes={customMinutes}
+        setCustomMinutes={setCustomMinutes}
+        memoText={memoText}
+        setMemoText={setMemoText}
+        memoSavedMsg={memoSavedMsg}
+        workflows={workflows}
+        wfGoal={wfGoal}
+        setWfGoal={setWfGoal}
+        toggleExpanded={toggleExpanded}
+        flashNotice={flashNotice}
+        scheduleTimeout={scheduleTimeout}
+        refreshClipboardPreview={refreshClipboardPreview}
+        runClipboardAction={runClipboardAction}
+        runQuick={runQuick}
+        attachClipboardImage={attachClipboardImage}
+        handleSaveMemo={handleSaveMemo}
+        handleDispatchToMain={handleDispatchToMain}
+        clearAttachedFile={clearAttachedFile}
+        handlePickSkin={handlePickSkin}
+        handleSelectSkinPreset={handleSelectSkinPreset}
+      />
+      <DesktopPetAvatar
+        expanded={expanded}
+        bubbleNotice={bubbleNotice}
+        timerSec={timerSec}
+        mood={mood}
+        blinking={blinking}
+        dragOver={dragOver}
+        skinVer={skinVer}
+        petConfig={petConfig}
+        toggleExpanded={toggleExpanded}
+      />
     </div>
   );
 };

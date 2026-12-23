@@ -20,114 +20,30 @@ import { toast } from "sonner";
 import { MarkdownView } from "./MarkdownView";
 import { Dropdown } from "./Dropdown";
 
-export interface SkillRiskItem {
-  level: "high" | "medium" | "low";
-  title: string;
-  detail: string;
-  evidence?: string;
-}
+import {
+  fmtBytes,
+  fmtCompact,
+  fmtDate,
+  type SkillChangelogEntry,
+  type SkillDetailPayload,
+  type SkillDetailViewProps,
+  type SkillFileEntry,
+  type SkillFrontmatter,
+  type SkillRiskItem,
+  type SkillSecurityDimension,
+  type SkillSecurityReport,
+} from "./marketplace/skillDetailTypes";
+import { SkillDetailSidebar } from "./marketplace/SkillDetailSidebar";
 
-export interface SkillFileEntry {
-  path: string;
-  size: number;
-  contentType?: string;
-  sha256?: string;
-}
-
-export interface SkillChangelogEntry {
-  version: string;
-  createdAt: number;
-  changelog: string;
-}
-
-export interface SkillSecurityDimension {
-  name: string;
-  label: string;
-  rating: string;
-  detail: string;
-}
-
-export interface SkillSecurityReport {
-  status: "clean" | "suspicious" | "high_risk" | "unknown";
-  summary?: string;
-  guidance?: string;
-  score?: number;
-  severity?: string;
-  recommendation?: string;
-  issueCount?: number;
-  dimensions: SkillSecurityDimension[];
-  localRisks: SkillRiskItem[];
-}
-
-export interface SkillFrontmatter {
-  name?: string;
-  description?: string;
-  allowedTools?: string;
-  userInvocable?: boolean;
-  hooksRaw?: string;
-  extra: Record<string, string>;
-}
-
-export interface SkillDetailPayload {
-  sourceKind: "clawhub" | "skillsh" | "local" | "preset";
-  slug: string;
-  displayName: string;
-  summary: string;
-  version: string;
-  author: string;
-  authorHandle?: string;
-  sourceLabel: string;
-  sourceUrl?: string;
-  license?: string;
-  category: string;
-  tags: string[];
-  featured?: boolean;
-  updatedAt?: number;
-  stats: {
-    downloads: number;
-    installs: number;
-    stars: number;
-    fileCount: number;
-  };
-  skillMd: string;
-  frontmatter: SkillFrontmatter;
-  files: SkillFileEntry[];
-  changelog: SkillChangelogEntry[];
-  security: SkillSecurityReport;
-  localFilePath?: string;
-  localScope?: string;
-  repoSource?: string;
-}
-
-interface SkillDetailViewProps {
-  detail: SkillDetailPayload;
-  installed: boolean;
-  installing: boolean;
-  onBack: () => void;
-  onInstall: (scope: "user" | "project") => Promise<void>;
-  onUninstall?: () => Promise<void>;
-  onUseSkill: (slug: string) => void;
-}
-
-function fmtCompact(n: number): string {
-  if (!n || n <= 0) return "0";
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
-  return String(n);
-}
-
-function fmtDate(ts?: number): string {
-  if (!ts) return "—";
-  const d = new Date(ts);
-  if (Number.isNaN(d.getTime())) return "—";
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-function fmtBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
-}
+export type {
+  SkillChangelogEntry,
+  SkillDetailPayload,
+  SkillFileEntry,
+  SkillFrontmatter,
+  SkillRiskItem,
+  SkillSecurityDimension,
+  SkillSecurityReport,
+};
 
 export const SkillDetailView: React.FC<SkillDetailViewProps> = ({
   detail,
@@ -619,71 +535,7 @@ export const SkillDetailView: React.FC<SkillDetailViewProps> = ({
           </div>
 
           {/* Right Info Sidebar */}
-          <div className="space-y-4">
-            <div className="rounded-xl border border-[#EAEAEA] bg-white overflow-hidden">
-              <div className="px-4 py-3 border-b border-[#F2F2F2] text-[13px] font-semibold text-[#111]">信息</div>
-              <div className="divide-y divide-[#F5F5F5] text-[12.5px]">
-                {[
-                  { k: "作者", v: detail.author },
-                  { k: "来源", v: detail.sourceLabel },
-                  { k: "分类", v: detail.category || "—" },
-                  { k: "版本", v: detail.version || "—" },
-                  { k: "许可证", v: detail.license || "—" },
-                  { k: "更新时间", v: fmtDate(detail.updatedAt) },
-                ].map((row) => (
-                  <div key={row.k} className="flex items-start justify-between gap-3 px-4 py-2.5">
-                    <span className="text-[#888] shrink-0">{row.k}</span>
-                    <span className="text-[#111] font-medium text-right break-all">{row.v}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {(detail.frontmatter.allowedTools ||
-              detail.frontmatter.userInvocable !== undefined ||
-              detail.frontmatter.hooksRaw ||
-              Object.keys(detail.frontmatter.extra).length > 0) && (
-              <div className="rounded-xl border border-[#EAEAEA] bg-white overflow-hidden">
-                <div className="px-4 py-3 border-b border-[#F2F2F2] text-[13px] font-semibold text-[#111]">
-                  元信息
-                </div>
-                <div className="divide-y divide-[#F5F5F5] text-[12px]">
-                  {detail.frontmatter.allowedTools && (
-                    <div className="flex items-start justify-between gap-3 px-4 py-2.5">
-                      <span className="text-[#888] font-mono shrink-0">allowed-tools</span>
-                      <span className="text-[#222] font-mono text-right break-words">
-                        {detail.frontmatter.allowedTools}
-                      </span>
-                    </div>
-                  )}
-                  {detail.frontmatter.userInvocable !== undefined && (
-                    <div className="flex items-center justify-between gap-3 px-4 py-2.5">
-                      <span className="text-[#888] font-mono">user-invocable</span>
-                      <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[11px] text-emerald-700">
-                        {String(detail.frontmatter.userInvocable)}
-                      </span>
-                    </div>
-                  )}
-                  {detail.frontmatter.hooksRaw && (
-                    <div className="px-4 py-2.5 space-y-1.5">
-                      <div className="text-[#888] font-mono">hooks</div>
-                      <pre className="max-h-48 overflow-auto rounded-lg bg-[#F7F7F7] p-2.5 text-[11px] font-mono text-[#333] whitespace-pre-wrap break-all">
-                        {detail.frontmatter.hooksRaw}
-                      </pre>
-                    </div>
-                  )}
-                  {Object.entries(detail.frontmatter.extra)
-                    .slice(0, 6)
-                    .map(([k, v]) => (
-                      <div key={k} className="flex items-start justify-between gap-3 px-4 py-2.5">
-                        <span className="text-[#888] font-mono shrink-0">{k}</span>
-                        <span className="text-[#222] text-right break-all line-clamp-2">{v}</span>
-                      </div>
-                    ))}
-                </div>
-              </div>
-            )}
-          </div>
+          <SkillDetailSidebar detail={detail} />
         </div>
       </div>
     </div>
