@@ -19,19 +19,11 @@ import { estimateUsageCostUsd } from "./costEstimator.js";
 import { deriveTurnVerificationState, hasPassingEmpiricalEvidenceForEpoch } from "./verificationEvidence.js";
 import { isGenuineHandbackToUser } from "./verificationGates.js";
 import {
-  applyTextToolCallRescue, computeSingleCallKey,
-  computeTaskReminderTurnCounts,
-  drainSteerNotesToSession,
-  formatDrainedSteerNotes,
-  MAX_OUTPUT_TOKENS_RECOVERY_LIMIT,
-  maybeInjectTaskReminder,
-  persistSyntheticAbortedResults,
-  REPEAT_FAILURE_CIRCUIT_BREAKER_THRESHOLD,
-  runPreStepAutoCompaction,
-  TASK_REMINDER_TURN_INTERVAL,
-  type ActivePlanStatus,
-  type LoopTransitionReason,
-  type ToolPipelineExecutor,
+  applyTextToolCallRescue, computeSingleCallKey, computeTaskReminderTurnCounts,
+  drainSteerNotesToSession, formatDrainedSteerNotes, MAX_OUTPUT_TOKENS_RECOVERY_LIMIT,
+  maybeInjectTaskReminder, persistSyntheticAbortedResults, REPEAT_FAILURE_CIRCUIT_BREAKER_THRESHOLD,
+  runPreStepAutoCompaction, TASK_REMINDER_TURN_INTERVAL,
+  type ActivePlanStatus, type LoopTransitionReason, type ToolPipelineExecutor,
 } from "./reactLoopHelpers.js";
 import { runPostReplyStopGates, type StopGateMutableState } from "./reactLoopStopGates.js";
 import { dispatchAndRecordToolBatch, type ToolDispatchState } from "./reactLoopToolDispatch.js";
@@ -296,6 +288,7 @@ export class ReActLoop {
         modelOverride: sharedState.activeModelOverride,
         stripImages: stripImagesForTurn,
         stripThinking: Boolean(sharedState.activeModelOverride),
+        toolManifest: this.toolPipeline.getRuntimeToolManifest?.(),
       });
 
       const compacted = await runPreStepAutoCompaction({

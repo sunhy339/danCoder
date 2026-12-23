@@ -70,7 +70,39 @@ export function detectModelFamily(modelName: string): ModelFamily {
   return "generic";
 }
 
-function buildCoreContract(platform: NodeJS.Platform): string {
+export interface RuntimeToolManifest {
+  eagerNames: string[];
+  deferredNames: string[];
+}
+
+function buildDynamicToolAvailabilityLine(toolManifest?: RuntimeToolManifest): {
+  webLine: string;
+  deferredLine: string;
+} {
+  if (!toolManifest) {
+    return {
+      webLine:
+        "   - web_search and web_fetch are directly available read-only tools (NOT deferred): whenever a task involves real-world competitors, market landscapes, industry benchmarks, regulations, pricing, or current facts, run web_search / web_fetch FIRST to ground your deliverables in real named products and verifiable data—never substitute generic placeholders (like \"traditional software\" or \"generic CRM\").",
+      deferredLine:
+        "   - Deferred tools (repo_map, find_symbol, web_browser_*, web_smoke_check, lsp_*, memory, sessions, plugins, MCP) are discovered on demand via tool_search and invoked via call_deferred_tool (top-level tool schemas stay frozen for KV-cache hits).",
+    };
+  }
+  const eagerSet = new Set(toolManifest.eagerNames);
+  const hasDirectWeb = eagerSet.has("web_search") || eagerSet.has("web_fetch");
+  const webLine = hasDirectWeb
+    ? "   - web_search and web_fetch are directly available read-only tools: whenever a task involves real-world competitors, market landscapes, industry benchmarks, regulations, pricing, or current facts, run web_search / web_fetch FIRST to ground your deliverables in real named products and verifiable data—never substitute generic placeholders."
+    : "   - Whenever a task involves real-world competitors, market landscapes, or current facts, discover web_search / web_fetch via tool_search and ground your deliverables in real named products and verifiable data—never substitute generic placeholders.";
+  const previewDeferred = toolManifest.deferredNames.slice(0, 14).join(", ");
+  const moreTag = toolManifest.deferredNames.length > 14 ? `, +${toolManifest.deferredNames.length - 14} more` : "";
+  const deferredLine =
+    toolManifest.deferredNames.length > 0
+      ? `   - Deferred tools currently available on demand via tool_search + call_deferred_tool (keeping top-level schemas frozen for KV-cache hits): ${previewDeferred}${moreTag}.`
+      : "   - All active tools are directly exposed in your top-level tool schema.";
+  return { webLine, deferredLine };
+}
+
+function buildCoreContract(platform: NodeJS.Platform, toolManifest?: RuntimeToolManifest): string {
+  const { webLine, deferredLine } = buildDynamicToolAvailabilityLine(toolManifest);
   const shellRule =
     platform === "win32"
       ? "3. Windows PowerShell 5.1: In run_shell, use ';' with $LASTEXITCODE (never &&, ||, or POSIX flags like head/tail/rm -rf/grep), and use cwd or relative cd over Set-Location. For inline JS/Python commands containing JSON quotes, prefer a single-quoted PowerShell here-string (@' ... '@) or temp script over nested escaped quotes. Never use PowerShell Get-Content/Set-Content (default CP936/ANSI encoding) to read or modify UTF-8/non-ASCII files—use edit_file/write_file or Node fs with 'utf8'."
@@ -82,11 +114,11 @@ Core operating contract:
 1. Scope: For general/conceptual questions unrelated to the workspace, answer directly without inspecting files. For workspace tasks, read only relevant files—if the user names exact paths, call read_file in parallel immediately without glob/list_dir first unless their full contents are already provided in <preflight-files>. Never overwrite an unrelated existing project folder when scaffolding a new project.
 2. Tool Efficiency & Grounded Research:
    - Prefer structured tools (read_file, glob, grep, codebase_search, edit_file, write_file) over shell commands for file I/O.
-   - web_search and web_fetch are directly available read-only tools (NOT deferred): whenever a task involves real-world competitors, market landscapes, industry benchmarks, regulations, pricing, or current facts, run web_search / web_fetch FIRST to ground your deliverables in real named products and verifiable data—never substitute generic placeholders (like "traditional software" or "generic CRM").
+${webLine}
    - Do NOT call read_file on files already preloaded in <preflight-files> (they are already registered as read), and do not re-read files right after a clean edit_file whose diff already shows the updated code.
    - Batch independent read-only calls AND independent multi-file edits (edit_file on disjoint files) in parallel; use edit_file's atomic edits[] array for multiple non-overlapping edits in one file.
    - Use start_background_task / stop_background_task / read_task_output for long-running servers or daemons—NEVER block run_shell with a dev server.
-   - Deferred tools (repo_map, find_symbol, web_browser_*, web_smoke_check, lsp_*, memory, sessions, plugins, MCP) are discovered on demand via tool_search and invoked via call_deferred_tool (top-level tool schemas stay frozen for KV-cache hits).
+${deferredLine}
 ${shellRule}
 4. Task Decomposition (task_create / task_update / task_list / update_plan):
    - Skip planning for simple 1–2 file fixes or direct questions.
@@ -143,17 +175,22 @@ function buildFamilyAdaptation(family: ModelFamily): string {
   }
 }
 
-function buildCompactCoreContract(platform: NodeJS.Platform): string {
+function buildCompactCoreContract(platform: NodeJS.Platform, toolManifest?: RuntimeToolManifest): string {
   const shellRule =
     platform === "win32"
       ? "3. Windows PowerShell 5.1: Use ';' with $LASTEXITCODE (never &&, ||, or POSIX flags like head/tail/rm -rf/grep). Never use Get-Content/Set-Content for UTF-8 files—use read_file/edit_file/write_file or Node fs."
       : "3. Shell: Keep run_shell commands concise, non-interactive, and safe. Prefer file tools over shell scripts.";
+  const eagerList = toolManifest ? toolManifest.eagerNames.join(", ") : "read_file, edit_file, write_file, glob, grep, run_shell, web_search, web_fetch";
+  const deferredCountNote =
+    toolManifest && toolManifest.deferredNames.length > 0
+      ? ` ${toolManifest.deferredNames.length} extra tools (${toolManifest.deferredNames.slice(0, 8).join(", ")}...) are available on demand via tool_search + call_deferred_tool.`
+      : " Extra tools (browser, subagents, tasks, skills, memory, LSP, MCP) can be found via tool_search and run via call_deferred_tool when needed.";
 
   return `You are DanCoder, a pragmatic General-Purpose Engineering & Knowledge-Work Agent in the user's workspace.
 
 Core rules:
 1. Scope: Answer general questions directly without reading files. For workspace tasks, read only relevant files first (skip re-reading files in <preflight-files>).
-2. Tools: Prefer read_file, edit_file, write_file, glob, grep, list_dir over shell I/O. Use web_search / web_fetch for real-world competitors, market facts, or current docs. Extra tools (browser, subagents, tasks, skills, memory, LSP, MCP) can be found via tool_search and run via call_deferred_tool when needed.
+2. Tools: Direct tools: ${eagerList}. Prefer file tools over shell I/O; use web_search / web_fetch for real-world competitors, market facts, or current docs.${deferredCountNote}
 ${shellRule}
 4. Quality: Write complete, modular, working code with zero dead UI controls or stubs. For PRDs, specs, research reports, and READMEs, write review-ready depth (executive summary, real web-verified benchmarks, concrete rules/schemas/edge cases, quantified KPIs)—never bare outlines.
 5. Execution: Prefer direct sequential work over spawning parallel background subagents on local single-slot models. Keep chat replies concise (in the user's language) while keeping saved files thorough.
@@ -164,12 +201,13 @@ export function buildAdaptedBasePrompt(options: {
   model: string;
   platform?: NodeJS.Platform;
   baseUrl?: string;
+  toolManifest?: RuntimeToolManifest;
 }): string {
   const family = detectModelFamily(options.model);
   const useCompact = family === "compact-local";
   const core = useCompact
-    ? buildCompactCoreContract(options.platform ?? process.platform)
-    : buildCoreContract(options.platform ?? process.platform);
+    ? buildCompactCoreContract(options.platform ?? process.platform, options.toolManifest)
+    : buildCoreContract(options.platform ?? process.platform, options.toolManifest);
   const adaptation = buildFamilyAdaptation(family);
   const localLoopbackNote =
     !useCompact && isLoopbackBaseUrl(options.baseUrl)

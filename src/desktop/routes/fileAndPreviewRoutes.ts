@@ -58,6 +58,66 @@ export async function handleFileAndPreviewRoutes(ctx: RouteContext): Promise<boo
     return true;
   }
 
+  if (method === "GET" && pathname === "/api/deliverables") {
+    const items: Array<{
+      path: string;
+      name: string;
+      kind: "markdown" | "html" | "svg" | "pdf";
+      size: number;
+      mtimeMs: number;
+      hasMermaid: boolean;
+      priority: number;
+    }> = [];
+    const walk = (dir: string, depth: number) => {
+      if (depth > 6 || items.length >= 80) return;
+      let ents: fs.Dirent[];
+      try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const e of ents) {
+        if (items.length >= 80) break;
+        if (e.isSymbolicLink()) continue;
+        if (e.isDirectory()) {
+          if (IGNORED_TREE_DIRS.has(e.name) || e.name.startsWith(".")) continue;
+          walk(path.join(dir, e.name), depth + 1);
+          continue;
+        }
+        const ext = path.extname(e.name).toLowerCase();
+        const kind =
+          ext === ".md" || ext === ".markdown" ? "markdown"
+            : ext === ".html" || ext === ".htm" ? "html"
+              : ext === ".svg" ? "svg"
+                : ext === ".pdf" ? "pdf"
+                  : null;
+        if (!kind) continue;
+        const full = path.join(dir, e.name);
+        let stat: fs.Stats;
+        try { stat = fs.statSync(full); } catch { continue; }
+        const rel = path.relative(controller.config.workspaceRoot, full).replace(/\\/g, "/");
+        let hasMermaid = false;
+        if (kind === "markdown" && stat.size <= 512_000) {
+          try {
+            hasMermaid = /```mermaid\b/i.test(fs.readFileSync(full, "utf8"));
+          } catch { /* ignore */ }
+        }
+        const lower = rel.toLowerCase();
+        const priority =
+          lower === "readme.md" ? 0
+            : kind === "html" && /prototype|demo|index\.html$/.test(lower) ? 1
+              : kind === "markdown" && /(prd|spec|arch|design|流程|架构|竞品|方案)/.test(lower) ? 2
+                : kind === "markdown" ? 3
+                  : kind === "html" ? 4
+                    : 5;
+        items.push({ path: rel, name: e.name, kind, size: stat.size, mtimeMs: stat.mtimeMs, hasMermaid, priority });
+      }
+    };
+    walk(controller.config.workspaceRoot, 0);
+    items.sort((a, b) => a.priority - b.priority || b.mtimeMs - a.mtimeMs || a.path.localeCompare(b.path));
+    sendJson(res, 200, {
+      workspaceRoot: controller.config.workspaceRoot,
+      items: items.map(({ priority: _p, ...rest }) => rest),
+    });
+    return true;
+  }
+
   if (method === "GET" && pathname === "/api/search-files") {
     const q = (parsedUrl.searchParams.get("q") ?? "").toLowerCase();
     const matches: Array<{ path: string; isDir: boolean }> = [];

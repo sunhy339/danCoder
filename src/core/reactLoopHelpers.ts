@@ -21,8 +21,11 @@ import type { StreamingToolRunner } from "../tools/streamingToolExecutor.js";
 import { resolveCanonicalToolName } from "../tools/toolCallAdapter.js";
 import { rescueTextEmbeddedToolCalls } from "../tools/toolCallTextFallback.js";
 
+import type { RuntimeToolManifest } from "./promptAdapter.js";
+
 export interface ToolPipelineExecutor {
   getToolSchemas(): LLMToolSchema[];
+  getRuntimeToolManifest?(): RuntimeToolManifest;
   executeBatch(batch: ToolCallBatch): Promise<ToolResultBatch>;
   createStreamingExecutor?(
     abortSignal?: AbortSignal,

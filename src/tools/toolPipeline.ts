@@ -9,7 +9,8 @@ import type {
   ToolResultBatch,
 } from "../contracts/types.js";
 import type { AgentEventBus } from "../core/eventBus.js";
-import { COMPACT_LOCAL_DEFERRED_TOOL_NAMES, isCompactLocalExecution } from "../core/localModelProfile.js";
+import { resolveExecutionProfile } from "../core/executionProfile.js";
+import { COMPACT_LOCAL_DEFERRED_TOOL_NAMES } from "../core/localModelProfile.js";
 import type { ToolPipelineExecutor } from "../core/reactLoop.js";
 import type { HookEngine } from "./hookEngine.js";
 import type { PermissionGate } from "./permissionGate.js";
@@ -176,11 +177,28 @@ export class ToolPipeline implements ToolPipelineExecutor {
   private isToolEffectivelyDeferred(t: ToolDefinition<any>): boolean {
     if (t.deferred) return true;
     if (this.coordinatorMode) return false;
-    if (isCompactLocalExecution(this.config)) {
+    if (resolveExecutionProfile(this.config, { teamMode: this.coordinatorMode }).isCompactMode) {
       if (this.permissionGate.getMode() === "plan" && t.name === "exit_plan_mode") return false;
       return COMPACT_LOCAL_DEFERRED_TOOL_NAMES.has(t.name);
     }
     return false;
+  }
+
+  getRuntimeToolManifest(): { eagerNames: string[]; deferredNames: string[] } {
+    const isPlanMode = this.permissionGate.getMode() === "plan";
+    const eagerNames: string[] = [];
+    const deferredNames: string[] = [];
+    for (const t of this.registry.values()) {
+      if (!this.isToolVisibleInCurrentMode(t)) continue;
+      if ((isPlanMode && t.name === "exit_plan_mode") || !this.isToolEffectivelyDeferred(t)) {
+        eagerNames.push(t.name);
+      } else {
+        deferredNames.push(t.name);
+      }
+    }
+    eagerNames.sort();
+    deferredNames.sort();
+    return { eagerNames, deferredNames };
   }
 
   getToolSchemas(): LLMToolSchema[] {

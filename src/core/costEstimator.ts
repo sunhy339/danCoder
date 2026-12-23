@@ -1,4 +1,5 @@
 import type { TokenUsage } from "../contracts/types.js";
+import { isLoopbackBaseUrl } from "./executionProfile.js";
 
 interface ModelPricing {
   /** USD per 1M uncached input tokens */
@@ -41,11 +42,6 @@ export interface CostEstimateOptions {
   baseUrl?: string;
 }
 
-function isLocalEndpoint(baseUrl?: string): boolean {
-  if (!baseUrl) return false;
-  return /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0)(?::\d+)?(?:\/|$)/i.test(baseUrl.trim());
-}
-
 function resolvePricing(model: string, options?: CostEstimateOptions): { rate: ModelPricing; known: boolean } {
   const overrides = options?.pricingOverrides;
   if (overrides && model) {
@@ -61,7 +57,7 @@ function resolvePricing(model: string, options?: CostEstimateOptions): { rate: M
       };
     }
   }
-  if (isLocalEndpoint(options?.baseUrl) || /\bollama\b/i.test(model)) {
+  if (isLoopbackBaseUrl(options?.baseUrl) || /\bollama\b/i.test(model)) {
     return { known: true, rate: { inputPerMillion: 0, cachedInputPerMillion: 0, outputPerMillion: 0 } };
   }
   const entry = PRICING_TABLE.find((p) => p.match.test(model));

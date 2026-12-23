@@ -8,25 +8,14 @@ import {
   Eye,
   FileText,
   Folder,
-  GitCompare,
-  Globe,
-  Loader2,
-  MessageSquare,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Pencil,
-  Plus,
-  RefreshCw,
-  Save,
-  Search,
-  Terminal,
-  Workflow,
-  X,
+  GitCompare, Globe, Layers, Loader2, MessageSquare, PanelLeftClose, PanelLeftOpen,
+  Pencil, Plus, RefreshCw, Save, Search, Terminal, Workflow, X,
 } from "lucide-react";
 import type { AppState, FileEntry, GitChange } from "../types";
 import { DiffView, MarkdownView } from "./MarkdownView";
 import { GitReviewPane } from "./workbench/GitReviewPane";
 import { SideChatPane } from "./workbench/SideChatPane";
+import { DeliverablePreviewPane, InlineHtmlPreview } from "./workbench/DeliverablePreviewPane";
 import { useUIStore } from "../stores/uiStore";
 import { useChatStore } from "../stores/chatStore";
 import { PreviewBrowserPane } from "./workbench/PreviewBrowserPane";
@@ -45,7 +34,7 @@ import { useRovingTree, type TreeNavRow } from "../lib/useRovingTree";
 export interface OpenWorkbenchTab {
   id: string;
   title: string;
-  kind: "files" | "file" | "diff" | "review" | "browser" | "side_chat" | "terminal" | "workflow";
+  kind: "files" | "file" | "diff" | "review" | "browser" | "side_chat" | "terminal" | "workflow" | "deliverables";
   path: string;
   content: string;
   truncated?: boolean;
@@ -259,7 +248,7 @@ export const Inspector: React.FC<InspectorProps> = ({
   }, [state.workspaceRoot, activeTab === "review", state.checkpoints.length]);
 
   const openSingletonTab = (
-    kind: "files" | "review" | "browser" | "side_chat" | "terminal" | "workflow",
+    kind: "files" | "review" | "browser" | "side_chat" | "terminal" | "workflow" | "deliverables",
     title: string,
   ) => {
     setOpenTabs((prev) =>
@@ -548,6 +537,8 @@ export const Inspector: React.FC<InspectorProps> = ({
         return <MessageSquare className="h-3.5 w-3.5 text-[var(--dc-brand)]" />;
       case "workflow":
         return <Workflow className="h-3.5 w-3.5 text-[var(--dc-info)]" />;
+      case "deliverables":
+        return <Layers className="h-3.5 w-3.5 text-[var(--dc-brand)]" />;
       case "terminal":
         return <Terminal className="h-3.5 w-3.5 text-[var(--dc-muted)]" />;
       default: {
@@ -596,6 +587,14 @@ export const Inspector: React.FC<InspectorProps> = ({
 
         {/* Action Menu Button */}
         <div className={`relative ml-1 flex shrink-0 items-center gap-0.5 ${isElectron ? "electron-no-drag" : ""}`}>
+          <button
+            type="button"
+            title="成果实时预览（Markdown / Mermaid 图 / HTML 原型）"
+            onClick={() => openSingletonTab("deliverables", "成果预览")}
+            className={`rounded-md p-1.5 cursor-pointer outline-none ${activeTab === "deliverables" ? "bg-[var(--dc-brand-soft)] text-[var(--dc-brand-ink)]" : "text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-brand)]"}`}
+          >
+            <Layers className="h-3.5 w-3.5" />
+          </button>
           {experimentalWorkflows && (
             <button
               type="button"
@@ -608,60 +607,36 @@ export const Inspector: React.FC<InspectorProps> = ({
           )}
           <DropdownMenu open={showPlusMenu} onOpenChange={setShowPlusMenu}>
             <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                title="新建工作台标签页"
-                className={`rounded-md p-1.5 text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer outline-none ${showPlusMenu ? "bg-[var(--dc-active)] text-[var(--dc-text)]" : ""}`}
-              >
+              <button type="button" title="新建工作台标签页" className={`rounded-md p-1.5 text-[var(--dc-muted)] hover:bg-[var(--dc-hover)] hover:text-[var(--dc-text)] cursor-pointer outline-none ${showPlusMenu ? "bg-[var(--dc-active)] text-[var(--dc-text)]" : ""}`}>
                 <Plus className="h-4 w-4" />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" side="bottom" sideOffset={6} className="w-56">
+              <DropdownMenuItem onSelect={() => openSingletonTab("deliverables", "成果预览")} className="justify-between">
+                <span className="inline-flex items-center gap-2.5"><Layers className="h-4 w-4 text-[var(--dc-brand)]" /><span>成果实时预览</span></span>
+              </DropdownMenuItem>
               {experimentalWorkflows && (
                 <DropdownMenuItem onSelect={() => openSingletonTab("workflow", "节点编排")} className="justify-between">
                   <span className="inline-flex items-center gap-2.5"><Workflow className="h-4 w-4 text-[var(--dc-brand)]" /><span>节点编排（联动对话）</span></span>
                 </DropdownMenuItem>
               )}
               <DropdownMenuItem onSelect={() => openSingletonTab("side_chat", "侧边聊天")} className="justify-between">
-                <span className="inline-flex items-center gap-2.5">
-                  <MessageSquare className="h-4 w-4 text-[var(--dc-muted)]" />
-                  <span>侧边聊天</span>
-                </span>
+                <span className="inline-flex items-center gap-2.5"><MessageSquare className="h-4 w-4 text-[var(--dc-muted)]" /><span>侧边聊天</span></span>
               </DropdownMenuItem>
-              <DropdownMenuItem
-                disabled={!isGitRepo}
-                onSelect={() => openSingletonTab("review", "审查")}
-                className="justify-between"
-              >
-                <span className="inline-flex items-center gap-2.5">
-                  <GitCompare className="h-4 w-4 text-[var(--dc-muted)]" />
-                  <span>审查</span>
-                </span>
-                {!isGitRepo ? (
-                  <span className="text-[11px] text-[var(--dc-muted)]">不是 Git 仓库</span>
-                ) : (
-                  <span className="font-mono text-[11px] text-[var(--dc-muted)]">{gitChanges.length}</span>
-                )}
+              <DropdownMenuItem disabled={!isGitRepo} onSelect={() => openSingletonTab("review", "审查")} className="justify-between">
+                <span className="inline-flex items-center gap-2.5"><GitCompare className="h-4 w-4 text-[var(--dc-muted)]" /><span>审查</span></span>
+                {!isGitRepo ? <span className="text-[11px] text-[var(--dc-muted)]">不是 Git 仓库</span> : <span className="font-mono text-[11px] text-[var(--dc-muted)]">{gitChanges.length}</span>}
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => openNewTerminalTab()} className="justify-between">
-                <span className="inline-flex items-center gap-2.5">
-                  <Terminal className="h-4 w-4 text-[var(--dc-muted)]" />
-                  <span>终端</span>
-                </span>
+                <span className="inline-flex items-center gap-2.5"><Terminal className="h-4 w-4 text-[var(--dc-muted)]" /><span>终端</span></span>
                 <span className="font-mono text-[11px] text-[var(--dc-muted)]">Ctrl+`</span>
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => openNewBrowserTab()} className="justify-between">
-                <span className="inline-flex items-center gap-2.5">
-                  <Globe className="h-4 w-4 text-[var(--dc-muted)]" />
-                  <span>浏览器</span>
-                </span>
+                <span className="inline-flex items-center gap-2.5"><Globe className="h-4 w-4 text-[var(--dc-muted)]" /><span>浏览器</span></span>
                 <span className="font-mono text-[11px] text-[var(--dc-muted)]">Ctrl+T</span>
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => openSingletonTab("files", "文件")} className="justify-between">
-                <span className="inline-flex items-center gap-2.5">
-                  <Folder className="h-4 w-4 text-[var(--dc-muted)]" />
-                  <span>文件</span>
-                </span>
+                <span className="inline-flex items-center gap-2.5"><Folder className="h-4 w-4 text-[var(--dc-muted)]" /><span>文件</span></span>
                 <span className="font-mono text-[11px] text-[var(--dc-muted)]">Ctrl+P</span>
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -710,6 +685,12 @@ export const Inspector: React.FC<InspectorProps> = ({
               onClose={() => onCloseTab(currentOpenTab.id)}
             />
           </Suspense>
+        ) : currentOpenTab.kind === "deliverables" ? (
+          <DeliverablePreviewPane
+            workspaceRoot={state.workspaceRoot}
+            onOpenFileTab={onOpenFileTab}
+            onOpenInBrowserTab={openPreviewInBrowser}
+          />
         ) : currentOpenTab.kind === "workflow" ? (
           <WorkflowSidePane
             sessionId={state.sessionId}
@@ -746,7 +727,7 @@ export const Inspector: React.FC<InspectorProps> = ({
             const isPdf = currentOpenTab.kind === "file" && /\.pdf$/i.test(currentOpenTab.path);
             const isCsv = currentOpenTab.kind === "file" && /\.(csv|tsv)$/i.test(currentOpenTab.path);
             const mode =
-              fileViewMode[currentOpenTab.id] ?? (isMd || isImage || isPdf || isCsv ? "preview" : "source");
+              fileViewMode[currentOpenTab.id] ?? (isMd || isHtml || isImage || isPdf || isCsv ? "preview" : "source");
             const previewUrl =
               isImage || isPdf
                 ? `/api/preview/${encodeURIComponent(currentOpenTab.path.replace(/\\/g, "/")).replace(/%2F/g, "/")}`
@@ -847,7 +828,7 @@ export const Inspector: React.FC<InspectorProps> = ({
                     >
                       <PanelLeftClose className="h-3.5 w-3.5" />
                     </button>
-                    {(isMd || isSvg || isCsv) && (
+                    {(isMd || isHtml || isSvg || isCsv) && (
                       <button
                         onClick={() =>
                           setFileViewMode((prev) => ({
@@ -940,6 +921,12 @@ export const Inspector: React.FC<InspectorProps> = ({
                         {currentOpenTab.path} · 点击图片支持滚轮缩放与下载
                       </div>
                     </div>
+                  ) : isHtml && mode === "preview" ? (
+                    <InlineHtmlPreview
+                      relPath={currentOpenTab.path}
+                      title={currentOpenTab.title}
+                      onOpenExternal={() => openPreviewInBrowser(currentOpenTab.path)}
+                    />
                   ) : isMd && mode === "preview" ? (
                     <div className="h-full overflow-y-auto">
                       <div className="mx-auto max-w-3xl px-7 py-6">

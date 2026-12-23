@@ -9,7 +9,7 @@ import type {
 } from "../contracts/types.js";
 import type { SessionStore } from "./sessionStore.js";
 import { ContextLengthExceededError } from "./llmProvider.js";
-import { buildAdaptedBasePrompt } from "./promptAdapter.js";
+import { buildAdaptedBasePrompt, type RuntimeToolManifest } from "./promptAdapter.js";
 import { loadInstructionSections } from "./instructionLoader.js";
 import { detectWorkspaceLayout } from "./workspaceBoundary.js";
 import { resolveCanonicalToolName } from "../tools/toolCallAdapter.js";
@@ -177,12 +177,15 @@ export class ContextManager {
     return sections.join("\n\n---\n\n");
   }
 
-  getStablePrefix(modelOverride?: string): string {
+  getStablePrefix(modelOverride?: string, toolManifest?: RuntimeToolManifest): string {
     const activeModel = (modelOverride || this.config.model || "").trim();
-    const cacheKey = `${activeModel}@@${this.config.baseUrl ?? ""}`;
+    const manifestKey = toolManifest
+      ? `${toolManifest.eagerNames.join(",")}|${toolManifest.deferredNames.join(",")}`
+      : "";
+    const cacheKey = `${activeModel}@@${this.config.baseUrl ?? ""}@@${manifestKey}`;
     const cached = this.stablePrefixByModel.get(cacheKey);
     if (cached !== undefined) return cached;
-    const base = buildAdaptedBasePrompt({ model: activeModel, baseUrl: this.config.baseUrl });
+    const base = buildAdaptedBasePrompt({ model: activeModel, baseUrl: this.config.baseUrl, toolManifest });
     const full = this.stableEnvSuffix ? `${base}\n\n---\n\n${this.stableEnvSuffix}` : base;
     setBoundedMap(this.stablePrefixByModel, cacheKey, full, 32);
     return full;
@@ -318,6 +321,7 @@ export class ContextManager {
           stripThinking?: boolean;
           nowMs?: number;
           coldCacheIdleGapMs?: number;
+          toolManifest?: RuntimeToolManifest;
         },
   ): {
     payload: LLMRequestPayload;
@@ -334,6 +338,7 @@ export class ContextManager {
     const nowMs = typeof modelOrOptions === "object" ? modelOrOptions?.nowMs : undefined;
     const coldCacheIdleGapMs =
       typeof modelOrOptions === "object" ? modelOrOptions?.coldCacheIdleGapMs : undefined;
+    const toolManifest = typeof modelOrOptions === "object" ? modelOrOptions?.toolManifest : undefined;
 
     const active = session.getActiveViewMessages();
     if (dynamicReminders.length > 0) {
@@ -408,7 +413,7 @@ export class ContextManager {
         model: modelOverride || this.config.model,
         reasoningEffort: this.config.reasoningEffort,
         promptCacheKey: this.promptCacheKeyOverride || session.sessionId,
-        stablePrefix: this.getStablePrefix(modelOverride),
+        stablePrefix: this.getStablePrefix(modelOverride, toolManifest),
         messages: normalized,
         tools,
         abortSignal,

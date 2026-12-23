@@ -223,87 +223,78 @@ export async function runPostReplyStopGates(params: {
     eventBus.emit({ type: "system_notice", level: "warn", message: "⚠️ 代码已修改，但连续 2 次门禁后仍未观测到实测验证通过，请人工复核改动。" });
   }
 
-  // 3c-ui. Deterministic UI Browser Gate for frontend changes
+  // 3c-unified. Coalesced Exit Quality Gate (UI Browser + Document Deliverable Depth + Plan Completion)
+  // Evaluates all applicable post-verify exit checks in one pass and merges any triggered reminders
+  // into a single combined self-audit prompt so mixed code+doc turns never get interrupted 3 times in a row.
   if (
-    state.codeFilesModified &&
-    state.verifiedAfterEdit &&
-    !state.uiBrowserGateNudged &&
     (stepLimit === 0 || step < stepLimit) &&
     config.permissionMode !== "plan" &&
     stepText.trim().length > 0 &&
-    !deps.hasActiveBackgroundWork?.() &&
-    !isGenuineHandbackToUser(stepText) &&
-    needsUiBrowserVerification([...state.modifiedCodePaths], state.uiBrowserVerified)
-  ) {
-    state.uiBrowserGateNudged = true;
-    state.transitions.push("verification_gate");
-    await session.appendMessageAsync({ role: "user", content: buildUiBrowserGateReminder([...state.modifiedCodePaths]) });
-    eventBus.emit({ type: "system_notice", level: "info", message: "UI Browser Gate: 前端界面尚未经过真实无头浏览器截图与死按钮验收，正在触发独立浏览器核验。" });
-    return { action: "continue" };
-  }
-
-  // 3c-doc. Deterministic Deliverable Quality Gate for substantive non-code / document packages
-  if (
-    state.modifiedDocPaths.size > 0 &&
-    !state.docQualityNudged &&
-    (stepLimit === 0 || step < stepLimit) &&
-    config.permissionMode !== "plan" &&
-    stepText.trim().length > 0 &&
-    !deps.hasActiveBackgroundWork?.() &&
     !isGenuineHandbackToUser(stepText)
   ) {
-    const docAudit = inspectDocumentDeliverables({
-      workspaceRoot: config.workspaceRoot,
-      modifiedDocPaths: [...state.modifiedDocPaths],
-      userGoal: userText,
-      usedWebResearch: state.usedWebResearch,
-    });
-    if (docAudit.applicable && !docAudit.passed) {
-      state.docQualityNudged = true;
-      state.transitions.push("deliverable_quality_gate");
+    const bgActive = Boolean(deps.hasActiveBackgroundWork?.());
+    const coalescedReminders: string[] = [];
+    const coalescedNotices: string[] = [];
+
+    if (
+      !bgActive &&
+      state.codeFilesModified &&
+      state.verifiedAfterEdit &&
+      !state.uiBrowserGateNudged &&
+      needsUiBrowserVerification([...state.modifiedCodePaths], state.uiBrowserVerified)
+    ) {
+      state.uiBrowserGateNudged = true;
+      state.transitions.push("verification_gate");
+      coalescedReminders.push(buildUiBrowserGateReminder([...state.modifiedCodePaths]));
+      coalescedNotices.push("UI 无头浏览器死按钮与截图验收");
+    }
+
+    if (!bgActive && state.modifiedDocPaths.size > 0 && !state.docQualityNudged) {
+      const docAudit = inspectDocumentDeliverables({
+        workspaceRoot: config.workspaceRoot,
+        modifiedDocPaths: [...state.modifiedDocPaths],
+        userGoal: userText,
+        usedWebResearch: state.usedWebResearch,
+      });
+      if (docAudit.applicable && !docAudit.passed) {
+        state.docQualityNudged = true;
+        state.transitions.push("deliverable_quality_gate");
+        coalescedReminders.push(buildDeliverableQualityReminder(docAudit));
+        coalescedNotices.push(`文档深度缺口 ${docAudit.issues.length} 项 (${docAudit.issues.map((i) => i.code).join(", ")})`);
+      }
+    }
+
+    if (deps.getPlanStatus && !state.planCompletionNudged) {
+      const planStatus = deps.getPlanStatus();
+      if (planStatus && planStatus.incompleteCount > 0) {
+        if (bgActive) {
+          eventBus.emit({
+            type: "system_notice",
+            level: "info",
+            message: `后台子代理仍在运行，暂停催促剩余 ${planStatus.incompleteCount} 项计划任务，待后台回报后继续推进。`,
+          });
+        } else {
+          state.planCompletionNudged = true;
+          state.transitions.push("plan_completion_gate");
+          coalescedReminders.push(
+            `<system-reminder>Plan Completion Gate: You are about to finish while ${planStatus.incompleteCount} task(s) in your plan are still incomplete:\n${planStatus.incompleteSummary}\nIf you meant to pause for user confirmation or report a blocker, state the question/blocker clearly. Otherwise, continue implementing and mark finished tasks via task_update(status="done") or remove obsolete items with task_update(status="deleted").</system-reminder>`,
+          );
+          coalescedNotices.push(`剩余 ${planStatus.incompleteCount} 项未完成计划任务`);
+        }
+      }
+    }
+
+    if (coalescedReminders.length > 0) {
       await session.appendMessageAsync({
         role: "user",
-        content: buildDeliverableQualityReminder(docAudit),
+        content: coalescedReminders.join("\n\n"),
       });
       eventBus.emit({
         type: "system_notice",
         level: "info",
-        message: `Deliverable Quality Gate: 检测到 ${docAudit.issues.length} 项文档/调研深度缺口（${docAudit.issues.map((i) => i.code).join(", ")}），已触发红队自审深化。`,
+        message: `统一收尾门禁：检测到 ${coalescedNotices.join(" + ")}，已合并为单次返工清单。`,
       });
       return { action: "continue" };
-    }
-  }
-
-  // 3d. Plan Completion Gate: prevent premature finish while tracked tasks remain incomplete
-  if (
-    deps.getPlanStatus &&
-    !state.planCompletionNudged &&
-    (stepLimit === 0 || step < stepLimit) &&
-    config.permissionMode !== "plan" &&
-    stepText.trim().length > 0
-  ) {
-    const planStatus = deps.getPlanStatus();
-    if (planStatus && planStatus.incompleteCount > 0) {
-      if (deps.hasActiveBackgroundWork?.()) {
-        eventBus.emit({
-          type: "system_notice",
-          level: "info",
-          message: `后台子代理仍在运行，暂停催促剩余 ${planStatus.incompleteCount} 项计划任务，待后台回报后继续推进。`,
-        });
-      } else if (!isGenuineHandbackToUser(stepText)) {
-        state.planCompletionNudged = true;
-        state.transitions.push("plan_completion_gate");
-        await session.appendMessageAsync({
-          role: "user",
-          content: `<system-reminder>Plan Completion Gate: You are about to finish while ${planStatus.incompleteCount} task(s) in your plan are still incomplete:\n${planStatus.incompleteSummary}\nIf you meant to pause for user confirmation or report a blocker, state the question/blocker clearly. Otherwise, continue implementing and mark finished tasks via task_update(status="done") or remove obsolete items with task_update(status="deleted").</system-reminder>`,
-        });
-        eventBus.emit({
-          type: "system_notice",
-          level: "info",
-          message: `计划检查：仍有 ${planStatus.incompleteCount} 项任务未完成，已提醒模型继续推进或更新计划。`,
-        });
-        return { action: "continue" };
-      }
     }
   }
 

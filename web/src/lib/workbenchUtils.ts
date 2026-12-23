@@ -1,6 +1,6 @@
 import type { PlanStep } from "../types";
 
-export type WorkbenchTabKind = "files" | "file" | "diff" | "review" | "browser" | "side_chat" | "terminal";
+export type WorkbenchTabKind = "files" | "file" | "diff" | "review" | "browser" | "side_chat" | "terminal" | "deliverables";
 
 export interface FileBadgeInfo {
   label: string;

@@ -1,5 +1,5 @@
 import type { ChatMessage } from "../contracts/types.js";
-import { detectModelFamily, isLoopbackBaseUrl } from "./promptAdapter.js";
+import { isLoopbackBaseUrl, resolveExecutionProfile } from "./executionProfile.js";
 
 export { isLoopbackBaseUrl };
 
@@ -38,7 +38,7 @@ export const COMPACT_LOCAL_DEFERRED_TOOL_NAMES: ReadonlySet<string> = new Set([
  * tool surface & prompt profile (<=32B / local quantized / compact model family).
  */
 export function isCompactLocalExecution(config: { model?: string; baseUrl?: string }): boolean {
-  return detectModelFamily(config.model ?? "") === "compact-local";
+  return resolveExecutionProfile({ model: config.model ?? "", baseUrl: config.baseUrl ?? "" }).isCompactMode;
 }
 
 /**
