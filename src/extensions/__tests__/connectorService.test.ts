@@ -7,6 +7,7 @@ import {
   registerOAuthClient,
 } from "../connectorOAuth.js";
 import {
+  buildConnectorEndpoint,
   buildConnectorHeaders,
   buildConnectorMcpConfig,
   generatePkcePair,
@@ -60,6 +61,12 @@ describe("ConnectorService (Hosted Connectors, API-Key Header Injection & OAuth 
     });
 
     expect(buildConnectorHeaders(context7, null)).toBeUndefined();
+
+    const amap = HOSTED_CONNECTOR_CATALOG.find((c) => c.id === "amap")!;
+    expect(buildConnectorEndpoint(amap, { id: "amap", enabled: true, status: "ready", apiKey: "amap_key_1", updatedAt: 1 }))
+      .toBe("https://mcp.amap.com/mcp?key=amap_key_1");
+    expect(buildConnectorHeaders(amap, { id: "amap", enabled: true, status: "ready", apiKey: "amap_key_1", updatedAt: 1 }))
+      .toBeUndefined();
   });
 
   it("generates valid RFC 7636 S256 PKCE pairs and parses JSON + SSE MCP responses", () => {
@@ -155,6 +162,32 @@ describe("ConnectorService (Hosted Connectors, API-Key Header Injection & OAuth 
           "Figma",
         ),
       ).rejects.toThrow(/HTTP 403/);
+    } finally {
+      server.close();
+    }
+  });
+
+  it("detects HTTP 200 JSON-RPC auth errors and Amap-style status=0 auth errors in probeHttpMcpEndpoint", async () => {
+    let mode: "rpc_err" | "amap_err" = "rpc_err";
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      if (mode === "rpc_err") {
+        res.end(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32001, message: "Authentication failed" } }));
+      } else {
+        res.end(JSON.stringify({ status: "0", info: "INVALID_USER_KEY", infocode: "10001" }));
+      }
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address() as { port: number };
+    try {
+      const r1 = await probeHttpMcpEndpoint(`http://127.0.0.1:${addr.port}/mcp`);
+      expect(r1.ok).toBe(false);
+      expect(r1.error).toContain("Authentication failed");
+
+      mode = "amap_err";
+      const r2 = await probeHttpMcpEndpoint(`http://127.0.0.1:${addr.port}/mcp`);
+      expect(r2.ok).toBe(false);
+      expect(r2.error).toContain("INVALID_USER_KEY");
     } finally {
       server.close();
     }

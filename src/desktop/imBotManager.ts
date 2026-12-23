@@ -244,7 +244,7 @@ export class ImBotManager {
     const file = getConfigPath();
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(this.config, null, 2), "utf8");
+    fs.writeFileSync(tmp, JSON.stringify(this.config, null, 2), { encoding: "utf8", mode: 0o600 });
     fs.renameSync(tmp, file);
   }
 
@@ -274,6 +274,8 @@ export class ImBotManager {
   }
 
   async updateConfig(patch: Partial<ImBotConfig>): Promise<ImStatusSnapshot> {
+    const prevTgCred = `${this.config.telegram.botToken}|${this.config.telegram.proxyUrl}`;
+    const prevFsCred = `${this.config.feishuApp.appId}|${this.config.feishuApp.appSecret}|${this.config.feishuApp.domain}`;
     if (patch.telegram) {
       this.config.telegram = {
         ...this.config.telegram,
@@ -310,20 +312,14 @@ export class ImBotManager {
     }
     this.saveConfig();
 
+    const tgCredChanged = `${this.config.telegram.botToken}|${this.config.telegram.proxyUrl}` !== prevTgCred;
     if (this.config.telegram.enabled && this.config.telegram.botToken) {
-      if (!this.telegramRunning) {
-        await this.startTelegram().catch(() => {});
-      }
-    } else if (!this.config.telegram.enabled && this.telegramRunning) {
-      this.stopTelegram();
-    }
+      if (!this.telegramRunning || tgCredChanged) await this.startTelegram().catch(() => {});
+    } else if (!this.config.telegram.enabled && this.telegramRunning) this.stopTelegram();
+    const fsCredChanged = `${this.config.feishuApp.appId}|${this.config.feishuApp.appSecret}|${this.config.feishuApp.domain}` !== prevFsCred;
     if (this.config.feishuApp.enabled && this.config.feishuApp.appId && this.config.feishuApp.appSecret) {
-      if (!this.feishuBotRunning) {
-        await this.startFeishuBot().catch(() => {});
-      }
-    } else if (!this.config.feishuApp.enabled && this.feishuBotRunning) {
-      this.stopFeishuBot();
-    }
+      if (!this.feishuBotRunning || fsCredChanged) await this.startFeishuBot().catch(() => {});
+    } else if (!this.config.feishuApp.enabled && this.feishuBotRunning) this.stopFeishuBot();
     return this.getStatus();
   }
 

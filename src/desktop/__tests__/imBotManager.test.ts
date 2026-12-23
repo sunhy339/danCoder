@@ -1,0 +1,111 @@
+import crypto from "node:crypto";
+import http from "node:http";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  generateShortApprovalCode,
+  ImBotManager,
+  ImMessageBuffer,
+  parseImApprovalReply,
+} from "../imBotManager.js";
+
+const cleanups: Array<() => Promise<void> | void> = [];
+
+afterEach(async () => {
+  while (cleanups.length > 0) {
+    await cleanups.pop()!();
+  }
+});
+
+describe("ImBotManager (Webhooks HMAC Signing, Approval Relay & Burst Debounce)", () => {
+  it("verifies real HTTP Feishu, DingTalk (with HMAC-SHA256 signing), and WeCom webhook deliveries", async () => {
+    const received: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const server = http.createServer((req, res) => {
+      let raw = "";
+      req.on("data", (c) => {
+        raw += c;
+      });
+      req.on("end", () => {
+        const body = JSON.parse(raw || "{}") as Record<string, unknown>;
+        received.push({ url: req.url ?? "/", body });
+        if ((req.url ?? "").startsWith("/feishu")) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ code: 0, msg: "success" }));
+        } else {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ errcode: 0, errmsg: "ok" }));
+        }
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    cleanups.push(() => new Promise<void>((resolve) => server.close(() => resolve())));
+    const port = (server.address() as { port: number }).port;
+
+    const resolvedCalls: Array<{ callId: string; decision: "allow" | "deny" }> = [];
+    const bot = new ImBotManager({
+      getStatusText: () => "ok",
+      interruptCurrent: () => {},
+      startNewSession: () => "sess_new",
+      runPromptAndGetReply: async (p) => `echo:${p}`,
+      resolvePendingApproval: (callId, decision) => {
+        resolvedCalls.push({ callId, decision });
+        return true;
+      },
+    });
+    cleanups.push(() => bot.dispose());
+
+    // Set loopback webhook endpoints directly in memory without mutating user disk config
+    const cfg = (bot as unknown as { config: Record<string, Record<string, unknown>> }).config;
+    cfg.feishu = { enabled: true, webhookUrl: `http://127.0.0.1:${port}/feishu`, secret: "fs_sec_123" };
+    cfg.dingtalk = { enabled: true, webhookUrl: `http://127.0.0.1:${port}/dingtalk`, secret: "dt_sec_456" };
+    cfg.wecom = { enabled: true, webhookUrl: `http://127.0.0.1:${port}/wecom` };
+
+    const r1 = await bot.sendFeishu("构建完成", "全部通过");
+    expect(r1.ok).toBe(true);
+    const fsReq = received[0]!;
+    const expectedFsSign = crypto
+      .createHmac("sha256", `${fsReq.body.timestamp}\nfs_sec_123`)
+      .update("")
+      .digest("base64");
+    expect(fsReq.body.sign).toBe(expectedFsSign);
+
+    const r2 = await bot.sendDingTalk("构建完成", "全部通过");
+    expect(r2.ok).toBe(true);
+    const dtUrl = new URL(`http://127.0.0.1:${port}${received[1]!.url}`);
+    const dtTs = dtUrl.searchParams.get("timestamp")!;
+    const expectedDtSign = crypto
+      .createHmac("sha256", "dt_sec_456")
+      .update(`${dtTs}\ndt_sec_456`)
+      .digest("base64");
+    expect(dtUrl.searchParams.get("sign")).toBe(expectedDtSign);
+
+    const r3 = await bot.sendWeCom("构建完成", "全部通过");
+    expect(r3.ok).toBe(true);
+    expect(received[2]!.body.msgtype).toBe("markdown");
+
+    // Approval relay short-code parsing & race claim
+    const code = bot.relayApprovalRequest({ callId: "call_99", toolName: "run_shell", summary: "npm test" });
+    expect(code).toMatch(/^[a-km-z]{5}$/);
+    expect(parseImApprovalReply("hello world")).toBeNull();
+    expect(parseImApprovalReply(`允许 ${code}`)).toEqual({ behavior: "allow", code });
+
+    const claimed = bot.tryHandleApprovalReply(`yes ${code}`, "feishu");
+    expect(claimed.matched).toBe(true);
+    expect(resolvedCalls).toEqual([{ callId: "call_99", decision: "allow" }]);
+
+    // Second claim must notice it's already consumed
+    const duplicate = bot.tryHandleApprovalReply(`no ${code}`, "telegram");
+    expect(duplicate.matched).toBe(true);
+    if (duplicate.matched) expect(duplicate.reply).toContain("不存在或已被其他终端处理");
+  });
+
+  it("coalesces rapid burst IM messages within debounce window", async () => {
+    const buf = new ImMessageBuffer(40);
+    cleanups.push(() => buf.clear());
+    const merged: string[] = [];
+    buf.push("chat1", "第一句", (m) => merged.push(m));
+    buf.push("chat1", "第二句", (m) => merged.push(m));
+    await new Promise((r) => setTimeout(r, 90));
+    expect(merged).toEqual(["第一句\n第二句"]);
+    expect(generateShortApprovalCode("seed_a")).toBe(generateShortApprovalCode("seed_a"));
+  });
+});

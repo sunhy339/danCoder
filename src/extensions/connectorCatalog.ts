@@ -93,10 +93,10 @@ export const HOSTED_CONNECTOR_CATALOG: HostedConnectorDef[] = [
     category: "maps",
     description: "地理编码、POI 检索、驾车/步行/公交路线规划与实时天气查询。",
     example: "用高德地图查询上海虹桥站到陆家嘴的驾车路线与耗时。",
-    requirements: "需要高德开放平台 Web 服务 API Key。",
+    requirements: "需要高德开放平台「Web 服务」类型 API Key（以 ?key= 参数接入）。",
     docsUrl: "https://lbs.amap.com/api/mcp-server/gettingstarted",
     endpoint: "https://mcp.amap.com/mcp",
-    auth: { type: "api-key", headerName: "Authorization", prefix: "Bearer ", label: "高德 API Key", placeholder: "输入高德 Key" },
+    auth: { type: "api-key", queryParam: "key", label: "高德 Web 服务 Key", placeholder: "输入高德 Web 服务 API Key" },
   },
   {
     id: "qveris",
@@ -265,7 +265,7 @@ export const HOSTED_CONNECTOR_CATALOG: HostedConnectorDef[] = [
     example: "用 Firecrawl 抓取指定技术博客并整理成结构化笔记。",
     requirements: "需要 Firecrawl API Key。",
     docsUrl: "https://docs.firecrawl.dev/mcp-server",
-    endpoint: "https://mcp.firecrawl.dev/mcp",
+    endpoint: "https://mcp.firecrawl.dev/v2/mcp",
     auth: { type: "api-key", headerName: "Authorization", prefix: "Bearer ", label: "Firecrawl API Key", placeholder: "fc-..." },
   },
   {

@@ -27,7 +27,7 @@ export type ConnectorCategory =
 
 export type ConnectorAuthSpec =
   | { type: "none" }
-  | { type: "api-key"; headerName: string; prefix?: string; label: string; placeholder?: string }
+  | { type: "api-key"; headerName?: string; queryParam?: string; prefix?: string; label: string; placeholder?: string }
   | { type: "oauth" };
 
 export interface HostedConnectorDef {
@@ -124,7 +124,7 @@ export function buildConnectorHeaders(
   state: ConnectorStoredState | null,
 ): Record<string, string> | undefined {
   if (def.auth.type === "none") return undefined;
-  if (def.auth.type === "api-key" && state?.apiKey) {
+  if (def.auth.type === "api-key" && state?.apiKey && def.auth.headerName) {
     return {
       [def.auth.headerName]: `${def.auth.prefix ?? ""}${state.apiKey}`,
     };
@@ -137,6 +137,18 @@ export function buildConnectorHeaders(
   return undefined;
 }
 
+export function buildConnectorEndpoint(
+  def: HostedConnectorDef,
+  state: ConnectorStoredState | null,
+): string {
+  if (def.auth.type === "api-key" && def.auth.queryParam && state?.apiKey) {
+    const u = new URL(def.endpoint);
+    u.searchParams.set(def.auth.queryParam, state.apiKey);
+    return u.toString();
+  }
+  return def.endpoint;
+}
+
 export function buildConnectorMcpConfig(
   def: HostedConnectorDef,
   state: ConnectorStoredState | null,
@@ -144,7 +156,7 @@ export function buildConnectorMcpConfig(
   const headers = buildConnectorHeaders(def, state);
   return {
     name: `conn_${def.id}`,
-    url: def.endpoint,
+    url: buildConnectorEndpoint(def, state),
     ...(headers ? { headers } : {}),
   };
 }
@@ -216,6 +228,28 @@ export async function probeHttpMcpEndpoint(
     if (!initRes.ok) {
       const errBody = (await initRes.text().catch(() => "")).slice(0, 200);
       return { ok: false, toolCount: 0, toolNames: [], statusCode: initRes.status, error: `连接失败 (HTTP ${initRes.status}): ${errBody}` };
+    }
+
+    const initCt = initRes.headers.get("content-type") ?? "";
+    const initParsed = parseMcpRpcResponse(await initRes.text().catch(() => ""), initCt);
+    if (initParsed && typeof initParsed.error === "object" && initParsed.error !== null) {
+      const rpcErr = initParsed.error as { message?: string; code?: number };
+      return {
+        ok: false,
+        toolCount: 0,
+        toolNames: [],
+        statusCode: initRes.status,
+        error: `鉴权或初始化失败：${rpcErr.message || `JSON-RPC error ${rpcErr.code ?? ""}`}`,
+      };
+    }
+    if (initParsed && initParsed.status === "0" && typeof initParsed.info === "string") {
+      return {
+        ok: false,
+        toolCount: 0,
+        toolNames: [],
+        statusCode: initRes.status,
+        error: `鉴权失败：${initParsed.info}${initParsed.infocode ? ` (${initParsed.infocode})` : ""}`,
+      };
     }
 
     const sessionId = initRes.headers.get("mcp-session-id");
@@ -382,7 +416,7 @@ export class ConnectorService {
     };
 
     const headers = buildConnectorHeaders(def, nextState);
-    const probe = await probeHttpMcpEndpoint(def.endpoint, headers);
+    const probe = await probeHttpMcpEndpoint(buildConnectorEndpoint(def, nextState), headers);
     nextState.lastCheckedAt = Date.now();
     nextState.toolCount = probe.toolCount;
     nextState.toolNames = probe.toolNames;
@@ -428,6 +462,7 @@ export class ConnectorService {
           grant_type: "refresh_token",
           refresh_token: st.oauth.refreshToken,
           ...(st.oauth.clientId ? { client_id: st.oauth.clientId } : {}),
+          ...(st.oauth.clientSecret ? { client_secret: st.oauth.clientSecret } : {}),
         });
         const refreshRes = await proxyFetch(st.oauth.tokenEndpoint, {
           method: "POST",
@@ -453,7 +488,7 @@ export class ConnectorService {
     }
 
     const headers = buildConnectorHeaders(def, st);
-    const probe = await probeHttpMcpEndpoint(def.endpoint, headers);
+    const probe = await probeHttpMcpEndpoint(buildConnectorEndpoint(def, st), headers);
     st.lastCheckedAt = Date.now();
     st.updatedAt = Date.now();
     st.toolCount = probe.toolCount;
