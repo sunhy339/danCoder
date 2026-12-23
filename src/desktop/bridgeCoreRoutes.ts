@@ -335,7 +335,7 @@ export function attachBridgeTerminalWebSocket(
       socket.destroy();
       return;
     }
-    if (requiredAuthToken && !isAuthorizedBridgeRequest(req, parsedUrl, requiredAuthToken)) {
+    if (requiredAuthToken && !isAuthorizedBridgeRequest(req, parsedUrl, requiredAuthToken, { allowQueryToken: true })) {
       socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
       socket.destroy();
       return;

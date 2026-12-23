@@ -13,9 +13,36 @@ function isPathInsideBase(baseDir: string, candidate: string): boolean {
   return !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
+function getAllowedUserRuleRoots(homeDir: string): string[] {
+  return [
+    path.resolve(homeDir, ".dancoder"),
+    path.resolve(homeDir, ".claude"),
+    path.resolve(homeDir, ".codex"),
+  ];
+}
+
+function canonicalOrResolved(p: string): string {
+  const abs = path.resolve(p);
+  try {
+    return fs.realpathSync(abs);
+  } catch {
+    return abs;
+  }
+}
+
+function isTargetAllowed(targetPath: string, allowedRoots: string[]): boolean {
+  const canonicalTarget = canonicalOrResolved(targetPath);
+  for (const root of allowedRoots) {
+    if (!isPathInsideBase(root, targetPath)) continue;
+    if (isPathInsideBase(canonicalOrResolved(root), canonicalTarget)) return true;
+  }
+  return false;
+}
+
 /**
  * Expands Claude-Code-standard `@path/to/file.md` import directives inside an instruction file.
- * Enforces strict root containment, cycle detection, and bounded depth/size.
+ * Enforces strict root containment (workspace root + explicit ~/.dancoder, ~/.claude, ~/.codex allowlist),
+ * symlink containment, cycle detection, and bounded depth/size. NEVER allows arbitrary homedir reads.
  */
 export function expandInstructionImports(
   rawText: string,
@@ -23,12 +50,14 @@ export function expandInstructionImports(
   allowedBaseDir: string,
   visited = new Set<string>(),
   depth = 0,
+  homeDir = os.homedir(),
 ): string {
-  const canonicalSelf = path.resolve(sourceFile).toLowerCase();
+  const canonicalSelf = canonicalOrResolved(sourceFile).toLowerCase();
   visited.add(canonicalSelf);
   if (depth >= MAX_IMPORT_DEPTH) return rawText;
 
   const baseDir = path.dirname(path.resolve(sourceFile));
+  const allowedRoots = [path.resolve(allowedBaseDir), ...getAllowedUserRuleRoots(homeDir)];
   const outLines: string[] = [];
 
   for (const line of rawText.split(/\r?\n/)) {
@@ -42,13 +71,11 @@ export function expandInstructionImports(
       outLines.push(line);
       continue;
     }
-    const targetPath = rawRef.startsWith("~/")
-      ? path.resolve(os.homedir(), rawRef.slice(2))
+    const targetPath = rawRef.startsWith("~/") || rawRef.startsWith("~\\")
+      ? path.resolve(homeDir, rawRef.slice(2))
       : path.resolve(baseDir, rawRef);
-    const allowed =
-      isPathInsideBase(allowedBaseDir, targetPath) ||
-      isPathInsideBase(os.homedir(), targetPath);
-    const targetKey = targetPath.toLowerCase();
+    const allowed = isTargetAllowed(targetPath, allowedRoots);
+    const targetKey = canonicalOrResolved(targetPath).toLowerCase();
     if (!allowed || visited.has(targetKey) || !fs.existsSync(targetPath)) {
       outLines.push(line);
       continue;
@@ -61,7 +88,7 @@ export function expandInstructionImports(
       }
       const imported = fs.readFileSync(targetPath, "utf8").trim();
       if (!imported) continue;
-      const expanded = expandInstructionImports(imported, targetPath, allowedBaseDir, visited, depth + 1);
+      const expanded = expandInstructionImports(imported, targetPath, allowedBaseDir, visited, depth + 1, homeDir);
       outLines.push(`<!-- imported: ${rawRef} -->\n${expanded}`);
     } catch {
       outLines.push(line);
@@ -80,20 +107,20 @@ export function loadInstructionSections(workspaceRoot: string, homeDir = os.home
   const seenFiles = new Set<string>();
 
   const userCandidates: Array<{ label: string; full: string; base: string }> = [
-    { label: "~/.dancoder/DANCODER.md", full: path.join(homeDir, ".dancoder", "DANCODER.md"), base: homeDir },
-    { label: "~/.claude/CLAUDE.md", full: path.join(homeDir, ".claude", "CLAUDE.md"), base: homeDir },
-    { label: "~/.codex/AGENTS.md", full: path.join(homeDir, ".codex", "AGENTS.md"), base: homeDir },
+    { label: "~/.dancoder/DANCODER.md", full: path.join(homeDir, ".dancoder", "DANCODER.md"), base: path.join(homeDir, ".dancoder") },
+    { label: "~/.claude/CLAUDE.md", full: path.join(homeDir, ".claude", "CLAUDE.md"), base: path.join(homeDir, ".claude") },
+    { label: "~/.codex/AGENTS.md", full: path.join(homeDir, ".codex", "AGENTS.md"), base: path.join(homeDir, ".codex") },
   ];
 
   for (const item of userCandidates) {
     if (!fs.existsSync(item.full)) continue;
-    const key = path.resolve(item.full).toLowerCase();
+    const key = canonicalOrResolved(item.full).toLowerCase();
     if (seenFiles.has(key)) continue;
     seenFiles.add(key);
     try {
       const raw = fs.readFileSync(item.full, "utf8").trim();
       if (!raw) continue;
-      const expanded = expandInstructionImports(raw, item.full, item.base, new Set(seenFiles));
+      const expanded = expandInstructionImports(raw, item.full, item.base, new Set(seenFiles), 0, homeDir);
       sections.push(`Global User Rules (${item.label}):\n${expanded.slice(0, MAX_RULE_CHARS)}`);
     } catch {
       // ignore unreadable user rule file
@@ -104,13 +131,13 @@ export function loadInstructionSections(workspaceRoot: string, homeDir = os.home
   for (const rel of projectFiles) {
     const full = path.join(workspaceRoot, rel);
     if (!fs.existsSync(full)) continue;
-    const key = path.resolve(full).toLowerCase();
+    const key = canonicalOrResolved(full).toLowerCase();
     if (seenFiles.has(key)) continue;
     seenFiles.add(key);
     try {
       const raw = fs.readFileSync(full, "utf8").trim();
       if (!raw) continue;
-      const expanded = expandInstructionImports(raw, full, workspaceRoot, new Set(seenFiles));
+      const expanded = expandInstructionImports(raw, full, workspaceRoot, new Set(seenFiles), 0, homeDir);
       sections.push(`Project Rules (${rel}):\n${expanded.slice(0, MAX_RULE_CHARS)}`);
     } catch {
       // ignore unreadable project rule file

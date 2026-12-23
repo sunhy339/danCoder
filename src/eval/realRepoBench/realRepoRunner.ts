@@ -136,6 +136,23 @@ function parseCliArgs(argv: string[]): {
   return { model, effort, caseFilter, timeoutSec, dryRun, outPath };
 }
 
+/**
+ * Strips unrelated host secrets (AWS, GitHub, NPM, PyPI, SSH, Docker, DB passwords)
+ * before spawning an eval child process so untrusted benchmark fixtures cannot exfiltrate
+ * unrelated developer credentials while keeping DanCoder CLI functional.
+ */
+export function buildSanitizedEvalEnv(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const stripRe =
+    /(^aws_|^github_token$|^gh_token$|^npm_token$|^pypi_|^ssh_auth_sock$|^docker_auth_config$|^azure_client_secret$|_secret$|_password$|_passwd$|^private_key$|^kubeconfig$)/i;
+  const clean: NodeJS.ProcessEnv = { NO_COLOR: "1" };
+  for (const [k, v] of Object.entries(baseEnv)) {
+    if (v === undefined) continue;
+    if (stripRe.test(k)) continue;
+    clean[k] = v;
+  }
+  return clean;
+}
+
 function runDanCoderCli(params: {
   cliEntry: string;
   cwd: string;
@@ -153,7 +170,7 @@ function runDanCoderCli(params: {
       cwd: params.cwd,
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, NO_COLOR: "1" },
+      env: buildSanitizedEvalEnv(process.env),
     });
     let stdout = "";
     let stderr = "";

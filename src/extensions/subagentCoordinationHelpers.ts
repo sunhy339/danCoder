@@ -73,14 +73,14 @@ export function resolveEffectiveUpstreamAgentIds(params: {
   return { ids: [], autoLinkedPlan: false };
 }
 
-function trimContractOutput(raw: string, maxChars = 3200): string {
+function trimContractOutput(raw: string, maxChars = 10_000): string {
   const clean = (raw || "").trim();
   if (!clean) return "(upstream produced empty output)";
   return clean.length > maxChars ? `${clean.slice(0, maxChars)}\n... [truncated]` : clean;
 }
 
 /**
- * Awaits all upstream subagents, posts structured `contract-handoff` messages into `teamHub`,
+ * Awaits all upstream subagents in parallel, posts structured `contract-handoff` messages into `teamHub`,
  * and returns an `<upstream-contracts>` XML block to prepend to the downstream subagent's prompt.
  */
 export async function waitForUpstreamContracts(params: {
@@ -94,19 +94,28 @@ export async function waitForUpstreamContracts(params: {
   const { upstreamIds, agents, teamHub, downstreamId, abortSignal, timeoutMs = 150_000 } = params;
   if (upstreamIds.length === 0) return { contractBlock: "", waitedIds: [], timedOutIds: [] };
 
+  const validTargets = upstreamIds
+    .map((upId) => ({ upId, rec: agents.get(upId) }))
+    .filter((entry): entry is { upId: string; rec: SubagentRecord } => Boolean(entry.rec));
+
+  const outcomes = await Promise.all(
+    validTargets.map(async ({ upId, rec }) => {
+      let timedOut = false;
+      if (rec.activePromise && rec.status === "running" && !abortSignal.aborted) {
+        const outcome = await waitWithAbort(rec.activePromise, abortSignal, timeoutMs);
+        if (outcome === "timeout") timedOut = true;
+      }
+      return { upId, rec, timedOut };
+    }),
+  );
+
   const waitedIds: string[] = [];
   const timedOutIds: string[] = [];
   const sections: string[] = [];
 
-  for (const upId of upstreamIds) {
-    const rec = agents.get(upId);
-    if (!rec) continue;
+  for (const { upId, rec, timedOut } of outcomes) {
     waitedIds.push(upId);
-    if (rec.activePromise && rec.status === "running") {
-      const outcome = await waitWithAbort(rec.activePromise, abortSignal, timeoutMs);
-      if (outcome === "timeout") timedOutIds.push(upId);
-      if (outcome === "aborted" || abortSignal.aborted) break;
-    }
+    if (timedOut) timedOutIds.push(upId);
     const snippet = trimContractOutput(rec.lastOutput);
     sections.push(`<upstream-contract from="${upId}" role="${rec.role}" status="${rec.status}">\n${snippet}\n</upstream-contract>`);
     teamHub.postMessage(

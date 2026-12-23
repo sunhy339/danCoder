@@ -33,12 +33,13 @@ function readCookieValue(cookieHeader: string | undefined, name: string): string
 
 /**
  * Validates unified Bridge session token from custom header, Authorization Bearer,
- * HttpOnly SameSite=Strict cookie (issued on GET /), or WebSocket/SSE query param.
+ * HttpOnly SameSite=Strict cookie (issued on GET /), or (WebSocket upgrade ONLY) query param.
  */
 export function isAuthorizedBridgeRequest(
   req: http.IncomingMessage,
   parsedUrl: URL,
   expectedToken: string,
+  options: { allowQueryToken?: boolean } = {},
 ): boolean {
   if (!expectedToken) return false;
   const rawHeader = req.headers[BRIDGE_AUTH_HEADER];
@@ -54,8 +55,10 @@ export function isAuthorizedBridgeRequest(
   const cookieToken = readCookieValue(req.headers.cookie, BRIDGE_AUTH_COOKIE);
   if (cookieToken && safeTokenCompare(cookieToken, expectedToken)) return true;
 
-  const queryToken = parsedUrl.searchParams.get("bridgeToken")?.trim() ?? "";
-  if (queryToken && safeTokenCompare(queryToken, expectedToken)) return true;
+  if (options.allowQueryToken) {
+    const queryToken = parsedUrl.searchParams.get("bridgeToken")?.trim() ?? "";
+    if (queryToken && safeTokenCompare(queryToken, expectedToken)) return true;
+  }
 
   return false;
 }
