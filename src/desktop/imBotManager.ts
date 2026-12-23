@@ -402,7 +402,7 @@ export class ImBotManager {
           if (!this.isFeishuAllowed(chatId, openId)) {
             void replyText(
               msgId,
-              `未授权的飞书会话，已按安全策略拒绝执行。\n请在 DanCoder 设置 → 远程控制 → 飞书白名单中填入以下 ID 之一：\nchat_id: ${chatId || "(未知)"}\nopen_id: ${openId || "(未知)"}`,
+              `未授权的飞书会话，已按安全策略拒绝执行。\n请在 DanCoder 设置 → IM 接入 → 飞书白名单中填入以下 ID 之一：\nchat_id: ${chatId || "(未知)"}\nopen_id: ${openId || "(未知)"}`,
             ).catch(() => {});
             this.pushLog("feishu", "info", `已拦截未授权飞书消息 (chat=${chatId}, open=${openId})`);
             return;
