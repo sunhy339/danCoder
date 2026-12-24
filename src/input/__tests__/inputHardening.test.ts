@@ -8,7 +8,9 @@ import { AgentController } from "../agentController.js";
 import { loadConfig } from "../configLoader.js";
 import { quoteShellArg } from "../harnessSensors.js";
 import { scheduleControllerBackgroundWakeup, type ControllerTurnRuntimeHost } from "../controllerTurnRuntime.js";
+import { AgentEventBus } from "../../core/eventBus.js";
 import { classifyUserInputIntent } from "../inputIntent.js";
+import { createAskUserQuestionTool } from "../controllerHelpers.js";
 import { buildSubagentRecoveryReminder } from "../../extensions/subagentRecoveryPrompt.js";
 import { handleSlashCommand, type SlashCommandContext } from "../slashCommands.js";
 
@@ -386,5 +388,40 @@ describe("slashCommands $ARGUMENTS replacement & hardening", () => {
       classifyUserInputIntent("重新开始\n\n<agent_team_directive>\nAgent Team Mode is ENABLED\n</agent_team_directive>")
         .kind,
     ).toBe("continuation");
+  });
+
+  it("supports multi-question batch cards in ask_user_question while keeping single-question compatibility", async () => {
+    const bus = new AgentEventBus();
+    const seen: Array<{ question: string; count: number }> = [];
+    bus.subscribe((ev) => {
+      if (ev.type === "ask_user_question") {
+        seen.push({ question: ev.request.question, count: ev.request.questions?.length ?? 1 });
+        ev.resolve({
+          selected: ["命令行工具（推荐）", "支持 CSV + 手动录入"],
+          answers: [
+            { question: "使用方式？", selected: ["命令行工具（推荐）"] },
+            { question: "数据输入？", selected: ["支持 CSV + 手动录入"] },
+          ],
+        });
+      }
+    });
+    const tool = createAskUserQuestionTool(bus);
+    const res = await tool.execute(
+      {
+        questions: [
+          { question: "使用方式？", options: [{ label: "命令行工具（推荐）" }, { label: "Web UI" }] },
+          { question: "数据输入？", options: [{ label: "支持 CSV + 手动录入" }, { label: "仅 CSV" }] },
+        ],
+      },
+      {
+        workspaceRoot: process.cwd(),
+        sessionId: "test-session",
+        abortSignal: new AbortController().signal,
+        sandbox: {} as never,
+      },
+    );
+    expect(seen).toEqual([{ question: "使用方式？", count: 2 }]);
+    expect(res.output).toContain("Q1: 使用方式？");
+    expect(res.output).toContain("A2: 支持 CSV + 手动录入");
   });
 });

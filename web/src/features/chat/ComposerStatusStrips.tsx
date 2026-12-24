@@ -30,7 +30,13 @@ export interface ComposerStatusStripsProps {
   onQuickCommand: (cmd: string) => void;
   onRefreshState: () => void;
   onResolveApproval: (callId: string, decision: string, reason?: string) => void;
-  onResolveQuestion: (id: string, selected: string[], customText?: string, cancelled?: boolean) => void;
+  onResolveQuestion: (
+    id: string,
+    selected: string[],
+    customText?: string,
+    cancelled?: boolean,
+    answers?: Array<{ question: string; selected: string[]; customText?: string }>,
+  ) => void;
   onResolveContinue?: (id: string, continueRunning: boolean, extraSteps?: number) => void;
   onSteerNow?: (id: string, text: string, images?: ImageChip[]) => void;
   onEditQueuedSteer?: (id: string, text: string, images?: ImageChip[]) => void;

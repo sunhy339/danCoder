@@ -78,7 +78,13 @@ interface MessageStreamProps {
   onOpenWorkflowPane?: () => void;
   onOpenWorkflowStudio?: () => void;
   onResolveApproval: (callId: string, decision: string, reason?: string) => void;
-  onResolveQuestion: (id: string, selected: string[], customText?: string, cancelled?: boolean) => void;
+  onResolveQuestion: (
+    id: string,
+    selected: string[],
+    customText?: string,
+    cancelled?: boolean,
+    answers?: Array<{ question: string; selected: string[]; customText?: string }>,
+  ) => void;
   onResolvePlan: (id: string, decision: string) => void;
 }
 

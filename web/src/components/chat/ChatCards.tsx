@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Bot, Box, Check, ChevronDown, ChevronRight, CornerDownRight, FileCode2, FileDiff, FilePen, FilePlus, Folder, Globe, HelpCircle, MessageSquare, MoreHorizontal, Plug, RotateCcw, Shield, Terminal, Trash2, X } from "lucide-react";
+import { Bot, Box, Check, ChevronDown, ChevronRight, CornerDownRight, FileCode2, FileDiff, FilePen, FilePlus, Folder, Globe, MessageSquare, MoreHorizontal, Plug, RotateCcw, Shield, Terminal, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import type { TimelineItem } from "../../types";
 import { DiffView } from "../MarkdownView";
@@ -399,106 +399,5 @@ export const ApprovalCard: React.FC<{
   );
 };
 
-export const QuestionCard: React.FC<{
-  item: Extract<TimelineItem, { kind: "question" }>;
-  onResolve: (id: string, selected: string[], customText?: string, cancelled?: boolean) => void;
-}> = ({ item, onResolve }) => {
-  const [selected, setSelected] = useState<string[]>([]);
-  const [custom, setCustom] = useState("");
-  const done = Boolean(item.resolved);
-
-  if (done) {
-    return (
-      <div className="inline-flex max-w-full items-center gap-2 rounded-lg px-2 py-1 text-[12px] text-zinc-400">
-        <Check className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-        <span className="truncate">{item.request.question}</span>
-        <span className="shrink-0 font-mono text-[11px]">[{item.resolved}]</span>
-      </div>
-    );
-  }
-
-  const toggle = (label: string) => {
-    if (!item.request.multiSelect) {
-      onResolve(item.questionId, [label]);
-      return;
-    }
-    setSelected((prev) => (prev.includes(label) ? prev.filter((x) => x !== label) : [...prev, label]));
-  };
-
-  return (
-    <div className="overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-[0_6px_24px_rgba(0,0,0,0.06)] p-4 space-y-3">
-      <div className="flex items-start justify-between gap-2">
-        <div className="inline-flex items-center gap-2 text-[13.5px] font-semibold text-zinc-900">
-          <HelpCircle className="h-4 w-4 shrink-0 text-zinc-500" />
-          <span>{item.request.question}</span>
-        </div>
-        {item.request.multiSelect && (
-          <span className="shrink-0 rounded-full bg-zinc-100 px-2 py-0.5 text-[11px] font-medium text-zinc-500">
-            可多选
-          </span>
-        )}
-      </div>
-      <div className="grid gap-1.5">
-        {item.request.options.map((o, idx) => {
-          const active = selected.includes(o.label);
-          return (
-            <button
-              key={o.label}
-              type="button"
-              onClick={() => toggle(o.label)}
-              className={`flex items-start gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
-                active
-                  ? "border-zinc-900 bg-zinc-50 text-zinc-900"
-                  : "border-zinc-200/90 bg-white text-zinc-800 hover:border-zinc-300 hover:bg-zinc-50/60"
-              }`}
-            >
-              <span
-                className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[10.5px] font-semibold ${
-                  active ? "bg-zinc-900 text-white" : "bg-zinc-100 text-zinc-500"
-                }`}
-              >
-                {idx + 1}
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-medium text-zinc-900">{o.label}</div>
-                {o.description && <div className="mt-0.5 text-[12px] text-zinc-500">{o.description}</div>}
-              </div>
-            </button>
-          );
-        })}
-      </div>
-      <div className="flex items-center gap-2 pt-0.5">
-        <input
-          value={custom}
-          onChange={(e) => setCustom(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing || (e.nativeEvent as KeyboardEvent).keyCode === 229) return;
-            if (e.key === "Enter" && (selected.length > 0 || custom.trim())) {
-              e.preventDefault();
-              onResolve(item.questionId, selected, custom.trim() || undefined, false);
-            }
-          }}
-          placeholder="或输入自定义回复..."
-          className="min-w-0 flex-1 rounded-xl border border-zinc-200 bg-[#F7F7F8] px-3 py-1.5 text-[12.5px] text-zinc-800 outline-none focus:border-zinc-400 focus:bg-white"
-        />
-        <button
-          type="button"
-          onClick={() => onResolve(item.questionId, [], undefined, true)}
-          className="rounded-lg px-2.5 py-1.5 text-[12px] font-medium text-zinc-500 hover:bg-zinc-100 cursor-pointer"
-        >
-          跳过
-        </button>
-        <button
-          type="button"
-          onClick={() => onResolve(item.questionId, selected, custom.trim() || undefined, false)}
-          className="rounded-lg bg-zinc-900 px-3.5 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 cursor-pointer"
-        >
-          提交
-        </button>
-      </div>
-    </div>
-  );
-};
-
-
+export { QuestionCard, type QuestionAnswerPayload, type ResolveQuestionFn } from "./QuestionCard";
 export { TurnChangedFilesCard, type ChangedFileSummary } from "./TurnChangedFilesCard";

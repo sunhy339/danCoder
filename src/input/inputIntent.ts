@@ -136,7 +136,7 @@ export function classifyUserInputIntent(
     return {
       kind: "ambiguous_greenfield",
       systemNote:
-        "<system-reminder>Intent: Open-ended greenfield tool/app request. Before writing code, check if 1–2 high-leverage product choices are unspecified (e.g. CLI vs Web UI, supported input sources/workflows beyond a single file format, or persistence): if so, call ask_user_question with 1–2 concise multiple-choice questions (put the recommended option first). If requirements are already concrete enough to build directly, keep compact tools (<= 5 files) Direct-First in the main loop and deliver an out-of-the-box runnable entry point (never restrict \"supports X\" to \"only X\").</system-reminder>",
+        "<system-reminder>Intent: Open-ended greenfield tool/app request. Before writing code, check if 1–3 high-leverage product choices are unspecified (e.g. CLI vs Web UI, supported input sources/workflows beyond a single file format, or persistence): if so, call ask_user_question ONCE with `questions: [...]` (1–3 concise multiple-choice questions together in one card, recommended option first). If requirements are already concrete enough to build directly, keep compact tools (<= 5 files) Direct-First without planning/skill ceremony and deliver an out-of-the-box runnable entry point (never restrict \"supports X\" to \"only X\").</system-reminder>",
     };
   }
 

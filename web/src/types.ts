@@ -189,6 +189,11 @@ export interface AppState {
       question: string;
       options: Array<{ label: string; description?: string }>;
       multiSelect?: boolean;
+      questions?: Array<{
+        question: string;
+        options: Array<{ label: string; description?: string }>;
+        multiSelect?: boolean;
+      }>;
     };
   }>;
   pendingPlanApprovals?: Array<{
@@ -339,6 +344,11 @@ export type TimelineItem =
         question: string;
         options: Array<{ label: string; description?: string }>;
         multiSelect?: boolean;
+        questions?: Array<{
+          question: string;
+          options: Array<{ label: string; description?: string }>;
+          multiSelect?: boolean;
+        }>;
       };
     }
   | {

@@ -27,11 +27,19 @@ export function useDecisionActions(refreshState: (forceHydrate?: boolean) => Pro
     selected: string[],
     customText?: string,
     cancelled?: boolean,
+    answers?: Array<{ question: string; selected: string[]; customText?: string }>,
   ) => {
+    const resolvedSummary = cancelled
+      ? "已取消"
+      : answers && answers.length > 0
+        ? answers
+            .map((a, idx) => `Q${idx + 1}: ${[...a.selected, a.customText].filter(Boolean).join("/")}`)
+            .join(" · ")
+        : [...selected, customText].filter(Boolean).join(", ");
     chatStore.setActiveTimeline((prev) =>
       prev.map((it) =>
         it.kind === "question" && it.questionId === id
-          ? { ...it, resolved: cancelled ? "已取消" : [...selected, customText].filter(Boolean).join(", ") }
+          ? { ...it, resolved: resolvedSummary }
           : it,
       ),
     );
@@ -39,7 +47,7 @@ export function useDecisionActions(refreshState: (forceHydrate?: boolean) => Pro
       const res = await fetch("/api/question", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, selected, customText, cancelled }),
+        body: JSON.stringify({ id, selected, customText, cancelled, answers }),
       });
       if (!res.ok) {
         const d = (await res.json().catch(() => ({}))) as { error?: string };

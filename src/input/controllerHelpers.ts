@@ -302,32 +302,66 @@ export function createSessionReferenceTools(deps: {
 }
 
 export function createAskUserQuestionTool(eventBus: AgentEventBus): ToolDefinition {
-  const schema = z.object({
+  const optionSchema = z.object({
+    label: z.string().min(1),
+    description: z.string().optional(),
+  });
+  const questionItemSchema = z.object({
     question: z.string().min(1),
-    options: z
-      .array(
-        z.object({
-          label: z.string().min(1),
-          description: z.string().optional(),
-        }),
-      )
-      .min(1)
-      .max(8),
+    options: z.array(optionSchema).min(1).max(8),
     multiSelect: z.boolean().optional(),
   });
+  const schema = z
+    .object({
+      questions: z.array(questionItemSchema).min(1).max(3).optional(),
+      question: z.string().min(1).optional(),
+      options: z.array(optionSchema).min(1).max(8).optional(),
+      multiSelect: z.boolean().optional(),
+    })
+    .refine(
+      (v) =>
+        (Array.isArray(v.questions) && v.questions.length > 0) ||
+        (Boolean(v.question) && Array.isArray(v.options) && v.options.length > 0),
+      { message: "Provide either `questions` (1-3 items) or `question` + `options`." },
+    );
 
   return {
     name: "ask_user_question",
     description:
-      "Ask the user a structured multiple-choice question in an interactive card when requirements are ambiguous or a design choice needs confirmation. Prefer putting the recommended option first.",
+      "Ask the user 1-3 concise multiple-choice questions together in a single interactive card when key requirements or design choices are ambiguous. Put the recommended option first in each question; batch 2-3 related choices into `questions[]` instead of interrupting the user across multiple turns.",
     schema,
     jsonSchema: {
       type: "object",
       properties: {
-        question: { type: "string", description: "Clear, concise question to ask the user." },
+        questions: {
+          type: "array",
+          description:
+            "Preferred: 1-3 concise questions shown together in one card so the user answers everything in a single click.",
+          items: {
+            type: "object",
+            properties: {
+              question: { type: "string", description: "Clear, concise question." },
+              options: {
+                type: "array",
+                description: "2-5 concise choices (put the recommended option first).",
+                items: {
+                  type: "object",
+                  properties: {
+                    label: { type: "string" },
+                    description: { type: "string" },
+                  },
+                  required: ["label"],
+                },
+              },
+              multiSelect: { type: "boolean", description: "Allow selecting multiple options for this question." },
+            },
+            required: ["question", "options"],
+          },
+        },
+        question: { type: "string", description: "Single-question shorthand (equivalent to a 1-item `questions` array)." },
         options: {
           type: "array",
-          description: "2-6 concise choices (user can also enter custom 'Other' text).",
+          description: "2-6 concise choices when using single-question shorthand.",
           items: {
             type: "object",
             properties: {
@@ -337,19 +371,34 @@ export function createAskUserQuestionTool(eventBus: AgentEventBus): ToolDefiniti
             required: ["label"],
           },
         },
-        multiSelect: { type: "boolean", description: "Allow selecting multiple options." },
+        multiSelect: { type: "boolean", description: "Allow selecting multiple options (single-question shorthand)." },
       },
-      required: ["question", "options"],
     },
     readOnly: true,
     riskLevel: "safe",
     execute: async (rawArgs, ctx) => {
       const args = rawArgs as z.infer<typeof schema>;
+      const items =
+        args.questions && args.questions.length > 0
+          ? args.questions.map((q) => ({
+              question: q.question,
+              options: q.options,
+              multiSelect: Boolean(q.multiSelect),
+            }))
+          : [
+              {
+                question: args.question!,
+                options: args.options!,
+                multiSelect: Boolean(args.multiSelect),
+              },
+            ];
+      const first = items[0];
       const ans = await eventBus.requestUserQuestion(
         {
-          question: args.question,
-          options: args.options,
-          multiSelect: Boolean(args.multiSelect),
+          question: first.question,
+          options: first.options,
+          multiSelect: Boolean(first.multiSelect),
+          questions: items.length > 1 ? items : undefined,
         },
         ctx.abortSignal,
       );
@@ -358,6 +407,13 @@ export function createAskUserQuestionTool(eventBus: AgentEventBus): ToolDefiniti
           output:
             "User did not answer (cancelled or non-interactive headless mode). Proceed with your recommended option or ask in plain text.",
         };
+      }
+      if (Array.isArray(ans.answers) && ans.answers.length > 0) {
+        const lines = ans.answers.map((entry, idx) => {
+          const vals = [...entry.selected, entry.customText].filter(Boolean).join("; ") || "(no selection)";
+          return `Q${idx + 1}: ${entry.question}\nA${idx + 1}: ${vals}`;
+        });
+        return { output: lines.join("\n\n") };
       }
       const parts: string[] = [];
       if (ans.selected.length > 0) parts.push(`Selected: ${ans.selected.join(", ")}`);

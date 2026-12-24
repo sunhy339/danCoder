@@ -454,49 +454,31 @@ export interface ApprovalDecision {
   userRejected?: boolean;
 }
 
-export interface UserQuestionOption {
-  label: string;
-  description?: string;
-}
+import type {
+  ContinueDecision,
+  PlanApprovalDecision,
+  PlanState,
+  PlanStep,
+  PlanStepStatus,
+  UserQuestionAnswer,
+  UserQuestionAnswerEntry,
+  UserQuestionItem,
+  UserQuestionOption,
+  UserQuestionRequest,
+} from "./interactionTypes.js";
 
-export interface UserQuestionRequest {
-  question: string;
-  options: UserQuestionOption[];
-  multiSelect?: boolean;
-}
-
-export interface UserQuestionAnswer {
-  selected: string[];
-  customText?: string;
-  cancelled?: boolean;
-}
-
-export interface ContinueDecision {
-  continueRunning: boolean;
-  extraSteps?: number;
-}
-
-export interface PlanApprovalDecision {
-  decision: "approve_auto_edit" | "approve_default" | "keep_planning";
-  feedback?: string;
-}
-
-export type PlanStepStatus = "pending" | "in_progress" | "done" | "failed";
-
-export interface PlanStep {
-  id: string;
-  title: string;
-  description?: string;
-  status: PlanStepStatus;
-  blockedBy?: string[];
-}
-
-export interface PlanState {
-  goal: string;
-  steps: PlanStep[];
-  planFilePath: string;
-  updatedAt: number;
-}
+export type {
+  ContinueDecision,
+  PlanApprovalDecision,
+  PlanState,
+  PlanStep,
+  PlanStepStatus,
+  UserQuestionAnswer,
+  UserQuestionAnswerEntry,
+  UserQuestionItem,
+  UserQuestionOption,
+  UserQuestionRequest,
+};
 
 import type { VerificationEvidence, VerificationState } from "./verificationTypes.js";
 export type {

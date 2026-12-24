@@ -228,10 +228,20 @@ export async function handleBridgeCoreApiRoutes(ctx: BridgeCoreRoutesContext): P
       return true;
     }
     pending.questions.delete(id);
+    const rawAnswers = Array.isArray(body.answers)
+      ? body.answers
+          .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === "object"))
+          .map((a) => ({
+            question: String(a.question ?? ""),
+            selected: Array.isArray(a.selected) ? a.selected.map(String) : [],
+            customText: typeof a.customText === "string" && a.customText.trim() ? a.customText.trim() : undefined,
+          }))
+      : undefined;
     entry.resolve({
       selected: Array.isArray(body.selected) ? body.selected.map(String) : [],
       customText: typeof body.customText === "string" ? body.customText : undefined,
       cancelled: Boolean(body.cancelled),
+      answers: rawAnswers && rawAnswers.length > 0 ? rawAnswers : undefined,
     });
     sendJson(res, 200, { ok: true });
     return true;
