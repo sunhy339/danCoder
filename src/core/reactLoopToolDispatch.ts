@@ -24,17 +24,25 @@ import {
 } from "./verificationGates.js";
 import {
   computeBatchSignature,
+  computeCircuitBreakerKey,
   computeFailedToolKey,
+  computeNormalizedErrorFingerprint,
   computeSingleCallKey,
+  CROSS_EPOCH_IDENTICAL_ERROR_THRESHOLD,
+  decayTrippedErrorFingerprints,
+  evaluateCircuitBreakerTrip,
   isDoomLoop,
   persistSyntheticAbortedResults,
   REPEAT_FAILURE_CIRCUIT_BREAKER_THRESHOLD,
+  type ConsecutiveErrorFingerprint,
   type LoopTransitionReason,
   type ToolPipelineExecutor,
 } from "./reactLoopHelpers.js";
 
 export interface ToolDispatchState {
   consecutiveCallFailures: Map<string, number>;
+  consecutiveErrorFingerprints: Map<string, ConsecutiveErrorFingerprint>;
+  workspaceMutationEpoch: number;
   gitDirtyBaseline: Set<string> | null | undefined;
   codeFilesModified: boolean;
   editEpoch: number;
@@ -76,13 +84,22 @@ export async function dispatchAndRecordToolBatch(params: {
 
   const allowedCalls: ToolCall[] = [];
   const breakerResultsById = new Map<string, ToolResultBatch["results"][number]>();
+  let batchHasPriorWorkspaceWrite = false;
   for (const tc of toolCalls) {
-    const callKey = computeSingleCallKey(tc);
-    const priorFails = state.consecutiveCallFailures.get(callKey) ?? 0;
-    if (priorFails >= REPEAT_FAILURE_CIRCUIT_BREAKER_THRESHOLD) {
+    const canon = resolveCanonicalToolName(tc.name);
+    const trip = evaluateCircuitBreakerTrip(tc, state, batchHasPriorWorkspaceWrite ? 1 : 0);
+    if (trip.tripped) {
+      if (trip.reason === "identical_error_across_edits") {
+        const baseKey = computeSingleCallKey(tc);
+        const existingFp = state.consecutiveErrorFingerprints.get(baseKey);
+        if (existingFp) existingFp.blockedOnce = true;
+      }
       const msg =
-        `CircuitBreaker: ${tc.name} with identical arguments already failed ${priorFails} times in a row. ` +
-        `Execution skipped to prevent an infinite retry loop. Diagnose the root cause, inspect relevant files/output, and try a different approach.`;
+        trip.reason === "identical_error_across_edits"
+          ? `CircuitBreaker: ${tc.name} produced the exact same error ${trip.count} times in a row despite intervening edits. ` +
+            `Execution skipped to prevent an edit-error spin loop. Stop patching blindly, re-read the exact error/environment root cause, and switch strategy.`
+          : `CircuitBreaker: ${tc.name} with identical arguments already failed ${trip.count} times in a row without intervening file edits. ` +
+            `Execution skipped to prevent an infinite retry loop. Diagnose the root cause, edit relevant files, or try a different approach.`;
       eventBus.emit({ type: "tool_start", callId: tc.id, toolName: tc.name, args: tc.arguments });
       eventBus.emit({
         type: "tool_end",
@@ -102,6 +119,9 @@ export async function dispatchAndRecordToolBatch(params: {
       });
     } else {
       allowedCalls.push(tc);
+      if (canon === "edit_file" || canon === "write_file") {
+        batchHasPriorWorkspaceWrite = true;
+      }
     }
   }
 
@@ -130,20 +150,43 @@ export async function dispatchAndRecordToolBatch(params: {
   for (const tc of toolCalls) {
     const r = breakerResultsById.get(tc.id) ?? executedById.get(tc.id);
     if (!r) continue;
-    const callKey = computeSingleCallKey(tc);
+    const canon = resolveCanonicalToolName(tc.name);
     if (!breakerResultsById.has(tc.id)) {
+      if (!r.isError && (canon === "edit_file" || canon === "write_file")) {
+        state.workspaceMutationEpoch += 1;
+        decayTrippedErrorFingerprints(state.consecutiveErrorFingerprints);
+      }
+      const circuitKey = computeCircuitBreakerKey(tc, state.workspaceMutationEpoch);
+      const baseKey = computeSingleCallKey(tc);
       if (r.isError) {
-        const nextFailCount = (state.consecutiveCallFailures.get(callKey) ?? 0) + 1;
-        state.consecutiveCallFailures.set(callKey, nextFailCount);
+        const nextFailCount = (state.consecutiveCallFailures.get(circuitKey) ?? 0) + 1;
+        state.consecutiveCallFailures.set(circuitKey, nextFailCount);
+
+        const fp = computeNormalizedErrorFingerprint(r.content);
+        const prevFp = state.consecutiveErrorFingerprints.get(baseKey);
+        const nextFpCount = prevFp && prevFp.fingerprint === fp ? prevFp.count + 1 : 1;
+        state.consecutiveErrorFingerprints.set(baseKey, { fingerprint: fp, count: nextFpCount });
+
         if (nextFailCount === REPEAT_FAILURE_CIRCUIT_BREAKER_THRESHOLD) {
           mergedResults.push({
             ...r,
-            content: `${r.content}\n\n[RepeatFailureWarning: identical ${r.toolName} call failed ${nextFailCount} times in a row. Next identical retry will be blocked by circuit breaker — change strategy or inspect the underlying error first.]`,
+            content: `${r.content}\n\n[RepeatFailureWarning: identical ${r.toolName} call failed ${nextFailCount} times in a row without intervening file edits. Next identical retry without editing code/config will be blocked by circuit breaker — diagnose the error or modify the relevant files first.]`,
+          });
+          continue;
+        }
+        if (nextFpCount === CROSS_EPOCH_IDENTICAL_ERROR_THRESHOLD) {
+          mergedResults.push({
+            ...r,
+            content: `${r.content}\n\n[RepeatFailureWarning: ${r.toolName} produced the exact same error ${nextFpCount} times in a row despite intervening edits. Next identical repeat will be blocked by circuit breaker — step back and verify the root cause before trying again.]`,
           });
           continue;
         }
       } else {
-        state.consecutiveCallFailures.delete(callKey);
+        state.consecutiveCallFailures.delete(circuitKey);
+        state.consecutiveErrorFingerprints.delete(baseKey);
+        if (canon === "run_shell") {
+          decayTrippedErrorFingerprints(state.consecutiveErrorFingerprints);
+        }
       }
     }
     mergedResults.push(r);
@@ -224,6 +267,8 @@ export async function dispatchAndRecordToolBatch(params: {
           shellMutatedCode = true;
           state.codeFilesModified = true;
           state.editEpoch += 1;
+          state.workspaceMutationEpoch += 1;
+          decayTrippedErrorFingerprints(state.consecutiveErrorFingerprints);
           for (const cp of shellDiff.changedPaths) {
             state.modifiedCodePaths.add(cp);
             if (isFrontendUiFilePath(cp)) state.uiBrowserVerified = false;

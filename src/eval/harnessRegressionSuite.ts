@@ -18,6 +18,11 @@ import { createSandboxBackend } from "../tools/sandbox.js";
 import { ToolPipeline } from "../tools/toolPipeline.js";
 import { runCrossLayerVerificationTruthScenario, runEditEpochStaleEvidenceScenario } from "./harnessEditEpochBench.js";
 import {
+  runBlindRetryAndSpinBreakerScenario,
+  runIntentRoutingArchetypesScenario,
+  runTddEditEpochCircuitBreakerScenario,
+} from "./harnessTddAndIntentBench.js";
+import {
   compareHarnessReports,
   formatHarnessBenchmarkMarkdown,
   loadHarnessBaseline,
@@ -557,7 +562,8 @@ export async function runHarnessRegressionBenchmark(): Promise<HarnessBenchmarkR
     await runLivingPlanGateScenario(), await runFileStateGuardScenario(),
     await runFaultRecoveryScenario(), await runStreamingEarlyDispatchScenario(),
     await runVerifierGateScenario(), await runEditEpochStaleEvidenceScenario(),
-    await runCrossLayerVerificationTruthScenario(),
+    await runCrossLayerVerificationTruthScenario(), await runTddEditEpochCircuitBreakerScenario(),
+    await runBlindRetryAndSpinBreakerScenario(), await runIntentRoutingArchetypesScenario(),
   ];
   const passed = results.filter((r) => r.passed).length;
   return {

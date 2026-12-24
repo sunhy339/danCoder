@@ -373,4 +373,18 @@ describe("slashCommands $ARGUMENTS replacement & hardening", () => {
       ]),
     ).toBeNull();
   });
+
+  it("classifies pure Q&A, read-only audit, ambiguous greenfield, and strips trailing team directives", () => {
+    expect(classifyUserInputIntent("主流 agent 怎么防止死循环？").kind).toBe("pure_question");
+    expect(classifyUserInputIntent("查一下为什么我在我们的 dancoder 上没有看到远程控制").kind).toBe("readonly_investigate");
+    expect(classifyUserInputIntent("帮我写一个 Python 个人月度账单分析小工具，支持读取 CSV 账单").kind).toBe(
+      "ambiguous_greenfield",
+    );
+    expect(classifyUserInputIntent("帮我写一个 Python 账单小工具，直接做别问").kind).toBe("normal");
+    expect(classifyUserInputIntent("修复 src/core/reactLoop.ts 的熔断 bug").kind).toBe("normal");
+    expect(
+      classifyUserInputIntent("重新开始\n\n<agent_team_directive>\nAgent Team Mode is ENABLED\n</agent_team_directive>")
+        .kind,
+    ).toBe("continuation");
+  });
 });

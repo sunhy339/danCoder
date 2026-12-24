@@ -69,8 +69,34 @@ export function applyTextToolCallRescue(
 }
 
 export const REPEAT_FAILURE_CIRCUIT_BREAKER_THRESHOLD = 2;
+export const CROSS_EPOCH_IDENTICAL_ERROR_THRESHOLD = 3;
 export const MAX_OUTPUT_TOKENS_RECOVERY_LIMIT = 3;
 export const TASK_REMINDER_TURN_INTERVAL = 10;
+
+export interface ConsecutiveErrorFingerprint {
+  fingerprint: string;
+  count: number;
+  blockedOnce?: boolean;
+}
+
+const WORKSPACE_STATE_SENSITIVE_TOOLS = new Set([
+  "run_shell",
+  "read_file",
+  "edit_file",
+  "write_file",
+  "grep",
+  "glob",
+  "list_dir",
+  "codebase_search",
+  "web_smoke_check",
+  "web_browser_snapshot",
+  "web_browser_act",
+]);
+
+export function isWorkspaceStateSensitiveTool(toolName: string): boolean {
+  const canonical = resolveCanonicalToolName(toolName);
+  return WORKSPACE_STATE_SENSITIVE_TOOLS.has(canonical) || canonical.startsWith("lsp_");
+}
 
 const TASK_MANAGEMENT_TOOLS = new Set(["update_plan", "task_create", "task_update"]);
 const TASK_REMINDER_MARKER = "Task List Reminder:";
@@ -85,6 +111,83 @@ function stableJsonStringify(value: unknown): string {
 export function computeSingleCallKey(call: Pick<ToolCall, "name" | "arguments">): string {
   const canonical = resolveCanonicalToolName(call.name);
   return `${canonical}:${crypto.createHash("sha1").update(`${canonical}:${stableJsonStringify(call.arguments ?? {})}`).digest("hex").slice(0, 12)}`;
+}
+
+/**
+ * Computes the circuit-breaker key for a tool call.
+ * Workspace-state-sensitive tools (tests, shell, file reads/edits) are scoped by
+ * `workspaceMutationEpoch` so legitimate TDD red->edit->red->edit->green cycles
+ * are never falsely blocked after intervening file edits, while blind retries
+ * within the same workspace state still trip immediately.
+ */
+export function computeCircuitBreakerKey(
+  call: Pick<ToolCall, "name" | "arguments">,
+  workspaceMutationEpoch: number,
+): string {
+  const base = computeSingleCallKey(call);
+  return isWorkspaceStateSensitiveTool(call.name) ? `m${workspaceMutationEpoch}:${base}` : base;
+}
+
+const ANSI_ESCAPE_RE = /\x1b\[[0-9;]*[a-zA-Z]/g;
+const DIAGNOSTIC_ERROR_LINE_RE =
+  /\b(?:error|exception|fail(?:ed|ure)?|assert(?:ion)?error|traceback|syntaxerror|typeerror|referenceerror|modulenotfounderror|importerror|enoent|cannot find|exit code|command failed|panic|undefined)\b/i;
+
+/**
+ * Extracts a stable, timing-insensitive fingerprint of an error output so the
+ * circuit breaker can distinguish real TDD progress (different failure causes)
+ * from edit-error spin loops (repeating the exact same failure across edits).
+ */
+export function computeNormalizedErrorFingerprint(content: string): string {
+  const cleaned = (content || "").replace(ANSI_ESCAPE_RE, "");
+  const lines = cleaned
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !l.startsWith("[RepeatFailureWarning:"));
+  const diagnostic = lines.filter((l) => DIAGNOSTIC_ERROR_LINE_RE.test(l));
+  const picked = (diagnostic.length > 0 ? diagnostic : lines).slice(0, 3);
+  const normalized = picked
+    .join("\n")
+    .replace(/\b\d+(?:\.\d+)?\s*(?:ms|s|sec|seconds)\b/gi, "<dur>")
+    .replace(/\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\b/g, "<ts>")
+    .replace(/\bpid[:=\s]+\d+\b/gi, "pid:<id>")
+    .replace(/0x[0-9a-f]{6,}/gi, "<hex>")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 320);
+  return crypto.createHash("sha1").update(normalized || "empty_error").digest("hex").slice(0, 12);
+}
+
+export function evaluateCircuitBreakerTrip(
+  call: Pick<ToolCall, "name" | "arguments">,
+  state: {
+    workspaceMutationEpoch: number;
+    consecutiveCallFailures: Map<string, number>;
+    consecutiveErrorFingerprints: Map<string, ConsecutiveErrorFingerprint>;
+  },
+  mutationEpochOffset = 0,
+): { tripped: boolean; reason?: "same_epoch" | "identical_error_across_edits"; count: number } {
+  const circuitKey = computeCircuitBreakerKey(call, state.workspaceMutationEpoch + mutationEpochOffset);
+  const sameEpochFails = state.consecutiveCallFailures.get(circuitKey) ?? 0;
+  if (sameEpochFails >= REPEAT_FAILURE_CIRCUIT_BREAKER_THRESHOLD) {
+    return { tripped: true, reason: "same_epoch", count: sameEpochFails };
+  }
+  const baseKey = computeSingleCallKey(call);
+  const fpEntry = state.consecutiveErrorFingerprints.get(baseKey);
+  if (fpEntry && fpEntry.count >= CROSS_EPOCH_IDENTICAL_ERROR_THRESHOLD) {
+    return { tripped: true, reason: "identical_error_across_edits", count: fpEntry.count };
+  }
+  return { tripped: false, count: Math.max(sameEpochFails, fpEntry?.count ?? 0) };
+}
+
+export function decayTrippedErrorFingerprints(
+  fingerprints: Map<string, ConsecutiveErrorFingerprint>,
+): void {
+  const unlockedCount = Math.max(0, CROSS_EPOCH_IDENTICAL_ERROR_THRESHOLD - 1);
+  for (const [key, entry] of fingerprints.entries()) {
+    if (entry.count >= CROSS_EPOCH_IDENTICAL_ERROR_THRESHOLD && entry.blockedOnce) {
+      fingerprints.set(key, { fingerprint: entry.fingerprint, count: unlockedCount, blockedOnce: false });
+    }
+  }
 }
 
 /**

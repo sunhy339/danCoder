@@ -20,9 +20,9 @@ import { deriveTurnVerificationState, hasPassingEmpiricalEvidenceForEpoch } from
 import { isGenuineHandbackToUser } from "./verificationGates.js";
 import {
   applyTextToolCallRescue, computeSingleCallKey, computeTaskReminderTurnCounts,
-  drainSteerNotesToSession, formatDrainedSteerNotes, MAX_OUTPUT_TOKENS_RECOVERY_LIMIT,
-  maybeInjectTaskReminder, persistSyntheticAbortedResults, REPEAT_FAILURE_CIRCUIT_BREAKER_THRESHOLD,
-  runPreStepAutoCompaction, TASK_REMINDER_TURN_INTERVAL,
+  drainSteerNotesToSession, evaluateCircuitBreakerTrip, formatDrainedSteerNotes,
+  MAX_OUTPUT_TOKENS_RECOVERY_LIMIT, maybeInjectTaskReminder, persistSyntheticAbortedResults,
+  REPEAT_FAILURE_CIRCUIT_BREAKER_THRESHOLD, runPreStepAutoCompaction, TASK_REMINDER_TURN_INTERVAL,
   type ActivePlanStatus, type LoopTransitionReason, type ToolPipelineExecutor,
 } from "./reactLoopHelpers.js";
 import { runPostReplyStopGates, type StopGateMutableState } from "./reactLoopStopGates.js";
@@ -188,6 +188,8 @@ export class ReActLoop {
       turnCompletionTokens: 0,
       turnBudgetTracker: createTurnBudgetTracker(),
       consecutiveCallFailures: new Map<string, number>(),
+      consecutiveErrorFingerprints: new Map(),
+      workspaceMutationEpoch: 0,
       gitDirtyBaseline: undefined,
       recentCallSignatures: [],
       recentErrorTools: [],
@@ -347,10 +349,7 @@ export class ReActLoop {
               },
               onToolCallDelta: () => { if (firstTokenAt === undefined) firstTokenAt = Date.now(); },
               onToolCallReady: (call) => {
-                const key = computeSingleCallKey(call);
-                if ((sharedState.consecutiveCallFailures.get(key) ?? 0) >= REPEAT_FAILURE_CIRCUIT_BREAKER_THRESHOLD) {
-                  return;
-                }
+                if (evaluateCircuitBreakerTrip(call, sharedState).tripped) return;
                 activeStreamExec?.enqueue(call);
               },
             },

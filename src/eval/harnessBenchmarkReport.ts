@@ -5,7 +5,14 @@ import type { LoopTransitionReason } from "../core/reactLoop.js";
 export interface HarnessScenarioResult {
   id: string;
   title: string;
-  category: "living_plan" | "file_guard" | "fault_recovery" | "streaming_tools" | "verifier_gate";
+  category:
+    | "living_plan"
+    | "file_guard"
+    | "fault_recovery"
+    | "streaming_tools"
+    | "verifier_gate"
+    | "circuit_breaker"
+    | "intent_routing";
   passed: boolean;
   durationMs: number;
   transitions: LoopTransitionReason[];
