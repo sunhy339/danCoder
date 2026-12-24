@@ -149,7 +149,7 @@ export class AgentController {
     this.hookEngine = new HookEngine(config.workspaceRoot, config.hooks);
     this.permissionGate = new PermissionGate(config.permissionMode, this.eventBus, config.permissions, (rule: string) => {
       const savedPath = saveProjectAllowRule(this.config.workspaceRoot, rule);
-      this.eventBus.emit({ type: "system_notice", level: "info", message: `Persisted allow rule "${rule}" to ${savedPath}.` });
+      this.eventBus.emit({ type: "system_notice", level: "info", message: `已永久保存放行规则「${rule}」至 ${savedPath}。` });
     });
     this.skillLoader = new SkillLoader(config.workspaceRoot);
     this.memoryStore = new MemoryStore(config.workspaceRoot);
@@ -500,7 +500,7 @@ export class AgentController {
     if (this.goalRunner.isRunning()) this.goalRunner.requestStop();
     if (this.turnState.activeAbort && !this.turnState.activeAbort.signal.aborted) {
       this.turnState.activeAbort.abort();
-      this.eventBus.emit({ type: "system_notice", level: "warn", message: "Interrupt signal sent; stopping active step..." });
+      this.eventBus.emit({ type: "system_notice", level: "warn", message: "已发送中断信号，正在停止当前步骤..." });
     }
   }
 

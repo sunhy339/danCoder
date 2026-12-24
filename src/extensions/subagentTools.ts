@@ -5,26 +5,17 @@ import path from "node:path";
 import { z } from "zod";
 import type { DanCoderConfig, ReasoningEffort, ToolDefinition } from "../contracts/types.js";
 import { AgentEventBus } from "../core/eventBus.js";
-import { ContextManager } from "../core/contextManager.js";
-import { ReActLoop } from "../core/reactLoop.js";
-import { runLightweightVerifySensor } from "../core/verificationGates.js";
 import { SessionStore } from "../core/sessionStore.js";
 import { recordUsageEntry } from "../core/usageLedger.js";
-import { createBuiltinTools } from "../tools/builtinTools.js";
-import { createWebTools } from "../tools/webTools.js";
-import { FileStateTracker } from "../tools/fileStateTracker.js";
-import { PermissionGate } from "../tools/permissionGate.js";
-import { ToolPipeline } from "../tools/toolPipeline.js";
 import { listAllAgentRoles } from "./agentRoleStore.js";
-import { HeadlessBrowserSession } from "./headlessBrowserSession.js";
 import {
   buildForkedContextSummary,
-  createSubagentSkillTool,
   createSubagentWorktreeTool,
   formatAvailableModelCatalog,
   hasBlockingOrUnfinishedOutput,
   resolveSubagentModelSpec,
 } from "./subagentLifecycle.js";
+import { buildSubagentRuntime } from "./subagentRuntimeBuilder.js";
 import { buildTeammatePromptAddendum, type TeamAutonomousCoordinator } from "./teamAutonomousCoordinator.js";
 import {
   buildCheckAndSendSubagentTools,
@@ -225,82 +216,7 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
           const birthParentSessionDir = deps.getParentSessionDir();
           const subSessionsRoot = path.join(birthParentSessionDir, "subagents");
           const childSession = new SessionStore(subSessionsRoot, childConfig.workspaceRoot, childConfig.model);
-          const childFileTracker = deps.fileStateTracker ? new FileStateTracker() : undefined;
-          const headlessBrowser = new HeadlessBrowserSession();
-          const roleLower = `${matchedRole?.id ?? ""} ${matchedRole?.name ?? ""} ${args.role}`.toLowerCase();
-          const isVerifierRole = /\b(?:verification|code-reviewer)\b/.test(roleLower);
-          const isExploreOrPlan = /\b(?:explore|plan)\b/.test(roleLower);
-          const taskLower = args.task.toLowerCase();
-          const matchedNamedSkill =
-            deps.skillLoader?.listSkills().some((s) => taskLower.includes(s.name.toLowerCase())) ?? false;
-          const exposeSkillsToSubagent = /\bload_skill\b|@skill:/i.test(args.task) || matchedNamedSkill;
-          const needsBrowserTools =
-            isVerifierRole ||
-            (!worktreePath &&
-              /\b(?:ui|frontend|html|css|browser|page|smoke|screenshot|playwright|vite|react|vue|dom|layout|button)\b|页面|界面|前端|浏览器|截图|原型|弹窗|按钮/i.test(args.task));
-          const needsWebTools =
-            isExploreOrPlan ||
-            /https?:\/\/|\b(?:web|search|online|market|competitor|docs?|documentation|latest|benchmark|pricing)\b|调研|搜索|竞品|联网|官网|文档/i.test(args.task);
           const isTeamMode = deps.isTeamModeEnabled ? deps.isTeamModeEnabled() : true;
-          const skillTools =
-            exposeSkillsToSubagent && deps.skillLoader && deps.skillLoader.listSkills().length > 0
-              ? [createSubagentSkillTool(deps.skillLoader)]
-              : [];
-          const browserTools = needsBrowserTools
-            ? [(await import("./webSmokeVerifier.js")).createWebSmokeTool({ deferred: false }), ...headlessBrowser.createTools({ deferred: false })]
-            : [];
-          const allBuiltin = [
-            ...createBuiltinTools({ fileStateTracker: childFileTracker }),
-            ...(needsWebTools ? createWebTools(deps.config.webSearch) : []),
-            ...browserTools,
-            ...skillTools,
-          ];
-          const roleTools = matchedRole?.tools;
-          const allowAllTools = !roleTools || roleTools.length === 0 || roleTools.includes("*");
-          const allowedSet = allowAllTools ? null : new Set(roleTools.map((t) => t.toLowerCase()));
-          const disallowedSet =
-            matchedRole?.disallowedTools && matchedRole.disallowedTools.length > 0
-              ? new Set(matchedRole.disallowedTools.map((t) => t.toLowerCase()))
-              : null;
-          const childTools = [
-            ...allBuiltin.filter((t) => {
-              const lower = t.name.toLowerCase();
-              if (disallowedSet && disallowedSet.has(lower)) return false;
-              if (readOnly && !t.readOnly) return false;
-              if (allowedSet && !allowedSet.has(lower)) return false;
-              return true;
-            }),
-            ...(deps.getReadOnlyLspTools?.() ?? []),
-            ...(isTeamMode ? teamHub.createTools(agentId) : []),
-          ];
-          const parentMode = deps.parentPermissionGate.getMode();
-          const effectiveChildMode = readOnly ? "plan" : isBackground && parentMode !== "bypass" ? "dontAsk" : childConfig.permissionMode;
-          const childGate = new PermissionGate(effectiveChildMode, childBus, childConfig.permissions);
-          const childPipeline = new ToolPipeline(
-            childConfig,
-            childTools,
-            deps.hookEngine,
-            childGate,
-            deps.getSandbox(),
-            childBus,
-            () => childSession.outputsDir,
-            () => childSession.sessionId,
-          );
-
-          const parentSessionId = path.basename(birthParentSessionDir) || "default";
-          const sharedCacheKey = worktreePath
-            ? `${parentSessionId}:sub:${agentId}:${childConfig.model}`
-            : `${parentSessionId}:sub:${readOnly ? "ro" : "rw"}:${childConfig.model}`;
-          const skillCatalog = exposeSkillsToSubagent ? (deps.skillLoader?.buildPromptSection() ?? "") : "";
-          const childContext = new ContextManager(
-            childConfig,
-            [
-              `Subagent Role: ${matchedRole?.name || args.role}${matchedRole?.systemPrompt ? `\nRole Instructions: ${matchedRole.systemPrompt}` : ""}\nYou are running in an isolated subagent context (${readOnly ? "READ-ONLY" : "READ-WRITE"}). Only inspect local workspace files if the delegated task explicitly concerns the local codebase; for general industry/conceptual research, do NOT read unrelated local files. Do NOT waste turns re-loading workflow/review skills already handled by the coordinator; directly inspect the target files/evidence and return a concise, high-density structured summary with exact file paths, interface contracts, and verified command evidence.`,
-              ...(skillCatalog ? [skillCatalog] : []),
-            ],
-            sharedCacheKey,
-          );
-
           const upstreamDep = resolveEffectiveUpstreamAgentIds({
             explicitDependsOn: args.depends_on,
             useWorktree: args.use_worktree,
@@ -308,20 +224,24 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
             agents,
             workspaceRoot: deps.config.workspaceRoot,
           });
-          const childLoop = new ReActLoop(
+          const { childLoop, headlessBrowser } = buildSubagentRuntime({
+            deps,
+            teamHub,
+            agentId,
+            roleLabel: args.role,
+            matchedRole,
+            task: args.task,
+            readOnly,
+            isBackground,
+            isRevive: false,
+            isTeamMode,
+            worktreePath,
+            parentSessionDir: birthParentSessionDir,
             childConfig,
-            childContext,
             childProvider,
-            childPipeline,
+            childSession,
             childBus,
-            () =>
-              isTeamMode
-                ? teamHub
-                    .readInbox(agentId, { unreadOnly: true, markAsRead: true })
-                    .map((m) => `[Peer message from ${m.from}${m.topic ? ` (${m.topic})` : ""}]:\n${m.body}`)
-                : [],
-            () => 0,
-            () => {
+            getDynamicReminders: () => {
               const live = agents.get(agentId);
               return live
                 ? buildSubagentDynamicReminders(live, {
@@ -330,17 +250,7 @@ export function buildSubagentToolSuite(host: SubagentToolsHost): ToolDefinition<
                   })
                 : [];
             },
-            readOnly || worktreePath
-              ? undefined
-              : (_paths, sig) => runLightweightVerifySensor(effectiveWorkspace, childConfig.verifyCommands, deps.getSandbox(), sig),
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            undefined,
-            () => childFileTracker?.getRecentFilePaths(5) ?? [],
-          );
+          });
 
           const nowStart = Date.now();
           const record: SubagentRecord = {

@@ -591,5 +591,8 @@ describe("File #09 Deep Audit Fixes (sessionMemoryCompact.ts + prompt.ts)", () =
       600,
     );
     expect(micro.messages[2].content).toContain("Superseded read_file(src/app.ts): file was overwritten later");
+    // Hot-cache microcompact stays conservative (78% watermark) to preserve server KV-cache hits
+    expect(cm.shouldMicroCompact(Math.floor(config.maxContextTokens * 0.70))).toBe(false);
+    expect(cm.shouldMicroCompact(Math.floor(config.maxContextTokens * 0.78))).toBe(true);
   });
 });

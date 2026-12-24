@@ -221,7 +221,7 @@ export async function runPostReplyStopGates(params: {
         role: "user",
         content: buildHardVerificationGateReminder(state.verificationNudgeCount, [...state.modifiedCodePaths], config.verifyCommands),
       });
-      eventBus.emit({ type: "system_notice", level: "info", message: `Verification gate: (${state.verificationNudgeCount}/2) nudging agent to execute real verification before finishing.` });
+      eventBus.emit({ type: "system_notice", level: "info", message: `Verification gate: (${state.verificationNudgeCount}/2) 提醒模型执行真实构建/测试验证后再交付。` });
       return { action: "continue" };
     }
   } else if (state.codeFilesModified && !state.verifiedAfterEdit && state.verificationNudgeCount >= 2) {

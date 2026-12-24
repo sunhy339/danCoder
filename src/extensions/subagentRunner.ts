@@ -39,6 +39,7 @@ import {
   getSubagentWorktreeDiff,
   markSubagentBranchMerged,
   mergeSubagentWorktree,
+  pruneStaleOrphanWorktrees,
   type SubagentWorktreeDiff,
   type SubagentWorktreeMergeResult,
 } from "./subagentWorktree.js";
@@ -177,7 +178,12 @@ export class SubagentRunner {
   }
 
   cleanupSafeWorktrees(): number {
-    return cleanupSafeSubagentWorktrees(this.agents, this.deps.config.workspaceRoot, () => this.persistIndex());
+    const cleaned = cleanupSafeSubagentWorktrees(this.agents, this.deps.config.workspaceRoot, () => this.persistIndex());
+    const activePaths = new Set<string>();
+    for (const rec of this.agents.values()) {
+      if (rec.worktreePath) activePaths.add(rec.worktreePath);
+    }
+    return cleaned + pruneStaleOrphanWorktrees(this.deps.config.workspaceRoot, { activePaths });
   }
 
   markBranchMerged(branchName: string, cleanup = true): { marked: number; cleaned: number } {

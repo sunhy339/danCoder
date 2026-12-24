@@ -9,6 +9,7 @@ import { HookEngine } from "../../tools/hookEngine.js";
 import { PermissionGate } from "../../tools/permissionGate.js";
 import { createSandboxBackend } from "../../tools/sandbox.js";
 import { SubagentRunner } from "../subagentRunner.js";
+import { createSubagentWorktree, pruneStaleOrphanWorktrees } from "../subagentWorktree.js";
 
 function initTempGitRepo(): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dancoder-wt-merge-"));
@@ -321,5 +322,24 @@ describe("SubagentRunner worktree diff, merge, conflict rollback, and follow-up"
     expect(merged.ok).toBe(true);
     expect(merged.mergedFiles).toContain("backend/models.py");
     expect(merged.mergedFiles?.some((f) => f.includes("__pycache__") || f.endsWith(".pyc"))).toBe(false);
+  });
+
+  it("prunes stale clean orphan worktrees while preserving dirty unmerged worktrees", () => {
+    const repoDir = initTempGitRepo();
+    const cleanWt = createSubagentWorktree(repoDir, "orphan-clean");
+    const dirtyWt = createSubagentWorktree(repoDir, "orphan-dirty");
+    expect("error" in cleanWt).toBe(false);
+    expect("error" in dirtyWt).toBe(false);
+    if ("error" in cleanWt || "error" in dirtyWt) return;
+
+    fs.writeFileSync(path.join(dirtyWt.worktreePath, "uncommitted.txt"), "keep me\n", "utf8");
+    const futureNow = Date.now() + 10 * 24 * 60 * 60 * 1000;
+    const pruned = pruneStaleOrphanWorktrees(repoDir, { maxAgeDays: 7, nowMs: futureNow });
+    expect(pruned).toBe(1);
+    expect(fs.existsSync(cleanWt.worktreePath)).toBe(false);
+    expect(fs.existsSync(dirtyWt.worktreePath)).toBe(true);
+
+    // Clean up dirty test fixture
+    execFileSync("git", ["worktree", "remove", "--force", dirtyWt.worktreePath], { cwd: repoDir, stdio: "ignore", windowsHide: true });
   });
 });

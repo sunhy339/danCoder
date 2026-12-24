@@ -26,7 +26,7 @@ import type { SkillLoader } from "../extensions/skillLoader.js";
 import { buildSubagentRecoveryReminder } from "../extensions/subagentRecoveryPrompt.js";
 import type { SubagentRunner } from "../extensions/subagentRunner.js";
 import { prepareAcpRetryPrompt, resolveAcpRetryEngine, type AcpChatEngineRequest } from "./acpChatTurn.js";
-import { classifyUserInputIntent } from "./inputIntent.js";
+import { buildAgentTeamDirective, classifyUserInputIntent } from "./inputIntent.js";
 import { expandFileMentions } from "./mentionExpander.js";
 import { expandInlineSkillAndMcpMentions } from "./promptMentions.js";
 
@@ -224,7 +224,7 @@ export async function enqueueOrRunControllerPrompt(
     intent.kind !== "pure_question" &&
     !promptWithIntent.includes("<agent_team_directive>");
   const promptWithTeam = shouldAttachTeamDirective
-    ? `${promptWithIntent}\n\n<agent_team_directive>\nAgent Team Mode is ENABLED (Team Lead workflow — fan out for reads/large subsystems, stay direct for compact tools):\n1. For genuinely large multi-subsystem work or broad parallel research, define minimal shared interface contracts first (or pass \`depends_on\`), then delegate non-overlapping slices via \`delegate_subagent\` (\`use_worktree: true\` for parallel edits). For compact single-package tools (<= 5 files) or quick glue edits, implement directly yourself to avoid 15x coordination overhead unless the user explicitly asks to delegate.\n2. After spawning \`background: true\` subagents, end your turn so they run asynchronously and auto-wake you via \`<task-notification>\` — do NOT immediately block on \`check_subagent(wait=true)\`.\n3. As Team Lead, you retain direct access to \`edit_file\`, \`write_file\`, and \`run_shell\` — handle worktree merges, glue edits, tests, and real one-command entry-point verification directly yourself.\n4. Dispatch a \`Verification\` or \`Code-Reviewer\` subagent only when substantial multi-module changes genuinely warrant an independent fresh-context audit.\n</agent_team_directive>`
+    ? `${promptWithIntent}\n\n${buildAgentTeamDirective()}`
     : promptWithIntent;
   const { expandedText, attachments, images } = expandFileMentions(promptWithTeam, host.config.workspaceRoot);
   const inlineDirectives = expandInlineSkillAndMcpMentions(rawPrompt, host.getSkillLoader(), host.getMcpClient());

@@ -4,18 +4,10 @@ import path from "node:path";
 import { z } from "zod";
 import type { ChatMessage, DanCoderConfig, ProviderProfile, ReasoningEffort, ToolDefinition } from "../contracts/types.js";
 import { AgentEventBus } from "../core/eventBus.js";
-import { ContextManager } from "../core/contextManager.js";
-import { ReActLoop } from "../core/reactLoop.js";
 import { SessionStore } from "../core/sessionStore.js";
-import { runLightweightVerifySensor } from "../core/verificationGates.js";
-import { createBuiltinTools } from "../tools/builtinTools.js";
-import { FileStateTracker } from "../tools/fileStateTracker.js";
-import { PermissionGate } from "../tools/permissionGate.js";
-import { ToolPipeline } from "../tools/toolPipeline.js";
 import { listAllAgentRoles, type AgentRoleDef } from "./agentRoleStore.js";
 import type { SkillLoader } from "./skillLoader.js";
-import { HeadlessBrowserSession } from "./headlessBrowserSession.js";
-import { createWebSmokeTool } from "./webSmokeVerifier.js";
+import { buildSubagentRuntime } from "./subagentRuntimeBuilder.js";
 import type { SubagentDependencies, SubagentRecord, SubagentWorktreeDiff, SubagentWorktreeMergeResult } from "./subagentRunner.js";
 import type { TeamCollaborationHub } from "./teamCollaboration.js";
 
@@ -366,88 +358,24 @@ export function revivePersistedSubagent(params: {
   });
 
   const childSession = new SessionStore(subSessionsRoot, effectiveWorkspace, childConfig.model, persisted.sessionId);
-  const childFileTracker = deps.fileStateTracker ? new FileStateTracker() : undefined;
-  const headlessBrowser = new HeadlessBrowserSession();
-  const roleLower = `${matchedRole?.id ?? ""} ${matchedRole?.name ?? ""} ${persisted.role}`.toLowerCase();
-  const needsBrowser =
-    /\b(?:verification|code-reviewer)\b/.test(roleLower) ||
-    (!worktreeExists && /\b(?:ui|frontend|html|css|browser|page|smoke|screenshot)\b|页面|前端|浏览器/i.test(persisted.task));
-  const needsSkill = /\bload_skill\b|@skill:/i.test(persisted.task);
-  const skillTool = needsSkill && deps.skillLoader && deps.skillLoader.listSkills().length > 0 ? [createSubagentSkillTool(deps.skillLoader)] : [];
-  const allBuiltin = [
-    ...createBuiltinTools({ fileStateTracker: childFileTracker }),
-    ...(needsBrowser ? [createWebSmokeTool({ deferred: false }), ...headlessBrowser.createTools({ deferred: false })] : []),
-    ...skillTool,
-  ];
-  const roleAllowedSet =
-    matchedRole?.tools && matchedRole.tools.length > 0 && !matchedRole.tools.includes("*")
-      ? new Set(matchedRole.tools.map((n) => n.toLowerCase()))
-      : null;
-  const roleDisallowedSet =
-    matchedRole?.disallowedTools && matchedRole.disallowedTools.length > 0
-      ? new Set(matchedRole.disallowedTools.map((n) => n.toLowerCase()))
-      : null;
-  const allowToolForRole = (name: string): boolean => {
-    const lower = name.toLowerCase();
-    if (roleAllowedSet && !roleAllowedSet.has(lower)) return false;
-    if (roleDisallowedSet && roleDisallowedSet.has(lower)) return false;
-    return true;
-  };
-  const childTools = [
-    ...allBuiltin.filter((t) => (!readOnly || t.readOnly) && allowToolForRole(t.name)),
-    ...(deps.getReadOnlyLspTools?.() ?? []).filter((t) => allowToolForRole(t.name)),
-    ...teamHub.createTools(persisted.id),
-  ];
-  const parentMode = deps.parentPermissionGate.getMode();
-  const childGate = new PermissionGate(
-    readOnly ? "plan" : parentMode === "bypass" ? "bypass" : "dontAsk",
-    childBus,
-    childConfig.permissions,
-  );
-  const childPipeline = new ToolPipeline(
+  const { childLoop } = buildSubagentRuntime({
+    deps,
+    teamHub,
+    agentId: persisted.id,
+    roleLabel: persisted.role,
+    matchedRole,
+    task: persisted.task,
+    readOnly,
+    isBackground: true,
+    isRevive: true,
+    isTeamMode: true,
+    worktreePath: worktreeExists ? persisted.worktreePath : undefined,
+    parentSessionDir: deps.getParentSessionDir(),
     childConfig,
-    childTools,
-    deps.hookEngine,
-    childGate,
-    deps.getSandbox(),
+    childProvider: deps.getProvider(),
+    childSession,
     childBus,
-    () => childSession.outputsDir,
-    () => childSession.sessionId,
-  );
-
-  const parentSessionId = path.basename(deps.getParentSessionDir()) || "default";
-  const cacheKey = worktreeExists ? `${parentSessionId}:sub:${persisted.id}` : `${parentSessionId}:sub:${readOnly ? "ro" : "rw"}`;
-  const skillCatalog = needsSkill ? (deps.skillLoader?.buildPromptSection() ?? "") : "";
-  const childContext = new ContextManager(
-    childConfig,
-    [
-      `Subagent Role: ${matchedRole?.name || persisted.role}${matchedRole?.systemPrompt ? `\nRole Instructions: ${matchedRole.systemPrompt}` : ""}\nYou are running in an isolated subagent context (${readOnly ? "READ-ONLY" : "READ-WRITE"}). Continue seamlessly from your prior conversation history.`,
-      ...(skillCatalog ? [skillCatalog] : []),
-    ],
-    cacheKey,
-  );
-
-  const childLoop = new ReActLoop(
-    childConfig,
-    childContext,
-    deps.getProvider(),
-    childPipeline,
-    childBus,
-    () => [],
-    () => 0,
-    undefined,
-    readOnly || worktreeExists
-      ? undefined
-      : (_paths, sig) =>
-          runLightweightVerifySensor(effectiveWorkspace, childConfig.verifyCommands, deps.getSandbox(), sig),
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    undefined,
-    () => childFileTracker?.getRecentFilePaths(5) ?? [],
-  );
+  });
 
   return {
     id: persisted.id,

@@ -437,3 +437,47 @@ export function cleanupSafeSubagentWorktrees(
   if (count > 0) persistIndex();
   return count;
 }
+
+/**
+ * Safely prunes stale, clean/already-merged orphan worktrees under
+ * `~/.dancoder/worktrees/<repoHash>/` older than `maxAgeDays` (never touches active
+ * or dirty/unmerged worktrees with uncommitted or unmerged commits).
+ */
+export function pruneStaleOrphanWorktrees(
+  workspaceRoot: string,
+  options?: { maxAgeDays?: number; activePaths?: ReadonlySet<string>; nowMs?: number },
+): number {
+  const repoHash = crypto.createHash("sha1").update(path.resolve(workspaceRoot).toLowerCase()).digest("hex").slice(0, 10);
+  const worktreesDir = path.join(os.homedir(), ".dancoder", "worktrees", repoHash);
+  if (!fs.existsSync(worktreesDir)) return 0;
+
+  const maxAgeMs = Math.max(0, options?.maxAgeDays ?? 7) * 24 * 60 * 60 * 1000;
+  const now = options?.nowMs ?? Date.now();
+  const active = new Set([...(options?.activePaths ?? [])].map((p) => path.resolve(p).toLowerCase()));
+  let pruned = 0;
+
+  for (const entry of fs.readdirSync(worktreesDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const wtPath = path.join(worktreesDir, entry.name);
+    if (active.has(path.resolve(wtPath).toLowerCase())) continue;
+    let mtimeMs = 0;
+    try {
+      mtimeMs = fs.statSync(wtPath).mtimeMs;
+    } catch {
+      continue;
+    }
+    if (now - mtimeMs < maxAgeMs) continue;
+
+    const branchRes = runGitSync(["rev-parse", "--abbrev-ref", "HEAD"], wtPath);
+    const branchName = branchRes.ok && branchRes.out && branchRes.out !== "HEAD" ? branchRes.out : undefined;
+    if (!isSubagentWorktreeCleanAndMerged(wtPath, branchName, workspaceRoot)) continue;
+
+    if (safeRemoveSubagentWorktree(wtPath, workspaceRoot)) {
+      if (branchName && branchName.startsWith("dancoder-sub-")) {
+        runGitSync(["branch", "-d", branchName], workspaceRoot);
+      }
+      pruned += 1;
+    }
+  }
+  return pruned;
+}

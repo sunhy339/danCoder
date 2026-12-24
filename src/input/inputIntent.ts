@@ -57,6 +57,20 @@ export function stripInjectedPromptDirectives(rawInput: string): string {
   return (rawInput || "").replace(STRIP_INJECTED_DIRECTIVES_RE, " ").trim();
 }
 
+/**
+ * Single source of truth for the Agent Team Lead directive injected into
+ * user turns when `/team on` is active (shared across CLI, Desktop Bridge, and IM).
+ */
+export function buildAgentTeamDirective(): string {
+  return `<agent_team_directive>
+Agent Team Mode is ENABLED (Team Lead workflow — fan out for reads/large subsystems, stay direct for compact tools):
+1. For genuinely large multi-subsystem work or broad parallel research, define minimal shared interface contracts first (and commit them before \`use_worktree: true\` so isolated worktrees inherit them, or pass \`depends_on\`), then delegate non-overlapping slices via \`delegate_subagent\`. For compact single-package tools (<= 5 files) or quick glue edits, implement directly yourself to avoid coordination overhead unless the user explicitly asks to delegate.
+2. After spawning \`background: true\` subagents, end your turn so they run asynchronously and auto-wake you via \`<task-notification>\` — do NOT immediately block on \`check_subagent(wait=true)\`.
+3. As Team Lead, you retain direct access to \`edit_file\`, \`write_file\`, and \`run_shell\` — handle worktree merges, glue edits, tests, and real one-command entry-point verification directly yourself.
+4. Dispatch a \`Verification\` or \`Code-Reviewer\` subagent only when substantial multi-module changes genuinely warrant an independent fresh-context audit.
+</agent_team_directive>`;
+}
+
 export function classifyUserInputIntent(
   rawInput: string,
   context?: {
