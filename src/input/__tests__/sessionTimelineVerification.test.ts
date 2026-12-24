@@ -58,4 +58,25 @@ describe("buildSessionTimeline verification turnId alignment", () => {
       verificationEditEpoch: 1,
     });
   });
+
+  it("projects summary_anchor records into a collapsible compact boundary divider and strips internal scaffolding", () => {
+    const records: SessionRecord[] = [
+      { type: "message", step: 1, timestamp: 1000, message: { role: "user", content: "Build tool" } },
+      {
+        type: "summary_anchor",
+        compactedUpToIndex: 1,
+        timestamp: 1500,
+        summary:
+          "1. Primary Request & Intent\nBuild bill analyzer.\n\n=== Durable Progress Anchor (Authoritative) ===\n[Subagent State Awareness]\n\nFull pre-compaction transcript on disk: C:\\tmp\\s.jsonl",
+      },
+      { type: "message", step: 2, timestamp: 2000, message: { role: "user", content: "Continue" } },
+    ];
+    const timeline = buildSessionTimeline(records);
+    const compactNotice = timeline.find((it) => it.kind === "notice");
+    expect(compactNotice).toBeDefined();
+    expect(String(compactNotice?.text ?? "")).toContain("上下文已压缩（点击查看摘要）");
+    expect(String(compactNotice?.text ?? "")).toContain("Build bill analyzer.");
+    expect(String(compactNotice?.text ?? "")).not.toContain("Durable Progress Anchor");
+    expect(String(compactNotice?.text ?? "")).not.toContain("Full pre-compaction transcript");
+  });
 });

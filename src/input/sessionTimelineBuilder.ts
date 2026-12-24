@@ -119,6 +119,22 @@ export function buildSessionTimeline(
       }
       continue;
     }
+    if (rec.type === "summary_anchor") {
+      const cleanedSummary = (rec.summary || "")
+        .replace(/\n*=== Durable Progress Anchor[\s\S]*$/i, "")
+        .replace(/\n*<post-compact-files>[\s\S]*?<\/post-compact-files>/gi, "")
+        .replace(/\n*Full pre-compaction transcript on disk[\s\S]*$/i, "")
+        .replace(/\n*Auto-compaction completed mid-turn:[\s\S]*$/i, "")
+        .trim();
+      items.push({
+        id: `hist_${++seq}`,
+        kind: "notice",
+        text: cleanedSummary ? `上下文已压缩（点击查看摘要）\n${cleanedSummary}` : "上下文已压缩",
+        isError: false,
+        timestamp: rec.timestamp,
+      });
+      continue;
+    }
     if (rec.type !== "message") continue;
     const m = rec.message;
     const ts = rec.timestamp;

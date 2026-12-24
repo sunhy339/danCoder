@@ -492,6 +492,7 @@ export class ContextManager {
         "You are a precision technical session compactor for a coding agent.",
         "Up to 5 recently active workspace files, the durable plan state, and the full session transcript path on disk are preserved alongside your summary—use concise pointers (exact paths, symbols, commands) instead of copying large verbatim code blocks.",
         "First draft your chronological audit inside <analysis>...</analysis> (which will be stripped before injection), then emit a clean structured <summary>...</summary> containing exactly these 9 numbered sections:",
+        "Keep the entire <summary> crisp and high-density (target <= 600 words / <= 60 concise bullets total; avoid redundant prose, code blocks, or long inventories; write 'None' for any empty section):",
         "1. Primary Request & Intent",
         "2. Key Technical Stack, Constraints & Conventions",
         "3. Files Examined, Created or Modified (with exact paths & key symbols)",

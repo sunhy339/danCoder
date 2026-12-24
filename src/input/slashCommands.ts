@@ -137,7 +137,7 @@ export async function handleSlashCommand(
 
     case "clear":
       ctx.clearSession();
-      return { handled: true, output: "Started a fresh session." };
+      return { handled: true, output: "已新建空白会话。" };
 
     case "compact": {
       const summary = (await ctx.compactSession(arg || undefined)).trim();
@@ -181,35 +181,35 @@ export async function handleSlashCommand(
       };
 
     case "model":
-      if (!arg) return { handled: true, output: `Current model: ${ctx.getModel()}` };
+      if (!arg) return { handled: true, output: `当前模型：${ctx.getModel()}` };
       ctx.setModel(arg);
-      return { handled: true, output: `Switched model to: ${arg}` };
+      return { handled: true, output: `已切换模型为：${arg}` };
 
     case "provider":
       return { handled: true, output: ctx.handleProviderCommand(arg) };
 
     case "effort": {
-      if (!arg) return { handled: true, output: `Current reasoning effort: ${ctx.getReasoningEffort()}` };
+      if (!arg) return { handled: true, output: `当前推理强度：${ctx.getReasoningEffort()}` };
       if (!["none", "low", "medium", "high", "xhigh", "max"].includes(arg)) {
         return {
           handled: true,
-          output: `Invalid effort "${arg}". Use: none | low | medium | high | xhigh | max`,
+          output: `无效的推理强度 "${arg}"，可选值：none | low | medium | high | xhigh | max`,
         };
       }
       ctx.setReasoningEffort(arg as ReasoningEffort);
-      return { handled: true, output: `Switched reasoning effort to: ${arg}` };
+      return { handled: true, output: `已切换推理强度为：${arg}` };
     }
 
     case "mode": {
-      if (!arg) return { handled: true, output: `Current permission mode: ${ctx.getPermissionMode()}` };
+      if (!arg) return { handled: true, output: `当前权限模式：${ctx.getPermissionMode()}` };
       if (!["default", "auto-edit", "plan", "dontAsk", "bypass"].includes(arg)) {
         return {
           handled: true,
-          output: `Invalid mode "${arg}". Use: default | auto-edit | plan | dontAsk | bypass`,
+          output: `无效的权限模式 "${arg}"，可选值：default | auto-edit | plan | dontAsk | bypass`,
         };
       }
       ctx.setPermissionMode(arg as PermissionMode);
-      return { handled: true, output: `Switched permission mode to: ${arg}` };
+      return { handled: true, output: `已切换权限模式为：${arg}` };
     }
 
     case "plan": {
